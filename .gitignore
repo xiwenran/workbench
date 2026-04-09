@@ -1,0 +1,9 @@
+node_modules
+dist
+.vite
+*.tsbuildinfo
+.DS_Store
+apps/desktop/dist
+apps/desktop/.vite
+coverage
+.superpowers

@@ -1,0 +1,116 @@
+import type {
+  AppSettings,
+  EnvironmentSnapshot,
+  ExtensionManifest,
+  ProjectRecord,
+  TaskRecord,
+  VendoredSkillStatus
+} from "../../../../packages/core/src/index.js";
+
+export interface BootstrapState {
+  settings: AppSettings;
+  environment: EnvironmentSnapshot;
+  projects: ProjectRecord[];
+  tasks: TaskRecord[];
+  extensions: Array<ExtensionManifest & { url: string }>;
+  vendoredSkills: {
+    baoyuImageGen: VendoredSkillStatus;
+    baoyuImagine: VendoredSkillStatus;
+  };
+}
+
+export interface PickedSourceFile {
+  path: string;
+  content: string;
+}
+
+export interface PickedDirectory {
+  path: string;
+}
+
+export interface WorkbenchApi {
+  bootstrap(): Promise<BootstrapState>;
+  saveSettings(input: AppSettings): Promise<AppSettings>;
+  createProject(input: {
+    name: string;
+    primaryLanguage: string;
+  }): Promise<ProjectRecord>;
+  runDemoFlow(input?: {
+    imageProviderId?: string;
+  }): Promise<{
+    project: ProjectRecord;
+    normalizedPath: string;
+    promptPath: string;
+    previewPath: string;
+    imagePath: string;
+    htmlPath: string;
+  }>;
+  seedDemoProject(projectId: string): Promise<{
+    sourcePath: string;
+    normalizedPath: string;
+    sourceMarkdown: string;
+  }>;
+  ingestSource(input:
+    | { projectId: string; type: "text" | "markdown"; content: string }
+    | { projectId: string; type: "url"; url: string }
+  ): Promise<{
+    sourcePath: string;
+    normalizedPath: string;
+    sourceMarkdown: string;
+  }>;
+  exportHtml(input: { projectId: string; language?: string }): Promise<{
+    outputPath: string;
+    task: TaskRecord;
+  }>;
+  translateProject(input: {
+    projectId: string;
+    providerId: string;
+    targetLanguage: string;
+    mode: "quick" | "standard" | "refined";
+  }): Promise<{
+    outputPath: string;
+    chunks: string[];
+    task: TaskRecord;
+  }>;
+  generateVisual(input: {
+    projectId: string;
+    kind: "cover" | "infographic" | "xhs";
+    providerId?: string;
+    options?: {
+      mood?: string;
+      style?: string;
+      cardCount?: number;
+    };
+  }): Promise<{
+    promptPath: string;
+    previewPath: string;
+    imagePath: string;
+    task: TaskRecord;
+  }>;
+  generateTestImage(input: {
+    providerId: string;
+    prompt: string;
+  }): Promise<{
+    outputPath: string;
+    providerId: string;
+    prompt: string;
+  }>;
+  smokeTestImagineRunner(): Promise<{
+    command: string;
+    output: string;
+  }>;
+  registerExtension(url: string): Promise<void>;
+  pickMarkdownFile(): Promise<PickedSourceFile | null>;
+  pickProjectDirectory(): Promise<PickedDirectory | null>;
+  readTextFile(filePath: string): Promise<string>;
+  revealPath(filePath: string): Promise<void>;
+  importVendoredBaoyuSkills(sourceRoot: string): Promise<{
+    vendorRoot: string;
+    importedSkills: string[];
+    importedFiles: string[];
+  }>;
+  importVendoredBaoyuImageGen(sourceRoot: string): Promise<{
+    vendorRoot: string;
+    importedFiles: string[];
+  }>;
+}

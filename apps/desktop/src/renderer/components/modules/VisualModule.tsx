@@ -1,0 +1,175 @@
+import type { BootstrapState } from "../../../shared/contracts.js";
+import { defaultImageProviderLabel, imageKindLabel, toFileUrl } from "../../lib/helpers.js";
+import type { VisualPreset } from "../../lib/presets.js";
+import { VisualPresetPicker } from "../VisualPresetPicker.js";
+import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
+import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
+
+type VisualKind = "cover" | "infographic" | "xhs";
+
+const VISUAL_SKILLS = [
+  { id: "cover" as const, label: "封面图", icon: "🎨", desc: "文章封面配图", available: true },
+  { id: "infographic" as const, label: "信息图", icon: "📊", desc: "数据信息可视化", available: true },
+  { id: "xhs" as const, label: "小红书图文", icon: "📱", desc: "小红书图文卡片", available: true },
+  { id: "slide" as const, label: "幻灯片", icon: "📑", desc: "演示文稿", available: false },
+  { id: "comic" as const, label: "漫画", icon: "🎭", desc: "图文漫画", available: false },
+  { id: "illustrator" as const, label: "文章插图", icon: "🖼", desc: "文内配图", available: false },
+];
+
+export function VisualModule(props: {
+  bootstrap: BootstrapState | null;
+  selectedProjectId: string;
+  visualKind: VisualKind;
+  visualProviderId: string;
+  visualPreset: VisualPreset;
+  visualCardCount: string;
+  visualImagePath: string;
+  visualPreviewPath: string;
+  visualPromptPreview: string;
+  onSelectProject: (id: string) => void;
+  onVisualKindChange: (kind: VisualKind) => void;
+  onVisualProviderChange: (id: string) => void;
+  onVisualPresetChange: (preset: VisualPreset) => void;
+  onVisualCardCountChange: (value: string) => void;
+  onGenerateVisual: () => void;
+}) {
+  const hasProject = Boolean(props.selectedProjectId);
+  const imageProviders = props.bootstrap?.settings.imageProviders ?? [];
+  const selectedSkill = VISUAL_SKILLS.find((s) => s.id === props.visualKind);
+
+  return (
+    <div className="visual-layout">
+      <div className="import-header">
+        <h2 className="module-title">视觉</h2>
+        <p className="module-subtitle">选择一种图片类型，生成专业配图</p>
+      </div>
+
+      <ContentSourcePicker
+        bootstrap={props.bootstrap}
+        selectedProjectId={props.selectedProjectId}
+        onSelectProject={props.onSelectProject}
+      />
+
+      {/* 技能卡片选择行 */}
+      <div className="skill-row">
+        {VISUAL_SKILLS.map((skill) => (
+          <button
+            key={skill.id}
+            className={[
+              "skill-card",
+              skill.available && props.visualKind === skill.id ? "active" : "",
+              !skill.available ? "coming" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            onClick={() => {
+              if (skill.available) props.onVisualKindChange(skill.id as VisualKind);
+            }}
+            disabled={!skill.available}
+            title={skill.desc}
+          >
+            <span className="skill-icon">{skill.icon}</span>
+            <span className="skill-name">{skill.label}</span>
+            {!skill.available && <ComingSoonBadge />}
+          </button>
+        ))}
+      </div>
+
+      {/* 操作面板 */}
+      <div className="skill-panel">
+        {selectedSkill?.available ? (
+          <div className="visual-panel-inner">
+            {/* 左：配置区 */}
+            <div className="visual-controls">
+              <p className="section-label">{selectedSkill.icon} {selectedSkill.label} · 配置</p>
+
+              <label className="field-label">
+                出图服务
+                <select
+                  value={props.visualProviderId}
+                  onChange={(event) => props.onVisualProviderChange(event.target.value)}
+                >
+                  <option value="">选择出图连接</option>
+                  {imageProviders.map((provider, index) => (
+                    <option key={provider.id} value={provider.id}>
+                      {defaultImageProviderLabel(provider, index)} / {imageKindLabel(provider.kind)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="field-label">
+                效果方向
+                <VisualPresetPicker
+                  preset={props.visualPreset}
+                  onChange={props.onVisualPresetChange}
+                />
+              </div>
+
+              {props.visualKind === "xhs" && (
+                <label className="field-label">
+                  卡片数量
+                  <input
+                    type="number"
+                    min="1"
+                    max="12"
+                    value={props.visualCardCount}
+                    onChange={(event) => props.onVisualCardCountChange(event.target.value)}
+                  />
+                </label>
+              )}
+
+              <button
+                className="primary-button"
+                disabled={!hasProject || !props.visualProviderId}
+                onClick={props.onGenerateVisual}
+              >
+                生成图片
+              </button>
+
+              {!imageProviders.length && (
+                <p className="settings-hint">需要先在「设置」里配置出图服务。</p>
+              )}
+              {!hasProject && (
+                <p className="settings-hint">需要先在「内容库」选择内容。</p>
+              )}
+            </div>
+
+            {/* 右：预览区 */}
+            <div className="visual-preview">
+              <p className="section-label">预览</p>
+              {props.visualImagePath ? (
+                <div className="art-frame fade-in">
+                  <img src={toFileUrl(props.visualImagePath)} alt="generated visual" />
+                </div>
+              ) : props.visualPreviewPath ? (
+                <div className="art-frame fade-in">
+                  <img src={toFileUrl(props.visualPreviewPath)} alt="visual preview" />
+                </div>
+              ) : (
+                <div className="empty-state">
+                  <span className="empty-icon">🖼</span>
+                  <p className="empty-title">生成后显示在这里</p>
+                  <p className="empty-desc">配置好出图服务，点「生成图片」即可。</p>
+                </div>
+              )}
+              {props.visualPromptPreview && (
+                <details className="prompt-details">
+                  <summary>生成说明</summary>
+                  <pre>{props.visualPromptPreview}</pre>
+                </details>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="coming-panel">
+            <span className="coming-panel-icon">{selectedSkill?.icon}</span>
+            <p className="coming-panel-title">{selectedSkill?.label}</p>
+            <p className="coming-panel-desc">此功能正在开发中，V2 版本上线后可用。</p>
+            <ComingSoonBadge />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

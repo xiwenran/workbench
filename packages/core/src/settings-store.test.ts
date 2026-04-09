@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { SettingsStore } from "./settings-store.js";
+
+test("SettingsStore persists provider setup and extension endpoints", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-settings-"));
+  const store = new SettingsStore({ appDataDir: tempRoot });
+
+  await store.save({
+    projectRoot: "/tmp/projects",
+    providers: [
+      {
+        id: "primary-openai",
+        kind: "openai-compatible",
+        label: "Primary OpenAI",
+        endpoint: "https://api.example.com/v1",
+        apiKey: "secret"
+      }
+    ],
+    imageProviders: [
+      {
+        id: "visual-openai",
+        kind: "openai-images",
+        label: "Visual OpenAI",
+        endpoint: "https://api.example.com/v1",
+        apiKey: "image-secret",
+        model: "gpt-image-1"
+      }
+    ],
+    imagineRunner: {
+      enabled: true,
+      command: "bun",
+      args: ["run", "baoyu-imagine"],
+      workingDirectory: "/tmp/baoyu-skills",
+      outputFormat: "png"
+    },
+    extensions: [
+      {
+        url: "http://localhost:4100"
+      }
+    ]
+  });
+
+  const saved = await store.load();
+  assert.equal(saved.projectRoot, "/tmp/projects");
+  assert.equal(saved.providers[0]?.label, "Primary OpenAI");
+  assert.equal(saved.imageProviders[0]?.label, "Visual OpenAI");
+  assert.equal(saved.imagineRunner?.command, "bun");
+  assert.equal(saved.extensions[0]?.url, "http://localhost:4100");
+});
+
+test("SettingsStore persists google image provider config", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-settings-"));
+  const store = new SettingsStore({ appDataDir: tempRoot });
+
+  await store.save({
+    projectRoot: "/tmp/projects",
+    providers: [],
+    imageProviders: [
+      {
+        id: "visual-gemini",
+        kind: "google-images",
+        label: "Visual Gemini",
+        endpoint: "https://generativelanguage.googleapis.com/v1beta",
+        apiKey: "google-secret",
+        model: "gemini-3-pro-image-preview"
+      }
+    ],
+    imagineRunner: undefined,
+    extensions: []
+  });
+
+  const saved = await store.load();
+  assert.equal(saved.imageProviders[0]?.kind, "google-images");
+  assert.equal(saved.imageProviders[0]?.model, "gemini-3-pro-image-preview");
+});

@@ -1,0 +1,50 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import type { AppSettings } from "./types.js";
+
+interface SettingsStoreOptions {
+  appDataDir: string;
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  projectRoot: "",
+  providers: [],
+  imageProviders: [],
+  imagineRunner: undefined,
+  extensions: []
+};
+
+export class SettingsStore {
+  #settingsPath: string;
+
+  constructor(options: SettingsStoreOptions) {
+    this.#settingsPath = path.join(options.appDataDir, "state", "settings.json");
+  }
+
+  async load(): Promise<AppSettings> {
+    try {
+      const raw = await fs.readFile(this.#settingsPath, "utf8");
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      return {
+        projectRoot: parsed.projectRoot ?? DEFAULT_SETTINGS.projectRoot,
+        providers: parsed.providers ?? DEFAULT_SETTINGS.providers,
+        imageProviders: parsed.imageProviders ?? DEFAULT_SETTINGS.imageProviders,
+        imagineRunner: parsed.imagineRunner ?? DEFAULT_SETTINGS.imagineRunner,
+        extensions: parsed.extensions ?? DEFAULT_SETTINGS.extensions
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return DEFAULT_SETTINGS;
+      }
+
+      throw error;
+    }
+  }
+
+  async save(input: AppSettings): Promise<AppSettings> {
+    await fs.mkdir(path.dirname(this.#settingsPath), { recursive: true });
+    await fs.writeFile(this.#settingsPath, JSON.stringify(input, null, 2), "utf8");
+    return input;
+  }
+}

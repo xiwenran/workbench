@@ -1,0 +1,5 @@
+{
+  "name": "@content-workbench/core",
+  "private": true,
+  "type": "module"
+}

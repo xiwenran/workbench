@@ -1,0 +1,43 @@
+{
+  "name": "content-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/apps/desktop/src/main.js",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
+    "dev:renderer": "vite --config apps/desktop/vite.config.ts",
+    "dev:main": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "dev:electron": "wait-on tcp:5173 file:dist/apps/desktop/src/main.js && electron .",
+    "build": "npm run build:renderer && npm run build:main",
+    "build:renderer": "vite build --config apps/desktop/vite.config.ts",
+    "build:main": "tsc -p tsconfig.build.json",
+    "test": "node --import tsx --test \"packages/**/*.test.ts\"",
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "linkedom": "^0.18.12",
+    "markdown-it": "^14.1.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "turndown": "^7.2.2",
+    "turndown-plugin-gfm": "^1.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.1.0",
+    "concurrently": "^9.2.1",
+    "electron": "^39.2.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0",
+    "wait-on": "^8.0.5"
+  }
+}

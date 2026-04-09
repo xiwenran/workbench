@@ -1,0 +1,189 @@
+export type ProjectStatus = "draft" | "active" | "missing";
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  path: string;
+  status: ProjectStatus;
+  primaryLanguage: string;
+  createdAt: string;
+  updatedAt: string;
+  lastOpenedAt: string;
+}
+
+export interface ProviderConfig {
+  id: string;
+  kind: "openai-compatible" | "anthropic" | "gemini";
+  hasCredential: boolean;
+}
+
+export interface ImageProviderConfig {
+  id: string;
+  kind: "openai-images" | "google-images";
+  hasCredential: boolean;
+}
+
+export interface ProviderSecretConfig {
+  id: string;
+  kind: "openai-compatible" | "anthropic" | "gemini";
+  label: string;
+  endpoint?: string;
+  apiKey?: string;
+  model?: string;
+}
+
+export interface ImageProviderSecretConfig {
+  id: string;
+  kind: "openai-images" | "google-images";
+  label: string;
+  endpoint?: string;
+  apiKey?: string;
+  model?: string;
+  size?: string;
+}
+
+export interface ToolSnapshot {
+  installed: boolean;
+  path?: string;
+}
+
+export interface EnvironmentSnapshot {
+  tools: {
+    bun: ToolSnapshot;
+    node: ToolSnapshot;
+    chrome: ToolSnapshot;
+  };
+  providers: {
+    readyCount: number;
+      totalCount: number;
+      items: ProviderConfig[];
+    };
+    imageProviders: {
+      readyCount: number;
+      totalCount: number;
+      items: ImageProviderConfig[];
+    };
+    overall: {
+      readyForOnboarding: boolean;
+    };
+  }
+
+export type ExtensionOperationKind = "import" | "transform" | "generate" | "export";
+
+export interface ExtensionOperation {
+  id: string;
+  kind: ExtensionOperationKind;
+  title: string;
+}
+
+export interface ExtensionManifest {
+  id: string;
+  name: string;
+  version: string;
+  operations: ExtensionOperation[];
+}
+
+export interface ExtensionEndpoint {
+  url: string;
+  label?: string;
+}
+
+export interface TaskArtifact {
+  label: string;
+  path: string;
+}
+
+export interface TaskResult {
+  summary: string;
+  artifacts: TaskArtifact[];
+}
+
+export interface TaskDefinition {
+  type: ExtensionOperationKind;
+  title: string;
+  run: () => Promise<TaskResult>;
+}
+
+export interface TaskRecord extends TaskResult {
+  id: string;
+  type: ExtensionOperationKind;
+  title: string;
+  status: "queued" | "running" | "completed" | "failed";
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface ChatRequest {
+  content: string;
+  targetLanguage: string;
+  mode: "quick" | "standard" | "refined";
+}
+
+export interface ChatResponse {
+  text: string;
+}
+
+export interface ChatProvider {
+  chat(input: ChatRequest): Promise<ChatResponse>;
+}
+
+export interface ImageGenerateRequest {
+  prompt: string;
+  size?: string;
+}
+
+export interface ImageGenerateResult {
+  mimeType: string;
+  extension: string;
+  binary: Uint8Array;
+}
+
+export interface ImageProvider {
+  generate(input: ImageGenerateRequest): Promise<ImageGenerateResult>;
+}
+
+export interface ImagineRunnerConfig {
+  enabled: boolean;
+  command: string;
+  args: string[];
+  workingDirectory?: string;
+  outputFormat?: "png" | "svg";
+  contract?: "generic" | "baoyu-image-gen";
+}
+
+export interface ImagineRunnerGenerateRequest {
+  prompt: string;
+  promptPath: string;
+  outputDir: string;
+  stem: string;
+}
+
+export interface ImagineRunnerGenerateResult extends ImageGenerateResult {
+  outputPath: string;
+}
+
+export interface ImagineRunner {
+  generate(input: ImagineRunnerGenerateRequest): Promise<ImagineRunnerGenerateResult>;
+}
+
+export interface AppSettings {
+  projectRoot: string;
+  providers: ProviderSecretConfig[];
+  imageProviders: ImageProviderSecretConfig[];
+  imagineRunner?: ImagineRunnerConfig;
+  extensions: ExtensionEndpoint[];
+}
+
+export type VendoredSkillName = "baoyu-image-gen" | "baoyu-imagine";
+
+export interface VendoredSkillStatus {
+  available: boolean;
+  entryPath: string;
+  isStub: boolean;
+  layout: {
+    scripts: boolean;
+    prompts: boolean;
+    references: boolean;
+  };
+}

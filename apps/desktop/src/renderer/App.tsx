@@ -1,0 +1,638 @@
+import { startTransition, useEffect, useState } from "react";
+
+import type {
+  AppSettings,
+  ImageProviderSecretConfig,
+  ProviderSecretConfig
+} from "../../../../packages/core/src/types.js";
+import type { BootstrapState } from "../shared/contracts.js";
+import type { SettingsSection } from "./lib/helpers.js";
+import {
+  defaultImageProviderLabel,
+  defaultProviderLabel,
+  humanizeErrorMessage
+} from "./lib/helpers.js";
+import {
+  buildImageProviderPreset,
+  buildProviderPreset,
+  defaultSettingsDraft,
+  EMPTY_SETTINGS,
+  extensionTemplate,
+  imageProviderTemplate,
+  imagineRunnerTemplate,
+  initialImageProviderId,
+  initialProviderId,
+  providerTemplate,
+  resolveVisualPreset,
+  type VisualPreset
+} from "./lib/presets.js";
+import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
+import { LibraryModule } from "./components/modules/LibraryModule.js";
+import { ImportModule } from "./components/modules/ImportModule.js";
+import { NormalizeModule } from "./components/modules/NormalizeModule.js";
+import { VisualModule } from "./components/modules/VisualModule.js";
+import { PublishModule } from "./components/modules/PublishModule.js";
+import { SettingsModule } from "./components/modules/SettingsModule.js";
+
+type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "settings";
+type ImportMode = "text" | "markdown" | "url";
+type VisualKind = "cover" | "infographic" | "xhs";
+
+const MODULES: { id: AppModule; icon: string; label: string }[] = [
+  { id: "library", icon: "📚", label: "内容库" },
+  { id: "import", icon: "📥", label: "导入" },
+  { id: "normalize", icon: "✏️", label: "整理" },
+  { id: "visual", icon: "🎨", label: "视觉" },
+  { id: "publish", icon: "📢", label: "发布" },
+];
+
+export function App() {
+  const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
+  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(defaultSettingsDraft(EMPTY_SETTINGS));
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [activeModule, setActiveModule] = useState<AppModule>("library");
+  const [loading, setLoading] = useState(true);
+  const [busyLabel, setBusyLabel] = useState("");
+  const [error, setError] = useState("");
+
+  // Content
+  const [search, setSearch] = useState("");
+  const [newProjectName, setNewProjectName] = useState("新内容项目");
+  const [newProjectLanguage, setNewProjectLanguage] = useState("zh-CN");
+
+  // Import
+  const [sourceMode, setSourceMode] = useState<ImportMode>("text");
+  const [sourceText, setSourceText] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [pickedFilePath, setPickedFilePath] = useState("");
+
+  // Normalize / translate
+  const [normalizedPreview, setNormalizedPreview] = useState("");
+  const [translationPreview, setTranslationPreview] = useState("");
+  const [translationProviderId, setTranslationProviderId] = useState("");
+  const [translationLanguage, setTranslationLanguage] = useState("zh-CN");
+  const [translationMode, setTranslationMode] = useState<"quick" | "standard" | "refined">("standard");
+
+  // Visual
+  const [visualPromptPreview, setVisualPromptPreview] = useState("");
+  const [visualPreviewPath, setVisualPreviewPath] = useState("");
+  const [visualKind, setVisualKind] = useState<VisualKind>("cover");
+  const [visualProviderId, setVisualProviderId] = useState("");
+  const [visualPreset, setVisualPreset] = useState<VisualPreset>("editorial");
+  const [visualCardCount, setVisualCardCount] = useState("6");
+  const [visualImagePath, setVisualImagePath] = useState("");
+
+  // Publish / export
+  const [htmlExportPath, setHtmlExportPath] = useState("");
+  const [exportLanguage, setExportLanguage] = useState("source");
+
+  // Settings
+  const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSection>("workspace");
+  const [settingsTestPrompt, setSettingsTestPrompt] = useState(
+    "A warm editorial-style cover image for a Chinese content creator workspace, clean typography, soft natural lighting."
+  );
+  const [settingsTestImagePath, setSettingsTestImagePath] = useState("");
+
+  // Vendor (kept for SettingsEditor compatibility, not exposed in UI)
+  const [vendorImportSource] = useState("/path/to/baoyu-skills");
+
+  async function refreshBootstrap(preferredProjectId?: string) {
+    const workbenchApi = await waitForWorkbenchApi();
+    const next = await workbenchApi.bootstrap();
+    startTransition(() => {
+      setBootstrap(next);
+      setSettingsDraft(defaultSettingsDraft(next.settings));
+      setTranslationProviderId((current) => current || initialProviderId(next.settings));
+      setVisualProviderId((current) => current || initialImageProviderId(next.settings));
+      setSelectedProjectId((current) => {
+        if (preferredProjectId) {
+          return preferredProjectId;
+        }
+        return current || next.projects[0]?.id || "";
+      });
+    });
+    return next;
+  }
+
+  async function hydrateProjectPreview(projectId: string, bootstrap_: BootstrapState | null) {
+    const projects = bootstrap_?.projects ?? [];
+    const project = projects.find((p) => p.id === projectId) ?? null;
+    if (!project) {
+      setNormalizedPreview("");
+      setTranslationPreview("");
+      setVisualPromptPreview("");
+      setVisualPreviewPath("");
+      setVisualImagePath("");
+      setHtmlExportPath("");
+      return;
+    }
+
+    const readIfExists = async (filePath: string) => {
+      try {
+        return await getWorkbenchApi().readTextFile(filePath);
+      } catch {
+        return "";
+      }
+    };
+
+    const normalized = await readIfExists(`${project.path}/content/normalized.md`);
+    const translated =
+      translationLanguage && translationLanguage !== "source"
+        ? await readIfExists(`${project.path}/translations/${translationLanguage}/translation.md`)
+        : "";
+    const prompt = await readIfExists(`${project.path}/visual/${visualKind}/prompt.txt`);
+    setNormalizedPreview(normalized);
+    setTranslationPreview(translated);
+    setVisualPromptPreview(prompt);
+
+    const htmlPath = `${project.path}/exports/article.html`;
+    const visualPath = `${project.path}/visual/${visualKind}/preview.svg`;
+    const generatedPngPath = `${project.path}/visual/${visualKind}/generated.png`;
+    const generatedSvgPath = `${project.path}/visual/${visualKind}/generated.svg`;
+
+    try {
+      await getWorkbenchApi().readTextFile(htmlPath);
+      setHtmlExportPath(htmlPath);
+    } catch {
+      setHtmlExportPath("");
+    }
+
+    try {
+      await getWorkbenchApi().readTextFile(visualPath);
+      setVisualPreviewPath(visualPath);
+    } catch {
+      setVisualPreviewPath("");
+    }
+
+    try {
+      await getWorkbenchApi().readTextFile(generatedPngPath);
+      setVisualImagePath(generatedPngPath);
+    } catch {
+      try {
+        await getWorkbenchApi().readTextFile(generatedSvgPath);
+        setVisualImagePath(generatedSvgPath);
+      } catch {
+        setVisualImagePath("");
+      }
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        setLoading(true);
+        const next = await refreshBootstrap();
+        if (!active) return;
+        if (!next.settings.projectRoot) {
+          setActiveModule("settings");
+        }
+        await hydrateProjectPreview(next.projects[0]?.id ?? "", next);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        setError(humanizeErrorMessage(message));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    void hydrateProjectPreview(selectedProjectId, bootstrap);
+  }, [selectedProjectId, bootstrap, translationLanguage, visualKind]);
+
+  async function withBusy<T>(label: string, action: () => Promise<T>) {
+    try {
+      setBusyLabel(label);
+      setError("");
+      return await action();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(humanizeErrorMessage(message));
+      throw cause;
+    } finally {
+      setBusyLabel("");
+    }
+  }
+
+  async function handleSaveSettings() {
+    await withBusy("正在保存设置", async () => {
+      const sanitized: AppSettings = {
+        projectRoot: settingsDraft.projectRoot.trim(),
+        providers: settingsDraft.providers
+          .filter((p) => (p.apiKey ?? "").trim() || p.model?.trim() || p.endpoint?.trim())
+          .map((p, i) => ({
+            ...p,
+            id: p.id.trim() || `provider-${i + 1}`,
+            label: defaultProviderLabel(p, i)
+          })),
+        imageProviders: settingsDraft.imageProviders
+          .filter((p) => (p.apiKey ?? "").trim() || p.model?.trim() || p.endpoint?.trim())
+          .map((p, i) => ({
+            ...p,
+            id: p.id.trim() || `image-provider-${i + 1}`,
+            label: defaultImageProviderLabel(p, i)
+          })),
+        imagineRunner: settingsDraft.imagineRunner,
+        extensions: settingsDraft.extensions.filter((e) => e.url.trim())
+      };
+
+      await getWorkbenchApi().saveSettings(sanitized);
+      const next = await refreshBootstrap(selectedProjectId);
+      setTranslationProviderId(initialProviderId(next.settings));
+      setVisualProviderId(initialImageProviderId(next.settings));
+      if (next.settings.projectRoot.trim()) {
+        setActiveModule("library");
+      }
+    });
+  }
+
+  async function handleCreateProject() {
+    await withBusy("正在创建内容", async () => {
+      const project = await getWorkbenchApi().createProject({
+        name: newProjectName,
+        primaryLanguage: newProjectLanguage
+      });
+      const next = await refreshBootstrap(project.id);
+      setSelectedProjectId(project.id);
+      setActiveModule("import");
+    });
+  }
+
+  async function handlePickMarkdown() {
+    const picked = await getWorkbenchApi().pickMarkdownFile();
+    if (!picked) return;
+    setPickedFilePath(picked.path);
+    setSourceMode("markdown");
+    setSourceText(picked.content);
+  }
+
+  async function handlePickProjectDirectory() {
+    const picked = await getWorkbenchApi().pickProjectDirectory();
+    if (!picked) return;
+    setSettingsDraft((current) => ({ ...current, projectRoot: picked.path }));
+  }
+
+  function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible") {
+    setSettingsDraft((current) => {
+      const nextProviders = [...current.providers];
+      nextProviders[0] = buildProviderPreset(template, 0);
+      return { ...current, providers: nextProviders };
+    });
+    setTranslationProviderId("provider-1");
+    setActiveSettingsSection("llm");
+  }
+
+  function applyImageProviderPreset(template: "google-gemini" | "openai-images" | "openai-compatible") {
+    setSettingsDraft((current) => {
+      const nextProviders = [...current.imageProviders];
+      nextProviders[0] = buildImageProviderPreset(template, 0);
+      return { ...current, imageProviders: nextProviders };
+    });
+    setVisualProviderId("image-provider-1");
+    setActiveSettingsSection("image");
+  }
+
+  async function ingestProjectSource(input: { type: ImportMode; content?: string; url?: string }) {
+    await withBusy("正在导入内容", async () => {
+      const result =
+        input.type === "url"
+          ? await getWorkbenchApi().ingestSource({
+              projectId: selectedProjectId,
+              type: "url",
+              url: input.url?.trim() || ""
+            })
+          : await getWorkbenchApi().ingestSource({
+              projectId: selectedProjectId,
+              type: input.type,
+              content: input.content || ""
+            });
+
+      const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
+      setNormalizedPreview(normalized);
+      await refreshBootstrap(selectedProjectId);
+      setActiveModule("normalize");
+    });
+  }
+
+  async function handleIngestSource() {
+    await ingestProjectSource(
+      sourceMode === "url"
+        ? { type: "url", url: sourceUrl }
+        : { type: sourceMode, content: sourceText }
+    );
+  }
+
+  async function handlePickMarkdownAndIngest() {
+    const picked = await getWorkbenchApi().pickMarkdownFile();
+    if (!picked) return;
+    setPickedFilePath(picked.path);
+    setSourceMode("markdown");
+    setSourceText(picked.content);
+    await ingestProjectSource({ type: "markdown", content: picked.content });
+  }
+
+  async function handleTranslate() {
+    if (!selectedProjectId || !translationProviderId) return;
+    await withBusy("正在翻译内容", async () => {
+      const result = await getWorkbenchApi().translateProject({
+        projectId: selectedProjectId,
+        providerId: translationProviderId,
+        targetLanguage: translationLanguage,
+        mode: translationMode
+      });
+      const translated = await getWorkbenchApi().readTextFile(result.outputPath);
+      setTranslationPreview(translated);
+      setExportLanguage(translationLanguage);
+      await refreshBootstrap(selectedProjectId);
+    });
+  }
+
+  async function handleGenerateVisual() {
+    if (!selectedProjectId) return;
+    setError("");
+    try {
+      setBusyLabel("正在准备提示词...");
+      const resolvedPreset = resolveVisualPreset(visualPreset);
+      setBusyLabel("图片生成中，通常需要 15-60 秒...");
+      const result = await getWorkbenchApi().generateVisual({
+        projectId: selectedProjectId,
+        kind: visualKind,
+        providerId: visualProviderId || undefined,
+        options: {
+          mood: resolvedPreset.mood,
+          style: resolvedPreset.style,
+          cardCount: Number.parseInt(visualCardCount, 10) || 6
+        }
+      });
+      setBusyLabel("正在保存结果...");
+      const prompt = await getWorkbenchApi().readTextFile(result.promptPath);
+      setVisualPromptPreview(prompt);
+      setVisualPreviewPath(result.previewPath);
+      setVisualImagePath(result.imagePath);
+      await refreshBootstrap(selectedProjectId);
+      setActiveModule("publish");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(humanizeErrorMessage(message));
+    } finally {
+      setBusyLabel("");
+    }
+  }
+
+  async function handleExportHtml() {
+    if (!selectedProjectId) return;
+    await withBusy("正在导出网页结果", async () => {
+      const result = await getWorkbenchApi().exportHtml({
+        projectId: selectedProjectId,
+        language: exportLanguage === "source" ? undefined : exportLanguage
+      });
+      setHtmlExportPath(result.outputPath);
+      await refreshBootstrap(selectedProjectId);
+    });
+  }
+
+  async function handleGenerateSettingsTestImage() {
+    const providerId = visualProviderId || settingsDraft.imageProviders[0]?.id;
+    if (!providerId) {
+      setError("请先连接一个出图服务。");
+      return;
+    }
+    const result = await withBusy("正在生成测试图", () =>
+      getWorkbenchApi().generateTestImage({ providerId, prompt: settingsTestPrompt })
+    );
+    setSettingsTestImagePath(result.outputPath);
+  }
+
+  function updateProvider(index: number, patch: Partial<ProviderSecretConfig>) {
+    setSettingsDraft((current) => ({
+      ...current,
+      providers: current.providers.map((p, i) => (i === index ? { ...p, ...patch } : p))
+    }));
+  }
+
+  function updateImageProvider(index: number, patch: Partial<ImageProviderSecretConfig>) {
+    setSettingsDraft((current) => ({
+      ...current,
+      imageProviders: current.imageProviders.map((p, i) => (i === index ? { ...p, ...patch } : p))
+    }));
+  }
+
+  function updateImagineRunner(patch: Partial<NonNullable<AppSettings["imagineRunner"]>>) {
+    setSettingsDraft((current) => ({
+      ...current,
+      imagineRunner: { ...(current.imagineRunner ?? imagineRunnerTemplate()), ...patch }
+    }));
+  }
+
+  function updateExtension(index: number, url: string) {
+    setSettingsDraft((current) => ({
+      ...current,
+      extensions: current.extensions.map((e, i) => (i === index ? { ...e, url } : e))
+    }));
+  }
+
+  const readyProviderCount = bootstrap?.environment.providers.readyCount ?? 0;
+  const readyImageProviderCount = bootstrap?.environment.imageProviders.readyCount ?? 0;
+
+  const selectedImageProviderDraft =
+    settingsDraft.imageProviders.find((p) => p.id === visualProviderId) ??
+    settingsDraft.imageProviders[0] ??
+    null;
+
+  if (loading) {
+    return (
+      <div className="splash-screen">
+        <div className="splash-card">
+          <p className="eyebrow">内容工作台</p>
+          <h1>正在启动</h1>
+          <p>正在加载项目和环境...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <nav className="module-rail">
+        {MODULES.map((m) => (
+          <button
+            key={m.id}
+            className={`module-btn ${activeModule === m.id ? "active" : ""}`}
+            onClick={() => setActiveModule(m.id)}
+            title={m.label}
+          >
+            <span className="module-icon">{m.icon}</span>
+            <span className="module-label">{m.label}</span>
+          </button>
+        ))}
+        <div className="rail-spacer" />
+        <button
+          className={`module-btn ${activeModule === "settings" ? "active" : ""}`}
+          onClick={() => setActiveModule("settings")}
+          title="设置"
+        >
+          <span className="module-icon">⚙</span>
+          <span className="module-label">设置</span>
+        </button>
+        <div className="connection-dots">
+          <span className={readyProviderCount > 0 ? "cdot on" : "cdot"} title="AI 连接" />
+          <span className={readyImageProviderCount > 0 ? "cdot on" : "cdot"} title="出图服务" />
+        </div>
+      </nav>
+
+      <main className="module-stage">
+        {busyLabel && <div className="busy-banner">{busyLabel}</div>}
+        {error && (
+          <div className="error-banner">
+            <span>{error}</span>
+            <button className="error-dismiss" onClick={() => setError("")}>✕</button>
+          </div>
+        )}
+
+        <div className="module-content" key={activeModule}>
+          {activeModule === "library" && (
+            <LibraryModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              search={search}
+              newProjectName={newProjectName}
+              newProjectLanguage={newProjectLanguage}
+              normalizedPreview={normalizedPreview}
+              visualImagePath={visualImagePath}
+              htmlExportPath={htmlExportPath}
+              onSearchChange={setSearch}
+              onNewProjectNameChange={setNewProjectName}
+              onNewProjectLanguageChange={setNewProjectLanguage}
+              onCreateProject={() => void handleCreateProject()}
+              onSelectProject={setSelectedProjectId}
+              onRevealProject={(path) => void getWorkbenchApi().revealPath(path)}
+              onGoImport={() => setActiveModule("import")}
+              onGoNormalize={() => setActiveModule("normalize")}
+              onGoVisual={() => setActiveModule("visual")}
+              onGoPublish={() => setActiveModule("publish")}
+            />
+          )}
+
+          {activeModule === "import" && (
+            <ImportModule
+              selectedProjectId={selectedProjectId}
+              sourceMode={sourceMode}
+              sourceText={sourceText}
+              sourceUrl={sourceUrl}
+              pickedFilePath={pickedFilePath}
+              onSourceModeChange={setSourceMode}
+              onSourceTextChange={setSourceText}
+              onSourceUrlChange={setSourceUrl}
+              onPickMarkdown={() => void handlePickMarkdown()}
+              onPickMarkdownAndIngest={() => void handlePickMarkdownAndIngest()}
+              onIngestSource={() => void handleIngestSource()}
+            />
+          )}
+
+          {activeModule === "normalize" && (
+            <NormalizeModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              normalizedPreview={normalizedPreview}
+              translationPreview={translationPreview}
+              translationProviderId={translationProviderId}
+              translationLanguage={translationLanguage}
+              translationMode={translationMode}
+              onSelectProject={setSelectedProjectId}
+              onTranslationProviderChange={setTranslationProviderId}
+              onTranslationLanguageChange={setTranslationLanguage}
+              onTranslationModeChange={setTranslationMode}
+              onTranslate={() => void handleTranslate()}
+            />
+          )}
+
+          {activeModule === "visual" && (
+            <VisualModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              visualKind={visualKind}
+              visualProviderId={visualProviderId}
+              visualPreset={visualPreset}
+              visualCardCount={visualCardCount}
+              visualImagePath={visualImagePath}
+              visualPreviewPath={visualPreviewPath}
+              visualPromptPreview={visualPromptPreview}
+              onSelectProject={setSelectedProjectId}
+              onVisualKindChange={setVisualKind}
+              onVisualProviderChange={setVisualProviderId}
+              onVisualPresetChange={setVisualPreset}
+              onVisualCardCountChange={setVisualCardCount}
+              onGenerateVisual={() => void handleGenerateVisual()}
+            />
+          )}
+
+          {activeModule === "publish" && (
+            <PublishModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              normalizedPreview={normalizedPreview}
+              translationPreview={translationPreview}
+              translationLanguage={translationLanguage}
+              visualImagePath={visualImagePath}
+              htmlExportPath={htmlExportPath}
+              exportLanguage={exportLanguage}
+              onSelectProject={setSelectedProjectId}
+              onExportLanguageChange={setExportLanguage}
+              onExportHtml={() => void handleExportHtml()}
+              onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
+              onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
+            />
+          )}
+
+          {activeModule === "settings" && (
+            <SettingsModule
+              bootstrap={bootstrap}
+              settingsDraft={settingsDraft}
+              activeSection={activeSettingsSection}
+              selectedImageProvider={selectedImageProviderDraft}
+              settingsTestPrompt={settingsTestPrompt}
+              settingsTestImagePath={settingsTestImagePath}
+              onSectionChange={setActiveSettingsSection}
+              onSettingsChange={setSettingsDraft}
+              onPickProjectDirectory={() => handlePickProjectDirectory()}
+              onApplyProviderPreset={applyProviderPreset}
+              onApplyImageProviderPreset={applyImageProviderPreset}
+              onProviderChange={updateProvider}
+              onImageProviderChange={updateImageProvider}
+              onImagineRunnerChange={updateImagineRunner}
+              onExtensionChange={updateExtension}
+              onAddProvider={() =>
+                setSettingsDraft((current) => ({
+                  ...current,
+                  providers: [...current.providers, providerTemplate(current.providers.length + 1)]
+                }))
+              }
+              onAddImageProvider={() =>
+                setSettingsDraft((current) => ({
+                  ...current,
+                  imageProviders: [
+                    ...current.imageProviders,
+                    imageProviderTemplate(current.imageProviders.length + 1)
+                  ]
+                }))
+              }
+              onAddExtension={() =>
+                setSettingsDraft((current) => ({
+                  ...current,
+                  extensions: [...current.extensions, extensionTemplate(current.extensions.length + 1)]
+                }))
+              }
+              onSaveSettings={() => void handleSaveSettings()}
+              onSettingsTestPromptChange={setSettingsTestPrompt}
+              onGenerateSettingsTestImage={() => void handleGenerateSettingsTestImage()}
+              onOpenImageSettings={() => setActiveSettingsSection("image")}
+              onOpenLlmSettings={() => setActiveSettingsSection("llm")}
+            />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

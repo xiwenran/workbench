@@ -1,0 +1,228 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+
+import {
+  WorkbenchService,
+  importBaoyuSkillsFromLocalCheckout,
+  importBaoyuImageGenFromLocalCheckout
+} from "../../../packages/core/src/index.js";
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const isDev = !app.isPackaged;
+let service: WorkbenchService | null = null;
+
+function getService() {
+  if (!service) {
+    throw new Error("Workbench service is not ready yet");
+  }
+
+  return service;
+}
+
+function createWorkbenchService() {
+  const defaultProjectRoot = path.join(app.getPath("documents"), "Content Workbench Projects");
+  service = new WorkbenchService({
+    appDataDir: app.getPath("userData"),
+    projectsRoot: defaultProjectRoot,
+    workspaceRoot: process.cwd(),
+    environmentCandidates: {
+      bun: ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun"],
+      node: [process.execPath, "/opt/homebrew/bin/node", "/usr/local/bin/node"],
+      chrome: [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium"
+      ]
+    }
+  });
+}
+
+async function ensureDefaultSettings() {
+  const defaultProjectRoot = path.join(app.getPath("documents"), "Content Workbench Projects");
+  const settings = await getService().loadSettings();
+  if (settings.projectRoot) {
+    return;
+  }
+
+  await getService().saveSettings({
+    projectRoot: defaultProjectRoot,
+    providers: settings.providers,
+    imageProviders: settings.imageProviders,
+    imagineRunner: settings.imagineRunner,
+    extensions: settings.extensions
+  });
+}
+
+function manifestUrlFromBase(baseUrl: string) {
+  const normalized = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return new URL("manifest", normalized).toString();
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1560,
+    height: 980,
+    minWidth: 1180,
+    minHeight: 760,
+    titleBarStyle: "hiddenInset",
+    backgroundColor: "#ffffff",
+    webPreferences: {
+      preload: path.join(currentDir, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+
+  if (isDev) {
+    void win.loadURL("http://localhost:5173");
+  } else {
+    void win.loadFile(path.resolve(currentDir, "../renderer/index.html"));
+  }
+}
+
+ipcMain.handle("workbench:bootstrap", async () => {
+  await ensureDefaultSettings();
+  return getService().getBootstrapState();
+});
+
+ipcMain.handle("workbench:save-settings", async (_event, input) => {
+  const saved = await getService().saveSettings(input);
+  return saved;
+});
+
+ipcMain.handle("workbench:create-project", async (_event, input) => {
+  return getService().createProject(input);
+});
+
+ipcMain.handle("workbench:run-demo-flow", async (_event, input) => {
+  return getService().runDemoFlow(input);
+});
+
+ipcMain.handle("workbench:seed-demo-project", async (_event, projectId: string) => {
+  return getService().seedDemoProject(projectId);
+});
+
+ipcMain.handle("workbench:ingest-source", async (_event, input) => {
+  return getService().ingestSource(input);
+});
+
+ipcMain.handle("workbench:export-html", async (_event, input) => {
+  return getService().exportHtml(input);
+});
+
+ipcMain.handle("workbench:translate-project", async (_event, input) => {
+  return getService().translateProject(input);
+});
+
+ipcMain.handle("workbench:generate-visual", async (_event, input) => {
+  return getService().generateVisual(input);
+});
+
+ipcMain.handle("workbench:generate-test-image", async (_event, input) => {
+  return getService().generateTestImage(input);
+});
+
+ipcMain.handle("workbench:smoke-test-imagine-runner", async () => {
+  return getService().smokeTestImagineRunner();
+});
+
+ipcMain.handle("workbench:register-extension", async (_event, url: string) => {
+  await getService().registerExtension({
+    url,
+    loader: async () => {
+      const response = await fetch(manifestUrlFromBase(url));
+      if (!response.ok) {
+        throw new Error(`Failed to load manifest from ${url}: ${response.status}`);
+      }
+
+      return response.json();
+    }
+  });
+});
+
+ipcMain.handle("workbench:pick-markdown-file", async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ["openFile"],
+    filters: [
+      { name: "Markdown", extensions: ["md", "markdown", "txt"] }
+    ]
+  });
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return null;
+  }
+
+  const filePath = result.filePaths[0]!;
+  const content = await fs.readFile(filePath, "utf8");
+  return {
+    path: filePath,
+    content
+  };
+});
+
+ipcMain.handle("workbench:pick-project-directory", async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ["openDirectory", "createDirectory"]
+  });
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return null;
+  }
+
+  return {
+    path: result.filePaths[0]!
+  };
+});
+
+ipcMain.handle("workbench:read-text-file", async (_event, filePath: string) => {
+  return fs.readFile(filePath, "utf8");
+});
+
+ipcMain.handle("workbench:reveal-path", async (_event, filePath: string) => {
+  const stat = await fs.stat(filePath).catch(() => null);
+  if (!stat) {
+    throw new Error(`Path not found: ${filePath}`);
+  }
+
+  if (stat.isDirectory()) {
+    await shell.openPath(filePath);
+    return;
+  }
+
+  shell.showItemInFolder(filePath);
+});
+
+ipcMain.handle("workbench:import-vendored-baoyu-image-gen", async (_event, sourceRoot: string) => {
+  return importBaoyuImageGenFromLocalCheckout({
+    sourceRoot,
+    workspaceRoot: process.cwd()
+  });
+});
+
+ipcMain.handle("workbench:import-vendored-baoyu-skills", async (_event, sourceRoot: string) => {
+  return importBaoyuSkillsFromLocalCheckout({
+    sourceRoot,
+    workspaceRoot: process.cwd()
+  });
+});
+
+app.whenReady().then(async () => {
+  createWorkbenchService();
+  await ensureDefaultSettings();
+  createWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});

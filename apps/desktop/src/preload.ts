@@ -1,0 +1,29 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+import type { AppSettings } from "../../../packages/core/src/index.js";
+import type { WorkbenchApi } from "./shared/contracts.js";
+
+const api: WorkbenchApi = {
+  bootstrap: () => ipcRenderer.invoke("workbench:bootstrap"),
+  saveSettings: (input: AppSettings) => ipcRenderer.invoke("workbench:save-settings", input),
+  createProject: (input) => ipcRenderer.invoke("workbench:create-project", input),
+  runDemoFlow: (input) => ipcRenderer.invoke("workbench:run-demo-flow", input),
+  seedDemoProject: (projectId) => ipcRenderer.invoke("workbench:seed-demo-project", projectId),
+  ingestSource: (input) => ipcRenderer.invoke("workbench:ingest-source", input),
+  exportHtml: (input) => ipcRenderer.invoke("workbench:export-html", input),
+  translateProject: (input) => ipcRenderer.invoke("workbench:translate-project", input),
+  generateVisual: (input) => ipcRenderer.invoke("workbench:generate-visual", input),
+  generateTestImage: (input) => ipcRenderer.invoke("workbench:generate-test-image", input),
+  smokeTestImagineRunner: () => ipcRenderer.invoke("workbench:smoke-test-imagine-runner"),
+  registerExtension: (url) => ipcRenderer.invoke("workbench:register-extension", url),
+  pickMarkdownFile: () => ipcRenderer.invoke("workbench:pick-markdown-file"),
+  pickProjectDirectory: () => ipcRenderer.invoke("workbench:pick-project-directory"),
+  readTextFile: (filePath) => ipcRenderer.invoke("workbench:read-text-file", filePath),
+  revealPath: (filePath) => ipcRenderer.invoke("workbench:reveal-path", filePath),
+  importVendoredBaoyuSkills: (sourceRoot) =>
+    ipcRenderer.invoke("workbench:import-vendored-baoyu-skills", sourceRoot),
+  importVendoredBaoyuImageGen: (sourceRoot) =>
+    ipcRenderer.invoke("workbench:import-vendored-baoyu-image-gen", sourceRoot)
+};
+
+contextBridge.exposeInMainWorld("contentWorkbench", api);

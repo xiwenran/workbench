@@ -1,0 +1,141 @@
+import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
+
+type ImportMode = "text" | "markdown" | "url";
+
+const METHODS = [
+  { id: "text" as const, label: "粘贴文字", icon: "📝", desc: "直接粘贴文章内容", available: true },
+  { id: "markdown" as const, label: "本地文件", icon: "📂", desc: "从本地选择 Markdown 文件", available: true },
+  { id: "url" as const, label: "网页链接", icon: "🔗", desc: "输入网址自动抓取正文", available: true },
+  { id: "youtube" as const, label: "YouTube", icon: "🎬", desc: "提取视频字幕内容", available: false },
+  { id: "x" as const, label: "X 帖子", icon: "𝕏", desc: "转换 X 帖子为正文", available: false },
+];
+
+export function ImportModule(props: {
+  selectedProjectId: string;
+  sourceMode: ImportMode;
+  sourceText: string;
+  sourceUrl: string;
+  pickedFilePath: string;
+  onSourceModeChange: (mode: ImportMode) => void;
+  onSourceTextChange: (value: string) => void;
+  onSourceUrlChange: (value: string) => void;
+  onPickMarkdown: () => void;
+  onPickMarkdownAndIngest: () => void;
+  onIngestSource: () => void;
+}) {
+  const hasProject = Boolean(props.selectedProjectId);
+  const noProjectHint = !hasProject ? (
+    <p className="settings-hint">请先在「内容库」新建一条内容，再回来导入。</p>
+  ) : null;
+
+  return (
+    <div className="import-layout">
+      <div className="import-header">
+        <h2 className="module-title">导入</h2>
+        <p className="module-subtitle">选择一种方式将内容导入工作台</p>
+      </div>
+
+      {/* 方式选择卡片行 */}
+      <div className="skill-row">
+        {METHODS.map((method) => (
+          <button
+            key={method.id}
+            className={[
+              "skill-card",
+              method.available && props.sourceMode === method.id ? "active" : "",
+              !method.available ? "coming" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            onClick={() => {
+              if (method.available) props.onSourceModeChange(method.id as ImportMode);
+            }}
+            disabled={!method.available}
+            title={method.desc}
+          >
+            <span className="skill-icon">{method.icon}</span>
+            <span className="skill-name">{method.label}</span>
+            {!method.available && <ComingSoonBadge />}
+          </button>
+        ))}
+      </div>
+
+      {/* 操作面板 */}
+      <div className="skill-panel">
+        {props.sourceMode === "url" ? (
+          <div className="form-stack">
+            <label className="field-label">
+              网页链接
+              <input
+                value={props.sourceUrl}
+                onChange={(event) => props.onSourceUrlChange(event.target.value)}
+                placeholder="https://example.com/post"
+              />
+            </label>
+            <button
+              className="primary-button"
+              disabled={!hasProject || !props.sourceUrl.trim()}
+              onClick={props.onIngestSource}
+            >
+              抓取并整理
+            </button>
+            {noProjectHint}
+          </div>
+        ) : props.sourceMode === "markdown" ? (
+          <div className="form-stack">
+            <div className="file-pick-row">
+              <button className="ghost-button" onClick={props.onPickMarkdown}>
+                选择本地文件
+              </button>
+              <button
+                className="ghost-button"
+                disabled={!hasProject}
+                onClick={props.onPickMarkdownAndIngest}
+              >
+                选好后直接导入
+              </button>
+            </div>
+            {props.pickedFilePath ? (
+              <p className="picked-file-path">{props.pickedFilePath}</p>
+            ) : (
+              <p className="muted" style={{ fontSize: "12px" }}>还没有选择文件</p>
+            )}
+            {props.sourceText && (
+              <div className="preview-area" style={{ maxHeight: "200px" }}>
+                <pre className="content-preview">{props.sourceText.slice(0, 600)}{props.sourceText.length > 600 ? "…" : ""}</pre>
+              </div>
+            )}
+            <button
+              className="primary-button"
+              disabled={!hasProject || !props.sourceText.trim()}
+              onClick={props.onIngestSource}
+            >
+              导入并整理
+            </button>
+            {noProjectHint}
+          </div>
+        ) : (
+          <div className="form-stack">
+            <label className="field-label">
+              粘贴内容
+              <textarea
+                rows={12}
+                value={props.sourceText}
+                onChange={(event) => props.onSourceTextChange(event.target.value)}
+                placeholder="在这里粘贴文章、提纲或文稿内容…"
+              />
+            </label>
+            <button
+              className="primary-button"
+              disabled={!hasProject || !props.sourceText.trim()}
+              onClick={props.onIngestSource}
+            >
+              开始整理内容
+            </button>
+            {noProjectHint}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

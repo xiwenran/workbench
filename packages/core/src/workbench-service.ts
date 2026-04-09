@@ -1,0 +1,708 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import { htmlToMarkdown, markdownToHtml, normalizeMarkdown } from "./content-workflows.js";
+import {
+  buildBaoyuImagineSmokeCommand,
+  createBaoyuImagineRunner
+} from "./baoyu-imagine-runner.js";
+import {
+  getVendoredBaoyuImageGenStatus,
+  getVendoredBaoyuImagineStatus
+} from "./baoyu-skill-vendor.js";
+import { inspectEnvironment } from "./environment.js";
+import { ExtensionRegistry } from "./extension-registry.js";
+import { createImageProvider } from "./image-provider-factory.js";
+import { createChatProvider } from "./provider-factory.js";
+import { ProjectStore } from "./project-store.js";
+import { SettingsStore } from "./settings-store.js";
+import { executeShellCommand } from "./system-shell.js";
+import { TaskEngine } from "./task-engine.js";
+import { TranslationWorkflow } from "./translation-workflow.js";
+import type {
+  AppSettings,
+  ChatProvider,
+  EnvironmentSnapshot,
+  ExtensionManifest,
+  ImageProvider,
+  ImagineRunner,
+  ProjectRecord,
+  ProviderConfig,
+  TaskRecord
+} from "./types.js";
+import { buildVisualPrompt } from "./visual-workflow.js";
+
+interface WorkbenchServiceOptions {
+  appDataDir: string;
+  projectsRoot: string;
+  workspaceRoot?: string;
+  fetchUrl?: (url: string) => Promise<string>;
+  chatProviders?: Record<string, ChatProvider>;
+  imageProviders?: Record<string, ImageProvider>;
+  imagineRunner?: ImagineRunner;
+  shellExec?: typeof executeShellCommand;
+  environmentCandidates?: {
+    bun?: string[];
+    node?: string[];
+    chrome?: string[];
+  };
+}
+
+interface CreateProjectInput {
+  name: string;
+  primaryLanguage: string;
+}
+
+type SourceInput =
+  | {
+      projectId: string;
+      type: "text" | "markdown";
+      content: string;
+    }
+  | {
+      projectId: string;
+      type: "url";
+      url: string;
+    };
+
+interface ExportHtmlInput {
+  projectId: string;
+  language?: string;
+}
+
+interface TranslateProjectInput {
+  projectId: string;
+  providerId: string;
+  targetLanguage: string;
+  mode: "quick" | "standard" | "refined";
+}
+
+interface GenerateVisualInput {
+  projectId: string;
+  kind: "cover" | "infographic" | "xhs";
+  providerId?: string;
+  options?: {
+    mood?: string;
+    style?: string;
+    cardCount?: number;
+  };
+}
+
+interface GenerateTestImageInput {
+  providerId: string;
+  prompt: string;
+}
+
+interface RunDemoFlowInput {
+  imageProviderId?: string;
+}
+
+interface RegisterExtensionInput {
+  url: string;
+  loader: () => Promise<ExtensionManifest>;
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "project";
+}
+
+function parseFrontmatter(markdown: string) {
+  const match = markdown.match(/^---\n([\s\S]*?)\n---\n?/);
+  const body = match ? markdown.slice(match[0].length).trim() : markdown.trim();
+  const fields = new Map<string, string>();
+
+  if (match) {
+    for (const line of match[1].split("\n")) {
+      const [key, ...rest] = line.split(":");
+      if (!key || rest.length === 0) {
+        continue;
+      }
+
+      fields.set(key.trim(), rest.join(":").trim());
+    }
+  }
+
+  return {
+    title: fields.get("title") ?? "Untitled",
+    summary: fields.get("summary") ?? "",
+    body
+  };
+}
+
+function buildPreviewSvg(title: string, summary: string, kind: GenerateVisualInput["kind"]) {
+  const accent = kind === "cover" ? "#d97706" : kind === "infographic" ? "#0f766e" : "#be123c";
+  const subtitle = summary.slice(0, 120) || "Content Workbench preview";
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f4efe4"/>
+      <stop offset="100%" stop-color="#efe5d0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <circle cx="1320" cy="140" r="180" fill="${accent}" fill-opacity="0.18"/>
+  <rect x="88" y="84" width="1424" height="732" rx="44" fill="#fffdfa" stroke="#1f2937" stroke-opacity="0.14"/>
+  <text x="132" y="180" font-family="Avenir Next, Helvetica Neue, sans-serif" font-size="28" letter-spacing="4" fill="${accent}">
+    CONTENT WORKBENCH / ${kind.toUpperCase()}
+  </text>
+  <text x="132" y="310" font-family="Iowan Old Style, Georgia, serif" font-size="82" fill="#111827">
+    ${escapeXml(title)}
+  </text>
+  <text x="132" y="420" font-family="Avenir Next, Helvetica Neue, sans-serif" font-size="36" fill="#374151">
+    ${escapeXml(subtitle)}
+  </text>
+  <rect x="132" y="492" width="320" height="8" rx="4" fill="${accent}"/>
+</svg>`;
+}
+
+function escapeXml(input: string) {
+  return input
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function buildImagineRunnerEnv(imageProvider: {
+  kind: "openai-images" | "google-images";
+  apiKey?: string;
+  endpoint?: string;
+  model?: string;
+}) {
+  if (imageProvider.kind === "google-images") {
+    return {
+      GOOGLE_API_KEY: imageProvider.apiKey,
+      GEMINI_API_KEY: imageProvider.apiKey,
+      GOOGLE_BASE_URL: imageProvider.endpoint,
+      GOOGLE_IMAGE_MODEL: imageProvider.model
+    };
+  }
+
+  return {
+    OPENAI_API_KEY: imageProvider.apiKey,
+    OPENAI_BASE_URL: imageProvider.endpoint,
+    OPENAI_IMAGE_MODEL: imageProvider.model
+  };
+}
+
+function buildDemoMarkdown() {
+  return `# 内容工作台演示项目
+
+这一篇内容用来验证软件是否已经可以正常产出结果。
+
+## 这次要测试什么
+
+- 把一篇内容整理成多种产物
+- 生成适合封面图的视觉提示
+- 导出一份可以预览的 HTML
+
+## 推荐测试顺序
+
+先导入这篇演示内容，再去视觉生成里做一张封面图，最后去导出产物里预览 HTML。
+`;
+}
+
+export class WorkbenchService {
+  #projectStore: ProjectStore;
+  #appDataDir: string;
+  #defaultProjectsRoot: string;
+  #projectStoreRoot: string;
+  #workspaceRoot: string;
+  #settingsStore: SettingsStore;
+  #taskEngine: TaskEngine;
+  #extensionRegistry: ExtensionRegistry;
+  #fetchUrl?: (url: string) => Promise<string>;
+  #chatProviders: Record<string, ChatProvider>;
+  #imageProviders: Record<string, ImageProvider>;
+  #imagineRunner?: ImagineRunner;
+  #shellExec: typeof executeShellCommand;
+  #environmentCandidates?: WorkbenchServiceOptions["environmentCandidates"];
+
+  constructor(options: WorkbenchServiceOptions) {
+    this.#appDataDir = options.appDataDir;
+    this.#defaultProjectsRoot = options.projectsRoot;
+    this.#projectStoreRoot = options.projectsRoot;
+    this.#workspaceRoot = options.workspaceRoot ?? process.cwd();
+    this.#projectStore = new ProjectStore({
+      appDataDir: this.#appDataDir,
+      projectsRoot: this.#projectStoreRoot
+    });
+    this.#settingsStore = new SettingsStore({
+      appDataDir: options.appDataDir
+    });
+    this.#taskEngine = new TaskEngine();
+    this.#extensionRegistry = new ExtensionRegistry();
+    this.#fetchUrl = options.fetchUrl;
+    this.#chatProviders = options.chatProviders ?? {};
+    this.#imageProviders = options.imageProviders ?? {};
+    this.#imagineRunner = options.imagineRunner;
+    this.#shellExec = options.shellExec ?? executeShellCommand;
+    this.#environmentCandidates = options.environmentCandidates;
+  }
+
+  async createProject(input: CreateProjectInput): Promise<ProjectRecord> {
+    const store = await this.#resolveProjectStore();
+    return store.createProject(input);
+  }
+
+  async listProjects(query?: { query?: string; status?: ProjectRecord["status"] }) {
+    return this.#projectStore.listProjects(query);
+  }
+
+  async getProject(projectId: string): Promise<ProjectRecord> {
+    return this.#projectStore.getProject(projectId);
+  }
+
+  async refreshProject(projectId: string): Promise<ProjectRecord> {
+    return this.#projectStore.refreshProject(projectId);
+  }
+
+  async loadSettings(): Promise<AppSettings> {
+    return this.#settingsStore.load();
+  }
+
+  async saveSettings(input: AppSettings): Promise<AppSettings> {
+    const saved = await this.#settingsStore.save(input);
+    await this.#resolveProjectStore(saved.projectRoot);
+    return saved;
+  }
+
+  async inspectEnvironment(): Promise<EnvironmentSnapshot> {
+    const settings = await this.loadSettings();
+    const providers: ProviderConfig[] = settings.providers.map((provider) => ({
+      id: provider.id,
+      kind: provider.kind,
+      hasCredential: Boolean(provider.apiKey)
+    }));
+    const imageProviders = settings.imageProviders.map((provider) => ({
+      id: provider.id,
+      kind: provider.kind,
+      hasCredential: Boolean(provider.apiKey)
+    }));
+
+    return inspectEnvironment({
+      candidates: this.#environmentCandidates,
+      providers,
+      imageProviders
+    });
+  }
+
+  async ingestSource(input: SourceInput): Promise<{
+    sourcePath: string;
+    normalizedPath: string;
+    sourceMarkdown: string;
+  }> {
+    const project = await this.getProject(input.projectId);
+    let sourceMarkdown = "";
+
+    if (input.type === "url") {
+      const html = await this.#loadUrl(input.url);
+      sourceMarkdown = htmlToMarkdown(html);
+      await fs.writeFile(path.join(project.path, "sources", "source.url"), `${input.url}\n`, "utf8");
+    } else {
+      sourceMarkdown = input.content.trim();
+    }
+
+    const sourcePath = path.join(project.path, "sources", "source.md");
+    const normalizedPath = path.join(project.path, "content", "normalized.md");
+    const normalized = normalizeMarkdown({
+      content: sourceMarkdown,
+      fallbackSlug: slugify(project.name)
+    });
+
+    await fs.writeFile(sourcePath, `${sourceMarkdown.trim()}\n`, "utf8");
+    await fs.writeFile(normalizedPath, normalized, "utf8");
+
+    return {
+      sourcePath,
+      normalizedPath,
+      sourceMarkdown
+    };
+  }
+
+  async seedDemoProject(projectId: string): Promise<{
+    sourcePath: string;
+    normalizedPath: string;
+    sourceMarkdown: string;
+  }> {
+    return this.ingestSource({
+      projectId,
+      type: "markdown",
+      content: buildDemoMarkdown()
+    });
+  }
+
+  async runDemoFlow(input: RunDemoFlowInput = {}): Promise<{
+    project: ProjectRecord;
+    normalizedPath: string;
+    promptPath: string;
+    previewPath: string;
+    imagePath: string;
+    htmlPath: string;
+  }> {
+    const project = await this.createProject({
+      name: "内容工作台演示项目",
+      primaryLanguage: "zh-CN"
+    });
+    const seeded = await this.seedDemoProject(project.id);
+    const visual = await this.generateVisual({
+      projectId: project.id,
+      kind: "cover",
+      providerId: input.imageProviderId,
+      options: {
+        mood: "warm",
+        style: "editorial"
+      }
+    });
+    const html = await this.exportHtml({
+      projectId: project.id
+    });
+
+    return {
+      project,
+      normalizedPath: seeded.normalizedPath,
+      promptPath: visual.promptPath,
+      previewPath: visual.previewPath,
+      imagePath: visual.imagePath,
+      htmlPath: html.outputPath
+    };
+  }
+
+  async exportHtml(input: ExportHtmlInput): Promise<{ outputPath: string; task: TaskRecord }> {
+    const project = await this.getProject(input.projectId);
+    const markdownPath = input.language
+      ? path.join(project.path, "translations", input.language, "translation.md")
+      : path.join(project.path, "content", "normalized.md");
+
+    const task = await this.#taskEngine.enqueue({
+      type: "export",
+      title: `Export HTML for ${project.name}`,
+      run: async () => {
+        const markdown = await fs.readFile(markdownPath, "utf8");
+        const html = markdownToHtml(markdown);
+        const outputPath = path.join(project.path, "exports", "article.html");
+        await fs.writeFile(outputPath, html, "utf8");
+        return {
+          summary: "HTML export ready",
+          artifacts: [{ label: "HTML export", path: outputPath }]
+        };
+      }
+    });
+
+    return {
+      outputPath: task.artifacts[0]!.path,
+      task
+    };
+  }
+
+  async translateProject(input: TranslateProjectInput): Promise<{
+    outputPath: string;
+    chunks: string[];
+    task: TaskRecord;
+  }> {
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const provider =
+      this.#chatProviders[input.providerId] ??
+      (() => {
+        const config = settings.providers.find((item) => item.id === input.providerId);
+        return config ? createChatProvider(config) : undefined;
+      })();
+
+    if (!provider) {
+      throw new Error(`Unknown provider: ${input.providerId}`);
+    }
+
+    const sourceContent = await fs.readFile(
+      path.join(project.path, "content", "normalized.md"),
+      "utf8"
+    );
+    const workflow = new TranslationWorkflow({ provider });
+    let runResult: Awaited<ReturnType<TranslationWorkflow["run"]>> | undefined;
+
+    const task = await this.#taskEngine.enqueue({
+      type: "transform",
+      title: `Translate ${project.name} to ${input.targetLanguage}`,
+      run: async () => {
+        runResult = await workflow.run({
+          projectPath: project.path,
+          sourceContent,
+          sourceLanguage: project.primaryLanguage,
+          targetLanguage: input.targetLanguage,
+          mode: input.mode
+        });
+
+        return {
+          summary: `Translation ready: ${input.targetLanguage}`,
+          artifacts: [{ label: "Translation", path: runResult.outputPath }]
+        };
+      }
+    });
+
+    return {
+      outputPath: runResult!.outputPath,
+      chunks: runResult!.chunks,
+      task
+    };
+  }
+
+  async generateVisual(input: GenerateVisualInput): Promise<{
+    promptPath: string;
+    previewPath: string;
+    imagePath: string;
+    task: TaskRecord;
+  }> {
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const markdown = await fs.readFile(
+      path.join(project.path, "content", "normalized.md"),
+      "utf8"
+    );
+    const frontmatter = parseFrontmatter(markdown);
+    let promptPath = "";
+    let previewPath = "";
+    let imagePath = "";
+    let prompt = "";
+    const configuredRunner = settings.imagineRunner?.enabled
+      ? this.#imagineRunner ??
+        createBaoyuImagineRunner(settings.imagineRunner, this.#shellExec)
+      : undefined;
+    const resolvedProviderId = input.providerId ?? settings.imageProviders[0]?.id;
+    const resolvedImageProviderConfig = settings.imageProviders.find(
+      (item) => item.id === resolvedProviderId
+    );
+    const imageProvider =
+      (resolvedProviderId ? this.#imageProviders[resolvedProviderId] : undefined) ??
+      (() => {
+        return resolvedImageProviderConfig
+          ? createImageProvider(resolvedImageProviderConfig)
+          : undefined;
+      })();
+
+    if (!configuredRunner && (!imageProvider || !resolvedProviderId)) {
+      throw new Error("Unknown image provider");
+    }
+
+    const task = await this.#taskEngine.enqueue({
+      type: "generate",
+      title: `Generate ${input.kind} visual for ${project.name}`,
+      run: async () => {
+        const outputDir = path.join(project.path, "visual", input.kind);
+        await fs.mkdir(outputDir, { recursive: true });
+        prompt = buildVisualPrompt({
+          kind: input.kind,
+          title: frontmatter.title,
+          summary: frontmatter.summary,
+          body: frontmatter.body,
+          options: input.options
+        });
+        promptPath = path.join(outputDir, "prompt.txt");
+        previewPath = path.join(outputDir, "preview.svg");
+        await fs.writeFile(promptPath, prompt, "utf8");
+        await fs.writeFile(
+          previewPath,
+          buildPreviewSvg(frontmatter.title, frontmatter.summary, input.kind),
+          "utf8"
+        );
+        if (configuredRunner) {
+          const runner = this.#imagineRunner ??
+            createBaoyuImagineRunner(
+              settings.imagineRunner!,
+              (shellInput) =>
+                this.#shellExec({
+                  ...shellInput,
+                  env: resolvedImageProviderConfig
+                    ? buildImagineRunnerEnv(resolvedImageProviderConfig)
+                    : shellInput.env
+                })
+            );
+          const generated = await runner.generate({
+            prompt,
+            promptPath,
+            outputDir,
+            stem: "generated"
+          });
+          imagePath = generated.outputPath;
+          await fs.writeFile(imagePath, generated.binary);
+        } else {
+          const generated = await imageProvider!.generate({
+            prompt,
+            size: input.kind === "xhs" ? "1024x1536" : "1536x1024"
+          });
+          imagePath = path.join(outputDir, `generated.${generated.extension}`);
+          await fs.writeFile(imagePath, generated.binary);
+        }
+
+        return {
+          summary: `${input.kind} visual artifacts ready`,
+          artifacts: [
+            { label: "Prompt", path: promptPath },
+            { label: "Preview", path: previewPath },
+            { label: "Image", path: imagePath }
+          ]
+        };
+      }
+    });
+
+    return {
+      promptPath,
+      previewPath,
+      imagePath,
+      task
+    };
+  }
+
+  async generateTestImage(input: GenerateTestImageInput): Promise<{
+    outputPath: string;
+    providerId: string;
+    prompt: string;
+  }> {
+    const settings = await this.loadSettings();
+    const resolvedImageProviderConfig = settings.imageProviders.find(
+      (item) => item.id === input.providerId
+    );
+    const configuredRunner = settings.imagineRunner?.enabled
+      ? this.#imagineRunner ??
+        createBaoyuImagineRunner(
+          settings.imagineRunner,
+          (shellInput) =>
+            this.#shellExec({
+              ...shellInput,
+              env: resolvedImageProviderConfig
+                ? buildImagineRunnerEnv(resolvedImageProviderConfig)
+                : shellInput.env
+            })
+        )
+      : undefined;
+    const imageProvider =
+      this.#imageProviders[input.providerId] ??
+      (resolvedImageProviderConfig ? createImageProvider(resolvedImageProviderConfig) : undefined);
+
+    if (!configuredRunner && !imageProvider) {
+      throw new Error(`Unknown image provider: ${input.providerId}`);
+    }
+
+    const outputDir = path.join(this.#appDataDir, "smoke-tests", input.providerId);
+    await fs.mkdir(outputDir, { recursive: true });
+    const promptPath = path.join(outputDir, "prompt.txt");
+    await fs.writeFile(promptPath, `${input.prompt.trim()}\n`, "utf8");
+
+    if (configuredRunner) {
+      const generated = await configuredRunner.generate({
+        prompt: input.prompt,
+        promptPath,
+        outputDir,
+        stem: "generated"
+      });
+      await fs.writeFile(generated.outputPath, generated.binary);
+      return {
+        outputPath: generated.outputPath,
+        providerId: input.providerId,
+        prompt: input.prompt
+      };
+    }
+
+    const generated = await imageProvider!.generate({
+      prompt: input.prompt,
+      size: resolvedImageProviderConfig?.size ?? "1536x1024"
+    });
+    const outputPath = path.join(outputDir, `generated.${generated.extension}`);
+    await fs.writeFile(outputPath, generated.binary);
+    return {
+      outputPath,
+      providerId: input.providerId,
+      prompt: input.prompt
+    };
+  }
+
+  async registerExtension(input: RegisterExtensionInput): Promise<void> {
+    await this.#extensionRegistry.register(input.url, input.loader);
+  }
+
+  listExtensions() {
+    return this.#extensionRegistry.list();
+  }
+
+  listTasks(): TaskRecord[] {
+    return this.#taskEngine.getTasks();
+  }
+
+  async smokeTestImagineRunner() {
+    const settings = await this.loadSettings();
+    const config = settings.imagineRunner;
+
+    if (!config?.enabled) {
+      throw new Error("Imagine runner is not enabled");
+    }
+
+    const command = buildBaoyuImagineSmokeCommand(config);
+    const output = await this.#shellExec({
+      cmd: command,
+      cwd: config.workingDirectory
+    });
+
+    return {
+      command,
+      output
+    };
+  }
+
+  async getBootstrapState() {
+    const [settings, environment, projects, baoyuImageGen, baoyuImagine] = await Promise.all([
+      this.loadSettings(),
+      this.inspectEnvironment(),
+      this.listProjects(),
+      getVendoredBaoyuImageGenStatus(this.#workspaceRoot),
+      getVendoredBaoyuImagineStatus(this.#workspaceRoot)
+    ]);
+
+    return {
+      settings,
+      environment,
+      projects,
+      tasks: this.listTasks(),
+      extensions: this.listExtensions(),
+      vendoredSkills: {
+        baoyuImageGen,
+        baoyuImagine
+      }
+    };
+  }
+
+  async #resolveProjectStore(preferredRoot?: string): Promise<ProjectStore> {
+    const settings = preferredRoot
+      ? { projectRoot: preferredRoot }
+      : await this.loadSettings();
+    const nextRoot = settings.projectRoot || this.#defaultProjectsRoot;
+
+    if (nextRoot !== this.#projectStoreRoot) {
+      this.#projectStoreRoot = nextRoot;
+      this.#projectStore = new ProjectStore({
+        appDataDir: this.#appDataDir,
+        projectsRoot: nextRoot
+      });
+    }
+
+    return this.#projectStore;
+  }
+
+  async #loadUrl(url: string): Promise<string> {
+    if (this.#fetchUrl) {
+      return this.#fetchUrl(url);
+    }
+
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch URL: ${response.status}`);
+    }
+
+    return response.text();
+  }
+}
