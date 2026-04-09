@@ -1,146 +1,85 @@
 # Current Progress
 
-Updated: 2026-04-03
+Updated: 2026-04-10
 
 ## Summary
 
-`Content Workbench` 已经从“纯设置页原型”推进到了“接近可正式测试的 V1 工作台”。
+`Content Workbench` V1 UI 架构重构已全部完成，代码干净可构建，已初始化 git 仓库并做首次 commit。
 
-当前最重要的事实：
+## What Is Done (as of 2026-04-10)
 
-- Electron + React + TypeScript 桌面骨架已经稳定可编译
-- 三栏工作台布局已经落地
-- 普通用户优先的设置与试跑流程已经基本成型
-- 演示链路已经能从项目准备一路走到图片与网页结果
-- 产品现在更像“可试用软件”，而不是“工程师配置面板”
+### 架构
 
-## What Is Already Done
+- Electron + React + TypeScript 桌面，macOS only
+- 布局：`70px module-rail + 1fr module-stage`（两栏，无右侧 taskbar）
+- 6 个功能模块：`library | import | normalize | visual | publish | settings`
+- 模块组件位于 `apps/desktop/src/renderer/components/modules/`
 
-### Core product and architecture
+### 已实现的技能（8个）
 
-- `macOS-only` 方向已经确定
-- 单仓结构已经落地：
-  - `apps/desktop`
-  - `packages/core`
-  - `packages/extension-sdk`
-  - `vendor/baoyu-skills`
-- `packages/core` 已经承担核心工作流和业务真源
+| 技能 | 模块 | 状态 |
+|------|------|------|
+| 粘贴文字 / 本地文件 / 网页链接导入 | 导入 | ✅ |
+| 格式规范化 | 整理 | ✅ |
+| 翻译 | 整理 | ✅ |
+| 封面图生成 | 视觉 | ✅ |
+| 信息图生成 | 视觉 | ✅ |
+| 小红书图文生成 | 视觉 | ✅ |
+| HTML 网页导出 | 发布 | ✅ |
+| AI 图像引擎（baoyu-imagine） | 底层 | ✅ |
 
-### Workflow coverage
+### V1 展位（10个，UI可见但禁用）
 
-- 可创建项目
-- 可导入内容：
-  - 粘贴文本
-  - 本地文稿文件
-  - 网页链接
-- 可整理正文
-- 可做翻译
-- 可生成图片
-- 可导出网页结果
-- 可创建演示项目
-- 可一键跑出演示结果
+YouTube字幕、X帖子、PPT、漫画、文章插图、发布到X/微信/微博、图片压缩、Gemini增强
 
-### Upstream / image backend integration
+### UI / 动画系统
 
-- 已 vendored `baoyu-image-gen` / `baoyu-imagine`
-- runner contract 已接通
-- `node --import tsx` 本地 smoke test 已通过
-- 图像 provider 已支持：
-  - `openai-images`
-  - `google-images`
-- `google-images` 到 upstream env vars 的映射已落地
+- 模块切换：`key={activeModule}` 触发 `fadeInUp`
+- Skill 卡片：hover 上浮 + 阴影，icon scale
+- 连接状态点：`pulse` 脉动（绿色时）
+- busy/error banner：`slideDown` 滑入
+- 图片加载：`fadeIn`
+- 全局 Toast：`slideUp`，2.4 秒自动消失（保存设置/新建内容/翻译/出图/导出均有提示）
+- 按钮：press `scale(0.97)`，primary button hover 蓝色光晕
 
-### UX / productization progress
+### 内容库产物预览
 
-- 三栏布局已固定：
-  - 左栏：品牌 / 导航 / 项目库
-  - 中栏：当前工作步骤
-  - 右栏：预览 / 状态 / 当前结果
-- 不再使用大顶部 hero 布局
-- 主设置流已改成普通用户导向：
-  - `软件准备`
-  - `连接 AI`
-  - `连接出图服务`
-- 已隐藏大部分技术词：
-  - `Runner`
-  - `Provider`
-  - `Node`
-  - `Bun`
-  - `Extensions`
-- 已加入一键模板：
-  - Google Gemini
-  - Claude
-  - OpenAI
-  - 通用 AI / 通用出图服务
-- 连接名称自动生成，不强迫用户自定义
-- 项目保存位置已支持原生文件夹选择
+- 正文文本摘要卡片
+- 生成图片缩略图卡片
+- HTML iframe 预览卡片
+- 工作流进度条（导入→整理→视觉→发布）
 
-### Trial / onboarding UX
+### 代码质量
 
-- 已加入统一的试用状态逻辑
-- 已加入 `试用进度` 卡
-- 已加入 `接下来可以做什么` 卡
-- 已加入全局 readiness banner：
-  - `待准备`
-  - `已可试跑`
-  - `已可正式测试`
-- 已加入结果页 `正式测试` handoff 卡
-- 项目页已能根据 readiness 提示：
-  - `现在开始真实项目`
-  - `先看效果`
+- 删除废弃组件 7 个：GlobalReadinessBanner, ToolCard, FormalTrialPanel, NextActionPanel, TrialJourneyPanel, TrialStatusPanel, ResultOverviewPanel
+- 删除死代码 readiness.ts（整个模块未使用）
+- 清理 App.tsx 未使用导入 4 个
+- `npm run check` 通过
+- `npm run build` 通过
 
-## Current Reality
+### 版本控制
 
-如果 Claude 现在接手，应该把项目理解为：
-
-- 不是从零开始
-- 不是只有基础设置页
-- 不是“先讲方案再说”的阶段
-- 而是已经进入“把最后一段试用链路收成正式可测试版本”的阶段
+- 已初始化 git 仓库
+- 首次 commit：`feat: V1 完整内容工作台 — 6模块架构 + UI动画系统`（129 files）
+- 尚未关联 remote origin（用户需提供 GitHub 仓库地址）
 
 ## What Still Needs Work
 
-### Product / UI polish
+### V2 功能
 
-- 继续压缩设置页到试跑的路径
-- 继续减少残余“开发中工具”气质
-- 继续提升结果页的成品感
-- 继续把剩余技术表达改成人话
+- 10 个"即将支持"技能的实际实现
+- 平台发布 API（X / 微信公众号 / 微博）
 
-### Real verification
+### 技术债
 
-- 需要用真实 provider 凭证做一次 end-to-end 出图验证
-- 需要确认 workbench UI 中真实图片生成链路完全可用
-- 需要更完整的 GUI 级联机验证
-
-### Platform / infra gaps
-
-- 还没有 Keychain secrets
-- 还没有宣布 “现在可以正式测试”
-
-## Recommended Immediate Next Steps
-
-Claude 接手后，建议按这个顺序继续：
-
-1. 继续做最后一轮 UI / product polish
-   - 目标：推进到明确可对用户说 `现在可以认真测试了`
-2. 用真实图像凭证跑一次 end-to-end 出图
-3. 如果真实图像链路成功，再进入“正式测试说明”阶段
-
-## Important User Preferences
-
-- 用户是非技术视角
-- 不想频繁被要求手动测试半成品
-- 更喜欢“大块连续开发”而不是小修小补后立刻汇报
-- 普通用户优先，尽量不暴露技术概念
-- 更像正常桌面软件，而不是开发者工具
+- macOS Keychain 集成（密钥当前明文存储）
+- 用真实凭据做一次完整端到端图片生成验证
+- 验证 EXTEND.md / env var 映射 / CLI 输出解析
 
 ## Files To Read First
 
 - [CLAUDE.md](/Users/xili/xhsbj/CLAUDE.md)
-- [README.md](/Users/xili/xhsbj/README.md)
 - [apps/desktop/src/renderer/App.tsx](/Users/xili/xhsbj/apps/desktop/src/renderer/App.tsx)
+- [apps/desktop/src/renderer/components/modules/](/Users/xili/xhsbj/apps/desktop/src/renderer/components/modules/)
 - [apps/desktop/src/renderer/styles.css](/Users/xili/xhsbj/apps/desktop/src/renderer/styles.css)
 - [packages/core/src/workbench-service.ts](/Users/xili/xhsbj/packages/core/src/workbench-service.ts)
-- [docs/specs/2026-04-02-content-workbench-state.md](/Users/xili/xhsbj/docs/specs/2026-04-02-content-workbench-state.md)
-- [docs/plans/2026-04-02-baoyu-imagine-integration.md](/Users/xili/xhsbj/docs/plans/2026-04-02-baoyu-imagine-integration.md)

@@ -54,6 +54,12 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2400);
+  }
 
   // Content
   const [search, setSearch] = useState("");
@@ -245,6 +251,7 @@ export function App() {
       if (next.settings.projectRoot.trim()) {
         setActiveModule("library");
       }
+      showToast("设置已保存 ✓");
     });
   }
 
@@ -254,9 +261,10 @@ export function App() {
         name: newProjectName,
         primaryLanguage: newProjectLanguage
       });
-      const next = await refreshBootstrap(project.id);
+      await refreshBootstrap(project.id);
       setSelectedProjectId(project.id);
       setActiveModule("import");
+      showToast(`「${newProjectName}」已创建 ✓`);
     });
   }
 
@@ -346,6 +354,7 @@ export function App() {
       setTranslationPreview(translated);
       setExportLanguage(translationLanguage);
       await refreshBootstrap(selectedProjectId);
+      showToast("翻译完成 ✓");
     });
   }
 
@@ -372,6 +381,7 @@ export function App() {
       setVisualPreviewPath(result.previewPath);
       setVisualImagePath(result.imagePath);
       await refreshBootstrap(selectedProjectId);
+      showToast("图片生成成功 ✓");
       setActiveModule("publish");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -390,6 +400,7 @@ export function App() {
       });
       setHtmlExportPath(result.outputPath);
       await refreshBootstrap(selectedProjectId);
+      showToast("网页已导出 ✓");
     });
   }
 
@@ -445,9 +456,11 @@ export function App() {
     return (
       <div className="splash-screen">
         <div className="splash-card">
-          <p className="eyebrow">内容工作台</p>
-          <h1>正在启动</h1>
-          <p>正在加载项目和环境...</p>
+          <div className="splash-logo">✦</div>
+          <h1 className="splash-title">内容工作台</h1>
+          <div className="splash-loader">
+            <span /><span /><span />
+          </div>
         </div>
       </div>
     );
@@ -483,6 +496,7 @@ export function App() {
       </nav>
 
       <main className="module-stage">
+        {toast && <div className="toast-message">{toast}</div>}
         {busyLabel && <div className="busy-banner">{busyLabel}</div>}
         {error && (
           <div className="error-banner">

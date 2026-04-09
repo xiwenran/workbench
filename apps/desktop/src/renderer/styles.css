@@ -1479,14 +1479,54 @@ details pre {
 }
 
 .splash-card {
-  width: min(480px, 100%);
-  padding: 32px;
+  width: min(320px, 100%);
+  padding: 40px 32px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   background: var(--bg-body);
   box-shadow: var(--shadow-md);
 }
 
+.splash-logo {
+  font-size: 36px;
+  margin-bottom: 16px;
+  color: var(--accent);
+  display: block;
+  text-align: center;
+}
+
+.splash-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: center;
+  margin: 0 0 20px;
+}
+
+/* 三点加载器 */
+.splash-loader {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.splash-loader span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: splashDot 1.2s ease-in-out infinite;
+}
+
+.splash-loader span:nth-child(2) { animation-delay: 0.2s; }
+.splash-loader span:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes splashDot {
+  0%, 80%, 100% { opacity: 0.2; transform: scale(0.85); }
+  40%            { opacity: 1;   transform: scale(1.1); }
+}
+
+/* legacy — keep for old h1/p inside splash-card */
 .splash-card h1 {
   margin: 0 0 10px;
   font-family: var(--font-sans);
