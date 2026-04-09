@@ -1814,9 +1814,22 @@ details pre {
   cursor: pointer;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
-  transition: background 0.1s, color 0.1s;
+  transition: background var(--dur-fast) var(--ease-in-out),
+              color var(--dur-fast) var(--ease-in-out);
   gap: 3px;
   position: relative;
+}
+
+.module-btn .module-icon {
+  transition: transform var(--dur-normal) var(--ease-out);
+}
+
+.module-btn:hover .module-icon {
+  transform: scale(1.15);
+}
+
+.module-btn.active .module-icon {
+  transform: scale(1.1);
 }
 
 .module-btn:hover {
@@ -1888,6 +1901,7 @@ details pre {
   flex: 1;
   overflow-y: auto;
   padding: 24px 28px;
+  animation: fadeInUp var(--dur-slow) var(--ease-out) both;
 }
 
 /* =========================================================
@@ -1935,34 +1949,7 @@ details pre {
   gap: 2px;
 }
 
-.content-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: background 0.1s;
-}
-
-.content-row:hover {
-  background: var(--bg-hover);
-}
-
-.content-row.active {
-  background: var(--accent-light);
-}
-
-.content-row-name {
-  font-size: 13px;
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.content-row-meta {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
+/* content-row: full definition in new-layout section at end of file */
 
 .library-new-section {
   margin-top: auto;
@@ -2036,7 +2023,10 @@ details pre {
   border: 1.5px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background var(--dur-fast) var(--ease-in-out),
+              border-color var(--dur-fast) var(--ease-in-out),
+              box-shadow var(--dur-fast) var(--ease-in-out),
+              transform var(--dur-fast) var(--ease-out);
   background: var(--bg-body);
   position: relative;
 }
@@ -2044,6 +2034,12 @@ details pre {
 .skill-card:hover:not(.coming) {
   border-color: var(--border-default);
   background: var(--bg-hover);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.skill-card:active:not(.coming) {
+  transform: translateY(0);
 }
 
 .skill-card.active {
@@ -2059,6 +2055,12 @@ details pre {
 .skill-icon {
   font-size: 22px;
   line-height: 1;
+  transition: transform var(--dur-normal) var(--ease-out);
+}
+
+.skill-card:hover:not(.coming) .skill-icon,
+.skill-card.active .skill-icon {
+  transform: scale(1.15);
 }
 
 .skill-name {
@@ -2385,42 +2387,14 @@ details pre {
   to   { transform: rotate(360deg); }
 }
 
-/* =========================================================
-   MODULE CONTENT — 切换淡入动画
-   ========================================================= */
-
-.module-content {
-  animation: fadeInUp var(--dur-slow) var(--ease-out) both;
-}
-
-/* =========================================================
-   MODULE RAIL — 动画强化
-   ========================================================= */
-
-.module-btn {
-  transition: background var(--dur-fast) var(--ease-in-out),
-              color var(--dur-fast) var(--ease-in-out);
-}
-
-.module-btn .module-icon {
-  transition: transform var(--dur-normal) var(--ease-out);
-}
-
-.module-btn:hover .module-icon {
-  transform: scale(1.15);
-}
-
-.module-btn.active .module-icon {
-  transform: scale(1.1);
-}
-
-.module-btn.active::before {
-  animation: fadeIn var(--dur-normal) var(--ease-out) both;
-}
-
 /* 连接状态点脉动 */
 .cdot.on {
   animation: pulse 2.4s ease-in-out infinite;
+}
+
+/* module-btn active 指示线入场 */
+.module-btn.active::before {
+  animation: fadeIn var(--dur-normal) var(--ease-out) both;
 }
 
 /* =========================================================
@@ -2465,35 +2439,6 @@ details pre {
 
 .fade-in {
   animation: fadeIn var(--dur-slow) var(--ease-out) both;
-}
-
-/* =========================================================
-   SKILL CARDS — hover 阴影 + scale
-   ========================================================= */
-
-.skill-card {
-  transition: background var(--dur-fast) var(--ease-in-out),
-              border-color var(--dur-fast) var(--ease-in-out),
-              box-shadow var(--dur-fast) var(--ease-in-out),
-              transform var(--dur-fast) var(--ease-out);
-}
-
-.skill-card:hover:not(.coming) {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-}
-
-.skill-card:active:not(.coming) {
-  transform: translateY(0);
-}
-
-.skill-card .skill-icon {
-  transition: transform var(--dur-normal) var(--ease-out);
-}
-
-.skill-card:hover:not(.coming) .skill-icon,
-.skill-card.active .skill-icon {
-  transform: scale(1.15);
 }
 
 /* =========================================================
@@ -2558,15 +2503,6 @@ details pre {
 /* =========================================================
    LIBRARY MODULE — 产物展示
    ========================================================= */
-
-.content-row {
-  background: none;
-  border: none;
-  text-align: left;
-  width: 100%;
-  transition: background var(--dur-fast) var(--ease-in-out),
-              color var(--dur-fast) var(--ease-in-out);
-}
 
 .artifact-summary {
   gap: 16px;
@@ -2949,15 +2885,6 @@ details pre {
 }
 
 /* =========================================================
-   CONTENT ROW 动画
-   ========================================================= */
-
-.content-row {
-  transition: background var(--dur-fast) var(--ease-in-out),
-              color var(--dur-fast) var(--ease-in-out);
-}
-
-/* =========================================================
    CONNECTION STATUS CARD 动画
    ========================================================= */
 
@@ -3010,4 +2937,256 @@ details pre {
     padding-right: 0;
     padding-bottom: 16px;
   }
+}
+
+/* =========================================================
+   LIBRARY MODULE — 内容行升级（时间戳 + 状态）
+   ========================================================= */
+
+.content-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  border: none;
+  background: none;
+  text-align: left;
+  width: 100%;
+  gap: 3px;
+  transition: background var(--dur-fast) var(--ease-in-out);
+}
+
+.content-row:hover {
+  background: var(--bg-hover);
+}
+
+.content-row.active {
+  background: var(--accent-light);
+}
+
+.content-row-name {
+  font-size: 13px;
+  color: var(--text-primary);
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.content-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.content-row-lang {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.content-row-time {
+  font-size: 11px;
+  color: var(--text-tertiary, #aaa);
+}
+
+.content-row-status {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.content-row-status.active {
+  background: rgba(15, 123, 108, 0.12);
+  color: var(--green);
+}
+
+.content-row-status.draft {
+  background: var(--bg-code);
+  color: var(--text-secondary);
+}
+
+.content-row-status.missing {
+  background: rgba(220, 53, 69, 0.1);
+  color: #dc3545;
+}
+
+/* 新建内容表单行 */
+.form-row-compact {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.new-project-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.new-project-name-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(35, 131, 226, 0.15);
+}
+
+.new-project-lang-select {
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.primary-button.compact {
+  padding: 6px 12px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* artifact summary 标题区升级 */
+.artifact-summary-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.artifact-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.artifact-summary-progress {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-code);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.artifact-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.artifact-meta-sep {
+  margin: 0 4px;
+  color: var(--border-default);
+}
+
+.status-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.status-badge.active {
+  background: rgba(15, 123, 108, 0.12);
+  color: var(--green);
+}
+
+.status-badge.draft {
+  background: var(--bg-code);
+  color: var(--text-secondary);
+}
+
+.status-badge.missing {
+  background: rgba(220, 53, 69, 0.1);
+  color: #dc3545;
+}
+
+/* =========================================================
+   NORMALIZE MODULE — section label 行
+   ========================================================= */
+
+.section-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.section-label-row .section-label {
+  margin: 0;
+}
+
+.section-stats {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================
+   SHARED — ghost-button small variant
+   ========================================================= */
+
+.ghost-button.small {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+/* =========================================================
+   IMPORT MODULE — textarea
+   ========================================================= */
+
+.import-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-family: var(--font-sans);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  resize: vertical;
+  line-height: 1.6;
+  transition: border-color var(--dur-fast) var(--ease-in-out);
+}
+
+.import-textarea:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(35, 131, 226, 0.15);
+}
+
+.settings-hint.warn {
+  color: #e07b00;
+}
+
+/* =========================================================
+   INLINE ACTIONS
+   ========================================================= */
+
+.inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
@@ -18,17 +17,11 @@ export function PublishModule(props: {
   onExportHtml: () => void;
   onRevealPath: (path: string) => void;
   onCopyNormalized: () => void;
+  onShowToast: (msg: string) => void;
 }) {
-  const [toastMessage, setToastMessage] = useState("");
-
-  function showToast(msg: string) {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(""), 2200);
-  }
-
   async function handleCopy() {
     props.onCopyNormalized();
-    showToast("已复制正文到剪贴板 ✓");
+    props.onShowToast("已复制正文到剪贴板 ✓");
   }
 
   const hasProject = Boolean(props.selectedProjectId);
@@ -38,13 +31,6 @@ export function PublishModule(props: {
 
   return (
     <div className="publish-layout">
-      {/* Toast */}
-      {toastMessage && (
-        <div className="toast-message">
-          {toastMessage}
-        </div>
-      )}
-
       <div className="publish-sidebar">
         <ContentSourcePicker
           bootstrap={props.bootstrap}

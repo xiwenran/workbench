@@ -559,6 +559,10 @@ export function App() {
               onTranslationLanguageChange={setTranslationLanguage}
               onTranslationModeChange={setTranslationMode}
               onTranslate={() => void handleTranslate()}
+              onCopyNormalized={() => {
+                void navigator.clipboard.writeText(normalizedPreview);
+                showToast("已复制正文到剪贴板 ✓");
+              }}
             />
           )}
 
@@ -597,6 +601,7 @@ export function App() {
               onExportHtml={() => void handleExportHtml()}
               onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
+              onShowToast={showToast}
             />
           )}
 

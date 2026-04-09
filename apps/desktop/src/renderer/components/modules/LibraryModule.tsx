@@ -2,6 +2,35 @@ import type { ProjectRecord } from "../../../../../../packages/core/src/types.js
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { toFileUrl } from "../../lib/helpers.js";
 
+const LANGUAGES = [
+  { value: "zh-CN", label: "简体中文" },
+  { value: "zh-TW", label: "繁体中文" },
+  { value: "en-US", label: "English" },
+  { value: "ja-JP", label: "日本語" },
+  { value: "ko-KR", label: "한국어" },
+  { value: "fr-FR", label: "Français" },
+  { value: "de-DE", label: "Deutsch" },
+  { value: "es-ES", label: "Español" },
+];
+
+const STATUS_LABELS: Record<string, string> = {
+  active: "进行中",
+  draft: "草稿",
+  missing: "缺失",
+};
+
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  return new Date(iso).toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
+}
+
 export function LibraryModule(props: {
   bootstrap: BootstrapState | null;
   selectedProjectId: string;
@@ -49,7 +78,7 @@ export function LibraryModule(props: {
           <div className="empty-state">
             <span className="empty-icon">📄</span>
             <p className="empty-title">还没有内容</p>
-            <p className="empty-desc">去「导入」模块添加第一条内容</p>
+            <p className="empty-desc">在下方新建第一条内容，或去「导入」模块添加</p>
           </div>
         ) : (
           <div className="content-rows">
@@ -59,8 +88,16 @@ export function LibraryModule(props: {
                 className={`content-row ${project.id === props.selectedProjectId ? "active" : ""}`}
                 onClick={() => props.onSelectProject(project.id)}
               >
-                <span className="content-row-name">{project.name}</span>
-                <span className="content-row-meta">{project.primaryLanguage}</span>
+                <div className="content-row-top">
+                  <span className="content-row-name">{project.name}</span>
+                  <span className={`content-row-status ${project.status}`}>
+                    {STATUS_LABELS[project.status] ?? project.status}
+                  </span>
+                </div>
+                <div className="content-row-bottom">
+                  <span className="content-row-lang">{project.primaryLanguage}</span>
+                  <span className="content-row-time">{relativeTime(project.updatedAt)}</span>
+                </div>
               </button>
             ))}
           </div>
@@ -68,24 +105,24 @@ export function LibraryModule(props: {
 
         <div className="library-new-section">
           <p className="section-label">新建内容</p>
-          <div className="form-stack">
-            <label className="field-label">
-              标题
-              <input
-                value={props.newProjectName}
-                onChange={(event) => props.onNewProjectNameChange(event.target.value)}
-                placeholder="新内容项目"
-              />
-            </label>
-            <label className="field-label">
-              语言
-              <input
-                value={props.newProjectLanguage}
-                onChange={(event) => props.onNewProjectLanguageChange(event.target.value)}
-                placeholder="zh-CN"
-              />
-            </label>
-            <button className="primary-button" onClick={props.onCreateProject}>
+          <div className="form-row-compact">
+            <input
+              className="new-project-name-input"
+              value={props.newProjectName}
+              onChange={(event) => props.onNewProjectNameChange(event.target.value)}
+              placeholder="内容标题"
+              onKeyDown={(e) => { if (e.key === "Enter") props.onCreateProject(); }}
+            />
+            <select
+              className="new-project-lang-select"
+              value={props.newProjectLanguage}
+              onChange={(event) => props.onNewProjectLanguageChange(event.target.value)}
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.value} value={l.value}>{l.label}</option>
+              ))}
+            </select>
+            <button className="primary-button compact" onClick={props.onCreateProject}>
               新建
             </button>
           </div>
@@ -140,23 +177,35 @@ function ContentArtifactSummary(props: {
   const hasContent = Boolean(props.normalizedPreview.trim());
   const hasImage = Boolean(props.visualImagePath);
   const hasHtml = Boolean(props.htmlExportPath);
+  const doneCount = [hasContent, hasImage, hasHtml].filter(Boolean).length;
 
   return (
     <div className="artifact-summary">
       {/* 标题行 */}
       <div className="artifact-summary-header">
-        <h3 className="artifact-summary-title">{props.project.name}</h3>
-        <button
-          className="icon-button"
-          onClick={() => props.onReveal(props.project!.path)}
-          title="在 Finder 中打开"
-        >
-          ↗
-        </button>
+        <div className="artifact-summary-title-group">
+          <h3 className="artifact-summary-title">{props.project.name}</h3>
+          <span className={`status-badge ${props.project.status}`}>
+            {STATUS_LABELS[props.project.status] ?? props.project.status}
+          </span>
+        </div>
+        <div className="artifact-summary-actions">
+          <span className="artifact-summary-progress">{doneCount}/3 完成</span>
+          <button
+            className="icon-button"
+            onClick={() => props.onReveal(props.project!.path)}
+            title="在 Finder 中打开"
+          >
+            ↗
+          </button>
+        </div>
       </div>
       <p className="artifact-summary-meta">
-        语言：{props.project.primaryLanguage}
-        <span className={`status-badge ${props.project.status}`}>{props.project.status}</span>
+        <span>{props.project.primaryLanguage}</span>
+        <span className="artifact-meta-sep">·</span>
+        <span>创建于 {relativeTime(props.project.createdAt)}</span>
+        <span className="artifact-meta-sep">·</span>
+        <span>更新于 {relativeTime(props.project.updatedAt)}</span>
       </p>
 
       {/* 流程进度条 */}
@@ -184,7 +233,10 @@ function ContentArtifactSummary(props: {
             {hasContent ? <span className="artifact-dot done" /> : <span className="artifact-dot" />}
           </div>
           {hasContent ? (
-            <pre className="artifact-text-preview">{props.normalizedPreview.slice(0, 200)}{props.normalizedPreview.length > 200 ? "…" : ""}</pre>
+            <pre className="artifact-text-preview">
+              {props.normalizedPreview.slice(0, 200)}
+              {props.normalizedPreview.length > 200 ? "…" : ""}
+            </pre>
           ) : (
             <p className="artifact-empty-hint">还没有正文，去整理吧</p>
           )}

@@ -2,6 +2,28 @@ import type { BootstrapState } from "../../../shared/contracts.js";
 import { defaultProviderLabel, providerKindLabel } from "../../lib/helpers.js";
 import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
 
+const TARGET_LANGUAGES = [
+  { value: "zh-CN", label: "简体中文" },
+  { value: "zh-TW", label: "繁体中文" },
+  { value: "en-US", label: "英语 (English)" },
+  { value: "ja-JP", label: "日语 (日本語)" },
+  { value: "ko-KR", label: "韩语 (한국어)" },
+  { value: "fr-FR", label: "法语 (Français)" },
+  { value: "de-DE", label: "德语 (Deutsch)" },
+  { value: "es-ES", label: "西班牙语 (Español)" },
+  { value: "pt-BR", label: "葡萄牙语 (Português)" },
+  { value: "ar", label: "阿拉伯语 (العربية)" },
+];
+
+function countWords(text: string): { chars: number; lines: number } {
+  const trimmed = text.trim();
+  if (!trimmed) return { chars: 0, lines: 0 };
+  return {
+    chars: trimmed.replace(/\s/g, "").length,
+    lines: trimmed.split("\n").length,
+  };
+}
+
 export function NormalizeModule(props: {
   bootstrap: BootstrapState | null;
   selectedProjectId: string;
@@ -15,9 +37,12 @@ export function NormalizeModule(props: {
   onTranslationLanguageChange: (value: string) => void;
   onTranslationModeChange: (mode: "quick" | "standard" | "refined") => void;
   onTranslate: () => void;
+  onCopyNormalized: () => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
   const providers = props.bootstrap?.settings.providers ?? [];
+  const stats = countWords(props.normalizedPreview);
+  const transStats = countWords(props.translationPreview);
 
   return (
     <div className="normalize-layout">
@@ -35,11 +60,24 @@ export function NormalizeModule(props: {
       <div className="skill-sections">
         {/* 格式规范化 */}
         <div className="skill-section-block">
-          <p className="section-label">格式规范化</p>
+          <div className="section-label-row">
+            <p className="section-label">格式规范化</p>
+            {stats.chars > 0 && (
+              <span className="section-stats">{stats.chars} 字 · {stats.lines} 行</span>
+            )}
+          </div>
           {props.normalizedPreview ? (
-            <div className="preview-area">
-              <pre className="content-preview">{props.normalizedPreview}</pre>
-            </div>
+            <>
+              <div className="preview-area">
+                <pre className="content-preview">{props.normalizedPreview}</pre>
+              </div>
+              <button
+                className="ghost-button small"
+                onClick={props.onCopyNormalized}
+              >
+                复制正文
+              </button>
+            </>
           ) : (
             <div className="empty-state">
               <span className="empty-icon">✏️</span>
@@ -51,7 +89,12 @@ export function NormalizeModule(props: {
 
         {/* 翻译 */}
         <div className="skill-section-block">
-          <p className="section-label">翻译</p>
+          <div className="section-label-row">
+            <p className="section-label">翻译</p>
+            {transStats.chars > 0 && (
+              <span className="section-stats">{transStats.chars} 字</span>
+            )}
+          </div>
           <div className="form-stack">
             <label className="field-label">
               AI 服务
@@ -69,11 +112,14 @@ export function NormalizeModule(props: {
             </label>
             <label className="field-label">
               目标语言
-              <input
+              <select
                 value={props.translationLanguage}
                 onChange={(event) => props.onTranslationLanguageChange(event.target.value)}
-                placeholder="zh-CN / en-US / ja-JP"
-              />
+              >
+                {TARGET_LANGUAGES.map((l) => (
+                  <option key={l.value} value={l.value}>{l.label}</option>
+                ))}
+              </select>
             </label>
             <label className="field-label">
               处理方式
@@ -83,9 +129,9 @@ export function NormalizeModule(props: {
                   props.onTranslationModeChange(event.target.value as typeof props.translationMode)
                 }
               >
-                <option value="quick">快速</option>
-                <option value="standard">标准</option>
-                <option value="refined">精修</option>
+                <option value="quick">快速 — 速度优先</option>
+                <option value="standard">标准 — 均衡处理</option>
+                <option value="refined">精修 — 质量优先</option>
               </select>
             </label>
             <button
@@ -97,6 +143,9 @@ export function NormalizeModule(props: {
             </button>
             {!providers.length && (
               <p className="settings-hint">需要先在「设置」里配置 AI 连接。</p>
+            )}
+            {!props.normalizedPreview && providers.length > 0 && (
+              <p className="settings-hint">需要先在「导入」模块导入内容。</p>
             )}
           </div>
 

@@ -24,6 +24,7 @@ export function ImportModule(props: {
   onIngestSource: () => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
+  const charCount = props.sourceText.replace(/\s/g, "").length;
   const noProjectHint = !hasProject ? (
     <p className="settings-hint">请先在「内容库」新建一条内容，再回来导入。</p>
   ) : null;
@@ -70,8 +71,16 @@ export function ImportModule(props: {
                 value={props.sourceUrl}
                 onChange={(event) => props.onSourceUrlChange(event.target.value)}
                 placeholder="https://example.com/post"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && hasProject && props.sourceUrl.trim()) {
+                    props.onIngestSource();
+                  }
+                }}
               />
             </label>
+            {props.sourceUrl.trim() && !props.sourceUrl.startsWith("http") && (
+              <p className="settings-hint warn">链接需要以 https:// 开头</p>
+            )}
             <button
               className="primary-button"
               disabled={!hasProject || !props.sourceUrl.trim()}
@@ -88,43 +97,54 @@ export function ImportModule(props: {
                 选择本地文件
               </button>
               <button
-                className="ghost-button"
+                className="primary-button"
                 disabled={!hasProject}
                 onClick={props.onPickMarkdownAndIngest}
               >
-                选好后直接导入
+                选择并立即导入
               </button>
             </div>
             {props.pickedFilePath ? (
-              <p className="picked-file-path">{props.pickedFilePath}</p>
+              <p className="picked-file-path">📄 {props.pickedFilePath}</p>
             ) : (
               <p className="muted" style={{ fontSize: "12px" }}>还没有选择文件</p>
             )}
             {props.sourceText && (
-              <div className="preview-area" style={{ maxHeight: "200px" }}>
-                <pre className="content-preview">{props.sourceText.slice(0, 600)}{props.sourceText.length > 600 ? "…" : ""}</pre>
-              </div>
+              <>
+                <div className="section-label-row" style={{ marginTop: "8px" }}>
+                  <span className="section-label">文件预览</span>
+                  <span className="section-stats">{charCount} 字</span>
+                </div>
+                <div className="preview-area" style={{ maxHeight: "200px" }}>
+                  <pre className="content-preview">
+                    {props.sourceText.slice(0, 600)}
+                    {props.sourceText.length > 600 ? "…" : ""}
+                  </pre>
+                </div>
+                <button
+                  className="primary-button"
+                  disabled={!hasProject}
+                  onClick={props.onIngestSource}
+                >
+                  导入并整理
+                </button>
+              </>
             )}
-            <button
-              className="primary-button"
-              disabled={!hasProject || !props.sourceText.trim()}
-              onClick={props.onIngestSource}
-            >
-              导入并整理
-            </button>
             {noProjectHint}
           </div>
         ) : (
           <div className="form-stack">
-            <label className="field-label">
-              粘贴内容
-              <textarea
-                rows={12}
-                value={props.sourceText}
-                onChange={(event) => props.onSourceTextChange(event.target.value)}
-                placeholder="在这里粘贴文章、提纲或文稿内容…"
-              />
-            </label>
+            <div className="section-label-row">
+              <label className="field-label" style={{ margin: 0 }}>粘贴内容</label>
+              {charCount > 0 && <span className="section-stats">{charCount} 字</span>}
+            </div>
+            <textarea
+              className="import-textarea"
+              rows={12}
+              value={props.sourceText}
+              onChange={(event) => props.onSourceTextChange(event.target.value)}
+              placeholder="在这里粘贴文章、提纲或文稿内容…"
+            />
             <button
               className="primary-button"
               disabled={!hasProject || !props.sourceText.trim()}
