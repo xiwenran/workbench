@@ -7,6 +7,7 @@ const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: path.resolve(currentDir),
+  base: "./",  // 打包后用相对路径，兼容 Electron file:// 协议
   plugins: [react()],
   publicDir: path.resolve(currentDir, "public"),
   build: {
