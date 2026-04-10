@@ -2,17 +2,6 @@ import type { ProjectRecord } from "../../../../../../packages/core/src/types.js
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { toFileUrl } from "../../lib/helpers.js";
 
-const LANGUAGES = [
-  { value: "zh-CN", label: "简体中文" },
-  { value: "zh-TW", label: "繁体中文" },
-  { value: "en-US", label: "English" },
-  { value: "ja-JP", label: "日本語" },
-  { value: "ko-KR", label: "한국어" },
-  { value: "fr-FR", label: "Français" },
-  { value: "de-DE", label: "Deutsch" },
-  { value: "es-ES", label: "Español" },
-];
-
 const STATUS_LABELS: Record<string, string> = {
   active: "进行中",
   draft: "草稿",
@@ -36,13 +25,11 @@ export function LibraryModule(props: {
   selectedProjectId: string;
   search: string;
   newProjectName: string;
-  newProjectLanguage: string;
   normalizedPreview: string;
   visualImagePath: string;
   htmlExportPath: string;
   onSearchChange: (value: string) => void;
   onNewProjectNameChange: (value: string) => void;
-  onNewProjectLanguageChange: (value: string) => void;
   onCreateProject: () => void;
   onSelectProject: (id: string) => void;
   onRevealProject: (path: string) => void;
@@ -105,24 +92,15 @@ export function LibraryModule(props: {
 
         <div className="library-new-section">
           <p className="section-label">新建内容</p>
-          <div className="form-row-compact">
+          <div className="new-project-row">
             <input
-              className="new-project-name-input"
+              className="new-project-input"
               value={props.newProjectName}
               onChange={(event) => props.onNewProjectNameChange(event.target.value)}
-              placeholder="内容标题"
+              placeholder="输入标题，按 Enter 新建"
               onKeyDown={(e) => { if (e.key === "Enter") props.onCreateProject(); }}
             />
-            <select
-              className="new-project-lang-select"
-              value={props.newProjectLanguage}
-              onChange={(event) => props.onNewProjectLanguageChange(event.target.value)}
-            >
-              {LANGUAGES.map((l) => (
-                <option key={l.value} value={l.value}>{l.label}</option>
-              ))}
-            </select>
-            <button className="primary-button compact" onClick={props.onCreateProject}>
+            <button className="primary-button" onClick={props.onCreateProject}>
               新建
             </button>
           </div>
@@ -144,10 +122,10 @@ export function LibraryModule(props: {
             onGoPublish={props.onGoPublish}
           />
         ) : (
-          <div className="empty-state centered">
-            <span className="empty-icon">👈</span>
+          <div className="module-empty-center">
+            <span className="empty-icon">📄</span>
             <p className="empty-title">选择一条内容</p>
-            <p className="empty-desc">从左侧列表选择后，这里显示该内容的所有产物。</p>
+            <p className="empty-desc">从左侧点击一条内容，这里将展示所有整理产物。</p>
           </div>
         )}
       </div>

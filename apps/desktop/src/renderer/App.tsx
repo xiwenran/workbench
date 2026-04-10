@@ -64,7 +64,6 @@ export function App() {
   // Content
   const [search, setSearch] = useState("");
   const [newProjectName, setNewProjectName] = useState("新内容项目");
-  const [newProjectLanguage, setNewProjectLanguage] = useState("zh-CN");
 
   // Import
   const [sourceMode, setSourceMode] = useState<ImportMode>("text");
@@ -264,7 +263,7 @@ export function App() {
     await withBusy("正在创建内容", async () => {
       const project = await getWorkbenchApi().createProject({
         name: newProjectName,
-        primaryLanguage: newProjectLanguage
+        primaryLanguage: "zh-CN"
       });
       await refreshBootstrap(project.id);
       setSelectedProjectId(project.id);
@@ -612,13 +611,11 @@ export function App() {
               selectedProjectId={selectedProjectId}
               search={search}
               newProjectName={newProjectName}
-              newProjectLanguage={newProjectLanguage}
               normalizedPreview={normalizedPreview}
               visualImagePath={visualImagePath}
               htmlExportPath={htmlExportPath}
               onSearchChange={setSearch}
               onNewProjectNameChange={setNewProjectName}
-              onNewProjectLanguageChange={setNewProjectLanguage}
               onCreateProject={() => void handleCreateProject()}
               onSelectProject={setSelectedProjectId}
               onRevealProject={(path) => void getWorkbenchApi().revealPath(path)}

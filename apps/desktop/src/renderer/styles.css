@@ -14,35 +14,36 @@
 :root {
   color-scheme: light;
 
-  /* === 背景色系 === */
+  /* === 背景色系 (Notion) === */
   --bg-body:    #ffffff;
-  --bg-sidebar: #f7f6f5;
-  --bg-hover:   rgba(55, 53, 47, 0.06);
-  --bg-active:  rgba(55, 53, 47, 0.08);
+  --bg-sidebar: #f6f5f4;   /* Notion 暖白 */
+  --bg-hover:   rgba(0, 0, 0, 0.04);
+  --bg-active:  rgba(0, 0, 0, 0.06);
   --bg-input:   #ffffff;
   --bg-code:    #f1f0ef;
 
-  /* === 文字色系 === */
-  --text-primary:     #37352f;
-  --text-secondary:   rgba(55, 53, 47, 0.65);
-  --text-placeholder: rgba(55, 53, 47, 0.4);
-  --text-disabled:    rgba(55, 53, 47, 0.3);
+  /* === 文字色系 (Notion 暖灰系) === */
+  --text-primary:     rgba(0, 0, 0, 0.95);  /* 暖近黑 */
+  --text-secondary:   #615d59;              /* 暖灰 */
+  --text-placeholder: #a39e98;              /* 占位符 */
+  --text-disabled:    #c4bfbb;
   --text-on-accent:   #ffffff;
 
-  /* === 边框 === */
-  --border-subtle:  rgba(55, 53, 47, 0.09);
-  --border-default: rgba(55, 53, 47, 0.16);
-  --border-focus:   rgba(35, 131, 226, 0.57);
+  /* === 边框 (Notion whisper border) === */
+  --border-subtle:  rgba(0, 0, 0, 0.1);
+  --border-default: rgba(0, 0, 0, 0.15);
+  --border-focus:   #0075de;
 
   /* === 强调色 (Notion Blue) === */
-  --accent:       #2383e2;
-  --accent-hover: #1a6fc7;
-  --accent-light: rgba(35, 131, 226, 0.08);
-  --accent-text:  #2383e2;
+  --accent:            #0075de;
+  --accent-hover:      #005bab;
+  --accent-light:      #f2f9ff;
+  --accent-light-text: #097fe8;
+  --accent-text:       #0075de;
 
   /* === 功能色 === */
-  --green:        #0f7b6c;
-  --green-bg:     rgba(15, 123, 108, 0.08);
+  --green:        #1aae39;
+  --green-bg:     rgba(26, 174, 57, 0.1);
   --red:          #e03e3e;
   --red-bg:       rgba(224, 62, 62, 0.08);
   --yellow:       #dfab01;
@@ -50,16 +51,16 @@
   --orange:       #d9730d;
   --orange-bg:    rgba(217, 115, 13, 0.08);
 
-  /* === 阴影 === */
-  --shadow-xs: 0 1px 2px rgba(15, 15, 15, 0.04);
-  --shadow-sm: 0 1px 2px rgba(15, 15, 15, 0.04), 0 2px 4px rgba(15, 15, 15, 0.03);
-  --shadow-md: 0 3px 8px rgba(15, 15, 15, 0.06), 0 1px 2px rgba(15, 15, 15, 0.04);
+  /* === 阴影 (Notion 多层叠加) === */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: rgba(0,0,0,0.04) 0px 4px 18px, rgba(0,0,0,0.027) 0px 2px 8px, rgba(0,0,0,0.02) 0px 0.8px 3px;
+  --shadow-md: rgba(0,0,0,0.04) 0px 4px 18px, rgba(0,0,0,0.027) 0px 2px 8px, rgba(0,0,0,0.02) 0px 0.8px 3px, rgba(0,0,0,0.01) 0px 0.175px 1px;
 
-  /* === 圆角 === */
-  --radius-sm:   3px;
-  --radius-md:   6px;
-  --radius-lg:   8px;
-  --radius-pill: 999px;
+  /* === 圆角 (Notion) === */
+  --radius-sm:   4px;   /* 按钮/输入框 */
+  --radius-md:   8px;   /* 小卡片/容器 */
+  --radius-lg:   12px;  /* 主卡片 */
+  --radius-pill: 9999px;
 
   /* === 间距 === */
   --space-1: 4px;
@@ -71,7 +72,7 @@
   --space-8: 32px;
 
   /* === 字体 === */
-  --font-sans: -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: Inter, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "SF Mono", "Fira Code", Menlo, Monaco, monospace;
 
   /* === 兼容旧变量名（过渡别名）=== */
@@ -442,7 +443,7 @@ select {
 .sidebar-section input:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.12);
+  box-shadow: 0 0 0 2px rgba(0, 117, 222, 0.12);
 }
 
 /* =========================================================
@@ -664,7 +665,7 @@ select {
 /* 引导卡片 */
 .guide-card {
   background: var(--accent-light);
-  border-color: rgba(35, 131, 226, 0.2);
+  border-color: rgba(0, 117, 222, 0.2);
 }
 
 /* 结果检查卡片 */
@@ -681,7 +682,7 @@ select {
 /* 正式测试卡片 */
 .formal-trial-card {
   background: var(--accent-light);
-  border-color: rgba(35, 131, 226, 0.2);
+  border-color: rgba(0, 117, 222, 0.2);
 }
 
 .formal-trial-card.declared {
@@ -729,7 +730,7 @@ select {
 
 .readiness-banner.trial {
   background: var(--accent-light);
-  border-color: rgba(35, 131, 226, 0.18);
+  border-color: rgba(0, 117, 222, 0.18);
 }
 
 .readiness-banner.setup {
@@ -870,7 +871,7 @@ select {
 
 .settings-jump.active {
   background: var(--accent-light);
-  border-color: rgba(35, 131, 226, 0.3);
+  border-color: rgba(0, 117, 222, 0.3);
   color: var(--accent);
 }
 
@@ -899,7 +900,7 @@ select {
 
 .segmented button.active {
   background: var(--accent-light);
-  border-color: rgba(35, 131, 226, 0.3);
+  border-color: rgba(0, 117, 222, 0.3);
   color: var(--accent);
   font-weight: 500;
 }
@@ -1012,7 +1013,7 @@ textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.12);
+  box-shadow: 0 0 0 2px rgba(0, 117, 222, 0.12);
 }
 
 input::placeholder,
@@ -1122,7 +1123,7 @@ select {
 
 .preset-card.active {
   background: var(--accent-light);
-  border-color: rgba(35, 131, 226, 0.3);
+  border-color: rgba(0, 117, 222, 0.3);
   transform: none;
 }
 
@@ -1198,7 +1199,7 @@ select {
 }
 
 .journey-step.current {
-  border-color: rgba(35, 131, 226, 0.2);
+  border-color: rgba(0, 117, 222, 0.2);
   background: var(--accent-light);
 }
 
@@ -1404,7 +1405,7 @@ details pre {
 .busy-banner {
   background: var(--accent-light);
   color: var(--accent);
-  border: 1px solid rgba(35, 131, 226, 0.2);
+  border: 1px solid rgba(0, 117, 222, 0.2);
   overflow: hidden;
   position: relative;
 }
@@ -1910,7 +1911,7 @@ details pre {
 
 .library-layout {
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: 272px 1fr;
   gap: 24px;
   height: 100%;
 }
@@ -2481,16 +2482,18 @@ details pre {
 }
 
 .module-title {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   margin: 0 0 4px;
   color: var(--text-primary);
+  letter-spacing: -0.5px;
 }
 
 .module-subtitle {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-secondary);
   margin: 0;
+  font-weight: 400;
 }
 
 /* =========================================================
@@ -2510,6 +2513,41 @@ details pre {
   align-items: center;
   text-align: center;
   padding: 48px 24px;
+}
+
+/* 模块主区域居中空状态（各模块空状态引导） */
+.module-empty-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 64px 32px;
+  animation: fadeIn var(--dur-slow) var(--ease-out) both;
+}
+
+.module-empty-center .empty-icon {
+  font-size: 40px;
+  line-height: 1;
+  margin-bottom: 4px;
+  opacity: 0.7;
+}
+
+.module-empty-center .empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.module-empty-center .empty-desc {
+  font-size: 13px;
+  color: var(--text-placeholder);
+  margin: 0;
+  max-width: 280px;
+  line-height: 1.6;
 }
 
 .empty-icon {
@@ -2592,6 +2630,12 @@ details pre {
   background: var(--green-bg);
 }
 
+.workflow-step.done .workflow-step-dot {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
 .workflow-step-dot {
   width: 20px;
   height: 20px;
@@ -2620,7 +2664,7 @@ details pre {
 .artifact-cards-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  gap: 16px;
 }
 
 .artifact-preview-card {
@@ -2635,7 +2679,8 @@ details pre {
 }
 
 .artifact-preview-card:hover {
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
+  border-color: var(--border-default);
 }
 
 .artifact-preview-card.has-content {
@@ -2891,7 +2936,7 @@ details pre {
 }
 
 .primary-button:not(:disabled):hover {
-  box-shadow: 0 2px 8px rgba(35, 131, 226, 0.30);
+  box-shadow: 0 2px 8px rgba(0, 117, 222, 0.30);
 }
 
 .ghost-button {
@@ -2929,7 +2974,7 @@ details pre {
    ========================================================= */
 
 .search-input:focus {
-  box-shadow: 0 0 0 3px rgba(35, 131, 226, 0.15);
+  box-shadow: 0 0 0 3px rgba(0, 117, 222, 0.15);
 }
 
 /* =========================================================
@@ -3040,21 +3085,45 @@ details pre {
 }
 
 .content-row-status.active {
-  background: rgba(15, 123, 108, 0.12);
-  color: var(--green);
+  background: var(--accent-light);
+  color: var(--accent-light-text);
 }
 
 .content-row-status.draft {
-  background: var(--bg-code);
+  background: rgba(0, 0, 0, 0.04);
   color: var(--text-secondary);
 }
 
 .content-row-status.missing {
-  background: rgba(220, 53, 69, 0.1);
-  color: #dc3545;
+  background: var(--red-bg);
+  color: var(--red);
 }
 
-/* 新建内容表单行 */
+/* 新建内容表单行（简化版：标题 + 新建按钮）*/
+.new-project-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.new-project-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.new-project-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px rgba(0, 117, 222, 0.15);
+}
+
+/* 旧版表单行（兼容保留）*/
 .form-row-compact {
   display: flex;
   gap: 6px;
@@ -3075,7 +3144,7 @@ details pre {
 .new-project-name-input:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(35, 131, 226, 0.15);
+  box-shadow: 0 0 0 3px rgba(0, 117, 222, 0.15);
 }
 
 .new-project-lang-select {
@@ -3139,18 +3208,18 @@ details pre {
 }
 
 .status-badge.active {
-  background: rgba(15, 123, 108, 0.12);
-  color: var(--green);
+  background: var(--accent-light);
+  color: var(--accent-light-text);
 }
 
 .status-badge.draft {
-  background: var(--bg-code);
+  background: rgba(0, 0, 0, 0.04);
   color: var(--text-secondary);
 }
 
 .status-badge.missing {
-  background: rgba(220, 53, 69, 0.1);
-  color: #dc3545;
+  background: var(--red-bg);
+  color: var(--red);
 }
 
 /* =========================================================
@@ -3205,7 +3274,7 @@ details pre {
 .import-textarea:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(35, 131, 226, 0.15);
+  box-shadow: 0 0 0 3px rgba(0, 117, 222, 0.15);
 }
 
 .settings-hint.warn {
