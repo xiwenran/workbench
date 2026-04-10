@@ -1,6 +1,8 @@
 {
   "name": "content-workbench",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "个人内容工作台 — 导入、整理、视觉生成、发布",
+  "author": "xiwenran",
   "private": true,
   "type": "module",
   "main": "dist/apps/desktop/src/main.js",
@@ -17,7 +19,8 @@
     "build:renderer": "vite build --config apps/desktop/vite.config.ts",
     "build:main": "tsc -p tsconfig.build.json",
     "test": "node --import tsx --test \"packages/**/*.test.ts\"",
-    "check": "tsc -p tsconfig.json --noEmit"
+    "check": "tsc -p tsconfig.json --noEmit",
+    "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
@@ -36,6 +39,7 @@
     "@vitejs/plugin-react": "^5.1.0",
     "concurrently": "^9.2.1",
     "electron": "^39.2.0",
+    "electron-builder": "^26.8.1",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vite": "^7.2.0",

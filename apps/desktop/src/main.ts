@@ -75,7 +75,8 @@ function createWorkbenchService() {
   service = new WorkbenchService({
     appDataDir: app.getPath("userData"),
     projectsRoot: defaultProjectRoot,
-    workspaceRoot: process.cwd(),
+    // isDev: 使用项目根目录；打包后: vendor 放在 Resources/ 下（extraResources）
+    workspaceRoot: isDev ? process.cwd() : process.resourcesPath,
     decryptApiKey,
     environmentCandidates: {
       bun: ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun"],

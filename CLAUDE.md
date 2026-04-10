@@ -2,7 +2,7 @@
 
 This file is the primary collaboration context for future Claude/Codex sessions working on `Content Workbench`.
 
-Updated: 2026-04-10 (session 2)
+Updated: 2026-04-10 (session 3)
 
 ## Product Direction
 
@@ -155,13 +155,23 @@ The app should avoid becoming:
   - 6-module navigation: 内容库 / 导入 / 整理 / 视觉 / 发布 / 设置
   - Module components at `apps/desktop/src/renderer/components/modules/`
   - Full animation system: module switch fadeInUp, skill card hover scale, connection dot pulse, toast messages, button press scale
-  - LibraryModule shows artifact preview cards (normalized text / generated image / HTML)
-  - PublishModule has clipboard copy with toast feedback
-  - 10 "即将支持" skill placeholders visible but disabled (YouTube, X, PPT, comic, illustrator, publish to X/WeChat/Weibo, image compression, Gemini)
   - Auto-navigation: after import → normalize module; after visual → publish module; no project root → settings module
-- Current renderer verification status (2026-04-10):
+- **2026-04-10 (session 3): 所有 V2 技能全部落地，v1.0.0 正式发布**
+  - safeStorage API 密钥加密（macOS Keychain 托管）
+  - YouTube 字幕导入（纯 JS，无需外部工具）
+  - PPT 导出（pptxgenjs，16:9 宽屏布局）
+  - X 帖子导入（oEmbed API，免认证）
+  - 文章插图（按章节多图生成，最多 6 张，grid 展示）
+  - 漫画（分格风格多图生成）
+  - 图片压缩（macOS sips，压缩至 1200px）
+  - AI 润色（润色 / 提炼 / 扩展三种模式，复用 AI 服务）
+  - 发布到 X / 微信公众号 / 微博（一键复制内容 + 打开平台编辑器）
+  - 打包为 macOS DMG（`dist/release/内容工作台-1.0.0-arm64.dmg`，214MB）
+  - 版本升级至 `1.0.0`
+- Current verification status (2026-04-10 session 3):
   - `npm run check` passes
   - `npm run build` passes
+  - `npm run package:mac` → `dist/release/内容工作台-1.0.0-arm64.dmg`（214MB, arm64）
 - Assume Claude should continue coding directly rather than re-explaining the project architecture
 
 ## Important Constraints
@@ -178,9 +188,9 @@ The app should avoid becoming:
 - `vendor/baoyu-skills` is still a focused vendored subset, not a full upstream mirror
 - `baoyu-imagine` is present locally, but full end-to-end real image generation with live credentials is not yet verified against the actual UI flow
 - API keys are encrypted via Electron `safeStorage` (enc: prefix); macOS Keychain entry not visible in Keychain Access directly (OS-managed)
-- 8 V2 skills remain placeholders: X post, comic, article illustrator, publish to X/WeChat/Weibo, image compression, Gemini web
-- YouTube transcript and PPT export are now implemented (V2 skills completed)
-- No platform publishing API integration (V2)
+- 发布到平台为"复制 + 打开浏览器"方案，非直接 API 发布（X API 需付费，微信/微博 OAuth 复杂）
+- DMG 未签名（ad-hoc 签名），首次打开需要右键 → 打开以绕过 Gatekeeper
+- 漫画 / 文章插图多图生成会连续调用图片 API N 次（最多 6 次），费用按 API 定价计算
 
 ## Current Reality Of Vendored Skills
 
@@ -190,11 +200,11 @@ The app should avoid becoming:
 
 ## Recommended Next Steps
 
-1. Run a real `baoyu-imagine` image generation through the new VisualModule UI using a valid configured provider
-2. Verify `EXTEND.md`, env var mapping, and output parsing against the real upstream CLI behavior
-3. V2 skill: X post import (`baoyu-danger-x-to-markdown`) — next easiest after YouTube
-4. Platform publishing API integration (X or WeChat)
-5. PPT 逐字稿生成：可在新会话中请求对已导出 PPT 补充 speaker notes
+1. **端到端出图验证**：用真实 API Key 跑一次 VisualModule → 封面图全流程
+2. **应用图标**：替换 `build-assets/icon.png` 为正式设计图标（1024×1024），重新运行 `npm run package:mac`
+3. **Apple 开发者签名**：获取 Developer ID 证书后，electron-builder 会自动签名并公证，用户无需手动绕过 Gatekeeper
+4. **PPT 逐字稿**：新会话中请求"给已导出的 PPT 补充 speaker notes"
+5. **平台直发 API**：如需真正的 X/微信 API 发布，需用户提供开发者账号凭证
 
 ## Files Worth Reading First
 
