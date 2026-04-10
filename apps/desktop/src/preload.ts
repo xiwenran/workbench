@@ -11,6 +11,7 @@ const api: WorkbenchApi = {
   seedDemoProject: (projectId) => ipcRenderer.invoke("workbench:seed-demo-project", projectId),
   ingestSource: (input) => ipcRenderer.invoke("workbench:ingest-source", input),
   exportHtml: (input) => ipcRenderer.invoke("workbench:export-html", input),
+  exportPptx: (input) => ipcRenderer.invoke("workbench:export-pptx", input),
   translateProject: (input) => ipcRenderer.invoke("workbench:translate-project", input),
   generateVisual: (input) => ipcRenderer.invoke("workbench:generate-visual", input),
   generateTestImage: (input) => ipcRenderer.invoke("workbench:generate-test-image", input),

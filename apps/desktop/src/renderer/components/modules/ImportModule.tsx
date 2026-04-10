@@ -1,14 +1,18 @@
 import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
 
-type ImportMode = "text" | "markdown" | "url";
+type ImportMode = "text" | "markdown" | "url" | "youtube";
 
 const METHODS = [
   { id: "text" as const, label: "粘贴文字", icon: "📝", desc: "直接粘贴文章内容", available: true },
   { id: "markdown" as const, label: "本地文件", icon: "📂", desc: "从本地选择 Markdown 文件", available: true },
   { id: "url" as const, label: "网页链接", icon: "🔗", desc: "输入网址自动抓取正文", available: true },
-  { id: "youtube" as const, label: "YouTube", icon: "🎬", desc: "提取视频字幕内容", available: false },
+  { id: "youtube" as const, label: "YouTube", icon: "🎬", desc: "提取视频字幕内容", available: true },
   { id: "x" as const, label: "X 帖子", icon: "𝕏", desc: "转换 X 帖子为正文", available: false },
 ];
+
+function isYoutubeUrl(url: string) {
+  return /youtube\.com\/watch|youtu\.be\/|youtube\.com\/shorts/.test(url);
+}
 
 export function ImportModule(props: {
   selectedProjectId: string;
@@ -22,6 +26,7 @@ export function ImportModule(props: {
   onPickMarkdown: () => void;
   onPickMarkdownAndIngest: () => void;
   onIngestSource: () => void;
+  onIngestYoutube: (url: string) => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
   const charCount = props.sourceText.replace(/\s/g, "").length;
@@ -63,7 +68,37 @@ export function ImportModule(props: {
 
       {/* 操作面板 */}
       <div className="skill-panel">
-        {props.sourceMode === "url" ? (
+        {props.sourceMode === "youtube" ? (
+          <div className="form-stack">
+            <label className="field-label">
+              YouTube 视频链接
+              <input
+                value={props.sourceUrl}
+                onChange={(event) => props.onSourceUrlChange(event.target.value)}
+                placeholder="https://www.youtube.com/watch?v=..."
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && hasProject && props.sourceUrl.trim()) {
+                    props.onIngestYoutube(props.sourceUrl);
+                  }
+                }}
+              />
+            </label>
+            {props.sourceUrl.trim() && !isYoutubeUrl(props.sourceUrl) && (
+              <p className="settings-hint warn">请输入有效的 YouTube 视频链接</p>
+            )}
+            <p className="muted" style={{ fontSize: "12px" }}>
+              提取视频字幕作为正文导入。需要视频有可用字幕，优先使用中文或英文字幕。
+            </p>
+            <button
+              className="primary-button"
+              disabled={!hasProject || !props.sourceUrl.trim() || !isYoutubeUrl(props.sourceUrl)}
+              onClick={() => props.onIngestYoutube(props.sourceUrl)}
+            >
+              提取字幕并整理
+            </button>
+            {noProjectHint}
+          </div>
+        ) : props.sourceMode === "url" ? (
           <div className="form-stack">
             <label className="field-label">
               网页链接

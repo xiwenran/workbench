@@ -52,13 +52,17 @@ export interface WorkbenchApi {
   }>;
   ingestSource(input:
     | { projectId: string; type: "text" | "markdown"; content: string }
-    | { projectId: string; type: "url"; url: string }
+    | { projectId: string; type: "url" | "youtube"; url: string }
   ): Promise<{
     sourcePath: string;
     normalizedPath: string;
     sourceMarkdown: string;
   }>;
   exportHtml(input: { projectId: string; language?: string }): Promise<{
+    outputPath: string;
+    task: TaskRecord;
+  }>;
+  exportPptx(input: { projectId: string; language?: string }): Promise<{
     outputPath: string;
     task: TaskRecord;
   }>;

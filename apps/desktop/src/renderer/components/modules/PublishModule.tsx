@@ -11,10 +11,12 @@ export function PublishModule(props: {
   translationLanguage: string;
   visualImagePath: string;
   htmlExportPath: string;
+  pptxExportPath: string;
   exportLanguage: string;
   onSelectProject: (id: string) => void;
   onExportLanguageChange: (value: string) => void;
   onExportHtml: () => void;
+  onExportPptx: () => void;
   onRevealPath: (path: string) => void;
   onCopyNormalized: () => void;
   onShowToast: (msg: string) => void;
@@ -28,6 +30,7 @@ export function PublishModule(props: {
   const hasContent = Boolean(props.normalizedPreview.trim());
   const hasImage = Boolean(props.visualImagePath);
   const hasHtml = Boolean(props.htmlExportPath);
+  const hasPptx = Boolean(props.pptxExportPath);
 
   return (
     <div className="publish-layout">
@@ -58,63 +61,107 @@ export function PublishModule(props: {
                 <span className="publish-check-dot">{hasHtml ? "✓" : "○"}</span>
                 网页结果
               </div>
+              <div className={`publish-check-item ${hasPptx ? "done" : ""}`}>
+                <span className="publish-check-dot">{hasPptx ? "✓" : "○"}</span>
+                幻灯片
+              </div>
             </div>
           </div>
         )}
       </div>
 
       <div className="publish-main">
-        {/* 导出 / 本地操作 */}
+        {/* 导出语言选择 */}
         <div className="platform-section">
-          <p className="section-label">导出 / 本地操作</p>
-          <div className="form-stack">
-            <label className="field-label">
-              导出语言版本
-              <select
-                value={props.exportLanguage}
-                onChange={(event) => props.onExportLanguageChange(event.target.value)}
-              >
-                <option value="source">当前正文</option>
-                {props.translationLanguage && (
-                  <option value={props.translationLanguage}>
-                    {props.translationLanguage} 版本
-                  </option>
-                )}
-              </select>
-            </label>
-            <button
-              className="primary-button"
-              disabled={!hasProject}
-              onClick={props.onExportHtml}
+          <label className="field-label">
+            导出语言版本
+            <select
+              value={props.exportLanguage}
+              onChange={(event) => props.onExportLanguageChange(event.target.value)}
             >
-              导出网页结果
-            </button>
-            <div className="inline-actions">
+              <option value="source">当前正文</option>
+              {props.translationLanguage && (
+                <option value={props.translationLanguage}>
+                  {props.translationLanguage} 版本
+                </option>
+              )}
+            </select>
+          </label>
+        </div>
+
+        {/* 导出操作区 */}
+        <div className="platform-section">
+          <p className="section-label">导出到本地</p>
+          <div className="publish-export-grid">
+            {/* 网页结果 */}
+            <div className="publish-export-card">
+              <div className="publish-export-card-top">
+                <span className="publish-export-icon">🌐</span>
+                <span className="publish-export-label">网页结果</span>
+                {hasHtml && <span className="publish-export-done">已导出</span>}
+              </div>
+              <button
+                className="primary-button"
+                disabled={!hasProject}
+                onClick={props.onExportHtml}
+              >
+                {hasHtml ? "重新导出" : "导出网页"}
+              </button>
               {hasHtml && (
-                <button
-                  className="ghost-button"
-                  onClick={() => props.onRevealPath(props.htmlExportPath)}
-                >
-                  在 Finder 打开网页
+                <button className="ghost-button small" onClick={() => props.onRevealPath(props.htmlExportPath)}>
+                  在 Finder 打开
                 </button>
               )}
+            </div>
+
+            {/* 幻灯片 */}
+            <div className="publish-export-card">
+              <div className="publish-export-card-top">
+                <span className="publish-export-icon">📑</span>
+                <span className="publish-export-label">幻灯片 PPT</span>
+                {hasPptx && <span className="publish-export-done">已导出</span>}
+              </div>
+              <button
+                className="primary-button"
+                disabled={!hasProject || !hasContent}
+                onClick={props.onExportPptx}
+              >
+                {hasPptx ? "重新导出" : "导出 PPT"}
+              </button>
+              {hasPptx && (
+                <button className="ghost-button small" onClick={() => props.onRevealPath(props.pptxExportPath)}>
+                  在 Finder 打开
+                </button>
+              )}
+              {!hasContent && <p className="settings-hint">需要先整理正文</p>}
+            </div>
+
+            {/* 复制正文 */}
+            <div className="publish-export-card">
+              <div className="publish-export-card-top">
+                <span className="publish-export-icon">📋</span>
+                <span className="publish-export-label">复制正文</span>
+              </div>
+              <button
+                className="ghost-button"
+                disabled={!hasContent}
+                onClick={() => void handleCopy()}
+              >
+                复制到剪贴板
+              </button>
               {hasImage && (
-                <button
-                  className="ghost-button"
-                  onClick={() => props.onRevealPath(props.visualImagePath)}
-                >
-                  在 Finder 打开图片
-                </button>
-              )}
-              {hasContent && (
-                <button className="ghost-button" onClick={() => void handleCopy()}>
-                  复制正文
+                <button className="ghost-button small" onClick={() => props.onRevealPath(props.visualImagePath)}>
+                  打开图片文件
                 </button>
               )}
             </div>
           </div>
+        </div>
 
-          {hasHtml ? (
+        {/* 网页预览 */}
+        {hasHtml && (
+          <div className="platform-section">
+            <p className="section-label">网页预览</p>
             <div className="publish-preview">
               <iframe
                 title="html preview"
@@ -122,14 +169,8 @@ export function PublishModule(props: {
                 className="html-frame"
               />
             </div>
-          ) : (
-            <div className="empty-state">
-              <span className="empty-icon">🌐</span>
-              <p className="empty-title">还没有网页结果</p>
-              <p className="empty-desc">选好内容，点「导出网页结果」生成。</p>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* 发布到平台 */}
         <div className="platform-section">

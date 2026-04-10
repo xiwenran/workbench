@@ -2,17 +2,65 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from "electron";
 
 import {
   WorkbenchService,
   importBaoyuSkillsFromLocalCheckout,
   importBaoyuImageGenFromLocalCheckout
 } from "../../../packages/core/src/index.js";
+import type { AppSettings } from "../../../packages/core/src/types.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
 let service: WorkbenchService | null = null;
+
+// ── safeStorage 加解密 ──────────────────────────────────────────────────────
+// macOS: 密钥使用系统 Keychain 加密；Windows: DPAPI；Linux: libsecret
+// 磁盘上的 settings.json 中 apiKey 以 "enc:<base64>" 形式存储
+
+const ENC_PREFIX = "enc:";
+
+function encryptApiKey(plain: string): string {
+  if (!plain) return plain;
+  if (!safeStorage.isEncryptionAvailable()) return plain;
+  const buf = safeStorage.encryptString(plain);
+  return ENC_PREFIX + buf.toString("base64");
+}
+
+function decryptApiKey(stored: string): string {
+  if (!stored || !stored.startsWith(ENC_PREFIX)) return stored;
+  const buf = Buffer.from(stored.slice(ENC_PREFIX.length), "base64");
+  return safeStorage.decryptString(buf);
+}
+
+function encryptSettings(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    providers: settings.providers.map((p) => ({
+      ...p,
+      apiKey: p.apiKey ? encryptApiKey(p.apiKey) : p.apiKey
+    })),
+    imageProviders: settings.imageProviders.map((p) => ({
+      ...p,
+      apiKey: p.apiKey ? encryptApiKey(p.apiKey) : p.apiKey
+    }))
+  };
+}
+
+function decryptSettings(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    providers: settings.providers.map((p) => ({
+      ...p,
+      apiKey: p.apiKey ? decryptApiKey(p.apiKey) : p.apiKey
+    })),
+    imageProviders: settings.imageProviders.map((p) => ({
+      ...p,
+      apiKey: p.apiKey ? decryptApiKey(p.apiKey) : p.apiKey
+    }))
+  };
+}
 
 function getService() {
   if (!service) {
@@ -28,6 +76,7 @@ function createWorkbenchService() {
     appDataDir: app.getPath("userData"),
     projectsRoot: defaultProjectRoot,
     workspaceRoot: process.cwd(),
+    decryptApiKey,
     environmentCandidates: {
       bun: ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun"],
       node: [process.execPath, "/opt/homebrew/bin/node", "/usr/local/bin/node"],
@@ -85,12 +134,15 @@ function createWindow() {
 
 ipcMain.handle("workbench:bootstrap", async () => {
   await ensureDefaultSettings();
-  return getService().getBootstrapState();
+  const state = await getService().getBootstrapState();
+  // 解密 settings 中的 apiKey 再传给 renderer（renderer 显示明文，用户可编辑）
+  return { ...state, settings: decryptSettings(state.settings) };
 });
 
-ipcMain.handle("workbench:save-settings", async (_event, input) => {
-  const saved = await getService().saveSettings(input);
-  return saved;
+ipcMain.handle("workbench:save-settings", async (_event, input: AppSettings) => {
+  // renderer 传来的是明文 apiKey，加密后再持久化
+  const saved = await getService().saveSettings(encryptSettings(input));
+  return decryptSettings(saved);
 });
 
 ipcMain.handle("workbench:create-project", async (_event, input) => {
@@ -111,6 +163,10 @@ ipcMain.handle("workbench:ingest-source", async (_event, input) => {
 
 ipcMain.handle("workbench:export-html", async (_event, input) => {
   return getService().exportHtml(input);
+});
+
+ipcMain.handle("workbench:export-pptx", async (_event, input) => {
+  return getService().exportPptx(input);
 });
 
 ipcMain.handle("workbench:translate-project", async (_event, input) => {

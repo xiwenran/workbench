@@ -3190,3 +3190,63 @@ details pre {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* =========================================================
+   PUBLISH MODULE — 导出卡片网格
+   ========================================================= */
+
+.publish-export-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .publish-export-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.publish-export-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-body);
+  transition: border-color var(--dur-fast) var(--ease-in-out);
+}
+
+.publish-export-card:hover {
+  border-color: var(--border-default);
+}
+
+.publish-export-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.publish-export-icon {
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.publish-export-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+}
+
+.publish-export-done {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--green);
+  background: rgba(15, 123, 108, 0.1);
+  padding: 2px 7px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}

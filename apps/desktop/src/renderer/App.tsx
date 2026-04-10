@@ -35,7 +35,7 @@ import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 
 type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "settings";
-type ImportMode = "text" | "markdown" | "url";
+type ImportMode = "text" | "markdown" | "url" | "youtube";
 type VisualKind = "cover" | "infographic" | "xhs";
 
 const MODULES: { id: AppModule; icon: string; label: string }[] = [
@@ -90,6 +90,7 @@ export function App() {
 
   // Publish / export
   const [htmlExportPath, setHtmlExportPath] = useState("");
+  const [pptxExportPath, setPptxExportPath] = useState("");
   const [exportLanguage, setExportLanguage] = useState("source");
 
   // Settings
@@ -305,15 +306,15 @@ export function App() {
   async function ingestProjectSource(input: { type: ImportMode; content?: string; url?: string }) {
     await withBusy("正在导入内容", async () => {
       const result =
-        input.type === "url"
+        input.type === "url" || input.type === "youtube"
           ? await getWorkbenchApi().ingestSource({
               projectId: selectedProjectId,
-              type: "url",
+              type: input.type,
               url: input.url?.trim() || ""
             })
           : await getWorkbenchApi().ingestSource({
               projectId: selectedProjectId,
-              type: input.type,
+              type: input.type as "text" | "markdown",
               content: input.content || ""
             });
 
@@ -330,6 +331,21 @@ export function App() {
         ? { type: "url", url: sourceUrl }
         : { type: sourceMode, content: sourceText }
     );
+  }
+
+  async function handleIngestYoutube(url: string) {
+    await withBusy("正在提取 YouTube 字幕...", async () => {
+      const result = await getWorkbenchApi().ingestSource({
+        projectId: selectedProjectId,
+        type: "youtube",
+        url
+      });
+      const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
+      setNormalizedPreview(normalized);
+      await refreshBootstrap(selectedProjectId);
+      showToast("YouTube 字幕导入成功 ✓");
+      setActiveModule("normalize");
+    });
   }
 
   async function handlePickMarkdownAndIngest() {
@@ -401,6 +417,19 @@ export function App() {
       setHtmlExportPath(result.outputPath);
       await refreshBootstrap(selectedProjectId);
       showToast("网页已导出 ✓");
+    });
+  }
+
+  async function handleExportPptx() {
+    if (!selectedProjectId) return;
+    await withBusy("正在导出幻灯片...", async () => {
+      const result = await getWorkbenchApi().exportPptx({
+        projectId: selectedProjectId,
+        language: exportLanguage === "source" ? undefined : exportLanguage
+      });
+      setPptxExportPath(result.outputPath);
+      await refreshBootstrap(selectedProjectId);
+      showToast("幻灯片已导出 ✓");
     });
   }
 
@@ -542,6 +571,7 @@ export function App() {
               onPickMarkdown={() => void handlePickMarkdown()}
               onPickMarkdownAndIngest={() => void handlePickMarkdownAndIngest()}
               onIngestSource={() => void handleIngestSource()}
+              onIngestYoutube={(url) => void handleIngestYoutube(url)}
             />
           )}
 
@@ -595,10 +625,12 @@ export function App() {
               translationLanguage={translationLanguage}
               visualImagePath={visualImagePath}
               htmlExportPath={htmlExportPath}
+              pptxExportPath={pptxExportPath}
               exportLanguage={exportLanguage}
               onSelectProject={setSelectedProjectId}
               onExportLanguageChange={setExportLanguage}
               onExportHtml={() => void handleExportHtml()}
+              onExportPptx={() => void handleExportPptx()}
               onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
               onShowToast={showToast}

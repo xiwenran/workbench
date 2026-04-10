@@ -41,6 +41,8 @@ interface WorkbenchServiceOptions {
   imageProviders?: Record<string, ImageProvider>;
   imagineRunner?: ImagineRunner;
   shellExec?: typeof executeShellCommand;
+  /** 解密 apiKey —— main process 传入 safeStorage 解密回调，测试环境可省略 */
+  decryptApiKey?: (encrypted: string) => string;
   environmentCandidates?: {
     bun?: string[];
     node?: string[];
@@ -61,7 +63,7 @@ type SourceInput =
     }
   | {
       projectId: string;
-      type: "url";
+      type: "url" | "youtube";
       url: string;
     };
 
@@ -223,6 +225,7 @@ export class WorkbenchService {
   #imageProviders: Record<string, ImageProvider>;
   #imagineRunner?: ImagineRunner;
   #shellExec: typeof executeShellCommand;
+  #decryptApiKey?: (encrypted: string) => string;
   #environmentCandidates?: WorkbenchServiceOptions["environmentCandidates"];
 
   constructor(options: WorkbenchServiceOptions) {
@@ -244,7 +247,14 @@ export class WorkbenchService {
     this.#imageProviders = options.imageProviders ?? {};
     this.#imagineRunner = options.imagineRunner;
     this.#shellExec = options.shellExec ?? executeShellCommand;
+    this.#decryptApiKey = options.decryptApiKey;
     this.#environmentCandidates = options.environmentCandidates;
+  }
+
+  /** 解密单个 apiKey —— 若未配置 decryptApiKey 则直接返回原值（兼容测试环境）*/
+  #resolveKey(value: string | undefined): string | undefined {
+    if (!value || !this.#decryptApiKey) return value;
+    return this.#decryptApiKey(value);
   }
 
   async createProject(input: CreateProjectInput): Promise<ProjectRecord> {
@@ -302,11 +312,22 @@ export class WorkbenchService {
     const project = await this.getProject(input.projectId);
     let sourceMarkdown = "";
 
-    if (input.type === "url") {
+    if (input.type === "youtube") {
+      const { extractYoutubeTranscript } = await import("./youtube-transcript.js");
+      const result = await extractYoutubeTranscript(input.url, (u) => this.#loadUrl(u));
+      // 字幕转为 Markdown：标题 + 正文段落
+      const titleLine = result.title ? `# ${result.title}\n\n` : "";
+      sourceMarkdown = `${titleLine}${result.text}`;
+      await fs.writeFile(
+        path.join(project.path, "sources", "source.url"),
+        `${input.url}\n`,
+        "utf8"
+      );
+    } else if (input.type === "url") {
       const html = await this.#loadUrl(input.url);
       sourceMarkdown = htmlToMarkdown(html);
       await fs.writeFile(path.join(project.path, "sources", "source.url"), `${input.url}\n`, "utf8");
-    } else {
+    } else if (input.type === "text" || input.type === "markdown") {
       sourceMarkdown = input.content.trim();
     }
 
@@ -402,6 +423,41 @@ export class WorkbenchService {
     };
   }
 
+  async exportPptx(input: { projectId: string; language?: string }): Promise<{
+    outputPath: string;
+    task: TaskRecord;
+  }> {
+    const project = await this.getProject(input.projectId);
+    const markdownPath = input.language
+      ? path.join(project.path, "translations", input.language, "translation.md")
+      : path.join(project.path, "content", "normalized.md");
+
+    const task = await this.#taskEngine.enqueue({
+      type: "export",
+      title: `Export PPTX for ${project.name}`,
+      run: async () => {
+        const { exportPptx } = await import("./pptx-export.js");
+        const markdown = await fs.readFile(markdownPath, "utf8");
+        const outputPath = path.join(project.path, "exports", "slides.pptx");
+        await fs.mkdir(path.dirname(outputPath), { recursive: true });
+        await exportPptx({
+          title: project.name,
+          content: markdown,
+          outputPath
+        });
+        return {
+          summary: "PPTX export ready",
+          artifacts: [{ label: "PPTX export", path: outputPath }]
+        };
+      }
+    });
+
+    return {
+      outputPath: task.artifacts[0]!.path,
+      task
+    };
+  }
+
   async translateProject(input: TranslateProjectInput): Promise<{
     outputPath: string;
     chunks: string[];
@@ -413,7 +469,9 @@ export class WorkbenchService {
       this.#chatProviders[input.providerId] ??
       (() => {
         const config = settings.providers.find((item) => item.id === input.providerId);
-        return config ? createChatProvider(config) : undefined;
+        return config
+          ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          : undefined;
       })();
 
     if (!provider) {
@@ -482,7 +540,10 @@ export class WorkbenchService {
       (resolvedProviderId ? this.#imageProviders[resolvedProviderId] : undefined) ??
       (() => {
         return resolvedImageProviderConfig
-          ? createImageProvider(resolvedImageProviderConfig)
+          ? createImageProvider({
+              ...resolvedImageProviderConfig,
+              apiKey: this.#resolveKey(resolvedImageProviderConfig.apiKey)
+            })
           : undefined;
       })();
 
@@ -583,7 +644,12 @@ export class WorkbenchService {
       : undefined;
     const imageProvider =
       this.#imageProviders[input.providerId] ??
-      (resolvedImageProviderConfig ? createImageProvider(resolvedImageProviderConfig) : undefined);
+      (resolvedImageProviderConfig
+        ? createImageProvider({
+            ...resolvedImageProviderConfig,
+            apiKey: this.#resolveKey(resolvedImageProviderConfig.apiKey)
+          })
+        : undefined);
 
     if (!configuredRunner && !imageProvider) {
       throw new Error(`Unknown image provider: ${input.providerId}`);

@@ -23,6 +23,7 @@
     "@mozilla/readability": "^0.6.0",
     "linkedom": "^0.18.12",
     "markdown-it": "^14.1.0",
+    "pptxgenjs": "^4.0.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "turndown": "^7.2.2",
