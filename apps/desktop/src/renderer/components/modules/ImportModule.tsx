@@ -1,17 +1,21 @@
 import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
 
-type ImportMode = "text" | "markdown" | "url" | "youtube";
+type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
 
 const METHODS = [
   { id: "text" as const, label: "粘贴文字", icon: "📝", desc: "直接粘贴文章内容", available: true },
   { id: "markdown" as const, label: "本地文件", icon: "📂", desc: "从本地选择 Markdown 文件", available: true },
   { id: "url" as const, label: "网页链接", icon: "🔗", desc: "输入网址自动抓取正文", available: true },
   { id: "youtube" as const, label: "YouTube", icon: "🎬", desc: "提取视频字幕内容", available: true },
-  { id: "x" as const, label: "X 帖子", icon: "𝕏", desc: "转换 X 帖子为正文", available: false },
+  { id: "x" as const, label: "X 帖子", icon: "𝕏", desc: "转换 X 帖子为正文", available: true },
 ];
 
 function isYoutubeUrl(url: string) {
   return /youtube\.com\/watch|youtu\.be\/|youtube\.com\/shorts/.test(url);
+}
+
+function isXPostUrl(url: string) {
+  return /^https?:\/\/(www\.)?(twitter|x)\.com\/.+\/status\/\d+/.test(url.trim());
 }
 
 export function ImportModule(props: {
@@ -27,6 +31,7 @@ export function ImportModule(props: {
   onPickMarkdownAndIngest: () => void;
   onIngestSource: () => void;
   onIngestYoutube: (url: string) => void;
+  onIngestX: (url: string) => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
   const charCount = props.sourceText.replace(/\s/g, "").length;
@@ -68,7 +73,37 @@ export function ImportModule(props: {
 
       {/* 操作面板 */}
       <div className="skill-panel">
-        {props.sourceMode === "youtube" ? (
+        {props.sourceMode === "x" ? (
+          <div className="form-stack">
+            <label className="field-label">
+              X 帖子链接
+              <input
+                value={props.sourceUrl}
+                onChange={(event) => props.onSourceUrlChange(event.target.value)}
+                placeholder="https://x.com/user/status/..."
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && hasProject && props.sourceUrl.trim()) {
+                    props.onIngestX(props.sourceUrl);
+                  }
+                }}
+              />
+            </label>
+            {props.sourceUrl.trim() && !isXPostUrl(props.sourceUrl) && (
+              <p className="settings-hint warn">请粘贴完整的 X 帖子链接（包含 /status/）</p>
+            )}
+            <p className="muted" style={{ fontSize: "12px" }}>
+              通过公开 API 提取帖子正文，无需登录。仅支持单条公开帖子，不支持私密账号内容。
+            </p>
+            <button
+              className="primary-button"
+              disabled={!hasProject || !props.sourceUrl.trim() || !isXPostUrl(props.sourceUrl)}
+              onClick={() => props.onIngestX(props.sourceUrl)}
+            >
+              提取帖子并整理
+            </button>
+            {noProjectHint}
+          </div>
+        ) : props.sourceMode === "youtube" ? (
           <div className="form-stack">
             <label className="field-label">
               YouTube 视频链接

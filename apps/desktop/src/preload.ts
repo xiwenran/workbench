@@ -15,12 +15,15 @@ const api: WorkbenchApi = {
   translateProject: (input) => ipcRenderer.invoke("workbench:translate-project", input),
   generateVisual: (input) => ipcRenderer.invoke("workbench:generate-visual", input),
   generateTestImage: (input) => ipcRenderer.invoke("workbench:generate-test-image", input),
+  enhanceContent: (input) => ipcRenderer.invoke("workbench:enhance-content", input),
+  compressImage: (input) => ipcRenderer.invoke("workbench:compress-image", input),
   smokeTestImagineRunner: () => ipcRenderer.invoke("workbench:smoke-test-imagine-runner"),
   registerExtension: (url) => ipcRenderer.invoke("workbench:register-extension", url),
   pickMarkdownFile: () => ipcRenderer.invoke("workbench:pick-markdown-file"),
   pickProjectDirectory: () => ipcRenderer.invoke("workbench:pick-project-directory"),
   readTextFile: (filePath) => ipcRenderer.invoke("workbench:read-text-file", filePath),
   revealPath: (filePath) => ipcRenderer.invoke("workbench:reveal-path", filePath),
+  openExternal: (url) => ipcRenderer.invoke("workbench:open-external", url),
   importVendoredBaoyuSkills: (sourceRoot) =>
     ipcRenderer.invoke("workbench:import-vendored-baoyu-skills", sourceRoot),
   importVendoredBaoyuImageGen: (sourceRoot) =>

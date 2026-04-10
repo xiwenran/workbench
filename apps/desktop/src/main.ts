@@ -181,6 +181,14 @@ ipcMain.handle("workbench:generate-test-image", async (_event, input) => {
   return getService().generateTestImage(input);
 });
 
+ipcMain.handle("workbench:enhance-content", async (_event, input) => {
+  return getService().enhanceContent(input);
+});
+
+ipcMain.handle("workbench:compress-image", async (_event, input) => {
+  return getService().compressImage(input);
+});
+
 ipcMain.handle("workbench:smoke-test-imagine-runner", async () => {
   return getService().smokeTestImagineRunner();
 });
@@ -249,6 +257,10 @@ ipcMain.handle("workbench:reveal-path", async (_event, filePath: string) => {
   }
 
   shell.showItemInFolder(filePath);
+});
+
+ipcMain.handle("workbench:open-external", async (_event, url: string) => {
+  await shell.openExternal(url);
 });
 
 ipcMain.handle("workbench:import-vendored-baoyu-image-gen", async (_event, sourceRoot: string) => {

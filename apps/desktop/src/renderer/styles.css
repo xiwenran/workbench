@@ -2441,6 +2441,37 @@ details pre {
   animation: fadeIn var(--dur-slow) var(--ease-out) both;
 }
 
+/* 多图网格（插图/漫画）*/
+.multi-image-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.multi-image-cell {
+  position: relative;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.multi-image-cell img {
+  display: block;
+  width: 100%;
+}
+
+.multi-image-label {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background: rgba(0,0,0,0.55);
+  color: #fff;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  line-height: 16px;
+}
+
 /* =========================================================
    MODULE TITLES
    ========================================================= */

@@ -35,8 +35,8 @@ import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 
 type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "settings";
-type ImportMode = "text" | "markdown" | "url" | "youtube";
-type VisualKind = "cover" | "infographic" | "xhs";
+type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
+type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
 const MODULES: { id: AppModule; icon: string; label: string }[] = [
   { id: "library", icon: "📚", label: "内容库" },
@@ -72,12 +72,15 @@ export function App() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [pickedFilePath, setPickedFilePath] = useState("");
 
-  // Normalize / translate
+  // Normalize / translate / enhance
   const [normalizedPreview, setNormalizedPreview] = useState("");
   const [translationPreview, setTranslationPreview] = useState("");
   const [translationProviderId, setTranslationProviderId] = useState("");
   const [translationLanguage, setTranslationLanguage] = useState("zh-CN");
   const [translationMode, setTranslationMode] = useState<"quick" | "standard" | "refined">("standard");
+  const [enhanceMode, setEnhanceMode] = useState<"polish" | "summarize" | "expand">("polish");
+  const [enhanceProviderId, setEnhanceProviderId] = useState("");
+  const [enhancedPreview, setEnhancedPreview] = useState("");
 
   // Visual
   const [visualPromptPreview, setVisualPromptPreview] = useState("");
@@ -87,6 +90,7 @@ export function App() {
   const [visualPreset, setVisualPreset] = useState<VisualPreset>("editorial");
   const [visualCardCount, setVisualCardCount] = useState("6");
   const [visualImagePath, setVisualImagePath] = useState("");
+  const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
 
   // Publish / export
   const [htmlExportPath, setHtmlExportPath] = useState("");
@@ -306,7 +310,7 @@ export function App() {
   async function ingestProjectSource(input: { type: ImportMode; content?: string; url?: string }) {
     await withBusy("正在导入内容", async () => {
       const result =
-        input.type === "url" || input.type === "youtube"
+        input.type === "url" || input.type === "youtube" || input.type === "x"
           ? await getWorkbenchApi().ingestSource({
               projectId: selectedProjectId,
               type: input.type,
@@ -348,6 +352,21 @@ export function App() {
     });
   }
 
+  async function handleIngestX(url: string) {
+    await withBusy("正在提取 X 帖子...", async () => {
+      const result = await getWorkbenchApi().ingestSource({
+        projectId: selectedProjectId,
+        type: "x",
+        url
+      });
+      const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
+      setNormalizedPreview(normalized);
+      await refreshBootstrap(selectedProjectId);
+      showToast("X 帖子导入成功 ✓");
+      setActiveModule("normalize");
+    });
+  }
+
   async function handlePickMarkdownAndIngest() {
     const picked = await getWorkbenchApi().pickMarkdownFile();
     if (!picked) return;
@@ -355,6 +374,19 @@ export function App() {
     setSourceMode("markdown");
     setSourceText(picked.content);
     await ingestProjectSource({ type: "markdown", content: picked.content });
+  }
+
+  async function handleEnhance() {
+    if (!selectedProjectId || !enhanceProviderId) return;
+    await withBusy("AI 润色中...", async () => {
+      const result = await getWorkbenchApi().enhanceContent({
+        projectId: selectedProjectId,
+        providerId: enhanceProviderId,
+        mode: enhanceMode
+      });
+      setEnhancedPreview(result.text);
+      showToast("润色完成 ✓");
+    });
   }
 
   async function handleTranslate() {
@@ -396,6 +428,7 @@ export function App() {
       setVisualPromptPreview(prompt);
       setVisualPreviewPath(result.previewPath);
       setVisualImagePath(result.imagePath);
+      setVisualImagePaths(result.imagePaths);
       await refreshBootstrap(selectedProjectId);
       showToast("图片生成成功 ✓");
       setActiveModule("publish");
@@ -430,6 +463,44 @@ export function App() {
       setPptxExportPath(result.outputPath);
       await refreshBootstrap(selectedProjectId);
       showToast("幻灯片已导出 ✓");
+    });
+  }
+
+  async function handlePublishTo(platform: "x" | "wechat" | "weibo") {
+    const content = normalizedPreview.trim();
+    if (!content) return;
+
+    const platformConfig = {
+      x: {
+        url: "https://x.com/compose/post",
+        copy: content.slice(0, 280),
+        toast: "已复制内容（280字限制），正在打开 X ✓"
+      },
+      wechat: {
+        url: "https://mp.weixin.qq.com/",
+        copy: content,
+        toast: "已复制正文，正在打开微信公众号后台 ✓"
+      },
+      weibo: {
+        url: "https://weibo.com/",
+        copy: content.slice(0, 2000),
+        toast: "已复制内容，正在打开微博 ✓"
+      }
+    };
+
+    const cfg = platformConfig[platform];
+    await navigator.clipboard.writeText(cfg.copy);
+    await getWorkbenchApi().openExternal(cfg.url);
+    showToast(cfg.toast);
+  }
+
+  async function handleCompressImage() {
+    if (!visualImagePath) return;
+    await withBusy("正在压缩图片...", async () => {
+      const result = await getWorkbenchApi().compressImage({ imagePath: visualImagePath });
+      const saved = Math.round((1 - result.compressedSize / result.originalSize) * 100);
+      setVisualImagePath(result.outputPath);
+      showToast(`压缩完成，节省 ${saved}% ✓`);
     });
   }
 
@@ -572,6 +643,7 @@ export function App() {
               onPickMarkdownAndIngest={() => void handlePickMarkdownAndIngest()}
               onIngestSource={() => void handleIngestSource()}
               onIngestYoutube={(url) => void handleIngestYoutube(url)}
+              onIngestX={(url) => void handleIngestX(url)}
             />
           )}
 
@@ -593,6 +665,12 @@ export function App() {
                 void navigator.clipboard.writeText(normalizedPreview);
                 showToast("已复制正文到剪贴板 ✓");
               }}
+              enhanceMode={enhanceMode}
+              enhanceProviderId={enhanceProviderId}
+              enhancedPreview={enhancedPreview}
+              onEnhanceModeChange={setEnhanceMode}
+              onEnhanceProviderChange={setEnhanceProviderId}
+              onEnhance={() => void handleEnhance()}
             />
           )}
 
@@ -605,6 +683,7 @@ export function App() {
               visualPreset={visualPreset}
               visualCardCount={visualCardCount}
               visualImagePath={visualImagePath}
+              visualImagePaths={visualImagePaths}
               visualPreviewPath={visualPreviewPath}
               visualPromptPreview={visualPromptPreview}
               onSelectProject={setSelectedProjectId}
@@ -613,6 +692,7 @@ export function App() {
               onVisualPresetChange={setVisualPreset}
               onVisualCardCountChange={setVisualCardCount}
               onGenerateVisual={() => void handleGenerateVisual()}
+              onCompressImage={() => void handleCompressImage()}
             />
           )}
 
@@ -634,6 +714,7 @@ export function App() {
               onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
               onShowToast={showToast}
+              onPublishTo={(platform) => void handlePublishTo(platform)}
             />
           )}
 

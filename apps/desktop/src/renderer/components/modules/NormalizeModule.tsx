@@ -38,11 +38,18 @@ export function NormalizeModule(props: {
   onTranslationModeChange: (mode: "quick" | "standard" | "refined") => void;
   onTranslate: () => void;
   onCopyNormalized: () => void;
+  enhanceMode: "polish" | "summarize" | "expand";
+  enhanceProviderId: string;
+  enhancedPreview: string;
+  onEnhanceModeChange: (mode: "polish" | "summarize" | "expand") => void;
+  onEnhanceProviderChange: (id: string) => void;
+  onEnhance: () => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
   const providers = props.bootstrap?.settings.providers ?? [];
   const stats = countWords(props.normalizedPreview);
   const transStats = countWords(props.translationPreview);
+  const enhanceStats = countWords(props.enhancedPreview);
 
   return (
     <div className="normalize-layout">
@@ -157,6 +164,60 @@ export function NormalizeModule(props: {
             <p className="muted" style={{ marginTop: "12px", fontSize: "13px" }}>
               翻译完成后显示在这里。
             </p>
+          )}
+        </div>
+
+        {/* AI 润色 */}
+        <div className="skill-section-block">
+          <div className="section-label-row">
+            <p className="section-label">AI 润色</p>
+            {enhanceStats.chars > 0 && (
+              <span className="section-stats">{enhanceStats.chars} 字</span>
+            )}
+          </div>
+          <div className="form-stack">
+            <label className="field-label">
+              AI 服务
+              <select
+                value={props.enhanceProviderId}
+                onChange={(event) => props.onEnhanceProviderChange(event.target.value)}
+              >
+                <option value="">选择 AI 连接</option>
+                {providers.map((provider, index) => (
+                  <option key={provider.id} value={provider.id}>
+                    {defaultProviderLabel(provider, index)} / {providerKindLabel(provider.kind)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              处理方式
+              <select
+                value={props.enhanceMode}
+                onChange={(event) =>
+                  props.onEnhanceModeChange(event.target.value as typeof props.enhanceMode)
+                }
+              >
+                <option value="polish">润色 — 改善表达，保持结构</option>
+                <option value="summarize">提炼 — 压缩至核心摘要</option>
+                <option value="expand">扩展 — 补充细节与案例</option>
+              </select>
+            </label>
+            <button
+              className="primary-button"
+              disabled={!hasProject || !props.enhanceProviderId || !props.normalizedPreview}
+              onClick={props.onEnhance}
+            >
+              开始润色
+            </button>
+            {!providers.length && (
+              <p className="settings-hint">需要先在「设置」里配置 AI 连接。</p>
+            )}
+          </div>
+          {props.enhancedPreview && (
+            <div className="preview-area" style={{ marginTop: "12px" }}>
+              <pre className="content-preview">{props.enhancedPreview}</pre>
+            </div>
           )}
         </div>
       </div>

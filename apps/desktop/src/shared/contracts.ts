@@ -52,7 +52,7 @@ export interface WorkbenchApi {
   }>;
   ingestSource(input:
     | { projectId: string; type: "text" | "markdown"; content: string }
-    | { projectId: string; type: "url" | "youtube"; url: string }
+    | { projectId: string; type: "url" | "youtube" | "x"; url: string }
   ): Promise<{
     sourcePath: string;
     normalizedPath: string;
@@ -78,7 +78,7 @@ export interface WorkbenchApi {
   }>;
   generateVisual(input: {
     projectId: string;
-    kind: "cover" | "infographic" | "xhs";
+    kind: "cover" | "infographic" | "xhs" | "illustrator" | "comic";
     providerId?: string;
     options?: {
       mood?: string;
@@ -89,6 +89,7 @@ export interface WorkbenchApi {
     promptPath: string;
     previewPath: string;
     imagePath: string;
+    imagePaths: string[];
     task: TaskRecord;
   }>;
   generateTestImage(input: {
@@ -99,6 +100,16 @@ export interface WorkbenchApi {
     providerId: string;
     prompt: string;
   }>;
+  enhanceContent(input: {
+    projectId: string;
+    providerId: string;
+    mode: "polish" | "summarize" | "expand";
+  }): Promise<{ outputPath: string; text: string }>;
+  compressImage(input: { imagePath: string; maxDimension?: number }): Promise<{
+    outputPath: string;
+    originalSize: number;
+    compressedSize: number;
+  }>;
   smokeTestImagineRunner(): Promise<{
     command: string;
     output: string;
@@ -108,6 +119,7 @@ export interface WorkbenchApi {
   pickProjectDirectory(): Promise<PickedDirectory | null>;
   readTextFile(filePath: string): Promise<string>;
   revealPath(filePath: string): Promise<void>;
+  openExternal(url: string): Promise<void>;
   importVendoredBaoyuSkills(sourceRoot: string): Promise<{
     vendorRoot: string;
     importedSkills: string[];

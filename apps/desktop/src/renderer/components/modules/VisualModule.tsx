@@ -5,15 +5,15 @@ import { VisualPresetPicker } from "../VisualPresetPicker.js";
 import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
 import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
 
-type VisualKind = "cover" | "infographic" | "xhs";
+type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
 const VISUAL_SKILLS = [
   { id: "cover" as const, label: "封面图", icon: "🎨", desc: "文章封面配图", available: true },
   { id: "infographic" as const, label: "信息图", icon: "📊", desc: "数据信息可视化", available: true },
   { id: "xhs" as const, label: "小红书图文", icon: "📱", desc: "小红书图文卡片", available: true },
-  { id: "slide" as const, label: "幻灯片", icon: "📑", desc: "演示文稿", available: false },
-  { id: "comic" as const, label: "漫画", icon: "🎭", desc: "图文漫画", available: false },
-  { id: "illustrator" as const, label: "文章插图", icon: "🖼", desc: "文内配图", available: false },
+  { id: "illustrator" as const, label: "文章插图", icon: "🖼", desc: "按章节生成配图", available: true },
+  { id: "comic" as const, label: "漫画", icon: "🎭", desc: "分格漫画风配图", available: true },
+  { id: "slide" as const, label: "幻灯片", icon: "📑", desc: "演示文稿（见发布模块）", available: false },
 ];
 
 export function VisualModule(props: {
@@ -24,6 +24,7 @@ export function VisualModule(props: {
   visualPreset: VisualPreset;
   visualCardCount: string;
   visualImagePath: string;
+  visualImagePaths: string[];
   visualPreviewPath: string;
   visualPromptPreview: string;
   onSelectProject: (id: string) => void;
@@ -32,10 +33,13 @@ export function VisualModule(props: {
   onVisualPresetChange: (preset: VisualPreset) => void;
   onVisualCardCountChange: (value: string) => void;
   onGenerateVisual: () => void;
+  onCompressImage: () => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
   const imageProviders = props.bootstrap?.settings.imageProviders ?? [];
   const selectedSkill = VISUAL_SKILLS.find((s) => s.id === props.visualKind);
+  const isMultiImage = props.visualKind === "illustrator" || props.visualKind === "comic";
+  const hasMultiImages = props.visualImagePaths.length > 1;
 
   return (
     <div className="visual-layout">
@@ -127,6 +131,16 @@ export function VisualModule(props: {
                 生成图片
               </button>
 
+              {props.visualImagePath && !isMultiImage && (
+                <button
+                  className="ghost-button small"
+                  onClick={props.onCompressImage}
+                  title="压缩图片至 1200px 以内"
+                >
+                  压缩图片
+                </button>
+              )}
+
               {!imageProviders.length && (
                 <p className="settings-hint">需要先在「设置」里配置出图服务。</p>
               )}
@@ -138,7 +152,16 @@ export function VisualModule(props: {
             {/* 右：预览区 */}
             <div className="visual-preview">
               <p className="section-label">预览</p>
-              {props.visualImagePath ? (
+              {hasMultiImages ? (
+                <div className="multi-image-grid fade-in">
+                  {props.visualImagePaths.map((p, i) => (
+                    <div key={p} className="multi-image-cell">
+                      <img src={toFileUrl(p)} alt={`panel ${i + 1}`} />
+                      <span className="multi-image-label">{i + 1}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : props.visualImagePath ? (
                 <div className="art-frame fade-in">
                   <img src={toFileUrl(props.visualImagePath)} alt="generated visual" />
                 </div>
@@ -150,7 +173,11 @@ export function VisualModule(props: {
                 <div className="empty-state">
                   <span className="empty-icon">🖼</span>
                   <p className="empty-title">生成后显示在这里</p>
-                  <p className="empty-desc">配置好出图服务，点「生成图片」即可。</p>
+                  <p className="empty-desc">
+                    {isMultiImage
+                      ? "将按内容章节生成多张图片（最多 6 张）。"
+                      : "配置好出图服务，点「生成图片」即可。"}
+                  </p>
                 </div>
               )}
               {props.visualPromptPreview && (

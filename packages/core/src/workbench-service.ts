@@ -30,7 +30,7 @@ import type {
   ProviderConfig,
   TaskRecord
 } from "./types.js";
-import { buildVisualPrompt } from "./visual-workflow.js";
+import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
 
 interface WorkbenchServiceOptions {
   appDataDir: string;
@@ -63,7 +63,7 @@ type SourceInput =
     }
   | {
       projectId: string;
-      type: "url" | "youtube";
+      type: "url" | "youtube" | "x";
       url: string;
     };
 
@@ -81,7 +81,7 @@ interface TranslateProjectInput {
 
 interface GenerateVisualInput {
   projectId: string;
-  kind: "cover" | "infographic" | "xhs";
+  kind: "cover" | "infographic" | "xhs" | "illustrator" | "comic";
   providerId?: string;
   options?: {
     mood?: string;
@@ -315,9 +315,18 @@ export class WorkbenchService {
     if (input.type === "youtube") {
       const { extractYoutubeTranscript } = await import("./youtube-transcript.js");
       const result = await extractYoutubeTranscript(input.url, (u) => this.#loadUrl(u));
-      // 字幕转为 Markdown：标题 + 正文段落
       const titleLine = result.title ? `# ${result.title}\n\n` : "";
       sourceMarkdown = `${titleLine}${result.text}`;
+      await fs.writeFile(
+        path.join(project.path, "sources", "source.url"),
+        `${input.url}\n`,
+        "utf8"
+      );
+    } else if (input.type === "x") {
+      const { extractXPost } = await import("./x-import.js");
+      const result = await extractXPost(input.url, (u) => this.#loadUrl(u));
+      const authorLine = result.author ? `> 来自 @${result.author}\n\n` : "";
+      sourceMarkdown = `${authorLine}${result.text}`;
       await fs.writeFile(
         path.join(project.path, "sources", "source.url"),
         `${input.url}\n`,
@@ -515,6 +524,7 @@ export class WorkbenchService {
     promptPath: string;
     previewPath: string;
     imagePath: string;
+    imagePaths: string[];
     task: TaskRecord;
   }> {
     const project = await this.getProject(input.projectId);
@@ -527,7 +537,9 @@ export class WorkbenchService {
     let promptPath = "";
     let previewPath = "";
     let imagePath = "";
+    const imagePaths: string[] = [];
     let prompt = "";
+    const isMultiImage = input.kind === "illustrator" || input.kind === "comic";
     const configuredRunner = settings.imagineRunner?.enabled
       ? this.#imagineRunner ??
         createBaoyuImagineRunner(settings.imagineRunner, this.#shellExec)
@@ -557,48 +569,75 @@ export class WorkbenchService {
       run: async () => {
         const outputDir = path.join(project.path, "visual", input.kind);
         await fs.mkdir(outputDir, { recursive: true });
-        prompt = buildVisualPrompt({
-          kind: input.kind,
-          title: frontmatter.title,
-          summary: frontmatter.summary,
-          body: frontmatter.body,
-          options: input.options
-        });
-        promptPath = path.join(outputDir, "prompt.txt");
         previewPath = path.join(outputDir, "preview.svg");
-        await fs.writeFile(promptPath, prompt, "utf8");
         await fs.writeFile(
           previewPath,
           buildPreviewSvg(frontmatter.title, frontmatter.summary, input.kind),
           "utf8"
         );
-        if (configuredRunner) {
-          const runner = this.#imagineRunner ??
-            createBaoyuImagineRunner(
-              settings.imagineRunner!,
-              (shellInput) =>
-                this.#shellExec({
-                  ...shellInput,
-                  env: resolvedImageProviderConfig
-                    ? buildImagineRunnerEnv(resolvedImageProviderConfig)
-                    : shellInput.env
-                })
-            );
-          const generated = await runner.generate({
-            prompt,
-            promptPath,
-            outputDir,
-            stem: "generated"
-          });
-          imagePath = generated.outputPath;
-          await fs.writeFile(imagePath, generated.binary);
+
+        const generateOne = async (p: string, stem: string): Promise<string> => {
+          if (configuredRunner) {
+            const runner = this.#imagineRunner ??
+              createBaoyuImagineRunner(
+                settings.imagineRunner!,
+                (shellInput) =>
+                  this.#shellExec({
+                    ...shellInput,
+                    env: resolvedImageProviderConfig
+                      ? buildImagineRunnerEnv(resolvedImageProviderConfig)
+                      : shellInput.env
+                  })
+              );
+            const generated = await runner.generate({ prompt: p, promptPath: path.join(outputDir, `${stem}-prompt.txt`), outputDir, stem });
+            const out = generated.outputPath;
+            await fs.writeFile(out, generated.binary);
+            return out;
+          } else {
+            const generated = await imageProvider!.generate({
+              prompt: p,
+              size: input.kind === "xhs" ? "1024x1536" : "1536x1024"
+            });
+            const out = path.join(outputDir, `${stem}.${generated.extension}`);
+            await fs.writeFile(out, generated.binary);
+            return out;
+          }
+        };
+
+        if (isMultiImage) {
+          const panels = splitContentPanels(markdown, 6);
+          const panelCount = panels.length || 1;
+          for (let i = 0; i < panelCount; i++) {
+            const panelPrompt = buildVisualPrompt({
+              kind: input.kind,
+              title: frontmatter.title,
+              summary: frontmatter.summary,
+              body: frontmatter.body,
+              panelIndex: i,
+              panelContent: panels[i] ?? frontmatter.body,
+              panelCount,
+              options: input.options
+            });
+            const stem = `generated-${i + 1}`;
+            await fs.writeFile(path.join(outputDir, `${stem}-prompt.txt`), panelPrompt, "utf8");
+            const out = await generateOne(panelPrompt, stem);
+            imagePaths.push(out);
+          }
+          prompt = `${panelCount} panels generated`;
+          promptPath = path.join(outputDir, "generated-1-prompt.txt");
+          imagePath = imagePaths[0] ?? "";
         } else {
-          const generated = await imageProvider!.generate({
-            prompt,
-            size: input.kind === "xhs" ? "1024x1536" : "1536x1024"
+          prompt = buildVisualPrompt({
+            kind: input.kind,
+            title: frontmatter.title,
+            summary: frontmatter.summary,
+            body: frontmatter.body,
+            options: input.options
           });
-          imagePath = path.join(outputDir, `generated.${generated.extension}`);
-          await fs.writeFile(imagePath, generated.binary);
+          promptPath = path.join(outputDir, "prompt.txt");
+          await fs.writeFile(promptPath, prompt, "utf8");
+          imagePath = await generateOne(prompt, "generated");
+          imagePaths.push(imagePath);
         }
 
         return {
@@ -616,6 +655,7 @@ export class WorkbenchService {
       promptPath,
       previewPath,
       imagePath,
+      imagePaths,
       task
     };
   }
@@ -685,6 +725,75 @@ export class WorkbenchService {
       outputPath,
       providerId: input.providerId,
       prompt: input.prompt
+    };
+  }
+
+  async enhanceContent(input: {
+    projectId: string;
+    providerId: string;
+    mode: "polish" | "summarize" | "expand";
+  }): Promise<{ outputPath: string; text: string }> {
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const provider =
+      this.#chatProviders[input.providerId] ??
+      (() => {
+        const config = settings.providers.find((item) => item.id === input.providerId);
+        return config
+          ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          : undefined;
+      })();
+
+    if (!provider) throw new Error(`Unknown provider: ${input.providerId}`);
+
+    const sourceContent = await fs.readFile(
+      path.join(project.path, "content", "normalized.md"),
+      "utf8"
+    );
+
+    const modePrompts = {
+      polish: "请对以下内容进行语言润色：修正表达不通顺的地方，使文字更流畅自然，保持原有结构和意思不变。",
+      summarize: "请将以下内容提炼为一份简洁的摘要，保留核心观点和关键信息，长度控制在原文的 30% 以内。",
+      expand: "请在保持原有逻辑框架的基础上，对以下内容进行适当扩展：补充细节、案例或说明，使内容更丰富充实。"
+    };
+
+    const result = await provider.chat({
+      content: `${modePrompts[input.mode]}\n\n---\n\n${sourceContent}`,
+      targetLanguage: project.primaryLanguage,
+      mode: "standard"
+    });
+
+    const outputPath = path.join(project.path, "content", `enhanced-${input.mode}.md`);
+    await fs.writeFile(outputPath, result.text.trim() + "\n", "utf8");
+
+    return { outputPath, text: result.text.trim() };
+  }
+
+  async compressImage(input: { imagePath: string; maxDimension?: number }): Promise<{
+    outputPath: string;
+    originalSize: number;
+    compressedSize: number;
+  }> {
+    const maxDim = input.maxDimension ?? 1200;
+    const ext = path.extname(input.imagePath).toLowerCase();
+    const stem = path.basename(input.imagePath, ext);
+    const dir = path.dirname(input.imagePath);
+    const outputPath = path.join(dir, `${stem}-compressed${ext}`);
+
+    // macOS 内置 sips 工具压缩
+    await this.#shellExec({
+      cmd: `sips -Z ${maxDim} "${input.imagePath}" --out "${outputPath}"`,
+    });
+
+    const [origStat, compStat] = await Promise.all([
+      fs.stat(input.imagePath),
+      fs.stat(outputPath)
+    ]);
+
+    return {
+      outputPath,
+      originalSize: origStat.size,
+      compressedSize: compStat.size
     };
   }
 

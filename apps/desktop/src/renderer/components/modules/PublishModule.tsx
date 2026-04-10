@@ -1,6 +1,5 @@
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { toFileUrl } from "../../lib/helpers.js";
-import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
 import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
 
 export function PublishModule(props: {
@@ -20,6 +19,7 @@ export function PublishModule(props: {
   onRevealPath: (path: string) => void;
   onCopyNormalized: () => void;
   onShowToast: (msg: string) => void;
+  onPublishTo: (platform: "x" | "wechat" | "weibo") => void;
 }) {
   async function handleCopy() {
     props.onCopyNormalized();
@@ -176,19 +176,34 @@ export function PublishModule(props: {
         <div className="platform-section">
           <p className="section-label">发布到平台</p>
           <p className="muted" style={{ fontSize: "12px", margin: "0 0 10px" }}>
-            平台发布功能将在 V2 版本上线，当前可通过上方「导出」获取文件手动发布。
+            一键复制内容并打开平台编辑器，粘贴即可发布。
           </p>
           <div className="platform-buttons">
-            <button className="platform-btn coming" disabled>
-              发布到 X <ComingSoonBadge />
+            <button
+              className="platform-btn"
+              disabled={!hasContent}
+              onClick={() => props.onPublishTo("x")}
+            >
+              𝕏 发布到 X
             </button>
-            <button className="platform-btn coming" disabled>
-              发布到微信公众号 <ComingSoonBadge />
+            <button
+              className="platform-btn"
+              disabled={!hasContent}
+              onClick={() => props.onPublishTo("wechat")}
+            >
+              📗 发布到微信公众号
             </button>
-            <button className="platform-btn coming" disabled>
-              发布到微博 <ComingSoonBadge />
+            <button
+              className="platform-btn"
+              disabled={!hasContent}
+              onClick={() => props.onPublishTo("weibo")}
+            >
+              📣 发布到微博
             </button>
           </div>
+          {!hasContent && (
+            <p className="settings-hint">需要先整理好正文内容。</p>
+          )}
         </div>
       </div>
     </div>
