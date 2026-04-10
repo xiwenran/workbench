@@ -2,7 +2,7 @@
 
 This file is the primary collaboration context for future Claude/Codex sessions working on `Content Workbench`.
 
-Updated: 2026-04-10
+Updated: 2026-04-10 (session 2)
 
 ## Product Direction
 
@@ -177,8 +177,9 @@ The app should avoid becoming:
 
 - `vendor/baoyu-skills` is still a focused vendored subset, not a full upstream mirror
 - `baoyu-imagine` is present locally, but full end-to-end real image generation with live credentials is not yet verified against the actual UI flow
-- No macOS Keychain integration yet (secrets stored in plain config)
-- 10 V2 skills are placeholders only: YouTube transcript, X post, slide deck, comic, article illustrator, publish to X/WeChat/Weibo, image compression, Gemini web
+- API keys are encrypted via Electron `safeStorage` (enc: prefix); macOS Keychain entry not visible in Keychain Access directly (OS-managed)
+- 8 V2 skills remain placeholders: X post, comic, article illustrator, publish to X/WeChat/Weibo, image compression, Gemini web
+- YouTube transcript and PPT export are now implemented (V2 skills completed)
 - No platform publishing API integration (V2)
 
 ## Current Reality Of Vendored Skills
@@ -191,9 +192,9 @@ The app should avoid becoming:
 
 1. Run a real `baoyu-imagine` image generation through the new VisualModule UI using a valid configured provider
 2. Verify `EXTEND.md`, env var mapping, and output parsing against the real upstream CLI behavior
-3. Move secrets to macOS Keychain
-4. V2 skill implementation: start with YouTube transcript or slide deck
-5. Platform publishing API integration (X or WeChat)
+3. V2 skill: X post import (`baoyu-danger-x-to-markdown`) — next easiest after YouTube
+4. Platform publishing API integration (X or WeChat)
+5. PPT 逐字稿生成：可在新会话中请求对已导出 PPT 补充 speaker notes
 
 ## Files Worth Reading First
 
