@@ -21,7 +21,7 @@ export function PublishModule(props: {
   onShowToast: (msg: string) => void;
   onPublishTo: (platform: "x" | "wechat" | "weibo") => void;
 }) {
-  async function handleCopy() {
+  function handleCopy() {
     props.onCopyNormalized();
     props.onShowToast("已复制正文到剪贴板 ✓");
   }
@@ -32,79 +32,67 @@ export function PublishModule(props: {
   const hasHtml = Boolean(props.htmlExportPath);
   const hasPptx = Boolean(props.pptxExportPath);
 
+  const STATUS_ITEMS = [
+    { label: "正文", done: hasContent },
+    { label: "翻译", done: Boolean(props.translationPreview) },
+    { label: "图片", done: hasImage },
+    { label: "网页", done: hasHtml },
+    { label: "幻灯片", done: hasPptx },
+  ];
+
   return (
-    <div className="publish-layout">
-      <div className="publish-sidebar">
-        <ContentSourcePicker
-          bootstrap={props.bootstrap}
-          selectedProjectId={props.selectedProjectId}
-          onSelectProject={props.onSelectProject}
-        />
+    <div className="publish-root">
+      {/* ── 顶部信息栏 ── */}
+      <div className="publish-topbar">
+        <div className="publish-topbar-left">
+          <ContentSourcePicker
+            bootstrap={props.bootstrap}
+            selectedProjectId={props.selectedProjectId}
+            onSelectProject={props.onSelectProject}
+          />
+        </div>
 
-        {props.selectedProjectId && (
-          <div className="publish-artifact-list">
-            <p className="section-label">产物状态</p>
-            <div className="publish-checklist">
-              <div className={`publish-check-item ${hasContent ? "done" : ""}`}>
-                <span className="publish-check-dot">{hasContent ? "✓" : "○"}</span>
-                整理好的正文
-              </div>
-              <div className={`publish-check-item ${props.translationPreview ? "done" : ""}`}>
-                <span className="publish-check-dot">{props.translationPreview ? "✓" : "○"}</span>
-                翻译版本
-              </div>
-              <div className={`publish-check-item ${hasImage ? "done" : ""}`}>
-                <span className="publish-check-dot">{hasImage ? "✓" : "○"}</span>
-                生成图片
-              </div>
-              <div className={`publish-check-item ${hasHtml ? "done" : ""}`}>
-                <span className="publish-check-dot">{hasHtml ? "✓" : "○"}</span>
-                网页结果
-              </div>
-              <div className={`publish-check-item ${hasPptx ? "done" : ""}`}>
-                <span className="publish-check-dot">{hasPptx ? "✓" : "○"}</span>
-                幻灯片
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="publish-main">
-        {/* 导出语言选择 */}
-        <div className="platform-section">
-          <label className="field-label">
-            导出语言版本
+        <div className="publish-topbar-center">
+          <label className="publish-lang-label">
+            <span>导出版本</span>
             <select
               value={props.exportLanguage}
-              onChange={(event) => props.onExportLanguageChange(event.target.value)}
+              onChange={(e) => props.onExportLanguageChange(e.target.value)}
             >
               <option value="source">当前正文</option>
               {props.translationLanguage && (
                 <option value={props.translationLanguage}>
-                  {props.translationLanguage} 版本
+                  {props.translationLanguage} 翻译版
                 </option>
               )}
             </select>
           </label>
         </div>
 
-        {/* 导出操作区 */}
-        <div className="platform-section">
+        {hasProject && (
+          <div className="publish-topbar-status">
+            {STATUS_ITEMS.map((s) => (
+              <span key={s.label} className={`publish-status-chip ${s.done ? "done" : ""}`}>
+                {s.done ? "✓" : "○"} {s.label}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── 内容区 ── */}
+      <div className="publish-content">
+        {/* 导出到本地 */}
+        <section className="publish-section">
           <p className="section-label">导出到本地</p>
           <div className="publish-export-grid">
-            {/* 网页结果 */}
             <div className="publish-export-card">
               <div className="publish-export-card-top">
                 <span className="publish-export-icon">🌐</span>
                 <span className="publish-export-label">网页结果</span>
                 {hasHtml && <span className="publish-export-done">已导出</span>}
               </div>
-              <button
-                className="primary-button"
-                disabled={!hasProject}
-                onClick={props.onExportHtml}
-              >
+              <button className="primary-button" disabled={!hasProject} onClick={props.onExportHtml}>
                 {hasHtml ? "重新导出" : "导出网页"}
               </button>
               {hasHtml && (
@@ -114,18 +102,13 @@ export function PublishModule(props: {
               )}
             </div>
 
-            {/* 幻灯片 */}
             <div className="publish-export-card">
               <div className="publish-export-card-top">
                 <span className="publish-export-icon">📑</span>
                 <span className="publish-export-label">幻灯片 PPT</span>
                 {hasPptx && <span className="publish-export-done">已导出</span>}
               </div>
-              <button
-                className="primary-button"
-                disabled={!hasProject || !hasContent}
-                onClick={props.onExportPptx}
-              >
+              <button className="primary-button" disabled={!hasProject || !hasContent} onClick={props.onExportPptx}>
                 {hasPptx ? "重新导出" : "导出 PPT"}
               </button>
               {hasPptx && (
@@ -136,17 +119,12 @@ export function PublishModule(props: {
               {!hasContent && <p className="settings-hint">需要先整理正文</p>}
             </div>
 
-            {/* 复制正文 */}
             <div className="publish-export-card">
               <div className="publish-export-card-top">
                 <span className="publish-export-icon">📋</span>
                 <span className="publish-export-label">复制正文</span>
               </div>
-              <button
-                className="ghost-button"
-                disabled={!hasContent}
-                onClick={() => void handleCopy()}
-              >
+              <button className="ghost-button" disabled={!hasContent} onClick={handleCopy}>
                 复制到剪贴板
               </button>
               {hasImage && (
@@ -156,55 +134,37 @@ export function PublishModule(props: {
               )}
             </div>
           </div>
-        </div>
-
-        {/* 网页预览 */}
-        {hasHtml && (
-          <div className="platform-section">
-            <p className="section-label">网页预览</p>
-            <div className="publish-preview">
-              <iframe
-                title="html preview"
-                src={toFileUrl(props.htmlExportPath)}
-                className="html-frame"
-              />
-            </div>
-          </div>
-        )}
+        </section>
 
         {/* 发布到平台 */}
-        <div className="platform-section">
+        <section className="publish-section">
           <p className="section-label">发布到平台</p>
-          <p className="muted" style={{ fontSize: "12px", margin: "0 0 10px" }}>
+          <p className="muted" style={{ fontSize: "12px", marginBottom: 12 }}>
             一键复制内容并打开平台编辑器，粘贴即可发布。
           </p>
           <div className="platform-buttons">
-            <button
-              className="platform-btn"
-              disabled={!hasContent}
-              onClick={() => props.onPublishTo("x")}
-            >
+            <button className="platform-btn" disabled={!hasContent} onClick={() => props.onPublishTo("x")}>
               𝕏 发布到 X
             </button>
-            <button
-              className="platform-btn"
-              disabled={!hasContent}
-              onClick={() => props.onPublishTo("wechat")}
-            >
+            <button className="platform-btn" disabled={!hasContent} onClick={() => props.onPublishTo("wechat")}>
               📗 发布到微信公众号
             </button>
-            <button
-              className="platform-btn"
-              disabled={!hasContent}
-              onClick={() => props.onPublishTo("weibo")}
-            >
+            <button className="platform-btn" disabled={!hasContent} onClick={() => props.onPublishTo("weibo")}>
               📣 发布到微博
             </button>
           </div>
-          {!hasContent && (
-            <p className="settings-hint">需要先整理好正文内容。</p>
-          )}
-        </div>
+          {!hasContent && <p className="settings-hint">需要先整理好正文内容。</p>}
+        </section>
+
+        {/* 网页预览 */}
+        {hasHtml && (
+          <section className="publish-section">
+            <p className="section-label">网页预览</p>
+            <div className="publish-preview">
+              <iframe title="html preview" src={toFileUrl(props.htmlExportPath)} className="html-frame" />
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

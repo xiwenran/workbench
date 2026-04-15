@@ -33,8 +33,10 @@ import { NormalizeModule } from "./components/modules/NormalizeModule.js";
 import { VisualModule } from "./components/modules/VisualModule.js";
 import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
+import SkillsModule from "./components/modules/SkillsModule.js";
+import type { SkillRunProgress, WorkbenchSkill } from "../shared/contracts.js";
 
-type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "settings";
+type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "skills" | "settings";
 type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
@@ -44,6 +46,7 @@ const MODULES: { id: AppModule; icon: string; label: string }[] = [
   { id: "normalize", icon: "✏️", label: "整理" },
   { id: "visual", icon: "🎨", label: "视觉" },
   { id: "publish", icon: "📢", label: "发布" },
+  { id: "skills", icon: "⚡", label: "技能" },
 ];
 
 export function App() {
@@ -105,6 +108,13 @@ export function App() {
 
   // Vendor (kept for SettingsEditor compatibility, not exposed in UI)
   const [vendorImportSource] = useState("/path/to/baoyu-skills");
+
+  // Skills
+  const [skills, setSkills] = useState<WorkbenchSkill[]>([]);
+  const [runningSkillId, setRunningSkillId] = useState<string | null>(null);
+  const [skillProgress, setSkillProgress] = useState<SkillRunProgress[]>([]);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   async function refreshBootstrap(preferredProjectId?: string) {
     const workbenchApi = await waitForWorkbenchApi();
@@ -198,6 +208,13 @@ export function App() {
           setActiveModule("settings");
         }
         await hydrateProjectPreview(next.projects[0]?.id ?? "", next);
+        // 加载缓存的技能列表
+        try {
+          const cached = await getWorkbenchApi().listSkills();
+          if (active) setSkills(cached);
+        } catch {
+          // 技能缓存不存在时忽略
+        }
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         setError(humanizeErrorMessage(message));
@@ -206,6 +223,25 @@ export function App() {
       }
     })();
     return () => { active = false; };
+  }, []);
+
+  // 监听 skill 进度推送
+  useEffect(() => {
+    const onProgress = (progress: SkillRunProgress) => {
+      setSkillProgress((prev) => {
+        const idx = prev.findIndex((p) => p.stepIndex === progress.stepIndex && p.skillId === progress.skillId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = progress;
+          return next;
+        }
+        return [...prev, progress];
+      });
+    };
+    getWorkbenchApi().onSkillProgress(onProgress);
+    return () => {
+      getWorkbenchApi().offSkillProgress(onProgress);
+    };
   }, []);
 
   useEffect(() => {
@@ -503,6 +539,35 @@ export function App() {
     });
   }
 
+  async function handleSyncSkills() {
+    setIsSyncing(true);
+    try {
+      const result = await getWorkbenchApi().syncSkills();
+      setSkills(result.skills);
+      setLastSyncedAt(new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }));
+      showToast(`同步完成，共 ${result.count} 个技能 ✓`);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(humanizeErrorMessage(message));
+    } finally {
+      setIsSyncing(false);
+    }
+  }
+
+  async function handleRunSkill(skillId: string, projectId: string) {
+    setRunningSkillId(skillId);
+    setSkillProgress([]);
+    try {
+      await getWorkbenchApi().runSkill({ skillId, projectId });
+      showToast("技能运行完成 ✓");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(humanizeErrorMessage(message));
+    } finally {
+      setRunningSkillId(null);
+    }
+  }
+
   async function handleGenerateSettingsTestImage() {
     const providerId = visualProviderId || settingsDraft.imageProviders[0]?.id;
     if (!providerId) {
@@ -540,6 +605,20 @@ export function App() {
     setSettingsDraft((current) => ({
       ...current,
       extensions: current.extensions.map((e, i) => (i === index ? { ...e, url } : e))
+    }));
+  }
+
+  function removeProvider(index: number) {
+    setSettingsDraft((current) => ({
+      ...current,
+      providers: current.providers.filter((_, i) => i !== index)
+    }));
+  }
+
+  function removeImageProvider(index: number) {
+    setSettingsDraft((current) => ({
+      ...current,
+      imageProviders: current.imageProviders.filter((_, i) => i !== index)
     }));
   }
 
@@ -604,7 +683,7 @@ export function App() {
           </div>
         )}
 
-        <div className="module-content" key={activeModule}>
+        <div className={`module-content${["visual","publish","skills","settings"].includes(activeModule) ? " module-flush" : ""}`} key={activeModule}>
           {activeModule === "library" && (
             <LibraryModule
               bootstrap={bootstrap}
@@ -715,6 +794,20 @@ export function App() {
             />
           )}
 
+          {activeModule === "skills" && (
+            <SkillsModule
+              skills={skills}
+              projects={bootstrap?.projects ?? []}
+              selectedProjectId={selectedProjectId}
+              runningSkillId={runningSkillId}
+              skillProgress={skillProgress}
+              onSyncSkills={() => void handleSyncSkills()}
+              onRunSkill={(skillId, projectId) => void handleRunSkill(skillId, projectId)}
+              isSyncing={isSyncing}
+              lastSyncedAt={lastSyncedAt}
+            />
+          )}
+
           {activeModule === "settings" && (
             <SettingsModule
               bootstrap={bootstrap}
@@ -753,6 +846,8 @@ export function App() {
                   extensions: [...current.extensions, extensionTemplate(current.extensions.length + 1)]
                 }))
               }
+              onRemoveProvider={removeProvider}
+              onRemoveImageProvider={removeImageProvider}
               onSaveSettings={() => void handleSaveSettings()}
               onSettingsTestPromptChange={setSettingsTestPrompt}
               onGenerateSettingsTestImage={() => void handleGenerateSettingsTestImage()}

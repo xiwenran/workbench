@@ -6,6 +6,7 @@ import type {
   TaskRecord,
   VendoredSkillStatus
 } from "../../../../packages/core/src/index.js";
+import type { SkillRunProgress, WorkbenchSkill } from "../../../../packages/core/src/skill-types.js";
 
 export interface BootstrapState {
   settings: AppSettings;
@@ -129,4 +130,12 @@ export interface WorkbenchApi {
     vendorRoot: string;
     importedFiles: string[];
   }>;
+  // ── Skill 系统 ─────────────────────────────────────────────────
+  syncSkills(): Promise<{ skills: WorkbenchSkill[]; count: number }>;
+  listSkills(): Promise<WorkbenchSkill[]>;
+  runSkill(input: { skillId: string; projectId: string }): Promise<{ steps: number; completed: number }>;
+  onSkillProgress(callback: (progress: SkillRunProgress) => void): void;
+  offSkillProgress(callback: (progress: SkillRunProgress) => void): void;
 }
+
+export type { WorkbenchSkill, SkillRunProgress };

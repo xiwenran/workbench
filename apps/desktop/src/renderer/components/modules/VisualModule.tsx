@@ -43,48 +43,55 @@ export function VisualModule(props: {
 
   return (
     <div className="visual-layout">
-      <div className="import-header">
-        <h2 className="module-title">视觉</h2>
-        <p className="module-subtitle">选择一种图片类型，生成专业配图</p>
+      {/* 左侧边栏：标题 + 内容源 + 类型选择列表 */}
+      <div className="visual-sidebar">
+        <div className="visual-sidebar-header">
+          <h2 className="module-title">生成图片</h2>
+          <p className="module-subtitle">选择类型生成专业配图</p>
+        </div>
+
+        <div className="visual-sidebar-source">
+          <ContentSourcePicker
+            bootstrap={props.bootstrap}
+            selectedProjectId={props.selectedProjectId}
+            onSelectProject={props.onSelectProject}
+          />
+        </div>
+
+        <div className="visual-type-list">
+          {VISUAL_SKILLS.map((skill) => (
+            <button
+              key={skill.id}
+              className={[
+                "visual-type-item",
+                skill.available && props.visualKind === skill.id ? "active" : "",
+                !skill.available ? "coming" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() => {
+                if (skill.available) props.onVisualKindChange(skill.id as VisualKind);
+              }}
+              disabled={!skill.available}
+              title={skill.desc}
+            >
+              <span className="visual-type-icon">{skill.icon}</span>
+              <div className="visual-type-body">
+                <span className="visual-type-name">{skill.label}</span>
+                <span className="visual-type-desc">{skill.desc}</span>
+              </div>
+              {!skill.available && <ComingSoonBadge />}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <ContentSourcePicker
-        bootstrap={props.bootstrap}
-        selectedProjectId={props.selectedProjectId}
-        onSelectProject={props.onSelectProject}
-      />
-
-      {/* 技能卡片选择行 */}
-      <div className="skill-row">
-        {VISUAL_SKILLS.map((skill) => (
-          <button
-            key={skill.id}
-            className={[
-              "skill-card",
-              skill.available && props.visualKind === skill.id ? "active" : "",
-              !skill.available ? "coming" : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            onClick={() => {
-              if (skill.available) props.onVisualKindChange(skill.id as VisualKind);
-            }}
-            disabled={!skill.available}
-            title={skill.desc}
-          >
-            <span className="skill-icon">{skill.icon}</span>
-            <span className="skill-name">{skill.label}</span>
-            {!skill.available && <ComingSoonBadge />}
-          </button>
-        ))}
-      </div>
-
-      {/* 操作面板 */}
-      <div className="skill-panel">
+      {/* 右侧主区域：配置 + 预览 */}
+      <div className="visual-main">
         {selectedSkill?.available ? (
-          <div className="visual-panel-inner">
-            {/* 左：配置区 */}
-            <div className="visual-controls">
+          <>
+            {/* 配置区 */}
+            <div className="visual-config-section">
               <p className="section-label">{selectedSkill.icon} {selectedSkill.label} · 配置</p>
 
               <label className="field-label">
@@ -123,23 +130,25 @@ export function VisualModule(props: {
                 </label>
               )}
 
-              <button
-                className="primary-button"
-                disabled={!hasProject || !props.visualProviderId}
-                onClick={props.onGenerateVisual}
-              >
-                生成图片
-              </button>
-
-              {props.visualImagePath && !isMultiImage && (
+              <div className="visual-config-actions">
                 <button
-                  className="ghost-button small"
-                  onClick={props.onCompressImage}
-                  title="压缩图片至 1200px 以内"
+                  className="primary-button"
+                  disabled={!hasProject || !props.visualProviderId}
+                  onClick={props.onGenerateVisual}
                 >
-                  压缩图片
+                  生成图片
                 </button>
-              )}
+
+                {props.visualImagePath && !isMultiImage && (
+                  <button
+                    className="ghost-button small"
+                    onClick={props.onCompressImage}
+                    title="压缩图片至 1200px 以内"
+                  >
+                    压缩图片
+                  </button>
+                )}
+              </div>
 
               {!imageProviders.length && (
                 <p className="settings-hint">需要先在「设置」里配置出图服务。</p>
@@ -149,8 +158,8 @@ export function VisualModule(props: {
               )}
             </div>
 
-            {/* 右：预览区 */}
-            <div className="visual-preview">
+            {/* 预览区 */}
+            <div className="visual-preview-section">
               <p className="section-label">预览</p>
               {hasMultiImages ? (
                 <div className="multi-image-grid fade-in">
@@ -187,7 +196,7 @@ export function VisualModule(props: {
                 </details>
               )}
             </div>
-          </div>
+          </>
         ) : (
           <div className="coming-panel">
             <span className="coming-panel-icon">{selectedSkill?.icon}</span>

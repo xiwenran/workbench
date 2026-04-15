@@ -6,7 +6,6 @@ import { defaultImageProviderLabel, defaultProviderLabel, imageKindLabel, provid
 
 export function SettingsEditor(props: {
   activeSection: SettingsSection;
-  onSectionChange: (section: SettingsSection) => void;
   bootstrap: BootstrapState | null;
   settingsDraft: AppSettings;
   onSettingsChange: Dispatch<SetStateAction<AppSettings>>;
@@ -20,25 +19,11 @@ export function SettingsEditor(props: {
   onAddProvider: () => void;
   onAddImageProvider: () => void;
   onAddExtension: () => void;
+  onRemoveProvider: (index: number) => void;
+  onRemoveImageProvider: (index: number) => void;
 }) {
   return (
-    <div className="settings-layout">
-      <div className="settings-jumpbar">
-        {[
-          ["workspace", "软件准备"],
-          ["llm", "连接 AI"],
-          ["image", "连接出图服务"]
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            className={`settings-jump ${props.activeSection === id ? "active" : ""}`}
-            onClick={() => props.onSectionChange(id as SettingsSection)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
+    <div className="settings-editor-inner">
       {props.activeSection === "workspace" ? (
         <div className="settings-block">
           <p className="eyebrow">SOFTWARE READY</p>
@@ -63,6 +48,20 @@ export function SettingsEditor(props: {
             </div>
           </label>
           <p className="muted">建议选一个你平时容易找到的位置，比如"文稿"或单独的新文件夹。</p>
+          <label className="field-label" style={{ marginTop: 16 }}>
+            GitHub 技能库地址
+            <input
+              value={props.settingsDraft.skillsRepoUrl ?? ""}
+              onChange={(event) =>
+                props.onSettingsChange((current) => ({
+                  ...current,
+                  skillsRepoUrl: event.target.value
+                }))
+              }
+              placeholder="https://github.com/your-account/your-skills"
+            />
+          </label>
+          <p className="muted">填入你存放 Skill JSON 文件的 GitHub 仓库地址，然后去"技能"模块点同步按钮即可拉取。</p>
           <article className="panel-card compact-panel">
             <p className="eyebrow">STATUS</p>
             <h3>当前准备情况</h3>
@@ -107,7 +106,16 @@ export function SettingsEditor(props: {
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
                 <strong>{defaultProviderLabel(provider, index)}</strong>
-                <span className="status-pill draft">{providerKindLabel(provider.kind)}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="status-pill draft">{providerKindLabel(provider.kind)}</span>
+                  {props.settingsDraft.providers.length > 1 && (
+                    <button
+                      className="provider-delete-btn"
+                      onClick={() => props.onRemoveProvider(index)}
+                      title="删除此连接"
+                    >✕</button>
+                  )}
+                </div>
               </div>
               <p className="muted">连接名称会自动处理，你通常只需要选服务、填推荐内容版本和连接密钥。</p>
               <div className="provider-form-grid">
@@ -169,7 +177,16 @@ export function SettingsEditor(props: {
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
                 <strong>{defaultImageProviderLabel(provider, index)}</strong>
-                <span className="status-pill draft">{imageKindLabel(provider.kind)}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="status-pill draft">{imageKindLabel(provider.kind)}</span>
+                  {props.settingsDraft.imageProviders.length > 1 && (
+                    <button
+                      className="provider-delete-btn"
+                      onClick={() => props.onRemoveImageProvider(index)}
+                      title="删除此连接"
+                    >✕</button>
+                  )}
+                </div>
               </div>
               <p className="muted">出图连接名称会自动处理，你通常只需要选服务、填图片版本和连接密钥。</p>
               <div className="provider-form-grid">

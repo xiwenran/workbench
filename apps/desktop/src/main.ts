@@ -278,6 +278,23 @@ ipcMain.handle("workbench:import-vendored-baoyu-skills", async (_event, sourceRo
   });
 });
 
+ipcMain.handle("workbench:sync-skills", async () => {
+  return getService().syncSkills();
+});
+
+ipcMain.handle("workbench:list-skills", async () => {
+  return getService().listSkills();
+});
+
+ipcMain.handle("workbench:run-skill", async (event, input: { skillId: string; projectId: string }) => {
+  return getService().runSkill({
+    ...input,
+    onProgress: (progress) => {
+      event.sender.send("skill:progress", progress);
+    },
+  });
+});
+
 app.whenReady().then(async () => {
   createWorkbenchService();
   await ensureDefaultSettings();

@@ -24,6 +24,8 @@ export function SettingsModule(props: {
   onAddProvider: () => void;
   onAddImageProvider: () => void;
   onAddExtension: () => void;
+  onRemoveProvider: (index: number) => void;
+  onRemoveImageProvider: (index: number) => void;
   onSaveSettings: () => void;
   onSettingsTestPromptChange: (value: string) => void;
   onGenerateSettingsTestImage: () => void;
@@ -35,12 +37,32 @@ export function SettingsModule(props: {
       ? props.activeSection
       : "workspace";
 
+  const SECTIONS: { id: SettingsSection; label: string }[] = [
+    { id: "workspace", label: "软件准备" },
+    { id: "llm", label: "连接 AI" },
+    { id: "image", label: "连接出图服务" },
+  ];
+
   return (
-    <div className="settings-layout">
+    <div className="settings-module-root">
+
+      {/* 中栏：分区 tab + 表单内容 */}
       <div className="settings-editor-area">
+        {/* 分区 tab 横条 */}
+        <div className="settings-section-tabs">
+          {SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              className={`settings-section-tab${visibleSection === s.id ? " active" : ""}`}
+              onClick={() => props.onSectionChange(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
         <SettingsEditor
           activeSection={visibleSection}
-          onSectionChange={props.onSectionChange}
           bootstrap={props.bootstrap}
           settingsDraft={props.settingsDraft}
           onSettingsChange={props.onSettingsChange}
@@ -54,14 +76,17 @@ export function SettingsModule(props: {
           onAddProvider={props.onAddProvider}
           onAddImageProvider={props.onAddImageProvider}
           onAddExtension={props.onAddExtension}
+          onRemoveProvider={props.onRemoveProvider}
+          onRemoveImageProvider={props.onRemoveImageProvider}
         />
-        <div className="settings-actions">
+        <div className="settings-save-bar">
           <button className="primary-button" onClick={props.onSaveSettings}>
             保存设置
           </button>
         </div>
       </div>
 
+      {/* 右栏：预览 */}
       <div className="settings-preview-area">
         <SettingsPreviewPanel
           bootstrap={props.bootstrap}

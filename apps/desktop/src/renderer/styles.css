@@ -144,7 +144,7 @@ select {
 
 .app-shell {
   display: grid;
-  grid-template-columns: 70px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
   position: relative;
@@ -1798,7 +1798,7 @@ details pre {
   align-items: center;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
-  padding: 8px 0 12px;
+  padding: 12px 8px 12px;
   gap: 2px;
   overflow: hidden;
 }
@@ -1808,8 +1808,8 @@ details pre {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 58px;
-  padding: 8px 4px;
+  width: 72px;
+  padding: 9px 6px;
   border: none;
   background: none;
   cursor: pointer;
@@ -1817,7 +1817,7 @@ details pre {
   color: var(--text-secondary);
   transition: background var(--dur-fast) var(--ease-in-out),
               color var(--dur-fast) var(--ease-in-out);
-  gap: 3px;
+  gap: 4px;
   position: relative;
 }
 
@@ -1855,14 +1855,15 @@ details pre {
 }
 
 .module-icon {
-  font-size: 18px;
+  font-size: 20px;
   line-height: 1;
 }
 
 .module-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .rail-spacer {
@@ -1871,6 +1872,7 @@ details pre {
 
 .connection-dots {
   display: flex;
+  justify-content: center;
   gap: 5px;
   padding: 6px 0 2px;
 }
@@ -1903,6 +1905,14 @@ details pre {
   overflow-y: auto;
   padding: 24px 28px;
   animation: fadeInUp var(--dur-slow) var(--ease-out) both;
+}
+
+/* 全高模块（视觉/发布/技能/设置）— 不需要外层 padding，自管布局 */
+.module-content.module-flush {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 /* =========================================================
@@ -2136,58 +2146,218 @@ details pre {
    VISUAL MODULE
    ========================================================= */
 
+/* 视觉模块 — 左侧边栏 + 右侧主区 */
 .visual-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.visual-panel-inner {
   display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 24px;
+  grid-template-columns: 220px 1fr;
+  height: 100%;
+  overflow: hidden;
 }
 
-.visual-controls {
+/* 左侧边栏：标题 + 内容源 + 类型列表 */
+.visual-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
 }
 
-.visual-preview {
+.visual-sidebar-header {
+  padding: 20px 16px 12px;
+  flex-shrink: 0;
+}
+
+.visual-sidebar-source {
+  padding: 0 12px 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* 类型选择列表 */
+.visual-type-list {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+  flex: 1;
+}
+
+.visual-type-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  margin: 1px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.visual-type-item:hover:not(.coming) {
+  background: var(--bg-hover);
+}
+
+.visual-type-item.active {
+  background: rgba(0, 117, 222, 0.08);
+}
+
+.visual-type-item.coming {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.visual-type-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+  width: 24px;
+  text-align: center;
+}
+
+.visual-type-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.visual-type-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.visual-type-item.active .visual-type-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.visual-type-desc {
+  font-size: 11px;
+  color: var(--text-placeholder);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右侧主区域：配置 + 预览两列 */
+.visual-main {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  overflow: hidden;
+}
+
+.visual-config-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  padding: 24px 20px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.visual-config-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.visual-preview-section {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-y: auto;
+  padding: 24px 28px;
 }
 
 /* =========================================================
    PUBLISH MODULE
    ========================================================= */
 
-.publish-layout {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  gap: 24px;
-}
-
-.publish-sidebar {
+/* ── 发布模块：顶部信息栏 + 内容区 ── */
+.publish-root {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.publish-topbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
   gap: 16px;
-  border-right: 1px solid var(--border-subtle);
-  padding-right: 20px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  flex-wrap: wrap;
 }
 
-.publish-artifact-list {
+.publish-topbar-left {
+  flex-shrink: 0;
+}
+
+.publish-topbar-center {
+  flex-shrink: 0;
+}
+
+.publish-lang-label {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
-.publish-main {
+.publish-lang-label select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-main);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.publish-topbar-status {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.publish-status-chip {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  color: var(--text-placeholder);
+  white-space: nowrap;
+}
+
+.publish-status-chip.done {
+  background: rgba(15, 123, 108, 0.1);
+  color: var(--green);
+}
+
+.publish-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 28px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
+}
+
+.publish-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .platform-section {
@@ -2235,22 +2405,104 @@ details pre {
    SETTINGS MODULE
    ========================================================= */
 
-.settings-layout {
+/* 两栏：左侧内容（分区tab + 表单）| 右侧预览 */
+.settings-module-root {
   display: grid;
-  grid-template-columns: 1fr 320px;
-  gap: 24px;
-  align-items: start;
+  grid-template-columns: 1fr 280px;
+  height: 100%;
+  overflow: hidden;
 }
 
+/* ── 分区 tab 横条（在内容区顶部） ── */
+.settings-section-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+.settings-section-tab {
+  padding: 5px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+
+.settings-section-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-section-tab.active {
+  background: var(--accent-light);
+  color: var(--accent);
+  border-color: rgba(0, 117, 222, 0.2);
+  font-weight: 600;
+}
+
+/* ── 内容区 ── */
 .settings-editor-area {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  overflow: hidden;
+  padding: 24px 28px;
 }
 
+/* 内层可滚动 */
+.settings-editor-inner {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 4px;
+}
+
+/* 保存按钮吸底 */
+.settings-save-bar {
+  flex-shrink: 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ── 右栏：预览 ── */
 .settings-preview-area {
-  position: sticky;
-  top: 0;
+  border-left: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  padding: 20px 16px;
+  background: var(--bg-sidebar);
+}
+
+/* 删除连接按钮 */
+.provider-delete-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-placeholder);
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.provider-delete-btn:hover {
+  background: rgba(235, 87, 87, 0.1);
+  color: var(--red);
+  border-color: rgba(235, 87, 87, 0.3);
 }
 
 /* =========================================================
@@ -2982,10 +3234,16 @@ details pre {
    ========================================================= */
 
 @media (max-width: 900px) {
-  .library-layout,
-  .publish-layout,
-  .settings-layout {
+  .library-layout {
     grid-template-columns: 1fr;
+  }
+
+  .settings-module-root {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-preview-area {
+    display: none;
   }
 
   .skill-sections {
@@ -3007,12 +3265,6 @@ details pre {
     padding-bottom: 16px;
   }
 
-  .publish-sidebar {
-    border-right: none;
-    border-bottom: 1px solid var(--border-subtle);
-    padding-right: 0;
-    padding-bottom: 16px;
-  }
 }
 
 /* =========================================================
@@ -3349,4 +3601,394 @@ details pre {
   padding: 2px 7px;
   border-radius: 10px;
   flex-shrink: 0;
+}
+
+/* ═══════════════════════════════════════════════════════
+   Skills Module
+   ═══════════════════════════════════════════════════════ */
+
+.skills-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ── 左侧技能列表 ── */
+.skills-sidebar {
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-sidebar);
+}
+
+.skills-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 18px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.skills-sidebar-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.skills-sync-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+  flex-shrink: 0;
+}
+
+.skills-sync-btn:hover:not(:disabled) {
+  background: var(--accent-light);
+  color: var(--accent);
+  border-color: var(--accent-light-text);
+}
+
+.skills-sync-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.skills-spin {
+  display: inline-block;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.skills-sync-time {
+  padding: 6px 18px;
+  font-size: 11px;
+  color: var(--text-placeholder);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.skills-empty-hint {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 18px;
+  text-align: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.skills-empty-icon {
+  font-size: 28px;
+  margin-bottom: 4px;
+}
+
+.skills-empty-sub {
+  font-size: 12px;
+  color: var(--text-placeholder);
+  line-height: 1.5;
+}
+
+.skills-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skill-card {
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  transition: background 0.12s;
+}
+
+.skill-card:hover {
+  background: var(--bg-hover);
+}
+
+.skill-card-active {
+  background: var(--accent-light);
+}
+
+.skill-card-active .skill-card-name {
+  color: var(--accent);
+}
+
+.skill-card-icon {
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.skill-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.skill-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.3;
+  margin-bottom: 3px;
+}
+
+.skill-card-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.skill-category-badge {
+  display: inline-block;
+  margin-top: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+/* ── 右侧详情 ── */
+.skills-main {
+  overflow-y: auto;
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.skills-detail-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.skills-detail-icon {
+  font-size: 36px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.skills-detail-name {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.5px;
+  line-height: 1.2;
+  margin-bottom: 4px;
+}
+
+.skills-detail-desc {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* ── 步骤列表 ── */
+.skill-step-section {
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.skill-step-section-title {
+  padding: 14px 18px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.skill-step-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.skill-step-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background 0.1s;
+}
+
+.skill-step-item:last-child {
+  border-bottom: none;
+}
+
+.skill-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  transition: background 0.15s, color 0.15s;
+}
+
+.skill-step-pending .skill-step-num {
+  background: var(--bg-hover);
+  color: var(--text-placeholder);
+}
+
+.skill-step-running .skill-step-num {
+  background: rgba(0, 117, 222, 0.12);
+  color: var(--accent);
+}
+
+.skill-step-done .skill-step-num {
+  background: rgba(15, 123, 108, 0.12);
+  color: var(--green);
+}
+
+.skill-step-failed .skill-step-num {
+  background: rgba(235, 87, 87, 0.12);
+  color: var(--red);
+}
+
+.skill-step-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.skill-step-type-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.skill-step-param {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.skill-step-error {
+  font-size: 11px;
+  color: var(--red);
+  flex-basis: 100%;
+  margin-top: 2px;
+}
+
+/* ── 进度条 ── */
+.skill-run-progress {
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+}
+
+.skill-run-progress-bar {
+  height: 6px;
+  background: var(--bg-hover);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.skill-run-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+
+.skill-run-progress-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ── 运行面板 ── */
+.skill-run-panel {
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-run-panel-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.skill-run-no-project {
+  font-size: 13px;
+  color: var(--text-placeholder);
+}
+
+.skill-project-select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-main);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.skill-project-select:focus {
+  border-color: var(--accent);
+}
+
+.skill-project-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.skill-run-btn {
+  align-self: flex-start;
+  margin-top: 4px;
 }

@@ -173,6 +173,8 @@ export interface AppSettings {
   imageProviders: ImageProviderSecretConfig[];
   imagineRunner?: ImagineRunnerConfig;
   extensions: ExtensionEndpoint[];
+  /** GitHub 技能仓库地址，如 https://github.com/owner/my-skills */
+  skillsRepoUrl?: string;
 }
 
 export type VendoredSkillName = "baoyu-image-gen" | "baoyu-imagine";

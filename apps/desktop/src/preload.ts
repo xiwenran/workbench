@@ -1,7 +1,13 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import type { AppSettings } from "../../../packages/core/src/index.js";
-import type { WorkbenchApi } from "./shared/contracts.js";
+import type { SkillRunProgress, WorkbenchApi } from "./shared/contracts.js";
+
+// skill:progress 回调 → ipcRenderer listener 映射
+const skillProgressListeners = new Map<
+  (data: SkillRunProgress) => void,
+  (event: Electron.IpcRendererEvent, data: SkillRunProgress) => void
+>();
 
 const api: WorkbenchApi = {
   bootstrap: () => ipcRenderer.invoke("workbench:bootstrap"),
@@ -27,7 +33,23 @@ const api: WorkbenchApi = {
   importVendoredBaoyuSkills: (sourceRoot) =>
     ipcRenderer.invoke("workbench:import-vendored-baoyu-skills", sourceRoot),
   importVendoredBaoyuImageGen: (sourceRoot) =>
-    ipcRenderer.invoke("workbench:import-vendored-baoyu-image-gen", sourceRoot)
+    ipcRenderer.invoke("workbench:import-vendored-baoyu-image-gen", sourceRoot),
+  // Skill 系统
+  syncSkills: () => ipcRenderer.invoke("workbench:sync-skills"),
+  listSkills: () => ipcRenderer.invoke("workbench:list-skills"),
+  runSkill: (input) => ipcRenderer.invoke("workbench:run-skill", input),
+  onSkillProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: SkillRunProgress) => callback(data);
+    skillProgressListeners.set(callback, listener);
+    ipcRenderer.on("skill:progress", listener);
+  },
+  offSkillProgress: (callback) => {
+    const listener = skillProgressListeners.get(callback);
+    if (listener) {
+      ipcRenderer.removeListener("skill:progress", listener);
+      skillProgressListeners.delete(callback);
+    }
+  },
 };
 
 contextBridge.exposeInMainWorld("contentWorkbench", api);

@@ -880,4 +880,53 @@ export class WorkbenchService {
 
     return response.text();
   }
+
+  // ── Skill 方法 ────────────────────────────────────────────────
+
+  get #skillsCacheDir(): string {
+    return path.join(this.#appDataDir, "skills");
+  }
+
+  async syncSkills(): Promise<{ skills: import("./skill-types.js").WorkbenchSkill[]; count: number }> {
+    const { syncSkillsFromGithub } = await import("./github-skill-sync.js");
+    const settings = await this.loadSettings();
+    if (!settings.skillsRepoUrl?.trim()) {
+      throw new Error("请先在设置里填写技能仓库地址（GitHub repo URL）。");
+    }
+    const skills = await syncSkillsFromGithub(settings.skillsRepoUrl, this.#skillsCacheDir);
+    return { skills, count: skills.length };
+  }
+
+  async listSkills(): Promise<import("./skill-types.js").WorkbenchSkill[]> {
+    const { listCachedSkills } = await import("./github-skill-sync.js");
+    return listCachedSkills(this.#skillsCacheDir);
+  }
+
+  async runSkill(input: {
+    skillId: string;
+    projectId: string;
+    onProgress?: (p: import("./skill-types.js").SkillRunProgress) => void;
+  }): Promise<{ steps: number; completed: number }> {
+    const { SkillRunner } = await import("./skill-runner.js");
+    const skills = await this.listSkills();
+    const skill = skills.find((s) => s.id === input.skillId);
+    if (!skill) throw new Error(`找不到技能：${input.skillId}`);
+
+    const settings = await this.loadSettings();
+    const self = this;
+
+    const adapter: import("./skill-runner.js").SkillServiceAdapter = {
+      enhanceContent: (i) => self.enhanceContent(i),
+      translateProject: (i) => self.translateProject(i),
+      generateVisual: (i) => self.generateVisual(i),
+      exportHtml: (i) => self.exportHtml(i),
+      exportPptx: (i) => self.exportPptx(i),
+      getDefaultProviderId: () => settings.providers[0]?.id,
+      getDefaultImageProviderId: () => settings.imageProviders[0]?.id,
+    };
+
+    const runner = new SkillRunner(adapter);
+    await runner.run(skill, input.projectId, input.onProgress);
+    return { steps: skill.steps.length, completed: skill.steps.length };
+  }
 }
