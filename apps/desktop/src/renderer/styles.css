@@ -2273,6 +2273,67 @@ details pre {
   padding: 24px 28px;
 }
 
+/* Catalog form + quick presets */
+.visual-quick-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.visual-quick-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.visual-preset-card {
+  flex: 0 0 auto;
+  min-width: 140px;
+  max-width: 200px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-raised, #fff);
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 160ms ease;
+}
+.visual-preset-card:hover {
+  border-color: var(--accent, #3b82f6);
+}
+.visual-preset-card.active {
+  border-color: var(--accent, #3b82f6);
+  background: var(--accent-soft, rgba(59, 130, 246, 0.08));
+}
+.visual-preset-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-primary, #111);
+}
+.visual-preset-desc {
+  font-size: 12px;
+  color: var(--text-secondary, #666);
+  line-height: 1.35;
+}
+.visual-preset-summary {
+  font-size: 11px;
+  color: var(--text-placeholder, #999);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.visual-catalog-form .field-input.has-error {
+  border-color: #d9534f;
+}
+.visual-catalog-form .field-required {
+  color: #d9534f;
+  margin-left: 2px;
+}
+.field-block-hint {
+  padding: 8px 12px;
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.03));
+  border-radius: 6px;
+}
+
 /* =========================================================
    PUBLISH MODULE
    ========================================================= */

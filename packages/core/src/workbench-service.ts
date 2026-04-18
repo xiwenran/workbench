@@ -15,6 +15,10 @@ import { ExtensionRegistry } from "./extension-registry.js";
 import { createImageProvider } from "./image-provider-factory.js";
 import { createChatProvider } from "./provider-factory.js";
 import { ProjectStore } from "./project-store.js";
+import type { EnvMappingRule } from "./skill-param-schema.js";
+import { createSkillCliRunner } from "./skill-cli-runner.js";
+import { listVisualCatalogs as listVisualCatalogDescriptors } from "./skill-catalog-registry.js";
+import { SKILL_SCHEMAS } from "./skill-schemas/index.js";
 import { SettingsStore } from "./settings-store.js";
 import { executeShellCommand } from "./system-shell.js";
 import { TaskEngine } from "./task-engine.js";
@@ -31,6 +35,7 @@ import type {
   TaskRecord
 } from "./types.js";
 import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
+import { runCatalogVisual } from "./visual-skill-runner.js";
 
 interface WorkbenchServiceOptions {
   appDataDir: string;
@@ -192,6 +197,20 @@ function buildImagineRunnerEnv(imageProvider: {
     OPENAI_BASE_URL: imageProvider.endpoint,
     OPENAI_IMAGE_MODEL: imageProvider.model
   };
+}
+
+function mapSkillCategoryToTaskType(category: "visual" | "text" | "export" | "import" | "publish") {
+  switch (category) {
+    case "import":
+      return "import" as const;
+    case "export":
+    case "publish":
+      return "export" as const;
+    case "visual":
+      return "generate" as const;
+    case "text":
+      return "transform" as const;
+  }
 }
 
 function buildDemoMarkdown() {
@@ -410,14 +429,57 @@ export class WorkbenchService {
     const markdownPath = input.language
       ? path.join(project.path, "translations", input.language, "translation.md")
       : path.join(project.path, "content", "normalized.md");
+    const outputPath = path.join(project.path, "exports", "article.html");
 
     const task = await this.#taskEngine.enqueue({
       type: "export",
       title: `Export HTML for ${project.name}`,
       run: async () => {
+        await fs.mkdir(path.join(project.path, "exports"), { recursive: true });
+
+        // Primary path: baoyu-markdown-to-html CLI
+        try {
+          const schema = SKILL_SCHEMAS["baoyu-markdown-to-html"];
+          if (schema) {
+            const runner = createSkillCliRunner({
+              workspaceRoot: this.#workspaceRoot,
+              execLike: (shellInput) => this.#shellExec(shellInput)
+            });
+            // CLI outputs {basename}.html next to the input file; we point outputDir
+            // at the exports directory so the file lands there directly.
+            await runner.run({
+              schema,
+              projectId: input.projectId,
+              outputDir: path.join(project.path, "exports"),
+              params: {
+                filePath: markdownPath,
+                "--theme": "default"
+              }
+            });
+            // Runner may produce normalized.html or translation.html; rename to article.html
+            const basename = path.basename(markdownPath, ".md");
+            const runnerOutput = path.join(project.path, "exports", `${basename}.html`);
+            if (runnerOutput !== outputPath) {
+              try {
+                await fs.rename(runnerOutput, outputPath);
+              } catch {
+                // already at outputPath or file named differently — ignore
+              }
+            }
+            if (await fs.stat(outputPath).then(() => true).catch(() => false)) {
+              return {
+                summary: "HTML export ready",
+                artifacts: [{ label: "HTML export", path: outputPath }]
+              };
+            }
+          }
+        } catch {
+          // fall through to legacy path
+        }
+
+        // Fallback: built-in markdownToHtml
         const markdown = await fs.readFile(markdownPath, "utf8");
         const html = markdownToHtml(markdown);
-        const outputPath = path.join(project.path, "exports", "article.html");
         await fs.writeFile(outputPath, html, "utf8");
         return {
           summary: "HTML export ready",
@@ -730,43 +792,78 @@ export class WorkbenchService {
 
   async enhanceContent(input: {
     projectId: string;
-    providerId: string;
-    mode: "polish" | "summarize" | "expand";
+    providerId?: string;
+    mode?: "polish" | "summarize" | "expand";
+    quotes?: boolean;
+    spacing?: boolean;
+    emphasis?: boolean;
   }): Promise<{ outputPath: string; text: string }> {
     const project = await this.getProject(input.projectId);
-    const settings = await this.loadSettings();
-    const provider =
-      this.#chatProviders[input.providerId] ??
-      (() => {
-        const config = settings.providers.find((item) => item.id === input.providerId);
-        return config
-          ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
-          : undefined;
-      })();
+    const normalizedPath = path.join(project.path, "content", "normalized.md");
+    const outputPath = path.join(project.path, "content", "enhanced-format.md");
+    const schema = SKILL_SCHEMAS["baoyu-format-markdown"];
 
-    if (!provider) throw new Error(`Unknown provider: ${input.providerId}`);
+    if (!schema) {
+      throw new Error("Missing vendored skill schema: baoyu-format-markdown");
+    }
 
-    const sourceContent = await fs.readFile(
-      path.join(project.path, "content", "normalized.md"),
-      "utf8"
-    );
+    await fs.copyFile(normalizedPath, outputPath);
 
-    const modePrompts = {
-      polish: "请对以下内容进行语言润色：修正表达不通顺的地方，使文字更流畅自然，保持原有结构和意思不变。",
-      summarize: "请将以下内容提炼为一份简洁的摘要，保留核心观点和关键信息，长度控制在原文的 30% 以内。",
-      expand: "请在保持原有逻辑框架的基础上，对以下内容进行适当扩展：补充细节、案例或说明，使内容更丰富充实。"
-    };
-
-    const result = await provider.chat({
-      content: `${modePrompts[input.mode]}\n\n---\n\n${sourceContent}`,
-      targetLanguage: project.primaryLanguage,
-      mode: "standard"
+    const runner = createSkillCliRunner({
+      workspaceRoot: this.#workspaceRoot,
+      execLike: (shellInput) => this.#shellExec(shellInput)
     });
 
-    const outputPath = path.join(project.path, "content", `enhanced-${input.mode}.md`);
-    await fs.writeFile(outputPath, result.text.trim() + "\n", "utf8");
+    try {
+      await runner.run({
+        schema,
+        projectId: input.projectId,
+        outputDir: path.dirname(outputPath),
+        params: {
+          filePath: outputPath,
+          "--quotes": input.quotes ?? false,
+          "--spacing": input.spacing ?? true,
+          "--emphasis": input.emphasis ?? true
+        }
+      });
 
-    return { outputPath, text: result.text.trim() };
+      const text = (await fs.readFile(outputPath, "utf8")).trim();
+      return { outputPath, text };
+    } catch (cause) {
+      const settings = await this.loadSettings();
+      const sourceContent = await fs.readFile(normalizedPath, "utf8");
+      const providerId = input.providerId;
+      const provider =
+        providerId
+          ? this.#chatProviders[providerId] ??
+            (() => {
+              const config = settings.providers.find((item) => item.id === providerId);
+              return config
+                ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+                : undefined;
+            })()
+          : undefined;
+
+      if (!provider || !providerId) {
+        throw cause;
+      }
+
+      const fallbackMode = input.mode ?? "polish";
+      const modePrompts = {
+        polish: "请对以下内容进行语言润色：修正表达不通顺的地方，使文字更流畅自然，保持原有结构和意思不变。",
+        summarize: "请将以下内容提炼为一份简洁的摘要，保留核心观点和关键信息，长度控制在原文的 30% 以内。",
+        expand: "请在保持原有逻辑框架的基础上，对以下内容进行适当扩展：补充细节、案例或说明，使内容更丰富充实。"
+      };
+
+      const result = await provider.chat({
+        content: `${modePrompts[fallbackMode]}\n\n---\n\n${sourceContent}`,
+        targetLanguage: project.primaryLanguage,
+        mode: "standard"
+      });
+
+      await fs.writeFile(outputPath, `${result.text.trim()}\n`, "utf8");
+      return { outputPath, text: result.text.trim() };
+    }
   }
 
   async compressImage(input: { imagePath: string; maxDimension?: number }): Promise<{
@@ -919,8 +1016,22 @@ export class WorkbenchService {
       enhanceContent: (i) => self.enhanceContent(i),
       translateProject: (i) => self.translateProject(i),
       generateVisual: (i) => self.generateVisual(i),
+      runCatalogVisualSkill: async (i) => {
+        const result = await self.runCatalogVisualSkill(i);
+        return {
+          imagePaths: result.imagePaths,
+          promptFilePaths: result.promptFilePaths
+        };
+      },
       exportHtml: (i) => self.exportHtml(i),
       exportPptx: (i) => self.exportPptx(i),
+      runVendoredSkill: async (i) => {
+        const result = await self.runVendoredSkill(i);
+        return {
+          outputPath: result.outputPath,
+          outputPaths: result.outputPaths
+        };
+      },
       getDefaultProviderId: () => settings.providers[0]?.id,
       getDefaultImageProviderId: () => settings.imageProviders[0]?.id,
     };
@@ -928,5 +1039,170 @@ export class WorkbenchService {
     const runner = new SkillRunner(adapter);
     await runner.run(skill, input.projectId, input.onProgress);
     return { steps: skill.steps.length, completed: skill.steps.length };
+  }
+
+  listVisualCatalogs() {
+    return listVisualCatalogDescriptors();
+  }
+
+  async runCatalogVisualSkill(input: {
+    skillName: string;
+    dimensions: Record<string, string>;
+    projectId: string;
+    providerId?: string;
+    aspectRatio?: string;
+    articleContext?: string;
+  }): Promise<{ imagePaths: string[]; promptFilePaths: string[]; task: TaskRecord }> {
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    let result:
+      | {
+          imagePaths: string[];
+          promptFilePaths: string[];
+        }
+      | undefined;
+
+    const task = await this.#taskEngine.enqueue({
+      type: "generate",
+      title: `Run ${input.skillName} for ${project.name}`,
+      run: async () => {
+        result = await runCatalogVisual({
+          ...input,
+          projectPath: project.path,
+          vendorRoot: path.join(this.#workspaceRoot, "vendor", "baoyu-skills", "skills"),
+          workspaceRoot: this.#workspaceRoot,
+          settings,
+          shellExec: (shellInput) => this.#shellExec(shellInput),
+          resolveKey: (value) => this.#resolveKey(value)
+        });
+
+        return {
+          summary: `${input.skillName} ready`,
+          artifacts: [
+            ...result.promptFilePaths.map((artifactPath, index) => ({
+              label: `Prompt ${index + 1}`,
+              path: artifactPath
+            })),
+            ...result.imagePaths.map((artifactPath, index) => ({
+              label: `Image ${index + 1}`,
+              path: artifactPath
+            }))
+          ]
+        };
+      }
+    });
+
+    return {
+      imagePaths:
+        result?.imagePaths ??
+        task.artifacts.filter((artifact) => /\.(png|svg|jpg|jpeg|webp)$/i.test(artifact.path)).map((artifact) => artifact.path),
+      promptFilePaths:
+        result?.promptFilePaths ??
+        task.artifacts.filter((artifact) => /\.md$/i.test(artifact.path)).map((artifact) => artifact.path),
+      task
+    };
+  }
+
+  async runVendoredSkill(input: {
+    skillName: string;
+    projectId: string;
+    params: Record<string, string | number | boolean>;
+    providerId?: string;
+  }): Promise<{ outputPath?: string; outputPaths?: string[]; task: TaskRecord }> {
+    const schema = SKILL_SCHEMAS[input.skillName];
+    if (!schema) {
+      throw new Error(`Unknown vendored skill: ${input.skillName}`);
+    }
+
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const outputDir = path.join(project.path, "skills", input.skillName);
+    const runner = createSkillCliRunner({
+      workspaceRoot: this.#workspaceRoot,
+      execLike: (shellInput) => this.#shellExec(shellInput)
+    });
+    let result:
+      | {
+          outputPath?: string;
+          outputPaths?: string[];
+          stdout: string;
+          parsed: unknown;
+        }
+      | undefined;
+
+    const task = await this.#taskEngine.enqueue({
+      type: mapSkillCategoryToTaskType(schema.category),
+      title: `Run ${schema.displayName} for ${project.name}`,
+      run: async () => {
+        await fs.mkdir(outputDir, { recursive: true });
+        result = await runner.run({
+          schema,
+          params: input.params,
+          projectId: input.projectId,
+          outputDir,
+          env: this.#buildVendoredSkillEnv(schema.envMapping, settings, input.providerId)
+        });
+
+        const artifactPaths = result.outputPaths ?? (result.outputPath ? [result.outputPath] : []);
+        return {
+          summary: `${schema.displayName} ready`,
+          artifacts: artifactPaths.map((artifactPath, index) => ({
+            label: index === 0 ? schema.displayName : `${schema.displayName} ${index + 1}`,
+            path: artifactPath
+          }))
+        };
+      }
+    });
+
+    return {
+      outputPath: result?.outputPath ?? task.artifacts[0]?.path,
+      outputPaths: result?.outputPaths ?? task.artifacts.map((artifact) => artifact.path),
+      task
+    };
+  }
+
+  #buildVendoredSkillEnv(
+    mappings: EnvMappingRule[] | undefined,
+    settings: AppSettings,
+    providerId?: string
+  ) {
+    if (!mappings || mappings.length === 0) {
+      return undefined;
+    }
+
+    const imageProvider = providerId
+      ? settings.imageProviders.find((item) => item.id === providerId)
+      : settings.imageProviders[0];
+    const llmProvider = providerId
+      ? settings.providers.find((item) => item.id === providerId)
+      : settings.providers[0];
+
+    if (providerId && !imageProvider && !llmProvider) {
+      throw new Error(`Unknown provider: ${providerId}`);
+    }
+
+    const env: Record<string, string | undefined> = {};
+
+    for (const rule of mappings) {
+      if (rule.source.from === "literal") {
+        env[rule.envKey] = rule.source.value;
+        continue;
+      }
+
+      const provider = rule.source.from === "imageProvider" ? imageProvider : llmProvider;
+      if (!provider) {
+        continue;
+      }
+
+      if (rule.when && rule.when.kind !== provider.kind) {
+        continue;
+      }
+
+      const fieldValue = provider[rule.source.field];
+      env[rule.envKey] =
+        rule.source.field === "apiKey" ? this.#resolveKey(fieldValue) : fieldValue;
+    }
+
+    return env;
   }
 }

@@ -259,6 +259,187 @@ test("WorkbenchService can smoke test the configured imagine runner", async () =
   assert.match(result.output, /Usage:/);
 });
 
+test("WorkbenchService runs catalog visual skills end-to-end through the CLI runner", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const commands: string[] = [];
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    workspaceRoot: process.cwd(),
+    shellExec: async (input) => {
+      commands.push(input.cmd);
+      const outputStem = input.cmd.match(/'--output-stem' '([^']+)'/)?.[1] ?? "generated";
+      const outputDir = input.cmd.match(/'--output-dir' '([^']+)'/)?.[1];
+      const outputPath = path.join(outputDir ?? projectsRoot, `${outputStem}.png`);
+      await fs.mkdir(path.dirname(outputPath), { recursive: true });
+      await fs.writeFile(outputPath, "png", "utf8");
+      return JSON.stringify({ outputPath });
+    }
+  });
+
+  await service.saveSettings({
+    projectRoot: projectsRoot,
+    providers: [],
+    imageProviders: [
+      {
+        id: "visual",
+        kind: "openai-images",
+        label: "Visual",
+        apiKey: "test-key",
+        model: "gpt-image-1"
+      }
+    ],
+    extensions: []
+  });
+
+  const project = await service.createProject({
+    name: "Catalog Visual",
+    primaryLanguage: "zh-CN"
+  });
+
+  await service.ingestSource({
+    projectId: project.id,
+    type: "markdown",
+    content: "# Catalog Visual\n\n## 第一节\nA\n\n## 第二节\nB"
+  });
+
+  const result = await service.runCatalogVisualSkill({
+    projectId: project.id,
+    skillName: "baoyu-article-illustrator",
+    providerId: "visual",
+    dimensions: {
+      style: "notion",
+      palette: "warm"
+    }
+  });
+
+  assert.equal(result.imagePaths.length, 2);
+  assert.equal(result.promptFilePaths.length, 2);
+  assert.equal(result.task.artifacts.length >= 2, true);
+  assert.equal(commands.length, 2);
+});
+
+test("WorkbenchService runs vendored baoyu imagine skills with mapped image provider env", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  let invocation:
+    | {
+        cmd: string;
+        cwd?: string;
+        env?: Record<string, string | undefined>;
+      }
+    | undefined;
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    workspaceRoot: "/tmp/workspace",
+    shellExec: async (input) => {
+      invocation = input;
+      return JSON.stringify({
+        outputPath: `${projectsRoot}/project/skills/baoyu-imagine/generated.png`
+      });
+    }
+  });
+
+  await service.saveSettings({
+    projectRoot: projectsRoot,
+    providers: [],
+    imageProviders: [
+      {
+        id: "visual",
+        kind: "google-images",
+        label: "Visual",
+        apiKey: "google-secret",
+        endpoint: "https://google.example.com",
+        model: "gemini-image"
+      }
+    ],
+    extensions: []
+  });
+
+  const project = await service.createProject({
+    name: "Vendored Runner",
+    primaryLanguage: "zh-CN"
+  });
+
+  const result = await service.runVendoredSkill({
+    skillName: "baoyu-imagine",
+    projectId: project.id,
+    providerId: "visual",
+    params: {
+      "--prompt-file": "/tmp/project/prompt.txt",
+      "--output-stem": "generated",
+      "--provider": "google"
+    }
+  });
+
+  assert.match(invocation?.cmd ?? "", /baoyu-imagine\/scripts\/main\.ts/);
+  assert.match(invocation?.cmd ?? "", /--output-dir/);
+  assert.equal(invocation?.env?.GOOGLE_API_KEY, "google-secret");
+  assert.equal(invocation?.env?.GEMINI_API_KEY, "google-secret");
+  assert.equal(invocation?.env?.GOOGLE_BASE_URL, "https://google.example.com");
+  assert.equal(invocation?.env?.GOOGLE_IMAGE_MODEL, "gemini-image");
+  assert.equal(result.outputPath?.endsWith("/generated.png"), true);
+  assert.equal(result.task.status, "completed");
+  assert.equal(result.task.artifacts[0]?.path.endsWith("/generated.png"), true);
+});
+
+test("WorkbenchService enhances content through the vendored baoyu format markdown CLI", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  let invocation:
+    | {
+        cmd: string;
+        cwd?: string;
+        env?: Record<string, string | undefined>;
+      }
+    | undefined;
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    workspaceRoot: "/tmp/workspace",
+    shellExec: async (input) => {
+      invocation = input;
+      const match = input.cmd.match(/'([^']+enhanced-format\.md)'/);
+      const outputPath = match?.[1];
+      if (!outputPath) {
+        throw new Error(`Missing enhance output path in command: ${input.cmd}`);
+      }
+
+      const existing = await fs.readFile(outputPath, "utf8");
+      await fs.writeFile(outputPath, `${existing}\n> formatted\n`, "utf8");
+      return "";
+    }
+  });
+
+  const project = await service.createProject({
+    name: "Format Markdown",
+    primaryLanguage: "zh-CN"
+  });
+
+  await service.ingestSource({
+    projectId: project.id,
+    type: "markdown",
+    content: "# Format Markdown\n\n原始内容。"
+  });
+
+  const result = await service.enhanceContent({
+    projectId: project.id,
+    quotes: true,
+    spacing: false,
+    emphasis: true
+  });
+
+  assert.match(invocation?.cmd ?? "", /baoyu-format-markdown\/scripts\/main\.ts/);
+  assert.match(invocation?.cmd ?? "", /enhanced-format\.md/);
+  assert.match(invocation?.cmd ?? "", /--quotes/);
+  assert.match(invocation?.cmd ?? "", /--no-spacing/);
+  assert.doesNotMatch(invocation?.cmd ?? "", /--emphasis/);
+  assert.equal(result.outputPath.endsWith("/enhanced-format.md"), true);
+  assert.match(result.text, /> formatted/);
+});
+
 test("WorkbenchService can seed a demo project with sample content", async () => {
   const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
   const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
@@ -427,4 +608,66 @@ test("WorkbenchService can generate a test image through the configured direct i
   const image = await fs.readFile(result.outputPath, "utf8");
   assert.equal(path.basename(result.outputPath), "generated.svg");
   assert.match(image, /Gemini smoke test poster/);
+});
+
+test("runCatalogVisualSkill decrypts enc:-prefixed apiKey before injecting env", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const envSnapshots: Array<Record<string, string | undefined> | undefined> = [];
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    workspaceRoot: process.cwd(),
+    decryptApiKey: (encrypted) =>
+      encrypted.startsWith("enc:") ? encrypted.slice(4) : encrypted,
+    shellExec: async (input) => {
+      envSnapshots.push(input.env);
+      const outputStem = input.cmd.match(/'--output-stem' '([^']+)'/)?.[1] ?? "generated";
+      const outputDir = input.cmd.match(/'--output-dir' '([^']+)'/)?.[1];
+      const outputPath = path.join(outputDir ?? projectsRoot, `${outputStem}.png`);
+      await fs.mkdir(path.dirname(outputPath), { recursive: true });
+      await fs.writeFile(outputPath, "png", "utf8");
+      return JSON.stringify({ outputPath });
+    }
+  });
+
+  await service.saveSettings({
+    projectRoot: projectsRoot,
+    providers: [],
+    imageProviders: [
+      {
+        id: "visual-enc",
+        kind: "google-images",
+        label: "Enc Provider",
+        apiKey: "enc:google-real-secret",
+        endpoint: "https://google.example.com",
+        model: "gemini-image"
+      }
+    ],
+    extensions: []
+  });
+
+  const project = await service.createProject({
+    name: "Enc Catalog",
+    primaryLanguage: "zh-CN"
+  });
+
+  await service.ingestSource({
+    projectId: project.id,
+    type: "markdown",
+    content: "# Enc\n\n## 第一节\nA"
+  });
+
+  await service.runCatalogVisualSkill({
+    projectId: project.id,
+    skillName: "baoyu-article-illustrator",
+    providerId: "visual-enc",
+    dimensions: { style: "notion", palette: "warm" }
+  });
+
+  assert.ok(envSnapshots.length >= 1);
+  const firstEnv = envSnapshots[0];
+  assert.equal(firstEnv?.GOOGLE_API_KEY, "google-real-secret");
+  assert.equal(firstEnv?.GEMINI_API_KEY, "google-real-secret");
+  assert.equal(firstEnv?.GOOGLE_API_KEY?.startsWith("enc:"), false);
 });

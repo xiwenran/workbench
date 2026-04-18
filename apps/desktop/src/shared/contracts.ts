@@ -3,6 +3,7 @@ import type {
   EnvironmentSnapshot,
   ExtensionManifest,
   ProjectRecord,
+  SkillCatalog,
   TaskRecord,
   VendoredSkillStatus
 } from "../../../../packages/core/src/index.js";
@@ -93,6 +94,29 @@ export interface WorkbenchApi {
     imagePaths: string[];
     task: TaskRecord;
   }>;
+  runVendoredSkill(input: {
+    skillName: string;
+    projectId: string;
+    params: Record<string, string | number | boolean>;
+    providerId?: string;
+  }): Promise<{
+    outputPath?: string;
+    outputPaths?: string[];
+    task: TaskRecord;
+  }>;
+  listVisualCatalogs(): Promise<SkillCatalog[]>;
+  runCatalogVisualSkill(input: {
+    skillName: string;
+    dimensions: Record<string, string>;
+    projectId: string;
+    providerId?: string;
+    aspectRatio?: string;
+    articleContext?: string;
+  }): Promise<{
+    imagePaths: string[];
+    promptFilePaths: string[];
+    task: TaskRecord;
+  }>;
   generateTestImage(input: {
     providerId: string;
     prompt: string;
@@ -103,8 +127,11 @@ export interface WorkbenchApi {
   }>;
   enhanceContent(input: {
     projectId: string;
-    providerId: string;
-    mode: "polish" | "summarize" | "expand";
+    quotes?: boolean;
+    spacing?: boolean;
+    emphasis?: boolean;
+    providerId?: string;
+    mode?: "polish" | "summarize" | "expand";
   }): Promise<{ outputPath: string; text: string }>;
   compressImage(input: { imagePath: string; maxDimension?: number }): Promise<{
     outputPath: string;

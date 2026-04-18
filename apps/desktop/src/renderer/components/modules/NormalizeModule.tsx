@@ -38,11 +38,13 @@ export function NormalizeModule(props: {
   onTranslationModeChange: (mode: "quick" | "standard" | "refined") => void;
   onTranslate: () => void;
   onCopyNormalized: () => void;
-  enhanceMode: "polish" | "summarize" | "expand";
-  enhanceProviderId: string;
   enhancedPreview: string;
-  onEnhanceModeChange: (mode: "polish" | "summarize" | "expand") => void;
-  onEnhanceProviderChange: (id: string) => void;
+  enhanceQuotes: boolean;
+  enhanceSpacing: boolean;
+  enhanceEmphasis: boolean;
+  onEnhanceQuotesChange: (value: boolean) => void;
+  onEnhanceSpacingChange: (value: boolean) => void;
+  onEnhanceEmphasisChange: (value: boolean) => void;
   onEnhance: () => void;
 }) {
   const hasProject = Boolean(props.selectedProjectId);
@@ -167,51 +169,54 @@ export function NormalizeModule(props: {
           )}
         </div>
 
-        {/* AI 润色 */}
+        {/* Markdown 格式化 */}
         <div className="skill-section-block">
           <div className="section-label-row">
-            <p className="section-label">AI 润色</p>
+            <p className="section-label">Markdown 排版</p>
             {enhanceStats.chars > 0 && (
               <span className="section-stats">{enhanceStats.chars} 字</span>
             )}
           </div>
           <div className="form-stack">
             <label className="field-label">
-              AI 服务
-              <select
-                value={props.enhanceProviderId}
-                onChange={(event) => props.onEnhanceProviderChange(event.target.value)}
-              >
-                <option value="">选择 AI 连接</option>
-                {providers.map((provider, index) => (
-                  <option key={provider.id} value={provider.id}>
-                    {defaultProviderLabel(provider, index)} / {providerKindLabel(provider.kind)}
-                  </option>
-                ))}
-              </select>
+              <span className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={props.enhanceQuotes}
+                  onChange={(event) => props.onEnhanceQuotesChange(event.target.checked)}
+                />
+                <span>替换 ASCII 引号为全角引号</span>
+              </span>
             </label>
             <label className="field-label">
-              处理方式
-              <select
-                value={props.enhanceMode}
-                onChange={(event) =>
-                  props.onEnhanceModeChange(event.target.value as typeof props.enhanceMode)
-                }
-              >
-                <option value="polish">润色 — 改善表达，保持结构</option>
-                <option value="summarize">提炼 — 压缩至核心摘要</option>
-                <option value="expand">扩展 — 补充细节与案例</option>
-              </select>
+              <span className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={props.enhanceSpacing}
+                  onChange={(event) => props.onEnhanceSpacingChange(event.target.checked)}
+                />
+                <span>自动补齐中英文间距</span>
+              </span>
+            </label>
+            <label className="field-label">
+              <span className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={props.enhanceEmphasis}
+                  onChange={(event) => props.onEnhanceEmphasisChange(event.target.checked)}
+                />
+                <span>修正 CJK 强调符号格式</span>
+              </span>
             </label>
             <button
               className="primary-button"
-              disabled={!hasProject || !props.enhanceProviderId || !props.normalizedPreview}
+              disabled={!hasProject || !props.normalizedPreview}
               onClick={props.onEnhance}
             >
-              开始润色
+              开始格式化
             </button>
-            {!providers.length && (
-              <p className="settings-hint">需要先在「设置」里配置 AI 连接。</p>
+            {!props.normalizedPreview && (
+              <p className="settings-hint">需要先在「导入」模块导入内容。</p>
             )}
           </div>
           {props.enhancedPreview && (

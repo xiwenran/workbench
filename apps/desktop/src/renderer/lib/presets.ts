@@ -46,16 +46,16 @@ export function imageProviderTemplate(seed: number): ImageProviderSecretConfig {
   };
 }
 
-export function imagineRunnerTemplate() {
-  return createImagineRunnerPreset("/Users/xili/xhsbj");
+export function imagineRunnerTemplate(workspaceRoot: string) {
+  return createImagineRunnerPreset(workspaceRoot);
 }
 
-export function defaultSettingsDraft(settings: AppSettings): AppSettings {
+export function defaultSettingsDraft(settings: AppSettings, workspaceRoot: string): AppSettings {
   return {
     projectRoot: settings.projectRoot,
     providers: settings.providers.length > 0 ? settings.providers : [providerTemplate(1)],
     imageProviders: settings.imageProviders.length > 0 ? settings.imageProviders : [imageProviderTemplate(1)],
-    imagineRunner: settings.imagineRunner ?? imagineRunnerTemplate(),
+    imagineRunner: settings.imagineRunner ?? imagineRunnerTemplate(workspaceRoot),
     extensions: settings.extensions.length > 0 ? settings.extensions : [extensionTemplate(1)]
   };
 }

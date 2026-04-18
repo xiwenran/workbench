@@ -30,7 +30,28 @@ export interface ExportStep {
   format: "html" | "pptx";
 }
 
-export type SkillStep = EnhanceStep | TranslateStep | VisualStep | ExportStep;
+export interface CatalogVisualStep {
+  type: "catalog-visual";
+  skillName: string;
+  dimensions: Record<string, string>;
+  providerId?: string;
+  aspectRatio?: string;
+}
+
+export interface VendoredSkillStep {
+  type: "skill";
+  name: string;
+  params: Record<string, string | number | boolean>;
+  providerId?: string;
+}
+
+export type SkillStep =
+  | EnhanceStep
+  | TranslateStep
+  | VisualStep
+  | ExportStep
+  | CatalogVisualStep
+  | VendoredSkillStep;
 
 // ── Skill 定义 ──────────────────────────────────────────────────
 

@@ -51,7 +51,9 @@ const MODULES: { id: AppModule; icon: string; label: string }[] = [
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
-  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(defaultSettingsDraft(EMPTY_SETTINGS));
+  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(
+    defaultSettingsDraft(EMPTY_SETTINGS, "")
+  );
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("library");
   const [loading, setLoading] = useState(true);
@@ -74,14 +76,15 @@ export function App() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [pickedFilePath, setPickedFilePath] = useState("");
 
-  // Normalize / translate / enhance
+  // Normalize / translate / format
   const [normalizedPreview, setNormalizedPreview] = useState("");
   const [translationPreview, setTranslationPreview] = useState("");
   const [translationProviderId, setTranslationProviderId] = useState("");
   const [translationLanguage, setTranslationLanguage] = useState("zh-CN");
   const [translationMode, setTranslationMode] = useState<"quick" | "standard" | "refined">("standard");
-  const [enhanceMode, setEnhanceMode] = useState<"polish" | "summarize" | "expand">("polish");
-  const [enhanceProviderId, setEnhanceProviderId] = useState("");
+  const [enhanceQuotes, setEnhanceQuotes] = useState(false);
+  const [enhanceSpacing, setEnhanceSpacing] = useState(true);
+  const [enhanceEmphasis, setEnhanceEmphasis] = useState(true);
   const [enhancedPreview, setEnhancedPreview] = useState("");
 
   // Visual
@@ -93,6 +96,74 @@ export function App() {
   const [visualCardCount, setVisualCardCount] = useState("6");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
+  const [catalogDimensions, setCatalogDimensions] = useState<
+    Record<string, Record<string, string>>
+  >(() => {
+    try {
+      const raw = localStorage.getItem("catalogDimensions");
+      return raw ? (JSON.parse(raw) as Record<string, Record<string, string>>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [catalogAspectRatios, setCatalogAspectRatios] = useState<Record<string, string>>(
+    () => {
+      try {
+        const raw = localStorage.getItem("catalogAspectRatios");
+        return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      } catch {
+        return {};
+      }
+    }
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("catalogDimensions", JSON.stringify(catalogDimensions));
+    } catch {
+      // ignore quota / serialization errors
+    }
+  }, [catalogDimensions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("catalogAspectRatios", JSON.stringify(catalogAspectRatios));
+    } catch {
+      // ignore
+    }
+  }, [catalogAspectRatios]);
+
+  function setCatalogDimension(skillName: string, key: string, value: string) {
+    setCatalogDimensions((current) => ({
+      ...current,
+      [skillName]: {
+        ...(current[skillName] ?? {}),
+        [key]: value
+      }
+    }));
+  }
+
+  function setCatalogDimensionsBulk(skillName: string, dimensions: Record<string, string>) {
+    setCatalogDimensions((current) => ({
+      ...current,
+      [skillName]: { ...dimensions }
+    }));
+  }
+
+  function setCatalogAspectRatio(skillName: string, value: string) {
+    setCatalogAspectRatios((current) => ({
+      ...current,
+      [skillName]: value
+    }));
+  }
+
+  function clearCatalogDimensions(skillName: string) {
+    setCatalogDimensions((current) => {
+      const next = { ...current };
+      delete next[skillName];
+      return next;
+    });
+  }
 
   // Publish / export
   const [htmlExportPath, setHtmlExportPath] = useState("");
@@ -121,7 +192,7 @@ export function App() {
     const next = await workbenchApi.bootstrap();
     startTransition(() => {
       setBootstrap(next);
-      setSettingsDraft(defaultSettingsDraft(next.settings));
+      setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
       setTranslationProviderId((current) => current || initialProviderId(next.settings));
       setVisualProviderId((current) => current || initialImageProviderId(next.settings));
       setSelectedProjectId((current) => {
@@ -412,15 +483,16 @@ export function App() {
   }
 
   async function handleEnhance() {
-    if (!selectedProjectId || !enhanceProviderId) return;
-    await withBusy("AI 润色中...", async () => {
+    if (!selectedProjectId) return;
+    await withBusy("正在格式化 Markdown...", async () => {
       const result = await getWorkbenchApi().enhanceContent({
         projectId: selectedProjectId,
-        providerId: enhanceProviderId,
-        mode: enhanceMode
+        quotes: enhanceQuotes,
+        spacing: enhanceSpacing,
+        emphasis: enhanceEmphasis
       });
       setEnhancedPreview(result.text);
-      showToast("润色完成 ✓");
+      showToast("格式化完成 ✓");
     });
   }
 
@@ -597,7 +669,11 @@ export function App() {
   function updateImagineRunner(patch: Partial<NonNullable<AppSettings["imagineRunner"]>>) {
     setSettingsDraft((current) => ({
       ...current,
-      imagineRunner: { ...(current.imagineRunner ?? imagineRunnerTemplate()), ...patch }
+      imagineRunner: {
+        ...(current.imagineRunner ??
+          imagineRunnerTemplate(current.projectRoot || bootstrap?.settings.projectRoot || "")),
+        ...patch
+      }
     }));
   }
 
@@ -741,11 +817,13 @@ export function App() {
                 void navigator.clipboard.writeText(normalizedPreview);
                 showToast("已复制正文到剪贴板 ✓");
               }}
-              enhanceMode={enhanceMode}
-              enhanceProviderId={enhanceProviderId}
               enhancedPreview={enhancedPreview}
-              onEnhanceModeChange={setEnhanceMode}
-              onEnhanceProviderChange={setEnhanceProviderId}
+              enhanceQuotes={enhanceQuotes}
+              enhanceSpacing={enhanceSpacing}
+              enhanceEmphasis={enhanceEmphasis}
+              onEnhanceQuotesChange={setEnhanceQuotes}
+              onEnhanceSpacingChange={setEnhanceSpacing}
+              onEnhanceEmphasisChange={setEnhanceEmphasis}
               onEnhance={() => void handleEnhance()}
             />
           )}
@@ -756,18 +834,41 @@ export function App() {
               selectedProjectId={selectedProjectId}
               visualKind={visualKind}
               visualProviderId={visualProviderId}
-              visualPreset={visualPreset}
-              visualCardCount={visualCardCount}
               visualImagePath={visualImagePath}
               visualImagePaths={visualImagePaths}
               visualPreviewPath={visualPreviewPath}
               visualPromptPreview={visualPromptPreview}
+              articleContext={normalizedPreview}
+              catalogDimensions={catalogDimensions}
+              catalogAspectRatios={catalogAspectRatios}
               onSelectProject={setSelectedProjectId}
               onVisualKindChange={setVisualKind}
               onVisualProviderChange={setVisualProviderId}
-              onVisualPresetChange={setVisualPreset}
-              onVisualCardCountChange={setVisualCardCount}
-              onGenerateVisual={() => void handleGenerateVisual()}
+              onCatalogDimensionChange={setCatalogDimension}
+              onCatalogDimensionsBulkSet={setCatalogDimensionsBulk}
+              onCatalogAspectRatioChange={setCatalogAspectRatio}
+              onClearCatalogDimensions={clearCatalogDimensions}
+              onCatalogVisualGenerated={({ imagePaths, promptFilePaths }) => {
+                setVisualImagePaths(imagePaths);
+                setVisualImagePath(imagePaths[0] ?? "");
+                void (async () => {
+                  const promptPath = promptFilePaths[0];
+                  if (!promptPath) {
+                    setVisualPromptPreview("");
+                    return;
+                  }
+                  try {
+                    const prompt = await getWorkbenchApi().readTextFile(promptPath);
+                    setVisualPromptPreview(prompt);
+                  } catch {
+                    setVisualPromptPreview("");
+                  }
+                })();
+                void refreshBootstrap(selectedProjectId);
+              }}
+              onShowToast={showToast}
+              onError={(msg) => setError(humanizeErrorMessage(msg))}
+              onBusyChange={setBusyLabel}
               onCompressImage={() => void handleCompressImage()}
             />
           )}

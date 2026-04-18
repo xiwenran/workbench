@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { joinCommand, shellQuote, type ExecLike } from "./skill-cli-runner.js";
 import type {
   ImagineRunner,
   ImagineRunnerConfig,
@@ -11,16 +12,6 @@ interface ShellInvocation {
   cmd: string;
   cwd?: string;
   env?: Record<string, string | undefined>;
-}
-
-type ExecLike = (input: ShellInvocation) => Promise<string>;
-
-function shellQuote(value: string) {
-  return `'${value.replaceAll("'", `'\\''`)}'`;
-}
-
-function joinCommand(command: string, args: string[]) {
-  return [command, ...args].map(shellQuote).join(" ");
 }
 
 export function buildBaoyuImagineSmokeCommand(config: ImagineRunnerConfig) {
@@ -91,3 +82,5 @@ export function createBaoyuImagineRunner(
     }
   };
 }
+
+export { joinCommand, shellQuote };

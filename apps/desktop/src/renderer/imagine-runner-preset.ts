@@ -1,6 +1,6 @@
 import type { AppSettings } from "../../../../packages/core/src/types.js";
 
-export function createImagineRunnerPreset(workspaceRoot = "/Users/xili/xhsbj"): NonNullable<AppSettings["imagineRunner"]> {
+export function createImagineRunnerPreset(workspaceRoot = ""): NonNullable<AppSettings["imagineRunner"]> {
   return {
     enabled: false,
     command: "node",

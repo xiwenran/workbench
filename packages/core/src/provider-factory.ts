@@ -90,6 +90,7 @@ export function createChatProvider(
           },
           body: JSON.stringify({
             model,
+            stream: false,
             messages: [
               {
                 role: "system",
@@ -130,6 +131,7 @@ export function createChatProvider(
           body: JSON.stringify({
             model,
             max_tokens: 4096,
+            stream: false,
             system: "You are a professional translator for long-form content.",
             messages: [
               {

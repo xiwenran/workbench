@@ -177,10 +177,29 @@ export interface AppSettings {
   skillsRepoUrl?: string;
 }
 
-export type VendoredSkillName = "baoyu-image-gen" | "baoyu-imagine";
+export type VendoredSkillKind = "cli" | "knowledge";
+
+export type VendoredSkillName =
+  | "baoyu-image-gen"
+  | "baoyu-imagine"
+  | "baoyu-cover-image"
+  | "baoyu-infographic"
+  | "baoyu-xhs-images"
+  | "baoyu-comic"
+  | "baoyu-article-illustrator"
+  | "baoyu-translate"
+  | "baoyu-markdown-to-html"
+  | "baoyu-slide-deck"
+  | "baoyu-url-to-markdown"
+  | "baoyu-youtube-transcript"
+  | "baoyu-compress-image"
+  | "baoyu-post-to-x"
+  | "baoyu-post-to-wechat"
+  | "baoyu-post-to-weibo";
 
 export interface VendoredSkillStatus {
   available: boolean;
+  kind: VendoredSkillKind;
   entryPath: string;
   isStub: boolean;
   layout: {

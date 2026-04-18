@@ -20,6 +20,9 @@ const api: WorkbenchApi = {
   exportPptx: (input) => ipcRenderer.invoke("workbench:export-pptx", input),
   translateProject: (input) => ipcRenderer.invoke("workbench:translate-project", input),
   generateVisual: (input) => ipcRenderer.invoke("workbench:generate-visual", input),
+  runVendoredSkill: (input) => ipcRenderer.invoke("workbench:run-vendored-skill", input),
+  listVisualCatalogs: () => ipcRenderer.invoke("workbench:list-visual-catalogs"),
+  runCatalogVisualSkill: (input) => ipcRenderer.invoke("workbench:run-catalog-visual-skill", input),
   generateTestImage: (input) => ipcRenderer.invoke("workbench:generate-test-image", input),
   enhanceContent: (input) => ipcRenderer.invoke("workbench:enhance-content", input),
   compressImage: (input) => ipcRenderer.invoke("workbench:compress-image", input),
@@ -53,3 +56,4 @@ const api: WorkbenchApi = {
 };
 
 contextBridge.exposeInMainWorld("contentWorkbench", api);
+contextBridge.exposeInMainWorld("workbenchApi", api);

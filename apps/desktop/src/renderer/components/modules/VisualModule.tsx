@@ -1,52 +1,218 @@
+import { useEffect, useMemo, useState } from "react";
+
+import type { SkillCatalog } from "../../../../../../packages/core/src/skill-catalog-types.js";
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { defaultImageProviderLabel, imageKindLabel, toFileUrl } from "../../lib/helpers.js";
-import type { VisualPreset } from "../../lib/presets.js";
-import { VisualPresetPicker } from "../VisualPresetPicker.js";
-import { ComingSoonBadge } from "./shared/ComingSoonBadge.js";
+import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { VisualCatalogForm } from "../VisualCatalogForm.js";
+import { VisualQuickPresets } from "../VisualQuickPresets.js";
 import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
-const VISUAL_SKILLS = [
-  { id: "cover" as const, label: "封面图", icon: "🎨", desc: "文章封面配图", available: true },
-  { id: "infographic" as const, label: "信息图", icon: "📊", desc: "数据信息可视化", available: true },
-  { id: "xhs" as const, label: "小红书图文", icon: "📱", desc: "小红书图文卡片", available: true },
-  { id: "illustrator" as const, label: "文章插图", icon: "🖼", desc: "按章节生成配图", available: true },
-  { id: "comic" as const, label: "漫画", icon: "🎭", desc: "分格漫画风配图", available: true },
-  { id: "slide" as const, label: "幻灯片", icon: "📑", desc: "演示文稿（见发布模块）", available: false },
-];
+// skillName → 本地 VisualKind 的映射（用于与外层 state 兼容）
+const SKILL_TO_KIND: Record<string, VisualKind> = {
+  "baoyu-cover-image": "cover",
+  "baoyu-infographic": "infographic",
+  "baoyu-xhs-images": "xhs",
+  "baoyu-comic": "comic",
+  "baoyu-article-illustrator": "illustrator"
+};
 
-export function VisualModule(props: {
+const KIND_TO_SKILL: Record<VisualKind, string> = {
+  cover: "baoyu-cover-image",
+  infographic: "baoyu-infographic",
+  xhs: "baoyu-xhs-images",
+  comic: "baoyu-comic",
+  illustrator: "baoyu-article-illustrator"
+};
+
+const KIND_ICONS: Record<VisualKind, string> = {
+  cover: "🎨",
+  infographic: "📊",
+  xhs: "📱",
+  illustrator: "🖼",
+  comic: "🎭"
+};
+
+function defaultAspectRatio(catalog: SkillCatalog): string {
+  const withFlag = catalog.aspectRatios.find((ar) => ar.default);
+  return withFlag?.value ?? catalog.aspectRatios[0]?.value ?? "";
+}
+
+function defaultDimensions(catalog: SkillCatalog): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const dim of catalog.dimensions) {
+    if (dim.default) out[dim.key] = dim.default;
+  }
+  return out;
+}
+
+export interface VisualModuleProps {
   bootstrap: BootstrapState | null;
   selectedProjectId: string;
   visualKind: VisualKind;
   visualProviderId: string;
-  visualPreset: VisualPreset;
-  visualCardCount: string;
   visualImagePath: string;
   visualImagePaths: string[];
   visualPreviewPath: string;
   visualPromptPreview: string;
+  articleContext: string;
+  catalogDimensions: Record<string, Record<string, string>>;
+  catalogAspectRatios: Record<string, string>;
   onSelectProject: (id: string) => void;
   onVisualKindChange: (kind: VisualKind) => void;
   onVisualProviderChange: (id: string) => void;
-  onVisualPresetChange: (preset: VisualPreset) => void;
-  onVisualCardCountChange: (value: string) => void;
-  onGenerateVisual: () => void;
+  onCatalogDimensionChange: (skillName: string, key: string, value: string) => void;
+  onCatalogDimensionsBulkSet: (skillName: string, dimensions: Record<string, string>) => void;
+  onCatalogAspectRatioChange: (skillName: string, value: string) => void;
+  onClearCatalogDimensions: (skillName: string) => void;
+  onCatalogVisualGenerated: (input: {
+    imagePaths: string[];
+    promptFilePaths: string[];
+  }) => void;
+  onShowToast: (msg: string) => void;
+  onError: (msg: string) => void;
+  onBusyChange: (label: string) => void;
   onCompressImage: () => void;
-}) {
+}
+
+export function VisualModule(props: VisualModuleProps) {
+  const [catalogs, setCatalogs] = useState<SkillCatalog[]>([]);
+  const [loadingCatalogs, setLoadingCatalogs] = useState(true);
+  const [activePresetId, setActivePresetId] = useState<string | undefined>();
+  const [generating, setGenerating] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        setLoadingCatalogs(true);
+        const list = await getWorkbenchApi().listVisualCatalogs();
+        if (active) setCatalogs(list);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        props.onError(message);
+      } finally {
+        if (active) setLoadingCatalogs(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const currentSkillName = KIND_TO_SKILL[props.visualKind];
+  const currentCatalog = useMemo(
+    () => catalogs.find((c) => c.skillName === currentSkillName) ?? null,
+    [catalogs, currentSkillName]
+  );
+
+  // 切换 skill 时，重置 activePresetId
+  useEffect(() => {
+    setActivePresetId(undefined);
+  }, [currentSkillName]);
+
   const hasProject = Boolean(props.selectedProjectId);
   const imageProviders = props.bootstrap?.settings.imageProviders ?? [];
-  const selectedSkill = VISUAL_SKILLS.find((s) => s.id === props.visualKind);
-  const isMultiImage = props.visualKind === "illustrator" || props.visualKind === "comic";
   const hasMultiImages = props.visualImagePaths.length > 1;
+
+  const dimensionValues: Record<string, string> =
+    props.catalogDimensions[currentSkillName] ??
+    (currentCatalog ? defaultDimensions(currentCatalog) : {});
+  const aspectRatio =
+    props.catalogAspectRatios[currentSkillName] ??
+    (currentCatalog ? defaultAspectRatio(currentCatalog) : "");
+
+  function handleDimensionChange(key: string, value: string) {
+    if (!currentCatalog) return;
+    setActivePresetId(undefined);
+    props.onCatalogDimensionChange(currentCatalog.skillName, key, value);
+  }
+
+  function handleAspectRatioChange(value: string) {
+    if (!currentCatalog) return;
+    props.onCatalogAspectRatioChange(currentCatalog.skillName, value);
+  }
+
+  function handleApplyPreset(presetId: string, dimensions: Record<string, string>) {
+    if (!currentCatalog) return;
+    props.onCatalogDimensionsBulkSet(currentCatalog.skillName, dimensions);
+    setActivePresetId(presetId);
+  }
+
+  function handleClear() {
+    if (!currentCatalog) return;
+    props.onClearCatalogDimensions(currentCatalog.skillName);
+    setActivePresetId(undefined);
+  }
+
+  function validate(catalog: SkillCatalog, values: Record<string, string>): string[] {
+    const missing: string[] = [];
+    for (const dim of catalog.dimensions) {
+      if (dim.required && !values[dim.key]) missing.push(dim.label);
+    }
+    return missing;
+  }
+
+  function estimateImageCount(catalog: SkillCatalog, values: Record<string, string>): number {
+    if (!catalog.multiImage) return 1;
+    const spec = catalog.multiImageSpec;
+    if (spec?.countKey) {
+      const parsed = Number.parseInt(values[spec.countKey] ?? "", 10);
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+    // 无 countKey 的场景按章节自动，预估取 max
+    return spec?.maxCount ?? 1;
+  }
+
+  async function handleGenerate() {
+    if (!currentCatalog || !hasProject) return;
+    const missing = validate(currentCatalog, dimensionValues);
+    if (missing.length) {
+      props.onError(`请补齐必填项：${missing.join("、")}`);
+      return;
+    }
+
+    const estimated = estimateImageCount(currentCatalog, dimensionValues);
+    if (estimated > 3) {
+      const ok = window.confirm(`将调用 ${estimated} 次出图服务，是否继续？`);
+      if (!ok) return;
+    }
+
+    setGenerating(true);
+    props.onBusyChange("图片生成中，通常需要 15-60 秒...");
+    try {
+      const result = await getWorkbenchApi().runCatalogVisualSkill({
+        skillName: currentCatalog.skillName,
+        dimensions: dimensionValues,
+        projectId: props.selectedProjectId,
+        providerId: props.visualProviderId || undefined,
+        aspectRatio: aspectRatio || undefined,
+        articleContext: props.articleContext || undefined
+      });
+      props.onCatalogVisualGenerated({
+        imagePaths: result.imagePaths,
+        promptFilePaths: result.promptFilePaths
+      });
+      props.onShowToast("图片生成成功 ✓");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      props.onError(message);
+    } finally {
+      setGenerating(false);
+      props.onBusyChange("");
+    }
+  }
+
+  const isMultiImage = Boolean(currentCatalog?.multiImage);
 
   return (
     <div className="visual-layout">
-      {/* 左侧边栏：标题 + 内容源 + 类型选择列表 */}
       <div className="visual-sidebar">
         <div className="visual-sidebar-header">
-          <h2 className="module-title">生成图片</h2>
+          <h2 className="module-title">视觉生成</h2>
           <p className="module-subtitle">选择类型生成专业配图</p>
         </div>
 
@@ -59,84 +225,93 @@ export function VisualModule(props: {
         </div>
 
         <div className="visual-type-list">
-          {VISUAL_SKILLS.map((skill) => (
-            <button
-              key={skill.id}
-              className={[
-                "visual-type-item",
-                skill.available && props.visualKind === skill.id ? "active" : "",
-                !skill.available ? "coming" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              onClick={() => {
-                if (skill.available) props.onVisualKindChange(skill.id as VisualKind);
-              }}
-              disabled={!skill.available}
-              title={skill.desc}
-            >
-              <span className="visual-type-icon">{skill.icon}</span>
-              <div className="visual-type-body">
-                <span className="visual-type-name">{skill.label}</span>
-                <span className="visual-type-desc">{skill.desc}</span>
-              </div>
-              {!skill.available && <ComingSoonBadge />}
-            </button>
-          ))}
+          {loadingCatalogs && (
+            <div className="settings-hint" style={{ padding: "12px" }}>
+              正在加载类型...
+            </div>
+          )}
+          {catalogs.map((catalog) => {
+            const kind = SKILL_TO_KIND[catalog.skillName];
+            if (!kind) return null;
+            const icon = KIND_ICONS[kind] ?? "🎨";
+            const active = props.visualKind === kind;
+            return (
+              <button
+                key={catalog.skillName}
+                className={`visual-type-item${active ? " active" : ""}`}
+                onClick={() => props.onVisualKindChange(kind)}
+                title={catalog.displayName}
+              >
+                <span className="visual-type-icon">{icon}</span>
+                <div className="visual-type-body">
+                  <span className="visual-type-name">{catalog.displayName}</span>
+                  <span className="visual-type-desc">
+                    {catalog.multiImage ? "多图" : "单图"} ·{" "}
+                    {catalog.dimensions.length} 个维度
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* 右侧主区域：配置 + 预览 */}
       <div className="visual-main">
-        {selectedSkill?.available ? (
+        {currentCatalog ? (
           <>
-            {/* 配置区 */}
             <div className="visual-config-section">
-              <p className="section-label">{selectedSkill.icon} {selectedSkill.label} · 配置</p>
+              <p className="section-label">
+                {KIND_ICONS[props.visualKind]} {currentCatalog.displayName} · 配置
+              </p>
 
               <label className="field-label">
                 出图服务
                 <select
+                  className="field-input"
                   value={props.visualProviderId}
                   onChange={(event) => props.onVisualProviderChange(event.target.value)}
                 >
                   <option value="">选择出图连接</option>
                   {imageProviders.map((provider, index) => (
                     <option key={provider.id} value={provider.id}>
-                      {defaultImageProviderLabel(provider, index)} / {imageKindLabel(provider.kind)}
+                      {defaultImageProviderLabel(provider, index)} /{" "}
+                      {imageKindLabel(provider.kind)}
                     </option>
                   ))}
                 </select>
               </label>
 
-              <div className="field-label">
-                效果方向
-                <VisualPresetPicker
-                  preset={props.visualPreset}
-                  onChange={props.onVisualPresetChange}
-                />
-              </div>
+              <VisualQuickPresets
+                catalog={currentCatalog}
+                onApply={handleApplyPreset}
+                activePresetId={activePresetId}
+              />
 
-              {props.visualKind === "xhs" && (
-                <label className="field-label">
-                  卡片数量
-                  <input
-                    type="number"
-                    min="1"
-                    max="12"
-                    value={props.visualCardCount}
-                    onChange={(event) => props.onVisualCardCountChange(event.target.value)}
-                  />
-                </label>
-              )}
+              <VisualCatalogForm
+                catalog={currentCatalog}
+                values={dimensionValues}
+                aspectRatio={aspectRatio}
+                onValueChange={handleDimensionChange}
+                onAspectRatioChange={handleAspectRatioChange}
+                disabled={generating}
+              />
 
               <div className="visual-config-actions">
                 <button
                   className="primary-button"
-                  disabled={!hasProject || !props.visualProviderId}
-                  onClick={props.onGenerateVisual}
+                  disabled={!hasProject || !props.visualProviderId || generating}
+                  onClick={() => void handleGenerate()}
                 >
-                  生成图片
+                  {generating ? "生成中..." : "生成图片"}
+                </button>
+
+                <button
+                  className="ghost-button small"
+                  onClick={handleClear}
+                  disabled={generating}
+                  title="清空当前类型的所有维度选择"
+                >
+                  清空
                 </button>
 
                 {props.visualImagePath && !isMultiImage && (
@@ -158,7 +333,6 @@ export function VisualModule(props: {
               )}
             </div>
 
-            {/* 预览区 */}
             <div className="visual-preview-section">
               <p className="section-label">预览</p>
               {hasMultiImages ? (
@@ -184,7 +358,7 @@ export function VisualModule(props: {
                   <p className="empty-title">生成后显示在这里</p>
                   <p className="empty-desc">
                     {isMultiImage
-                      ? "将按内容章节生成多张图片（最多 6 张）。"
+                      ? "将按内容章节生成多张图片。"
                       : "配置好出图服务，点「生成图片」即可。"}
                   </p>
                 </div>
@@ -199,10 +373,9 @@ export function VisualModule(props: {
           </>
         ) : (
           <div className="coming-panel">
-            <span className="coming-panel-icon">{selectedSkill?.icon}</span>
-            <p className="coming-panel-title">{selectedSkill?.label}</p>
-            <p className="coming-panel-desc">此功能正在开发中，V2 版本上线后可用。</p>
-            <ComingSoonBadge />
+            <span className="coming-panel-icon">⏳</span>
+            <p className="coming-panel-title">加载中</p>
+            <p className="coming-panel-desc">正在加载视觉类型配置。</p>
           </div>
         )}
       </div>

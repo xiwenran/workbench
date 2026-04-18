@@ -8,28 +8,29 @@ import {
   getVendoredBaoyuImageGenStatus,
   getVendoredBaoyuImageGenEntry,
   getVendoredBaoyuImagineEntry,
+  getVendoredSkillStatus,
   getVendoredImagineRunnerPreset,
   getPreferredVendoredImagineRunnerPreset
 } from "./baoyu-skill-vendor.js";
 
 test("getVendoredBaoyuImageGenEntry returns the expected local script path", () => {
-  const entry = getVendoredBaoyuImageGenEntry("/Users/xili/xhsbj");
+  const entry = getVendoredBaoyuImageGenEntry("/workspace");
 
   assert.equal(
     entry,
     path.join(
-      "/Users/xili/xhsbj",
+      "/workspace",
       "vendor/baoyu-skills/skills/baoyu-image-gen/scripts/main.ts"
     )
   );
 });
 
 test("getVendoredImagineRunnerPreset builds a baoyu-image-gen compatible runner config", () => {
-  const preset = getVendoredImagineRunnerPreset("/Users/xili/xhsbj");
+  const preset = getVendoredImagineRunnerPreset("/workspace");
 
   assert.equal(preset.enabled, false);
   assert.equal(preset.command, "npx");
-  assert.deepEqual(preset.args.slice(0, 3), ["-y", "bun", path.join("/Users/xili/xhsbj", "vendor/baoyu-skills/skills/baoyu-image-gen/scripts/main.ts")]);
+  assert.deepEqual(preset.args.slice(0, 3), ["-y", "bun", path.join("/workspace", "vendor/baoyu-skills/skills/baoyu-image-gen/scripts/main.ts")]);
   assert.equal(preset.contract, "baoyu-image-gen");
 });
 
@@ -45,7 +46,7 @@ test("getPreferredVendoredImagineRunnerPreset prefers baoyu-imagine when present
   assert.equal(preset.contract, "baoyu-image-gen");
 });
 
-test("getVendoredBaoyuImageGenStatus reports missing and present script state", async () => {
+test("getVendored skill status reports cli and knowledge layouts correctly", async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-vendor-"));
 
   const missing = await getVendoredBaoyuImageGenStatus(tempRoot);
@@ -72,4 +73,27 @@ test("getVendoredBaoyuImageGenStatus reports missing and present script state", 
   assert.equal(present.layout.scripts, true);
   assert.equal(present.layout.prompts, true);
   assert.equal(present.layout.references, true);
+  const skillRoot = path.join(
+    tempRoot,
+    "vendor/baoyu-skills/skills/baoyu-cover-image"
+  );
+  await fs.mkdir(path.join(skillRoot, "references"), { recursive: true });
+  await fs.writeFile(
+    path.join(skillRoot, "SKILL.md"),
+    "---\nname: baoyu-cover-image\n---\n",
+    "utf8"
+  );
+
+  const status = await getVendoredSkillStatus(tempRoot, "baoyu-cover-image");
+
+  assert.equal(status.available, true);
+  assert.equal(status.kind, "knowledge");
+  assert.equal(
+    status.entryPath,
+    path.join(skillRoot, "scripts/main.ts")
+  );
+  assert.equal(status.isStub, false);
+  assert.equal(status.layout.scripts, false);
+  assert.equal(status.layout.prompts, false);
+  assert.equal(status.layout.references, true);
 });

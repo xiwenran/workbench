@@ -178,6 +178,18 @@ ipcMain.handle("workbench:generate-visual", async (_event, input) => {
   return getService().generateVisual(input);
 });
 
+ipcMain.handle("workbench:run-vendored-skill", async (_event, input) => {
+  return getService().runVendoredSkill(input);
+});
+
+ipcMain.handle("workbench:list-visual-catalogs", async () => {
+  return getService().listVisualCatalogs();
+});
+
+ipcMain.handle("workbench:run-catalog-visual-skill", async (_event, input) => {
+  return getService().runCatalogVisualSkill(input);
+});
+
 ipcMain.handle("workbench:generate-test-image", async (_event, input) => {
   return getService().generateTestImage(input);
 });
