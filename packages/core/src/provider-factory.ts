@@ -6,7 +6,12 @@ const DEFAULT_OPENAI_MODEL = "gpt-4.1-mini";
 const DEFAULT_ANTHROPIC_MODEL = "claude-3-7-sonnet-latest";
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-pro";
 
-function buildPrompt(targetLanguage: string, mode: "quick" | "standard" | "refined", content: string) {
+function buildPrompt(
+  targetLanguage: string,
+  mode: "quick" | "standard" | "refined",
+  content: string,
+  extraRequirements?: string
+) {
   const qualityHint =
     mode === "quick"
       ? "Keep the translation concise and natural."
@@ -14,7 +19,11 @@ function buildPrompt(targetLanguage: string, mode: "quick" | "standard" | "refin
         ? "Deliver a polished, publication-ready translation with careful tone choices."
         : "Deliver a faithful, readable translation.";
 
-  return `Translate the following content into ${targetLanguage}. ${qualityHint}\n\n${content}`;
+  const extra = extraRequirements?.trim()
+    ? `\nAdditional requirements: ${extraRequirements.trim()}`
+    : "";
+
+  return `Translate the following content into ${targetLanguage}. ${qualityHint}${extra}\n\n${content}`;
 }
 
 function ensureApiKey(config: ProviderSecretConfig) {
@@ -98,7 +107,7 @@ export function createChatProvider(
               },
               {
                 role: "user",
-                content: buildPrompt(input.targetLanguage, input.mode, input.content)
+                content: buildPrompt(input.targetLanguage, input.mode, input.content, input.extraRequirements)
               }
             ]
           })
@@ -136,7 +145,7 @@ export function createChatProvider(
             messages: [
               {
                 role: "user",
-                content: buildPrompt(input.targetLanguage, input.mode, input.content)
+                content: buildPrompt(input.targetLanguage, input.mode, input.content, input.extraRequirements)
               }
             ]
           })
@@ -173,7 +182,7 @@ export function createChatProvider(
               role: "user",
               parts: [
                 {
-                  text: buildPrompt(input.targetLanguage, input.mode, input.content)
+                  text: buildPrompt(input.targetLanguage, input.mode, input.content, input.extraRequirements)
                 }
               ]
             }

@@ -5,7 +5,7 @@ import type {
   ImageProviderSecretConfig,
   ProviderSecretConfig
 } from "../../../../packages/core/src/types.js";
-import type { BootstrapState } from "../shared/contracts.js";
+import type { BootstrapState, ProjectGroup } from "../shared/contracts.js";
 import type { SettingsSection } from "./lib/helpers.js";
 import {
   defaultImageProviderLabel,
@@ -34,6 +34,7 @@ import { VisualModule } from "./components/modules/VisualModule.js";
 import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import SkillsModule from "./components/modules/SkillsModule.js";
+import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import type { SkillRunProgress, WorkbenchSkill } from "../shared/contracts.js";
 
 type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "skills" | "settings";
@@ -51,6 +52,7 @@ const MODULES: { id: AppModule; icon: string; label: string }[] = [
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
+  const [groups, setGroups] = useState<ProjectGroup[]>([]);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
@@ -96,6 +98,8 @@ export function App() {
   const [visualCardCount, setVisualCardCount] = useState("6");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
+  const [visualHistory, setVisualHistory] = useState<VisualHistoryItem[]>([]);
+  const [activeHistoryTimestamp, setActiveHistoryTimestamp] = useState<number | null>(null);
   const [catalogDimensions, setCatalogDimensions] = useState<
     Record<string, Record<string, string>>
   >(() => {
@@ -167,7 +171,6 @@ export function App() {
 
   // Publish / export
   const [htmlExportPath, setHtmlExportPath] = useState("");
-  const [pptxExportPath, setPptxExportPath] = useState("");
   const [exportLanguage, setExportLanguage] = useState("source");
 
   // Settings
@@ -192,6 +195,7 @@ export function App() {
     const next = await workbenchApi.bootstrap();
     startTransition(() => {
       setBootstrap(next);
+      setGroups(next.groups ?? []);
       setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
       setTranslationProviderId((current) => current || initialProviderId(next.settings));
       setVisualProviderId((current) => current || initialImageProviderId(next.settings));
@@ -203,6 +207,21 @@ export function App() {
       });
     });
     return next;
+  }
+
+  function updateBootstrapProjects(
+    updater: (projects: BootstrapState["projects"]) => BootstrapState["projects"]
+  ) {
+    setBootstrap((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return {
+        ...current,
+        projects: updater(current.projects)
+      };
+    });
   }
 
   async function hydrateProjectPreview(projectId: string, bootstrap_: BootstrapState | null) {
@@ -381,6 +400,59 @@ export function App() {
     });
   }
 
+  async function handleCreateGroup(name: string) {
+    const nextName = name.trim();
+    if (!nextName) {
+      return;
+    }
+
+    await withBusy("正在创建分类", async () => {
+      const group = await getWorkbenchApi().createProjectGroup({ name: nextName });
+      setGroups((current) => [...current, group]);
+      showToast(`分类「${nextName}」已创建 ✓`);
+    });
+  }
+
+  async function handleRenameGroup(id: string, name: string) {
+    const nextName = name.trim();
+    if (!nextName) {
+      return;
+    }
+
+    await withBusy("正在重命名分类", async () => {
+      await getWorkbenchApi().renameProjectGroup({ id, name: nextName });
+      setGroups((current) =>
+        current.map((group) => (group.id === id ? { ...group, name: nextName } : group))
+      );
+      showToast("分类已重命名 ✓");
+    });
+  }
+
+  async function handleDeleteGroup(id: string) {
+    await withBusy("正在删除分类", async () => {
+      await getWorkbenchApi().deleteProjectGroup({ id });
+      setGroups((current) => current.filter((group) => group.id !== id));
+      updateBootstrapProjects((projects) =>
+        projects.map((project) =>
+          project.groupId === id ? { ...project, groupId: null } : project
+        )
+      );
+      showToast("分类已删除 ✓");
+    });
+  }
+
+  async function handleMoveToGroup(projectId: string, groupId: string | null) {
+    await withBusy("正在移动项目", async () => {
+      await getWorkbenchApi().moveProjectToGroup({ projectId, groupId });
+      updateBootstrapProjects((projects) =>
+        projects.map((project) =>
+          project.id === projectId ? { ...project, groupId } : project
+        )
+      );
+      showToast(groupId ? "项目已移动到分类 ✓" : "项目已移到未分类 ✓");
+    });
+  }
+
   async function handlePickMarkdown() {
     const picked = await getWorkbenchApi().pickMarkdownFile();
     if (!picked) return;
@@ -498,14 +570,15 @@ export function App() {
     });
   }
 
-  async function handleTranslate() {
+  async function handleTranslate(extraRequirements?: string) {
     if (!selectedProjectId || !translationProviderId) return;
     await withBusy("正在翻译内容", async () => {
       const result = await getWorkbenchApi().translateProject({
         projectId: selectedProjectId,
         providerId: translationProviderId,
         targetLanguage: translationLanguage,
-        mode: translationMode
+        mode: translationMode,
+        extraRequirements: extraRequirements?.trim() || undefined
       });
       const translated = await getWorkbenchApi().readTextFile(result.outputPath);
       setTranslationPreview(translated);
@@ -559,19 +632,6 @@ export function App() {
       setHtmlExportPath(result.outputPath);
       await refreshBootstrap(selectedProjectId);
       showToast("网页已导出 ✓");
-    });
-  }
-
-  async function handleExportPptx() {
-    if (!selectedProjectId) return;
-    await withBusy("正在导出幻灯片...", async () => {
-      const result = await getWorkbenchApi().exportPptx({
-        projectId: selectedProjectId,
-        language: exportLanguage === "source" ? undefined : exportLanguage
-      });
-      setPptxExportPath(result.outputPath);
-      await refreshBootstrap(selectedProjectId);
-      showToast("幻灯片已导出 ✓");
     });
   }
 
@@ -797,6 +857,7 @@ export function App() {
           {activeModule === "library" && (
             <LibraryModule
               bootstrap={bootstrap}
+              groups={groups}
               selectedProjectId={selectedProjectId}
               search={search}
               newProjectName={newProjectName}
@@ -806,6 +867,10 @@ export function App() {
               onSearchChange={setSearch}
               onNewProjectNameChange={setNewProjectName}
               onCreateProject={() => void handleCreateProject()}
+              onCreateGroup={(name) => void handleCreateGroup(name)}
+              onRenameGroup={(id, name) => void handleRenameGroup(id, name)}
+              onDeleteGroup={(id) => void handleDeleteGroup(id)}
+              onMoveToGroup={(projectId, groupId) => void handleMoveToGroup(projectId, groupId)}
               onSelectProject={setSelectedProjectId}
               onRevealProject={(path) => void getWorkbenchApi().revealPath(path)}
               onGoImport={() => setActiveModule("import")}
@@ -846,7 +911,7 @@ export function App() {
               onTranslationProviderChange={setTranslationProviderId}
               onTranslationLanguageChange={setTranslationLanguage}
               onTranslationModeChange={setTranslationMode}
-              onTranslate={() => void handleTranslate()}
+              onTranslate={(extra) => void handleTranslate(extra)}
               onCopyNormalized={() => {
                 void navigator.clipboard.writeText(normalizedPreview);
                 showToast("已复制正文到剪贴板 ✓");
@@ -872,6 +937,8 @@ export function App() {
               visualImagePaths={visualImagePaths}
               visualPreviewPath={visualPreviewPath}
               visualPromptPreview={visualPromptPreview}
+              visualHistory={visualHistory}
+              activeHistoryTimestamp={activeHistoryTimestamp}
               articleContext={normalizedPreview}
               catalogDimensions={catalogDimensions}
               catalogAspectRatios={catalogAspectRatios}
@@ -885,6 +952,9 @@ export function App() {
               onCatalogVisualGenerated={({ imagePaths, promptFilePaths }) => {
                 setVisualImagePaths(imagePaths);
                 setVisualImagePath(imagePaths[0] ?? "");
+                const timestamp = Date.now();
+                setVisualHistory((prev) => [...prev, { imagePaths, kind: visualKind, timestamp }]);
+                setActiveHistoryTimestamp(timestamp);
                 void (async () => {
                   const promptPath = promptFilePaths[0];
                   if (!promptPath) {
@@ -899,6 +969,11 @@ export function App() {
                   }
                 })();
                 void refreshBootstrap(selectedProjectId);
+              }}
+              onSelectHistoryItem={(item) => {
+                setVisualImagePaths(item.imagePaths);
+                setVisualImagePath(item.imagePaths[0] ?? "");
+                setActiveHistoryTimestamp(item.timestamp);
               }}
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
@@ -916,12 +991,10 @@ export function App() {
               translationLanguage={translationLanguage}
               visualImagePath={visualImagePath}
               htmlExportPath={htmlExportPath}
-              pptxExportPath={pptxExportPath}
               exportLanguage={exportLanguage}
               onSelectProject={setSelectedProjectId}
               onExportLanguageChange={setExportLanguage}
               onExportHtml={() => void handleExportHtml()}
-              onExportPptx={() => void handleExportPptx()}
               onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
               onShowToast={showToast}

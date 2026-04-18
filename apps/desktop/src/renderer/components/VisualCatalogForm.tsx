@@ -58,7 +58,7 @@ export function VisualCatalogForm({
                   value={opt.value}
                   title={opt.description ?? opt.referenceFile ?? ""}
                 >
-                  {opt.label}（{opt.value}）
+                  {opt.label}
                 </option>
               ))}
             </select>

@@ -2,6 +2,7 @@ import type {
   AppSettings,
   EnvironmentSnapshot,
   ExtensionManifest,
+  ProjectGroup,
   ProjectRecord,
   SkillCatalog,
   TaskRecord,
@@ -13,6 +14,7 @@ export interface BootstrapState {
   settings: AppSettings;
   environment: EnvironmentSnapshot;
   projects: ProjectRecord[];
+  groups: ProjectGroup[];
   tasks: TaskRecord[];
   extensions: Array<ExtensionManifest & { url: string }>;
   vendoredSkills: {
@@ -37,6 +39,11 @@ export interface WorkbenchApi {
     name: string;
     primaryLanguage: string;
   }): Promise<ProjectRecord>;
+  createProjectGroup(input: { name: string }): Promise<ProjectGroup>;
+  renameProjectGroup(input: { id: string; name: string }): Promise<void>;
+  deleteProjectGroup(input: { id: string }): Promise<void>;
+  moveProjectToGroup(input: { projectId: string; groupId: string | null }): Promise<void>;
+  listProjectGroups(): Promise<ProjectGroup[]>;
   runDemoFlow(input?: {
     imageProviderId?: string;
   }): Promise<{
@@ -73,6 +80,7 @@ export interface WorkbenchApi {
     providerId: string;
     targetLanguage: string;
     mode: "quick" | "standard" | "refined";
+    extraRequirements?: string;
   }): Promise<{
     outputPath: string;
     chunks: string[];
@@ -112,6 +120,7 @@ export interface WorkbenchApi {
     providerId?: string;
     aspectRatio?: string;
     articleContext?: string;
+    extraRequirements?: string;
   }): Promise<{
     imagePaths: string[];
     promptFilePaths: string[];
@@ -171,4 +180,4 @@ export interface WorkbenchApi {
   offSkillProgress(callback: (progress: SkillRunProgress) => void): void;
 }
 
-export type { WorkbenchSkill, SkillRunProgress };
+export type { ProjectGroup, WorkbenchSkill, SkillRunProgress };

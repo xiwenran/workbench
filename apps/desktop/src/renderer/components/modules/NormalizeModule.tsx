@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { defaultProviderLabel, providerKindLabel } from "../../lib/helpers.js";
 import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
@@ -36,7 +38,7 @@ export function NormalizeModule(props: {
   onTranslationProviderChange: (id: string) => void;
   onTranslationLanguageChange: (value: string) => void;
   onTranslationModeChange: (mode: "quick" | "standard" | "refined") => void;
-  onTranslate: () => void;
+  onTranslate: (extra: string) => void;
   onCopyNormalized: () => void;
   enhancedPreview: string;
   enhanceQuotes: boolean;
@@ -47,6 +49,8 @@ export function NormalizeModule(props: {
   onEnhanceEmphasisChange: (value: boolean) => void;
   onEnhance: () => void;
 }) {
+  const [translateExtra, setTranslateExtra] = useState("");
+
   const hasProject = Boolean(props.selectedProjectId);
   const providers = props.bootstrap?.settings.providers ?? [];
   const stats = countWords(props.normalizedPreview);
@@ -143,10 +147,20 @@ export function NormalizeModule(props: {
                 <option value="refined">精修 — 质量优先</option>
               </select>
             </label>
+            <div className="extra-requirements-block">
+              <label className="field-label">自定义要求（可选）</label>
+              <textarea
+                className="extra-requirements-input"
+                rows={2}
+                value={translateExtra}
+                onChange={(e) => setTranslateExtra(e.target.value)}
+                placeholder="本次翻译的额外要求，如「语气更口语化」「保留专有名词不翻译」，仅本次有效"
+              />
+            </div>
             <button
               className="primary-button"
               disabled={!hasProject || !props.translationProviderId || !props.normalizedPreview}
-              onClick={props.onTranslate}
+              onClick={() => props.onTranslate(translateExtra)}
             >
               开始翻译
             </button>

@@ -30,6 +30,7 @@ import type {
   ExtensionManifest,
   ImageProvider,
   ImagineRunner,
+  ProjectGroup,
   ProjectRecord,
   ProviderConfig,
   TaskRecord
@@ -82,6 +83,7 @@ interface TranslateProjectInput {
   providerId: string;
   targetLanguage: string;
   mode: "quick" | "standard" | "refined";
+  extraRequirements?: string;
 }
 
 interface GenerateVisualInput {
@@ -279,6 +281,31 @@ export class WorkbenchService {
   async createProject(input: CreateProjectInput): Promise<ProjectRecord> {
     const store = await this.#resolveProjectStore();
     return store.createProject(input);
+  }
+
+  async createProjectGroup(name: string): Promise<ProjectGroup> {
+    const store = await this.#resolveProjectStore();
+    return store.createProjectGroup(name);
+  }
+
+  async renameProjectGroup(id: string, name: string): Promise<void> {
+    const store = await this.#resolveProjectStore();
+    return store.renameProjectGroup(id, name);
+  }
+
+  async deleteProjectGroup(id: string): Promise<void> {
+    const store = await this.#resolveProjectStore();
+    return store.deleteProjectGroup(id);
+  }
+
+  async moveProjectToGroup(projectId: string, groupId: string | null): Promise<void> {
+    const store = await this.#resolveProjectStore();
+    return store.moveProjectToGroup(projectId, groupId);
+  }
+
+  async listProjectGroups(): Promise<ProjectGroup[]> {
+    const store = await this.#resolveProjectStore();
+    return store.listProjectGroups();
   }
 
   async listProjects(query?: { query?: string; status?: ProjectRecord["status"] }) {
@@ -566,7 +593,8 @@ export class WorkbenchService {
           sourceContent,
           sourceLanguage: project.primaryLanguage,
           targetLanguage: input.targetLanguage,
-          mode: input.mode
+          mode: input.mode,
+          extraRequirements: input.extraRequirements
         });
 
         return {
@@ -994,10 +1022,11 @@ export class WorkbenchService {
   }
 
   async getBootstrapState() {
-    const [settings, environment, projects, baoyuImageGen, baoyuImagine] = await Promise.all([
+    const [settings, environment, projects, groups, baoyuImageGen, baoyuImagine] = await Promise.all([
       this.loadSettings(),
       this.inspectEnvironment(),
       this.listProjects(),
+      this.listProjectGroups(),
       getVendoredBaoyuImageGenStatus(this.#workspaceRoot),
       getVendoredBaoyuImagineStatus(this.#workspaceRoot)
     ]);
@@ -1006,6 +1035,7 @@ export class WorkbenchService {
       settings,
       environment,
       projects,
+      groups,
       tasks: this.listTasks(),
       extensions: this.listExtensions(),
       vendoredSkills: {
@@ -1119,6 +1149,7 @@ export class WorkbenchService {
     providerId?: string;
     aspectRatio?: string;
     articleContext?: string;
+    extraRequirements?: string;
   }): Promise<{ imagePaths: string[]; promptFilePaths: string[]; task: TaskRecord }> {
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();

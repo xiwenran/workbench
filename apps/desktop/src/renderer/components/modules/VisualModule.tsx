@@ -4,8 +4,10 @@ import type { SkillCatalog } from "../../../../../../packages/core/src/skill-cat
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { defaultImageProviderLabel, imageKindLabel, toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { VisualArtifactsPanel } from "../VisualArtifactsPanel.js";
 import { VisualCatalogForm } from "../VisualCatalogForm.js";
 import { VisualQuickPresets } from "../VisualQuickPresets.js";
+import type { VisualHistoryItem } from "../VisualArtifactsPanel.js";
 import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
@@ -57,6 +59,8 @@ export interface VisualModuleProps {
   visualImagePaths: string[];
   visualPreviewPath: string;
   visualPromptPreview: string;
+  visualHistory: VisualHistoryItem[];
+  activeHistoryTimestamp: number | null;
   articleContext: string;
   catalogDimensions: Record<string, Record<string, string>>;
   catalogAspectRatios: Record<string, string>;
@@ -71,6 +75,7 @@ export interface VisualModuleProps {
     imagePaths: string[];
     promptFilePaths: string[];
   }) => void;
+  onSelectHistoryItem: (item: VisualHistoryItem) => void;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
   onBusyChange: (label: string) => void;
@@ -84,6 +89,7 @@ export function VisualModule(props: VisualModuleProps) {
   const [activePresetId, setActivePresetId] = useState<string | undefined>();
   const [generating, setGenerating] = useState(false);
   const [catalogRetryKey, setCatalogRetryKey] = useState(0);
+  const [visualExtra, setVisualExtra] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -194,7 +200,8 @@ export function VisualModule(props: VisualModuleProps) {
         projectId: props.selectedProjectId,
         providerId: props.visualProviderId || undefined,
         aspectRatio: aspectRatio || undefined,
-        articleContext: props.articleContext || undefined
+        articleContext: props.articleContext || undefined,
+        extraRequirements: visualExtra.trim() || undefined
       });
       props.onCatalogVisualGenerated({
         imagePaths: result.imagePaths,
@@ -214,6 +221,12 @@ export function VisualModule(props: VisualModuleProps) {
 
   return (
     <div className="visual-layout">
+      <VisualArtifactsPanel
+        history={props.visualHistory}
+        activeTimestamp={props.activeHistoryTimestamp}
+        onSelect={props.onSelectHistoryItem}
+      />
+
       <div className="visual-sidebar">
         <div className="visual-sidebar-header">
           <h2 className="module-title">视觉生成</h2>
@@ -310,6 +323,18 @@ export function VisualModule(props: VisualModuleProps) {
                 onAspectRatioChange={handleAspectRatioChange}
                 disabled={generating}
               />
+
+              <div className="extra-requirements-block">
+                <label className="field-label">自定义要求（可选）</label>
+                <textarea
+                  className="extra-requirements-input"
+                  rows={2}
+                  value={visualExtra}
+                  onChange={(e) => setVisualExtra(e.target.value)}
+                  disabled={generating}
+                  placeholder="本次生成的额外要求，如「色调更温暖」「背景留白多一些」，仅本次有效"
+                />
+              </div>
 
               <div className="visual-config-actions">
                 <button

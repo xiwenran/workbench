@@ -10,13 +10,11 @@ export function PublishModule(props: {
   translationLanguage: string;
   visualImagePath: string;
   htmlExportPath: string;
-  pptxExportPath: string;
   exportLanguage: string;
   autoPublish: boolean;
   onSelectProject: (id: string) => void;
   onExportLanguageChange: (value: string) => void;
   onExportHtml: () => void;
-  onExportPptx: () => void;
   onRevealPath: (path: string) => void;
   onCopyNormalized: () => void;
   onShowToast: (msg: string) => void;
@@ -32,14 +30,12 @@ export function PublishModule(props: {
   const hasContent = Boolean(props.normalizedPreview.trim());
   const hasImage = Boolean(props.visualImagePath);
   const hasHtml = Boolean(props.htmlExportPath);
-  const hasPptx = Boolean(props.pptxExportPath);
 
   const STATUS_ITEMS = [
     { label: "正文", done: hasContent },
     { label: "翻译", done: Boolean(props.translationPreview) },
     { label: "图片", done: hasImage },
     { label: "网页", done: hasHtml },
-    { label: "幻灯片", done: hasPptx },
   ];
 
   return (
@@ -102,23 +98,6 @@ export function PublishModule(props: {
                   在 Finder 打开
                 </button>
               )}
-            </div>
-
-            <div className="publish-export-card">
-              <div className="publish-export-card-top">
-                <span className="publish-export-icon">📑</span>
-                <span className="publish-export-label">幻灯片 PPT</span>
-                {hasPptx && <span className="publish-export-done">已导出</span>}
-              </div>
-              <button className="primary-button" disabled={!hasProject || !hasContent} onClick={props.onExportPptx}>
-                {hasPptx ? "重新导出" : "导出 PPT"}
-              </button>
-              {hasPptx && (
-                <button className="ghost-button small" onClick={() => props.onRevealPath(props.pptxExportPath)}>
-                  在 Finder 打开
-                </button>
-              )}
-              {!hasContent && <p className="settings-hint">需要先整理正文</p>}
             </div>
 
             <div className="publish-export-card">

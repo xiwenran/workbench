@@ -19,6 +19,7 @@ export interface RunCatalogVisualInput {
   providerId?: string;
   aspectRatio?: string;
   articleContext?: string;
+  extraRequirements?: string;
   resolveKey?: (value: string | undefined) => string | undefined;
 }
 
@@ -78,7 +79,10 @@ async function loadArticleContext(
 export async function runCatalogVisual(input: RunCatalogVisualInput): Promise<RunCatalogVisualResult> {
   try {
     const catalog = await readSkillCatalog(input.vendorRoot, input.skillName);
-    const articleContext = await loadArticleContext(input.projectPath, input.articleContext);
+    const baseContext = await loadArticleContext(input.projectPath, input.articleContext);
+    const articleContext = input.extraRequirements?.trim()
+      ? `${baseContext}\n\n---\n额外要求：${input.extraRequirements.trim()}`
+      : baseContext;
     const promptResult = await buildVisualPrompt({
       catalog,
       dimensions: input.dimensions,
