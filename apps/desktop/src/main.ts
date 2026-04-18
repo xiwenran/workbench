@@ -277,6 +277,10 @@ ipcMain.handle("workbench:reveal-path", async (_event, filePath: string) => {
 });
 
 ipcMain.handle("workbench:open-external", async (_event, url: string) => {
+  // 只允许 https:// 协议，防御 file:// / javascript: 等注入
+  if (!url.startsWith("https://")) {
+    throw new Error(`openExternal: 不支持的协议 — ${url.slice(0, 40)}`);
+  }
   await shell.openExternal(url);
 });
 

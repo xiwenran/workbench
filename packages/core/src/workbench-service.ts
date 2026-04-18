@@ -16,7 +16,7 @@ import { createImageProvider } from "./image-provider-factory.js";
 import { createChatProvider } from "./provider-factory.js";
 import { ProjectStore } from "./project-store.js";
 import type { EnvMappingRule } from "./skill-param-schema.js";
-import { createSkillCliRunner } from "./skill-cli-runner.js";
+import { createSkillCliRunner, shellQuote } from "./skill-cli-runner.js";
 import { listVisualCatalogs as listVisualCatalogDescriptors } from "./skill-catalog-registry.js";
 import { SKILL_SCHEMAS } from "./skill-schemas/index.js";
 import { SettingsStore } from "./settings-store.js";
@@ -462,8 +462,9 @@ export class WorkbenchService {
             if (runnerOutput !== outputPath) {
               try {
                 await fs.rename(runnerOutput, outputPath);
-              } catch {
-                // already at outputPath or file named differently — ignore
+              } catch (err) {
+                // already at outputPath or file named differently
+                console.warn("[exportHtml] rename failed:", err instanceof Error ? err.message : err);
               }
             }
             if (await fs.stat(outputPath).then(() => true).catch(() => false)) {
@@ -877,9 +878,9 @@ export class WorkbenchService {
     const dir = path.dirname(input.imagePath);
     const outputPath = path.join(dir, `${stem}-compressed${ext}`);
 
-    // macOS 内置 sips 工具压缩
+    // macOS 内置 sips 工具压缩（用 shellQuote 避免路径注入）
     await this.#shellExec({
-      cmd: `sips -Z ${maxDim} "${input.imagePath}" --out "${outputPath}"`,
+      cmd: `sips -Z ${maxDim} ${shellQuote(input.imagePath)} --out ${shellQuote(outputPath)}`,
     });
 
     const [origStat, compStat] = await Promise.all([

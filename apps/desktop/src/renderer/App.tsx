@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import type {
   AppSettings,
@@ -352,7 +352,9 @@ export function App() {
             label: defaultImageProviderLabel(p, i)
           })),
         imagineRunner: settingsDraft.imagineRunner,
-        extensions: settingsDraft.extensions.filter((e) => e.url.trim())
+        extensions: settingsDraft.extensions.filter((e) => e.url.trim()),
+        skillsRepoUrl: settingsDraft.skillsRepoUrl,
+        autoPublish: settingsDraft.autoPublish
       };
 
       await getWorkbenchApi().saveSettings(sanitized);
@@ -573,6 +575,17 @@ export function App() {
     });
   }
 
+  // autoPublish toggle 防抖：避免快速连点多次 saveSettings
+  const autoPublishSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function useAutoPublishChange(enabled: boolean) {
+    const next = { ...settingsDraft, autoPublish: enabled };
+    setSettingsDraft(next);
+    if (autoPublishSaveTimer.current) clearTimeout(autoPublishSaveTimer.current);
+    autoPublishSaveTimer.current = setTimeout(() => {
+      void getWorkbenchApi().saveSettings(next);
+    }, 400);
+  }
+
   async function handlePublishTo(platform: "x" | "wechat" | "weibo") {
     const content = normalizedPreview.trim();
     if (!content) return;
@@ -612,7 +625,7 @@ export function App() {
       } catch {
         // fallthrough to V1
       }
-      showToast("自动填写失败，已切换手动模式");
+      // autoPublish 失败：静默切 V1，toast 由 V1 统一展示（避免双 toast 覆盖）
     }
 
     // V1 fallback：复制到剪贴板 + 打开平台
@@ -913,11 +926,7 @@ export function App() {
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
               onShowToast={showToast}
               autoPublish={settingsDraft.autoPublish ?? false}
-              onAutoPublishChange={(enabled) => {
-                const next = { ...settingsDraft, autoPublish: enabled };
-                setSettingsDraft(next);
-                void getWorkbenchApi().saveSettings(next);
-              }}
+              onAutoPublishChange={useAutoPublishChange}
               onPublishTo={(platform) => void handlePublishTo(platform)}
             />
           )}

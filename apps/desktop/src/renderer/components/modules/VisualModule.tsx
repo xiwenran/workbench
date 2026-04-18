@@ -80,17 +80,21 @@ export interface VisualModuleProps {
 export function VisualModule(props: VisualModuleProps) {
   const [catalogs, setCatalogs] = useState<SkillCatalog[]>([]);
   const [loadingCatalogs, setLoadingCatalogs] = useState(true);
+  const [catalogLoadError, setCatalogLoadError] = useState(false);
   const [activePresetId, setActivePresetId] = useState<string | undefined>();
   const [generating, setGenerating] = useState(false);
+  const [catalogRetryKey, setCatalogRetryKey] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setCatalogLoadError(false);
     void (async () => {
       try {
         setLoadingCatalogs(true);
         const list = await getWorkbenchApi().listVisualCatalogs();
         if (active) setCatalogs(list);
       } catch (cause) {
+        if (active) setCatalogLoadError(true);
         const message = cause instanceof Error ? cause.message : String(cause);
         props.onError(message);
       } finally {
@@ -101,7 +105,7 @@ export function VisualModule(props: VisualModuleProps) {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [catalogRetryKey]);
 
   const currentSkillName = KIND_TO_SKILL[props.visualKind];
   const currentCatalog = useMemo(
@@ -228,6 +232,17 @@ export function VisualModule(props: VisualModuleProps) {
           {loadingCatalogs && (
             <div className="settings-hint" style={{ padding: "12px" }}>
               正在加载类型...
+            </div>
+          )}
+          {!loadingCatalogs && catalogLoadError && (
+            <div style={{ padding: "12px" }}>
+              <p className="settings-hint" style={{ marginBottom: 8 }}>加载失败</p>
+              <button
+                className="ghost-button small"
+                onClick={() => setCatalogRetryKey((k) => k + 1)}
+              >
+                重试
+              </button>
             </div>
           )}
           {catalogs.map((catalog) => {
