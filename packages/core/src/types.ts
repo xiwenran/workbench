@@ -175,6 +175,8 @@ export interface AppSettings {
   extensions: ExtensionEndpoint[];
   /** GitHub 技能仓库地址，如 https://github.com/owner/my-skills */
   skillsRepoUrl?: string;
+  /** 实验性：用 Chrome CDP 自动填写平台发布表单（不自动提交） */
+  autoPublish?: boolean;
 }
 
 export type VendoredSkillKind = "cli" | "knowledge";

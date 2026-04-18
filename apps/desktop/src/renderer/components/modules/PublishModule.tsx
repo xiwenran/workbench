@@ -12,6 +12,7 @@ export function PublishModule(props: {
   htmlExportPath: string;
   pptxExportPath: string;
   exportLanguage: string;
+  autoPublish: boolean;
   onSelectProject: (id: string) => void;
   onExportLanguageChange: (value: string) => void;
   onExportHtml: () => void;
@@ -20,6 +21,7 @@ export function PublishModule(props: {
   onCopyNormalized: () => void;
   onShowToast: (msg: string) => void;
   onPublishTo: (platform: "x" | "wechat" | "weibo") => void;
+  onAutoPublishChange: (enabled: boolean) => void;
 }) {
   function handleCopy() {
     props.onCopyNormalized();
@@ -138,9 +140,24 @@ export function PublishModule(props: {
 
         {/* 发布到平台 */}
         <section className="publish-section">
-          <p className="section-label">发布到平台</p>
-          <p className="muted" style={{ fontSize: "12px", marginBottom: 12 }}>
-            一键复制内容并打开平台编辑器，粘贴即可发布。
+          <div className="publish-section-header">
+            <p className="section-label" style={{ margin: 0 }}>发布到平台</p>
+            <label className="publish-auto-toggle">
+              <input
+                type="checkbox"
+                checked={props.autoPublish}
+                onChange={(e) => props.onAutoPublishChange(e.target.checked)}
+              />
+              <span className="publish-auto-label">实验性自动填写</span>
+              {props.autoPublish && (
+                <span className="publish-auto-badge">Chrome CDP</span>
+              )}
+            </label>
+          </div>
+          <p className="muted" style={{ fontSize: "12px", marginTop: 6, marginBottom: 12 }}>
+            {props.autoPublish
+              ? "将用 Chrome 自动填写内容，填写后需手动点击发布。需提前在 Chrome 登录对应平台。"
+              : "一键复制内容并打开平台编辑器，粘贴即可发布。"}
           </p>
           <div className="platform-buttons">
             <button className="platform-btn" disabled={!hasContent} onClick={() => props.onPublishTo("x")}>

@@ -133,6 +133,12 @@ export interface WorkbenchApi {
     providerId?: string;
     mode?: "polish" | "summarize" | "expand";
   }): Promise<{ outputPath: string; text: string }>;
+  publishToPlatform(input: {
+    projectId: string;
+    platform: "x" | "wechat" | "weibo";
+    content: string;
+    imagePath?: string;
+  }): Promise<{ mode: "cli" | "fallback" }>;
   compressImage(input: { imagePath: string; maxDimension?: number }): Promise<{
     outputPath: string;
     originalSize: number;

@@ -906,6 +906,72 @@ export class WorkbenchService {
     return this.#taskEngine.getTasks();
   }
 
+  async publishToPlatform(input: {
+    projectId: string;
+    platform: "x" | "wechat" | "weibo";
+    content: string;
+    imagePath?: string;
+  }): Promise<{ mode: "cli" | "fallback" }> {
+    try {
+      const project = await this.getProject(input.projectId);
+      const normalizedPath = path.join(project.path, "content", "normalized.md");
+      const visualsDir = path.join(project.path, "visuals");
+
+      const skillName =
+        input.platform === "x"
+          ? "baoyu-post-to-x"
+          : input.platform === "wechat"
+            ? "baoyu-post-to-wechat"
+            : "baoyu-post-to-weibo";
+
+      const schema = SKILL_SCHEMAS[skillName];
+      if (!schema) throw new Error(`Schema not found: ${skillName}`);
+
+      const runner = createSkillCliRunner({
+        workspaceRoot: this.#workspaceRoot,
+        execLike: (inv) => this.#shellExec({ cmd: inv.cmd, env: inv.env })
+      });
+
+      let params: Record<string, string | number | boolean>;
+
+      if (input.platform === "wechat") {
+        // WeChat needs a markdown file path
+        await fs.access(normalizedPath);
+        params = { "--markdown": normalizedPath };
+        if (input.imagePath) {
+          params["--image"] = input.imagePath;
+        } else {
+          // Try to use visuals dir if it exists
+          const visualsStat = await fs.stat(visualsDir).catch(() => null);
+          if (visualsStat?.isDirectory()) {
+            params["--images"] = visualsDir;
+          }
+        }
+      } else {
+        // X and Weibo: text as positional arg
+        const text =
+          input.platform === "x"
+            ? input.content.slice(0, 280)
+            : input.content.slice(0, 2000);
+        params = { filePath: text };
+        if (input.imagePath) {
+          params["--image"] = input.imagePath;
+        }
+      }
+
+      await runner.run({
+        schema,
+        params,
+        projectId: input.projectId,
+        outputDir: path.join(project.path, "exports")
+      });
+
+      return { mode: "cli" };
+    } catch {
+      return { mode: "fallback" };
+    }
+  }
+
   async smokeTestImagineRunner() {
     const settings = await this.loadSettings();
     const config = settings.imagineRunner;

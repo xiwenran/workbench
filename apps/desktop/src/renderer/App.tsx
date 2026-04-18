@@ -595,6 +595,27 @@ export function App() {
       }
     };
 
+    // 实验性自动发布：用 Chrome CDP 自动填写表单（--submit 默认 false，不自动发布）
+    if (settingsDraft.autoPublish && selectedProjectId) {
+      showToast("正在用 Chrome 自动填写内容...");
+      try {
+        const result = await getWorkbenchApi().publishToPlatform({
+          projectId: selectedProjectId,
+          platform,
+          content,
+          imagePath: visualImagePath || undefined
+        });
+        if (result.mode === "cli") {
+          showToast(`已在 Chrome 中自动填写，请检查后手动点击发布 ✓`);
+          return;
+        }
+      } catch {
+        // fallthrough to V1
+      }
+      showToast("自动填写失败，已切换手动模式");
+    }
+
+    // V1 fallback：复制到剪贴板 + 打开平台
     const cfg = platformConfig[platform];
     await navigator.clipboard.writeText(cfg.copy);
     await getWorkbenchApi().openExternal(cfg.url);
@@ -891,6 +912,12 @@ export function App() {
               onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
               onShowToast={showToast}
+              autoPublish={settingsDraft.autoPublish ?? false}
+              onAutoPublishChange={(enabled) => {
+                const next = { ...settingsDraft, autoPublish: enabled };
+                setSettingsDraft(next);
+                void getWorkbenchApi().saveSettings(next);
+              }}
               onPublishTo={(platform) => void handlePublishTo(platform)}
             />
           )}

@@ -198,6 +198,10 @@ ipcMain.handle("workbench:enhance-content", async (_event, input) => {
   return getService().enhanceContent(input);
 });
 
+ipcMain.handle("workbench:publish-to-platform", async (_event, input) => {
+  return getService().publishToPlatform(input);
+});
+
 ipcMain.handle("workbench:compress-image", async (_event, input) => {
   return getService().compressImage(input);
 });

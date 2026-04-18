@@ -25,6 +25,7 @@ const api: WorkbenchApi = {
   runCatalogVisualSkill: (input) => ipcRenderer.invoke("workbench:run-catalog-visual-skill", input),
   generateTestImage: (input) => ipcRenderer.invoke("workbench:generate-test-image", input),
   enhanceContent: (input) => ipcRenderer.invoke("workbench:enhance-content", input),
+  publishToPlatform: (input) => ipcRenderer.invoke("workbench:publish-to-platform", input),
   compressImage: (input) => ipcRenderer.invoke("workbench:compress-image", input),
   smokeTestImagineRunner: () => ipcRenderer.invoke("workbench:smoke-test-imagine-runner"),
   registerExtension: (url) => ipcRenderer.invoke("workbench:register-extension", url),
