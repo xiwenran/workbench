@@ -46,6 +46,28 @@ const COVER_CATALOG: SkillCatalog = {
   ],
   multiImage: false,
   dimensions: [
+    dimension("style", "风格快捷", false, [
+      option("warm", "温暖", "references/style-presets.md"),
+      option("elegant", "雅致", "references/style-presets.md"),
+      option("minimal", "极简", "references/style-presets.md"),
+      option("notion", "知识感", "references/style-presets.md"),
+      option("retro", "复古", "references/style-presets.md"),
+      option("vintage", "复古手绘", "references/style-presets.md"),
+      option("watercolor", "水彩", "references/style-presets.md"),
+      option("nature", "自然", "references/style-presets.md"),
+      option("sketch-notes", "速写笔记", "references/style-presets.md"),
+      option("playful", "趣味", "references/style-presets.md"),
+      option("flat-doodle", "扁平涂鸦", "references/style-presets.md"),
+      option("blueprint", "蓝图科技", "references/style-presets.md"),
+      option("dark-atmospheric", "暗调氛围", "references/style-presets.md"),
+      option("chalkboard", "黑板粉笔", "references/style-presets.md"),
+      option("editorial-infographic", "编辑图解", "references/style-presets.md"),
+      option("fantasy-animation", "幻想动画", "references/style-presets.md"),
+      option("intuition-machine", "直觉机器", "references/style-presets.md"),
+      option("pixel-art", "像素艺术", "references/style-presets.md"),
+      option("vector-illustration", "矢量插画", "references/style-presets.md"),
+      option("bold-editorial", "粗粒编辑", "references/style-presets.md")
+    ], undefined, "cover-image-styles"),
     dimension("type", "类型", true, [
       option("hero", "视觉主图", "references/types.md"),
       option("conceptual", "概念表达", "references/types.md"),
@@ -516,7 +538,7 @@ const COMIC_CATALOG: SkillCatalog = {
       option("shoujo", "少女漫", "references/presets/shoujo.md"),
       option("concept-story", "概念故事", "references/presets/concept-story.md"),
       option("four-panel", "四格预设", "references/presets/four-panel.md")
-    ]),
+    ], undefined, "comic-styles"),
     dimension("count", "数量", true, countOptions(8), "4")
   ],
   basePromptFile: "references/base-prompt.md",
