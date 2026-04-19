@@ -47,6 +47,7 @@ const COVER_CATALOG: SkillCatalog = {
   multiImage: false,
   dimensions: [
     dimension("style", "风格快捷", false, [
+      option("", "不指定", undefined),
       option("warm", "温暖", "references/style-presets.md"),
       option("elegant", "雅致", "references/style-presets.md"),
       option("minimal", "极简", "references/style-presets.md"),
