@@ -100,40 +100,73 @@ const COVER_CATALOG: SkillCatalog = {
       id: "editorial-hero",
       label: "编辑型主图",
       description: "文章头图和品牌化视觉主图",
-      dimensions: {
-        type: "hero",
-        palette: "warm",
-        rendering: "flat-vector",
-        text: "title-only",
-        mood: "balanced",
-        font: "clean"
-      }
+      dimensions: { type: "hero", palette: "warm", rendering: "flat-vector", text: "title-only", mood: "balanced", font: "clean" }
     },
     {
       id: "conceptual-dark",
       label: "概念暗调",
       description: "更适合抽象观点和长文专题",
-      dimensions: {
-        type: "conceptual",
-        palette: "dark",
-        rendering: "digital",
-        text: "title-subtitle",
-        mood: "bold",
-        font: "serif"
-      }
+      dimensions: { type: "conceptual", palette: "dark", rendering: "digital", text: "title-subtitle", mood: "bold", font: "serif" }
     },
     {
       id: "minimal-typography",
       label: "极简文字",
       description: "强调标题识别和封面秩序",
-      dimensions: {
-        type: "typography",
-        palette: "mono",
-        rendering: "flat-vector",
-        text: "text-rich",
-        mood: "subtle",
-        font: "display"
-      }
+      dimensions: { type: "typography", palette: "mono", rendering: "flat-vector", text: "text-rich", mood: "subtle", font: "display" }
+    },
+    {
+      id: "elegant-hand-drawn",
+      label: "雅致手绘",
+      description: "人文和艺术内容的精致封面",
+      dimensions: { type: "hero", palette: "elegant", rendering: "hand-drawn", text: "title-subtitle", mood: "subtle", font: "serif" }
+    },
+    {
+      id: "blueprint-tech",
+      label: "蓝图科技",
+      description: "技术和科普内容的专业封面",
+      dimensions: { type: "conceptual", palette: "cool", rendering: "digital", text: "title-subtitle", mood: "subtle", font: "clean" }
+    },
+    {
+      id: "nature-scene",
+      label: "自然场景",
+      description: "生活和自然主题的温暖封面",
+      dimensions: { type: "scene", palette: "earth", rendering: "hand-drawn", text: "title-only", mood: "balanced", font: "handwritten" }
+    },
+    {
+      id: "retro-poster",
+      label: "复古海报",
+      description: "文化和艺术主题的复古封面",
+      dimensions: { type: "typography", palette: "retro", rendering: "screen-print", text: "title-subtitle", mood: "bold", font: "display" }
+    },
+    {
+      id: "playful-doodle",
+      label: "可爱涂鸦",
+      description: "轻松有趣内容的活泼封面",
+      dimensions: { type: "hero", palette: "pastel", rendering: "hand-drawn", text: "title-only", mood: "balanced", font: "handwritten" }
+    },
+    {
+      id: "dark-dramatic",
+      label: "暗调戏剧",
+      description: "深度观点和专题的强烈封面",
+      dimensions: { type: "scene", palette: "dark", rendering: "digital", text: "title-only", mood: "bold", font: "display" }
+    },
+    {
+      id: "warm-sketch",
+      label: "暖调手绘",
+      description: "生活分享和个人品牌的亲切封面",
+      dimensions: { type: "hero", palette: "warm", rendering: "hand-drawn", text: "title-subtitle", mood: "balanced", font: "handwritten" }
+    },
+    {
+      id: "cinematic-duotone",
+      label: "电影双色调",
+      description: "戏剧化叙事和长文专题的沉浸封面",
+      dimensions: { type: "scene", palette: "duotone", rendering: "screen-print", text: "title-only", mood: "bold", font: "clean" }
+    },
+    {
+      id: "pixel-art-cover",
+      label: "像素艺术",
+      description: "复古游戏和科技文化主题封面",
+      dimensions: { type: "hero", palette: "vivid", rendering: "pixel", text: "title-only", mood: "bold", font: "display" }
     }
   ]
 };
@@ -277,28 +310,85 @@ const INFOGRAPHIC_CATALOG: SkillCatalog = {
       id: "knowledge-grid",
       label: "知识九宫格",
       description: "适合概览型知识卡和总结图",
-      dimensions: {
-        layout: "bento-grid",
-        style: "craft-handmade"
-      }
+      dimensions: { layout: "bento-grid", style: "craft-handmade" }
     },
     {
       id: "technical-breakdown",
       label: "技术拆解",
       description: "适合结构和系统说明",
-      dimensions: {
-        layout: "structural-breakdown",
-        style: "technical-schematic"
-      }
+      dimensions: { layout: "structural-breakdown", style: "technical-schematic" }
     },
     {
       id: "dense-guide",
       label: "高密度指南",
       description: "适合长文压缩和方法论整理",
-      dimensions: {
-        layout: "dense-modules",
-        style: "pop-laboratory"
-      }
+      dimensions: { layout: "dense-modules", style: "pop-laboratory" }
+    },
+    {
+      id: "linear-tutorial",
+      label: "线性教程",
+      description: "适合步骤教学和操作流程",
+      dimensions: { layout: "linear-progression", style: "hand-drawn-edu" }
+    },
+    {
+      id: "binary-compare",
+      label: "双向对比",
+      description: "适合正反对比和利弊分析",
+      dimensions: { layout: "binary-comparison", style: "chalkboard" }
+    },
+    {
+      id: "tree-taxonomy",
+      label: "树状分类",
+      description: "适合分类体系和知识树结构",
+      dimensions: { layout: "tree-branching", style: "craft-handmade" }
+    },
+    {
+      id: "hub-concept",
+      label: "核心辐射",
+      description: "适合核心概念和关联展示",
+      dimensions: { layout: "hub-spoke", style: "kawaii" }
+    },
+    {
+      id: "funnel-flow",
+      label: "漏斗筛选",
+      description: "适合决策流程和转化路径",
+      dimensions: { layout: "funnel", style: "corporate-memphis" }
+    },
+    {
+      id: "comparison-matrix",
+      label: "对比矩阵",
+      description: "适合多维度产品或方案对比",
+      dimensions: { layout: "comparison-matrix", style: "corporate-memphis" }
+    },
+    {
+      id: "winding-roadmap",
+      label: "蜿蜒路线图",
+      description: "适合发展历程和里程碑展示",
+      dimensions: { layout: "winding-roadmap", style: "morandi-journal" }
+    },
+    {
+      id: "vintage-periodic",
+      label: "复古元素表",
+      description: "适合分类集合和元素归档展示",
+      dimensions: { layout: "periodic-table", style: "aged-academia" }
+    },
+    {
+      id: "circular-cycle",
+      label: "循环流程",
+      description: "适合周期规律和闭环机制说明",
+      dimensions: { layout: "circular-flow", style: "origami" }
+    },
+    {
+      id: "venn-overlap",
+      label: "韦恩关系",
+      description: "适合交叉概念和集合关系分析",
+      dimensions: { layout: "venn-diagram", style: "corporate-memphis" }
+    },
+    {
+      id: "iceberg-model",
+      label: "冰山模型",
+      description: "适合表层与深层结构的对比",
+      dimensions: { layout: "iceberg", style: "technical-schematic" }
     }
   ]
 };
@@ -349,39 +439,32 @@ const XHS_CATALOG: SkillCatalog = {
   basePromptFile: "references/workflows/prompt-assembly.md",
   inlineBasePrompt: "# XHS Image Prompt Base\n\nCreate a Xiaohongshu-ready image card prompt sequence.",
   quickPresets: [
-    {
-      id: "knowledge-card",
-      label: "知识卡组",
-      description: "适合信息密集型内容",
-      dimensions: {
-        style: "notion",
-        layout: "dense",
-        palette: "warm",
-        count: "4"
-      }
-    },
-    {
-      id: "chalk-tutorial",
-      label: "黑板教程",
-      description: "适合步骤说明和教学内容",
-      dimensions: {
-        style: "chalkboard",
-        layout: "flow",
-        palette: "macaron",
-        count: "5"
-      }
-    },
-    {
-      id: "poster-series",
-      label: "海报组图",
-      description: "适合观点型内容和封面导流",
-      dimensions: {
-        style: "screen-print",
-        layout: "comparison",
-        palette: "warm",
-        count: "3"
-      }
-    }
+    { id: "knowledge-card", label: "知识卡", description: "干货知识卡、概念科普", dimensions: { style: "notion", layout: "dense", palette: "warm", count: "6" } },
+    { id: "checklist", label: "清单", description: "清单、排行榜、必备清单", dimensions: { style: "notion", layout: "list", palette: "warm", count: "5" } },
+    { id: "concept-map", label: "概念图", description: "概念图、知识脉络", dimensions: { style: "notion", layout: "mindmap", palette: "warm", count: "4" } },
+    { id: "swot", label: "四象限", description: "SWOT分析、四象限分类", dimensions: { style: "notion", layout: "quadrant", palette: "warm", count: "4" } },
+    { id: "tutorial", label: "教程步骤", description: "教程步骤、操作流程", dimensions: { style: "chalkboard", layout: "flow", palette: "macaron", count: "5" } },
+    { id: "classroom", label: "课堂笔记", description: "课堂笔记、知识讲解", dimensions: { style: "chalkboard", layout: "balanced", palette: "macaron", count: "4" } },
+    { id: "study-guide", label: "学习笔记", description: "学习笔记、考试重点", dimensions: { style: "study-notes", layout: "dense", palette: "warm", count: "6" } },
+    { id: "hand-drawn-edu", label: "手绘教程", description: "手绘教程、流程图解", dimensions: { style: "sketch-notes", layout: "flow", palette: "warm", count: "5" } },
+    { id: "sketch-card", label: "手绘知识卡", description: "手绘知识卡、概念科普", dimensions: { style: "sketch-notes", layout: "dense", palette: "warm", count: "6" } },
+    { id: "sketch-summary", label: "手绘总结", description: "手绘总结、图文笔记", dimensions: { style: "sketch-notes", layout: "balanced", palette: "warm", count: "4" } },
+    { id: "cute-share", label: "少女分享", description: "少女风分享、日常种草", dimensions: { style: "cute", layout: "balanced", palette: "macaron", count: "4" } },
+    { id: "girly", label: "甜美封面", description: "甜美封面、氛围感", dimensions: { style: "cute", layout: "sparse", palette: "macaron", count: "3" } },
+    { id: "cozy-story", label: "生活故事", description: "生活故事、情感分享", dimensions: { style: "warm", layout: "balanced", palette: "warm", count: "4" } },
+    { id: "product-review", label: "产品测评", description: "产品对比、测评", dimensions: { style: "fresh", layout: "comparison", palette: "macaron", count: "4" } },
+    { id: "nature-flow", label: "健康流程", description: "健康流程、自然主题", dimensions: { style: "fresh", layout: "flow", palette: "macaron", count: "5" } },
+    { id: "warning", label: "避坑指南", description: "避坑指南、重要提醒", dimensions: { style: "bold", layout: "list", palette: "warm", count: "5" } },
+    { id: "versus", label: "正反对比", description: "正反对比、强烈对照", dimensions: { style: "bold", layout: "comparison", palette: "warm", count: "4" } },
+    { id: "clean-quote", label: "金句极简", description: "金句、极简封面", dimensions: { style: "minimal", layout: "sparse", palette: "warm", count: "3" } },
+    { id: "pro-summary", label: "专业总结", description: "专业总结、商务内容", dimensions: { style: "minimal", layout: "balanced", palette: "warm", count: "4" } },
+    { id: "retro-ranking", label: "复古排行", description: "复古排行、经典盘点", dimensions: { style: "retro", layout: "list", palette: "warm", count: "5" } },
+    { id: "throwback", label: "怀旧分享", description: "怀旧分享、老物件", dimensions: { style: "retro", layout: "balanced", palette: "warm", count: "4" } },
+    { id: "pop-facts", label: "趣味冷知识", description: "趣味冷知识、好玩的事", dimensions: { style: "pop", layout: "list", palette: "neon", count: "5" } },
+    { id: "hype", label: "炸裂封面", description: "炸裂封面、惊叹分享", dimensions: { style: "pop", layout: "sparse", palette: "neon", count: "3" } },
+    { id: "poster", label: "海报封面", description: "海报风封面、影评书评", dimensions: { style: "screen-print", layout: "sparse", palette: "warm", count: "3" } },
+    { id: "editorial", label: "观点文章", description: "观点文章、文化评论", dimensions: { style: "screen-print", layout: "balanced", palette: "warm", count: "4" } },
+    { id: "cinematic", label: "电影对比", description: "电影对比、戏剧张力", dimensions: { style: "screen-print", layout: "comparison", palette: "warm", count: "4" } }
   ]
 };
 
@@ -442,37 +525,49 @@ const COMIC_CATALOG: SkillCatalog = {
       id: "teaching-comic",
       label: "教程漫画",
       description: "适合知识讲解和方法教学",
-      dimensions: {
-        "art-style": "manga",
-        layout: "standard",
-        tone: "neutral",
-        preset: "ohmsha",
-        count: "4"
-      }
+      dimensions: { "art-style": "manga", layout: "standard", tone: "neutral", preset: "ohmsha", count: "4" }
     },
     {
       id: "story-comic",
       label: "故事漫画",
       description: "适合人物叙事和成长故事",
-      dimensions: {
-        "art-style": "ligne-claire",
-        layout: "cinematic",
-        tone: "warm",
-        preset: "concept-story",
-        count: "5"
-      }
+      dimensions: { "art-style": "ligne-claire", layout: "cinematic", tone: "warm", preset: "concept-story", count: "5" }
     },
     {
       id: "four-panel",
       label: "四格短漫",
       description: "适合轻量洞察和短篇结构",
-      dimensions: {
-        "art-style": "minimalist",
-        layout: "four-panel",
-        tone: "neutral",
-        preset: "four-panel",
-        count: "1"
-      }
+      dimensions: { "art-style": "minimalist", layout: "four-panel", tone: "neutral", preset: "four-panel", count: "1" }
+    },
+    {
+      id: "wuxia",
+      label: "武侠漫画",
+      description: "适合武侠故事和动作场景",
+      dimensions: { "art-style": "ink-brush", layout: "cinematic", tone: "action", preset: "wuxia", count: "4" }
+    },
+    {
+      id: "shoujo",
+      label: "少女漫画",
+      description: "适合浪漫故事和情感描写",
+      dimensions: { "art-style": "manga", layout: "mixed", tone: "romantic", preset: "shoujo", count: "5" }
+    },
+    {
+      id: "dramatic-story",
+      label: "戏剧场景",
+      description: "适合高张力叙事和冲突场景",
+      dimensions: { "art-style": "realistic", layout: "cinematic", tone: "dramatic", count: "4" }
+    },
+    {
+      id: "vintage-ink",
+      label: "复古水墨",
+      description: "适合历史和文化主题的叙事",
+      dimensions: { "art-style": "ink-brush", layout: "standard", tone: "vintage", count: "4" }
+    },
+    {
+      id: "chalk-edu",
+      label: "粉笔教学",
+      description: "适合课堂风格的知识讲解漫画",
+      dimensions: { "art-style": "chalk", layout: "dense", tone: "neutral", count: "4" }
     }
   ]
 };
@@ -516,28 +611,49 @@ const ARTICLE_ILLUSTRATOR_CATALOG: SkillCatalog = {
       id: "edu-visual",
       label: "教育型配图",
       description: "适合说明文和知识文章",
-      dimensions: {
-        style: "notion",
-        palette: "warm"
-      }
+      dimensions: { style: "notion", palette: "warm" }
     },
     {
       id: "editorial-diagram",
       label: "编辑图解",
       description: "适合观点型文章和结构拆解",
-      dimensions: {
-        style: "minimal",
-        palette: "mono-ink"
-      }
+      dimensions: { style: "minimal", palette: "mono-ink" }
     },
     {
       id: "gentle-watercolor",
       label: "柔和彩绘",
       description: "适合叙事和生活方式类内容",
-      dimensions: {
-        style: "watercolor",
-        palette: "warm"
-      }
+      dimensions: { style: "watercolor", palette: "warm" }
+    },
+    {
+      id: "blueprint-tech",
+      label: "蓝图技术",
+      description: "适合技术架构和系统图解文章",
+      dimensions: { style: "blueprint", palette: "warm" }
+    },
+    {
+      id: "elegant-essay",
+      label: "雅致文章",
+      description: "适合人文艺术和深度评论文章",
+      dimensions: { style: "elegant", palette: "warm" }
+    },
+    {
+      id: "vector-product",
+      label: "矢量产品",
+      description: "适合产品介绍和功能说明文章",
+      dimensions: { style: "vector-illustration", palette: "macaron" }
+    },
+    {
+      id: "warm-narrative",
+      label: "温暖叙事",
+      description: "适合生活故事和情感类文章",
+      dimensions: { style: "warm", palette: "warm" }
+    },
+    {
+      id: "sketch-flow",
+      label: "手绘流程",
+      description: "适合流程说明和操作教程文章",
+      dimensions: { style: "notion", palette: "macaron" }
     }
   ]
 };
