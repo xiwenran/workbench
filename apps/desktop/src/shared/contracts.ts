@@ -15,6 +15,7 @@ export interface BootstrapState {
   environment: EnvironmentSnapshot;
   projects: ProjectRecord[];
   groups: ProjectGroup[];
+  screenshotBase: string;
   tasks: TaskRecord[];
   extensions: Array<ExtensionManifest & { url: string }>;
   vendoredSkills: {

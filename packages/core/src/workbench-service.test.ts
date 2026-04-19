@@ -203,6 +203,10 @@ test("WorkbenchService bootstrap reports vendored baoyu skill status for image-g
   });
 
   const initial = await service.getBootstrapState();
+  assert.equal(
+    initial.screenshotBase,
+    path.join(workspaceRoot, "vendor", "baoyu-skills", "screenshots")
+  );
   assert.equal(initial.vendoredSkills.baoyuImageGen.available, false);
   assert.equal(initial.vendoredSkills.baoyuImagine.available, false);
 
@@ -220,6 +224,10 @@ test("WorkbenchService bootstrap reports vendored baoyu skill status for image-g
   await fs.writeFile(imagineScriptPath, "console.log('ok')\n", "utf8");
 
   const refreshed = await service.getBootstrapState();
+  assert.equal(
+    refreshed.screenshotBase,
+    path.join(workspaceRoot, "vendor", "baoyu-skills", "screenshots")
+  );
   assert.equal(refreshed.vendoredSkills.baoyuImageGen.available, true);
   assert.equal(refreshed.vendoredSkills.baoyuImageGen.entryPath, imageGenScriptPath);
   assert.equal(refreshed.vendoredSkills.baoyuImagine.available, true);

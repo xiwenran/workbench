@@ -1036,6 +1036,7 @@ export class WorkbenchService {
       environment,
       projects,
       groups,
+      screenshotBase: path.join(this.#workspaceRoot, "vendor", "baoyu-skills", "screenshots"),
       tasks: this.listTasks(),
       extensions: this.listExtensions(),
       vendoredSkills: {

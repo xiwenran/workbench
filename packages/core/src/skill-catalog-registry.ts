@@ -19,9 +19,10 @@ function dimension(
   label: string,
   required: boolean,
   options: SkillCatalogOption[],
-  defaultValue?: string
+  defaultValue?: string,
+  screenshotDir?: string
 ): SkillDimension {
-  return { key, label, required, options, default: defaultValue };
+  return { key, label, required, options, default: defaultValue, screenshotDir };
 }
 
 function aspect(value: string, label: string, isDefault = false): SkillAspectRatio {
@@ -255,7 +256,8 @@ const INFOGRAPHIC_CATALOG: SkillCatalog = {
           `references/layouts/${value}.md`
         )
       ),
-      "bento-grid"
+      "bento-grid",
+      "infographic-layouts"
     ),
     dimension(
       "style",
@@ -264,7 +266,8 @@ const INFOGRAPHIC_CATALOG: SkillCatalog = {
       INFOGRAPHIC_STYLES.map((value) =>
         option(value, INFOGRAPHIC_STYLE_LABELS[value] ?? value, `references/styles/${value}.md`)
       ),
-      "craft-handmade"
+      "craft-handmade",
+      "infographic-styles"
     )
   ],
   basePromptFile: "references/base-prompt.md",
@@ -312,7 +315,7 @@ const XHS_CATALOG: SkillCatalog = {
     countKey: "count"
   },
   dimensions: [
-    dimension("preset", "图组预设", true, [
+    dimension("style", "风格", true, [
       option("cute", "甜美", "references/presets/cute.md"),
       option("fresh", "清新", "references/presets/fresh.md"),
       option("warm", "温暖", "references/presets/warm.md"),
@@ -325,7 +328,17 @@ const XHS_CATALOG: SkillCatalog = {
       option("study-notes", "学习笔记", "references/presets/study-notes.md"),
       option("screen-print", "海报", "references/presets/screen-print.md"),
       option("sketch-notes", "手绘笔记", "references/presets/sketch-notes.md")
-    ], "notion"),
+    ], "notion", "xhs-images-styles"),
+    dimension("layout", "布局", true, [
+      option("sparse", "留白", "references/elements/canvas.md"),
+      option("balanced", "均衡", "references/elements/canvas.md"),
+      option("dense", "高密度", "references/elements/canvas.md"),
+      option("list", "列表", "references/elements/canvas.md"),
+      option("comparison", "对比", "references/elements/canvas.md"),
+      option("flow", "流程", "references/elements/canvas.md"),
+      option("mindmap", "脑图", "references/elements/canvas.md"),
+      option("quadrant", "象限", "references/elements/canvas.md")
+    ], "balanced", "xhs-images-layouts"),
     dimension("palette", "色调", true, [
       option("macaron", "马卡龙", "references/palettes/macaron.md"),
       option("warm", "暖调", "references/palettes/warm.md"),
@@ -341,7 +354,8 @@ const XHS_CATALOG: SkillCatalog = {
       label: "知识卡组",
       description: "适合信息密集型内容",
       dimensions: {
-        preset: "notion",
+        style: "notion",
+        layout: "dense",
         palette: "warm",
         count: "4"
       }
@@ -351,7 +365,8 @@ const XHS_CATALOG: SkillCatalog = {
       label: "黑板教程",
       description: "适合步骤说明和教学内容",
       dimensions: {
-        preset: "chalkboard",
+        style: "chalkboard",
+        layout: "flow",
         palette: "macaron",
         count: "5"
       }
@@ -361,7 +376,8 @@ const XHS_CATALOG: SkillCatalog = {
       label: "海报组图",
       description: "适合观点型内容和封面导流",
       dimensions: {
-        preset: "screen-print",
+        style: "screen-print",
+        layout: "comparison",
         palette: "warm",
         count: "3"
       }
@@ -401,7 +417,7 @@ const COMIC_CATALOG: SkillCatalog = {
       option("mixed", "混合", "references/layouts/mixed.md"),
       option("webtoon", "长条", "references/layouts/webtoon.md"),
       option("four-panel", "四格", "references/layouts/four-panel.md")
-    ], "standard"),
+    ], "standard", "comic-layouts"),
     dimension("tone", "情感基调", true, [
       option("neutral", "中性", "references/tones/neutral.md"),
       option("warm", "温馨", "references/tones/warm.md"),
@@ -485,7 +501,7 @@ const ARTICLE_ILLUSTRATOR_CATALOG: SkillCatalog = {
       option("watercolor", "水彩", "references/styles/watercolor.md"),
       option("elegant", "雅致", "references/styles/elegant.md"),
       option("vector-illustration", "矢量插画", "references/styles/vector-illustration.md")
-    ], "notion"),
+    ], "notion", "article-illustrator-styles"),
     dimension("palette", "色调", true, [
       option("warm", "暖调", "references/palettes/warm.md"),
       option("macaron", "马卡龙", "references/palettes/macaron.md"),

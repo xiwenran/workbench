@@ -13,6 +13,7 @@ export interface SkillDimension {
   required: boolean;
   default?: string;
   options: SkillCatalogOption[];
+  screenshotDir?: string;
 }
 
 export interface SkillAspectRatio {

@@ -275,7 +275,7 @@ export function VisualModule(props: VisualModuleProps) {
                   <span className="visual-type-name">{catalog.displayName}</span>
                   <span className="visual-type-desc">
                     {catalog.multiImage ? "多图" : "单图"} ·{" "}
-                    {catalog.dimensions.length} 个维度
+                    {catalog.quickPresets.length} 个预设
                   </span>
                 </div>
               </button>
@@ -319,6 +319,7 @@ export function VisualModule(props: VisualModuleProps) {
                 catalog={currentCatalog}
                 values={dimensionValues}
                 aspectRatio={aspectRatio}
+                screenshotBase={props.bootstrap?.screenshotBase ?? ""}
                 onValueChange={handleDimensionChange}
                 onAspectRatioChange={handleAspectRatioChange}
                 disabled={generating}
