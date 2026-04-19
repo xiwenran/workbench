@@ -1,6 +1,6 @@
 # Content Workbench 路线图
 
-> **最后更新**：2026-04-18（V3 全部完成）
+> **最后更新**：2026-04-19（V3 全部完成，含截图缺口修复）
 > **说明**：全项目单一路线图文件，按版本倒序排列（V3 当前 → V2 归档 → V1 归档）
 
 ---
@@ -74,6 +74,8 @@
 - ✅ 视觉选项选择器（`VisualOptionPicker.tsx`）：`<select>` → 截图缩略图网格，含 125 张 webp 截图（xhs-images 风格/布局、信息图风格/布局、漫画布局、文章配图风格）
 - ✅ `VisualArtifactsPanel.tsx`：视觉模块左侧历史产物面板，会话内缩略图导航
 - ✅ 全量补充五大技能 quickPresets：xhs-images 3→26、信息图 3→14、漫画 3→8、文章配图 3→8、封面图 3→12（与上游一致）
+- ✅ 截图目录缺口修复：封面图新增 `style` 快捷维度（20 选项，screenshotDir: cover-image-styles）；漫画 `preset` 维度补充 screenshotDir: comic-styles（ohmsha/wuxia/shoujo 有截图，其余静默降级）
+- ✅ 封面图风格快捷「不指定」首选项：用户可随时点击取消已选风格，恢复无约束状态
 
 ---
 
