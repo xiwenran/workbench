@@ -951,6 +951,7 @@ export function App() {
               onEnhanceSpacingChange={setEnhanceSpacing}
               onEnhanceEmphasisChange={setEnhanceEmphasis}
               onEnhance={() => void handleEnhance()}
+              onGotoModule={handleGotoModule}
             />
           )}
 
