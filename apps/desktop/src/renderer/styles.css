@@ -831,6 +831,29 @@ select {
   cursor: not-allowed;
 }
 
+.secondary-button {
+  background: transparent;
+  color: var(--text-secondary, #666);
+  border: 1px solid var(--border-default, #ddd);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.secondary-button:hover {
+  background: var(--bg-hover, rgba(0,0,0,0.04));
+  border-color: var(--border-focus, #999);
+  color: var(--text-primary, #333);
+}
+
+.secondary-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .tab-button {
   background: transparent;
   color: var(--text-primary);
@@ -3555,7 +3578,7 @@ details pre {
   color: var(--text-muted, #999);
   font-size: 12px;
   border-radius: 3px;
-  opacity: 0;
+  opacity: 0.35;
   transition: opacity 0.15s;
 }
 
@@ -3600,7 +3623,7 @@ details pre {
   color: var(--text-muted, #999);
   font-size: 11px;
   border-radius: 3px;
-  opacity: 0;
+  opacity: 0.3;
   transition: opacity 0.15s;
   position: relative;
 }
