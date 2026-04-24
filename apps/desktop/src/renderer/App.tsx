@@ -834,7 +834,7 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${activeModule === "visual" ? " app-shell--immersive" : ""}`}>
       <nav className="module-rail">
         {MODULES.map((m) => (
           <button
@@ -1004,6 +1004,7 @@ export function App() {
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onBusyChange={setBusyLabel}
               onCompressImage={() => void handleCompressImage()}
+              onGotoModule={handleGotoModule}
             />
           )}
 
@@ -1093,18 +1094,20 @@ export function App() {
         </div>
       </main>
 
-      <ModuleRightPanel>
-        <ProjectSummaryCard
-          projectName={selectedProjectName}
-          stage={derivedStage}
-          counts={{
-            normalizedChars: normalizedPreview.length,
-            translatedChars: translationPreview.length,
-            visualCount: visualImagePaths.length || (visualImagePath ? 1 : 0),
-            exported: Boolean(htmlExportPath)
-          }}
-        />
-      </ModuleRightPanel>
+      {activeModule !== "visual" && (
+        <ModuleRightPanel>
+          <ProjectSummaryCard
+            projectName={selectedProjectName}
+            stage={derivedStage}
+            counts={{
+              normalizedChars: normalizedPreview.length,
+              translatedChars: translationPreview.length,
+              visualCount: visualImagePaths.length || (visualImagePath ? 1 : 0),
+              exported: Boolean(htmlExportPath)
+            }}
+          />
+        </ModuleRightPanel>
+      )}
     </div>
   );
 }

@@ -2,17 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { SkillCatalog } from "../../../../../../packages/core/src/skill-catalog-types.js";
 import type { BootstrapState } from "../../../shared/contracts.js";
+import type { NextStepModule } from "../../../shared/project-stage.js";
+import { deriveProjectStage } from "../../../shared/project-stage.js";
 import { defaultImageProviderLabel, imageKindLabel, toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { VisualArtifactsPanel } from "../VisualArtifactsPanel.js";
 import { VisualCatalogForm } from "../VisualCatalogForm.js";
 import { VisualQuickPresets } from "../VisualQuickPresets.js";
 import type { VisualHistoryItem } from "../VisualArtifactsPanel.js";
-import { ContentSourcePicker } from "./shared/ContentSourcePicker.js";
+import { ProjectContextCard } from "../ProjectContextCard.js";
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
-// skillName → 本地 VisualKind 的映射（用于与外层 state 兼容）
 const SKILL_TO_KIND: Record<string, VisualKind> = {
   "baoyu-cover-image": "cover",
   "baoyu-infographic": "infographic",
@@ -80,6 +81,7 @@ export interface VisualModuleProps {
   onError: (msg: string) => void;
   onBusyChange: (label: string) => void;
   onCompressImage: () => void;
+  onGotoModule?: (module: NextStepModule) => void;
 }
 
 export function VisualModule(props: VisualModuleProps) {
@@ -119,7 +121,6 @@ export function VisualModule(props: VisualModuleProps) {
     [catalogs, currentSkillName]
   );
 
-  // 切换 skill 时，重置 activePresetId
   useEffect(() => {
     setActivePresetId(undefined);
   }, [currentSkillName]);
@@ -134,6 +135,17 @@ export function VisualModule(props: VisualModuleProps) {
   const aspectRatio =
     props.catalogAspectRatios[currentSkillName] ??
     (currentCatalog ? defaultAspectRatio(currentCatalog) : "");
+
+  const selectedProjectName =
+    props.bootstrap?.projects.find((p) => p.id === props.selectedProjectId)?.name ?? "";
+
+  const derivedStage = deriveProjectStage({
+    hasImportedSource: Boolean(props.articleContext),
+    hasNormalized: Boolean(props.articleContext),
+    hasTranslated: false,
+    hasVisual: Boolean(props.visualImagePath) || props.visualImagePaths.length > 0,
+    hasPublished: false
+  });
 
   function handleDimensionChange(key: string, value: string) {
     if (!currentCatalog) return;
@@ -173,7 +185,6 @@ export function VisualModule(props: VisualModuleProps) {
       const parsed = Number.parseInt(values[spec.countKey] ?? "", 10);
       if (!Number.isNaN(parsed) && parsed > 0) return parsed;
     }
-    // 无 countKey 的场景按章节自动，预估取 max
     return spec?.maxCount ?? 1;
   }
 
@@ -219,113 +230,137 @@ export function VisualModule(props: VisualModuleProps) {
 
   const isMultiImage = Boolean(currentCatalog?.multiImage);
 
+  const kindCards = catalogs
+    .map((catalog) => {
+      const kind = SKILL_TO_KIND[catalog.skillName];
+      if (!kind) return null;
+      const icon = KIND_ICONS[kind] ?? "🎨";
+      const active = props.visualKind === kind;
+      return (
+        <button
+          key={catalog.skillName}
+          className={`studio-visual-kind-card${active ? " is-active" : ""}`}
+          onClick={() => props.onVisualKindChange(kind)}
+          title={catalog.displayName}
+        >
+          <span className="studio-visual-kind-card__icon">{icon}</span>
+          <span className="studio-visual-kind-card__body">
+            <span className="studio-visual-kind-card__name">{catalog.displayName}</span>
+            <span className="studio-visual-kind-card__desc">
+              {catalog.multiImage ? "多图" : "单图"} · {catalog.quickPresets.length} 个预设
+            </span>
+          </span>
+        </button>
+      );
+    })
+    .filter(Boolean);
+
   return (
-    <div className="visual-layout">
-      <VisualArtifactsPanel
-        history={props.visualHistory}
-        activeTimestamp={props.activeHistoryTimestamp}
-        onSelect={props.onSelectHistoryItem}
-      />
-
-      <div className="visual-sidebar">
-        <div className="visual-sidebar-header">
-          <h2 className="module-title">视觉生成</h2>
-          <p className="module-subtitle">选择类型生成专业配图</p>
-        </div>
-
-        <div className="visual-sidebar-source">
-          <ContentSourcePicker
-            bootstrap={props.bootstrap}
-            selectedProjectId={props.selectedProjectId}
-            onSelectProject={props.onSelectProject}
-          />
-        </div>
-
-        <div className="visual-type-list">
-          {loadingCatalogs && (
-            <div className="settings-hint" style={{ padding: "12px" }}>
-              正在加载类型...
-            </div>
-          )}
-          {!loadingCatalogs && catalogLoadError && (
-            <div style={{ padding: "12px" }}>
-              <p className="settings-hint" style={{ marginBottom: 8 }}>加载失败</p>
-              <button
-                className="ghost-button small"
-                onClick={() => setCatalogRetryKey((k) => k + 1)}
-              >
-                重试
-              </button>
-            </div>
-          )}
-          {catalogs.map((catalog) => {
-            const kind = SKILL_TO_KIND[catalog.skillName];
-            if (!kind) return null;
-            const icon = KIND_ICONS[kind] ?? "🎨";
-            const active = props.visualKind === kind;
-            return (
-              <button
-                key={catalog.skillName}
-                className={`visual-type-item${active ? " active" : ""}`}
-                onClick={() => props.onVisualKindChange(kind)}
-                title={catalog.displayName}
-              >
-                <span className="visual-type-icon">{icon}</span>
-                <div className="visual-type-body">
-                  <span className="visual-type-name">{catalog.displayName}</span>
-                  <span className="visual-type-desc">
-                    {catalog.multiImage ? "多图" : "单图"} ·{" "}
-                    {catalog.quickPresets.length} 个预设
-                  </span>
+    <>
+      <div className="studio-visual-shell">
+        <aside className="studio-visual-rail">
+          <div className="studio-visual-rail__section">
+            <p className="studio-visual-rail__label">图片类型</p>
+            <div className="studio-visual-rail__kinds">
+              {loadingCatalogs && (
+                <div className="studio-visual-rail__hint">正在加载类型…</div>
+              )}
+              {!loadingCatalogs && catalogLoadError && (
+                <div className="studio-visual-rail__hint">
+                  <div style={{ marginBottom: 8 }}>加载失败</div>
+                  <button
+                    className="ghost-button small"
+                    onClick={() => setCatalogRetryKey((k) => k + 1)}
+                  >
+                    重试
+                  </button>
                 </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+              )}
+              {kindCards}
+            </div>
+          </div>
 
-      <div className="visual-main">
-        {currentCatalog ? (
-          <>
-            <div className="visual-config-section">
-              <p className="section-label">
-                {KIND_ICONS[props.visualKind]} {currentCatalog.displayName} · 配置
-              </p>
+          <div className="studio-visual-rail__section studio-visual-rail__history">
+            <p className="studio-visual-rail__label">历史产物</p>
+            <VisualArtifactsPanel
+              history={props.visualHistory}
+              activeTimestamp={props.activeHistoryTimestamp}
+              onSelect={props.onSelectHistoryItem}
+            />
+          </div>
+        </aside>
 
-              <label className="field-label">
-                出图服务
-                <select
-                  className="field-input"
-                  value={props.visualProviderId}
-                  onChange={(event) => props.onVisualProviderChange(event.target.value)}
-                >
-                  <option value="">选择出图连接</option>
-                  {imageProviders.map((provider, index) => (
-                    <option key={provider.id} value={provider.id}>
-                      {defaultImageProviderLabel(provider, index)} /{" "}
-                      {imageKindLabel(provider.kind)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+        <main className="studio-visual-stage">
+          <ProjectContextCard projectName={selectedProjectName} stage={derivedStage} />
 
-              <VisualQuickPresets
-                catalog={currentCatalog}
-                onApply={handleApplyPreset}
-                activePresetId={activePresetId}
-              />
+          <div className="studio-visual-preview-canvas">
+            {hasMultiImages ? (
+              <div className="multi-image-grid fade-in">
+                {props.visualImagePaths.map((p, i) => (
+                  <div key={p} className="multi-image-cell">
+                    <img src={toFileUrl(p)} alt={`panel ${i + 1}`} />
+                    <span className="multi-image-label">{i + 1}</span>
+                  </div>
+                ))}
+              </div>
+            ) : props.visualImagePath ? (
+              <div className="art-frame fade-in">
+                <img src={toFileUrl(props.visualImagePath)} alt="generated visual" />
+              </div>
+            ) : props.visualPreviewPath ? (
+              <div className="art-frame fade-in">
+                <img src={toFileUrl(props.visualPreviewPath)} alt="visual preview" />
+              </div>
+            ) : (
+              <div className="studio-visual-empty">
+                <span className="studio-visual-empty__icon">🖼</span>
+                <p className="studio-visual-empty__title">生成后显示在这里</p>
+                <p className="studio-visual-empty__desc">
+                  {isMultiImage
+                    ? "将按内容章节生成多张图片。"
+                    : "配置好出图服务，点「开始生成图片」即可。"}
+                </p>
+              </div>
+            )}
+          </div>
 
-              <VisualCatalogForm
-                catalog={currentCatalog}
-                values={dimensionValues}
-                aspectRatio={aspectRatio}
-                screenshotBase={props.bootstrap?.screenshotBase ?? ""}
-                onValueChange={handleDimensionChange}
-                onAspectRatioChange={handleAspectRatioChange}
-                disabled={generating}
-              />
+          {props.visualPromptPreview && (
+            <details className="prompt-details">
+              <summary>生成说明</summary>
+              <pre>{props.visualPromptPreview}</pre>
+            </details>
+          )}
+        </main>
 
-              <div className="extra-requirements-block">
+        <aside className="studio-visual-params">
+          {currentCatalog ? (
+            <>
+              <div className="studio-visual-params__header">
+                <span className="studio-visual-params__icon">{KIND_ICONS[props.visualKind]}</span>
+                <span className="studio-visual-params__title">{currentCatalog.displayName}</span>
+              </div>
+
+              <div className="studio-visual-params__block">
+                <VisualQuickPresets
+                  catalog={currentCatalog}
+                  onApply={handleApplyPreset}
+                  activePresetId={activePresetId}
+                />
+              </div>
+
+              <div className="studio-visual-params__block">
+                <VisualCatalogForm
+                  catalog={currentCatalog}
+                  values={dimensionValues}
+                  aspectRatio={aspectRatio}
+                  screenshotBase={props.bootstrap?.screenshotBase ?? ""}
+                  onValueChange={handleDimensionChange}
+                  onAspectRatioChange={handleAspectRatioChange}
+                  disabled={generating}
+                />
+              </div>
+
+              <div className="studio-visual-params__block">
                 <label className="field-label">自定义要求（可选）</label>
                 <textarea
                   className="extra-requirements-input"
@@ -333,37 +368,63 @@ export function VisualModule(props: VisualModuleProps) {
                   value={visualExtra}
                   onChange={(e) => setVisualExtra(e.target.value)}
                   disabled={generating}
-                  placeholder="本次生成的额外要求，如「色调更温暖」「背景留白多一些」，仅本次有效"
+                  placeholder="本次生成的额外要求，如「色调更温暖」「背景留白多一些」"
                 />
               </div>
 
-              <div className="visual-config-actions">
+              <div className="studio-visual-params__block">
+                <label className="field-label">
+                  出图服务
+                  <select
+                    className="field-input"
+                    value={props.visualProviderId}
+                    onChange={(event) => props.onVisualProviderChange(event.target.value)}
+                  >
+                    <option value="">选择出图连接</option>
+                    {imageProviders.map((provider, index) => (
+                      <option key={provider.id} value={provider.id}>
+                        {defaultImageProviderLabel(provider, index)} /{" "}
+                        {imageKindLabel(provider.kind)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="studio-visual-params__actions">
                 <button
-                  className="primary-button"
+                  className="studio-btn-primary-lg"
                   disabled={!hasProject || !props.visualProviderId || generating}
                   onClick={() => void handleGenerate()}
                 >
-                  {generating ? "生成中..." : "生成图片"}
+                  {generating ? "生成中…" : "开始生成图片"}
                 </button>
-
                 <button
-                  className="ghost-button small"
-                  onClick={handleClear}
-                  disabled={generating}
-                  title="清空当前类型的所有维度选择"
+                  className="studio-btn-outline"
+                  onClick={() => props.onGotoModule?.("publish")}
+                  disabled={!props.visualImagePath && props.visualImagePaths.length === 0}
                 >
-                  清空
+                  去发布
                 </button>
-
-                {props.visualImagePath && !isMultiImage && (
+                <div className="studio-visual-params__secondary">
                   <button
                     className="ghost-button small"
-                    onClick={props.onCompressImage}
-                    title="压缩图片至 1200px 以内"
+                    onClick={handleClear}
+                    disabled={generating}
+                    title="清空当前类型的所有维度选择"
                   >
-                    压缩图片
+                    清空
                   </button>
-                )}
+                  {props.visualImagePath && !isMultiImage && (
+                    <button
+                      className="ghost-button small"
+                      onClick={props.onCompressImage}
+                      title="压缩图片至 1200px 以内"
+                    >
+                      压缩图片
+                    </button>
+                  )}
+                </div>
               </div>
 
               {!imageProviders.length && (
@@ -372,54 +433,32 @@ export function VisualModule(props: VisualModuleProps) {
               {!hasProject && (
                 <p className="settings-hint">需要先在「内容库」选择内容。</p>
               )}
+            </>
+          ) : (
+            <div className="coming-panel">
+              <span className="coming-panel-icon">⏳</span>
+              <p className="coming-panel-title">加载中</p>
+              <p className="coming-panel-desc">正在加载视觉类型配置。</p>
             </div>
-
-            <div className="visual-preview-section">
-              <p className="section-label">预览</p>
-              {hasMultiImages ? (
-                <div className="multi-image-grid fade-in">
-                  {props.visualImagePaths.map((p, i) => (
-                    <div key={p} className="multi-image-cell">
-                      <img src={toFileUrl(p)} alt={`panel ${i + 1}`} />
-                      <span className="multi-image-label">{i + 1}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : props.visualImagePath ? (
-                <div className="art-frame fade-in">
-                  <img src={toFileUrl(props.visualImagePath)} alt="generated visual" />
-                </div>
-              ) : props.visualPreviewPath ? (
-                <div className="art-frame fade-in">
-                  <img src={toFileUrl(props.visualPreviewPath)} alt="visual preview" />
-                </div>
-              ) : (
-                <div className="empty-state">
-                  <span className="empty-icon">🖼</span>
-                  <p className="empty-title">生成后显示在这里</p>
-                  <p className="empty-desc">
-                    {isMultiImage
-                      ? "将按内容章节生成多张图片。"
-                      : "配置好出图服务，点「生成图片」即可。"}
-                  </p>
-                </div>
-              )}
-              {props.visualPromptPreview && (
-                <details className="prompt-details">
-                  <summary>生成说明</summary>
-                  <pre>{props.visualPromptPreview}</pre>
-                </details>
-              )}
-            </div>
-          </>
-        ) : (
-          <div className="coming-panel">
-            <span className="coming-panel-icon">⏳</span>
-            <p className="coming-panel-title">加载中</p>
-            <p className="coming-panel-desc">正在加载视觉类型配置。</p>
-          </div>
-        )}
+          )}
+        </aside>
       </div>
-    </div>
+
+      <section className="studio-visual-bottom">
+        <div className="studio-visual-bottom__label">生成记录</div>
+        <div className="studio-visual-bottom__body">
+          {props.visualHistory.length === 0 ? (
+            <span className="studio-visual-bottom__empty">还没有生成记录</span>
+          ) : (
+            <span className="studio-visual-bottom__count">
+              共 {props.visualHistory.length} 次生成 · 最新{" "}
+              {new Date(
+                props.visualHistory[props.visualHistory.length - 1]?.timestamp ?? Date.now()
+              ).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+            </span>
+          )}
+        </div>
+      </section>
+    </>
   );
 }

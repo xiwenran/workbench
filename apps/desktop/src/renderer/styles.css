@@ -4766,3 +4766,352 @@ details pre {
   height: 100vh;
 }
 
+
+/* =========================================================
+   === Studio Flow / VisualModule (V4-P2-1) ===
+   ========================================================= */
+
+/* 主舞台 app-shell 在 visual 沉浸模式收起右面板 */
+.app-shell.app-shell--immersive {
+  grid-template-columns: 70px minmax(0, 1fr);
+}
+
+/* 三栏壳：左内栏 / 中主舞台 / 右参数区 */
+.studio-visual-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) 320px;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 1280px) {
+  .studio-visual-shell {
+    grid-template-columns: 200px minmax(0, 1fr) 300px;
+    gap: 12px;
+  }
+}
+
+/* ── 左内栏 ── */
+.studio-visual-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  background: var(--studio-glass-bg-light);
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-md);
+  box-shadow: var(--studio-shadow-soft);
+  overflow: hidden;
+  min-height: 0;
+}
+
+.studio-visual-rail__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.studio-visual-rail__history {
+  flex: 1;
+  overflow-y: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--studio-border-subtle);
+}
+
+.studio-visual-rail__label {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--studio-text-muted);
+  font-weight: 600;
+}
+
+.studio-visual-rail__kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.studio-visual-rail__hint {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--studio-text-muted);
+}
+
+/* 图片类型卡 */
+.studio-visual-kind-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  border-radius: var(--studio-radius-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-in-out),
+              border-color var(--dur-fast) var(--ease-in-out),
+              transform var(--dur-fast) var(--ease-in-out);
+  color: var(--studio-text-primary);
+}
+
+.studio-visual-kind-card:hover {
+  background: var(--studio-accent-tint);
+  border-color: var(--studio-accent-outline);
+}
+
+.studio-visual-kind-card.is-active {
+  background: var(--studio-accent-tint);
+  border-color: var(--studio-accent-outline);
+  border-left-color: var(--studio-accent);
+}
+
+.studio-visual-kind-card__icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.studio-visual-kind-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.studio-visual-kind-card__name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.studio-visual-kind-card__desc {
+  font-size: 11px;
+  color: var(--studio-text-muted);
+}
+
+/* ── 中间主舞台 ── */
+.studio-visual-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  background: var(--studio-glass-bg-medium);
+  backdrop-filter: blur(var(--studio-glass-blur-medium));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-medium));
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-xl);
+  box-shadow: var(--studio-shadow-strong);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.studio-visual-preview-canvas {
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  border-radius: var(--studio-radius-lg);
+  background: linear-gradient(
+    135deg,
+    rgba(124, 111, 242, 0.08),
+    rgba(124, 111, 242, 0.02) 60%,
+    rgba(247, 245, 242, 0.4)
+  );
+  border: 1px solid var(--studio-border-subtle);
+  overflow: hidden;
+}
+
+.studio-visual-preview-canvas .art-frame,
+.studio-visual-preview-canvas .multi-image-grid {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.studio-visual-preview-canvas .art-frame img {
+  max-width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+  border-radius: var(--studio-radius-md);
+}
+
+.studio-visual-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--studio-text-muted);
+  text-align: center;
+}
+
+.studio-visual-empty__icon {
+  font-size: 48px;
+  opacity: 0.6;
+}
+
+.studio-visual-empty__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--studio-text-secondary);
+}
+
+.studio-visual-empty__desc {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* ── 右参数区 ── */
+.studio-visual-params {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  background: var(--studio-glass-bg-medium);
+  backdrop-filter: blur(var(--studio-glass-blur-medium));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-medium));
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-lg);
+  box-shadow: var(--studio-shadow-medium);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.studio-visual-params__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--studio-border-subtle);
+}
+
+.studio-visual-params__icon {
+  font-size: 18px;
+}
+
+.studio-visual-params__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+}
+
+.studio-visual-params__block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.studio-visual-params__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--studio-border-subtle);
+}
+
+.studio-visual-params__secondary {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ── 主次按钮 ── */
+.studio-btn-primary-lg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--studio-accent);
+  border: 1px solid var(--studio-accent);
+  border-radius: var(--studio-radius-sm);
+  box-shadow: var(--studio-shadow-medium);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-in-out),
+              transform var(--dur-fast) var(--ease-in-out),
+              box-shadow var(--dur-fast) var(--ease-in-out);
+}
+
+.studio-btn-primary-lg:hover:not(:disabled) {
+  background: var(--studio-accent-hover);
+  box-shadow: var(--studio-shadow-strong);
+}
+
+.studio-btn-primary-lg:active:not(:disabled) {
+  transform: scale(0.98);
+  background: var(--studio-accent-active);
+}
+
+.studio-btn-primary-lg:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.studio-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--studio-accent);
+  background: transparent;
+  border: 1px solid var(--studio-accent-outline);
+  border-radius: var(--studio-radius-sm);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-in-out),
+              border-color var(--dur-fast) var(--ease-in-out);
+}
+
+.studio-btn-outline:hover:not(:disabled) {
+  background: var(--studio-accent-tint);
+  border-color: var(--studio-accent);
+}
+
+.studio-btn-outline:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ── 底部横条 ── */
+.studio-visual-bottom {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 10px 16px;
+  background: var(--studio-glass-bg-light);
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-md);
+  font-size: 13px;
+  color: var(--studio-text-secondary);
+}
+
+.studio-visual-bottom__label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--studio-text-muted);
+  font-weight: 600;
+}
+
+.studio-visual-bottom__body {
+  flex: 1;
+}
+
+.studio-visual-bottom__empty {
+  color: var(--studio-text-muted);
+}
