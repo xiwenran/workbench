@@ -87,6 +87,42 @@
   --accent-2:     var(--green);
   --accent-3:     var(--red);
 
+  /* === STUDIO V4 TOKENS (新) =========================== */
+  /* 主色紫（偏蓝柔 lavender，奶油感） */
+  --studio-accent:           #7C6FF2;
+  --studio-accent-hover:     #6D5FE6;
+  --studio-accent-active:    #5E50D6;
+  --studio-accent-tint:      #F3F0FF;
+  --studio-accent-outline:   #DDD6FF;
+
+  /* 背景（暖白偏灰） */
+  --studio-bg-app:           #F7F5F2;
+  --studio-bg-panel:         rgba(255, 253, 250, 0.72);
+  --studio-bg-stage:         linear-gradient(180deg, rgba(124, 111, 242, 0.03), rgba(124, 111, 242, 0.015));
+  --studio-border-subtle:    rgba(124, 111, 242, 0.12);
+
+  /* 文本（暖灰系） */
+  --studio-text-primary:     #2a2730;
+  --studio-text-secondary:   #6a6575;
+  --studio-text-muted:       #9a96a8;
+
+  /* 圆角 */
+  --studio-radius-sm:        10px;
+  --studio-radius-md:        16px;
+  --studio-radius-lg:        20px;
+  --studio-radius-xl:        24px;
+
+  /* 阴影（软紫系） */
+  --studio-shadow-soft:      0 4px 12px rgba(94, 80, 214, 0.04);
+  --studio-shadow-medium:    0 8px 24px rgba(94, 80, 214, 0.06);
+  --studio-shadow-strong:    0 16px 40px rgba(94, 80, 214, 0.08);
+
+  /* 玻璃 */
+  --studio-glass-bg-light:   rgba(255, 253, 250, 0.62);
+  --studio-glass-bg-medium:  rgba(255, 253, 250, 0.48);
+  --studio-glass-blur-light: 8px;
+  --studio-glass-blur-medium: 16px;
+
   font-family: var(--font-sans);
   background: var(--bg-body);
   color: var(--text-primary);
@@ -144,10 +180,11 @@ select {
 
 .app-shell {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 70px minmax(0, 1fr) 320px;
   height: 100vh;
   overflow: hidden;
   position: relative;
+  background: var(--studio-bg-app);
 }
 
 /* 旧背景装饰层直接隐藏 */
@@ -1819,11 +1856,13 @@ details pre {
   display: flex;
   flex-direction: column;
   align-items: center;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-subtle);
-  padding: 12px 8px 12px;
+  background: var(--studio-bg-panel);
+  border-right: 1px solid var(--studio-border-subtle);
+  padding: 12px 5px 12px;
   gap: 2px;
   overflow: hidden;
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
 }
 
 .module-btn {
@@ -1831,8 +1870,8 @@ details pre {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 72px;
-  padding: 9px 6px;
+  width: 60px;
+  padding: 8px 4px;
   border: none;
   background: none;
   cursor: pointer;
@@ -1862,8 +1901,9 @@ details pre {
 }
 
 .module-btn.active {
-  color: var(--accent);
-  background: var(--accent-light);
+  color: var(--studio-accent);
+  background: var(--studio-accent-tint);
+  box-shadow: inset 0 0 0 1px var(--studio-accent-outline);
 }
 
 .module-btn.active::before {
@@ -1873,7 +1913,7 @@ details pre {
   top: 8px;
   bottom: 8px;
   width: 3px;
-  background: var(--accent);
+  background: var(--studio-accent);
   border-radius: 0 2px 2px 0;
 }
 
@@ -1921,6 +1961,22 @@ details pre {
   flex-direction: column;
   overflow: hidden;
   height: 100vh;
+  padding: 16px 16px 16px 16px;
+  background: var(--studio-bg-stage);
+}
+
+.studio-stage-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--studio-bg-panel);
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-xl);
+  box-shadow: var(--studio-shadow-medium);
+  overflow: hidden;
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
 }
 
 .module-content {
@@ -4420,3 +4476,293 @@ details pre {
   color: var(--accent, #5b7cf6);
   font-weight: 500;
 }
+
+/* =========================================================
+   STUDIO V4 — 统一类族（轻玻璃 + 紫色工作台）
+   ========================================================= */
+
+/* --- 顶部工作流条 --- */
+.studio-workflow-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 64px;
+  padding: 0 20px;
+  margin: 12px 16px 0 16px;
+  background: var(--studio-glass-bg-light);
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-lg);
+  box-shadow: var(--studio-shadow-soft);
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  flex-shrink: 0;
+}
+
+.studio-workflow-bar__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+  flex-shrink: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-workflow-bar__progress {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.studio-workflow-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  padding: 0 2px;
+}
+
+.studio-workflow-node__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--studio-border-subtle);
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.studio-workflow-node.is-done .studio-workflow-node__dot {
+  background: var(--studio-accent);
+}
+
+.studio-workflow-node.is-active .studio-workflow-node__dot {
+  background: var(--studio-accent);
+  box-shadow: 0 0 0 4px var(--studio-accent-tint);
+  animation: studioPulse 2s ease-in-out infinite;
+}
+
+.studio-workflow-node__label {
+  font-size: 12px;
+  color: var(--studio-text-muted);
+  white-space: nowrap;
+}
+
+.studio-workflow-node.is-done .studio-workflow-node__label,
+.studio-workflow-node.is-active .studio-workflow-node__label {
+  color: var(--studio-text-secondary);
+}
+
+.studio-workflow-node.is-active .studio-workflow-node__label {
+  color: var(--studio-accent);
+  font-weight: 500;
+}
+
+.studio-workflow-node__bar {
+  display: inline-block;
+  width: 20px;
+  height: 1px;
+  background: var(--studio-border-subtle);
+  margin: 0 6px;
+  flex-shrink: 0;
+}
+
+.studio-workflow-node.is-done .studio-workflow-node__bar {
+  background: var(--studio-accent);
+}
+
+@keyframes studioPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 4px var(--studio-accent-tint);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(124, 111, 242, 0.12);
+  }
+}
+
+/* --- 下一步按钮（工作流条右侧） --- */
+.studio-next-step-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 18px;
+  background: var(--studio-accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  border: none;
+  border-radius: var(--studio-radius-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-out),
+              box-shadow var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
+  box-shadow: var(--studio-shadow-soft);
+}
+
+.studio-next-step-button:hover {
+  background: var(--studio-accent-hover);
+  box-shadow: var(--studio-shadow-medium);
+}
+
+.studio-next-step-button:active {
+  background: var(--studio-accent-active);
+  transform: translateY(1px);
+}
+
+/* --- 下一步卡片（大按钮版） --- */
+.studio-next-step-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 18px 20px;
+  background: var(--studio-accent);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--studio-radius-lg);
+  box-shadow: var(--studio-shadow-medium);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-out),
+              box-shadow var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
+}
+
+.studio-next-step-card:hover {
+  background: var(--studio-accent-hover);
+  box-shadow: var(--studio-shadow-strong);
+}
+
+.studio-next-step-card:active {
+  background: var(--studio-accent-active);
+  transform: translateY(1px);
+}
+
+.studio-next-step-card__hint {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.studio-next-step-card__label {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* --- 上下文卡片 --- */
+.studio-context-card {
+  padding: 16px;
+  background: var(--studio-glass-bg-light);
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-md);
+  box-shadow: var(--studio-shadow-soft);
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+}
+
+.studio-context-card__name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+  margin-bottom: 6px;
+}
+
+.studio-context-card__stage {
+  font-size: 13px;
+  color: var(--studio-accent);
+  margin-bottom: 4px;
+}
+
+.studio-context-card__time {
+  font-size: 12px;
+  color: var(--studio-text-muted);
+}
+
+/* --- 概览卡片 --- */
+.studio-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  background: var(--studio-glass-bg-light);
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-md);
+  box-shadow: var(--studio-shadow-soft);
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+}
+
+.studio-summary-card__name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-summary-card__stats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--studio-border-subtle);
+}
+
+.studio-summary-card__row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--studio-text-secondary);
+}
+
+.studio-summary-card__row > span:last-child {
+  color: var(--studio-text-primary);
+  font-weight: 500;
+}
+
+/* --- Chip 行 --- */
+.studio-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.studio-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  border: 1px solid var(--studio-border-subtle);
+  color: var(--studio-text-muted);
+  background: transparent;
+}
+
+.studio-chip.is-done {
+  background: var(--studio-accent-tint);
+  border-color: var(--studio-accent-outline);
+  color: var(--studio-accent);
+  font-weight: 500;
+}
+
+/* --- 右侧上下文面板 --- */
+.studio-right-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--studio-glass-bg-light);
+  border-left: 1px solid var(--studio-border-subtle);
+  backdrop-filter: blur(var(--studio-glass-blur-light));
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  height: 100vh;
+}
+

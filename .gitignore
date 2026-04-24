@@ -7,3 +7,4 @@ apps/desktop/dist
 apps/desktop/.vite
 coverage
 .superpowers
+.echo/

@@ -36,6 +36,10 @@ import { SettingsModule } from "./components/modules/SettingsModule.js";
 import SkillsModule from "./components/modules/SkillsModule.js";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import type { SkillRunProgress, WorkbenchSkill } from "../shared/contracts.js";
+import { ProjectWorkflowBar } from "./components/ProjectWorkflowBar.js";
+import { ModuleRightPanel } from "./components/ModuleRightPanel.js";
+import { ProjectSummaryCard } from "./components/ProjectSummaryCard.js";
+import { deriveProjectStage, type NextStepModule } from "../shared/project-stage.js";
 
 type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "skills" | "settings";
 type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
@@ -795,6 +799,21 @@ export function App() {
   const readyProviderCount = bootstrap?.environment.providers.readyCount ?? 0;
   const readyImageProviderCount = bootstrap?.environment.imageProviders.readyCount ?? 0;
 
+  const derivedStage = deriveProjectStage({
+    hasImportedSource: Boolean(sourceText || pickedFilePath || sourceUrl || normalizedPreview),
+    hasNormalized: Boolean(normalizedPreview),
+    hasTranslated: Boolean(translationPreview),
+    hasVisual: Boolean(visualImagePath) || visualImagePaths.length > 0,
+    hasPublished: Boolean(htmlExportPath)
+  });
+
+  const selectedProjectName =
+    bootstrap?.projects.find((p) => p.id === selectedProjectId)?.name ?? "";
+
+  function handleGotoModule(module: NextStepModule) {
+    setActiveModule(module);
+  }
+
   const selectedImageProviderDraft =
     settingsDraft.imageProviders.find((p) => p.id === visualProviderId) ??
     settingsDraft.imageProviders[0] ??
@@ -852,6 +871,12 @@ export function App() {
             <button className="error-dismiss" onClick={() => setError("")}>✕</button>
           </div>
         )}
+
+        <ProjectWorkflowBar
+          projectName={selectedProjectName}
+          stage={derivedStage}
+          onGotoModule={handleGotoModule}
+        />
 
         <div className={`module-content${["visual","publish","skills","settings"].includes(activeModule) ? " module-flush" : ""}`} key={activeModule}>
           {activeModule === "library" && (
@@ -1067,6 +1092,19 @@ export function App() {
           )}
         </div>
       </main>
+
+      <ModuleRightPanel>
+        <ProjectSummaryCard
+          projectName={selectedProjectName}
+          stage={derivedStage}
+          counts={{
+            normalizedChars: normalizedPreview.length,
+            translatedChars: translationPreview.length,
+            visualCount: visualImagePaths.length || (visualImagePath ? 1 : 0),
+            exported: Boolean(htmlExportPath)
+          }}
+        />
+      </ModuleRightPanel>
     </div>
   );
 }
