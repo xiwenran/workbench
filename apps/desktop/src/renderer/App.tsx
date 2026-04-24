@@ -922,6 +922,7 @@ export function App() {
               onIngestSource={() => void handleIngestSource()}
               onIngestYoutube={(url) => void handleIngestYoutube(url)}
               onIngestX={(url) => void handleIngestX(url)}
+              onGotoModule={handleGotoModule}
             />
           )}
 
