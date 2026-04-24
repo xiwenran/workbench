@@ -51,6 +51,25 @@ function defaultDimensions(catalog: SkillCatalog): Record<string, string> {
   return out;
 }
 
+function buildPresetPreviewPath(
+  catalog: SkillCatalog | null,
+  screenshotBase: string,
+  presetId: string | undefined
+): string {
+  if (!catalog || !screenshotBase || !presetId) return "";
+  const preset = catalog.quickPresets.find((item) => item.id === presetId);
+  if (!preset) return "";
+
+  for (const dim of catalog.dimensions) {
+    if (!dim.screenshotDir) continue;
+    const value = preset.dimensions[dim.key];
+    if (!value) continue;
+    return `file://${screenshotBase}/${dim.screenshotDir}/${value}.webp`;
+  }
+
+  return "";
+}
+
 export interface VisualModuleProps {
   bootstrap: BootstrapState | null;
   selectedProjectId: string;
@@ -138,6 +157,11 @@ export function VisualModule(props: VisualModuleProps) {
 
   const selectedProjectName =
     props.bootstrap?.projects.find((p) => p.id === props.selectedProjectId)?.name ?? "";
+  const presetPreviewPath = buildPresetPreviewPath(
+    currentCatalog,
+    props.bootstrap?.screenshotBase ?? "",
+    activePresetId
+  );
 
   const derivedStage = deriveProjectStage({
     hasImportedSource: Boolean(props.articleContext),
@@ -294,7 +318,7 @@ export function VisualModule(props: VisualModuleProps) {
           <ProjectContextCard projectName={selectedProjectName} stage={derivedStage} />
 
           <div className="studio-visual-preview-canvas">
-            {hasMultiImages ? (
+            {hasMultiImages && !presetPreviewPath ? (
               <div className="multi-image-grid fade-in">
                 {props.visualImagePaths.map((p, i) => (
                   <div key={p} className="multi-image-cell">
@@ -302,6 +326,10 @@ export function VisualModule(props: VisualModuleProps) {
                     <span className="multi-image-label">{i + 1}</span>
                   </div>
                 ))}
+              </div>
+            ) : presetPreviewPath ? (
+              <div className="art-frame fade-in">
+                <img src={presetPreviewPath} alt="预设预览" />
               </div>
             ) : props.visualImagePath ? (
               <div className="art-frame fade-in">

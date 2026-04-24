@@ -8,3 +8,4 @@ apps/desktop/.vite
 coverage
 .superpowers
 .echo/
+.claude/

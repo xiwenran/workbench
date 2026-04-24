@@ -26,9 +26,9 @@ export function SettingsEditor(props: {
     <div className="settings-editor-inner">
       {props.activeSection === "workspace" ? (
         <div className="settings-block">
-          <p className="eyebrow">SOFTWARE READY</p>
-          <h4>软件会尽量自动调用你电脑上的能力</h4>
-          <p className="muted">这里不需要你理解 Node、Bun 这些术语。你只需要确认项目保存位置，软件会自己去检查是否能运行。</p>
+          <p className="eyebrow">软件准备</p>
+          <h4>软件会尽量自动调用本机可用能力</h4>
+          <p className="muted">确认项目保存位置后，软件会自行检查运行环境。</p>
           <label className="field-label wide">
             项目保存位置
             <div className="field-with-action">
@@ -47,7 +47,7 @@ export function SettingsEditor(props: {
               </button>
             </div>
           </label>
-          <p className="muted">建议选一个你平时容易找到的位置，比如"文稿"或单独的新文件夹。</p>
+          <p className="muted">建议选择常用目录，例如「文稿」或单独的新文件夹。</p>
           <label className="field-label" style={{ marginTop: 16 }}>
             GitHub 技能库地址
             <input
@@ -61,14 +61,14 @@ export function SettingsEditor(props: {
               placeholder="https://github.com/your-account/your-skills"
             />
           </label>
-          <p className="muted">填入你存放 Skill JSON 文件的 GitHub 仓库地址，然后去"技能"模块点同步按钮即可拉取。</p>
+          <p className="muted">填入存放 Skill JSON 文件的 GitHub 仓库地址后，可在「技能」模块执行同步。</p>
           <article className="panel-card compact-panel">
-            <p className="eyebrow">STATUS</p>
+            <p className="eyebrow">当前状态</p>
             <h3>当前准备情况</h3>
             <p>
               {props.bootstrap?.environment.tools.node.installed
                 ? "软件已经找到本机运行组件。"
-                : "软件还没找到可用的运行组件，我会继续帮你补齐。"}
+                : "软件还未找到可用的运行组件。"}
             </p>
             <p>
               {props.bootstrap?.environment.tools.chrome.installed
@@ -83,7 +83,7 @@ export function SettingsEditor(props: {
         <div className="settings-block">
           <div className="section-head">
             <div>
-              <p className="eyebrow">CONNECT AI</p>
+              <p className="eyebrow">连接 AI</p>
               <h4>连接文字处理用的 AI</h4>
             </div>
             <button className="ghost-button" onClick={props.onAddProvider}>
@@ -101,7 +101,7 @@ export function SettingsEditor(props: {
               一键填通用服务
             </button>
           </div>
-          <p className="muted">点一下模板，软件会自动填好常见地址和推荐内容。你通常只需要再补连接密钥。</p>
+          <p className="muted">选择模板后，软件会自动填入常见地址和推荐配置，通常只需补充连接密钥。</p>
           {props.settingsDraft.providers.map((provider, index) => (
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
@@ -117,10 +117,10 @@ export function SettingsEditor(props: {
                   )}
                 </div>
               </div>
-              <p className="muted">连接名称会自动处理，你通常只需要选服务、填推荐内容版本和连接密钥。</p>
+              <p className="muted">连接名称会自动处理，通常只需选择服务、填写推荐内容版本和连接密钥。</p>
               <div className="provider-form-grid">
                 <label className="field-label">
-                  你要连接哪家 AI
+                  AI 服务类型
                   <select value={provider.kind} onChange={(event) => props.onProviderChange(index, { kind: event.target.value as ProviderSecretConfig["kind"] })}>
                     <option value="openai-compatible">通用 AI 服务</option>
                     <option value="anthropic">Claude 官方</option>
@@ -133,7 +133,7 @@ export function SettingsEditor(props: {
                 </label>
                 <label className="field-label wide">
                   服务地址
-                  <input value={provider.endpoint ?? ""} onChange={(event) => props.onProviderChange(index, { endpoint: event.target.value })} placeholder="大多数情况下可以留空，或填服务商给你的地址" />
+                  <input value={provider.endpoint ?? ""} onChange={(event) => props.onProviderChange(index, { endpoint: event.target.value })} placeholder="大多数情况下可以留空，或填写服务商提供的地址" />
                 </label>
                 <label className="field-label wide">
                   连接密钥
@@ -154,7 +154,7 @@ export function SettingsEditor(props: {
         <div className="settings-block">
           <div className="section-head">
             <div>
-              <p className="eyebrow">CONNECT IMAGE</p>
+              <p className="eyebrow">连接出图服务</p>
               <h4>连接出图服务</h4>
             </div>
             <button className="ghost-button" onClick={props.onAddImageProvider}>
@@ -172,7 +172,7 @@ export function SettingsEditor(props: {
               一键填通用出图服务
             </button>
           </div>
-          <p className="muted">推荐先点模板，再填连接密钥。大多数情况下，其他字段都不用自己猜。</p>
+          <p className="muted">推荐先选择模板，再填写连接密钥。大多数情况下，其他字段无需手动推测。</p>
           {props.settingsDraft.imageProviders.map((provider, index) => (
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
@@ -188,7 +188,7 @@ export function SettingsEditor(props: {
                   )}
                 </div>
               </div>
-              <p className="muted">出图连接名称会自动处理，你通常只需要选服务、填图片版本和连接密钥。</p>
+              <p className="muted">出图连接名称会自动处理，通常只需选择服务、填写图片版本和连接密钥。</p>
               <div className="provider-form-grid">
                 <label className="field-label">
                   出图服务

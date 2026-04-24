@@ -3,7 +3,7 @@ import { getWorkbenchApi } from "../lib/workbench-api.js";
 
 export function TaskCenter(props: { tasks: TaskRecord[] }) {
   if (props.tasks.length === 0) {
-    return <p className="muted">任务中心会在你运行导入、翻译、视觉或导出动作后出现记录。</p>;
+    return <p className="muted">运行导入、翻译、视觉或导出动作后，任务记录会显示在这里。</p>;
   }
 
   return (

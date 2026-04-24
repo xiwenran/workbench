@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { ProjectRecord } from "../../../../../../packages/core/src/types.js";
+import type { ProjectRecord, TaskRecord } from "../../../../../../packages/core/src/types.js";
 import type { BootstrapState, ProjectGroup, ProjectStage } from "../../../shared/contracts.js";
 import type { NextStepModule } from "../../../shared/project-stage.js";
 import { ResultStatusChips } from "../ResultStatusChips.js";
 import { toFileUrl } from "../../lib/helpers.js";
+import { getWorkbenchApi } from "../../lib/workbench-api.js";
 
 const STATUS_LABELS: Record<string, string> = {
   active: "进行中",
@@ -33,6 +34,93 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
 }
 
+interface ProjectPreviewSnapshot {
+  summary: string;
+  thumbPath: string;
+  stage: ProjectStage;
+  statusText: string;
+}
+
+const IMAGE_ARTIFACT_RE = /\.(png|svg|jpg|jpeg|webp)$/i;
+
+function stripFrontmatter(markdown: string): string {
+  return markdown.replace(/^---\n[\s\S]*?\n---\n?/m, "").trim();
+}
+
+function summarizeText(input: string, maxLength = 72): string {
+  const normalized = stripFrontmatter(input)
+    .replace(/^>\s*/gm, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/!\[[^\]]*]\([^)]+\)/g, "")
+    .replace(/\[([^\]]+)]\([^)]+\)/g, "$1")
+    .replace(/[`*_>#-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return "";
+  return normalized.length > maxLength ? `${normalized.slice(0, maxLength).trimEnd()}…` : normalized;
+}
+
+function buildDraftStatus(project: ProjectRecord): string {
+  if (project.status === "missing") return "内容缺失";
+  if (project.status === "draft") return "草稿 · 未开始";
+  return "待补充预览";
+}
+
+function collectProjectArtifacts(project: ProjectRecord, tasks: TaskRecord[]): string[] {
+  return tasks
+    .flatMap((task) => task.artifacts.map((artifact) => artifact.path))
+    .filter((artifactPath) => artifactPath === project.path || artifactPath.startsWith(`${project.path}/`));
+}
+
+function inferStageFromArtifacts(project: ProjectRecord, artifactPaths: string[]): ProjectStage {
+  if (artifactPaths.some((artifactPath) => artifactPath.includes("/exports/"))) return "published";
+  if (artifactPaths.some((artifactPath) => artifactPath.includes("/visual/") && IMAGE_ARTIFACT_RE.test(artifactPath))) {
+    return "visualized";
+  }
+  if (artifactPaths.some((artifactPath) => artifactPath.includes("/translations/") && artifactPath.endsWith(".md"))) {
+    return "translated";
+  }
+  if (artifactPaths.some((artifactPath) => artifactPath.endsWith("/content/normalized.md"))) {
+    return "normalized";
+  }
+  if (artifactPaths.some((artifactPath) => artifactPath.endsWith("/sources/source.md") || artifactPath.endsWith("/sources/source.url"))) {
+    return "imported";
+  }
+  if (project.status === "missing" || project.status === "draft") return "empty";
+  return "empty";
+}
+
+function findThumbPath(artifactPaths: string[]): string {
+  const visualArtifacts = [...artifactPaths].reverse().filter((artifactPath) => {
+    return artifactPath.includes("/visual/") && IMAGE_ARTIFACT_RE.test(artifactPath);
+  });
+  const generated = visualArtifacts.find((artifactPath) => !artifactPath.endsWith("/preview.svg"));
+  return generated ?? visualArtifacts[0] ?? "";
+}
+
+async function loadProjectSummary(project: ProjectRecord, artifactPaths: string[]): Promise<string> {
+  const translationPath = [...artifactPaths]
+    .reverse()
+    .find((artifactPath) => artifactPath.includes("/translations/") && artifactPath.endsWith(".md"));
+  const candidates = [
+    translationPath,
+    `${project.path}/content/normalized.md`,
+    `${project.path}/sources/source.md`
+  ].filter(Boolean) as string[];
+
+  for (const candidate of candidates) {
+    try {
+      const text = await getWorkbenchApi().readTextFile(candidate);
+      const summary = summarizeText(text);
+      if (summary) return summary;
+    } catch {
+      continue;
+    }
+  }
+
+  return "";
+}
+
 export function LibraryModule(props: {
   bootstrap: BootstrapState | null;
   groups: ProjectGroup[];
@@ -59,6 +147,7 @@ export function LibraryModule(props: {
   onGotoModule?: (m: NextStepModule) => void;
 }) {
   const projects = props.bootstrap?.projects ?? [];
+  const tasks = props.bootstrap?.tasks ?? [];
   const query = props.search.trim().toLowerCase();
   const filtered = query
     ? projects.filter(
@@ -68,16 +157,54 @@ export function LibraryModule(props: {
       )
     : projects;
 
-  function stageOf(project: ProjectRecord): ProjectStage {
-    const fromProp = props.projectStages?.[project.id];
-    if (fromProp) return fromProp;
-    if (project.status === "missing") return "empty";
-    if (project.status === "draft") return "empty";
-    return "empty";
-  }
+  const [projectSnapshots, setProjectSnapshots] = useState<Record<string, ProjectPreviewSnapshot>>({});
 
-  // Selected-project thumbnail lives in artifact preview via visualImagePath
-  const selectedHasImage = Boolean(props.visualImagePath);
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const entries = await Promise.all(
+        projects.map(async (project) => {
+          const artifactPaths = collectProjectArtifacts(project, tasks);
+          const derivedStage = inferStageFromArtifacts(project, artifactPaths);
+          const summary = await loadProjectSummary(project, artifactPaths);
+          const thumbPath = findThumbPath(artifactPaths);
+          const stage = props.projectStages?.[project.id] ?? derivedStage;
+          const statusText =
+            stage === "empty" && !summary && !thumbPath ? buildDraftStatus(project) : STAGE_LABELS[stage];
+
+          return [
+            project.id,
+            {
+              summary,
+              thumbPath,
+              stage,
+              statusText
+            }
+          ] as const;
+        })
+      );
+
+      if (!cancelled) {
+        setProjectSnapshots(Object.fromEntries(entries));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projects, tasks, props.projectStages]);
+
+  const selectedProjectSnapshot = useMemo(() => {
+    if (!props.selectedProjectId) return null;
+    const current = projectSnapshots[props.selectedProjectId];
+    if (!current) return null;
+    return {
+      ...current,
+      summary: props.normalizedPreview.trim() ? summarizeText(props.normalizedPreview) : current.summary,
+      thumbPath: props.visualImagePath || current.thumbPath
+    };
+  }, [projectSnapshots, props.normalizedPreview, props.selectedProjectId, props.visualImagePath]);
 
   return (
     <div className="studio-library-shell">
@@ -138,10 +265,17 @@ export function LibraryModule(props: {
               <ProjectCard
                 key={project.id}
                 project={project}
-                stage={stageOf(project)}
+                snapshot={
+                  project.id === props.selectedProjectId && selectedProjectSnapshot
+                    ? selectedProjectSnapshot
+                    : projectSnapshots[project.id] ?? {
+                        summary: "",
+                        thumbPath: "",
+                        stage: props.projectStages?.[project.id] ?? "empty",
+                        statusText: buildDraftStatus(project)
+                      }
+                }
                 selected={project.id === props.selectedProjectId}
-                selectedHasImage={selectedHasImage && project.id === props.selectedProjectId}
-                visualImagePath={props.visualImagePath}
                 groups={props.groups}
                 onSelectProject={props.onSelectProject}
                 onMoveToGroup={props.onMoveToGroup}
@@ -293,10 +427,8 @@ function GroupRow(props: {
 
 function ProjectCard(props: {
   project: ProjectRecord;
-  stage: ProjectStage;
+  snapshot: ProjectPreviewSnapshot;
   selected: boolean;
-  selectedHasImage: boolean;
-  visualImagePath: string;
   groups: ProjectGroup[];
   onSelectProject: (id: string) => void;
   onMoveToGroup: (projectId: string, groupId: string | null) => void;
@@ -315,7 +447,8 @@ function ProjectCard(props: {
     return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [moveMenuOpen]);
 
-  const showThumb = props.selectedHasImage;
+  const showThumb = Boolean(props.snapshot.thumbPath);
+  const showSummary = Boolean(props.snapshot.summary);
 
   return (
     <div
@@ -327,10 +460,15 @@ function ProjectCard(props: {
     >
       <div className="studio-library-card__thumb">
         {showThumb ? (
-          <img src={toFileUrl(props.visualImagePath)} alt={props.project.name} />
+          <img src={toFileUrl(props.snapshot.thumbPath)} alt={props.project.name} />
+        ) : showSummary ? (
+          <div className="studio-library-card__thumb-text">
+            <span className="studio-library-card__thumb-label">{props.snapshot.statusText}</span>
+            <p>{props.snapshot.summary}</p>
+          </div>
         ) : (
           <div className="studio-library-card__thumb-empty">
-            <span>📄</span>
+            <span className="studio-library-card__state-badge">{props.snapshot.statusText}</span>
           </div>
         )}
       </div>
@@ -344,12 +482,14 @@ function ProjectCard(props: {
         </div>
 
         <div className="studio-library-card__meta">
-          <span>{STAGE_LABELS[props.stage]}</span>
+          <span>{props.snapshot.statusText}</span>
           <span className="studio-library-card__meta-sep">·</span>
           <span>{relativeTime(props.project.updatedAt)}</span>
         </div>
 
-        <ResultStatusChips stage={props.stage} />
+        {showSummary ? <p className="studio-library-card__summary">{props.snapshot.summary}</p> : null}
+
+        <ResultStatusChips stage={props.snapshot.stage} />
 
         <div className="studio-library-card__actions" ref={dropdownRef}>
           <button
