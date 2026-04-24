@@ -182,3 +182,11 @@ export interface WorkbenchApi {
 }
 
 export type { ProjectGroup, WorkbenchSkill, SkillRunProgress };
+
+export type ProjectStage =
+  | "empty"
+  | "imported"
+  | "normalized"
+  | "translated"
+  | "visualized"
+  | "published";
