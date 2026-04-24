@@ -39,7 +39,8 @@ import type { SkillRunProgress, WorkbenchSkill } from "../shared/contracts.js";
 import { ProjectWorkflowBar } from "./components/ProjectWorkflowBar.js";
 import { ModuleRightPanel } from "./components/ModuleRightPanel.js";
 import { ProjectSummaryCard } from "./components/ProjectSummaryCard.js";
-import { deriveProjectStage, type NextStepModule } from "../shared/project-stage.js";
+import { NextStepCard } from "./components/NextStepCard.js";
+import { deriveProjectStage, getNextStepAction, type NextStepModule } from "../shared/project-stage.js";
 
 type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "skills" | "settings";
 type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
@@ -902,6 +903,7 @@ export function App() {
               onGoNormalize={() => setActiveModule("normalize")}
               onGoVisual={() => setActiveModule("visual")}
               onGoPublish={() => setActiveModule("publish")}
+              onGotoModule={handleGotoModule}
             />
           )}
 
@@ -1106,6 +1108,30 @@ export function App() {
               exported: Boolean(htmlExportPath)
             }}
           />
+          {activeModule === "library" && selectedProjectId && (() => {
+            const selected = bootstrap?.projects.find((p) => p.id === selectedProjectId);
+            const projectPath = selected?.path ?? "";
+            const nextAction = getNextStepAction(derivedStage);
+            return (
+              <>
+                <NextStepCard
+                  action={nextAction}
+                  onTrigger={() => handleGotoModule(nextAction.module)}
+                />
+                <button
+                  className="studio-library-reveal-btn"
+                  disabled={!projectPath}
+                  onClick={() => {
+                    if (projectPath) {
+                      void getWorkbenchApi().revealPath(projectPath);
+                    }
+                  }}
+                >
+                  在访达中打开
+                </button>
+              </>
+            );
+          })()}
         </ModuleRightPanel>
       )}
     </div>
