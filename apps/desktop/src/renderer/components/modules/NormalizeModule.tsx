@@ -5,9 +5,9 @@ import { defaultProviderLabel, providerKindLabel } from "../../lib/helpers.js";
 import type { NextStepModule } from "../../../shared/project-stage.js";
 
 const TARGET_LANGUAGES = [
-  { value: "zh-CN", label: "简体中文" },
+  { value: "zh-CN", label: "中文" },
   { value: "zh-TW", label: "繁体中文" },
-  { value: "en-US", label: "英语 (English)" },
+  { value: "en-US", label: "英文" },
   { value: "ja-JP", label: "日语 (日本語)" },
   { value: "ko-KR", label: "韩语 (한국어)" },
   { value: "fr-FR", label: "法语 (Français)" },
@@ -266,6 +266,7 @@ export function NormalizeModule(props: {
               rows={2}
               value={translateExtra}
               onChange={(event) => setTranslateExtra(event.target.value)}
+              maxLength={300}
               placeholder="本次翻译的额外要求，如「语气更口语化」「保留专有名词不翻译」，仅本次有效"
             />
           </div>

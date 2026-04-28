@@ -1,5 +1,6 @@
 import type { BootstrapState } from "../../../shared/contracts.js";
 import { toFileUrl } from "../../lib/helpers.js";
+import { formatLanguageLabel } from "../../lib/studio-copy.js";
 
 export function PublishModule(props: {
   bootstrap: BootstrapState | null;
@@ -38,13 +39,13 @@ export function PublishModule(props: {
 
   function handleCopy() {
     props.onCopyNormalized();
-    props.onShowToast("已复制正文到剪贴板 ✓");
+    props.onShowToast("已复制正文到剪贴板");
   }
 
   function handleCopyPath() {
     if (!props.htmlExportPath) return;
     navigator.clipboard?.writeText(props.htmlExportPath).catch(() => {});
-    props.onShowToast("已复制网页路径 ✓");
+    props.onShowToast("已复制网页路径");
   }
 
   return (
@@ -77,7 +78,7 @@ export function PublishModule(props: {
               <option value="source">当前正文</option>
               {props.translationLanguage && (
                 <option value={props.translationLanguage}>
-                  {props.translationLanguage} 翻译版
+                  {formatLanguageLabel(props.translationLanguage)}版本
                 </option>
               )}
             </select>
@@ -127,7 +128,7 @@ export function PublishModule(props: {
             )}
           </div>
           {!hasContent && hasProject && (
-            <p className="studio-publish-card__hint">先到「整理」生成正文，再回来导出。</p>
+              <p className="studio-publish-card__hint">先到「整理」生成正文，再回来导出。</p>
           )}
         </section>
 
@@ -242,8 +243,10 @@ export function PublishModule(props: {
           <div className="studio-publish-preview__head">
             <span className="studio-publish-preview__title">网页结果</span>
             {hasHtml && (
-              <span className="studio-publish-preview__tag">
-                {props.exportLanguage === "source" ? "当前正文" : `${props.translationLanguage} 翻译版`}
+                <span className="studio-publish-preview__tag">
+                {props.exportLanguage === "source"
+                  ? "当前正文"
+                  : `${formatLanguageLabel(props.translationLanguage)}版本`}
               </span>
             )}
           </div>
@@ -312,12 +315,12 @@ export function PublishModule(props: {
           />
           <span className="studio-publish-auto__label">实验性自动填写</span>
           {props.autoPublish && (
-            <span className="studio-publish-auto__badge">Chrome CDP</span>
+            <span className="studio-publish-auto__badge">浏览器连接</span>
           )}
         </label>
         <p className="studio-publish-footer__hint">
           {props.autoPublish
-            ? "将尝试用 Chrome 自动填写内容，填写后仍需手动点击发布。需提前登录对应平台。"
+            ? "将尝试自动填充浏览器，填写后仍需手动点击发布。需提前登录对应平台。"
             : "默认复制正文并打开平台编辑器，手动粘贴后发送。"}
         </p>
       </div>

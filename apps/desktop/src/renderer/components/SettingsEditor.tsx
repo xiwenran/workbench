@@ -48,8 +48,8 @@ export function SettingsEditor(props: {
             </div>
           </label>
           <p className="muted">建议选择常用目录，例如「文稿」或单独的新文件夹。</p>
-          <label className="field-label" style={{ marginTop: 16 }}>
-            GitHub 技能库地址
+          <label className="field-label settings-editor__repo-field">
+            代码仓库地址
             <input
               value={props.settingsDraft.skillsRepoUrl ?? ""}
               onChange={(event) =>
@@ -61,7 +61,7 @@ export function SettingsEditor(props: {
               placeholder="https://github.com/your-account/your-skills"
             />
           </label>
-          <p className="muted">填入存放 Skill JSON 文件的 GitHub 仓库地址后，可在「技能」模块执行同步。</p>
+          <p className="muted">填入存放技能配置文件的代码仓库地址后，可在「技能」模块执行同步。</p>
           <article className="panel-card compact-panel">
             <p className="eyebrow">当前状态</p>
             <h3>当前准备情况</h3>
@@ -72,8 +72,8 @@ export function SettingsEditor(props: {
             </p>
             <p>
               {props.bootstrap?.environment.tools.chrome.installed
-                ? "浏览器能力已经可用。"
-                : "浏览器能力还没接好，暂时会影响部分抓取和自动化能力。"}
+              ? "浏览器能力已经可用。"
+              : "浏览器能力还没接好，暂时会影响部分抓取和自动化能力。"}
             </p>
           </article>
         </div>
@@ -106,7 +106,7 @@ export function SettingsEditor(props: {
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
                 <strong>{defaultProviderLabel(provider, index)}</strong>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div className="provider-card-head__meta">
                   <span className="status-pill draft">{providerKindLabel(provider.kind)}</span>
                   {props.settingsDraft.providers.length > 1 && (
                     <button
@@ -177,7 +177,7 @@ export function SettingsEditor(props: {
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
                 <strong>{defaultImageProviderLabel(provider, index)}</strong>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div className="provider-card-head__meta">
                   <span className="status-pill draft">{imageKindLabel(provider.kind)}</span>
                   {props.settingsDraft.imageProviders.length > 1 && (
                     <button

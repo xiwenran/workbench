@@ -4,6 +4,7 @@ import type { ProjectRecord, TaskRecord } from "../../../../../../packages/core/
 import type { BootstrapState, ProjectGroup, ProjectStage } from "../../../shared/contracts.js";
 import type { NextStepModule } from "../../../shared/project-stage.js";
 import { ResultStatusChips } from "../ResultStatusChips.js";
+import { ConfirmDialog } from "../ConfirmDialog.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 
@@ -362,6 +363,7 @@ function GroupRow(props: {
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftName, setDraftName] = useState(props.group.name);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   useEffect(() => {
     setDraftName(props.group.name);
@@ -378,50 +380,53 @@ function GroupRow(props: {
   }
 
   return (
-    <div className="studio-library-group-row">
-      {isEditing ? (
-        <input
-          autoFocus
-          className="studio-library-group-row__input"
-          value={draftName}
-          onChange={(event) => setDraftName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") submitRename();
-            if (event.key === "Escape") {
-              setDraftName(props.group.name);
-              setIsEditing(false);
-            }
-          }}
-        />
-      ) : (
-        <span className="studio-library-group-row__name">{props.group.name}</span>
-      )}
-      <span className="studio-library-group-row__count">{props.count}</span>
-      <div className="studio-library-group-row__actions">
+    <>
+      <div className="studio-library-group-row">
         {isEditing ? (
-          <button className="studio-library-group-row__btn" onClick={submitRename}>
-            ✓
-          </button>
+          <input
+            autoFocus
+            className="studio-library-group-row__input"
+            value={draftName}
+            onChange={(event) => setDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") submitRename();
+              if (event.key === "Escape") {
+                setDraftName(props.group.name);
+                setIsEditing(false);
+              }
+            }}
+          />
         ) : (
-          <button className="studio-library-group-row__btn" onClick={() => setIsEditing(true)}>
-            ✎
-          </button>
+          <span className="studio-library-group-row__name">{props.group.name}</span>
         )}
-        <button
-          className="studio-library-group-row__btn"
-          onClick={() => {
-            const confirmed = window.confirm(
-              "删除分类后，该分类内的项目将移到未分类，确认继续？"
-            );
-            if (confirmed) {
-              props.onDeleteGroup(props.group.id);
-            }
-          }}
-        >
-          ×
-        </button>
+        <span className="studio-library-group-row__count">{props.count}</span>
+        <div className="studio-library-group-row__actions">
+          {isEditing ? (
+            <button className="studio-library-group-row__btn" onClick={submitRename}>
+              ✓
+            </button>
+          ) : (
+            <button className="studio-library-group-row__btn" onClick={() => setIsEditing(true)}>
+              ✎
+            </button>
+          )}
+          <button className="studio-library-group-row__btn" onClick={() => setConfirmDeleteOpen(true)}>
+            ×
+          </button>
+        </div>
       </div>
-    </div>
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="删除分类"
+        message="删除后，该分类内的项目会自动移到未分类。确认继续吗？"
+        confirmLabel="删除分类"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          props.onDeleteGroup(props.group.id);
+        }}
+      />
+    </>
   );
 }
 

@@ -32,7 +32,7 @@ export function ProjectWorkflowBar({ projectName, stage, onGotoModule }: Props) 
 
   return (
     <div className="studio-workflow-bar">
-      <div className="studio-workflow-bar__title">
+      <div className="studio-workflow-bar__title" title={projectName || "未选择项目"}>
         {projectName ? projectName : "未选择项目"}
       </div>
       <div className="studio-workflow-bar__progress">

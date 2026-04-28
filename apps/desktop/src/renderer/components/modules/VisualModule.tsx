@@ -11,6 +11,7 @@ import { VisualCatalogForm } from "../VisualCatalogForm.js";
 import { VisualQuickPresets } from "../VisualQuickPresets.js";
 import type { VisualHistoryItem } from "../VisualArtifactsPanel.js";
 import { ProjectContextCard } from "../ProjectContextCard.js";
+import { ConfirmDialog } from "../ConfirmDialog.js";
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
@@ -111,6 +112,7 @@ export function VisualModule(props: VisualModuleProps) {
   const [generating, setGenerating] = useState(false);
   const [catalogRetryKey, setCatalogRetryKey] = useState(0);
   const [visualExtra, setVisualExtra] = useState("");
+  const [confirmGenerateCount, setConfirmGenerateCount] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -212,18 +214,12 @@ export function VisualModule(props: VisualModuleProps) {
     return spec?.maxCount ?? 1;
   }
 
-  async function handleGenerate() {
+  async function runGenerate() {
     if (!currentCatalog || !hasProject) return;
     const missing = validate(currentCatalog, dimensionValues);
     if (missing.length) {
       props.onError(`请补齐必填项：${missing.join("、")}`);
       return;
-    }
-
-    const estimated = estimateImageCount(currentCatalog, dimensionValues);
-    if (estimated > 3) {
-      const ok = window.confirm(`将调用 ${estimated} 次出图服务，是否继续？`);
-      if (!ok) return;
     }
 
     setGenerating(true);
@@ -242,7 +238,7 @@ export function VisualModule(props: VisualModuleProps) {
         imagePaths: result.imagePaths,
         promptFilePaths: result.promptFilePaths
       });
-      props.onShowToast("图片生成成功 ✓");
+      props.onShowToast("图片生成成功");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       props.onError(message);
@@ -250,6 +246,16 @@ export function VisualModule(props: VisualModuleProps) {
       setGenerating(false);
       props.onBusyChange("");
     }
+  }
+
+  function handleGenerate() {
+    if (!currentCatalog || !hasProject) return;
+    const estimated = estimateImageCount(currentCatalog, dimensionValues);
+    if (estimated > 3) {
+      setConfirmGenerateCount(estimated);
+      return;
+    }
+    void runGenerate();
   }
 
   const isMultiImage = Boolean(currentCatalog?.multiImage);
@@ -291,9 +297,9 @@ export function VisualModule(props: VisualModuleProps) {
               )}
               {!loadingCatalogs && catalogLoadError && (
                 <div className="studio-visual-rail__hint">
-                  <div style={{ marginBottom: 8 }}>加载失败</div>
+                  <div className="studio-visual-rail__hint-title">加载失败</div>
                   <button
-                    className="ghost-button small"
+                    className="studio-btn-ghost-sm"
                     onClick={() => setCatalogRetryKey((k) => k + 1)}
                   >
                     重试
@@ -319,11 +325,11 @@ export function VisualModule(props: VisualModuleProps) {
 
           <div className="studio-visual-preview-canvas">
             {hasMultiImages && !presetPreviewPath ? (
-              <div className="multi-image-grid fade-in">
+              <div className="studio-visual-multi-grid fade-in">
                 {props.visualImagePaths.map((p, i) => (
-                  <div key={p} className="multi-image-cell">
+                  <div key={p} className="studio-visual-multi-cell">
                     <img src={toFileUrl(p)} alt={`panel ${i + 1}`} />
-                    <span className="multi-image-label">{i + 1}</span>
+                    <span className="studio-visual-multi-label">{i + 1}</span>
                   </div>
                 ))}
               </div>
@@ -389,22 +395,23 @@ export function VisualModule(props: VisualModuleProps) {
               </div>
 
               <div className="studio-visual-params__block">
-                <label className="field-label">自定义要求（可选）</label>
+                <label className="studio-visual-field-label">自定义要求（可选）</label>
                 <textarea
-                  className="extra-requirements-input"
+                  className="studio-visual-extra-input"
                   rows={2}
                   value={visualExtra}
                   onChange={(e) => setVisualExtra(e.target.value)}
                   disabled={generating}
+                  maxLength={300}
                   placeholder="本次生成的额外要求，如「色调更温暖」「背景留白多一些」"
                 />
               </div>
 
               <div className="studio-visual-params__block">
-                <label className="field-label">
+                <label className="studio-visual-field-label">
                   出图服务
                   <select
-                    className="field-input"
+                    className="studio-visual-provider-select"
                     value={props.visualProviderId}
                     onChange={(event) => props.onVisualProviderChange(event.target.value)}
                   >
@@ -423,7 +430,7 @@ export function VisualModule(props: VisualModuleProps) {
                 <button
                   className="studio-btn-primary-lg"
                   disabled={!hasProject || !props.visualProviderId || generating}
-                  onClick={() => void handleGenerate()}
+                  onClick={handleGenerate}
                 >
                   {generating ? "生成中…" : "开始生成图片"}
                 </button>
@@ -436,7 +443,7 @@ export function VisualModule(props: VisualModuleProps) {
                 </button>
                 <div className="studio-visual-params__secondary">
                   <button
-                    className="ghost-button small"
+                    className="studio-btn-ghost-sm"
                     onClick={handleClear}
                     disabled={generating}
                     title="清空当前类型的所有维度选择"
@@ -445,7 +452,7 @@ export function VisualModule(props: VisualModuleProps) {
                   </button>
                   {props.visualImagePath && !isMultiImage && (
                     <button
-                      className="ghost-button small"
+                      className="studio-btn-ghost-sm"
                       onClick={props.onCompressImage}
                       title="压缩图片至 1200px 以内"
                     >
@@ -463,10 +470,10 @@ export function VisualModule(props: VisualModuleProps) {
               )}
             </>
           ) : (
-            <div className="coming-panel">
-              <span className="coming-panel-icon">⏳</span>
-              <p className="coming-panel-title">加载中</p>
-              <p className="coming-panel-desc">正在加载视觉类型配置。</p>
+            <div className="studio-visual-loading">
+              <span className="studio-visual-loading__icon">⏳</span>
+              <p className="studio-visual-loading__title">加载中</p>
+              <p className="studio-visual-loading__desc">正在加载视觉类型配置。</p>
             </div>
           )}
         </aside>
@@ -487,6 +494,17 @@ export function VisualModule(props: VisualModuleProps) {
           )}
         </div>
       </section>
+      <ConfirmDialog
+        open={confirmGenerateCount !== null}
+        title="确认批量出图"
+        message={`这次会调用 ${confirmGenerateCount ?? 0} 次出图服务，继续生成吗？`}
+        confirmLabel="继续生成"
+        onCancel={() => setConfirmGenerateCount(null)}
+        onConfirm={() => {
+          setConfirmGenerateCount(null);
+          void runGenerate();
+        }}
+      />
     </>
   );
 }

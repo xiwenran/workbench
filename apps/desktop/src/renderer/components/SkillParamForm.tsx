@@ -8,6 +8,20 @@ interface Props {
   onChange: (values: Record<string, string | number | boolean>) => void;
 }
 
+function inferTextMaxLength(param: SkillParamSchema["params"][number]) {
+  const source = `${param.key} ${param.label} ${param.placeholder ?? ""}`.toLowerCase();
+
+  if (/title|标题/.test(source)) {
+    return 80;
+  }
+
+  if (/summary|摘要|简介|概述|description|desc/.test(source)) {
+    return 300;
+  }
+
+  return 50000;
+}
+
 function isVisible(
   values: Record<string, string | number | boolean>,
   showWhen: SkillParamSchema["params"][number]["showWhen"]
@@ -37,6 +51,7 @@ export function SkillParamForm({ schema, values, onChange }: Props) {
           className="field-input"
           placeholder={param.placeholder}
           value={String(value)}
+          maxLength={inferTextMaxLength(param)}
           onChange={(event) => updateValue(param.key, event.target.value)}
         />
       );

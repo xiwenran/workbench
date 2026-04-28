@@ -44,16 +44,16 @@ export function SettingsModule(props: {
   ];
 
   return (
-    <div className="studio-settings-shell settings-module-root">
+    <div className="studio-settings-shell">
 
       {/* 中栏：分区 tab + 表单内容 */}
-      <div className="studio-settings-editor settings-editor-area">
+      <div className="studio-settings-editor">
         {/* 分区 tab 横条 */}
-        <div className="studio-settings-tabs settings-section-tabs">
+        <div className="studio-settings-tabs">
           {SECTIONS.map((s) => (
             <button
               key={s.id}
-              className={`studio-settings-tab settings-section-tab${visibleSection === s.id ? " is-active active" : ""}`}
+              className={`studio-settings-tab${visibleSection === s.id ? " is-active" : ""}`}
               onClick={() => props.onSectionChange(s.id)}
             >
               {s.label}
@@ -81,7 +81,7 @@ export function SettingsModule(props: {
             onRemoveImageProvider={props.onRemoveImageProvider}
           />
         </div>
-        <div className="studio-settings-footer settings-save-bar">
+        <div className="studio-settings-footer">
           <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
             保存设置
           </button>
@@ -89,7 +89,7 @@ export function SettingsModule(props: {
       </div>
 
       {/* 右栏：预览 */}
-      <div className="studio-settings-preview settings-preview-area">
+      <div className="studio-settings-preview">
         <SettingsPreviewPanel
           bootstrap={props.bootstrap}
           settingsDraft={props.settingsDraft}

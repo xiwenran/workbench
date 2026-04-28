@@ -62,7 +62,6 @@ export function VisualCatalogForm({
                 value={rawValue}
                 disabled={disabled}
                 onChange={handleSelect(dim.key)}
-                style={hasError ? { borderColor: "#d9534f" } : undefined}
               >
                 <option value="">请选择</option>
                 {dim.options.map((opt) => (
@@ -77,7 +76,7 @@ export function VisualCatalogForm({
               </select>
             )}
             {hasError && errorText ? (
-              <div className="field-help" style={{ color: "#d9534f" }}>
+              <div className="field-help field-help--error">
                 {errorText}
               </div>
             ) : null}

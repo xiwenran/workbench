@@ -15,13 +15,22 @@ interface Props {
 }
 
 export function ProjectSummaryCard({ projectName, stage, counts }: Props) {
+  const hasStats = counts
+    ? Object.values({
+        normalizedChars: counts.normalizedChars ?? 0,
+        translatedChars: counts.translatedChars ?? 0,
+        visualCount: counts.visualCount ?? 0,
+        exported: counts.exported ? 1 : 0
+      }).some((value) => value > 0)
+    : false;
+
   return (
     <div className="studio-summary-card">
       <div className="studio-summary-card__name">
         {projectName || "未选择项目"}
       </div>
       <ResultStatusChips stage={stage} />
-      {counts && (
+      {counts && hasStats && (
         <div className="studio-summary-card__stats">
           {typeof counts.normalizedChars === "number" && counts.normalizedChars > 0 && (
             <div className="studio-summary-card__row">

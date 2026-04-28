@@ -94,17 +94,25 @@
   --studio-accent-active:    #5E50D6;
   --studio-accent-tint:      #F3F0FF;
   --studio-accent-outline:   #DDD6FF;
+  --studio-primary:          var(--studio-accent);
+  --studio-primary-tint:     var(--studio-accent-tint);
+  --studio-primary-outline:  var(--studio-accent-outline);
+  --studio-danger:           #C4485D;
+  --studio-danger-tint:      rgba(196, 72, 93, 0.10);
+  --studio-danger-outline:   rgba(196, 72, 93, 0.22);
+  --studio-success:          #3F8F67;
 
   /* 背景（暖白偏灰） */
   --studio-bg-app:           #F7F5F2;
   --studio-bg-panel:         rgba(255, 253, 250, 0.72);
   --studio-bg-stage:         linear-gradient(180deg, rgba(124, 111, 242, 0.03), rgba(124, 111, 242, 0.015));
   --studio-border-subtle:    rgba(124, 111, 242, 0.12);
+  --studio-bg:               var(--studio-bg-app);
 
   /* 文本（暖灰系） */
   --studio-text-primary:     #2a2730;
   --studio-text-secondary:   #6a6575;
-  --studio-text-muted:       #9a96a8;
+  --studio-text-muted:       #6B6578;
 
   /* 圆角 */
   --studio-radius-sm:        10px;
@@ -287,7 +295,6 @@ select {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
   letter-spacing: 0.04em;
   flex-shrink: 0;
 }
@@ -415,7 +422,7 @@ select {
 }
 
 .status-dot.on {
-  background: var(--green);
+  background: var(--studio-success);
 }
 
 /* section-head 兼容（SettingsEditor 等仍在用） */
@@ -433,7 +440,6 @@ select {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
@@ -1155,6 +1161,20 @@ select {
   color: var(--text-primary);
 }
 
+.provider-card-head__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-editor__repo-field {
+  margin-top: 16px;
+}
+
+.field-help--error {
+  color: #d9534f;
+}
+
 /* =========================================================
    PRESET GRID（效果方向选择）
    ========================================================= */
@@ -1478,9 +1498,9 @@ details pre {
 }
 
 .busy-banner {
-  background: var(--accent-light);
-  color: var(--accent);
-  border: 1px solid rgba(0, 117, 222, 0.2);
+  background: var(--studio-primary-tint);
+  color: var(--studio-primary);
+  border: 1px solid var(--studio-primary-outline);
   overflow: hidden;
   position: relative;
 }
@@ -1492,7 +1512,7 @@ details pre {
   left: 0;
   height: 2px;
   width: 40%;
-  background: var(--accent);
+  background: var(--studio-primary);
   animation: loading-slide 1.6s ease-in-out infinite;
 }
 
@@ -1502,9 +1522,9 @@ details pre {
 }
 
 .error-banner {
-  background: var(--red-bg);
-  color: var(--red);
-  border: 1px solid rgba(224, 62, 62, 0.2);
+  background: var(--studio-danger-tint);
+  color: var(--studio-danger);
+  border: 1px solid var(--studio-danger-outline);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1518,19 +1538,19 @@ details pre {
   flex-shrink: 0;
   font-size: 12px;
   padding: 3px 10px;
-  color: var(--red);
-  border-color: rgba(224, 62, 62, 0.3);
+  color: var(--studio-danger);
+  border-color: var(--studio-danger-outline);
 }
 
 .error-banner .ghost-button:hover {
-  background: rgba(224, 62, 62, 0.08);
+  background: var(--studio-danger-tint);
 }
 
 .error-dismiss {
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--red);
+  color: var(--studio-danger);
   font-size: 14px;
   line-height: 1;
   padding: 2px 4px;
@@ -1551,7 +1571,7 @@ details pre {
   display: grid;
   place-items: center;
   padding: 32px;
-  background: var(--bg-body);
+  background: var(--studio-bg);
 }
 
 .splash-card {
@@ -1559,14 +1579,14 @@ details pre {
   padding: 40px 32px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-body);
+  background: rgba(255, 253, 250, 0.92);
   box-shadow: var(--shadow-md);
 }
 
 .splash-logo {
   font-size: 36px;
   margin-bottom: 16px;
-  color: var(--accent);
+  color: var(--studio-primary);
   display: block;
   text-align: center;
 }
@@ -1590,7 +1610,7 @@ details pre {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--studio-primary);
   animation: splashDot 1.2s ease-in-out infinite;
 }
 
@@ -1740,7 +1760,6 @@ details pre {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
@@ -1964,7 +1983,7 @@ details pre {
 }
 
 .cdot.on {
-  background: var(--green);
+  background: var(--studio-success);
 }
 
 /* =========================================================
@@ -2108,86 +2127,6 @@ details pre {
 }
 
 /* =========================================================
-   SKILL ROW + CARDS
-   ========================================================= */
-
-.skill-row {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.skill-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 14px 16px;
-  min-width: 90px;
-  border: 1.5px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-in-out),
-              border-color var(--dur-fast) var(--ease-in-out),
-              box-shadow var(--dur-fast) var(--ease-in-out),
-              transform var(--dur-fast) var(--ease-out);
-  background: var(--bg-body);
-  position: relative;
-}
-
-.skill-card:hover:not(.coming) {
-  border-color: var(--border-default);
-  background: var(--bg-hover);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-}
-
-.skill-card:active:not(.coming) {
-  transform: translateY(0);
-}
-
-.skill-card.active {
-  border-color: var(--accent);
-  background: var(--accent-light);
-}
-
-.skill-card.coming {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.skill-icon {
-  font-size: 22px;
-  line-height: 1;
-  transition: transform var(--dur-normal) var(--ease-out);
-}
-
-.skill-card:hover:not(.coming) .skill-icon,
-.skill-card.active .skill-icon {
-  transform: scale(1.15);
-}
-
-.skill-name {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-primary);
-  text-align: center;
-}
-
-.skill-panel {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  background: var(--bg-body);
-}
-
-.coming-panel {
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-/* =========================================================
    NORMALIZE MODULE
    ========================================================= */
 
@@ -2197,22 +2136,9 @@ details pre {
   gap: 20px;
 }
 
-.skill-sections {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-}
-
-.skill-section-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .section-label {
   font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
   letter-spacing: 0.07em;
   color: var(--text-secondary);
   margin: 0;
@@ -2629,61 +2555,6 @@ details pre {
   margin-top: 8px;
 }
 
-/* =========================================================
-   SETTINGS MODULE
-   ========================================================= */
-
-/* 两栏：左侧内容（分区tab + 表单）| 右侧预览 */
-.settings-module-root {
-  display: grid;
-  grid-template-columns: 1fr 280px;
-  height: 100%;
-  overflow: hidden;
-}
-
-/* ── 分区 tab 横条（在内容区顶部） ── */
-.settings-section-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 0 0 16px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-  margin-bottom: 4px;
-}
-
-.settings-section-tab {
-  padding: 5px 14px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
-  white-space: nowrap;
-}
-
-.settings-section-tab:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.settings-section-tab.active {
-  background: var(--accent-light);
-  color: var(--accent);
-  border-color: rgba(0, 117, 222, 0.2);
-  font-weight: 600;
-}
-
-/* ── 内容区 ── */
-.settings-editor-area {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 24px 28px;
-}
-
 /* 内层可滚动 */
 .settings-editor-inner {
   flex: 1;
@@ -2692,21 +2563,6 @@ details pre {
   flex-direction: column;
   gap: 14px;
   padding-right: 4px;
-}
-
-/* 保存按钮吸底 */
-.settings-save-bar {
-  flex-shrink: 0;
-  padding: 14px 0 0;
-  border-top: 1px solid var(--border-subtle);
-}
-
-/* ── 右栏：预览 ── */
-.settings-preview-area {
-  border-left: 1px solid var(--border-subtle);
-  overflow-y: auto;
-  padding: 20px 16px;
-  background: var(--bg-sidebar);
 }
 
 /* 删除连接按钮 */
@@ -2747,7 +2603,6 @@ details pre {
 .artifact-card-label {
   font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
   padding: 8px 12px;
@@ -2782,7 +2637,6 @@ details pre {
   display: inline-block;
   font-size: 9px;
   font-weight: 600;
-  text-transform: uppercase;
   letter-spacing: 0.06em;
   padding: 2px 5px;
   border-radius: var(--radius-pill);
@@ -2923,25 +2777,25 @@ details pre {
 }
 
 /* 多图网格（插图/漫画）*/
-.multi-image-grid {
+.studio-visual-multi-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
-.multi-image-cell {
+.studio-visual-multi-cell {
   position: relative;
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
 }
 
-.multi-image-cell img {
+.studio-visual-multi-cell img {
   display: block;
   width: 100%;
 }
 
-.multi-image-label {
+.studio-visual-multi-label {
   position: absolute;
   top: 4px;
   left: 4px;
@@ -3300,39 +3154,6 @@ details pre {
 }
 
 /* =========================================================
-   VISUAL MODULE — coming panel
-   ========================================================= */
-
-.coming-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 40px 24px;
-  gap: 10px;
-  text-align: center;
-}
-
-.coming-panel-icon {
-  font-size: 36px;
-  line-height: 1;
-}
-
-.coming-panel-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.coming-panel-desc {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin: 0;
-  max-width: 280px;
-}
-
-/* =========================================================
    PROMPT DETAILS
    ========================================================= */
 
@@ -3463,18 +3284,6 @@ details pre {
 
 @media (max-width: 900px) {
   .library-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .settings-module-root {
-    grid-template-columns: 1fr;
-  }
-
-  .settings-preview-area {
-    display: none;
-  }
-
-  .skill-sections {
     grid-template-columns: 1fr;
   }
 
@@ -3627,7 +3436,6 @@ details pre {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-muted, #999);
-  text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-top: 8px;
 }
@@ -3968,395 +3776,6 @@ details pre {
 }
 
 /* ═══════════════════════════════════════════════════════
-   Skills Module
-   ═══════════════════════════════════════════════════════ */
-
-.skills-layout {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  height: 100%;
-  overflow: hidden;
-}
-
-/* ── 左侧技能列表 ── */
-.skills-sidebar {
-  border-right: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--bg-sidebar);
-}
-
-.skills-sidebar-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 20px 18px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.skills-sidebar-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-
-.skills-sync-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-main);
-  color: var(--text-secondary);
-  font-size: 15px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s, color 0.15s;
-  flex-shrink: 0;
-}
-
-.skills-sync-btn:hover:not(:disabled) {
-  background: var(--accent-light);
-  color: var(--accent);
-  border-color: var(--accent-light-text);
-}
-
-.skills-sync-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.skills-spin {
-  display: inline-block;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.skills-sync-time {
-  padding: 6px 18px;
-  font-size: 11px;
-  color: var(--text-placeholder);
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.skills-empty-hint {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 18px;
-  text-align: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.skills-empty-icon {
-  font-size: 28px;
-  margin-bottom: 4px;
-}
-
-.skills-empty-sub {
-  font-size: 12px;
-  color: var(--text-placeholder);
-  line-height: 1.5;
-}
-
-.skills-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.skill-card {
-  border-radius: var(--radius-md);
-  padding: 11px 12px;
-  cursor: pointer;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  transition: background 0.12s;
-}
-
-.skill-card:hover {
-  background: var(--bg-hover);
-}
-
-.skill-card-active {
-  background: var(--accent-light);
-}
-
-.skill-card-active .skill-card-name {
-  color: var(--accent);
-}
-
-.skill-card-icon {
-  font-size: 20px;
-  line-height: 1;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.skill-card-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.skill-card-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  line-height: 1.3;
-  margin-bottom: 3px;
-}
-
-.skill-card-desc {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.skill-category-badge {
-  display: inline-block;
-  margin-top: 5px;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 10px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-}
-
-/* ── 右侧详情 ── */
-.skills-main {
-  overflow-y: auto;
-  padding: 28px 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.skills-detail-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.skills-detail-icon {
-  font-size: 36px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.skills-detail-name {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.5px;
-  line-height: 1.2;
-  margin-bottom: 4px;
-}
-
-.skills-detail-desc {
-  font-size: 14px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-/* ── 步骤列表 ── */
-.skill-step-section {
-  background: var(--bg-main);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.skill-step-section-title {
-  padding: 14px 18px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.skill-step-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.skill-step-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--border-subtle);
-  transition: background 0.1s;
-}
-
-.skill-step-item:last-child {
-  border-bottom: none;
-}
-
-.skill-step-num {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  transition: background 0.15s, color 0.15s;
-}
-
-.skill-step-pending .skill-step-num {
-  background: var(--bg-hover);
-  color: var(--text-placeholder);
-}
-
-.skill-step-running .skill-step-num {
-  background: rgba(0, 117, 222, 0.12);
-  color: var(--accent);
-}
-
-.skill-step-done .skill-step-num {
-  background: rgba(15, 123, 108, 0.12);
-  color: var(--green);
-}
-
-.skill-step-failed .skill-step-num {
-  background: rgba(235, 87, 87, 0.12);
-  color: var(--red);
-}
-
-.skill-step-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.skill-step-type-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.skill-step-param {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.skill-step-error {
-  font-size: 11px;
-  color: var(--red);
-  flex-basis: 100%;
-  margin-top: 2px;
-}
-
-/* ── 进度条 ── */
-.skill-run-progress {
-  background: var(--bg-main);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: 16px 18px;
-}
-
-.skill-run-progress-bar {
-  height: 6px;
-  background: var(--bg-hover);
-  border-radius: 3px;
-  overflow: hidden;
-  margin-bottom: 10px;
-}
-
-.skill-run-progress-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 3px;
-  transition: width 0.4s ease;
-}
-
-.skill-run-progress-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-/* ── 运行面板 ── */
-.skill-run-panel {
-  background: var(--bg-main);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.skill-run-panel-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.skill-run-no-project {
-  font-size: 13px;
-  color: var(--text-placeholder);
-}
-
-.skill-project-select {
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-main);
-  color: var(--text-primary);
-  font-size: 13px;
-  outline: none;
-  cursor: pointer;
-  transition: border-color 0.15s;
-}
-
-.skill-project-select:focus {
-  border-color: var(--accent);
-}
-
-.skill-project-select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.skill-run-btn {
-  align-self: flex-start;
-  margin-top: 4px;
-}
-
 /* ── Visual Artifacts Panel ──────────────────────────────────── */
 .artifacts-panel {
   width: 72px;
@@ -4517,8 +3936,8 @@ details pre {
   font-size: 14px;
   font-weight: 600;
   color: var(--studio-text-primary);
-  flex-shrink: 0;
-  max-width: 220px;
+  flex: 0 1 220px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4661,7 +4080,6 @@ details pre {
 .studio-next-step-card__hint {
   font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
   opacity: 0.85;
 }
 
@@ -4842,7 +4260,6 @@ details pre {
   margin: 0;
   font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--studio-text-muted);
   font-weight: 600;
 }
@@ -4857,6 +4274,11 @@ details pre {
   padding: 10px 8px;
   font-size: 13px;
   color: var(--studio-text-muted);
+}
+
+.studio-visual-rail__hint-title {
+  margin-bottom: 8px;
+  color: var(--studio-text-primary);
 }
 
 /* 图片类型卡 */
@@ -4945,7 +4367,7 @@ details pre {
 }
 
 .studio-visual-preview-canvas .art-frame,
-.studio-visual-preview-canvas .multi-image-grid {
+.studio-visual-preview-canvas .studio-visual-multi-grid {
   max-width: 100%;
   max-height: 100%;
 }
@@ -5021,6 +4443,20 @@ details pre {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.studio-visual-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--studio-text-primary);
+}
+
+.studio-visual-extra-input,
+.studio-visual-provider-select {
+  width: 100%;
 }
 
 .studio-visual-params__actions {
@@ -5099,6 +4535,25 @@ details pre {
   cursor: not-allowed;
 }
 
+.studio-btn-ghost-sm {
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--studio-text-secondary);
+  background: transparent;
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-sm);
+}
+
+.studio-btn-ghost-sm:hover:not(:disabled) {
+  background: rgba(124, 111, 242, 0.06);
+  color: var(--studio-text-primary);
+}
+
+.studio-btn-ghost-sm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ── 底部横条 ── */
 .studio-visual-bottom {
   display: flex;
@@ -5118,7 +4573,6 @@ details pre {
 .studio-visual-bottom__label {
   font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--studio-text-muted);
   font-weight: 600;
 }
@@ -5172,7 +4626,6 @@ details pre {
 .studio-library-rail__label {
   font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--studio-text-muted);
   font-weight: 600;
   margin: 0;
@@ -6240,7 +5693,6 @@ details pre {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--studio-text-muted);
 }
 
@@ -6586,8 +6038,8 @@ details pre {
 .studio-publish-auto__badge {
   padding: 2px 8px;
   font-size: 11px;
-  color: var(--studio-accent);
-  background: var(--studio-accent-tint);
+  color: var(--studio-primary);
+  background: var(--studio-primary-tint);
   border-radius: 9999px;
 }
 
@@ -6862,6 +6314,35 @@ details pre {
 .studio-skills-empty-center__sub {
   font-size: 13px;
   color: var(--studio-text-muted);
+}
+
+.studio-visual-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  gap: 10px;
+  text-align: center;
+}
+
+.studio-visual-loading__icon {
+  font-size: 36px;
+  line-height: 1;
+}
+
+.studio-visual-loading__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+}
+
+.studio-visual-loading__desc {
+  margin: 0;
+  max-width: 280px;
+  font-size: 13px;
+  color: var(--studio-text-secondary);
 }
 
 .studio-skills-detail-header {
@@ -7203,4 +6684,60 @@ details pre {
   .studio-settings-shell {
     grid-template-columns: 1fr;
   }
+}
+
+.studio-confirm-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.studio-confirm-dialog__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(36, 32, 52, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.studio-confirm-dialog__panel {
+  position: relative;
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  background: rgba(255, 253, 250, 0.96);
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-lg);
+  box-shadow: var(--studio-shadow-strong);
+}
+
+.studio-confirm-dialog__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+}
+
+.studio-confirm-dialog__message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--studio-text-secondary);
+}
+
+.studio-confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.studio-confirm-dialog__actions .studio-btn-primary-lg,
+.studio-confirm-dialog__actions .studio-btn-outline {
+  min-width: 110px;
 }

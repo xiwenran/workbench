@@ -114,6 +114,7 @@ export function ImportModule(props: {
               rows={12}
               value={props.sourceText}
               onChange={(event) => props.onSourceTextChange(event.target.value)}
+              maxLength={50000}
               placeholder="在这里粘贴文章、提纲或文稿内容…"
             />
           </div>
@@ -206,14 +207,14 @@ export function ImportModule(props: {
               className="studio-import-input"
               value={props.sourceUrl}
               onChange={(event) => props.onSourceUrlChange(event.target.value)}
-              placeholder="https://x.com/user/status/..."
+              placeholder="https://x.com/用户名/帖子编号"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !primaryDisabled) primaryOnClick();
               }}
             />
             {props.sourceUrl.trim() && !isXPostUrl(props.sourceUrl) && (
               <p className="studio-import-hint is-warn">
-                请粘贴完整的 X 帖子链接（包含 /status/）
+                请粘贴单条公开帖子的完整链接
               </p>
             )}
             <p className="studio-import-hint">
