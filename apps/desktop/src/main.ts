@@ -127,7 +127,7 @@ function createWindow() {
   });
 
   if (isDev) {
-    void win.loadURL("http://localhost:5173");
+    void win.loadURL("http://localhost:5273");
   } else {
     void win.loadFile(path.resolve(currentDir, "../renderer/index.html"));
   }

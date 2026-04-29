@@ -14,7 +14,7 @@
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
     "dev:renderer": "vite --config apps/desktop/vite.config.ts",
     "dev:main": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
-    "dev:electron": "wait-on tcp:5173 file:dist/apps/desktop/src/main.js && electron .",
+    "dev:electron": "wait-on tcp:5273 file:dist/apps/desktop/src/main.js && electron .",
     "build": "npm run build:renderer && npm run build:main",
     "build:renderer": "vite build --config apps/desktop/vite.config.ts",
     "build:main": "tsc -p tsconfig.build.json",
