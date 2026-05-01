@@ -4,6 +4,7 @@ import type { BootstrapState } from "../../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { SettingsEditor } from "../SettingsEditor.js";
 import { SettingsPreviewPanel } from "../SettingsPreviewPanel.js";
+import { APP_VERSION } from "../../lib/app-version.js";
 
 export function SettingsModule(props: {
   bootstrap: BootstrapState | null;
@@ -82,6 +83,9 @@ export function SettingsModule(props: {
           />
         </div>
         <div className="studio-settings-footer">
+          <span className="studio-settings-version" title="应用版本与构建提交">
+            {APP_VERSION}
+          </span>
           <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
             保存设置
           </button>

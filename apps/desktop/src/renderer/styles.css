@@ -6659,9 +6659,17 @@ details pre {
 
 .studio-settings-footer {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
   padding: 4px 2px;
+}
+
+.studio-settings-version {
+  font-size: 12px;
+  color: var(--studio-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.02em;
 }
 
 .studio-settings-save {
