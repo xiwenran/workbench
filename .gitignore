@@ -7,3 +7,6 @@ apps/desktop/dist
 apps/desktop/.vite
 coverage
 .superpowers
+.echo/
+.claude/
+apps/desktop/src/renderer/lib/build-info.json

@@ -1,11 +1,19 @@
 export type ProjectStatus = "draft" | "active" | "missing";
 
+export interface ProjectGroup {
+  id: string;
+  name: string;
+  sortOrder: number;
+  createdAt: string;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
   path: string;
   status: ProjectStatus;
   primaryLanguage: string;
+  groupId?: string | null;
   createdAt: string;
   updatedAt: string;
   lastOpenedAt: string;
@@ -118,6 +126,7 @@ export interface ChatRequest {
   content: string;
   targetLanguage: string;
   mode: "quick" | "standard" | "refined";
+  extraRequirements?: string;
 }
 
 export interface ChatResponse {

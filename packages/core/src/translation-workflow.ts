@@ -15,6 +15,7 @@ interface TranslationWorkflowInput {
   sourceLanguage: string;
   targetLanguage: string;
   mode: "quick" | "standard" | "refined";
+  extraRequirements?: string;
 }
 
 interface TranslationRunResult {
@@ -66,7 +67,8 @@ export class TranslationWorkflow {
         this.#provider.chat({
           content: chunk,
           targetLanguage: input.targetLanguage,
-          mode: input.mode
+          mode: input.mode,
+          extraRequirements: input.extraRequirements
         })
       )
     );

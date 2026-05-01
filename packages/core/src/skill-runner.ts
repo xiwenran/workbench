@@ -43,6 +43,7 @@ export interface SkillServiceAdapter {
     projectId: string;
     providerId?: string;
     aspectRatio?: string;
+    extraRequirements?: string;
   }): Promise<{ imagePaths: string[]; promptFilePaths: string[] }>;
 
   exportHtml(input: { projectId: string }): Promise<{ outputPath: string }>;

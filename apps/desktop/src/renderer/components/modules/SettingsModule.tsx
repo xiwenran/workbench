@@ -4,6 +4,7 @@ import type { BootstrapState } from "../../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { SettingsEditor } from "../SettingsEditor.js";
 import { SettingsPreviewPanel } from "../SettingsPreviewPanel.js";
+import { APP_VERSION } from "../../lib/app-version.js";
 
 export function SettingsModule(props: {
   bootstrap: BootstrapState | null;
@@ -44,16 +45,16 @@ export function SettingsModule(props: {
   ];
 
   return (
-    <div className="settings-module-root">
+    <div className="studio-settings-shell">
 
       {/* 中栏：分区 tab + 表单内容 */}
-      <div className="settings-editor-area">
+      <div className="studio-settings-editor">
         {/* 分区 tab 横条 */}
-        <div className="settings-section-tabs">
+        <div className="studio-settings-tabs">
           {SECTIONS.map((s) => (
             <button
               key={s.id}
-              className={`settings-section-tab${visibleSection === s.id ? " active" : ""}`}
+              className={`studio-settings-tab${visibleSection === s.id ? " is-active" : ""}`}
               onClick={() => props.onSectionChange(s.id)}
             >
               {s.label}
@@ -61,33 +62,38 @@ export function SettingsModule(props: {
           ))}
         </div>
 
-        <SettingsEditor
-          activeSection={visibleSection}
-          bootstrap={props.bootstrap}
-          settingsDraft={props.settingsDraft}
-          onSettingsChange={props.onSettingsChange}
-          onPickProjectDirectory={props.onPickProjectDirectory}
-          onApplyProviderPreset={props.onApplyProviderPreset}
-          onApplyImageProviderPreset={props.onApplyImageProviderPreset}
-          onProviderChange={props.onProviderChange}
-          onImageProviderChange={props.onImageProviderChange}
-          onImagineRunnerChange={props.onImagineRunnerChange}
-          onExtensionChange={props.onExtensionChange}
-          onAddProvider={props.onAddProvider}
-          onAddImageProvider={props.onAddImageProvider}
-          onAddExtension={props.onAddExtension}
-          onRemoveProvider={props.onRemoveProvider}
-          onRemoveImageProvider={props.onRemoveImageProvider}
-        />
-        <div className="settings-save-bar">
-          <button className="primary-button" onClick={props.onSaveSettings}>
+        <div className="studio-settings-panel">
+          <SettingsEditor
+            activeSection={visibleSection}
+            bootstrap={props.bootstrap}
+            settingsDraft={props.settingsDraft}
+            onSettingsChange={props.onSettingsChange}
+            onPickProjectDirectory={props.onPickProjectDirectory}
+            onApplyProviderPreset={props.onApplyProviderPreset}
+            onApplyImageProviderPreset={props.onApplyImageProviderPreset}
+            onProviderChange={props.onProviderChange}
+            onImageProviderChange={props.onImageProviderChange}
+            onImagineRunnerChange={props.onImagineRunnerChange}
+            onExtensionChange={props.onExtensionChange}
+            onAddProvider={props.onAddProvider}
+            onAddImageProvider={props.onAddImageProvider}
+            onAddExtension={props.onAddExtension}
+            onRemoveProvider={props.onRemoveProvider}
+            onRemoveImageProvider={props.onRemoveImageProvider}
+          />
+        </div>
+        <div className="studio-settings-footer">
+          <span className="studio-settings-version" title="应用版本与构建提交">
+            {APP_VERSION}
+          </span>
+          <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
             保存设置
           </button>
         </div>
       </div>
 
       {/* 右栏：预览 */}
-      <div className="settings-preview-area">
+      <div className="studio-settings-preview">
         <SettingsPreviewPanel
           bootstrap={props.bootstrap}
           settingsDraft={props.settingsDraft}

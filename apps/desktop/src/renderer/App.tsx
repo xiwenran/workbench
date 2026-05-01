@@ -5,7 +5,7 @@ import type {
   ImageProviderSecretConfig,
   ProviderSecretConfig
 } from "../../../../packages/core/src/types.js";
-import type { BootstrapState } from "../shared/contracts.js";
+import type { BootstrapState, ProjectGroup } from "../shared/contracts.js";
 import type { SettingsSection } from "./lib/helpers.js";
 import {
   defaultImageProviderLabel,
@@ -34,7 +34,17 @@ import { VisualModule } from "./components/modules/VisualModule.js";
 import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import SkillsModule from "./components/modules/SkillsModule.js";
+import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import type { SkillRunProgress, WorkbenchSkill } from "../shared/contracts.js";
+import { ProjectWorkflowBar } from "./components/ProjectWorkflowBar.js";
+import { ModuleRightPanel } from "./components/ModuleRightPanel.js";
+import { ProjectSummaryCard } from "./components/ProjectSummaryCard.js";
+import { NextStepCard } from "./components/NextStepCard.js";
+import { deriveProjectStage, getNextStepAction, type NextStepModule } from "../shared/project-stage.js";
+import {
+  createDraftImageProviderId,
+  createDraftProviderId
+} from "./lib/studio-copy.js";
 
 type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "skills" | "settings";
 type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
@@ -51,6 +61,7 @@ const MODULES: { id: AppModule; icon: string; label: string }[] = [
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
+  const [groups, setGroups] = useState<ProjectGroup[]>([]);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
@@ -60,10 +71,17 @@ export function App() {
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const toastTimerRef = useRef<number | null>(null);
 
   function showToast(msg: string) {
     setToast(msg);
-    setTimeout(() => setToast(""), 2400);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast("");
+      toastTimerRef.current = null;
+    }, 2400);
   }
 
   // Content
@@ -96,6 +114,8 @@ export function App() {
   const [visualCardCount, setVisualCardCount] = useState("6");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
+  const [visualHistory, setVisualHistory] = useState<VisualHistoryItem[]>([]);
+  const [activeHistoryTimestamp, setActiveHistoryTimestamp] = useState<number | null>(null);
   const [catalogDimensions, setCatalogDimensions] = useState<
     Record<string, Record<string, string>>
   >(() => {
@@ -133,6 +153,14 @@ export function App() {
     }
   }, [catalogAspectRatios]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   function setCatalogDimension(skillName: string, key: string, value: string) {
     setCatalogDimensions((current) => ({
       ...current,
@@ -167,7 +195,6 @@ export function App() {
 
   // Publish / export
   const [htmlExportPath, setHtmlExportPath] = useState("");
-  const [pptxExportPath, setPptxExportPath] = useState("");
   const [exportLanguage, setExportLanguage] = useState("source");
 
   // Settings
@@ -192,6 +219,7 @@ export function App() {
     const next = await workbenchApi.bootstrap();
     startTransition(() => {
       setBootstrap(next);
+      setGroups(next.groups ?? []);
       setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
       setTranslationProviderId((current) => current || initialProviderId(next.settings));
       setVisualProviderId((current) => current || initialImageProviderId(next.settings));
@@ -203,6 +231,21 @@ export function App() {
       });
     });
     return next;
+  }
+
+  function updateBootstrapProjects(
+    updater: (projects: BootstrapState["projects"]) => BootstrapState["projects"]
+  ) {
+    setBootstrap((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return {
+        ...current,
+        projects: updater(current.projects)
+      };
+    });
   }
 
   async function hydrateProjectPreview(projectId: string, bootstrap_: BootstrapState | null) {
@@ -364,7 +407,7 @@ export function App() {
       if (next.settings.projectRoot.trim()) {
         setActiveModule("library");
       }
-      showToast("设置已保存 ✓");
+      showToast("设置已保存");
     });
   }
 
@@ -377,7 +420,60 @@ export function App() {
       await refreshBootstrap(project.id);
       setSelectedProjectId(project.id);
       setActiveModule("import");
-      showToast(`「${newProjectName}」已创建 ✓`);
+      showToast(`「${newProjectName}」已创建`);
+    });
+  }
+
+  async function handleCreateGroup(name: string) {
+    const nextName = name.trim();
+    if (!nextName) {
+      return;
+    }
+
+    await withBusy("正在创建分类", async () => {
+      const group = await getWorkbenchApi().createProjectGroup({ name: nextName });
+      setGroups((current) => [...current, group]);
+      showToast(`分类「${nextName}」已创建`);
+    });
+  }
+
+  async function handleRenameGroup(id: string, name: string) {
+    const nextName = name.trim();
+    if (!nextName) {
+      return;
+    }
+
+    await withBusy("正在重命名分类", async () => {
+      await getWorkbenchApi().renameProjectGroup({ id, name: nextName });
+      setGroups((current) =>
+        current.map((group) => (group.id === id ? { ...group, name: nextName } : group))
+      );
+      showToast("分类已重命名");
+    });
+  }
+
+  async function handleDeleteGroup(id: string) {
+    await withBusy("正在删除分类", async () => {
+      await getWorkbenchApi().deleteProjectGroup({ id });
+      setGroups((current) => current.filter((group) => group.id !== id));
+      updateBootstrapProjects((projects) =>
+        projects.map((project) =>
+          project.groupId === id ? { ...project, groupId: null } : project
+        )
+      );
+      showToast("分类已删除");
+    });
+  }
+
+  async function handleMoveToGroup(projectId: string, groupId: string | null) {
+    await withBusy("正在移动项目", async () => {
+      await getWorkbenchApi().moveProjectToGroup({ projectId, groupId });
+      updateBootstrapProjects((projects) =>
+        projects.map((project) =>
+          project.id === projectId ? { ...project, groupId } : project
+        )
+      );
+      showToast(groupId ? "项目已移动到分类" : "项目已移到未分类");
     });
   }
 
@@ -396,22 +492,32 @@ export function App() {
   }
 
   function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible") {
+    const nextProvider = {
+      ...buildProviderPreset(template, 0),
+      id: createDraftProviderId()
+    };
+
     setSettingsDraft((current) => {
       const nextProviders = [...current.providers];
-      nextProviders[0] = buildProviderPreset(template, 0);
+      nextProviders[0] = nextProvider;
       return { ...current, providers: nextProviders };
     });
-    setTranslationProviderId("provider-1");
+    setTranslationProviderId(nextProvider.id);
     setActiveSettingsSection("llm");
   }
 
   function applyImageProviderPreset(template: "google-gemini" | "openai-images" | "openai-compatible") {
+    const nextProvider = {
+      ...buildImageProviderPreset(template, 0),
+      id: createDraftImageProviderId()
+    };
+
     setSettingsDraft((current) => {
       const nextProviders = [...current.imageProviders];
-      nextProviders[0] = buildImageProviderPreset(template, 0);
+      nextProviders[0] = nextProvider;
       return { ...current, imageProviders: nextProviders };
     });
-    setVisualProviderId("image-provider-1");
+    setVisualProviderId(nextProvider.id);
     setActiveSettingsSection("image");
   }
 
@@ -455,7 +561,7 @@ export function App() {
       const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
       setNormalizedPreview(normalized);
       await refreshBootstrap(selectedProjectId);
-      showToast("YouTube 字幕导入成功 ✓");
+      showToast("YouTube 字幕导入成功");
       setActiveModule("normalize");
     });
   }
@@ -470,7 +576,7 @@ export function App() {
       const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
       setNormalizedPreview(normalized);
       await refreshBootstrap(selectedProjectId);
-      showToast("X 帖子导入成功 ✓");
+      showToast("X 帖子导入成功");
       setActiveModule("normalize");
     });
   }
@@ -494,24 +600,25 @@ export function App() {
         emphasis: enhanceEmphasis
       });
       setEnhancedPreview(result.text);
-      showToast("格式化完成 ✓");
+      showToast("格式化完成");
     });
   }
 
-  async function handleTranslate() {
+  async function handleTranslate(extraRequirements?: string) {
     if (!selectedProjectId || !translationProviderId) return;
     await withBusy("正在翻译内容", async () => {
       const result = await getWorkbenchApi().translateProject({
         projectId: selectedProjectId,
         providerId: translationProviderId,
         targetLanguage: translationLanguage,
-        mode: translationMode
+        mode: translationMode,
+        extraRequirements: extraRequirements?.trim() || undefined
       });
       const translated = await getWorkbenchApi().readTextFile(result.outputPath);
       setTranslationPreview(translated);
       setExportLanguage(translationLanguage);
       await refreshBootstrap(selectedProjectId);
-      showToast("翻译完成 ✓");
+      showToast("翻译完成");
     });
   }
 
@@ -539,7 +646,7 @@ export function App() {
       setVisualImagePath(result.imagePath);
       setVisualImagePaths(result.imagePaths);
       await refreshBootstrap(selectedProjectId);
-      showToast("图片生成成功 ✓");
+      showToast("图片生成成功");
       setActiveModule("publish");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -558,26 +665,13 @@ export function App() {
       });
       setHtmlExportPath(result.outputPath);
       await refreshBootstrap(selectedProjectId);
-      showToast("网页已导出 ✓");
-    });
-  }
-
-  async function handleExportPptx() {
-    if (!selectedProjectId) return;
-    await withBusy("正在导出幻灯片...", async () => {
-      const result = await getWorkbenchApi().exportPptx({
-        projectId: selectedProjectId,
-        language: exportLanguage === "source" ? undefined : exportLanguage
-      });
-      setPptxExportPath(result.outputPath);
-      await refreshBootstrap(selectedProjectId);
-      showToast("幻灯片已导出 ✓");
+      showToast("网页已导出");
     });
   }
 
   // autoPublish toggle 防抖：避免快速连点多次 saveSettings
   const autoPublishSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function useAutoPublishChange(enabled: boolean) {
+  function handleAutoPublishChange(enabled: boolean) {
     const next = { ...settingsDraft, autoPublish: enabled };
     setSettingsDraft(next);
     if (autoPublishSaveTimer.current) clearTimeout(autoPublishSaveTimer.current);
@@ -594,23 +688,23 @@ export function App() {
       x: {
         url: "https://x.com/compose/post",
         copy: content.slice(0, 280),
-        toast: "已复制内容（280字限制），正在打开 X ✓"
+        toast: "已复制内容（280 字限制），正在打开 X"
       },
       wechat: {
         url: "https://mp.weixin.qq.com/",
         copy: content,
-        toast: "已复制正文，正在打开微信公众号后台 ✓"
+        toast: "已复制正文，正在打开微信公众号后台"
       },
       weibo: {
         url: "https://weibo.com/",
         copy: content.slice(0, 2000),
-        toast: "已复制内容，正在打开微博 ✓"
+        toast: "已复制内容，正在打开微博"
       }
     };
 
-    // 实验性自动发布：用 Chrome CDP 自动填写表单（--submit 默认 false，不自动发布）
+    // 实验性自动发布：通过浏览器连接自动填写表单，默认不自动提交。
     if (settingsDraft.autoPublish && selectedProjectId) {
-      showToast("正在用 Chrome 自动填写内容...");
+      showToast("正在连接浏览器并自动填写内容...");
       try {
         const result = await getWorkbenchApi().publishToPlatform({
           projectId: selectedProjectId,
@@ -619,7 +713,7 @@ export function App() {
           imagePath: visualImagePath || undefined
         });
         if (result.mode === "cli") {
-          showToast(`已在 Chrome 中自动填写，请检查后手动点击发布 ✓`);
+          showToast("已在浏览器中自动填写，请检查后手动点击发布");
           return;
         }
       } catch {
@@ -641,7 +735,7 @@ export function App() {
       const result = await getWorkbenchApi().compressImage({ imagePath: visualImagePath });
       const saved = Math.round((1 - result.compressedSize / result.originalSize) * 100);
       setVisualImagePath(result.outputPath);
-      showToast(`压缩完成，节省 ${saved}% ✓`);
+      showToast(`压缩完成，节省 ${saved}%`);
     });
   }
 
@@ -651,7 +745,7 @@ export function App() {
       const result = await getWorkbenchApi().syncSkills();
       setSkills(result.skills);
       setLastSyncedAt(new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }));
-      showToast(`同步完成，共 ${result.count} 个技能 ✓`);
+      showToast(`同步完成，共 ${result.count} 个技能`);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(humanizeErrorMessage(message));
@@ -665,7 +759,7 @@ export function App() {
     setSkillProgress([]);
     try {
       await getWorkbenchApi().runSkill({ skillId, projectId });
-      showToast("技能运行完成 ✓");
+      showToast("技能运行完成");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(humanizeErrorMessage(message));
@@ -735,6 +829,21 @@ export function App() {
   const readyProviderCount = bootstrap?.environment.providers.readyCount ?? 0;
   const readyImageProviderCount = bootstrap?.environment.imageProviders.readyCount ?? 0;
 
+  const derivedStage = deriveProjectStage({
+    hasImportedSource: Boolean(sourceText || pickedFilePath || sourceUrl || normalizedPreview),
+    hasNormalized: Boolean(normalizedPreview),
+    hasTranslated: Boolean(translationPreview),
+    hasVisual: Boolean(visualImagePath) || visualImagePaths.length > 0,
+    hasPublished: Boolean(htmlExportPath)
+  });
+
+  const selectedProjectName =
+    bootstrap?.projects.find((p) => p.id === selectedProjectId)?.name ?? "";
+
+  function handleGotoModule(module: NextStepModule) {
+    setActiveModule(module);
+  }
+
   const selectedImageProviderDraft =
     settingsDraft.imageProviders.find((p) => p.id === visualProviderId) ??
     settingsDraft.imageProviders[0] ??
@@ -755,7 +864,7 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${activeModule === "visual" ? " app-shell--immersive" : ""}`}>
       <nav className="module-rail">
         {MODULES.map((m) => (
           <button
@@ -793,10 +902,17 @@ export function App() {
           </div>
         )}
 
+        <ProjectWorkflowBar
+          projectName={selectedProjectName}
+          stage={derivedStage}
+          onGotoModule={handleGotoModule}
+        />
+
         <div className={`module-content${["visual","publish","skills","settings"].includes(activeModule) ? " module-flush" : ""}`} key={activeModule}>
           {activeModule === "library" && (
             <LibraryModule
               bootstrap={bootstrap}
+              groups={groups}
               selectedProjectId={selectedProjectId}
               search={search}
               newProjectName={newProjectName}
@@ -806,12 +922,17 @@ export function App() {
               onSearchChange={setSearch}
               onNewProjectNameChange={setNewProjectName}
               onCreateProject={() => void handleCreateProject()}
+              onCreateGroup={(name) => void handleCreateGroup(name)}
+              onRenameGroup={(id, name) => void handleRenameGroup(id, name)}
+              onDeleteGroup={(id) => void handleDeleteGroup(id)}
+              onMoveToGroup={(projectId, groupId) => void handleMoveToGroup(projectId, groupId)}
               onSelectProject={setSelectedProjectId}
               onRevealProject={(path) => void getWorkbenchApi().revealPath(path)}
               onGoImport={() => setActiveModule("import")}
               onGoNormalize={() => setActiveModule("normalize")}
               onGoVisual={() => setActiveModule("visual")}
               onGoPublish={() => setActiveModule("publish")}
+              onGotoModule={handleGotoModule}
             />
           )}
 
@@ -830,6 +951,7 @@ export function App() {
               onIngestSource={() => void handleIngestSource()}
               onIngestYoutube={(url) => void handleIngestYoutube(url)}
               onIngestX={(url) => void handleIngestX(url)}
+              onGotoModule={handleGotoModule}
             />
           )}
 
@@ -846,10 +968,10 @@ export function App() {
               onTranslationProviderChange={setTranslationProviderId}
               onTranslationLanguageChange={setTranslationLanguage}
               onTranslationModeChange={setTranslationMode}
-              onTranslate={() => void handleTranslate()}
+              onTranslate={(extra) => void handleTranslate(extra)}
               onCopyNormalized={() => {
                 void navigator.clipboard.writeText(normalizedPreview);
-                showToast("已复制正文到剪贴板 ✓");
+                showToast("已复制正文到剪贴板");
               }}
               enhancedPreview={enhancedPreview}
               enhanceQuotes={enhanceQuotes}
@@ -859,6 +981,7 @@ export function App() {
               onEnhanceSpacingChange={setEnhanceSpacing}
               onEnhanceEmphasisChange={setEnhanceEmphasis}
               onEnhance={() => void handleEnhance()}
+              onGotoModule={handleGotoModule}
             />
           )}
 
@@ -872,6 +995,8 @@ export function App() {
               visualImagePaths={visualImagePaths}
               visualPreviewPath={visualPreviewPath}
               visualPromptPreview={visualPromptPreview}
+              visualHistory={visualHistory}
+              activeHistoryTimestamp={activeHistoryTimestamp}
               articleContext={normalizedPreview}
               catalogDimensions={catalogDimensions}
               catalogAspectRatios={catalogAspectRatios}
@@ -885,6 +1010,9 @@ export function App() {
               onCatalogVisualGenerated={({ imagePaths, promptFilePaths }) => {
                 setVisualImagePaths(imagePaths);
                 setVisualImagePath(imagePaths[0] ?? "");
+                const timestamp = Date.now();
+                setVisualHistory((prev) => [...prev, { imagePaths, kind: visualKind, timestamp }]);
+                setActiveHistoryTimestamp(timestamp);
                 void (async () => {
                   const promptPath = promptFilePaths[0];
                   if (!promptPath) {
@@ -900,10 +1028,16 @@ export function App() {
                 })();
                 void refreshBootstrap(selectedProjectId);
               }}
+              onSelectHistoryItem={(item) => {
+                setVisualImagePaths(item.imagePaths);
+                setVisualImagePath(item.imagePaths[0] ?? "");
+                setActiveHistoryTimestamp(item.timestamp);
+              }}
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onBusyChange={setBusyLabel}
               onCompressImage={() => void handleCompressImage()}
+              onGotoModule={handleGotoModule}
             />
           )}
 
@@ -916,17 +1050,15 @@ export function App() {
               translationLanguage={translationLanguage}
               visualImagePath={visualImagePath}
               htmlExportPath={htmlExportPath}
-              pptxExportPath={pptxExportPath}
               exportLanguage={exportLanguage}
               onSelectProject={setSelectedProjectId}
               onExportLanguageChange={setExportLanguage}
               onExportHtml={() => void handleExportHtml()}
-              onExportPptx={() => void handleExportPptx()}
               onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
               onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
               onShowToast={showToast}
               autoPublish={settingsDraft.autoPublish ?? false}
-              onAutoPublishChange={useAutoPublishChange}
+              onAutoPublishChange={handleAutoPublishChange}
               onPublishTo={(platform) => void handlePublishTo(platform)}
             />
           )}
@@ -994,6 +1126,45 @@ export function App() {
           )}
         </div>
       </main>
+
+      {activeModule !== "visual" && selectedProjectId && (
+        <ModuleRightPanel>
+          <ProjectSummaryCard
+            projectName={selectedProjectName}
+            stage={derivedStage}
+            counts={{
+              normalizedChars: normalizedPreview.length,
+              translatedChars: translationPreview.length,
+              visualCount: visualImagePaths.length || (visualImagePath ? 1 : 0),
+              exported: Boolean(htmlExportPath)
+            }}
+          />
+          {activeModule === "library" && selectedProjectId && (() => {
+            const selected = bootstrap?.projects.find((p) => p.id === selectedProjectId);
+            const projectPath = selected?.path ?? "";
+            const nextAction = getNextStepAction(derivedStage);
+            return (
+              <>
+                <NextStepCard
+                  action={nextAction}
+                  onTrigger={() => handleGotoModule(nextAction.module)}
+                />
+                <button
+                  className="studio-library-reveal-btn"
+                  disabled={!projectPath}
+                  onClick={() => {
+                    if (projectPath) {
+                      void getWorkbenchApi().revealPath(projectPath);
+                    }
+                  }}
+                >
+                  在访达中打开
+                </button>
+              </>
+            );
+          })()}
+        </ModuleRightPanel>
+      )}
     </div>
   );
 }

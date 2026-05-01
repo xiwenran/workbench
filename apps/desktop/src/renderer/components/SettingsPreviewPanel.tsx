@@ -71,6 +71,7 @@ export function SettingsPreviewPanel(props: {
             rows={4}
             value={props.settingsTestPrompt}
             onChange={(event) => props.onSettingsTestPromptChange(event.target.value)}
+            maxLength={300}
           />
           <button className="primary-button" onClick={props.onGenerateSettingsTestImage}>
             生成测试图

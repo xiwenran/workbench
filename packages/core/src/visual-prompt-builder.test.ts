@@ -24,9 +24,9 @@ test("buildVisualPrompt builds a cover prompt with selected dimensions and defau
 
   assert.equal(result.aspectRatio, "16:9");
   assert.match(result.prompt, /## User Selected Dimensions/);
-  assert.match(result.prompt, /Type: 视觉主图 \(hero\)/);
-  assert.match(result.prompt, /Palette: 暖调 \(warm\)/);
-  assert.match(result.prompt, /Rendering: 扁平矢量 \(flat-vector\)/);
+  assert.match(result.prompt, /类型: 视觉主图 \(hero\)/);
+  assert.match(result.prompt, /色调: 暖调 \(warm\)/);
+  assert.match(result.prompt, /渲染风格: 扁平矢量 \(flat-vector\)/);
   assert.match(result.prompt, /## Article Context/);
 });
 

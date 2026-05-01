@@ -1,11 +1,13 @@
 import type { ChangeEvent } from "react";
 
 import type { SkillCatalog } from "../../../../../packages/core/src/skill-catalog-types.js";
+import { VisualOptionPicker } from "./VisualOptionPicker.js";
 
 export interface VisualCatalogFormProps {
   catalog: SkillCatalog;
   values: Record<string, string>;
   aspectRatio: string;
+  screenshotBase?: string;
   onValueChange: (key: string, value: string) => void;
   onAspectRatioChange: (value: string) => void;
   disabled?: boolean;
@@ -16,6 +18,7 @@ export function VisualCatalogForm({
   catalog,
   values,
   aspectRatio,
+  screenshotBase,
   onValueChange,
   onAspectRatioChange,
   disabled,
@@ -43,27 +46,37 @@ export function VisualCatalogForm({
               {dim.label}
               {dim.required ? <span className="field-required"> *</span> : null}
             </label>
-            <select
-              id={`catalog-${dim.key}`}
-              className={`field-input${hasError ? " has-error" : ""}`}
-              value={rawValue}
-              disabled={disabled}
-              onChange={handleSelect(dim.key)}
-              style={hasError ? { borderColor: "#d9534f" } : undefined}
-            >
-              <option value="">请选择</option>
-              {dim.options.map((opt) => (
-                <option
-                  key={opt.value}
-                  value={opt.value}
-                  title={opt.description ?? opt.referenceFile ?? ""}
-                >
-                  {opt.label}（{opt.value}）
-                </option>
-              ))}
-            </select>
+            {dim.screenshotDir && screenshotBase ? (
+              <VisualOptionPicker
+                options={dim.options}
+                value={rawValue}
+                screenshotBase={screenshotBase}
+                screenshotDir={dim.screenshotDir}
+                disabled={disabled}
+                onChange={(value) => onValueChange(dim.key, value)}
+              />
+            ) : (
+              <select
+                id={`catalog-${dim.key}`}
+                className={`field-input${hasError ? " has-error" : ""}`}
+                value={rawValue}
+                disabled={disabled}
+                onChange={handleSelect(dim.key)}
+              >
+                <option value="">请选择</option>
+                {dim.options.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    title={opt.description ?? opt.referenceFile ?? ""}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {hasError && errorText ? (
-              <div className="field-help" style={{ color: "#d9534f" }}>
+              <div className="field-help field-help--error">
                 {errorText}
               </div>
             ) : null}

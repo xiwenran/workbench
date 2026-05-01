@@ -1,11 +1,26 @@
-import type { ProjectRecord } from "../../../../../../packages/core/src/types.js";
-import type { BootstrapState } from "../../../shared/contracts.js";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import type { ProjectRecord, TaskRecord } from "../../../../../../packages/core/src/types.js";
+import type { BootstrapState, ProjectGroup, ProjectStage } from "../../../shared/contracts.js";
+import type { NextStepModule } from "../../../shared/project-stage.js";
+import { ResultStatusChips } from "../ResultStatusChips.js";
+import { ConfirmDialog } from "../ConfirmDialog.js";
 import { toFileUrl } from "../../lib/helpers.js";
+import { getWorkbenchApi } from "../../lib/workbench-api.js";
 
 const STATUS_LABELS: Record<string, string> = {
   active: "进行中",
   draft: "草稿",
   missing: "缺失",
+};
+
+const STAGE_LABELS: Record<ProjectStage, string> = {
+  empty: "新建",
+  imported: "已导入",
+  normalized: "已整理",
+  translated: "已翻译",
+  visualized: "已出图",
+  published: "已发布"
 };
 
 function relativeTime(iso: string): string {
@@ -20,247 +35,506 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
 }
 
+interface ProjectPreviewSnapshot {
+  summary: string;
+  thumbPath: string;
+  stage: ProjectStage;
+  statusText: string;
+}
+
+const IMAGE_ARTIFACT_RE = /\.(png|svg|jpg|jpeg|webp)$/i;
+
+function stripFrontmatter(markdown: string): string {
+  return markdown.replace(/^---\n[\s\S]*?\n---\n?/m, "").trim();
+}
+
+function summarizeText(input: string, maxLength = 72): string {
+  const normalized = stripFrontmatter(input)
+    .replace(/^>\s*/gm, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/!\[[^\]]*]\([^)]+\)/g, "")
+    .replace(/\[([^\]]+)]\([^)]+\)/g, "$1")
+    .replace(/[`*_>#-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return "";
+  return normalized.length > maxLength ? `${normalized.slice(0, maxLength).trimEnd()}…` : normalized;
+}
+
+function buildDraftStatus(project: ProjectRecord): string {
+  if (project.status === "missing") return "内容缺失";
+  if (project.status === "draft") return "草稿 · 未开始";
+  return "待补充预览";
+}
+
+function collectProjectArtifacts(project: ProjectRecord, tasks: TaskRecord[]): string[] {
+  return tasks
+    .flatMap((task) => task.artifacts.map((artifact) => artifact.path))
+    .filter((artifactPath) => artifactPath === project.path || artifactPath.startsWith(`${project.path}/`));
+}
+
+function inferStageFromArtifacts(project: ProjectRecord, artifactPaths: string[]): ProjectStage {
+  if (artifactPaths.some((artifactPath) => artifactPath.includes("/exports/"))) return "published";
+  if (artifactPaths.some((artifactPath) => artifactPath.includes("/visual/") && IMAGE_ARTIFACT_RE.test(artifactPath))) {
+    return "visualized";
+  }
+  if (artifactPaths.some((artifactPath) => artifactPath.includes("/translations/") && artifactPath.endsWith(".md"))) {
+    return "translated";
+  }
+  if (artifactPaths.some((artifactPath) => artifactPath.endsWith("/content/normalized.md"))) {
+    return "normalized";
+  }
+  if (artifactPaths.some((artifactPath) => artifactPath.endsWith("/sources/source.md") || artifactPath.endsWith("/sources/source.url"))) {
+    return "imported";
+  }
+  if (project.status === "missing" || project.status === "draft") return "empty";
+  return "empty";
+}
+
+function findThumbPath(artifactPaths: string[]): string {
+  const visualArtifacts = [...artifactPaths].reverse().filter((artifactPath) => {
+    return artifactPath.includes("/visual/") && IMAGE_ARTIFACT_RE.test(artifactPath);
+  });
+  const generated = visualArtifacts.find((artifactPath) => !artifactPath.endsWith("/preview.svg"));
+  return generated ?? visualArtifacts[0] ?? "";
+}
+
+async function loadProjectSummary(project: ProjectRecord, artifactPaths: string[]): Promise<string> {
+  const translationPath = [...artifactPaths]
+    .reverse()
+    .find((artifactPath) => artifactPath.includes("/translations/") && artifactPath.endsWith(".md"));
+  const candidates = [
+    translationPath,
+    `${project.path}/content/normalized.md`,
+    `${project.path}/sources/source.md`
+  ].filter(Boolean) as string[];
+
+  for (const candidate of candidates) {
+    try {
+      const text = await getWorkbenchApi().readTextFile(candidate);
+      const summary = summarizeText(text);
+      if (summary) return summary;
+    } catch {
+      continue;
+    }
+  }
+
+  return "";
+}
+
 export function LibraryModule(props: {
   bootstrap: BootstrapState | null;
+  groups: ProjectGroup[];
   selectedProjectId: string;
   search: string;
   newProjectName: string;
   normalizedPreview: string;
   visualImagePath: string;
   htmlExportPath: string;
+  projectStages?: Record<string, ProjectStage>;
   onSearchChange: (value: string) => void;
   onNewProjectNameChange: (value: string) => void;
   onCreateProject: () => void;
+  onCreateGroup: (name: string) => void;
+  onRenameGroup: (id: string, name: string) => void;
+  onDeleteGroup: (id: string) => void;
+  onMoveToGroup: (projectId: string, groupId: string | null) => void;
   onSelectProject: (id: string) => void;
   onRevealProject: (path: string) => void;
   onGoImport: () => void;
   onGoNormalize: () => void;
   onGoVisual: () => void;
   onGoPublish: () => void;
+  onGotoModule?: (m: NextStepModule) => void;
 }) {
   const projects = props.bootstrap?.projects ?? [];
+  const tasks = props.bootstrap?.tasks ?? [];
   const query = props.search.trim().toLowerCase();
   const filtered = query
     ? projects.filter(
-        (p) =>
-          p.name.toLowerCase().includes(query) ||
-          p.primaryLanguage.toLowerCase().includes(query)
+        (project) =>
+          project.name.toLowerCase().includes(query) ||
+          project.primaryLanguage.toLowerCase().includes(query)
       )
     : projects;
 
+  const [projectSnapshots, setProjectSnapshots] = useState<Record<string, ProjectPreviewSnapshot>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const entries = await Promise.all(
+        projects.map(async (project) => {
+          const artifactPaths = collectProjectArtifacts(project, tasks);
+          const derivedStage = inferStageFromArtifacts(project, artifactPaths);
+          const summary = await loadProjectSummary(project, artifactPaths);
+          const thumbPath = findThumbPath(artifactPaths);
+          const stage = props.projectStages?.[project.id] ?? derivedStage;
+          const statusText =
+            stage === "empty" && !summary && !thumbPath ? buildDraftStatus(project) : STAGE_LABELS[stage];
+
+          return [
+            project.id,
+            {
+              summary,
+              thumbPath,
+              stage,
+              statusText
+            }
+          ] as const;
+        })
+      );
+
+      if (!cancelled) {
+        setProjectSnapshots(Object.fromEntries(entries));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projects, tasks, props.projectStages]);
+
+  const selectedProjectSnapshot = useMemo(() => {
+    if (!props.selectedProjectId) return null;
+    const current = projectSnapshots[props.selectedProjectId];
+    if (!current) return null;
+    return {
+      ...current,
+      summary: props.normalizedPreview.trim() ? summarizeText(props.normalizedPreview) : current.summary,
+      thumbPath: props.visualImagePath || current.thumbPath
+    };
+  }, [projectSnapshots, props.normalizedPreview, props.selectedProjectId, props.visualImagePath]);
+
   return (
-    <div className="library-layout">
-      {/* 左侧内容列表 */}
-      <div className="content-list-panel">
-        <div className="module-toolbar">
+    <div className="studio-library-shell">
+      <aside className="studio-library-rail">
+        <div className="studio-library-rail__section">
           <input
-            className="search-input"
+            className="studio-library-search"
             value={props.search}
             onChange={(event) => props.onSearchChange(event.target.value)}
             placeholder="搜索内容…"
           />
         </div>
 
-        {filtered.length === 0 ? (
-          <div className="empty-state">
-            <span className="empty-icon">📄</span>
-            <p className="empty-title">还没有内容</p>
-            <p className="empty-desc">在下方新建第一条内容，或去「导入」模块添加</p>
-          </div>
-        ) : (
-          <div className="content-rows">
-            {filtered.map((project) => (
-              <button
-                key={project.id}
-                className={`content-row ${project.id === props.selectedProjectId ? "active" : ""}`}
-                onClick={() => props.onSelectProject(project.id)}
-              >
-                <div className="content-row-top">
-                  <span className="content-row-name">{project.name}</span>
-                  <span className={`content-row-status ${project.status}`}>
-                    {STATUS_LABELS[project.status] ?? project.status}
-                  </span>
-                </div>
-                <div className="content-row-bottom">
-                  <span className="content-row-lang">{project.primaryLanguage}</span>
-                  <span className="content-row-time">{relativeTime(project.updatedAt)}</span>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="library-new-section">
-          <p className="section-label">新建内容</p>
-          <div className="new-project-row">
+        <div className="studio-library-rail__section">
+          <p className="studio-library-rail__label">新建内容</p>
+          <div className="studio-library-new-row">
             <input
-              className="new-project-input"
+              className="studio-library-new-input"
               value={props.newProjectName}
               onChange={(event) => props.onNewProjectNameChange(event.target.value)}
-              placeholder="输入标题，按 Enter 新建"
-              onKeyDown={(e) => { if (e.key === "Enter") props.onCreateProject(); }}
+              placeholder="输入标题，Enter 新建"
+              onKeyDown={(event) => {
+                if (event.key === "Enter") props.onCreateProject();
+              }}
             />
-            <button className="primary-button" onClick={props.onCreateProject}>
+            <button className="studio-library-new-btn" onClick={props.onCreateProject}>
               新建
             </button>
           </div>
         </div>
-      </div>
 
-      {/* 右侧产物总览 */}
-      <div className="content-artifacts">
-        {props.selectedProjectId ? (
-          <ContentArtifactSummary
-            project={projects.find((p) => p.id === props.selectedProjectId) ?? null}
-            normalizedPreview={props.normalizedPreview}
-            visualImagePath={props.visualImagePath}
-            htmlExportPath={props.htmlExportPath}
-            onReveal={props.onRevealProject}
-            onGoImport={props.onGoImport}
-            onGoNormalize={props.onGoNormalize}
-            onGoVisual={props.onGoVisual}
-            onGoPublish={props.onGoPublish}
+        <div className="studio-library-rail__section studio-library-rail__section--grow">
+          <div className="studio-library-rail__label-row">
+            <p className="studio-library-rail__label">分类</p>
+            <NewGroupComposer onCreateGroup={props.onCreateGroup} />
+          </div>
+          <GroupCollapseList
+            groups={props.groups}
+            projects={projects}
+            onRenameGroup={props.onRenameGroup}
+            onDeleteGroup={props.onDeleteGroup}
           />
+        </div>
+      </aside>
+
+      <section className="studio-library-main">
+        {filtered.length === 0 ? (
+          <div className="studio-library-empty">
+            <span className="studio-library-empty__icon">📄</span>
+            <p className="studio-library-empty__title">还没有内容</p>
+            <p className="studio-library-empty__desc">
+              在左侧输入标题新建一条，或去「导入」模块添加内容
+            </p>
+          </div>
         ) : (
-          <div className="module-empty-center">
-            <span className="empty-icon">📄</span>
-            <p className="empty-title">选择一条内容</p>
-            <p className="empty-desc">从左侧点击一条内容，这里将展示所有整理产物。</p>
+          <div className="studio-library-grid">
+            {filtered.map((project) => (
+              <ProjectCard
+                key={project.id}
+                project={project}
+                snapshot={
+                  project.id === props.selectedProjectId && selectedProjectSnapshot
+                    ? selectedProjectSnapshot
+                    : projectSnapshots[project.id] ?? {
+                        summary: "",
+                        thumbPath: "",
+                        stage: props.projectStages?.[project.id] ?? "empty",
+                        statusText: buildDraftStatus(project)
+                      }
+                }
+                selected={project.id === props.selectedProjectId}
+                groups={props.groups}
+                onSelectProject={props.onSelectProject}
+                onMoveToGroup={props.onMoveToGroup}
+              />
+            ))}
           </div>
         )}
+      </section>
+    </div>
+  );
+}
+
+function NewGroupComposer(props: { onCreateGroup: (name: string) => void }) {
+  const [isCreating, setIsCreating] = useState(false);
+  const [name, setName] = useState("");
+
+  function submit() {
+    const nextName = name.trim();
+    if (!nextName) return;
+    props.onCreateGroup(nextName);
+    setName("");
+    setIsCreating(false);
+  }
+
+  return isCreating ? (
+    <div className="studio-library-new-group">
+      <input
+        autoFocus
+        className="studio-library-new-group__input"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") submit();
+          if (event.key === "Escape") {
+            setIsCreating(false);
+            setName("");
+          }
+        }}
+        placeholder="分类名"
+      />
+      <button className="studio-library-new-group__btn" onClick={submit}>
+        ✓
+      </button>
+    </div>
+  ) : (
+    <button className="studio-library-add-group" onClick={() => setIsCreating(true)}>
+      ＋
+    </button>
+  );
+}
+
+function GroupCollapseList(props: {
+  groups: ProjectGroup[];
+  projects: ProjectRecord[];
+  onRenameGroup: (id: string, name: string) => void;
+  onDeleteGroup: (id: string) => void;
+}) {
+  return (
+    <div className="studio-library-group-list">
+      {props.groups.map((group) => (
+        <GroupRow
+          key={group.id}
+          group={group}
+          count={props.projects.filter((p) => p.groupId === group.id).length}
+          onRenameGroup={props.onRenameGroup}
+          onDeleteGroup={props.onDeleteGroup}
+        />
+      ))}
+      <div className="studio-library-group-row studio-library-group-row--static">
+        <span className="studio-library-group-row__name">未分类</span>
+        <span className="studio-library-group-row__count">
+          {props.projects.filter((p) => !p.groupId).length}
+        </span>
       </div>
     </div>
   );
 }
 
-function ContentArtifactSummary(props: {
-  project: ProjectRecord | null;
-  normalizedPreview: string;
-  visualImagePath: string;
-  htmlExportPath: string;
-  onReveal: (path: string) => void;
-  onGoImport: () => void;
-  onGoNormalize: () => void;
-  onGoVisual: () => void;
-  onGoPublish: () => void;
+function GroupRow(props: {
+  group: ProjectGroup;
+  count: number;
+  onRenameGroup: (id: string, name: string) => void;
+  onDeleteGroup: (id: string) => void;
 }) {
-  if (!props.project) {
-    return (
-      <div className="empty-state centered">
-        <p className="empty-title">未找到内容</p>
-      </div>
-    );
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftName, setDraftName] = useState(props.group.name);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    setDraftName(props.group.name);
+  }, [props.group.id, props.group.name]);
+
+  function submitRename() {
+    const nextName = draftName.trim();
+    if (!nextName) {
+      setIsEditing(false);
+      return;
+    }
+    props.onRenameGroup(props.group.id, nextName);
+    setIsEditing(false);
   }
 
-  const hasContent = Boolean(props.normalizedPreview.trim());
-  const hasImage = Boolean(props.visualImagePath);
-  const hasHtml = Boolean(props.htmlExportPath);
-  const doneCount = [hasContent, hasImage, hasHtml].filter(Boolean).length;
+  return (
+    <>
+      <div className="studio-library-group-row">
+        {isEditing ? (
+          <input
+            autoFocus
+            className="studio-library-group-row__input"
+            value={draftName}
+            onChange={(event) => setDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") submitRename();
+              if (event.key === "Escape") {
+                setDraftName(props.group.name);
+                setIsEditing(false);
+              }
+            }}
+          />
+        ) : (
+          <span className="studio-library-group-row__name">{props.group.name}</span>
+        )}
+        <span className="studio-library-group-row__count">{props.count}</span>
+        <div className="studio-library-group-row__actions">
+          {isEditing ? (
+            <button className="studio-library-group-row__btn" onClick={submitRename}>
+              ✓
+            </button>
+          ) : (
+            <button className="studio-library-group-row__btn" onClick={() => setIsEditing(true)}>
+              ✎
+            </button>
+          )}
+          <button className="studio-library-group-row__btn" onClick={() => setConfirmDeleteOpen(true)}>
+            ×
+          </button>
+        </div>
+      </div>
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="删除分类"
+        message="删除后，该分类内的项目会自动移到未分类。确认继续吗？"
+        confirmLabel="删除分类"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          props.onDeleteGroup(props.group.id);
+        }}
+      />
+    </>
+  );
+}
+
+function ProjectCard(props: {
+  project: ProjectRecord;
+  snapshot: ProjectPreviewSnapshot;
+  selected: boolean;
+  groups: ProjectGroup[];
+  onSelectProject: (id: string) => void;
+  onMoveToGroup: (projectId: string, groupId: string | null) => void;
+}) {
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moveMenuOpen) return;
+    function handlePointerDown(event: MouseEvent) {
+      if (!dropdownRef.current?.contains(event.target as Node)) {
+        setMoveMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, [moveMenuOpen]);
+
+  const showThumb = Boolean(props.snapshot.thumbPath);
+  const showSummary = Boolean(props.snapshot.summary);
 
   return (
-    <div className="artifact-summary">
-      {/* 标题行 */}
-      <div className="artifact-summary-header">
-        <div className="artifact-summary-title-group">
-          <h3 className="artifact-summary-title">{props.project.name}</h3>
-          <span className={`status-badge ${props.project.status}`}>
+    <div
+      className={
+        "studio-library-card" +
+        (props.selected ? " is-selected" : "")
+      }
+      onClick={() => props.onSelectProject(props.project.id)}
+    >
+      <div className="studio-library-card__thumb">
+        {showThumb ? (
+          <img src={toFileUrl(props.snapshot.thumbPath)} alt={props.project.name} />
+        ) : showSummary ? (
+          <div className="studio-library-card__thumb-text">
+            <span className="studio-library-card__thumb-label">{props.snapshot.statusText}</span>
+            <p>{props.snapshot.summary}</p>
+          </div>
+        ) : (
+          <div className="studio-library-card__thumb-empty">
+            <span className="studio-library-card__state-badge">{props.snapshot.statusText}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="studio-library-card__body">
+        <div className="studio-library-card__top">
+          <span className="studio-library-card__name">{props.project.name}</span>
+          <span className={`studio-library-card__status studio-library-card__status--${props.project.status}`}>
             {STATUS_LABELS[props.project.status] ?? props.project.status}
           </span>
         </div>
-        <div className="artifact-summary-actions">
-          <span className="artifact-summary-progress">{doneCount}/3 完成</span>
+
+        <div className="studio-library-card__meta">
+          <span>{props.snapshot.statusText}</span>
+          <span className="studio-library-card__meta-sep">·</span>
+          <span>{relativeTime(props.project.updatedAt)}</span>
+        </div>
+
+        {showSummary ? <p className="studio-library-card__summary">{props.snapshot.summary}</p> : null}
+
+        <ResultStatusChips stage={props.snapshot.stage} />
+
+        <div className="studio-library-card__actions" ref={dropdownRef}>
           <button
-            className="icon-button"
-            onClick={() => props.onReveal(props.project!.path)}
-            title="在 Finder 中打开"
+            className="studio-library-card__action"
+            onClick={(event) => {
+              event.stopPropagation();
+              setMoveMenuOpen((current) => !current);
+            }}
           >
-            ↗
+            移动到…
           </button>
-        </div>
-      </div>
-      <p className="artifact-summary-meta">
-        <span>{props.project.primaryLanguage}</span>
-        <span className="artifact-meta-sep">·</span>
-        <span>创建于 {relativeTime(props.project.createdAt)}</span>
-        <span className="artifact-meta-sep">·</span>
-        <span>更新于 {relativeTime(props.project.updatedAt)}</span>
-      </p>
-
-      {/* 流程进度条 */}
-      <div className="workflow-steps">
-        {[
-          { label: "导入", done: hasContent, onClick: props.onGoImport },
-          { label: "整理", done: hasContent, onClick: props.onGoNormalize },
-          { label: "视觉", done: hasImage, onClick: props.onGoVisual },
-          { label: "发布", done: hasHtml, onClick: props.onGoPublish },
-        ].map((step, index) => (
-          <button key={step.label} className={`workflow-step ${step.done ? "done" : ""}`} onClick={step.onClick}>
-            <span className="workflow-step-dot">{step.done ? "✓" : index + 1}</span>
-            <span className="workflow-step-label">{step.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* 产物卡片 */}
-      <div className="artifact-cards-grid">
-        {/* 正文卡片 */}
-        <div className={`artifact-preview-card ${hasContent ? "has-content" : ""}`}>
-          <div className="artifact-preview-header">
-            <span className="artifact-preview-icon">📝</span>
-            <span className="artifact-preview-label">整理好的正文</span>
-            {hasContent ? <span className="artifact-dot done" /> : <span className="artifact-dot" />}
-          </div>
-          {hasContent ? (
-            <pre className="artifact-text-preview">
-              {props.normalizedPreview.slice(0, 200)}
-              {props.normalizedPreview.length > 200 ? "…" : ""}
-            </pre>
-          ) : (
-            <p className="artifact-empty-hint">还没有正文，去整理吧</p>
-          )}
-          <button className="artifact-action-btn" onClick={props.onGoNormalize}>
-            {hasContent ? "查看整理" : "去整理"}
-          </button>
-        </div>
-
-        {/* 图片卡片 */}
-        <div className={`artifact-preview-card ${hasImage ? "has-content" : ""}`}>
-          <div className="artifact-preview-header">
-            <span className="artifact-preview-icon">🎨</span>
-            <span className="artifact-preview-label">生成图片</span>
-            {hasImage ? <span className="artifact-dot done" /> : <span className="artifact-dot" />}
-          </div>
-          {hasImage ? (
-            <div className="artifact-img-thumb">
-              <img src={toFileUrl(props.visualImagePath)} alt="generated" />
+          {moveMenuOpen ? (
+            <div className="studio-library-card__dropdown">
+              {props.groups.map((group) => (
+                <button
+                  key={group.id}
+                  className="studio-library-card__dropdown-option"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onMoveToGroup(props.project.id, group.id);
+                    setMoveMenuOpen(false);
+                  }}
+                >
+                  {group.name}
+                </button>
+              ))}
+              <button
+                className="studio-library-card__dropdown-option"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onMoveToGroup(props.project.id, null);
+                  setMoveMenuOpen(false);
+                }}
+              >
+                未分类
+              </button>
             </div>
-          ) : (
-            <p className="artifact-empty-hint">还没有图片，去视觉模块生成</p>
-          )}
-          <button className="artifact-action-btn" onClick={props.onGoVisual}>
-            {hasImage ? "去视觉" : "生成图片"}
-          </button>
-        </div>
-
-        {/* 网页卡片 */}
-        <div className={`artifact-preview-card ${hasHtml ? "has-content" : ""}`}>
-          <div className="artifact-preview-header">
-            <span className="artifact-preview-icon">🌐</span>
-            <span className="artifact-preview-label">网页结果</span>
-            {hasHtml ? <span className="artifact-dot done" /> : <span className="artifact-dot" />}
-          </div>
-          {hasHtml ? (
-            <iframe title="html preview" src={toFileUrl(props.htmlExportPath)} className="artifact-html-frame" />
-          ) : (
-            <p className="artifact-empty-hint">还没有网页，去发布模块导出</p>
-          )}
-          <button className="artifact-action-btn" onClick={props.onGoPublish}>
-            {hasHtml ? "去发布" : "导出网页"}
-          </button>
+          ) : null}
         </div>
       </div>
-
-      <p className="artifact-summary-path">{props.project.path}</p>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
-import type { ProjectRecord, ProjectStatus } from "./types.js";
+import type { ProjectGroup, ProjectRecord, ProjectStatus } from "./types.js";
 
 interface ProjectStoreOptions {
   appDataDir: string;
@@ -70,6 +70,19 @@ export class ProjectStore {
         last_opened_at TEXT NOT NULL
       );
     `);
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS project_groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `);
+    try {
+      this.#db.exec(`ALTER TABLE projects ADD COLUMN group_id TEXT REFERENCES project_groups(id);`);
+    } catch {
+      // column already exists in existing databases
+    }
   }
 
   async createProject(input: CreateProjectInput): Promise<ProjectRecord> {
@@ -127,6 +140,7 @@ export class ProjectStore {
         path,
         status,
         primary_language as primaryLanguage,
+        group_id as groupId,
         created_at as createdAt,
         updated_at as updatedAt,
         last_opened_at as lastOpenedAt
@@ -162,6 +176,7 @@ export class ProjectStore {
           path,
           status,
           primary_language as primaryLanguage,
+          group_id as groupId,
           created_at as createdAt,
           updated_at as updatedAt,
           last_opened_at as lastOpenedAt
@@ -197,5 +212,38 @@ export class ProjectStore {
       status: nextStatus,
       updatedAt
     };
+  }
+
+  async createProjectGroup(name: string): Promise<ProjectGroup> {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const maxOrder = (
+      this.#db.prepare("SELECT MAX(sort_order) as m FROM project_groups").get() as {
+        m: number | null;
+      }
+    ).m ?? -1;
+    this.#db
+      .prepare("INSERT INTO project_groups (id, name, sort_order, created_at) VALUES (?, ?, ?, ?)")
+      .run(id, name, maxOrder + 1, now);
+    return { id, name, sortOrder: maxOrder + 1, createdAt: now };
+  }
+
+  async renameProjectGroup(id: string, name: string): Promise<void> {
+    this.#db.prepare("UPDATE project_groups SET name = ? WHERE id = ?").run(name, id);
+  }
+
+  async deleteProjectGroup(id: string): Promise<void> {
+    this.#db.prepare("UPDATE projects SET group_id = NULL WHERE group_id = ?").run(id);
+    this.#db.prepare("DELETE FROM project_groups WHERE id = ?").run(id);
+  }
+
+  async moveProjectToGroup(projectId: string, groupId: string | null): Promise<void> {
+    this.#db.prepare("UPDATE projects SET group_id = ? WHERE id = ?").run(groupId, projectId);
+  }
+
+  async listProjectGroups(): Promise<ProjectGroup[]> {
+    return this.#db.prepare(
+      "SELECT id, name, sort_order as sortOrder, created_at as createdAt FROM project_groups ORDER BY sort_order ASC"
+    ).all() as unknown as ProjectGroup[];
   }
 }

@@ -127,7 +127,7 @@ function createWindow() {
   });
 
   if (isDev) {
-    void win.loadURL("http://localhost:5173");
+    void win.loadURL("http://localhost:5273");
   } else {
     void win.loadFile(path.resolve(currentDir, "../renderer/index.html"));
   }
@@ -136,8 +136,9 @@ function createWindow() {
 ipcMain.handle("workbench:bootstrap", async () => {
   await ensureDefaultSettings();
   const state = await getService().getBootstrapState();
+  const groups = await getService().listProjectGroups();
   // 解密 settings 中的 apiKey 再传给 renderer（renderer 显示明文，用户可编辑）
-  return { ...state, settings: decryptSettings(state.settings) };
+  return { ...state, groups, settings: decryptSettings(state.settings) };
 });
 
 ipcMain.handle("workbench:save-settings", async (_event, input: AppSettings) => {
@@ -148,6 +149,29 @@ ipcMain.handle("workbench:save-settings", async (_event, input: AppSettings) => 
 
 ipcMain.handle("workbench:create-project", async (_event, input) => {
   return getService().createProject(input);
+});
+
+ipcMain.handle("workbench:create-project-group", async (_event, input: { name: string }) => {
+  return getService().createProjectGroup(input.name);
+});
+
+ipcMain.handle("workbench:rename-project-group", async (_event, input: { id: string; name: string }) => {
+  return getService().renameProjectGroup(input.id, input.name);
+});
+
+ipcMain.handle("workbench:delete-project-group", async (_event, input: { id: string }) => {
+  return getService().deleteProjectGroup(input.id);
+});
+
+ipcMain.handle(
+  "workbench:move-project-to-group",
+  async (_event, input: { projectId: string; groupId: string | null }) => {
+    return getService().moveProjectToGroup(input.projectId, input.groupId);
+  }
+);
+
+ipcMain.handle("workbench:list-project-groups", async () => {
+  return getService().listProjectGroups();
 });
 
 ipcMain.handle("workbench:run-demo-flow", async (_event, input) => {
