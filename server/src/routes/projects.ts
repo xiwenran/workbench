@@ -1,0 +1,129 @@
+import { Hono } from "hono";
+import type { WorkbenchService } from "../../../../packages/core/src/workbench-service.js";
+
+export function createProjectsRouter(svc: WorkbenchService) {
+  const app = new Hono();
+
+  // POST /api/projects — 新建项目
+  app.post("/projects", async (c) => {
+    const input = await c.req.json();
+    const project = await svc.createProject(input);
+    return c.json(project, 201);
+  });
+
+  // ── 分组 CRUD ─────────────────────────────────────────────────────
+  app.get("/groups", async (c) => {
+    const groups = await svc.listProjectGroups();
+    return c.json(groups);
+  });
+
+  app.post("/groups", async (c) => {
+    const { name } = await c.req.json();
+    const group = await svc.createProjectGroup(name);
+    return c.json(group, 201);
+  });
+
+  app.patch("/groups/:id/rename", async (c) => {
+    const id = c.req.param("id");
+    const { name } = await c.req.json();
+    await svc.renameProjectGroup(id, name);
+    return c.json({ ok: true });
+  });
+
+  app.delete("/groups/:id", async (c) => {
+    const id = c.req.param("id");
+    await svc.deleteProjectGroup(id);
+    return c.json({ ok: true });
+  });
+
+  app.post("/projects/:projectId/move-group", async (c) => {
+    const projectId = c.req.param("projectId");
+    const { groupId } = await c.req.json();
+    await svc.moveProjectToGroup(projectId, groupId);
+    return c.json({ ok: true });
+  });
+
+  // ── 内容摄入 ─────────────────────────────────────────────────────
+  app.post("/projects/:projectId/ingest", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.ingestSource({ ...body, projectId });
+    return c.json(result);
+  });
+
+  // ── 整理 & 翻译 ──────────────────────────────────────────────────
+  app.post("/projects/:projectId/enhance", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.enhanceContent({ ...body, projectId });
+    return c.json(result);
+  });
+
+  app.post("/projects/:projectId/translate", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.translateProject({ ...body, projectId });
+    return c.json(result);
+  });
+
+  // ── 视觉生成 ─────────────────────────────────────────────────────
+  app.post("/projects/:projectId/visual", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.generateVisual({ ...body, projectId });
+    return c.json(result);
+  });
+
+  app.post("/projects/:projectId/visual-catalog", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.runCatalogVisualSkill({ ...body, projectId });
+    return c.json(result);
+  });
+
+  // ── 导出 ─────────────────────────────────────────────────────────
+  app.post("/projects/:projectId/export-html", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.exportHtml({ ...body, projectId });
+    return c.json(result);
+  });
+
+  app.post("/projects/:projectId/export-pptx", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.exportPptx({ ...body, projectId });
+    return c.json(result);
+  });
+
+  // ── Skill 系统 ───────────────────────────────────────────────────
+  app.post("/projects/:projectId/run-skill", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.runVendoredSkill({ ...body, projectId });
+    return c.json(result);
+  });
+
+  // ── 发布 ─────────────────────────────────────────────────────────
+  app.post("/projects/:projectId/publish", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.publishToPlatform({ ...body, projectId });
+    return c.json(result);
+  });
+
+  // ── Demo 流程 ────────────────────────────────────────────────────
+  app.post("/demo/run", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const result = await svc.runDemoFlow(body);
+    return c.json(result);
+  });
+
+  app.post("/projects/:projectId/seed-demo", async (c) => {
+    const projectId = c.req.param("projectId");
+    const result = await svc.seedDemoProject(projectId);
+    return c.json(result);
+  });
+
+  return app;
+}

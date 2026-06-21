@@ -8,7 +8,8 @@
   "main": "dist/apps/desktop/src/main.js",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "server"
   ],
   "scripts": {
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
@@ -21,7 +22,9 @@
     "build:main": "tsc -p tsconfig.build.json",
     "test": "node --import tsx --test \"packages/**/*.test.ts\"",
     "check": "tsc -p tsconfig.json --noEmit",
-    "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac"
+    "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac",
+    "dev:server": "node --import tsx server/src/index.ts",
+    "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

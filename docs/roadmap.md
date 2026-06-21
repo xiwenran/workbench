@@ -1,11 +1,120 @@
 # Content Workbench 路线图
 
-> **最后更新**：2026-04-24（V4 启动 — Studio Flow 全量视觉重构）
-> **说明**：全项目单一路线图文件，按版本倒序排列（V4 当前 → V3 归档 → V2 归档 → V1 归档）
+> **最后更新**：2026-06-22（V5 启动 — 形态切换：Electron 桌面应用 → 本地网页 + claude-P 引擎）
+> **说明**：全项目单一路线图文件，按版本倒序排列（V5 当前 → V4 搁置 → V3 归档 → V2 归档 → V1 归档）
 
 ---
 
-## V4（当前版本）— Studio Flow 全量视觉重构 🚧
+## V5（当前版本）— 形态切换：Electron → 本地网页 + claude-P 引擎 🚧
+
+> **背景**：用户反馈 Electron 桌面形态维护成本过高（打包、签名、Gatekeeper、版本分发、跨版本 bug）。2026-06-22 多轮方向讨论后确认：放弃桌面 App 形态，改为「本地网页 + 轻量 Node 后端」。文字任务复用用户的 Claude 订阅（`claude -p` headless），出图照搬上游 baoyu-image-gen 多服务商方案（用户自备第三方中转站 key）。
+>
+> **核心决策**：
+> 1. 形态：浏览器打开 `localhost`，本地起一个轻量 Node 服务（开着即可），无打包/签名/更新分发负担
+> 2. 文字引擎：后端 spawn `claude -p`，复用 Claude 订阅额度（翻译/改写/写稿/生成代码图 prompt），0 额外费用
+> 3. 出图：复用 baoyu-image-gen CLI（9 服务商，全支持 `*_BASE_URL` 中转站），用户配置中转站 key
+> 4. 代码：**外壳完全重写**（Electron→网页+后端）；`packages/core` 零 Electron 依赖，**整体复用不重写**
+> 5. 范围：先个人自用，架构留好后续扩展口（更多 skill、发布、可选打包）
+>
+> **设计方向**：继承 V4 Studio Flow 视觉语言（暖灰白 + 柔和紫 + 大圆角 + 轻玻璃感）
+>
+> **关键勘察结论**（2026-06-22 子代理勘察）：
+> - `packages/core/src/` 全部模块零 Electron import，唯一耦合点是 `workbench-service.ts` 的 `decryptApiKey` 回调注入 → 改为后端本地解密
+> - `apps/desktop/src/shared/contracts.ts` 的 `WorkbenchApi`（~35 方法）即新后端 HTTP 路由设计稿
+> - `apps/desktop/src/renderer/lib/workbench-api.ts` 是唯一 Electron 桥接层，改为 `fetch('/api/*')` 后 React 组件逻辑基本不动
+> - 出图入口 `vendor/baoyu-skills/skills/baoyu-image-gen/scripts/main.ts`，支持 `--prompt/--image/--json`，env 配 `OPENAI_API_KEY` + `OPENAI_BASE_URL`（中转站核心）
+>
+> **预期工时**：3–5 个完整工作日
+
+---
+
+### P0：后端骨架 + core 接入（地基，无前端）
+
+#### P0-1：Node 后端服务骨架
+- 目标：新建 `server/` 包，轻量 HTTP 服务（Hono 或 Express + TS，`node --import tsx` 运行），含 `/health` 健康检查 + 静态文件托管能力
+- 涉及文件：`server/src/index.ts`（新建）、`server/package.json`（新建）、根 `package.json`（workspaces 加 `server`）
+- 验收：`npm run dev:server` 启动，`curl localhost:<port>/health` 返回 ok
+- 状态：✅ 已完成（Hono + @hono/node-server，端口 3722，`npm run dev:server` 可启动）
+
+#### P0-2：packages/core 接入 + WorkbenchApi → HTTP 路由
+- 目标：后端 import `WorkbenchService`，把 `contracts.ts` 的 ~35 方法 1:1 暴露成 REST 路由；替换 `decryptApiKey` 为后端本地方案（Node crypto 加密存本地配置文件）
+- 涉及文件：`server/src/routes/*.ts`（新建）、`server/src/secret-store.ts`（新建，API key 本地加密）
+- 验收：每个路由能调通 core 对应方法；创建项目、读取 bootstrap state 端到端通过
+- 状态：✅ 已完成（4 个路由文件：bootstrap/projects/skills/system；secret-store.ts AES-256-GCM；createProject 和 getBootstrapState 端到端验证通过）
+
+#### P0-3：本地启动器
+- 目标：一条命令（或双击脚本）启动后端 + 自动打开默认浏览器到 localhost
+- 涉及文件：`server/src/index.ts`（启动后 open 浏览器）、根目录 `启动工作台.command`（新建，替代旧 Electron 启动脚本）
+- 验收：执行后浏览器自动打开可用页面
+- 状态：✅ 已完成（`启动工作台.command` 双击启动；`server/src/index.ts` 启动后 spawn `open` 打开浏览器）
+
+---
+
+### P1：网页前端骨架
+
+#### P1-1：Vite + React 前端工程
+- 目标：新建 `web/` 包（Vite + React + TS），继承 V4 Studio Flow 视觉 token
+- 涉及文件：`web/`（新建工程）、`web/src/styles.css`（继承 `--studio-*` token）
+- 验收：`npm run dev:web` 启动，空壳页面可访问
+- 状态：⏸ 待启动
+
+#### P1-2：API 桥接层改造 + 6 模块迁移
+- 目标：把现有 React 渲染层（6 模块组件）迁入 `web/`，`workbench-api.ts` 从 `window.contentWorkbench.xxx()` 改为 `fetch('/api/xxx')`；组件逻辑尽量不动
+- 涉及文件：`web/src/components/modules/*`（迁移）、`web/src/lib/workbench-api.ts`（改 fetch）、`web/src/App.tsx`（迁移）
+- 验收：6 模块在网页中渲染正常，与后端联通
+- 状态：⏸ 待启动
+
+#### P1-3：Electron 专有交互改浏览器方案
+- 目标：文件选择（dialog→`<input type=file>` 或后端目录选择）、外链打开（shell→`window.open`/后端 open）、文件夹定位等改造
+- 涉及文件：相关模块组件 + 后端辅助路由
+- 验收：导入文件、打开产物等交互在网页可用
+- 状态：⏸ 待启动
+
+---
+
+### P2：引擎切换（claude-P + baoyu 出图）
+
+#### P2-1：claude-P 文字引擎
+- 目标：新增 `claude-cli` provider，后端 spawn `claude -p` 执行文字任务（翻译/改写/写稿）；作为 chat provider 的一个可选后端，复用 Claude 订阅
+- 涉及文件：`packages/core/src/provider-factory.ts`（加 claude-cli provider）或 `server/src/claude-runner.ts`（新建）
+- 验收：翻译/改写任务通过 `claude -p` 跑通，无需 chat API key
+- 状态：⏸ 待启动
+
+#### P2-2：baoyu 出图接入 + 中转站配置
+- 目标：复用 `baoyu-imagine-runner.ts` 调 `baoyu-image-gen` CLI；settings 页配置中转站 base URL + key（注入 `OPENAI_API_KEY` / `OPENAI_BASE_URL`）
+- 涉及文件：`server/src/routes/visual.ts`、settings 相关前后端
+- 验收：用中转站 key 端到端生成一张图成功
+- 状态：⏸ 待启动
+
+---
+
+### P3：收尾
+
+#### P3-1：清理 Electron 残留
+- 目标：删除 `apps/desktop/src/main.ts` / `preload.ts` / `electron-builder.yml` / 旧启动脚本；保留可参考的渲染层已迁出
+- 验收：项目无 electron 依赖残留（`grep electron` 仅历史归档），`npm run check` 通过
+- 状态：⏸ 待启动
+
+#### P3-2：文档更新
+- 目标：更新 `CLAUDE.md`（形态/架构/启动方式）、`README.md`、`docs/status/current-progress.md`
+- 状态：⏸ 待启动
+
+#### P3-3：端到端验证
+- 目标：导入 → 整理 → 翻译 → 出图 → 导出 全链路在网页跑通
+- 验收：录屏/截图证据，全链路无阻断
+- 状态：⏸ 待启动
+
+---
+
+### P4：扩展（留口，暂不启动）⏸
+
+- 接入 baoyu 更多 skill（漫画/信息图/封面/幻灯片等已 vendored，按 catalog 接入网页）
+- 发布功能（复制 + 打开平台编辑器）迁移到网页
+- 可选：未来用 Tauri/打包成轻量应用（仅在确有分发需求时）
+
+---
+
+## V4 归档（搁置 — 形态切换至 V5）— Studio Flow 全量视觉重构 ⏸
 
 > **背景**：V3 落地后，用户反馈现有界面交互逻辑、模块大小、信息层级均不理想。2026-04-24 圆桌讨论 + 冷眼审查后，确认走「全量替换 Notion 风格为 Studio Flow」路线——不保留旧视觉体系，目标统一整站设计语言。
 >

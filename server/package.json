@@ -1,0 +1,15 @@
+{
+  "name": "content-workbench-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "node --import tsx --watch src/index.ts",
+    "start": "node --import tsx src/index.ts"
+  },
+  "dependencies": {
+    "hono": "^4.7.11",
+    "@hono/node-server": "^1.14.3"
+  }
+}
