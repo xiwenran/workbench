@@ -9,7 +9,8 @@
   "workspaces": [
     "apps/*",
     "packages/*",
-    "server"
+    "server",
+    "web"
   ],
   "scripts": {
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
@@ -24,7 +25,9 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac",
     "dev:server": "node --import tsx server/src/index.ts",
-    "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts"
+    "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",
+    "dev:web": "npm run dev --workspace=web",
+    "build:web": "npm run build --workspace=web"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

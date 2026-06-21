@@ -1,0 +1,390 @@
+/**
+ * workbench-api.ts — 网页版 API 桥接层
+ *
+ * 把原来 window.contentWorkbench.xxx() 的 Electron IPC 调用
+ * 全部改为 fetch('/api/xxx')，对接 P0 已完成的 Hono 后端路由。
+ *
+ * 方法签名与 contracts.ts 的 WorkbenchApi 保持一致，
+ * 使得 App.tsx 和各模块组件无需修改。
+ *
+ * 事件类方法处理（HTTP 无状态）：
+ *   onSkillProgress / offSkillProgress — 改为轮询机制：
+ *   runSkill 调用完成后，前端通过定时 poll /api/skills/progress/:jobId
+ *   获取进度（后端目前无推送，skill 执行同步，进度为完成态）。
+ *   此版本简化为：runSkill 返回后直接触发一次 progress 回调（completed）。
+ *   SSE 留作 P2 可选升级路径，个人自用轮询足够。
+ */
+
+import type { AppSettings, ProjectRecord } from "@core/types.js";
+import type { SkillCatalog } from "@core/skill-catalog-types.js";
+import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
+import type { PickedSourceFile, PickedDirectory, BootstrapState, ProjectGroup } from "../shared/contracts.js";
+
+// Re-export types from contracts so App.tsx can import from one place
+export type { BootstrapState, ProjectGroup, PickedSourceFile, PickedDirectory } from "../shared/contracts.js";
+
+// ── 内部 fetch helper ────────────────────────────────────────────────
+
+async function api<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown
+): Promise<T> {
+  const init: RequestInit = {
+    method,
+    headers: { "Content-Type": "application/json" }
+  };
+  if (body !== undefined) {
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, init);
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const json = await res.json() as { error?: string };
+      if (json.error) msg = json.error;
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  // 204 No Content or empty body
+  const text = await res.text();
+  return text ? (JSON.parse(text) as T) : ({} as T);
+}
+
+// ── skill progress 订阅（简化轮询版本） ──────────────────────────────
+
+const progressCallbacks: Set<(p: SkillRunProgress) => void> = new Set();
+
+function emitProgress(progress: SkillRunProgress) {
+  progressCallbacks.forEach((cb) => cb(progress));
+}
+
+// ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
+
+export const workbenchApi = {
+  // ── Bootstrap ──────────────────────────────────────────────────────
+
+  async bootstrap(): Promise<BootstrapState> {
+    return api<BootstrapState>("GET", "/api/bootstrap");
+  },
+
+  async saveSettings(input: AppSettings): Promise<AppSettings> {
+    return api<AppSettings>("POST", "/api/settings", input);
+  },
+
+  // ── Projects ───────────────────────────────────────────────────────
+
+  async createProject(input: { name: string; primaryLanguage: string }): Promise<ProjectRecord> {
+    return api<ProjectRecord>("POST", "/api/projects", input);
+  },
+
+  // ── Groups ─────────────────────────────────────────────────────────
+
+  async listProjectGroups(): Promise<ProjectGroup[]> {
+    return api<ProjectGroup[]>("GET", "/api/groups");
+  },
+
+  async createProjectGroup(input: { name: string }): Promise<ProjectGroup> {
+    return api<ProjectGroup>("POST", "/api/groups", input);
+  },
+
+  async renameProjectGroup(input: { id: string; name: string }): Promise<void> {
+    await api<{ ok: boolean }>("PATCH", `/api/groups/${input.id}/rename`, { name: input.name });
+  },
+
+  async deleteProjectGroup(input: { id: string }): Promise<void> {
+    await api<{ ok: boolean }>("DELETE", `/api/groups/${input.id}`);
+  },
+
+  async moveProjectToGroup(input: { projectId: string; groupId: string | null }): Promise<void> {
+    await api<{ ok: boolean }>("POST", `/api/projects/${input.projectId}/move-group`, { groupId: input.groupId });
+  },
+
+  // ── Demo ───────────────────────────────────────────────────────────
+
+  async runDemoFlow(input?: { imageProviderId?: string }) {
+    return api<{
+      project: ProjectRecord;
+      normalizedPath: string;
+      promptPath: string;
+      previewPath: string;
+      imagePath: string;
+      htmlPath: string;
+    }>("POST", "/api/demo/run", input ?? {});
+  },
+
+  async seedDemoProject(projectId: string) {
+    return api<{
+      sourcePath: string;
+      normalizedPath: string;
+      sourceMarkdown: string;
+    }>("POST", `/api/projects/${projectId}/seed-demo`);
+  },
+
+  // ── Ingest ─────────────────────────────────────────────────────────
+
+  async ingestSource(
+    input:
+      | { projectId: string; type: "text" | "markdown"; content: string }
+      | { projectId: string; type: "url" | "youtube" | "x"; url: string }
+  ) {
+    const { projectId, ...rest } = input;
+    return api<{
+      sourcePath: string;
+      normalizedPath: string;
+      sourceMarkdown: string;
+    }>("POST", `/api/projects/${projectId}/ingest`, rest);
+  },
+
+  // ── Content operations ─────────────────────────────────────────────
+
+  async enhanceContent(input: {
+    projectId: string;
+    quotes?: boolean;
+    spacing?: boolean;
+    emphasis?: boolean;
+    providerId?: string;
+    mode?: "polish" | "summarize" | "expand";
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; text: string }>(
+      "POST", `/api/projects/${projectId}/enhance`, rest
+    );
+  },
+
+  async translateProject(input: {
+    projectId: string;
+    providerId: string;
+    targetLanguage: string;
+    mode: "quick" | "standard" | "refined";
+    extraRequirements?: string;
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{
+      outputPath: string;
+      chunks: string[];
+      task: unknown;
+    }>("POST", `/api/projects/${projectId}/translate`, rest);
+  },
+
+  // ── Visual ─────────────────────────────────────────────────────────
+
+  async generateVisual(input: {
+    projectId: string;
+    kind: "cover" | "infographic" | "xhs" | "illustrator" | "comic";
+    providerId?: string;
+    options?: { mood?: string; style?: string; cardCount?: number };
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{
+      promptPath: string;
+      previewPath: string;
+      imagePath: string;
+      imagePaths: string[];
+      task: unknown;
+    }>("POST", `/api/projects/${projectId}/visual`, rest);
+  },
+
+  async listVisualCatalogs(): Promise<SkillCatalog[]> {
+    return api<SkillCatalog[]>("GET", "/api/skills/catalogs");
+  },
+
+  async runCatalogVisualSkill(input: {
+    skillName: string;
+    dimensions: Record<string, string>;
+    projectId: string;
+    providerId?: string;
+    aspectRatio?: string;
+    articleContext?: string;
+    extraRequirements?: string;
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{
+      imagePaths: string[];
+      promptFilePaths: string[];
+      task: unknown;
+    }>("POST", `/api/projects/${projectId}/visual-catalog`, rest);
+  },
+
+  // ── Export ─────────────────────────────────────────────────────────
+
+  async exportHtml(input: { projectId: string; language?: string }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; task: unknown }>(
+      "POST", `/api/projects/${projectId}/export-html`, rest
+    );
+  },
+
+  async exportPptx(input: { projectId: string; language?: string }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; task: unknown }>(
+      "POST", `/api/projects/${projectId}/export-pptx`, rest
+    );
+  },
+
+  // ── Publish ────────────────────────────────────────────────────────
+
+  async publishToPlatform(input: {
+    projectId: string;
+    platform: "x" | "wechat" | "weibo";
+    content: string;
+    imagePath?: string;
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{ mode: "cli" | "fallback" }>(
+      "POST", `/api/projects/${projectId}/publish`, rest
+    );
+  },
+
+  // ── System ─────────────────────────────────────────────────────────
+
+  async generateTestImage(input: { providerId: string; prompt: string }) {
+    return api<{ outputPath: string; providerId: string; prompt: string }>(
+      "POST", "/api/system/test-image", input
+    );
+  },
+
+  async smokeTestImagineRunner() {
+    return api<{ command: string; output: string }>("POST", "/api/system/smoke-runner");
+  },
+
+  async compressImage(input: { imagePath: string; maxDimension?: number }) {
+    return api<{ outputPath: string; originalSize: number; compressedSize: number }>(
+      "POST", "/api/system/compress-image", input
+    );
+  },
+
+  /**
+   * 读取本地文本文件内容
+   * 网页版通过后端 /api/system/file?path=... 读取
+   */
+  async readTextFile(filePath: string): Promise<string> {
+    const res = await fetch(`/api/system/file?path=${encodeURIComponent(filePath)}`);
+    if (!res.ok) throw new Error(`File not found: ${filePath}`);
+    return res.text();
+  },
+
+  /**
+   * 在 Finder 中显示文件
+   * 网页版通过后端 /api/system/reveal-path 实现
+   */
+  async revealPath(filePath: string): Promise<void> {
+    await api<{ ok: boolean }>("POST", "/api/system/reveal-path", { filePath });
+  },
+
+  /**
+   * 打开外部链接
+   * 网页版直接用 window.open（浏览器原生支持）
+   */
+  async openExternal(url: string): Promise<void> {
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+
+  /**
+   * 选择 Markdown 文件
+   * 网页版：通过隐藏 <input type="file"> 实现
+   */
+  async pickMarkdownFile(): Promise<PickedSourceFile | null> {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".md,.markdown,.txt";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) { resolve(null); return; }
+        const content = await file.text();
+        resolve({ path: file.name, content });
+      };
+      input.oncancel = () => resolve(null);
+      input.click();
+    });
+  },
+
+  /**
+   * 选择项目目录
+   * 网页版：浏览器 File System Access API（showDirectoryPicker），
+   * 不支持时 fallback 到让用户手动输入路径（prompt）。
+   * 个人自用场景下路径是本机固定路径，直接输入即可。
+   */
+  async pickProjectDirectory(): Promise<PickedDirectory | null> {
+    // 尝试使用 File System Access API
+    if ("showDirectoryPicker" in window) {
+      try {
+        const dir = await (window as { showDirectoryPicker: () => Promise<{ name: string }> }).showDirectoryPicker();
+        // 注意：浏览器安全限制只能拿到目录句柄名称，不能拿到完整绝对路径
+        // 让用户在后端配置好后，这里只返回名称作为提示
+        const path = prompt(
+          `已选择目录：${dir.name}\n请输入完整绝对路径（如 /Users/xxx/Documents/内容工作台）：`,
+          `~/Documents/${dir.name}`
+        );
+        if (!path) return null;
+        return { path };
+      } catch {
+        // 用户取消
+        return null;
+      }
+    }
+    // Fallback：直接 prompt 输入绝对路径
+    const path = prompt("请输入项目根目录的完整路径（如 /Users/xxx/Documents/内容工作台）：");
+    if (!path) return null;
+    return { path };
+  },
+
+  // ── Extension ──────────────────────────────────────────────────────
+
+  async registerExtension(url: string): Promise<void> {
+    await api<{ ok: boolean }>("POST", "/api/system/extensions/register", { url });
+  },
+
+  // ── Vendor import ──────────────────────────────────────────────────
+
+  async importVendoredBaoyuSkills(sourceRoot: string) {
+    return api<{ vendorRoot: string; importedSkills: string[]; importedFiles: string[] }>(
+      "POST", "/api/system/vendor/import-baoyu-skills", { sourceRoot }
+    );
+  },
+
+  async importVendoredBaoyuImageGen(sourceRoot: string) {
+    return api<{ vendorRoot: string; importedFiles: string[] }>(
+      "POST", "/api/system/vendor/import-baoyu-image-gen", { sourceRoot }
+    );
+  },
+
+  // ── Skills ─────────────────────────────────────────────────────────
+
+  async syncSkills(): Promise<{ skills: WorkbenchSkill[]; count: number }> {
+    return api<{ skills: WorkbenchSkill[]; count: number }>("POST", "/api/skills/sync");
+  },
+
+  async listSkills(): Promise<WorkbenchSkill[]> {
+    return api<WorkbenchSkill[]>("GET", "/api/skills");
+  },
+
+  async runSkill(input: { skillId: string; projectId: string }): Promise<{ steps: number; completed: number }> {
+    const { projectId, ...rest } = input;
+    const result = await api<{ steps: number; completed: number }>(
+      "POST", `/api/projects/${projectId}/run-skill`, rest
+    );
+    // 技能完成后触发一次进度回调（同步执行，直接标记完成）
+    emitProgress({
+      skillId: input.skillId,
+      stepIndex: result.steps - 1,
+      stepTotal: result.steps,
+      stepName: "完成",
+      status: "done"
+    });
+    return result;
+  },
+
+  onSkillProgress(callback: (progress: SkillRunProgress) => void): void {
+    progressCallbacks.add(callback);
+  },
+
+  offSkillProgress(callback: (progress: SkillRunProgress) => void): void {
+    progressCallbacks.delete(callback);
+  }
+};
+
+// 兼容旧调用方式：getWorkbenchApi() / waitForWorkbenchApi()
+export function getWorkbenchApi() { return workbenchApi; }
+export async function waitForWorkbenchApi() { return workbenchApi; }

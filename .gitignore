@@ -10,3 +10,4 @@ coverage
 .echo/
 .claude/
 apps/desktop/src/renderer/lib/build-info.json
+web/dist
