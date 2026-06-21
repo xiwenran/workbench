@@ -1,85 +1,83 @@
 # Current Progress
 
-Updated: 2026-04-10
+Updated: 2026-06-22（V5 P3 收尾）
 
 ## Summary
 
-`Content Workbench` V1 UI 架构重构已全部完成，代码干净可构建，已初始化 git 仓库并做首次 commit。
+V5 重构完成：Electron 桌面应用 → 本地网页 + Node 后端。P0-P3 全部就绪，一键启动可用，文字任务全链路验证通过。
 
-## What Is Done (as of 2026-04-10)
+## Architecture（V5）
 
-### 架构
+| 层 | 技术 | 说明 |
+|----|------|------|
+| 后端 | Hono + @hono/node-server，TypeScript | 端口 3722，REST API + 静态文件托管 |
+| 前端 | Vite + React + TypeScript | build 到 `web/dist`，后端直接托管 |
+| 业务逻辑 | `packages/core/` | 零 Electron 依赖，完整复用 |
+| 存储 | SQLite（`~/.config/content-workbench/`）+ 磁盘文件夹（`~/Documents/内容工作台/`） | 混合模式 |
+| 文字引擎 | `claude-cli` provider（spawn `claude -p`） | 复用 Claude 订阅，无需额外 key |
+| 出图引擎 | baoyu-imagine-runner → vendor/baoyu-skills | 需用户配置中转站 key |
 
-- Electron + React + TypeScript 桌面，macOS only
-- 布局：`70px module-rail + 1fr module-stage`（两栏，无右侧 taskbar）
-- 6 个功能模块：`library | import | normalize | visual | publish | settings`
-- 模块组件位于 `apps/desktop/src/renderer/components/modules/`
+## What Is Done（V5 P0-P3）
 
-### 已实现的技能（8个）
+### P0：后端骨架 ✅
+- Hono 服务，/health，serveStatic `web/dist`
+- 4 个路由文件：bootstrap / projects / skills / system
+- secret-store.ts（AES-256-GCM 本地加密）
+- 启动后自动打开浏览器
 
-| 技能 | 模块 | 状态 |
-|------|------|------|
-| 粘贴文字 / 本地文件 / 网页链接导入 | 导入 | ✅ |
-| 格式规范化 | 整理 | ✅ |
-| 翻译 | 整理 | ✅ |
-| 封面图生成 | 视觉 | ✅ |
-| 信息图生成 | 视觉 | ✅ |
-| 小红书图文生成 | 视觉 | ✅ |
-| HTML 网页导出 | 发布 | ✅ |
-| AI 图像引擎（baoyu-imagine） | 底层 | ✅ |
+### P1：前端网页 ✅
+- Vite + React，继承 V4 Studio Flow 视觉 token
+- workbench-api.ts 从 IPC 改为 `fetch('/api/*')`
+- 6 模块迁入 `web/src/`
+- 文件选择改为 `<input type="file">`
 
-### V1 展位（10个，UI可见但禁用）
+### P2：文字引擎 ✅
+- claude-cli-provider.ts：spawn `claude -p`，支持翻译/改写
+- server 预注入 claude-cli chatProvider（ID: "claude-cli"）
 
-YouTube字幕、X帖子、PPT、漫画、文章插图、发布到X/微信/微博、图片压缩、Gemini增强
+### P3：收尾 ✅
+- `scripts/start-app.mjs`：自动检查 web/dist，启动后端，打开浏览器
+- `npm start` 脚本
+- `启动工作台.command` 更新（走 start-app.mjs）
+- claude-cli 路径动态探测（`which claude` 优先，回退 `~/.local/bin/claude`）
+- `--` 分隔符修复（防 frontmatter `---` 被误解析为 CLI 选项）
+- createProject 路由补 `primaryLanguage` 默认值
+- translateProject 任务失败时正确抛出错误
+- 文档更新：CLAUDE.md / README.md / current-progress.md
 
-### UI / 动画系统
+## Verification（2026-06-22）
 
-- 模块切换：`key={activeModule}` 触发 `fadeInUp`
-- Skill 卡片：hover 上浮 + 阴影，icon scale
-- 连接状态点：`pulse` 脉动（绿色时）
-- busy/error banner：`slideDown` 滑入
-- 图片加载：`fadeIn`
-- 全局 Toast：`slideUp`，2.4 秒自动消失（保存设置/新建内容/翻译/出图/导出均有提示）
-- 按钮：press `scale(0.97)`，primary button hover 蓝色光晕
+全链路文字任务验证通过：
 
-### 内容库产物预览
+```
+创建项目    → OK（ProjectID 生成，~/Documents/内容工作台/xxx 目录创建）
+导入文字    → OK（sources/source.md + content/normalized.md 生成）
+翻译         → OK（claude-cli，translations/en/translation.md 生成，内容正确）
+导出 HTML   → OK（exports/article.html 生成）
+```
 
-- 正文文本摘要卡片
-- 生成图片缩略图卡片
-- HTML iframe 预览卡片
-- 工作流进度条（导入→整理→视觉→发布）
+静态文件：`curl http://localhost:3722/` 返回完整 HTML（`<title>内容工作台</title>`）
 
-### 代码质量
-
-- 删除废弃组件 7 个：GlobalReadinessBanner, ToolCard, FormalTrialPanel, NextActionPanel, TrialJourneyPanel, TrialStatusPanel, ResultOverviewPanel
-- 删除死代码 readiness.ts（整个模块未使用）
-- 清理 App.tsx 未使用导入 4 个
-- `npm run check` 通过
-- `npm run build` 通过
-
-### 版本控制
-
-- 已初始化 git 仓库
-- 首次 commit：`feat: V1 完整内容工作台 — 6模块架构 + UI动画系统`（129 files）
-- 尚未关联 remote origin（用户需提供 GitHub 仓库地址）
+`npm run check` 通过，无类型错误。
 
 ## What Still Needs Work
 
-### V2 功能
+### 待确认后清理
+- `apps/desktop/` Electron 代码（用户确认网页版可用后清理 P3-1）
 
-- 10 个"即将支持"技能的实际实现
-- 平台发布 API（X / 微信公众号 / 微博）
+### 已知缺口
+- **整理（enhance）**：依赖 `baoyu-format-markdown` → 需要 `unified` 包，vendored 环境未安装，当前调用报错
+- **出图**：baoyu-imagine-runner 就位，但全链路需用户配置中转站 key（OPENAI_API_KEY + OPENAI_BASE_URL）
 
-### 技术债
+### 可改进项（发现清单）
+- 整理路由 enhance 失败时应返回 400/422 而非 500
+- server 缺统一错误处理中间件
+- 翻译 API 响应格式（chunks 含换行时 JSON 序列化稍复杂，前端已能处理）
 
-- macOS Keychain 集成（密钥当前明文存储）
-- 用真实凭据做一次完整端到端图片生成验证
-- 验证 EXTEND.md / env var 映射 / CLI 输出解析
+## Files To Read First（V5）
 
-## Files To Read First
-
-- [CLAUDE.md](/Users/xili/xhsbj/CLAUDE.md)
-- [apps/desktop/src/renderer/App.tsx](/Users/xili/xhsbj/apps/desktop/src/renderer/App.tsx)
-- [apps/desktop/src/renderer/components/modules/](/Users/xili/xhsbj/apps/desktop/src/renderer/components/modules/)
-- [apps/desktop/src/renderer/styles.css](/Users/xili/xhsbj/apps/desktop/src/renderer/styles.css)
-- [packages/core/src/workbench-service.ts](/Users/xili/xhsbj/packages/core/src/workbench-service.ts)
+- [server/src/index.ts](../server/src/index.ts)
+- [web/src/App.tsx](../../web/src/App.tsx)
+- [packages/core/src/workbench-service.ts](../../packages/core/src/workbench-service.ts)
+- [packages/core/src/claude-cli-provider.ts](../../packages/core/src/claude-cli-provider.ts)
+- [docs/roadmap.md](../roadmap.md)

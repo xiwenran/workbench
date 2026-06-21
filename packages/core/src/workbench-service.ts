@@ -606,9 +606,13 @@ export class WorkbenchService {
       }
     });
 
+    if (!runResult) {
+      throw new Error(task.error ?? "翻译任务失败");
+    }
+
     return {
-      outputPath: runResult!.outputPath,
-      chunks: runResult!.chunks,
+      outputPath: runResult.outputPath,
+      chunks: runResult.chunks,
       task
     };
   }

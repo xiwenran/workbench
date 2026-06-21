@@ -6,9 +6,14 @@ export function createProjectsRouter(svc: WorkbenchService) {
 
   // POST /api/projects — 新建项目
   app.post("/projects", async (c) => {
-    const input = await c.req.json();
+    const body = await c.req.json();
+    const input = {
+      name: body.name ?? "未命名项目",
+      primaryLanguage: body.primaryLanguage ?? "zh",
+      description: body.description
+    };
     const project = await svc.createProject(input);
-    return c.json(project, 201);
+    return c.json({ project }, 201);
   });
 
   // ── 分组 CRUD ─────────────────────────────────────────────────────

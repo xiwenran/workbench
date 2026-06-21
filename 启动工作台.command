@@ -14,4 +14,5 @@ fi
 echo "正在启动内容工作台..."
 
 # 使用本地 tsx（已通过 npm install 安装）
-node --import ./node_modules/tsx/dist/esm/index.cjs server/src/index.ts
+# start-app.mjs 会自动检查前端是否需要构建，然后启动后端并打开浏览器
+node scripts/start-app.mjs

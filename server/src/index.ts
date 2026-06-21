@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 
 import { WorkbenchService } from "../../packages/core/src/workbench-service.js";
+import { createClaudeCliProvider } from "../../packages/core/src/claude-cli-provider.js";
 import { decryptApiKey } from "./secret-store.js";
 import { createBootstrapRouter } from "./routes/bootstrap.js";
 import { createProjectsRouter } from "./routes/projects.js";
@@ -30,11 +31,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(__dirname, "../.."); // server/src -> server -> 仓库根
 
 // ── 初始化 WorkbenchService ────────────────────────────────────────────
+// 预注入 claude-cli chat provider，ID 为 "claude-cli"
+// 用户无需在设置页配置即可使用 claude 订阅额度做文字任务
+const claudeCliProvider = createClaudeCliProvider({ id: "claude-cli", kind: "claude-cli" });
+
 const svc = new WorkbenchService({
   appDataDir: APP_DATA_DIR,
   projectsRoot: PROJECTS_ROOT,
   workspaceRoot: WORKSPACE_ROOT,
-  decryptApiKey
+  decryptApiKey,
+  chatProviders: {
+    "claude-cli": claudeCliProvider
+  }
 });
 
 // ── Hono App ──────────────────────────────────────────────────────────

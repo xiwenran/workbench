@@ -2,14 +2,13 @@
 
 This file is the primary collaboration context for future Claude/Codex sessions working on `Content Workbench`.
 
-Updated: 2026-04-10 (session 3)
+Updated: 2026-06-22 (V5 P3 — 网页版收尾)
 
 ## Product Direction
 
 - Product is a `macOS-only` personal content workbench inspired by `baoyu-skills`.
-- It is intentionally a `project workbench`, not a loose tool collection and not a simple GUI wrapper around the upstream repo.
-- Core workflow remains:
-  `import -> normalize -> translate -> visual generate -> export`
+- **V5 形态**：本地网页 + 轻量 Node 后端（Hono，端口 3722）。放弃 Electron 桌面 App，浏览器打开 `http://localhost:3722` 即可使用。
+- Core workflow: `import -> normalize -> translate -> visual generate -> export`
 
 ## Product Boundaries
 
@@ -24,207 +23,80 @@ The app should avoid becoming:
 
 - a one-screen toolbox of unrelated utilities
 - a full content publishing platform in V1
-- a fragile GUI shell around upstream scripts
+- a fragile dependency on Electron packaging/signing
 
-## Current Architecture
+## Current Architecture（V5）
 
-- Desktop stack: `Electron + React + TypeScript`
-- Core business logic lives in `packages/core`
-- Renderer should stay thin and orchestrate IPC calls
-- Main process owns native file dialogs and OS interactions
-- Project storage uses a hybrid model:
-  - SQLite index in app data
-  - real project folders on disk
+- **后端**：`server/`（Hono + @hono/node-server，TypeScript，`node --import tsx` 运行，端口 3722）
+  - 托管前端静态文件（`web/dist`）
+  - API 路由：`/api/bootstrap`、`/api/projects`、`/api/skills`、`/api/system`
+  - 预注入 `claude-cli` chat provider（无需 API key，复用 Claude 订阅）
+- **前端**：`web/`（Vite + React + TypeScript，build 产物在 `web/dist`）
+- **核心业务逻辑**：`packages/core/`（零 Electron 依赖，完整复用）
+- **存储**：SQLite 索引（`~/.config/content-workbench/`）+ 实际项目文件夹（`~/Documents/内容工作台/`）
+- **旧 Electron 代码**：`apps/desktop/`（暂未删除，等用户确认新版可用后单独清理）
 
-## Current Implementation Status
+## How to Start（V5）
 
-- Working project creation, indexing, import, translation, visual prompt generation, and HTML export
-- Visual generation supports:
-  - direct `image provider` path
-  - `baoyu imagine runner` path
-- Runner abstraction supports a public `baoyu-image-gen`-style CLI contract
-- Real upstream `baoyu-image-gen` and `baoyu-imagine` files were imported into `vendor/baoyu-skills`
-- Vendored import now copies the full `scripts/` tree, including provider modules and `types.ts`
-- A real local CLI smoke test succeeded with:
-  `node --import tsx vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.ts --help`
-- Desktop default runner preset now uses `node --import tsx` because this machine does not currently have a local `bun` binary
-- The app now has an Imagine Runner smoke-test path from `packages/core` through Electron IPC to the settings UI
-- Image providers now support:
-  - `openai-images`
-  - `google-images`
-- Runner mode now maps image provider settings into upstream-compatible env vars:
-  - `google-images` -> `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_BASE_URL`, `GOOGLE_IMAGE_MODEL`
-  - `openai-images` -> `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_IMAGE_MODEL`
-- Setup wizard now accepts `Node` as a sufficient runner runtime even when local `bun` is missing
-- Settings UI now supports:
-  - Imagine Runner smoke test
-  - direct test image generation from saved image-provider configuration
-- Renderer UI is now explicitly moving toward a strict `three-column workbench`:
-  - left rail = brand, primary navigation, project library
-  - center = current workflow step only
-  - right rail = preview and status only
-- The previous wide top hero/header direction should not be reintroduced
-- The user explicitly wants a `non-technical` product experience:
-  - hide terms like `Runner`, `Provider`, `Node`, `Bun`, `extensions` from the primary setup flow
-  - prefer user-facing labels like `连接 AI` and `连接出图服务`
-  - software should auto-detect local runtime dependencies where possible rather than asking the user to configure them
-- Setup flow now includes:
-  - clickable project-folder picker
-  - one-click presets for common AI/image services
-  - auto-generated friendly connection names when labels are left blank
-- The setup UI should continue removing “make the user invent something” fields:
-  - connection-name inputs should stay hidden or optional in the main flow
-  - project-folder picking should be a visible button beside the path field
-- Onboarding should not block the rest of the app on optional environment checks like Chrome
-- The app now has a usable `demo flow`:
-  - one-click demo project creation
-  - one-click sample content seeding for an existing project
-  - intended to let the user test visual generation/export without preparing source material first
-- The app now also has a `one-click demo output` path:
-  - create demo project
-  - seed demo content
-  - generate cover visual
-  - export HTML
-  - return the user directly to visible artifacts
-- Content intake should keep reducing friction:
-  - selecting a local Markdown file should support a direct “pick and import” flow
-  - prefer verbs like `开始整理内容` over technical wording like `规范化`
-- Visual results should be preview-first:
-  - show the image before internal prompt/debug text
-  - hide internal generation notes behind an optional disclosure instead of placing raw prompt text front and center
-- The main workspace should keep giving a single clear next step:
-  - users should not have to infer the workflow order themselves
-  - prefer a visible `NEXT STEP` guidance card with one primary action like `去内容整理` or `去视觉生成`
-- The core workflow should increasingly auto-advance:
-  - after content is ingested, prefer sending the user directly to image generation when image setup is ready
-  - after image generation, prefer sending the user directly to the results/export view
-  - avoid making the user manually hop across tabs after every successful step
-- The project page should function as a real starting surface:
-  - one path for “create a real project”
-  - one path for “just let me see a demo result now”
-- The results area should function as a lightweight acceptance screen:
-  - include a visible completion checklist for content / image / HTML
-  - help the user understand when the app is ready for a real trial
-- The results screen should also provide obvious follow-up actions:
-  - rerun the demo flow
-  - start a real project
-  - avoid leaving the user at a dead-end “status only” panel
-- Settings should also provide a short path into a real trial:
-  - once project folder + image service are configured, prefer a direct `save and run demo result` action
-  - reduce the need to bounce back to the project page before the first useful output
-- The primary trial entry should be visually obvious:
-  - do not bury the first “run the main flow” action among secondary buttons
-  - prefer a dedicated `开始试用` card in settings when the app is close to ready
-- Trial readiness messaging should stay consistent across pages:
-  - settings, project/library, and main workspace should reflect the same `can I run a trial now?` logic
-  - project and results pages should offer clear actions to rerun the demo flow or start a real project
-- Keep removing technical wording from the primary UX:
-  - prefer phrases like `通用 AI 接口`, `通用出图接口`, `网页结果`, `本地文稿文件`, `网页链接`
-  - avoid making everyday users parse terms like HTML, Markdown, or OpenAI-compatible in the main flow
-- Trial onboarding should feel like a short guided path:
-  - prefer a reusable `试用进度` card that explains the three steps: 接好软件 -> 跑演示结果 -> 开始真实项目
-  - this guidance can appear in both the main workspace and settings sidebar, but should stay consistent
-- Results UX should help the user move forward after the demo:
-  - include a dedicated “接下来可以做什么” panel in results
-  - make the transition from demo flow to real project creation obvious
-- Results should also provide a strong formal-trial handoff:
-  - when demo output is complete, show a dedicated `正式测试` card
-  - the primary CTA should move the user into a real project, not leave them in a status-only screen
-- Main workspace should also surface a single unmistakable global readiness state:
-  - users should see at a glance whether the app is still in setup, ready for a trial run, or ready for formal testing
-  - this readiness banner should sit above step-specific panels, not be buried in a sidebar
-- Left-rail navigation should keep using ordinary-user language:
-  - prefer `生成图片` over `视觉生成`
-  - prefer `查看结果` over `导出产物`
-- Library view should react to readiness:
-  - when the demo flow has already succeeded, show a prominent `现在开始真实项目` entry instead of forcing the user to infer that the app is ready
-  - keep a separate lighter-weight path for `先看效果`
-- Settings field labels should keep shifting toward everyday language:
-  - prefer `连接密钥`, `服务地址`, `图片大小`, `图片版本`, `推荐内容版本`
-  - avoid leading with API-heavy wording in the primary flow
-- Right-rail preview should be actionable, not only descriptive:
-  - settings preview should offer direct continuation actions like `去连接 AI`, `生成测试图`, or `保存并跑演示结果`
-  - avoid panels that only repeat status without helping the user move forward
-- Export and completion language should keep avoiding technical jargon:
-  - prefer `网页结果` over `HTML`
-  - prefer `整理好的正文内容` over file-path-based descriptions
-  - prefer `生成图片` over `视觉生成` when copy is aimed at ordinary users
-- **2026-04-10: V1 UI 架构完全重构完毕**
-  - All trial/demo/onboarding UI removed completely
-  - New layout: `70px module-rail | 1fr module-stage` (two columns, no right taskbar)
-  - 6-module navigation: 内容库 / 导入 / 整理 / 视觉 / 发布 / 设置
-  - Module components at `apps/desktop/src/renderer/components/modules/`
-  - Full animation system: module switch fadeInUp, skill card hover scale, connection dot pulse, toast messages, button press scale
-  - Auto-navigation: after import → normalize module; after visual → publish module; no project root → settings module
-- **2026-04-10 (session 3): 所有 V2 技能全部落地，v1.0.0 正式发布**
-  - safeStorage API 密钥加密（macOS Keychain 托管）
-  - YouTube 字幕导入（纯 JS，无需外部工具）
-  - PPT 导出（pptxgenjs，16:9 宽屏布局）
-  - X 帖子导入（oEmbed API，免认证）
-  - 文章插图（按章节多图生成，最多 6 张，grid 展示）
-  - 漫画（分格风格多图生成）
-  - 图片压缩（macOS sips，压缩至 1200px）
-  - AI 润色（润色 / 提炼 / 扩展三种模式，复用 AI 服务）
-  - 发布到 X / 微信公众号 / 微博（一键复制内容 + 打开平台编辑器）
-  - 打包为 macOS DMG（`dist/release/内容工作台-1.0.0-arm64.dmg`，214MB）
-  - 版本升级至 `1.0.0`
-- Current verification status (2026-04-10 session 3):
-  - `npm run check` passes
-  - `npm run build` passes
-  - `npm run package:mac` → `dist/release/内容工作台-1.0.0-arm64.dmg`（214MB, arm64）
-- Assume Claude should continue coding directly rather than re-explaining the project architecture
+```bash
+# 方式一：命令行（推荐）
+npm start          # 自动检查前端 build，启动后端，打开浏览器
+
+# 方式二：双击启动
+双击根目录的 “启动工作台.command”
+
+# 方式三：开发模式（前后端分离）
+npm run dev:server  # 后端，端口 3722
+npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
+```
+
+## Current Implementation Status（V5 P0-P3）
+
+- ✅ P0：后端骨架（Hono，/health，serveStatic web/dist，自动打开浏览器）
+- ✅ P1：前端网页（Vite + React，workbench-api.ts 改 fetch，6 模块迁入 web/）
+- ✅ P2：claude-cli provider 文字引擎（翻译/改写），baoyu 出图接入预留
+- ✅ P3：收尾
+  - `npm start` 一键启动流程（scripts/start-app.mjs）
+  - claude-cli 路径动态探测（优先 `which claude`，回退 `~/.local/bin/claude`）
+  - `--` 分隔符修复（防止 frontmatter `---` 被误解析为 CLI 选项）
+  - createProject 路由补 primaryLanguage 默认值
+  - translateProject 任务失败时正确抛出错误
+  - server/src/index.ts 预注入 claude-cli chatProvider（ID: “claude-cli”）
+  - 文档更新（CLAUDE.md / README.md / docs/status/current-progress.md）
+
+**文字任务全链路验证（2026-06-22）**：创建项目 → 导入文字 → 翻译（claude-cli）→ 导出 HTML，全部通过。
+
+**出图环节**：需用户配置中转站 key（`OPENAI_API_KEY` + `OPENAI_BASE_URL`），设置页配置后可用。
 
 ## Important Constraints
 
-- Do not regress the project-folder-first model
-- Keep Chinese-first UX, but preserve English field names and filesystem naming
-- Keep `packages/core` as the source of workflow truth
-- Do not hardwire UI logic directly to upstream script details
-- Keep `apply_patch` editing discipline and TDD habit for behavior changes
-- Do not claim full upstream integration unless the vendored files and runtime contract are both verified
+- Project-folder-first model must stay（项目文件夹优先）
+- Chinese-first UX, English field names and filesystem naming
+- `packages/core` is the source of workflow truth — never put business logic in server routes
+- `apps/desktop/` 暂不删除，等用户确认网页版可用后统一清理
+- `vendor/baoyu-skills` is a focused vendored subset of baoyu-skills
 
 ## Known Gaps
 
-- `vendor/baoyu-skills` is still a focused vendored subset, not a full upstream mirror
-- `baoyu-imagine` is present locally, but full end-to-end real image generation with live credentials is not yet verified against the actual UI flow
-- API keys are encrypted via Electron `safeStorage` (enc: prefix); macOS Keychain entry not visible in Keychain Access directly (OS-managed)
-- 发布到平台为"复制 + 打开浏览器"方案，非直接 API 发布（X API 需付费，微信/微博 OAuth 复杂）
-- DMG 未签名（ad-hoc 签名），首次打开需要右键 → 打开以绕过 Gatekeeper
-- 漫画 / 文章插图多图生成会连续调用图片 API N 次（最多 6 次），费用按 API 定价计算
+- 整理（enhance/normalize）依赖 `baoyu-format-markdown`，后者需要 `unified` 包（vendored 环境缺依赖，暂不可用）
+- 出图需用户在设置页配置中转站 key；`baoyu-imagine` CLI 已就位但全链路未用真实 key 验证
+- `apps/desktop/` Electron 代码尚未清理（P3-1 待做）
 
-## Current Reality Of Vendored Skills
+## Files Worth Reading First（V5）
 
-- `vendor/baoyu-skills/skills/baoyu-image-gen/scripts/main.ts` is a real upstream file
-- `vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.ts` is a real upstream file
-- Both vendored skill status checks report `isStub = false`
-
-## Recommended Next Steps
-
-1. **端到端出图验证**：用真实 API Key 跑一次 VisualModule → 封面图全流程
-2. **应用图标**：替换 `build-assets/icon.png` 为正式设计图标（1024×1024），重新运行 `npm run package:mac`
-3. **Apple 开发者签名**：获取 Developer ID 证书后，electron-builder 会自动签名并公证，用户无需手动绕过 Gatekeeper
-4. **PPT 逐字稿**：新会话中请求"给已导出的 PPT 补充 speaker notes"
-5. **平台直发 API**：如需真正的 X/微信 API 发布，需用户提供开发者账号凭证
-
-## Files Worth Reading First
-
-- [README.md](/Users/xili/xhsbj/README.md)
-- [apps/desktop/src/renderer/App.tsx](/Users/xili/xhsbj/apps/desktop/src/renderer/App.tsx)
+- [server/src/index.ts](/Users/xili/xhsbj/server/src/index.ts)
+- [web/src/App.tsx](/Users/xili/xhsbj/web/src/App.tsx)
 - [packages/core/src/workbench-service.ts](/Users/xili/xhsbj/packages/core/src/workbench-service.ts)
-- [packages/core/src/baoyu-imagine-runner.ts](/Users/xili/xhsbj/packages/core/src/baoyu-imagine-runner.ts)
-- [packages/core/src/image-provider-factory.ts](/Users/xili/xhsbj/packages/core/src/image-provider-factory.ts)
-- [packages/core/src/baoyu-skill-importer.ts](/Users/xili/xhsbj/packages/core/src/baoyu-skill-importer.ts)
-- [packages/core/src/baoyu-skill-vendor.ts](/Users/xili/xhsbj/packages/core/src/baoyu-skill-vendor.ts)
-- [docs/specs/2026-04-02-content-workbench-state.md](/Users/xili/xhsbj/docs/specs/2026-04-02-content-workbench-state.md)
-- [docs/plans/2026-04-02-baoyu-imagine-integration.md](/Users/xili/xhsbj/docs/plans/2026-04-02-baoyu-imagine-integration.md)
+- [packages/core/src/claude-cli-provider.ts](/Users/xili/xhsbj/packages/core/src/claude-cli-provider.ts)
+- [docs/roadmap.md](/Users/xili/xhsbj/docs/roadmap.md)
 - [docs/status/current-progress.md](/Users/xili/xhsbj/docs/status/current-progress.md)
 
 ## Notes For Future AI Sessions
 
-- The user wants this to become a practical personal desktop workbench first, then potentially expand later
-- The user explicitly values extensibility and future integration with other software
-- The user asked that planning, state, and memory-like context be kept up to date for future AI collaboration
-- If you continue implementation, prefer real execution and verification over architectural over-explaining
+- 新会话开始前读 `docs/roadmap.md` 了解 V5 全貌
+- 文字任务（翻译/改写）直接用 `providerId: "claude-cli"`，无需额外配置
+- 出图任务需用户先在设置页配置中转站（OPENAI_BASE_URL + OPENAI_API_KEY）
+- `apps/desktop/` 不要动，等用户明确说"可以删了"再处理
 
 ---
 

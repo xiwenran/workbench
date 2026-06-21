@@ -3,6 +3,20 @@ import os from "node:os";
 
 import type { ChatProvider, ChatRequest, ChatResponse, ProviderSecretConfig } from "./types.js";
 
+/** 动态探测 claude 可执行路径：优先 which，找不到再用默认路径 */
+function resolveClaudeBin(): string {
+  if (process.env["CLAUDE_CLI_PATH"]) {
+    return process.env["CLAUDE_CLI_PATH"];
+  }
+  // 尝试 which claude
+  const whichResult = spawnSync("which", ["claude"], { encoding: "utf8" });
+  if (whichResult.status === 0 && whichResult.stdout.trim()) {
+    return whichResult.stdout.trim();
+  }
+  // 回退到默认安装路径
+  return `${process.env["HOME"] ?? os.homedir()}/.local/bin/claude`;
+}
+
 function buildSystemPrompt(
   targetLanguage: string,
   mode: "quick" | "standard" | "refined",
@@ -20,10 +34,7 @@ function buildSystemPrompt(
 }
 
 export function createClaudeCliProvider(config: ProviderSecretConfig): ChatProvider {
-  // CLAUDE_CLI_PATH env var allows override; fallback searches common install locations
-  const claudeBin =
-    process.env["CLAUDE_CLI_PATH"] ??
-    `${process.env["HOME"] ?? "~"}/.local/bin/claude`;
+  const claudeBin = resolveClaudeBin();
 
   return {
     async chat(input: ChatRequest): Promise<ChatResponse> {
@@ -43,6 +54,7 @@ export function createClaudeCliProvider(config: ProviderSecretConfig): ChatProvi
           systemPrompt,
           "--setting-sources",
           "user",
+          "--",  // 防止以 --- 开头的内容（如 frontmatter）被误解析为 CLI 选项
           userPrompt
         ],
         {

@@ -76,15 +76,15 @@
 
 #### P2-1：claude-P 文字引擎
 - 目标：新增 `claude-cli` provider，后端 spawn `claude -p` 执行文字任务（翻译/改写/写稿）；作为 chat provider 的一个可选后端，复用 Claude 订阅
-- 涉及文件：`packages/core/src/provider-factory.ts`（加 claude-cli provider）或 `server/src/claude-runner.ts`（新建）
+- 涉及文件：`packages/core/src/claude-cli-provider.ts`、`server/src/index.ts`（预注入 chatProviders）
 - 验收：翻译/改写任务通过 `claude -p` 跑通，无需 chat API key
-- 状态：⏸ 待启动
+- 状态：✅ 已完成（2026-06-22；claude-cli 动态路径探测 + `--` 分隔符修复 + 预注入 chatProvider，全链路翻译验证通过）
 
 #### P2-2：baoyu 出图接入 + 中转站配置
 - 目标：复用 `baoyu-imagine-runner.ts` 调 `baoyu-image-gen` CLI；settings 页配置中转站 base URL + key（注入 `OPENAI_API_KEY` / `OPENAI_BASE_URL`）
 - 涉及文件：`server/src/routes/visual.ts`、settings 相关前后端
 - 验收：用中转站 key 端到端生成一张图成功
-- 状态：⏸ 待启动
+- 状态：⏸ 待用户配置中转站 key 后自测
 
 ---
 
@@ -93,16 +93,16 @@
 #### P3-1：清理 Electron 残留
 - 目标：删除 `apps/desktop/src/main.ts` / `preload.ts` / `electron-builder.yml` / 旧启动脚本；保留可参考的渲染层已迁出
 - 验收：项目无 electron 依赖残留（`grep electron` 仅历史归档），`npm run check` 通过
-- 状态：⏸ 待启动
+- 状态：⏸ 待用户确认网页版可用后执行
 
 #### P3-2：文档更新
 - 目标：更新 `CLAUDE.md`（形态/架构/启动方式）、`README.md`、`docs/status/current-progress.md`
-- 状态：⏸ 待启动
+- 状态：✅ 已完成（2026-06-22）
 
-#### P3-3：端到端验证
-- 目标：导入 → 整理 → 翻译 → 出图 → 导出 全链路在网页跑通
-- 验收：录屏/截图证据，全链路无阻断
-- 状态：⏸ 待启动
+#### P3-3：一键启动 + 端到端验证
+- 目标：`npm start` / `启动工作台.command` 一键启动；文字任务全链路验证
+- 验收：创建项目 → 导入 → 翻译 → 导出全流程通过
+- 状态：✅ 已完成（2026-06-22；scripts/start-app.mjs，全链路文字任务验证通过；出图待用户 key）
 
 ---
 

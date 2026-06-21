@@ -27,7 +27,9 @@
     "dev:server": "node --import tsx server/src/index.ts",
     "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",
     "dev:web": "npm run dev --workspace=web",
-    "build:web": "npm run build --workspace=web"
+    "build:web": "npm run build --workspace=web",
+    "start": "npm run start:app",
+    "start:app": "node scripts/start-app.mjs"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
