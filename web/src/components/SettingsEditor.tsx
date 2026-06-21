@@ -40,7 +40,7 @@ export function SettingsEditor(props: {
                     projectRoot: event.target.value
                   }))
                 }
-                placeholder="/Users/you/Documents/Content Workbench Projects"
+                placeholder="~/Documents/Content Workbench Projects"
               />
               <button className="ghost-button" onClick={() => void props.onPickProjectDirectory()}>
                 选择文件夹

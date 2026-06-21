@@ -314,7 +314,7 @@ export const workbenchApi = {
         // 注意：浏览器安全限制只能拿到目录句柄名称，不能拿到完整绝对路径
         // 让用户在后端配置好后，这里只返回名称作为提示
         const path = prompt(
-          `已选择目录：${dir.name}\n请输入完整绝对路径（如 /Users/xxx/Documents/内容工作台）：`,
+          `已选择目录：${dir.name}\n请输入完整绝对路径（如 ~/Documents/内容工作台）：`,
           `~/Documents/${dir.name}`
         );
         if (!path) return null;
@@ -325,7 +325,7 @@ export const workbenchApi = {
       }
     }
     // Fallback：直接 prompt 输入绝对路径
-    const path = prompt("请输入项目根目录的完整路径（如 /Users/xxx/Documents/内容工作台）：");
+    const path = prompt("请输入项目根目录的完整路径（如 ~/Documents/内容工作台）：");
     if (!path) return null;
     return { path };
   },
