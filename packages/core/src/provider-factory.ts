@@ -1,4 +1,5 @@
 import type { ChatProvider, ProviderSecretConfig } from "./types.js";
+import { createClaudeCliProvider } from "./claude-cli-provider.js";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -83,6 +84,10 @@ export function createChatProvider(
   config: ProviderSecretConfig,
   fetchImpl: FetchLike = fetch
 ): ChatProvider {
+  if (config.kind === "claude-cli") {
+    return createClaudeCliProvider(config);
+  }
+
   ensureApiKey(config);
 
   if (config.kind === "openai-compatible") {

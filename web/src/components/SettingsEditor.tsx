@@ -10,7 +10,7 @@ export function SettingsEditor(props: {
   settingsDraft: AppSettings;
   onSettingsChange: Dispatch<SetStateAction<AppSettings>>;
   onPickProjectDirectory: () => Promise<void>;
-  onApplyProviderPreset: (template: "gemini" | "claude" | "openai-compatible") => void;
+  onApplyProviderPreset: (template: "gemini" | "claude" | "openai-compatible" | "claude-cli") => void;
   onApplyImageProviderPreset: (template: "google-gemini" | "openai-images" | "openai-compatible") => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
@@ -100,6 +100,9 @@ export function SettingsEditor(props: {
             <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("openai-compatible")}>
               一键填通用服务
             </button>
+            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("claude-cli")}>
+              一键填 Claude 本机订阅
+            </button>
           </div>
           <p className="muted">选择模板后，软件会自动填入常见地址和推荐配置，通常只需补充连接密钥。</p>
           {props.settingsDraft.providers.map((provider, index) => (
@@ -125,25 +128,33 @@ export function SettingsEditor(props: {
                     <option value="openai-compatible">通用 AI 服务</option>
                     <option value="anthropic">Claude 官方</option>
                     <option value="gemini">Google 官方</option>
+                    <option value="claude-cli">Claude 订阅（用本机 Claude）</option>
                   </select>
                 </label>
                 <label className="field-label">
                   推荐内容版本
                   <input value={provider.model ?? ""} onChange={(event) => props.onProviderChange(index, { model: event.target.value })} placeholder="例如: gemini-2.5-pro" />
                 </label>
-                <label className="field-label wide">
-                  服务地址
-                  <input value={provider.endpoint ?? ""} onChange={(event) => props.onProviderChange(index, { endpoint: event.target.value })} placeholder="大多数情况下可以留空，或填写服务商提供的地址" />
-                </label>
-                <label className="field-label wide">
-                  连接密钥
-                  <input
-                    type="password"
-                    value={provider.apiKey ?? ""}
-                    onChange={(event) => props.onProviderChange(index, { apiKey: event.target.value })}
-                    placeholder="填入后仅保存在本机"
-                  />
-                </label>
+                {provider.kind !== "claude-cli" && (
+                  <>
+                    <label className="field-label wide">
+                      服务地址
+                      <input value={provider.endpoint ?? ""} onChange={(event) => props.onProviderChange(index, { endpoint: event.target.value })} placeholder="大多数情况下可以留空，或填写服务商提供的地址" />
+                    </label>
+                    <label className="field-label wide">
+                      连接密钥
+                      <input
+                        type="password"
+                        value={provider.apiKey ?? ""}
+                        onChange={(event) => props.onProviderChange(index, { apiKey: event.target.value })}
+                        placeholder="填入后仅保存在本机"
+                      />
+                    </label>
+                  </>
+                )}
+                {provider.kind === "claude-cli" && (
+                  <p className="muted" style={{gridColumn: "1 / -1"}}>使用本机 Claude 账号，无需额外密钥。确保已在终端登录过 Claude。</p>
+                )}
               </div>
             </div>
           ))}
@@ -218,6 +229,16 @@ export function SettingsEditor(props: {
                     placeholder="填入后仅保存在本机"
                   />
                 </label>
+                {provider.kind === "openai-images" && (
+                  <label className="field-label wide" style={{flexDirection: "row", alignItems: "center", gap: "8px"}}>
+                    <input
+                      type="checkbox"
+                      checked={provider.useChatEndpoint ?? false}
+                      onChange={(event) => props.onImageProviderChange(index, { useChatEndpoint: event.target.checked })}
+                    />
+                    中转站不支持原生图片接口（使用对话接口出图）
+                  </label>
+                )}
               </div>
             </div>
           ))}

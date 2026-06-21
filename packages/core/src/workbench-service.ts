@@ -184,6 +184,7 @@ function buildImagineRunnerEnv(imageProvider: {
   apiKey?: string;
   endpoint?: string;
   model?: string;
+  useChatEndpoint?: boolean;
 }) {
   if (imageProvider.kind === "google-images") {
     return {
@@ -197,7 +198,8 @@ function buildImagineRunnerEnv(imageProvider: {
   return {
     OPENAI_API_KEY: imageProvider.apiKey,
     OPENAI_BASE_URL: imageProvider.endpoint,
-    OPENAI_IMAGE_MODEL: imageProvider.model
+    OPENAI_IMAGE_MODEL: imageProvider.model,
+    ...(imageProvider.useChatEndpoint ? { OPENAI_IMAGE_USE_CHAT: "true" } : {})
   };
 }
 

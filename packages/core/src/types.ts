@@ -21,7 +21,7 @@ export interface ProjectRecord {
 
 export interface ProviderConfig {
   id: string;
-  kind: "openai-compatible" | "anthropic" | "gemini";
+  kind: "openai-compatible" | "anthropic" | "gemini" | "claude-cli";
   hasCredential: boolean;
 }
 
@@ -33,7 +33,7 @@ export interface ImageProviderConfig {
 
 export interface ProviderSecretConfig {
   id: string;
-  kind: "openai-compatible" | "anthropic" | "gemini";
+  kind: "openai-compatible" | "anthropic" | "gemini" | "claude-cli";
   label: string;
   endpoint?: string;
   apiKey?: string;
@@ -48,6 +48,7 @@ export interface ImageProviderSecretConfig {
   apiKey?: string;
   model?: string;
   size?: string;
+  useChatEndpoint?: boolean;
 }
 
 export interface ToolSnapshot {

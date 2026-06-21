@@ -491,11 +491,21 @@ export function App() {
     setSettingsDraft((current) => ({ ...current, projectRoot: picked.path }));
   }
 
-  function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible") {
-    const nextProvider = {
-      ...buildProviderPreset(template, 0),
-      id: createDraftProviderId()
-    };
+  function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible" | "claude-cli") {
+    let nextProvider: ProviderSecretConfig;
+    if (template === "claude-cli") {
+      nextProvider = {
+        id: createDraftProviderId(),
+        kind: "claude-cli",
+        label: "Claude 本机订阅",
+        model: "sonnet",
+      };
+    } else {
+      nextProvider = {
+        ...buildProviderPreset(template, 0),
+        id: createDraftProviderId()
+      };
+    }
 
     setSettingsDraft((current) => {
       const nextProviders = [...current.providers];

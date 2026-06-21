@@ -32,6 +32,10 @@ export function providerKindLabel(kind: ProviderSecretConfig["kind"]) {
     return "Gemini";
   }
 
+  if (kind === "claude-cli") {
+    return "Claude 订阅（本机）";
+  }
+
   return "通用 AI 接口";
 }
 
@@ -44,7 +48,9 @@ export function defaultImageProviderLabel(provider: ImageProviderSecretConfig, i
 }
 
 export function providerReady(provider?: ProviderSecretConfig | null) {
-  return Boolean(provider?.apiKey?.trim()) && Boolean(provider?.model?.trim());
+  if (!provider) return false;
+  if (provider.kind === "claude-cli") return true;
+  return Boolean(provider.apiKey?.trim()) && Boolean(provider.model?.trim());
 }
 
 export function imageProviderReady(provider?: ImageProviderSecretConfig | null) {
