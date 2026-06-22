@@ -84,12 +84,12 @@ npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
 
 ## Files Worth Reading First（V5）
 
-- [server/src/index.ts](/Users/xili/xhsbj/server/src/index.ts)
-- [web/src/App.tsx](/Users/xili/xhsbj/web/src/App.tsx)
-- [packages/core/src/workbench-service.ts](/Users/xili/xhsbj/packages/core/src/workbench-service.ts)
-- [packages/core/src/claude-cli-provider.ts](/Users/xili/xhsbj/packages/core/src/claude-cli-provider.ts)
-- [docs/roadmap.md](/Users/xili/xhsbj/docs/roadmap.md)
-- [docs/status/current-progress.md](/Users/xili/xhsbj/docs/status/current-progress.md)
+- [server/src/index.ts](server/src/index.ts)
+- [web/src/App.tsx](web/src/App.tsx)
+- [packages/core/src/workbench-service.ts](packages/core/src/workbench-service.ts)
+- [packages/core/src/claude-cli-provider.ts](packages/core/src/claude-cli-provider.ts)
+- [docs/roadmap.md](docs/roadmap.md)
+- [docs/status/current-progress.md](docs/status/current-progress.md)
 
 ## Notes For Future AI Sessions
 

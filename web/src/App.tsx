@@ -34,29 +34,52 @@ import { VisualModule } from "./components/modules/VisualModule.js";
 import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import SkillsModule from "./components/modules/SkillsModule.js";
+import { ContentCreationModule } from "./components/modules/ContentCreationModule.js";
+import { PlaceholderModule } from "./components/PlaceholderModule.js";
+import { ProjectSelector } from "./components/ProjectSelector.js";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import type { SkillRunProgress, WorkbenchSkill } from "./shared/contracts.js";
-import { ProjectWorkflowBar } from "./components/ProjectWorkflowBar.js";
-import { ModuleRightPanel } from "./components/ModuleRightPanel.js";
-import { ProjectSummaryCard } from "./components/ProjectSummaryCard.js";
-import { NextStepCard } from "./components/NextStepCard.js";
-import { deriveProjectStage, getNextStepAction, type NextStepModule } from "./shared/project-stage.js";
+import { deriveProjectStage } from "./shared/project-stage.js";
 import {
   createDraftImageProviderId,
   createDraftProviderId
 } from "./lib/studio-copy.js";
 
-type AppModule = "library" | "import" | "normalize" | "visual" | "publish" | "skills" | "settings";
+// ── 导航类型 ────────────────────────────────────────────────────
+
+/** 顶级分组 */
+type NavGroup = "content-creation" | "ai-image" | "text-tools" | "publish" | "settings";
+
+/** 各分组下的子页面 */
+type AppModule =
+  | "library"
+  | "import"
+  | "normalize"
+  | "visual"
+  | "publish"
+  | "skills"
+  | "settings"
+  | "content-creation"   // 内容做图（新）
+  | "ai-image"           // AI 出图（占位）
+  | "text-tools"         // 文字工具（占位）
+  | "publish-tools";     // 发布（占位）
+
 type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
-const MODULES: { id: AppModule; icon: string; label: string }[] = [
-  { id: "library", icon: "📚", label: "内容库" },
-  { id: "import", icon: "📥", label: "导入" },
-  { id: "normalize", icon: "✏️", label: "整理" },
-  { id: "visual", icon: "🎨", label: "视觉" },
-  { id: "publish", icon: "📢", label: "发布" },
-  { id: "skills", icon: "⚡", label: "技能" },
+// ── 导航配置 ────────────────────────────────────────────────────
+
+const NAV_GROUPS: {
+  id: NavGroup;
+  icon: string;
+  label: string;
+  module: AppModule;
+  isPlaceholder?: boolean;
+}[] = [
+  { id: "content-creation", icon: "🎨", label: "内容做图", module: "content-creation" },
+  { id: "ai-image", icon: "🤖", label: "AI 出图", module: "ai-image", isPlaceholder: true },
+  { id: "text-tools", icon: "✍️", label: "文字工具", module: "text-tools", isPlaceholder: true },
+  { id: "publish", icon: "📢", label: "发布", module: "publish-tools", isPlaceholder: true },
 ];
 
 export function App() {
@@ -66,7 +89,7 @@ export function App() {
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [activeModule, setActiveModule] = useState<AppModule>("library");
+  const [activeModule, setActiveModule] = useState<AppModule>("content-creation");
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
@@ -240,7 +263,6 @@ export function App() {
       if (!current) {
         return current;
       }
-
       return {
         ...current,
         projects: updater(current.projects)
@@ -322,7 +344,6 @@ export function App() {
           setActiveModule("settings");
         }
         await hydrateProjectPreview(next.projects[0]?.id ?? "", next);
-        // 加载缓存的技能列表
         try {
           const cached = await getWorkbenchApi().listSkills();
           if (active) setSkills(cached);
@@ -339,7 +360,6 @@ export function App() {
     return () => { active = false; };
   }, []);
 
-  // 监听 skill 进度推送
   useEffect(() => {
     const onProgress = (progress: SkillRunProgress) => {
       setSkillProgress((prev) => {
@@ -405,7 +425,7 @@ export function App() {
       setTranslationProviderId(initialProviderId(next.settings));
       setVisualProviderId(initialImageProviderId(next.settings));
       if (next.settings.projectRoot.trim()) {
-        setActiveModule("library");
+        setActiveModule("content-creation");
       }
       showToast("设置已保存");
     });
@@ -419,17 +439,13 @@ export function App() {
       });
       await refreshBootstrap(project.id);
       setSelectedProjectId(project.id);
-      setActiveModule("import");
       showToast(`「${newProjectName}」已创建`);
     });
   }
 
   async function handleCreateGroup(name: string) {
     const nextName = name.trim();
-    if (!nextName) {
-      return;
-    }
-
+    if (!nextName) return;
     await withBusy("正在创建分类", async () => {
       const group = await getWorkbenchApi().createProjectGroup({ name: nextName });
       setGroups((current) => [...current, group]);
@@ -439,10 +455,7 @@ export function App() {
 
   async function handleRenameGroup(id: string, name: string) {
     const nextName = name.trim();
-    if (!nextName) {
-      return;
-    }
-
+    if (!nextName) return;
     await withBusy("正在重命名分类", async () => {
       await getWorkbenchApi().renameProjectGroup({ id, name: nextName });
       setGroups((current) =>
@@ -506,7 +519,6 @@ export function App() {
         id: createDraftProviderId()
       };
     }
-
     setSettingsDraft((current) => {
       const nextProviders = [...current.providers];
       nextProviders[0] = nextProvider;
@@ -521,7 +533,6 @@ export function App() {
       ...buildImageProviderPreset(template, 0),
       id: createDraftImageProviderId()
     };
-
     setSettingsDraft((current) => {
       const nextProviders = [...current.imageProviders];
       nextProviders[0] = nextProvider;
@@ -549,7 +560,6 @@ export function App() {
       const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
       setNormalizedPreview(normalized);
       await refreshBootstrap(selectedProjectId);
-      setActiveModule("normalize");
     });
   }
 
@@ -572,7 +582,6 @@ export function App() {
       setNormalizedPreview(normalized);
       await refreshBootstrap(selectedProjectId);
       showToast("YouTube 字幕导入成功");
-      setActiveModule("normalize");
     });
   }
 
@@ -587,7 +596,6 @@ export function App() {
       setNormalizedPreview(normalized);
       await refreshBootstrap(selectedProjectId);
       showToast("X 帖子导入成功");
-      setActiveModule("normalize");
     });
   }
 
@@ -657,7 +665,6 @@ export function App() {
       setVisualImagePaths(result.imagePaths);
       await refreshBootstrap(selectedProjectId);
       showToast("图片生成成功");
-      setActiveModule("publish");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(humanizeErrorMessage(message));
@@ -679,7 +686,6 @@ export function App() {
     });
   }
 
-  // autoPublish toggle 防抖：避免快速连点多次 saveSettings
   const autoPublishSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   function handleAutoPublishChange(enabled: boolean) {
     const next = { ...settingsDraft, autoPublish: enabled };
@@ -712,7 +718,6 @@ export function App() {
       }
     };
 
-    // 实验性自动发布：通过浏览器连接自动填写表单，默认不自动提交。
     if (settingsDraft.autoPublish && selectedProjectId) {
       showToast("正在连接浏览器并自动填写内容...");
       try {
@@ -729,10 +734,8 @@ export function App() {
       } catch {
         // fallthrough to V1
       }
-      // autoPublish 失败：静默切 V1，toast 由 V1 统一展示（避免双 toast 覆盖）
     }
 
-    // V1 fallback：复制到剪贴板 + 打开平台
     const cfg = platformConfig[platform];
     await navigator.clipboard.writeText(cfg.copy);
     await getWorkbenchApi().openExternal(cfg.url);
@@ -839,26 +842,7 @@ export function App() {
   const readyProviderCount = bootstrap?.environment.providers.readyCount ?? 0;
   const readyImageProviderCount = bootstrap?.environment.imageProviders.readyCount ?? 0;
 
-  const derivedStage = deriveProjectStage({
-    hasImportedSource: Boolean(sourceText || pickedFilePath || sourceUrl || normalizedPreview),
-    hasNormalized: Boolean(normalizedPreview),
-    hasTranslated: Boolean(translationPreview),
-    hasVisual: Boolean(visualImagePath) || visualImagePaths.length > 0,
-    hasPublished: Boolean(htmlExportPath)
-  });
-
-  const selectedProjectName =
-    bootstrap?.projects.find((p) => p.id === selectedProjectId)?.name ?? "";
-
-  function handleGotoModule(module: NextStepModule) {
-    setActiveModule(module);
-  }
-
-  const selectedImageProviderDraft =
-    settingsDraft.imageProviders.find((p) => p.id === visualProviderId) ??
-    settingsDraft.imageProviders[0] ??
-    null;
-
+  // splash screen
   if (loading) {
     return (
       <div className="splash-screen">
@@ -873,36 +857,75 @@ export function App() {
     );
   }
 
+  // ── 渲染 ────────────────────────────────────────────────────────
+
   return (
-    <div className={`app-shell${activeModule === "visual" ? " app-shell--immersive" : ""}`}>
-      <nav className="module-rail">
-        {MODULES.map((m) => (
+    <div className="app-shell-v2">
+      {/* ── 左侧导航 ── */}
+      <nav className="nav-rail">
+        {/* 品牌标识 */}
+        <div className="nav-rail__brand">
+          <span className="nav-rail__brand-mark">✦</span>
+          <span className="nav-rail__brand-name">工作台</span>
+        </div>
+
+        {/* 项目选择器 */}
+        <ProjectSelector
+          bootstrap={bootstrap}
+          selectedProjectId={selectedProjectId}
+          newProjectName={newProjectName}
+          onSelectProject={setSelectedProjectId}
+          onNewProjectNameChange={setNewProjectName}
+          onCreateProject={() => void handleCreateProject()}
+        />
+
+        {/* 功能分组 */}
+        <div className="nav-rail__groups">
+          <p className="nav-rail__section-label">功能</p>
+          {NAV_GROUPS.map((group) => (
+            <button
+              key={group.id}
+              className={`nav-rail__group-btn${activeModule === group.module ? " is-active" : ""}${group.isPlaceholder ? " is-placeholder" : ""}`}
+              onClick={() => setActiveModule(group.module)}
+            >
+              <span className="nav-rail__group-icon">{group.icon}</span>
+              <span className="nav-rail__group-label">{group.label}</span>
+              {group.isPlaceholder && (
+                <span className="nav-rail__coming-soon">即将上线</span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* 底部：连接状态 + 设置 */}
+        <div className="nav-rail__footer">
+          <div className="nav-rail__connection-dots">
+            <span
+              className={`nav-rail__dot${readyProviderCount > 0 ? " is-on" : ""}`}
+              title={`AI 连接${readyProviderCount > 0 ? "已就绪" : "未配置"}`}
+            />
+            <span
+              className={`nav-rail__dot${readyImageProviderCount > 0 ? " is-on" : ""}`}
+              title={`出图服务${readyImageProviderCount > 0 ? "已就绪" : "未配置"}`}
+            />
+            <span className="nav-rail__dot-label">
+              {readyProviderCount > 0 || readyImageProviderCount > 0 ? "已连接" : "未连接"}
+            </span>
+          </div>
           <button
-            key={m.id}
-            className={`module-btn ${activeModule === m.id ? "active" : ""}`}
-            onClick={() => setActiveModule(m.id)}
-            title={m.label}
+            className={`nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
+            onClick={() => setActiveModule("settings")}
+            title="设置"
           >
-            <span className="module-icon">{m.icon}</span>
-            <span className="module-label">{m.label}</span>
+            <span className="nav-rail__settings-icon">⚙</span>
+            <span className="nav-rail__settings-label">设置</span>
           </button>
-        ))}
-        <div className="rail-spacer" />
-        <button
-          className={`module-btn ${activeModule === "settings" ? "active" : ""}`}
-          onClick={() => setActiveModule("settings")}
-          title="设置"
-        >
-          <span className="module-icon">⚙</span>
-          <span className="module-label">设置</span>
-        </button>
-        <div className="connection-dots">
-          <span className={readyProviderCount > 0 ? "cdot on" : "cdot"} title="AI 连接" />
-          <span className={readyImageProviderCount > 0 ? "cdot on" : "cdot"} title="出图服务" />
         </div>
       </nav>
 
-      <main className="module-stage">
+      {/* ── 主内容区 ── */}
+      <main className="main-stage">
+        {/* 全局提示 */}
         {toast && <div className="toast-message">{toast}</div>}
         {busyLabel && <div className="busy-banner">{busyLabel}</div>}
         {error && (
@@ -912,91 +935,12 @@ export function App() {
           </div>
         )}
 
-        <ProjectWorkflowBar
-          projectName={selectedProjectName}
-          stage={derivedStage}
-          onGotoModule={handleGotoModule}
-        />
+        {/* ── 页面内容 ── */}
+        <div className="main-stage__content" key={activeModule}>
 
-        <div className={`module-content${["visual","publish","skills","settings"].includes(activeModule) ? " module-flush" : ""}`} key={activeModule}>
-          {activeModule === "library" && (
-            <LibraryModule
-              bootstrap={bootstrap}
-              groups={groups}
-              selectedProjectId={selectedProjectId}
-              search={search}
-              newProjectName={newProjectName}
-              normalizedPreview={normalizedPreview}
-              visualImagePath={visualImagePath}
-              htmlExportPath={htmlExportPath}
-              onSearchChange={setSearch}
-              onNewProjectNameChange={setNewProjectName}
-              onCreateProject={() => void handleCreateProject()}
-              onCreateGroup={(name) => void handleCreateGroup(name)}
-              onRenameGroup={(id, name) => void handleRenameGroup(id, name)}
-              onDeleteGroup={(id) => void handleDeleteGroup(id)}
-              onMoveToGroup={(projectId, groupId) => void handleMoveToGroup(projectId, groupId)}
-              onSelectProject={setSelectedProjectId}
-              onRevealProject={(path) => void getWorkbenchApi().revealPath(path)}
-              onGoImport={() => setActiveModule("import")}
-              onGoNormalize={() => setActiveModule("normalize")}
-              onGoVisual={() => setActiveModule("visual")}
-              onGoPublish={() => setActiveModule("publish")}
-              onGotoModule={handleGotoModule}
-            />
-          )}
-
-          {activeModule === "import" && (
-            <ImportModule
-              selectedProjectId={selectedProjectId}
-              sourceMode={sourceMode}
-              sourceText={sourceText}
-              sourceUrl={sourceUrl}
-              pickedFilePath={pickedFilePath}
-              onSourceModeChange={setSourceMode}
-              onSourceTextChange={setSourceText}
-              onSourceUrlChange={setSourceUrl}
-              onPickMarkdown={() => void handlePickMarkdown()}
-              onPickMarkdownAndIngest={() => void handlePickMarkdownAndIngest()}
-              onIngestSource={() => void handleIngestSource()}
-              onIngestYoutube={(url) => void handleIngestYoutube(url)}
-              onIngestX={(url) => void handleIngestX(url)}
-              onGotoModule={handleGotoModule}
-            />
-          )}
-
-          {activeModule === "normalize" && (
-            <NormalizeModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              normalizedPreview={normalizedPreview}
-              translationPreview={translationPreview}
-              translationProviderId={translationProviderId}
-              translationLanguage={translationLanguage}
-              translationMode={translationMode}
-              onSelectProject={setSelectedProjectId}
-              onTranslationProviderChange={setTranslationProviderId}
-              onTranslationLanguageChange={setTranslationLanguage}
-              onTranslationModeChange={setTranslationMode}
-              onTranslate={(extra) => void handleTranslate(extra)}
-              onCopyNormalized={() => {
-                void navigator.clipboard.writeText(normalizedPreview);
-                showToast("已复制正文到剪贴板");
-              }}
-              enhancedPreview={enhancedPreview}
-              enhanceQuotes={enhanceQuotes}
-              enhanceSpacing={enhanceSpacing}
-              enhanceEmphasis={enhanceEmphasis}
-              onEnhanceQuotesChange={setEnhanceQuotes}
-              onEnhanceSpacingChange={setEnhanceSpacing}
-              onEnhanceEmphasisChange={setEnhanceEmphasis}
-              onEnhance={() => void handleEnhance()}
-              onGotoModule={handleGotoModule}
-            />
-          )}
-
-          {activeModule === "visual" && (
-            <VisualModule
+          {/* 内容做图（P4-2，做实） */}
+          {activeModule === "content-creation" && (
+            <ContentCreationModule
               bootstrap={bootstrap}
               selectedProjectId={selectedProjectId}
               visualKind={visualKind}
@@ -1047,52 +991,47 @@ export function App() {
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onBusyChange={setBusyLabel}
               onCompressImage={() => void handleCompressImage()}
-              onGotoModule={handleGotoModule}
             />
           )}
 
-          {activeModule === "publish" && (
-            <PublishModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              normalizedPreview={normalizedPreview}
-              translationPreview={translationPreview}
-              translationLanguage={translationLanguage}
-              visualImagePath={visualImagePath}
-              htmlExportPath={htmlExportPath}
-              exportLanguage={exportLanguage}
-              onSelectProject={setSelectedProjectId}
-              onExportLanguageChange={setExportLanguage}
-              onExportHtml={() => void handleExportHtml()}
-              onRevealPath={(path) => void getWorkbenchApi().revealPath(path)}
-              onCopyNormalized={() => void navigator.clipboard.writeText(normalizedPreview)}
-              onShowToast={showToast}
-              autoPublish={settingsDraft.autoPublish ?? false}
-              onAutoPublishChange={handleAutoPublishChange}
-              onPublishTo={(platform) => void handlePublishTo(platform)}
+          {/* AI 出图（占位） */}
+          {activeModule === "ai-image" && (
+            <PlaceholderModule
+              icon="🤖"
+              title="AI 出图"
+              description="即将上线 — 通过中转站接入各类 AI 出图服务，一键生成创意图片"
             />
           )}
 
-          {activeModule === "skills" && (
-            <SkillsModule
-              skills={skills}
-              projects={bootstrap?.projects ?? []}
-              selectedProjectId={selectedProjectId}
-              runningSkillId={runningSkillId}
-              skillProgress={skillProgress}
-              onSyncSkills={() => void handleSyncSkills()}
-              onRunSkill={(skillId, projectId) => void handleRunSkill(skillId, projectId)}
-              isSyncing={isSyncing}
-              lastSyncedAt={lastSyncedAt}
+          {/* 文字工具（占位） */}
+          {activeModule === "text-tools" && (
+            <PlaceholderModule
+              icon="✍️"
+              title="文字工具"
+              description="即将上线 — 翻译、整理排版、转网页、YouTube 字幕等文字处理工具"
             />
           )}
 
+          {/* 发布（占位） */}
+          {activeModule === "publish-tools" && (
+            <PlaceholderModule
+              icon="📢"
+              title="发布"
+              description="即将上线 — 一键发布到小红书、公众号、微博、X 等平台"
+            />
+          )}
+
+          {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
               bootstrap={bootstrap}
               settingsDraft={settingsDraft}
               activeSection={activeSettingsSection}
-              selectedImageProvider={selectedImageProviderDraft}
+              selectedImageProvider={
+                settingsDraft.imageProviders.find((p) => p.id === visualProviderId) ??
+                settingsDraft.imageProviders[0] ??
+                null
+              }
               settingsTestPrompt={settingsTestPrompt}
               settingsTestImagePath={settingsTestImagePath}
               onSectionChange={setActiveSettingsSection}
@@ -1136,45 +1075,6 @@ export function App() {
           )}
         </div>
       </main>
-
-      {activeModule !== "visual" && selectedProjectId && (
-        <ModuleRightPanel>
-          <ProjectSummaryCard
-            projectName={selectedProjectName}
-            stage={derivedStage}
-            counts={{
-              normalizedChars: normalizedPreview.length,
-              translatedChars: translationPreview.length,
-              visualCount: visualImagePaths.length || (visualImagePath ? 1 : 0),
-              exported: Boolean(htmlExportPath)
-            }}
-          />
-          {activeModule === "library" && selectedProjectId && (() => {
-            const selected = bootstrap?.projects.find((p) => p.id === selectedProjectId);
-            const projectPath = selected?.path ?? "";
-            const nextAction = getNextStepAction(derivedStage);
-            return (
-              <>
-                <NextStepCard
-                  action={nextAction}
-                  onTrigger={() => handleGotoModule(nextAction.module)}
-                />
-                <button
-                  className="studio-library-reveal-btn"
-                  disabled={!projectPath}
-                  onClick={() => {
-                    if (projectPath) {
-                      void getWorkbenchApi().revealPath(projectPath);
-                    }
-                  }}
-                >
-                  在访达中打开
-                </button>
-              </>
-            );
-          })()}
-        </ModuleRightPanel>
-      )}
     </div>
   );
 }
