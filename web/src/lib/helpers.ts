@@ -4,7 +4,13 @@ export type AppTab = "library" | "content" | "translate" | "visual" | "exports" 
 export type SettingsSection = "workspace" | "llm" | "image" | "runner" | "vendor" | "extensions";
 
 export function toFileUrl(filePath: string) {
-  return encodeURI(`file://${filePath}`);
+  if (filePath.startsWith("http://") || filePath.startsWith("https://") || filePath.startsWith("/api/")) {
+    return filePath;
+  }
+  if (filePath.startsWith("file://")) {
+    return `/api/system/image?path=${encodeURIComponent(decodeURIComponent(new URL(filePath).pathname))}`;
+  }
+  return `/api/system/image?path=${encodeURIComponent(filePath)}`;
 }
 
 export function humanizeErrorMessage(message: string) {

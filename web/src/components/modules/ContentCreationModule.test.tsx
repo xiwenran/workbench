@@ -18,12 +18,25 @@ const catalog: SkillCatalog = {
   multiImage: false,
   dimensions: [
     {
-      key: "scene",
-      label: "场景",
+      key: "style",
+      label: "风格快捷",
+      required: false,
+      options: [{ value: "warm", label: "温暖" }],
+      screenshotDir: "cover-image-styles"
+    },
+    {
+      key: "type",
+      label: "类型",
       required: true,
-      default: "study",
-      options: [{ value: "study", label: "学习" }],
-      screenshotDir: "scene"
+      default: "hero",
+      options: [{ value: "hero", label: "视觉主图" }]
+    },
+    {
+      key: "palette",
+      label: "色调",
+      required: true,
+      default: "warm",
+      options: [{ value: "warm", label: "暖调" }]
     }
   ],
   basePromptFile: "prompt.md",
@@ -32,7 +45,7 @@ const catalog: SkillCatalog = {
       id: "preset-study",
       label: "课堂氛围",
       description: "适合教学封面",
-      dimensions: { scene: "study" }
+      dimensions: { type: "hero", palette: "warm" }
     }
   ]
 };
@@ -139,7 +152,7 @@ async function flush() {
   });
 }
 
-test("ContentCreationModule 把操作区收进主舞台下半区，并显示当前项目名", async () => {
+test("ContentCreationModule 预设卡片自带预览和文案，操作区独立到底部", async () => {
   const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
   workbenchApi.listVisualCatalogs = async () => [catalog];
 
@@ -184,21 +197,29 @@ test("ContentCreationModule 把操作区收进主舞台下半区，并显示当�
 
   const stage = host.querySelector(".cc-stage");
   const presetPreviewArea = host.querySelector(".cc-stage__preset-preview");
-  const params = host.querySelector(".cc-params");
   const settingsArea = host.querySelector(".cc-stage__settings");
+  const actionBar = host.querySelector(".cc-stage__action-bar");
   const projectBadge = host.querySelector(".cc-stage__project");
+  const presetCard = host.querySelector(".cc-preset-card");
   assert.ok(stage);
   assert.ok(presetPreviewArea);
   assert.ok(settingsArea);
-  assert.equal(params, null);
+  assert.ok(actionBar);
   assert.ok(projectBadge);
+  assert.ok(presetCard);
   assert.match(stage.textContent ?? "", /预设选择/);
   assert.match(stage.textContent ?? "", /个性设置/);
   assert.match(presetPreviewArea.textContent ?? "", /预设选择/);
   assert.ok(presetPreviewArea.querySelector(".cc-preview-canvas"));
+  assert.ok(presetCard?.querySelector("img"));
+  assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /cover-image-styles%2Fwarm\.webp/);
+  assert.match(presetCard?.textContent ?? "", /课堂氛围/);
+  assert.match(presetCard?.textContent ?? "", /适合教学封面/);
   assert.match(settingsArea.textContent ?? "", /个性设置/);
-  assert.match(settingsArea.textContent ?? "", /出图服务/);
-  assert.match(settingsArea.textContent ?? "", /开始生成/);
+  assert.match(settingsArea.textContent ?? "", /补充要求（可选）/);
+  assert.doesNotMatch(settingsArea.textContent ?? "", /开始生成/);
+  assert.match(actionBar.textContent ?? "", /出图服务/);
+  assert.match(actionBar.textContent ?? "", /开始生成/);
   assert.match(projectBadge.textContent ?? "", /当前项目：项目一/);
 
   await act(async () => {

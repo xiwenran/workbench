@@ -13,7 +13,6 @@ import { defaultImageProviderLabel, imageKindLabel, toFileUrl } from "../../lib/
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { VisualArtifactsPanel } from "../VisualArtifactsPanel.js";
 import { VisualCatalogForm } from "../VisualCatalogForm.js";
-import { VisualQuickPresets } from "../VisualQuickPresets.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 
 // ── 工具定义 ────────────────────────────────────────────────────
@@ -33,6 +32,15 @@ const TOOLS: {
   { kind: "comic", skillName: "baoyu-comic", icon: "🎭", name: "知识漫画", desc: "漫画式知识卡" },
   { kind: "illustrator", skillName: "baoyu-article-illustrator", icon: "🖼", name: "文章配图", desc: "正文配图，风格统一" },
 ];
+
+const PRESET_PREVIEW_ALIASES: Record<string, string> = {
+  dark: "dark-atmospheric",
+  dramatic: "dark-atmospheric",
+  editorial: "editorial-infographic",
+  duotone: "bold-editorial",
+  cinematic: "bold-editorial",
+  pixel: "pixel-art"
+};
 
 // ── 辅助函数 ────────────────────────────────────────────────────
 
@@ -59,11 +67,40 @@ function buildPresetPreviewPath(
   if (!preset) return "";
   for (const dim of catalog.dimensions) {
     if (!dim.screenshotDir) continue;
-    const value = preset.dimensions[dim.key];
+    const value = resolvePresetPreviewValue(dim, preset);
     if (!value) continue;
-    return `file://${screenshotBase}/${dim.screenshotDir}/${value}.webp`;
+    return toFileUrl(`${screenshotBase}/${dim.screenshotDir}/${value}.webp`);
   }
   return "";
+}
+
+function resolvePresetPreviewValue(
+  dim: SkillCatalog["dimensions"][number],
+  preset: SkillCatalog["quickPresets"][number]
+): string {
+  const direct = preset.dimensions[dim.key];
+  if (direct) return direct;
+
+  const optionValues = dim.options.map((optionItem) => optionItem.value).filter(Boolean);
+  const presetValues = Object.values(preset.dimensions);
+  const matchedValue = presetValues.find((value) => optionValues.includes(value));
+  if (matchedValue) return matchedValue;
+
+  const presetTokens = new Set(
+    [preset.id, ...presetValues]
+      .join("-")
+      .split(/[^a-z0-9]+/i)
+      .filter((token) => token.length >= 3)
+  );
+  for (const token of presetTokens) {
+    const aliased = PRESET_PREVIEW_ALIASES[token];
+    if (aliased && optionValues.includes(aliased)) return aliased;
+  }
+  return (
+    optionValues.find((value) =>
+      value.split("-").some((token) => token.length >= 4 && presetTokens.has(token))
+    ) ?? ""
+  );
 }
 
 function validate(catalog: SkillCatalog, values: Record<string, string>): string[] {
@@ -310,12 +347,50 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                 </div>
               )}
               {currentCatalog && (
-                <VisualQuickPresets
-                  catalog={currentCatalog}
-                  onApply={handleApplyPreset}
-                  activePresetId={activePresetId}
-                  title="预设选择"
-                />
+                <div className="cc-preset-grid" role="list" aria-label="预设选择">
+                  {currentCatalog.quickPresets.map((preset) => {
+                    const active = preset.id === activePresetId;
+                    const summary = Object.entries(preset.dimensions)
+                      .slice(0, 2)
+                      .map(([key, value]) => {
+                        const dimension = currentCatalog.dimensions.find((item) => item.key === key);
+                        const option = dimension?.options.find((item) => item.value === value);
+                        return option?.label ?? value;
+                      })
+                      .join(" · ");
+                    const previewPath = buildPresetPreviewPath(
+                      currentCatalog,
+                      props.bootstrap?.screenshotBase ?? "",
+                      preset.id
+                    );
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`cc-preset-card${active ? " is-active" : ""}`}
+                        onClick={() => handleApplyPreset(preset.id, preset.dimensions)}
+                        title={preset.description ?? preset.label}
+                      >
+                        <span className="cc-preset-card__preview">
+                          {previewPath ? (
+                            <img src={previewPath} alt={`${preset.label} 预览`} />
+                          ) : (
+                            <span className="cc-preset-card__preview-placeholder">{currentTool.icon}</span>
+                          )}
+                        </span>
+                        <span className="cc-preset-card__body">
+                          <span className="cc-preset-card__title">{preset.label}</span>
+                          {preset.description ? (
+                            <span className="cc-preset-card__desc">{preset.description}</span>
+                          ) : null}
+                          {summary ? (
+                            <span className="cc-preset-card__meta">{summary}</span>
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
@@ -373,39 +448,47 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           </section>
 
           {currentCatalog && (
-            <section className="cc-stage__settings">
-              <div className="cc-stage__section-head">
-                <div>
-                  <h3>个性设置</h3>
-                  <p>细调画面内容，让结果更贴近这次要做的图。</p>
+            <>
+              <section className="cc-stage__settings">
+                <div className="cc-stage__section-head">
+                  <div>
+                    <h3>个性设置</h3>
+                    <p>细调画面内容，让结果更贴近这次要做的图。</p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="cc-stage__settings-grid">
-                <VisualCatalogForm
-                  catalog={currentCatalog}
-                  values={dimensionValues}
-                  aspectRatio={aspectRatio}
-                  screenshotBase={props.bootstrap?.screenshotBase ?? ""}
-                  onValueChange={handleDimensionChange}
-                  onAspectRatioChange={handleAspectRatioChange}
-                  disabled={generating}
-                />
+                <div className="cc-stage__settings-grid">
+                  <div className="cc-stage__settings-scroll">
+                    <VisualCatalogForm
+                      catalog={currentCatalog}
+                      values={dimensionValues}
+                      aspectRatio={aspectRatio}
+                      screenshotBase={props.bootstrap?.screenshotBase ?? ""}
+                      onValueChange={handleDimensionChange}
+                      onAspectRatioChange={handleAspectRatioChange}
+                      disabled={generating}
+                    />
+                  </div>
 
-                <label className="cc-params__field-label">
-                  补充要求（可选）
-                  <textarea
-                    className="cc-params__extra-input"
-                    rows={4}
-                    value={visualExtra}
-                    onChange={(e) => setVisualExtra(e.target.value)}
-                    disabled={generating}
-                    maxLength={300}
-                    placeholder="本次生成的额外要求，如「色调更温暖」"
-                  />
-                </label>
+                  <aside className="cc-stage__settings-aside">
+                    <label className="cc-params__field-label">
+                      补充要求（可选）
+                      <textarea
+                        className="cc-params__extra-input"
+                        rows={6}
+                        value={visualExtra}
+                        onChange={(e) => setVisualExtra(e.target.value)}
+                        disabled={generating}
+                        maxLength={300}
+                        placeholder="本次生成的额外要求，如「色调更温暖」"
+                      />
+                    </label>
+                  </aside>
+                </div>
+              </section>
 
-                <div className="cc-stage__actions">
+              <section className="cc-stage__action-bar">
+                <div className="cc-stage__action-bar-main">
                   <label className="cc-params__field-label">
                     出图服务
                     <select
@@ -457,8 +540,8 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                     <p className="cc-params__hint">需要先选择一个项目</p>
                   )}
                 </div>
-              </div>
-            </section>
+              </section>
+            </>
           )}
         </div>
 
