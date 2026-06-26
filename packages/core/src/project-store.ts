@@ -214,6 +214,12 @@ export class ProjectStore {
     };
   }
 
+  async removeProject(id: string): Promise<ProjectRecord> {
+    const project = await this.getProject(id);
+    this.#db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    return project;
+  }
+
   async createProjectGroup(name: string): Promise<ProjectGroup> {
     const id = randomUUID();
     const now = new Date().toISOString();

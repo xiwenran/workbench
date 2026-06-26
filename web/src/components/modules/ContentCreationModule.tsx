@@ -148,6 +148,8 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   // kind 切换时重置 preset
   const currentTool = TOOLS.find((t) => t.kind === props.visualKind) ?? TOOLS[0]!;
   const currentSkillName = currentTool.skillName;
+  const currentProjectName =
+    props.bootstrap?.projects.find((project) => project.id === props.selectedProjectId)?.name ?? "";
 
   useEffect(() => {
     setActivePresetId(undefined);
@@ -287,57 +289,176 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
       {/* ── 中间：预览画布 ── */}
       <main className="cc-stage">
         <div className="cc-stage__header">
-          <span className="cc-stage__tool-icon">{currentTool.icon}</span>
-          <span className="cc-stage__tool-name">{currentTool.name}</span>
+          <div className="cc-stage__header-main">
+            <span className="cc-stage__tool-icon">{currentTool.icon}</span>
+            <span className="cc-stage__tool-name">{currentTool.name}</span>
+          </div>
+          <span className="cc-stage__project">
+            当前项目：{currentProjectName || "未选择"}
+          </span>
         </div>
 
-        <div className="cc-preview-canvas">
-          {loadingCatalogs ? (
-            <div className="cc-preview-placeholder">
-              <span className="cc-preview-placeholder__icon">⏳</span>
-              <p>正在加载配置…</p>
-            </div>
-          ) : catalogLoadError ? (
-            <div className="cc-preview-placeholder">
-              <p>加载失败</p>
-              <button
-                className="studio-btn-ghost-sm"
-                onClick={() => setCatalogRetryKey((k) => k + 1)}
-              >
-                重试
-              </button>
-            </div>
-          ) : hasMultiImages && !presetPreviewPath ? (
-            <div className="cc-multi-grid fade-in">
-              {props.visualImagePaths.map((p, i) => (
-                <div key={p} className="cc-multi-cell">
-                  <img src={toFileUrl(p)} alt={`图片 ${i + 1}`} />
-                  <span className="cc-multi-label">{i + 1}</span>
+        <div className="cc-stage__body">
+          <section className="cc-stage__preset-preview">
+            <div className="cc-stage__preset-preview__left">
+              {currentCatalog && (
+                <div className="cc-stage__section-head">
+                  <div>
+                    <h3>预设选择</h3>
+                    <p>先选一个接近的样式，再看预览效果。</p>
+                  </div>
                 </div>
-              ))}
+              )}
+              {currentCatalog && (
+                <VisualQuickPresets
+                  catalog={currentCatalog}
+                  onApply={handleApplyPreset}
+                  activePresetId={activePresetId}
+                  title="预设选择"
+                />
+              )}
             </div>
-          ) : presetPreviewPath ? (
-            <div className="cc-art-frame fade-in">
-              <img src={presetPreviewPath} alt="预设预览" />
+
+            <div className="cc-stage__preset-preview__right">
+              <div className="cc-preview-canvas">
+                {loadingCatalogs ? (
+                  <div className="cc-preview-placeholder">
+                    <span className="cc-preview-placeholder__icon">⏳</span>
+                    <p>正在加载配置…</p>
+                  </div>
+                ) : catalogLoadError ? (
+                  <div className="cc-preview-placeholder">
+                    <p>加载失败</p>
+                    <button
+                      className="studio-btn-ghost-sm"
+                      onClick={() => setCatalogRetryKey((k) => k + 1)}
+                    >
+                      重试
+                    </button>
+                  </div>
+                ) : hasMultiImages && !presetPreviewPath ? (
+                  <div className="cc-multi-grid fade-in">
+                    {props.visualImagePaths.map((p, i) => (
+                      <div key={p} className="cc-multi-cell">
+                        <img src={toFileUrl(p)} alt={`图片 ${i + 1}`} />
+                        <span className="cc-multi-label">{i + 1}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : presetPreviewPath ? (
+                  <div className="cc-art-frame fade-in">
+                    <img src={presetPreviewPath} alt="预设预览" />
+                  </div>
+                ) : props.visualImagePath ? (
+                  <div className="cc-art-frame fade-in">
+                    <img src={toFileUrl(props.visualImagePath)} alt="生成结果" />
+                  </div>
+                ) : props.visualPreviewPath ? (
+                  <div className="cc-art-frame fade-in">
+                    <img src={toFileUrl(props.visualPreviewPath)} alt="预览" />
+                  </div>
+                ) : (
+                  <div className="cc-preview-placeholder">
+                    <span className="cc-preview-placeholder__icon">{currentTool.icon}</span>
+                    <p className="cc-preview-placeholder__title">生成后显示在这里</p>
+                    <p className="cc-preview-placeholder__desc">
+                      {isMultiImage
+                        ? "将按内容章节生成多张图片"
+                        : `配置出图服务后，点「开始生成」`}
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
-          ) : props.visualImagePath ? (
-            <div className="cc-art-frame fade-in">
-              <img src={toFileUrl(props.visualImagePath)} alt="生成结果" />
-            </div>
-          ) : props.visualPreviewPath ? (
-            <div className="cc-art-frame fade-in">
-              <img src={toFileUrl(props.visualPreviewPath)} alt="预览" />
-            </div>
-          ) : (
-            <div className="cc-preview-placeholder">
-              <span className="cc-preview-placeholder__icon">{currentTool.icon}</span>
-              <p className="cc-preview-placeholder__title">生成后显示在这里</p>
-              <p className="cc-preview-placeholder__desc">
-                {isMultiImage
-                  ? "将按内容章节生成多张图片"
-                  : `配置出图服务后，点「开始生成」`}
-              </p>
-            </div>
+          </section>
+
+          {currentCatalog && (
+            <section className="cc-stage__settings">
+              <div className="cc-stage__section-head">
+                <div>
+                  <h3>个性设置</h3>
+                  <p>细调画面内容，让结果更贴近这次要做的图。</p>
+                </div>
+              </div>
+
+              <div className="cc-stage__settings-grid">
+                <VisualCatalogForm
+                  catalog={currentCatalog}
+                  values={dimensionValues}
+                  aspectRatio={aspectRatio}
+                  screenshotBase={props.bootstrap?.screenshotBase ?? ""}
+                  onValueChange={handleDimensionChange}
+                  onAspectRatioChange={handleAspectRatioChange}
+                  disabled={generating}
+                />
+
+                <label className="cc-params__field-label">
+                  补充要求（可选）
+                  <textarea
+                    className="cc-params__extra-input"
+                    rows={4}
+                    value={visualExtra}
+                    onChange={(e) => setVisualExtra(e.target.value)}
+                    disabled={generating}
+                    maxLength={300}
+                    placeholder="本次生成的额外要求，如「色调更温暖」"
+                  />
+                </label>
+
+                <div className="cc-stage__actions">
+                  <label className="cc-params__field-label">
+                    出图服务
+                    <select
+                      className="cc-params__provider-select"
+                      value={props.visualProviderId}
+                      onChange={(event) => props.onVisualProviderChange(event.target.value)}
+                    >
+                      <option value="">选择出图连接</option>
+                      {imageProviders.map((provider, index) => (
+                        <option key={provider.id} value={provider.id}>
+                          {defaultImageProviderLabel(provider, index)} / {imageKindLabel(provider.kind)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="cc-params__actions">
+                    <button
+                      className="studio-btn-primary-lg"
+                      disabled={!hasProject || !props.visualProviderId || generating}
+                      onClick={handleGenerate}
+                    >
+                      {generating ? "生成中…" : "开始生成"}
+                    </button>
+
+                    <div className="cc-params__secondary">
+                      <button
+                        className="studio-btn-ghost-sm"
+                        onClick={handleClear}
+                        disabled={generating}
+                      >
+                        清空参数
+                      </button>
+                      {props.visualImagePath && !isMultiImage && (
+                        <button
+                          className="studio-btn-ghost-sm"
+                          onClick={props.onCompressImage}
+                        >
+                          压缩图片
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {!imageProviders.length && (
+                    <p className="cc-params__hint">需要先在「设置」里配置出图服务</p>
+                  )}
+                  {!hasProject && (
+                    <p className="cc-params__hint">需要先选择一个项目</p>
+                  )}
+                </div>
+              </div>
+            </section>
           )}
         </div>
 
@@ -365,106 +486,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           </span>
         </div>
       </main>
-
-      {/* ── 右侧：参数区 ── */}
-      <aside className="cc-params">
-        {currentCatalog ? (
-          <>
-            {/* 快速预设 */}
-            <div className="cc-params__block">
-              <VisualQuickPresets
-                catalog={currentCatalog}
-                onApply={handleApplyPreset}
-                activePresetId={activePresetId}
-              />
-            </div>
-
-            {/* 维度表单 */}
-            <div className="cc-params__block">
-              <VisualCatalogForm
-                catalog={currentCatalog}
-                values={dimensionValues}
-                aspectRatio={aspectRatio}
-                screenshotBase={props.bootstrap?.screenshotBase ?? ""}
-                onValueChange={handleDimensionChange}
-                onAspectRatioChange={handleAspectRatioChange}
-                disabled={generating}
-              />
-            </div>
-
-            {/* 自定义要求 */}
-            <div className="cc-params__block">
-              <label className="cc-params__field-label">自定义要求（可选）</label>
-              <textarea
-                className="cc-params__extra-input"
-                rows={2}
-                value={visualExtra}
-                onChange={(e) => setVisualExtra(e.target.value)}
-                disabled={generating}
-                maxLength={300}
-                placeholder="本次生成的额外要求，如「色调更温暖」"
-              />
-            </div>
-
-            {/* 出图服务选择 */}
-            <div className="cc-params__block">
-              <label className="cc-params__field-label">
-                出图服务
-                <select
-                  className="cc-params__provider-select"
-                  value={props.visualProviderId}
-                  onChange={(event) => props.onVisualProviderChange(event.target.value)}
-                >
-                  <option value="">选择出图连接</option>
-                  {imageProviders.map((provider, index) => (
-                    <option key={provider.id} value={provider.id}>
-                      {defaultImageProviderLabel(provider, index)} / {imageKindLabel(provider.kind)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {/* 操作按钮 */}
-            <div className="cc-params__actions">
-              <button
-                className="studio-btn-primary-lg"
-                disabled={!hasProject || !props.visualProviderId || generating}
-                onClick={handleGenerate}
-              >
-                {generating ? "生成中…" : "开始生成"}
-              </button>
-
-              <div className="cc-params__secondary">
-                <button
-                  className="studio-btn-ghost-sm"
-                  onClick={handleClear}
-                  disabled={generating}
-                >
-                  清空参数
-                </button>
-                {props.visualImagePath && !isMultiImage && (
-                  <button
-                    className="studio-btn-ghost-sm"
-                    onClick={props.onCompressImage}
-                  >
-                    压缩图片
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!imageProviders.length && (
-              <p className="cc-params__hint">需要先在「设置」里配置出图服务</p>
-            )}
-            {!hasProject && (
-              <p className="cc-params__hint">需要先选择一个项目</p>
-            )}
-          </>
-        ) : !loadingCatalogs ? (
-          <div className="cc-params__placeholder">暂无可用类型</div>
-        ) : null}
-      </aside>
 
       <ConfirmDialog
         open={confirmGenerateCount !== null}

@@ -1,0 +1,217 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React, { useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react";
+import { parseHTML } from "linkedom";
+
+import { ProjectSelector } from "./ProjectSelector.js";
+import type { BootstrapState } from "../shared/contracts.js";
+
+function createBootstrap(): BootstrapState {
+  return {
+    settings: {
+      projectRoot: "/tmp/projects",
+      providers: [],
+      imageProviders: [],
+      extensions: []
+    },
+    environment: {
+      tools: {
+        bun: { installed: true, path: "/usr/bin/bun" },
+        node: { installed: true, path: "/usr/bin/node" },
+        chrome: { installed: true, path: "/Applications/Google Chrome.app" }
+      },
+      providers: { readyCount: 0, totalCount: 0, items: [] },
+      imageProviders: { readyCount: 0, totalCount: 0, items: [] },
+      overall: { readyForOnboarding: true }
+    },
+    projects: [
+      {
+        id: "p1",
+        name: "项目一",
+        path: "/tmp/projects/one",
+        status: "active",
+        primaryLanguage: "zh-CN",
+        createdAt: "",
+        updatedAt: "",
+        lastOpenedAt: ""
+      },
+      {
+        id: "p2",
+        name: "项目二",
+        path: "/tmp/projects/two",
+        status: "active",
+        primaryLanguage: "zh-CN",
+        createdAt: "",
+        updatedAt: "",
+        lastOpenedAt: ""
+      }
+    ],
+    groups: [],
+    screenshotBase: "/tmp/screenshots",
+    tasks: [],
+    extensions: [],
+    vendoredSkills: {
+      baoyuImageGen: {
+        available: true,
+        kind: "cli",
+        entryPath: "",
+        isStub: false,
+        layout: { scripts: true, prompts: true, references: true }
+      },
+      baoyuImagine: {
+        available: true,
+        kind: "cli",
+        entryPath: "",
+        isStub: false,
+        layout: { scripts: true, prompts: true, references: true }
+      }
+    }
+  };
+}
+
+function setupDom() {
+  const { window } = parseHTML("<html><body></body></html>");
+  globalThis.window = window as typeof globalThis.window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: window.navigator
+  });
+  globalThis.HTMLElement = window.HTMLElement;
+  globalThis.HTMLButtonElement = window.HTMLButtonElement;
+  globalThis.HTMLInputElement = window.HTMLInputElement;
+  globalThis.Event = window.Event;
+  globalThis.MouseEvent = window.MouseEvent;
+  globalThis.Node = window.Node;
+  globalThis.getComputedStyle = window.getComputedStyle
+    ? window.getComputedStyle.bind(window)
+    : (() => ({}) as CSSStyleDeclaration);
+  globalThis.React = React;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    cb(0);
+    return 0;
+  }) as typeof window.requestAnimationFrame;
+  window.cancelAnimationFrame = (() => undefined) as typeof window.cancelAnimationFrame;
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  return { window, host };
+}
+
+async function render(ui: React.ReactNode) {
+  const { window, host } = setupDom();
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(ui);
+  });
+  return {
+    window,
+    host,
+    root,
+    cleanup: async () => {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  };
+}
+
+function click(element: Element, window: Window) {
+  const event = new window.Event("click", { bubbles: true });
+  element.dispatchEvent(event);
+}
+
+test("ProjectSelector 点击其他项目后会更新当前项目名称并收起下拉", async () => {
+  const selectedIds: string[] = [];
+
+  function Wrapper() {
+    const [selectedProjectId, setSelectedProjectId] = useState("p1");
+    return (
+      <ProjectSelector
+        bootstrap={createBootstrap()}
+        selectedProjectId={selectedProjectId}
+        newProjectName=""
+        onSelectProject={(id) => {
+          selectedIds.push(id);
+          setSelectedProjectId(id);
+        }}
+        onNewProjectNameChange={() => undefined}
+        onCreateProject={() => undefined}
+      />
+    );
+  }
+
+  const view = await render(<Wrapper />);
+  const currentButton = view.host.querySelector(".project-selector__current");
+  assert.ok(currentButton);
+
+  await act(async () => {
+    click(currentButton, view.window);
+  });
+
+  const secondProjectButton = Array.from(
+    view.host.querySelectorAll(".project-selector__item-main")
+  ).find((item) => item.textContent?.includes("项目二"));
+  assert.ok(secondProjectButton);
+
+  await act(async () => {
+    click(secondProjectButton, view.window);
+  });
+
+  assert.deepEqual(selectedIds, ["p2"]);
+  assert.match(currentButton.textContent ?? "", /正在使用/);
+  assert.match(currentButton.textContent ?? "", /项目二/);
+  assert.equal(view.host.querySelector(".project-selector__dropdown"), null);
+
+  await view.cleanup();
+});
+
+test("ProjectSelector 移除按钮会先弹确认，再调用 onRemoveProject", async () => {
+  const removedIds: string[] = [];
+
+  const view = await render(
+    <ProjectSelector
+      bootstrap={createBootstrap()}
+      selectedProjectId="p1"
+      newProjectName=""
+      onSelectProject={() => undefined}
+      onNewProjectNameChange={() => undefined}
+      onCreateProject={() => undefined}
+      onRemoveProject={(id) => {
+        removedIds.push(id);
+      }}
+    />
+  );
+
+  const currentButton = view.host.querySelector(".project-selector__current");
+  assert.ok(currentButton);
+
+  await act(async () => {
+    click(currentButton, view.window);
+  });
+
+  const removeButton = view.host.querySelector('[aria-label="移除项目二"]');
+  assert.ok(removeButton);
+
+  await act(async () => {
+    click(removeButton, view.window);
+  });
+
+  assert.ok(view.host.textContent?.includes("确认移除"));
+  assert.ok(view.host.textContent?.includes("只从列表移除，不删除本地文件夹"));
+
+  const confirmButton = Array.from(view.host.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "确认移除"
+  );
+  assert.ok(confirmButton);
+
+  await act(async () => {
+    click(confirmButton, view.window);
+  });
+
+  assert.deepEqual(removedIds, ["p2"]);
+
+  await view.cleanup();
+});

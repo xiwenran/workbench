@@ -4,6 +4,7 @@ export interface VisualQuickPresetsProps {
   catalog: SkillCatalog;
   onApply: (presetId: string, dimensions: Record<string, string>) => void;
   activePresetId?: string;
+  title?: string;
 }
 
 function summarizeDimensions(dims: Record<string, string>, catalog: SkillCatalog): string {
@@ -24,13 +25,14 @@ function summarizeDimensions(dims: Record<string, string>, catalog: SkillCatalog
 export function VisualQuickPresets({
   catalog,
   onApply,
-  activePresetId
+  activePresetId,
+  title = "预设选择"
 }: VisualQuickPresetsProps) {
   if (!catalog.quickPresets.length) return null;
 
   return (
     <div className="visual-quick-presets">
-      <p className="section-label">快速预设</p>
+      <p className="section-label">{title}</p>
       <div className="visual-quick-presets-row">
         {catalog.quickPresets.map((preset) => {
           const active = preset.id === activePresetId;

@@ -247,10 +247,13 @@ export function App() {
       setTranslationProviderId((current) => current || initialProviderId(next.settings));
       setVisualProviderId((current) => current || initialImageProviderId(next.settings));
       setSelectedProjectId((current) => {
-        if (preferredProjectId) {
+        if (preferredProjectId !== undefined) {
           return preferredProjectId;
         }
-        return current || next.projects[0]?.id || "";
+        if (current && next.projects.some((project) => project.id === current)) {
+          return current;
+        }
+        return next.projects[0]?.id || "";
       });
     });
     return next;
@@ -271,6 +274,11 @@ export function App() {
   }
 
   async function hydrateProjectPreview(projectId: string, bootstrap_: BootstrapState | null) {
+    setVisualImagePath("");
+    setVisualImagePaths([]);
+    setVisualHistory([]);
+    setActiveHistoryTimestamp(null);
+
     const projects = bootstrap_?.projects ?? [];
     const project = projects.find((p) => p.id === projectId) ?? null;
     if (!project) {
@@ -278,7 +286,6 @@ export function App() {
       setTranslationPreview("");
       setVisualPromptPreview("");
       setVisualPreviewPath("");
-      setVisualImagePath("");
       setHtmlExportPath("");
       return;
     }
@@ -502,6 +509,31 @@ export function App() {
     const picked = await getWorkbenchApi().pickProjectDirectory();
     if (!picked) return;
     setSettingsDraft((current) => ({ ...current, projectRoot: picked.path }));
+  }
+
+  async function handleRevealProject(projectId: string) {
+    const project = bootstrap?.projects.find((item) => item.id === projectId);
+    if (!project) return;
+    await withBusy("正在打开项目位置", async () => {
+      await getWorkbenchApi().revealPath(project.path);
+      showToast("已打开项目位置");
+    });
+  }
+
+  async function handleRemoveProject(projectId: string) {
+    const currentProjects = bootstrap?.projects ?? [];
+    const remainingProjects = currentProjects.filter((project) => project.id !== projectId);
+    const nextSelectedProjectId =
+      projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
+
+    await withBusy("正在移除项目", async () => {
+      const result = await getWorkbenchApi().removeProject({ projectId });
+      const next = await refreshBootstrap(nextSelectedProjectId);
+      if (nextSelectedProjectId === "") {
+        await hydrateProjectPreview("", next);
+      }
+      showToast(`「${result.removedProject.name}」已从列表移除`);
+    });
   }
 
   function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible" | "claude-cli") {
@@ -877,6 +909,8 @@ export function App() {
           onSelectProject={setSelectedProjectId}
           onNewProjectNameChange={setNewProjectName}
           onCreateProject={() => void handleCreateProject()}
+          onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
+          onManageProject={(projectId) => void handleRevealProject(projectId)}
         />
 
         {/* 功能分组 */}

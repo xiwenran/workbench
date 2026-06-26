@@ -75,7 +75,22 @@ export const workbenchApi = {
   // ── Projects ───────────────────────────────────────────────────────
 
   async createProject(input: { name: string; primaryLanguage: string }): Promise<ProjectRecord> {
-    return api<ProjectRecord>("POST", "/api/projects", input);
+    const raw = await api<ProjectRecord | { project: ProjectRecord }>(
+      "POST",
+      "/api/projects",
+      input
+    );
+    if (typeof raw === "object" && raw !== null && "project" in raw) {
+      return raw.project;
+    }
+    return raw;
+  },
+
+  async removeProject(input: { projectId: string }) {
+    return api<{ ok: true; removedProject: ProjectRecord }>(
+      "DELETE",
+      `/api/projects/${input.projectId}`
+    );
   },
 
   // ── Groups ─────────────────────────────────────────────────────────

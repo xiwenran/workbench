@@ -192,6 +192,28 @@ test("WorkbenchService prefers baoyu imagine runner when configured", async () =
   assert.equal(imageBuffer.byteLength > 0, true);
 });
 
+test("WorkbenchService.removeProject 只从项目列表移除记录", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot
+  });
+
+  const project = await service.createProject({
+    name: "待移除项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const removedProject = await service.removeProject(project.id);
+  const listed = await service.listProjects();
+  const projectDirStat = await fs.stat(project.path);
+
+  assert.equal(removedProject.id, project.id);
+  assert.equal(listed.length, 0);
+  assert.equal(projectDirStat.isDirectory(), true);
+});
+
 test("WorkbenchService bootstrap reports vendored baoyu skill status for image-gen and imagine", async () => {
   const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-workspace-"));
   const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));

@@ -1,3 +1,4 @@
+import React from "react";
 import type { ProjectStage } from "../shared/contracts.js";
 import { ResultStatusChips } from "./ResultStatusChips.js";
 

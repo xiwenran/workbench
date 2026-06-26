@@ -16,6 +16,12 @@ export function createProjectsRouter(svc: WorkbenchService) {
     return c.json({ project }, 201);
   });
 
+  app.delete("/projects/:projectId", async (c) => {
+    const projectId = c.req.param("projectId");
+    const removedProject = await svc.removeProject(projectId);
+    return c.json({ ok: true, removedProject });
+  });
+
   // ── 分组 CRUD ─────────────────────────────────────────────────────
   app.get("/groups", async (c) => {
     const groups = await svc.listProjectGroups();

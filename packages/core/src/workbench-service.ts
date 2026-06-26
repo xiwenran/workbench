@@ -322,6 +322,11 @@ export class WorkbenchService {
     return this.#projectStore.refreshProject(projectId);
   }
 
+  async removeProject(projectId: string): Promise<ProjectRecord> {
+    const store = await this.#resolveProjectStore();
+    return store.removeProject(projectId);
+  }
+
   async loadSettings(): Promise<AppSettings> {
     return this.#settingsStore.load();
   }

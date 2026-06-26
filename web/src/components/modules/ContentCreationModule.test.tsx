@@ -1,0 +1,208 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
+import { parseHTML } from "linkedom";
+
+import { ContentCreationModule } from "./ContentCreationModule.js";
+import { workbenchApi } from "../../lib/workbench-api.js";
+import type { BootstrapState } from "../../shared/contracts.js";
+import type { SkillCatalog } from "@core/skill-catalog-types.js";
+
+const catalog: SkillCatalog = {
+  skillName: "baoyu-cover-image",
+  displayName: "封面图",
+  kind: "visual",
+  aspectRatios: [{ value: "4:3", label: "4:3", default: true }],
+  multiImage: false,
+  dimensions: [
+    {
+      key: "scene",
+      label: "场景",
+      required: true,
+      default: "study",
+      options: [{ value: "study", label: "学习" }],
+      screenshotDir: "scene"
+    }
+  ],
+  basePromptFile: "prompt.md",
+  quickPresets: [
+    {
+      id: "preset-study",
+      label: "课堂氛围",
+      description: "适合教学封面",
+      dimensions: { scene: "study" }
+    }
+  ]
+};
+
+function createBootstrap(): BootstrapState {
+  return {
+    settings: {
+      projectRoot: "/tmp/projects",
+      providers: [],
+      imageProviders: [
+        {
+          id: "img-1",
+          kind: "openai-images",
+          label: "默认出图",
+          apiKey: "x",
+          model: "model"
+        }
+      ],
+      extensions: []
+    },
+    environment: {
+      tools: {
+        bun: { installed: true, path: "/usr/bin/bun" },
+        node: { installed: true, path: "/usr/bin/node" },
+        chrome: { installed: true, path: "/Applications/Google Chrome.app" }
+      },
+      providers: { readyCount: 0, totalCount: 0, items: [] },
+      imageProviders: {
+        readyCount: 1,
+        totalCount: 1,
+        items: [{ id: "img-1", kind: "openai-images", hasCredential: true }]
+      },
+      overall: { readyForOnboarding: true }
+    },
+    projects: [
+      {
+        id: "p1",
+        name: "项目一",
+        path: "/tmp/projects/one",
+        status: "active",
+        primaryLanguage: "zh-CN",
+        createdAt: "",
+        updatedAt: "",
+        lastOpenedAt: ""
+      }
+    ],
+    groups: [],
+    screenshotBase: "/tmp/screenshots",
+    tasks: [],
+    extensions: [],
+    vendoredSkills: {
+      baoyuImageGen: {
+        available: true,
+        kind: "cli",
+        entryPath: "",
+        isStub: false,
+        layout: { scripts: true, prompts: true, references: true }
+      },
+      baoyuImagine: {
+        available: true,
+        kind: "cli",
+        entryPath: "",
+        isStub: false,
+        layout: { scripts: true, prompts: true, references: true }
+      }
+    }
+  };
+}
+
+function setupDom() {
+  const { window } = parseHTML("<html><body></body></html>");
+  globalThis.window = window as typeof globalThis.window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: window.navigator
+  });
+  globalThis.HTMLElement = window.HTMLElement;
+  globalThis.HTMLButtonElement = window.HTMLButtonElement;
+  globalThis.HTMLInputElement = window.HTMLInputElement;
+  globalThis.HTMLTextAreaElement = window.HTMLTextAreaElement;
+  globalThis.HTMLSelectElement = window.HTMLSelectElement;
+  globalThis.Event = window.Event;
+  globalThis.MouseEvent = window.MouseEvent;
+  globalThis.Node = window.Node;
+  globalThis.getComputedStyle = window.getComputedStyle
+    ? window.getComputedStyle.bind(window)
+    : (() => ({}) as CSSStyleDeclaration);
+  globalThis.React = React;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    cb(0);
+    return 0;
+  }) as typeof window.requestAnimationFrame;
+  window.cancelAnimationFrame = (() => undefined) as typeof window.cancelAnimationFrame;
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  return { window, host };
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+test("ContentCreationModule 把操作区收进主舞台下半区，并显示当前项目名", async () => {
+  const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
+  workbenchApi.listVisualCatalogs = async () => [catalog];
+
+  const { host } = setupDom();
+  const root = createRoot(host);
+
+  await act(async () => {
+    root.render(
+      <ContentCreationModule
+        bootstrap={createBootstrap()}
+        selectedProjectId="p1"
+        visualKind="cover"
+        visualProviderId="img-1"
+        visualImagePath=""
+        visualImagePaths={[]}
+        visualPreviewPath=""
+        visualPromptPreview=""
+        visualHistory={[]}
+        activeHistoryTimestamp={null}
+        articleContext=""
+        catalogDimensions={{}}
+        catalogAspectRatios={{}}
+        onSelectProject={() => undefined}
+        onVisualKindChange={() => undefined}
+        onVisualProviderChange={() => undefined}
+        onCatalogDimensionChange={() => undefined}
+        onCatalogDimensionsBulkSet={() => undefined}
+        onCatalogAspectRatioChange={() => undefined}
+        onClearCatalogDimensions={() => undefined}
+        onCatalogVisualGenerated={() => undefined}
+        onSelectHistoryItem={() => undefined}
+        onShowToast={() => undefined}
+        onError={() => undefined}
+        onBusyChange={() => undefined}
+        onCompressImage={() => undefined}
+      />
+    );
+  });
+
+  await flush();
+  await flush();
+
+  const stage = host.querySelector(".cc-stage");
+  const presetPreviewArea = host.querySelector(".cc-stage__preset-preview");
+  const params = host.querySelector(".cc-params");
+  const settingsArea = host.querySelector(".cc-stage__settings");
+  const projectBadge = host.querySelector(".cc-stage__project");
+  assert.ok(stage);
+  assert.ok(presetPreviewArea);
+  assert.ok(settingsArea);
+  assert.equal(params, null);
+  assert.ok(projectBadge);
+  assert.match(stage.textContent ?? "", /预设选择/);
+  assert.match(stage.textContent ?? "", /个性设置/);
+  assert.match(presetPreviewArea.textContent ?? "", /预设选择/);
+  assert.ok(presetPreviewArea.querySelector(".cc-preview-canvas"));
+  assert.match(settingsArea.textContent ?? "", /个性设置/);
+  assert.match(settingsArea.textContent ?? "", /出图服务/);
+  assert.match(settingsArea.textContent ?? "", /开始生成/);
+  assert.match(projectBadge.textContent ?? "", /当前项目：项目一/);
+
+  await act(async () => {
+    root.unmount();
+  });
+  workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
+});

@@ -40,6 +40,12 @@ export interface WorkbenchApi {
     name: string;
     primaryLanguage: string;
   }): Promise<ProjectRecord>;
+  removeProject(input: {
+    projectId: string;
+  }): Promise<{
+    ok: true;
+    removedProject: ProjectRecord;
+  }>;
   createProjectGroup(input: { name: string }): Promise<ProjectGroup>;
   renameProjectGroup(input: { id: string; name: string }): Promise<void>;
   deleteProjectGroup(input: { id: string }): Promise<void>;

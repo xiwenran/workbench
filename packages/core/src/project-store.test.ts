@@ -65,3 +65,26 @@ test("ProjectStore can search and mark a missing project path", async () => {
   const refreshed = await store.refreshProject(alpha.id);
   assert.equal(refreshed.status, "missing");
 });
+
+test("ProjectStore.removeProject 只移除索引，保留项目目录", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-project-store-remove-"));
+  const projectsRoot = path.join(tempRoot, "projects");
+  const store = new ProjectStore({
+    appDataDir: tempRoot,
+    projectsRoot
+  });
+
+  const project = await store.createProject({
+    name: "可移除项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const removedProject = await store.removeProject(project.id);
+  const listed = await store.listProjects();
+  const projectDirStat = await fs.stat(project.path);
+
+  assert.equal(removedProject.id, project.id);
+  assert.equal(removedProject.path, project.path);
+  assert.equal(listed.length, 0);
+  assert.equal(projectDirStat.isDirectory(), true);
+});
