@@ -10,6 +10,24 @@ Updated: 2026-06-22 (V5 P3 — 网页版收尾)
 - **V5 形态**：本地网页 + 轻量 Node 后端（Hono，端口 3722）。放弃 Electron 桌面 App，浏览器打开 `http://localhost:3722` 即可使用。
 - Core workflow: `import -> normalize -> translate -> visual generate -> export`
 
+**本地路径**：`~/xhsbj/`（GitHub 仓库名（需人工补录），本地文件中未见 github.com 链接确认）
+**主要流程入口**：`import -> normalize -> translate -> visual generate -> export`（见上方 Core workflow）
+
+---
+
+## 项目坐标（AI 找本项目信息的固定入口）
+
+Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项目的方案/进度/风险 → 直接读这几个路径，不用扫全库：
+
+| 类别 | 路径 |
+|---|---|
+| 项目主线 roadmap（本地） | `~/xhsbj/docs/roadmap.md` |
+| Obsidian 项目主页 | `~/Obsidian/PersonalWiki/项目/xhsbj/README.md` |
+| Obsidian changelog / 进度 | `~/Obsidian/PersonalWiki/项目/xhsbj/changelog/`（按日期命名，取目录列表最新一个） |
+| Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/xhsbj/踩坑记录.md` |
+
+> 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。每次开始新任务前建议先读一遍踩坑记录了解历史上下文。
+
 ## Product Boundaries
 
 The app should optimize for:
@@ -100,30 +118,7 @@ npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
 
 ---
 
-## 开工前必读
+## 项目专属护栏（全局规则外的补充）
 
-每次开始新任务前，先 Read 以下文件了解历史上下文：
-- `~/Obsidian/PersonalWiki/项目/xhsbj/踩坑记录.md`
-
----
-
-## ⚡ Echo 会话检查清单（每次任务完成前必查）
-
-完成任何实质性改动后，**在报告完成之前**，按顺序检查：
-
-**① 高风险改动？→ 冷眼审查**
-- 触发条件：发布逻辑 / 写入文件或数据库 / 防重复机制
-- 操作：说"我将触发冷眼审查"，用 Agent 派独立子代理只看 diff + 需求
-
-**② 方向性问题出现？→ 主动建议圆桌讨论**
-- 触发条件：项目定位、产品路线、架构主线、商业方向、长期维护策略；用户表达"要不要 / 像 A 还是像 B / 感觉但不确定"；或主会话自己准备列出 ≥2 个互斥方向
-- 操作：在回答之前先停下，说"这是方向性问题，建议三省讨论。可以输入「圆桌讨论：[问题]」触发多 Agent 分析。"
-- 注意：主动建议圆桌不等于擅自执行圆桌。用户确认后才执行完整 roundtable。方向性选项和清单式独立项判断不清时，默认建议圆桌。
-
-**③ 有实质改动？→ Obsidian 捕获**
-- 触发条件：新功能完成 / 重构 / bug 根因找到 / 推送 GitHub / 有价值讨论
-- 操作：先盘点本轮项目事实、经验、决策、方案和思维框架，再按 Obsidian A-I 路由判断写入位置。项目 changelog 只记录项目事实；跨项目经验和思维框架另行进入 `认知/经验性/` 或 `认知/哲科性/`。
-
-**④ git push 前 → 脱敏扫描**
-- 检查：`/Users/用户名/`绝对路径、token、邮箱、AppID
-- 发现敏感内容：立即停下告知用户，修改后再推
+- 暂无。
+- 通用护栏（冷眼审查 / 圆桌 / Obsidian 捕获 / 脱敏 / 规则同步）均以全局 CLAUDE.md 为准，本文件不再重抄，源头改则处处改。
