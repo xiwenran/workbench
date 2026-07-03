@@ -10,6 +10,24 @@ Updated: 2026-04-10 (session 3)
 - 定位是 project workbench，不是松散工具合集，也不是上游仓库的简单 GUI 包装
 - 核心流程：`import -> normalize -> translate -> visual generate -> export`
 
+**本地路径**：`~/xhsbj/`（GitHub 仓库名（需人工补录），本地文件中未见 github.com 链接确认）
+**主要流程入口**：`import -> normalize -> translate -> visual generate -> export`（见上方核心流程）
+
+---
+
+## 项目坐标（AI 找本项目信息的固定入口）
+
+Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项目的方案/进度/风险 → 直接读这几个路径，不用扫全库：
+
+| 类别 | 路径 |
+|---|---|
+| 项目主线 roadmap（本地） | `~/xhsbj/docs/roadmap.md` |
+| Obsidian 项目主页 | `~/Obsidian/PersonalWiki/项目/xhsbj/README.md` |
+| Obsidian changelog / 进度 | `~/Obsidian/PersonalWiki/项目/xhsbj/changelog/`（按日期命名，取目录列表最新一个） |
+| Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/xhsbj/踩坑记录.md` |
+
+> 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。每次开始新任务前建议先读一遍踩坑记录了解历史上下文。
+
 ## Product Boundaries
 
 **应该做的**：
@@ -145,19 +163,7 @@ Updated: 2026-04-10 (session 3)
 
 ---
 
-## 开工前必读
+## 项目专属护栏（全局规则外的补充）
 
-每次开始新任务前，先 Read 以下文件了解历史上下文：
-- `~/Obsidian/PersonalWiki/项目/xhsbj/踩坑记录.md`
-
----
-
-## Echo 收尾检查
-
-完成任何实质性改动后，报告完成之前检查：
-
-1. **高风险改动**（发布逻辑/写库/防误操作）→ 派 worker 读取 echo-reviewer.md 做审查，或使用 App Review
-2. **方向性问题**（项目定位、产品路线、架构主线、商业方向、长期维护策略；用户表达「要不要 / 像 A 还是像 B / 感觉但不确定」；或主会话准备列出 ≥2 个互斥方向）→ 先停下，说「这是方向性问题，建议三省讨论」
-3. **有实质改动或有价值讨论** → 先盘点本轮项目事实、经验、决策、方案和思维框架，再按 Obsidian A-I 路由判断写入位置。项目 changelog 只记录项目事实；跨项目经验和思维框架另行进入 `认知/经验性/` 或 `认知/哲科性/`。
-4. **git push 前** → 脱敏扫描（绝对路径/token/邮箱/AppID）
-5. **规则文件改动** → 检查 rule-sync-matrix.yml 同步状态
+- 暂无。
+- 通用护栏（冷眼审查 / 圆桌 / Obsidian 捕获 / 脱敏 / 规则同步）均以全局 AGENTS.md 为准，本文件不再重抄，源头改则处处改。
