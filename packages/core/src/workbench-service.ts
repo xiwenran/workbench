@@ -327,6 +327,12 @@ export class WorkbenchService {
     return store.removeProject(projectId);
   }
 
+  /** 真删除：项目从索引移除，且项目文件夹移入废纸篓（可恢复） */
+  async deleteProject(projectId: string): Promise<ProjectRecord> {
+    const store = await this.#resolveProjectStore();
+    return store.deleteProject(projectId);
+  }
+
   async loadSettings(): Promise<AppSettings> {
     return this.#settingsStore.load();
   }

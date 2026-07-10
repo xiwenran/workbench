@@ -22,6 +22,13 @@ export function createProjectsRouter(svc: WorkbenchService) {
     return c.json({ ok: true, removedProject });
   });
 
+  // 真删除：项目从索引移除 + 项目文件夹移入废纸篓（可恢复，与上面的「移除」区分）
+  app.post("/projects/:projectId/trash", async (c) => {
+    const projectId = c.req.param("projectId");
+    const deletedProject = await svc.deleteProject(projectId);
+    return c.json({ ok: true, deletedProject });
+  });
+
   // ── 分组 CRUD ─────────────────────────────────────────────────────
   app.get("/groups", async (c) => {
     const groups = await svc.listProjectGroups();

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +10,8 @@ import type { ProjectGroup, ProjectRecord, ProjectStatus } from "./types.js";
 interface ProjectStoreOptions {
   appDataDir: string;
   projectsRoot: string;
+  /** 真删除时项目文件夹的移入目标目录，默认 macOS 废纸篓（~/.Trash），测试可覆盖为临时目录 */
+  trashDir?: string;
 }
 
 interface CreateProjectInput {
@@ -43,12 +46,34 @@ async function ensureDir(dir: string) {
   await fsp.mkdir(dir, { recursive: true });
 }
 
+function pad2(n: number): string {
+  return n.toString().padStart(2, "0");
+}
+
+/** 生成类似 Finder 的冲突后缀时间戳，如 "2026-07-10 14.30.05" */
+function conflictTimestamp(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(
+    date.getHours()
+  )}.${pad2(date.getMinutes())}.${pad2(date.getSeconds())}`;
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fsp.access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class ProjectStore {
   #db: DatabaseSync;
   #projectsRoot: string;
+  #trashDir: string;
 
   constructor(options: ProjectStoreOptions) {
     this.#projectsRoot = options.projectsRoot;
+    this.#trashDir = options.trashDir ?? path.join(os.homedir(), ".Trash");
     const dbDir = path.join(options.appDataDir, "state");
     const dbPath = path.join(dbDir, "content-workbench.sqlite");
     fs.mkdirSync(dbDir, { recursive: true });
@@ -216,6 +241,61 @@ export class ProjectStore {
 
   async removeProject(id: string): Promise<ProjectRecord> {
     const project = await this.getProject(id);
+    this.#db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    return project;
+  }
+
+  /** 校验路径确实位于项目根目录约定范围内，防止索引数据异常时误删别的目录 */
+  #assertPathWithinProjectsRoot(targetPath: string) {
+    const resolvedRoot = path.resolve(this.#projectsRoot);
+    const resolvedTarget = path.resolve(targetPath);
+    const relative = path.relative(resolvedRoot, resolvedTarget);
+    if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+      throw new Error(
+        "该项目文件夹不在当前的项目保存位置下（可能之前更换过保存位置）。请先用「移出列表」移除工作台记录，文件夹可在 Finder 中手动处理。"
+      );
+    }
+  }
+
+  /** 将项目文件夹移入废纸篓，同名冲突时加时间戳后缀，返回移入后的最终路径 */
+  async #moveToTrash(sourcePath: string): Promise<string> {
+    await ensureDir(this.#trashDir);
+    const baseName = path.basename(sourcePath);
+    let destPath = path.join(this.#trashDir, baseName);
+    if (await pathExists(destPath)) {
+      destPath = path.join(this.#trashDir, `${baseName} ${conflictTimestamp(new Date())}`);
+    }
+    try {
+      await fsp.rename(sourcePath, destPath);
+    } catch (error) {
+      // 跨文件系统（EXDEV）时 rename 会失败，退化为复制后删除源目录
+      if ((error as NodeJS.ErrnoException).code === "EXDEV") {
+        try {
+          await fsp.cp(sourcePath, destPath, { recursive: true });
+        } catch (cpError) {
+          await fsp.rm(destPath, { recursive: true, force: true });
+          throw cpError;
+        }
+        await fsp.rm(sourcePath, { recursive: true, force: true });
+      } else {
+        throw error;
+      }
+    }
+    return destPath;
+  }
+
+  /**
+   * 真删除项目：从索引移除 + 项目文件夹移入废纸篓（可恢复，非 rm -rf）。
+   * 删除前校验项目路径确实在项目根目录约定范围内，防止索引异常时误删别的目录。
+   */
+  async deleteProject(id: string): Promise<ProjectRecord> {
+    const project = await this.getProject(id);
+    this.#assertPathWithinProjectsRoot(project.path);
+
+    if (await pathExists(project.path)) {
+      await this.#moveToTrash(project.path);
+    }
+
     this.#db.prepare("DELETE FROM projects WHERE id = ?").run(id);
     return project;
   }

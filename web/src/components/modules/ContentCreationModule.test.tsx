@@ -152,7 +152,7 @@ async function flush() {
   });
 }
 
-test("ContentCreationModule 预设卡片自带预览和文案，操作区独立到底部", async () => {
+test("ContentCreationModule 四列布局：预设+预览与个性设置位于最右列，操作区固定在中间主区底部", async () => {
   const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
   workbenchApi.listVisualCatalogs = async () => [catalog];
 
@@ -196,31 +196,43 @@ test("ContentCreationModule 预设卡片自带预览和文案，操作区独立�
   await flush();
 
   const stage = host.querySelector(".cc-stage");
-  const presetPreviewArea = host.querySelector(".cc-stage__preset-preview");
-  const settingsArea = host.querySelector(".cc-stage__settings");
+  const rightcol = host.querySelector(".cc-rightcol");
+  const presetsArea = host.querySelector(".cc-rightcol__presets");
+  const settingsArea = host.querySelector(".cc-rightcol__settings");
   const actionBar = host.querySelector(".cc-stage__action-bar");
+  const canvas = host.querySelector(".cc-stage__canvas");
   const projectBadge = host.querySelector(".cc-stage__project");
   const presetCard = host.querySelector(".cc-preset-card");
   assert.ok(stage);
-  assert.ok(presetPreviewArea);
+  assert.ok(rightcol);
+  assert.ok(presetsArea);
   assert.ok(settingsArea);
   assert.ok(actionBar);
+  assert.ok(canvas);
   assert.ok(projectBadge);
   assert.ok(presetCard);
-  assert.match(stage.textContent ?? "", /预设选择/);
-  assert.match(stage.textContent ?? "", /个性设置/);
-  assert.match(presetPreviewArea.textContent ?? "", /预设选择/);
-  assert.ok(presetPreviewArea.querySelector(".cc-preview-canvas"));
+
+  // 预设选择 + 预览在最右列上半部分，不在中间主区
+  assert.match(presetsArea.textContent ?? "", /预设选择/);
+  assert.doesNotMatch(canvas.textContent ?? "", /预设选择/);
   assert.ok(presetCard?.querySelector("img"));
   assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /cover-image-styles%2Fwarm\.webp/);
   assert.match(presetCard?.textContent ?? "", /课堂氛围/);
-  assert.match(presetCard?.textContent ?? "", /适合教学封面/);
+
+  // 个性设置在最右列下半部分
   assert.match(settingsArea.textContent ?? "", /个性设置/);
   assert.match(settingsArea.textContent ?? "", /补充要求（可选）/);
   assert.doesNotMatch(settingsArea.textContent ?? "", /开始生成/);
+
+  // 「开始生成」+ 出图服务选择固定在中间主区底部操作栏，不在右列
   assert.match(actionBar.textContent ?? "", /出图服务/);
   assert.match(actionBar.textContent ?? "", /开始生成/);
+  assert.doesNotMatch(rightcol.textContent ?? "", /开始生成/);
   assert.match(projectBadge.textContent ?? "", /当前项目：项目一/);
+
+  // 中间主区生成前显示引导占位
+  assert.ok(canvas.querySelector(".cc-preview-placeholder"));
+  assert.match(canvas.textContent ?? "", /配置出图服务后，点「开始生成」/);
 
   await act(async () => {
     root.unmount();

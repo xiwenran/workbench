@@ -168,7 +168,7 @@ test("ProjectSelector 点击其他项目后会更新当前项目名称并收起�
   await view.cleanup();
 });
 
-test("ProjectSelector 移除按钮会先弹确认，再调用 onRemoveProject", async () => {
+test("ProjectSelector 移出列表按钮会先弹确认，再调用 onRemoveProject", async () => {
   const removedIds: string[] = [];
 
   const view = await render(
@@ -192,18 +192,19 @@ test("ProjectSelector 移除按钮会先弹确认，再调用 onRemoveProject", 
     click(currentButton, view.window);
   });
 
-  const removeButton = view.host.querySelector('[aria-label="移除项目二"]');
+  const removeButton = view.host.querySelector('[aria-label="移出列表项目二"]');
   assert.ok(removeButton);
 
   await act(async () => {
     click(removeButton, view.window);
   });
 
-  assert.ok(view.host.textContent?.includes("确认移除"));
-  assert.ok(view.host.textContent?.includes("只从列表移除，不删除本地文件夹"));
+  // ConfirmDialog 通过 portal 渲染到 document.body，不在 view.host 内
+  assert.ok(view.window.document.body.textContent?.includes("确认移出列表"));
+  assert.ok(view.window.document.body.textContent?.includes("本地文件夹会保留"));
 
-  const confirmButton = Array.from(view.host.querySelectorAll("button")).find(
-    (button) => button.textContent?.trim() === "确认移除"
+  const confirmButton = Array.from(view.window.document.body.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "确认移出"
   );
   assert.ok(confirmButton);
 
@@ -212,6 +213,55 @@ test("ProjectSelector 移除按钮会先弹确认，再调用 onRemoveProject", 
   });
 
   assert.deepEqual(removedIds, ["p2"]);
+
+  await view.cleanup();
+});
+
+test("ProjectSelector 删除按钮会先弹警示确认，再调用 onDeleteProject", async () => {
+  const deletedIds: string[] = [];
+
+  const view = await render(
+    <ProjectSelector
+      bootstrap={createBootstrap()}
+      selectedProjectId="p1"
+      newProjectName=""
+      onSelectProject={() => undefined}
+      onNewProjectNameChange={() => undefined}
+      onCreateProject={() => undefined}
+      onDeleteProject={(id) => {
+        deletedIds.push(id);
+      }}
+    />
+  );
+
+  const currentButton = view.host.querySelector(".project-selector__current");
+  assert.ok(currentButton);
+
+  await act(async () => {
+    click(currentButton, view.window);
+  });
+
+  const deleteButton = view.host.querySelector('[aria-label="删除项目二"]');
+  assert.ok(deleteButton);
+
+  await act(async () => {
+    click(deleteButton, view.window);
+  });
+
+  // ConfirmDialog 通过 portal 渲染到 document.body，不在 view.host 内
+  assert.ok(view.window.document.body.textContent?.includes("确认删除项目"));
+  assert.ok(view.window.document.body.textContent?.includes("移到废纸篓"));
+
+  const confirmButton = Array.from(view.window.document.body.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "删除项目"
+  );
+  assert.ok(confirmButton);
+
+  await act(async () => {
+    click(confirmButton, view.window);
+  });
+
+  assert.deepEqual(deletedIds, ["p2"]);
 
   await view.cleanup();
 });

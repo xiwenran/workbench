@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -6,6 +7,8 @@ interface ConfirmDialogProps {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** danger: 确认按钮用警示色（红），用于不可逆或高风险操作 */
+  variant?: "default" | "danger";
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -16,6 +19,7 @@ export function ConfirmDialog({
   message,
   confirmLabel = "确认",
   cancelLabel = "取消",
+  variant = "default",
   onConfirm,
   onCancel
 }: ConfirmDialogProps) {
@@ -35,7 +39,7 @@ export function ConfirmDialog({
     return null;
   }
 
-  return (
+  return createPortal(
     <div className="studio-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-confirm-title">
       <div className="studio-confirm-dialog__backdrop" onClick={onCancel} />
       <div className="studio-confirm-dialog__panel">
@@ -50,13 +54,14 @@ export function ConfirmDialog({
           <button
             ref={confirmBtnRef}
             type="button"
-            className="studio-btn-primary-lg"
+            className={variant === "danger" ? "studio-btn-danger-lg" : "studio-btn-primary-lg"}
             onClick={onConfirm}
           >
             {confirmLabel}
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

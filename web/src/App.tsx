@@ -536,6 +536,22 @@ export function App() {
     });
   }
 
+  async function handleDeleteProject(projectId: string) {
+    const currentProjects = bootstrap?.projects ?? [];
+    const remainingProjects = currentProjects.filter((project) => project.id !== projectId);
+    const nextSelectedProjectId =
+      projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
+
+    await withBusy("正在删除项目", async () => {
+      const result = await getWorkbenchApi().deleteProject({ projectId });
+      const next = await refreshBootstrap(nextSelectedProjectId);
+      if (nextSelectedProjectId === "") {
+        await hydrateProjectPreview("", next);
+      }
+      showToast(`「${result.deletedProject.name}」已删除，文件夹已移到废纸篓`);
+    });
+  }
+
   function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible" | "claude-cli") {
     let nextProvider: ProviderSecretConfig;
     if (template === "claude-cli") {
@@ -910,6 +926,7 @@ export function App() {
           onNewProjectNameChange={setNewProjectName}
           onCreateProject={() => void handleCreateProject()}
           onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
+          onDeleteProject={(projectId) => void handleDeleteProject(projectId)}
           onManageProject={(projectId) => void handleRevealProject(projectId)}
         />
 

@@ -10,6 +10,7 @@ interface ProjectSelectorProps {
   onNewProjectNameChange: (name: string) => void;
   onCreateProject: () => void;
   onRemoveProject?: (id: string) => void;
+  onDeleteProject?: (id: string) => void;
   onManageProject?: (id: string) => void;
 }
 
@@ -17,10 +18,12 @@ export function ProjectSelector(props: ProjectSelectorProps) {
   const [expanded, setExpanded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const projects = props.bootstrap?.projects ?? [];
   const selected = projects.find((p) => p.id === props.selectedProjectId);
   const pendingRemoveProject = projects.find((p) => p.id === pendingRemoveId) ?? null;
+  const pendingDeleteProject = projects.find((p) => p.id === pendingDeleteId) ?? null;
 
   return (
     <>
@@ -114,14 +117,29 @@ export function ProjectSelector(props: ProjectSelectorProps) {
                   {props.onRemoveProject && (
                     <button
                       type="button"
-                      className="project-selector__action-btn project-selector__action-btn--danger"
-                      aria-label={`移除${p.name}`}
+                      className="project-selector__action-btn"
+                      aria-label={`移出列表${p.name}`}
+                      title="移出列表（保留文件夹）"
                       onClick={(event) => {
                         event.stopPropagation();
                         setPendingRemoveId(p.id);
                       }}
                     >
-                      移除
+                      移出列表
+                    </button>
+                  )}
+                  {props.onDeleteProject && (
+                    <button
+                      type="button"
+                      className="project-selector__action-btn project-selector__action-btn--danger"
+                      aria-label={`删除${p.name}`}
+                      title="删除项目（文件夹进废纸篓）"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPendingDeleteId(p.id);
+                      }}
+                    >
+                      删除
                     </button>
                   )}
                 </div>
@@ -139,15 +157,31 @@ export function ProjectSelector(props: ProjectSelectorProps) {
 
       <ConfirmDialog
         open={pendingRemoveProject !== null}
-        title="确认移除"
-        message={`确定要移除「${pendingRemoveProject?.name ?? ""}」吗？只从列表移除，不删除本地文件夹。`}
-        confirmLabel="确认移除"
+        title="确认移出列表"
+        message={`确定要移出「${pendingRemoveProject?.name ?? ""}」吗？只从工作台列表移除，本地文件夹会保留。`}
+        confirmLabel="确认移出"
         onCancel={() => setPendingRemoveId(null)}
         onConfirm={() => {
           if (pendingRemoveProject) {
             props.onRemoveProject?.(pendingRemoveProject.id);
           }
           setPendingRemoveId(null);
+          setExpanded(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingDeleteProject !== null}
+        title="确认删除项目"
+        message={`删除项目「${pendingDeleteProject?.name ?? ""}」？项目文件夹将移到废纸篓（可从废纸篓找回），工作台中的记录将移除。`}
+        confirmLabel="删除项目"
+        variant="danger"
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={() => {
+          if (pendingDeleteProject) {
+            props.onDeleteProject?.(pendingDeleteProject.id);
+          }
+          setPendingDeleteId(null);
           setExpanded(false);
         }}
       />

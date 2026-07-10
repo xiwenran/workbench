@@ -93,6 +93,13 @@ export const workbenchApi = {
     );
   },
 
+  async deleteProject(input: { projectId: string }) {
+    return api<{ ok: true; deletedProject: ProjectRecord }>(
+      "POST",
+      `/api/projects/${input.projectId}/trash`
+    );
+  },
+
   // ── Groups ─────────────────────────────────────────────────────────
 
   async listProjectGroups(): Promise<ProjectGroup[]> {

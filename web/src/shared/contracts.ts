@@ -46,6 +46,13 @@ export interface WorkbenchApi {
     ok: true;
     removedProject: ProjectRecord;
   }>;
+  /** 真删除：项目从索引移除 + 项目文件夹移入废纸篓（可恢复） */
+  deleteProject(input: {
+    projectId: string;
+  }): Promise<{
+    ok: true;
+    deletedProject: ProjectRecord;
+  }>;
   createProjectGroup(input: { name: string }): Promise<ProjectGroup>;
   renameProjectGroup(input: { id: string; name: string }): Promise<void>;
   deleteProjectGroup(input: { id: string }): Promise<void>;
