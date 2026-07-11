@@ -552,7 +552,9 @@ export function App() {
     });
   }
 
-  function applyProviderPreset(template: "gemini" | "claude" | "openai-compatible" | "claude-cli") {
+  function applyProviderPreset(
+    template: "gemini" | "claude" | "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
+  ) {
     let nextProvider: ProviderSecretConfig;
     if (template === "claude-cli") {
       nextProvider = {
@@ -560,6 +562,13 @@ export function App() {
         kind: "claude-cli",
         label: "Claude 本机订阅",
         model: "sonnet",
+      };
+    } else if (template === "codex-cli") {
+      nextProvider = {
+        id: createDraftProviderId(),
+        kind: "codex-cli",
+        label: "Codex 本机订阅",
+        model: "",
       };
     } else {
       nextProvider = {

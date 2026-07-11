@@ -10,7 +10,9 @@ export function SettingsEditor(props: {
   settingsDraft: AppSettings;
   onSettingsChange: Dispatch<SetStateAction<AppSettings>>;
   onPickProjectDirectory: () => Promise<void>;
-  onApplyProviderPreset: (template: "gemini" | "claude" | "openai-compatible" | "claude-cli") => void;
+  onApplyProviderPreset: (
+    template: "gemini" | "claude" | "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
+  ) => void;
   onApplyImageProviderPreset: (template: "google-gemini" | "openai-images" | "openai-compatible") => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
@@ -101,6 +103,12 @@ export function SettingsEditor(props: {
             <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("claude-cli")}>
               一键填 Claude 本机订阅
             </button>
+            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("codex-cli")}>
+              一键填 Codex 本机订阅
+            </button>
+            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("volcano-ark")}>
+              一键填 火山方舟
+            </button>
           </div>
           <p className="muted">选择模板后，软件会自动填入常见地址和推荐配置，通常只需补充连接密钥。</p>
           {props.settingsDraft.providers.map((provider, index) => (
@@ -127,13 +135,14 @@ export function SettingsEditor(props: {
                     <option value="anthropic">Claude 官方</option>
                     <option value="gemini">Google 官方</option>
                     <option value="claude-cli">Claude 订阅（用本机 Claude）</option>
+                    <option value="codex-cli">Codex 订阅（用本机 Codex）</option>
                   </select>
                 </label>
                 <label className="field-label">
                   推荐内容版本
                   <input value={provider.model ?? ""} onChange={(event) => props.onProviderChange(index, { model: event.target.value })} placeholder="例如: gemini-2.5-pro" />
                 </label>
-                {provider.kind !== "claude-cli" && (
+                {provider.kind !== "claude-cli" && provider.kind !== "codex-cli" && (
                   <>
                     <label className="field-label wide">
                       服务地址
@@ -152,6 +161,9 @@ export function SettingsEditor(props: {
                 )}
                 {provider.kind === "claude-cli" && (
                   <p className="muted" style={{gridColumn: "1 / -1"}}>使用本机 Claude 账号，无需额外密钥。确保已在终端登录过 Claude。</p>
+                )}
+                {provider.kind === "codex-cli" && (
+                  <p className="muted" style={{gridColumn: "1 / -1"}}>使用本机 Codex 账号，无需额外密钥。确保已在终端登录过 Codex（`codex` 命令可用）。</p>
                 )}
               </div>
             </div>

@@ -42,6 +42,10 @@ export function providerKindLabel(kind: ProviderSecretConfig["kind"]) {
     return "Claude 订阅（本机）";
   }
 
+  if (kind === "codex-cli") {
+    return "Codex 订阅（本机）";
+  }
+
   return "通用 AI 接口";
 }
 
@@ -55,7 +59,7 @@ export function defaultImageProviderLabel(provider: ImageProviderSecretConfig, i
 
 export function providerReady(provider?: ProviderSecretConfig | null) {
   if (!provider) return false;
-  if (provider.kind === "claude-cli") return true;
+  if (provider.kind === "claude-cli" || provider.kind === "codex-cli") return true;
   return Boolean(provider.apiKey?.trim()) && Boolean(provider.model?.trim());
 }
 

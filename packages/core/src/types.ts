@@ -21,7 +21,7 @@ export interface ProjectRecord {
 
 export interface ProviderConfig {
   id: string;
-  kind: "openai-compatible" | "anthropic" | "gemini" | "claude-cli";
+  kind: "openai-compatible" | "anthropic" | "gemini" | "claude-cli" | "codex-cli";
   hasCredential: boolean;
 }
 
@@ -33,7 +33,7 @@ export interface ImageProviderConfig {
 
 export interface ProviderSecretConfig {
   id: string;
-  kind: "openai-compatible" | "anthropic" | "gemini" | "claude-cli";
+  kind: "openai-compatible" | "anthropic" | "gemini" | "claude-cli" | "codex-cli";
   label: string;
   endpoint?: string;
   apiKey?: string;

@@ -1,5 +1,6 @@
 import type { ChatProvider, ProviderSecretConfig } from "./types.js";
 import { createClaudeCliProvider } from "./claude-cli-provider.js";
+import { createCodexCliProvider } from "./codex-cli-provider.js";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -86,6 +87,10 @@ export function createChatProvider(
 ): ChatProvider {
   if (config.kind === "claude-cli") {
     return createClaudeCliProvider(config);
+  }
+
+  if (config.kind === "codex-cli") {
+    return createCodexCliProvider(config);
   }
 
   ensureApiKey(config);

@@ -101,9 +101,20 @@ export function resolveVisualPreset(preset: VisualPreset) {
 }
 
 export function buildProviderPreset(
-  template: "gemini" | "claude" | "openai-compatible",
+  template: "gemini" | "claude" | "openai-compatible" | "volcano-ark",
   index: number
 ): ProviderSecretConfig {
+  if (template === "volcano-ark") {
+    return {
+      id: `provider-${index + 1}`,
+      kind: "openai-compatible",
+      label: "火山方舟",
+      endpoint: "https://ark.cn-beijing.volces.com/api/v3",
+      apiKey: "",
+      model: "doubao-seed-1-6-250615"
+    };
+  }
+
   if (template === "gemini") {
     return {
       id: `provider-${index + 1}`,
