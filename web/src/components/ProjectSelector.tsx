@@ -12,6 +12,8 @@ interface ProjectSelectorProps {
   onRemoveProject?: (id: string) => void;
   onDeleteProject?: (id: string) => void;
   onManageProject?: (id: string) => void;
+  /** 外层容器已展示「当前项目」标题时传 true，隐藏组件内部重复的同名标签 */
+  hideLabel?: boolean;
 }
 
 export function ProjectSelector(props: ProjectSelectorProps) {
@@ -29,7 +31,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
     <>
       <div className="project-selector">
         <div className="project-selector__header">
-          <span className="project-selector__label">当前项目</span>
+          {!props.hideLabel && <span className="project-selector__label">当前项目</span>}
           <button
             className="project-selector__create-btn"
             onClick={() => setShowCreate((v) => !v)}

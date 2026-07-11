@@ -8,18 +8,17 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
-import type { VisualHistoryItem } from "../VisualArtifactsPanel.js";
-import { defaultImageProviderLabel, imageKindLabel, toFileUrl } from "../../lib/helpers.js";
+import { toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
-import { VisualArtifactsPanel } from "../VisualArtifactsPanel.js";
 import { VisualCatalogForm } from "../VisualCatalogForm.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 
 // ── 工具定义 ────────────────────────────────────────────────────
 
-type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
+export type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
-const TOOLS: {
+/** 内容做图 5 个工具（导航栏与本模块共用同一份定义） */
+export const CONTENT_CREATION_TOOLS: {
   kind: VisualKind;
   skillName: string;
   icon: string;
@@ -130,20 +129,16 @@ export interface ContentCreationModuleProps {
   visualImagePaths: string[];
   visualPreviewPath: string;
   visualPromptPreview: string;
-  visualHistory: VisualHistoryItem[];
-  activeHistoryTimestamp: number | null;
   articleContext: string;
   catalogDimensions: Record<string, Record<string, string>>;
   catalogAspectRatios: Record<string, string>;
   onSelectProject: (id: string) => void;
   onVisualKindChange: (kind: VisualKind) => void;
-  onVisualProviderChange: (id: string) => void;
   onCatalogDimensionChange: (skillName: string, key: string, value: string) => void;
   onCatalogDimensionsBulkSet: (skillName: string, dimensions: Record<string, string>) => void;
   onCatalogAspectRatioChange: (skillName: string, value: string) => void;
   onClearCatalogDimensions: (skillName: string) => void;
   onCatalogVisualGenerated: (input: { imagePaths: string[]; promptFilePaths: string[] }) => void;
-  onSelectHistoryItem: (item: VisualHistoryItem) => void;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
   onBusyChange: (label: string) => void;
@@ -183,7 +178,8 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   }, [catalogRetryKey]);
 
   // kind 切换时重置 preset
-  const currentTool = TOOLS.find((t) => t.kind === props.visualKind) ?? TOOLS[0]!;
+  const currentTool =
+    CONTENT_CREATION_TOOLS.find((t) => t.kind === props.visualKind) ?? CONTENT_CREATION_TOOLS[0]!;
   const currentSkillName = currentTool.skillName;
   const currentProjectName =
     props.bootstrap?.projects.find((project) => project.id === props.selectedProjectId)?.name ?? "";
@@ -284,46 +280,112 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
 
   return (
     <div className="cc-shell">
-      {/* ── 左侧：工具列表 ── */}
-      <aside className="cc-sidebar">
-        <div className="cc-sidebar__section">
-          <p className="cc-sidebar__label">选择类型</p>
-          <div className="cc-sidebar__tools">
-            {TOOLS.map((tool) => {
-              const catalog = catalogs.find((c) => c.skillName === tool.skillName);
-              const active = props.visualKind === tool.kind;
-              return (
-                <button
-                  key={tool.kind}
-                  className={`cc-tool-card${active ? " is-active" : ""}`}
-                  onClick={() => props.onVisualKindChange(tool.kind)}
-                >
-                  <span className="cc-tool-card__icon">{tool.icon}</span>
-                  <span className="cc-tool-card__body">
-                    <span className="cc-tool-card__name">{tool.name}</span>
-                    <span className="cc-tool-card__desc">
-                      {catalog
-                        ? `${catalog.multiImage ? "多图" : "单图"} · ${catalog.quickPresets.length} 个预设`
-                        : tool.desc}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
+      {/* ── 左侧：预设+预览 / 个性设置（原最右列，本轮移到画布左侧） ── */}
+      <aside className="cc-paramcol">
+        <div className="cc-paramcol__presets">
+          <div className="cc-stage__section-head">
+            <div>
+              <h3>预设选择</h3>
+              <p>先选一个接近的样式，再看预览效果。</p>
+            </div>
           </div>
+
+          {currentCatalog ? (
+            <>
+              <div className="cc-preset-grid" role="list" aria-label="预设选择">
+                {currentCatalog.quickPresets.map((preset) => {
+                  const active = preset.id === activePresetId;
+                  const summary = Object.entries(preset.dimensions)
+                    .slice(0, 2)
+                    .map(([key, value]) => {
+                      const dimension = currentCatalog.dimensions.find((item) => item.key === key);
+                      const option = dimension?.options.find((item) => item.value === value);
+                      return option?.label ?? value;
+                    })
+                    .join(" · ");
+                  const previewPath = buildPresetPreviewPath(
+                    currentCatalog,
+                    props.bootstrap?.screenshotBase ?? "",
+                    preset.id
+                  );
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`cc-preset-card${active ? " is-active" : ""}`}
+                      onClick={() => handleApplyPreset(preset.id, preset.dimensions)}
+                      title={preset.description ?? preset.label}
+                    >
+                      {active && <span className="cc-preset-card__badge">✓</span>}
+                      <span className="cc-preset-card__preview">
+                        {previewPath ? (
+                          <img src={previewPath} alt={`${preset.label} 预览`} />
+                        ) : (
+                          <span className="cc-preset-card__preview-placeholder">{currentTool.icon}</span>
+                        )}
+                      </span>
+                      <span className="cc-preset-card__body">
+                        <span className="cc-preset-card__title">{preset.label}</span>
+                        {summary ? (
+                          <span className="cc-preset-card__meta">{summary}</span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {presetPreviewPath && (
+                <div className="cc-paramcol__preset-preview fade-in">
+                  <img src={presetPreviewPath} alt="预设预览" />
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="cc-params__hint">正在加载预设…</p>
+          )}
         </div>
 
-        <div className="cc-sidebar__section cc-sidebar__section--history">
-          <p className="cc-sidebar__label">历史产物</p>
-          <VisualArtifactsPanel
-            history={props.visualHistory}
-            activeTimestamp={props.activeHistoryTimestamp}
-            onSelect={props.onSelectHistoryItem}
-          />
+        <div className="cc-paramcol__settings">
+          <div className="cc-stage__section-head">
+            <div>
+              <h3>个性设置</h3>
+              <p>细调画面内容，让结果更贴近这次要做的图。</p>
+            </div>
+          </div>
+
+          {currentCatalog ? (
+            <>
+              <VisualCatalogForm
+                catalog={currentCatalog}
+                values={dimensionValues}
+                aspectRatio={aspectRatio}
+                screenshotBase={props.bootstrap?.screenshotBase ?? ""}
+                onValueChange={handleDimensionChange}
+                onAspectRatioChange={handleAspectRatioChange}
+                disabled={generating}
+              />
+
+              <label className="cc-params__field-label">
+                补充要求（可选）
+                <textarea
+                  className="cc-params__extra-input"
+                  rows={4}
+                  value={visualExtra}
+                  onChange={(e) => setVisualExtra(e.target.value)}
+                  disabled={generating}
+                  maxLength={300}
+                  placeholder="本次生成的额外要求，如「色调更温暖」"
+                />
+              </label>
+            </>
+          ) : (
+            <p className="cc-params__hint">正在加载配置…</p>
+          )}
         </div>
       </aside>
 
-      {/* ── 中间：预览画布 ── */}
+      {/* ── 右侧：生成画布主区 ── */}
       <main className="cc-stage">
         <div className="cc-stage__header">
           <div className="cc-stage__header-main">
@@ -388,44 +450,11 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
               <pre>{props.visualPromptPreview}</pre>
             </details>
           )}
-
-          {/* 生成记录 */}
-          <div className="cc-history-bar">
-            <span className="cc-history-bar__label">生成记录</span>
-            <span className="cc-history-bar__value">
-              {props.visualHistory.length === 0
-                ? "还没有记录"
-                : `共 ${props.visualHistory.length} 次 · 最新 ${new Date(
-                    props.visualHistory[props.visualHistory.length - 1]?.timestamp ?? Date.now()
-                  ).toLocaleString("zh-CN", {
-                    month: "2-digit",
-                    day: "2-digit",
-                    hour: "2-digit",
-                    minute: "2-digit"
-                  })}`}
-            </span>
-          </div>
         </div>
 
-        {/* 生成操作栏，固定在主区底部 */}
+        {/* 生成操作栏，固定在主区底部；出图服务自动使用设置页配置的默认项 */}
         <section className="cc-stage__action-bar">
           <div className="cc-stage__action-bar-main">
-            <label className="cc-params__field-label cc-params__field-label--inline">
-              出图服务
-              <select
-                className="cc-params__provider-select"
-                value={props.visualProviderId}
-                onChange={(event) => props.onVisualProviderChange(event.target.value)}
-              >
-                <option value="">选择出图连接</option>
-                {imageProviders.map((provider, index) => (
-                  <option key={provider.id} value={provider.id}>
-                    {defaultImageProviderLabel(provider, index)} / {imageKindLabel(provider.kind)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
             <div className="cc-params__actions">
               <button
                 className="studio-btn-primary-lg"
@@ -463,111 +492,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           </div>
         </section>
       </main>
-
-      {/* ── 最右列：预设+预览 / 个性设置 ── */}
-      <aside className="cc-rightcol">
-        <div className="cc-rightcol__presets">
-          <div className="cc-stage__section-head">
-            <div>
-              <h3>预设选择</h3>
-              <p>先选一个接近的样式，再看预览效果。</p>
-            </div>
-          </div>
-
-          {currentCatalog ? (
-            <>
-              <div className="cc-preset-grid" role="list" aria-label="预设选择">
-                {currentCatalog.quickPresets.map((preset) => {
-                  const active = preset.id === activePresetId;
-                  const summary = Object.entries(preset.dimensions)
-                    .slice(0, 2)
-                    .map(([key, value]) => {
-                      const dimension = currentCatalog.dimensions.find((item) => item.key === key);
-                      const option = dimension?.options.find((item) => item.value === value);
-                      return option?.label ?? value;
-                    })
-                    .join(" · ");
-                  const previewPath = buildPresetPreviewPath(
-                    currentCatalog,
-                    props.bootstrap?.screenshotBase ?? "",
-                    preset.id
-                  );
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className={`cc-preset-card${active ? " is-active" : ""}`}
-                      onClick={() => handleApplyPreset(preset.id, preset.dimensions)}
-                      title={preset.description ?? preset.label}
-                    >
-                      {active && <span className="cc-preset-card__badge">✓</span>}
-                      <span className="cc-preset-card__preview">
-                        {previewPath ? (
-                          <img src={previewPath} alt={`${preset.label} 预览`} />
-                        ) : (
-                          <span className="cc-preset-card__preview-placeholder">{currentTool.icon}</span>
-                        )}
-                      </span>
-                      <span className="cc-preset-card__body">
-                        <span className="cc-preset-card__title">{preset.label}</span>
-                        {summary ? (
-                          <span className="cc-preset-card__meta">{summary}</span>
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {presetPreviewPath && (
-                <div className="cc-rightcol__preset-preview fade-in">
-                  <img src={presetPreviewPath} alt="预设预览" />
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="cc-params__hint">正在加载预设…</p>
-          )}
-        </div>
-
-        <div className="cc-rightcol__settings">
-          <div className="cc-stage__section-head">
-            <div>
-              <h3>个性设置</h3>
-              <p>细调画面内容，让结果更贴近这次要做的图。</p>
-            </div>
-          </div>
-
-          {currentCatalog ? (
-            <>
-              <VisualCatalogForm
-                catalog={currentCatalog}
-                values={dimensionValues}
-                aspectRatio={aspectRatio}
-                screenshotBase={props.bootstrap?.screenshotBase ?? ""}
-                onValueChange={handleDimensionChange}
-                onAspectRatioChange={handleAspectRatioChange}
-                disabled={generating}
-              />
-
-              <label className="cc-params__field-label">
-                补充要求（可选）
-                <textarea
-                  className="cc-params__extra-input"
-                  rows={4}
-                  value={visualExtra}
-                  onChange={(e) => setVisualExtra(e.target.value)}
-                  disabled={generating}
-                  maxLength={300}
-                  placeholder="本次生成的额外要求，如「色调更温暖」"
-                />
-              </label>
-            </>
-          ) : (
-            <p className="cc-params__hint">正在加载配置…</p>
-          )}
-        </div>
-      </aside>
 
       <ConfirmDialog
         open={confirmGenerateCount !== null}

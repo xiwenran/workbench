@@ -34,9 +34,9 @@ import { VisualModule } from "./components/modules/VisualModule.js";
 import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import SkillsModule from "./components/modules/SkillsModule.js";
-import { ContentCreationModule } from "./components/modules/ContentCreationModule.js";
+import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
+import { HistoryModule } from "./components/modules/HistoryModule.js";
 import { PlaceholderModule } from "./components/PlaceholderModule.js";
-import { ProjectSelector } from "./components/ProjectSelector.js";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import type { SkillRunProgress, WorkbenchSkill } from "./shared/contracts.js";
 import { deriveProjectStage } from "./shared/project-stage.js";
@@ -60,6 +60,7 @@ type AppModule =
   | "skills"
   | "settings"
   | "content-creation"   // 内容做图（新）
+  | "history"            // 历史记录（新，P4-6 第二单）
   | "ai-image"           // AI 出图（占位）
   | "text-tools"         // 文字工具（占位）
   | "publish-tools";     // 发布（占位）
@@ -69,17 +70,16 @@ type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
 // ── 导航配置 ────────────────────────────────────────────────────
 
-const NAV_GROUPS: {
+/** 「即将上线」占位分组（内容做图已展开为直接工具项，不在此列表中） */
+const PLACEHOLDER_NAV_GROUPS: {
   id: NavGroup;
   icon: string;
   label: string;
   module: AppModule;
-  isPlaceholder?: boolean;
 }[] = [
-  { id: "content-creation", icon: "🎨", label: "内容做图", module: "content-creation" },
-  { id: "ai-image", icon: "🤖", label: "AI 出图", module: "ai-image", isPlaceholder: true },
-  { id: "text-tools", icon: "✍️", label: "文字工具", module: "text-tools", isPlaceholder: true },
-  { id: "publish", icon: "📢", label: "发布", module: "publish-tools", isPlaceholder: true },
+  { id: "ai-image", icon: "🤖", label: "AI 出图", module: "ai-image" },
+  { id: "text-tools", icon: "✍️", label: "文字工具", module: "text-tools" },
+  { id: "publish", icon: "📢", label: "发布", module: "publish-tools" },
 ];
 
 export function App() {
@@ -917,33 +917,55 @@ export function App() {
           <span className="nav-rail__brand-name">工作台</span>
         </div>
 
-        {/* 项目选择器 */}
-        <ProjectSelector
-          bootstrap={bootstrap}
-          selectedProjectId={selectedProjectId}
-          newProjectName={newProjectName}
-          onSelectProject={setSelectedProjectId}
-          onNewProjectNameChange={setNewProjectName}
-          onCreateProject={() => void handleCreateProject()}
-          onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
-          onDeleteProject={(projectId) => void handleDeleteProject(projectId)}
-          onManageProject={(projectId) => void handleRevealProject(projectId)}
-        />
-
         {/* 功能分组 */}
         <div className="nav-rail__groups">
           <p className="nav-rail__section-label">功能</p>
-          {NAV_GROUPS.map((group) => (
+
+          {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
+          <div className="cc-sidebar__section">
+            <p className="nav-rail__group-title">🎨 内容做图</p>
+            <div className="cc-sidebar__tools">
+              {CONTENT_CREATION_TOOLS.map((tool) => {
+                const active = activeModule === "content-creation" && visualKind === tool.kind;
+                return (
+                  <button
+                    key={tool.kind}
+                    className={`cc-tool-card${active ? " is-active" : ""}`}
+                    onClick={() => {
+                      setActiveModule("content-creation");
+                      setVisualKind(tool.kind);
+                    }}
+                  >
+                    <span className="cc-tool-card__icon">{tool.icon}</span>
+                    <span className="cc-tool-card__body">
+                      <span className="cc-tool-card__name">{tool.name}</span>
+                      <span className="cc-tool-card__desc">{tool.desc}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
+          <button
+            className={`nav-rail__group-btn${activeModule === "history" ? " is-active" : ""}`}
+            onClick={() => setActiveModule("history")}
+          >
+            <span className="nav-rail__group-icon">🗂</span>
+            <span className="nav-rail__group-label">历史记录</span>
+          </button>
+
+          {/* 其余「即将上线」占位分组 */}
+          {PLACEHOLDER_NAV_GROUPS.map((group) => (
             <button
               key={group.id}
-              className={`nav-rail__group-btn${activeModule === group.module ? " is-active" : ""}${group.isPlaceholder ? " is-placeholder" : ""}`}
+              className={`nav-rail__group-btn${activeModule === group.module ? " is-active" : ""} is-placeholder`}
               onClick={() => setActiveModule(group.module)}
             >
               <span className="nav-rail__group-icon">{group.icon}</span>
               <span className="nav-rail__group-label">{group.label}</span>
-              {group.isPlaceholder && (
-                <span className="nav-rail__coming-soon">即将上线</span>
-              )}
+              <span className="nav-rail__coming-soon">即将上线</span>
             </button>
           ))}
         </div>
@@ -1000,14 +1022,11 @@ export function App() {
               visualImagePaths={visualImagePaths}
               visualPreviewPath={visualPreviewPath}
               visualPromptPreview={visualPromptPreview}
-              visualHistory={visualHistory}
-              activeHistoryTimestamp={activeHistoryTimestamp}
               articleContext={normalizedPreview}
               catalogDimensions={catalogDimensions}
               catalogAspectRatios={catalogAspectRatios}
               onSelectProject={setSelectedProjectId}
               onVisualKindChange={setVisualKind}
-              onVisualProviderChange={setVisualProviderId}
               onCatalogDimensionChange={setCatalogDimension}
               onCatalogDimensionsBulkSet={setCatalogDimensionsBulk}
               onCatalogAspectRatioChange={setCatalogAspectRatio}
@@ -1033,15 +1052,20 @@ export function App() {
                 })();
                 void refreshBootstrap(selectedProjectId);
               }}
-              onSelectHistoryItem={(item) => {
-                setVisualImagePaths(item.imagePaths);
-                setVisualImagePath(item.imagePaths[0] ?? "");
-                setActiveHistoryTimestamp(item.timestamp);
-              }}
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onBusyChange={setBusyLabel}
               onCompressImage={() => void handleCompressImage()}
+            />
+          )}
+
+          {/* 历史记录（P4-6 第二单，做实） */}
+          {activeModule === "history" && (
+            <HistoryModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              onShowToast={showToast}
+              onError={(msg) => setError(humanizeErrorMessage(msg))}
             />
           )}
 
@@ -1076,6 +1100,14 @@ export function App() {
           {activeModule === "settings" && (
             <SettingsModule
               bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              newProjectName={newProjectName}
+              onSelectProject={setSelectedProjectId}
+              onNewProjectNameChange={setNewProjectName}
+              onCreateProject={() => void handleCreateProject()}
+              onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
+              onDeleteProject={(projectId) => void handleDeleteProject(projectId)}
+              onManageProject={(projectId) => void handleRevealProject(projectId)}
               settingsDraft={settingsDraft}
               activeSection={activeSettingsSection}
               selectedImageProvider={

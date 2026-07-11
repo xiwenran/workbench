@@ -99,6 +99,20 @@ export function createProjectsRouter(svc: WorkbenchService) {
     return c.json(result);
   });
 
+  // ── 历史记录（内容做图产物） ─────────────────────────────────────
+  app.get("/projects/:projectId/artifacts", async (c) => {
+    const projectId = c.req.param("projectId");
+    const artifacts = await svc.listProjectArtifacts(projectId);
+    return c.json({ artifacts });
+  });
+
+  app.post("/projects/:projectId/artifacts/trash", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.trashProjectArtifact({ projectId, paths: body.paths ?? [] });
+    return c.json(result);
+  });
+
   // ── 导出 ─────────────────────────────────────────────────────────
   app.post("/projects/:projectId/export-html", async (c) => {
     const projectId = c.req.param("projectId");

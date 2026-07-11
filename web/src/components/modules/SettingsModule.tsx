@@ -4,10 +4,19 @@ import type { BootstrapState } from "../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { SettingsEditor } from "../SettingsEditor.js";
 import { SettingsPreviewPanel } from "../SettingsPreviewPanel.js";
+import { ProjectSelector } from "../ProjectSelector.js";
 import { APP_VERSION } from "../../lib/app-version.js";
 
 export function SettingsModule(props: {
   bootstrap: BootstrapState | null;
+  selectedProjectId: string;
+  newProjectName: string;
+  onSelectProject: (id: string) => void;
+  onNewProjectNameChange: (name: string) => void;
+  onCreateProject: () => void;
+  onRemoveProject: (id: string) => void;
+  onDeleteProject: (id: string) => void;
+  onManageProject: (id: string) => void;
   settingsDraft: AppSettings;
   activeSection: SettingsSection;
   selectedImageProvider: ImageProviderSecretConfig | null;
@@ -45,7 +54,25 @@ export function SettingsModule(props: {
   ];
 
   return (
-    <div className="studio-settings-shell">
+    <div className="studio-settings-page">
+      {/* 当前项目：原左导航的项目选择器移入设置页，靠前位置，功能完整保留 */}
+      <div className="studio-settings-project">
+        <h3 className="studio-settings-project__title">当前项目</h3>
+        <ProjectSelector
+          bootstrap={props.bootstrap}
+          selectedProjectId={props.selectedProjectId}
+          newProjectName={props.newProjectName}
+          onSelectProject={props.onSelectProject}
+          onNewProjectNameChange={props.onNewProjectNameChange}
+          onCreateProject={props.onCreateProject}
+          onRemoveProject={props.onRemoveProject}
+          onDeleteProject={props.onDeleteProject}
+          onManageProject={props.onManageProject}
+          hideLabel
+        />
+      </div>
+
+      <div className="studio-settings-shell">
 
       {/* 中栏：分区 tab + 表单内容 */}
       <div className="studio-settings-editor">
@@ -106,6 +133,7 @@ export function SettingsModule(props: {
           onOpenImageSettings={props.onOpenImageSettings}
           onOpenLlmSettings={props.onOpenLlmSettings}
         />
+      </div>
       </div>
     </div>
   );

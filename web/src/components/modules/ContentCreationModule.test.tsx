@@ -152,7 +152,7 @@ async function flush() {
   });
 }
 
-test("ContentCreationModule 四列布局：预设+预览与个性设置位于最右列，操作区固定在中间主区底部", async () => {
+test("ContentCreationModule 两列布局：预设+预览与个性设置位于画布左侧参数列，操作区固定在生成画布主区底部", async () => {
   const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
   workbenchApi.listVisualCatalogs = async () => [catalog];
 
@@ -170,20 +170,16 @@ test("ContentCreationModule 四列布局：预设+预览与个性设置位于最
         visualImagePaths={[]}
         visualPreviewPath=""
         visualPromptPreview=""
-        visualHistory={[]}
-        activeHistoryTimestamp={null}
         articleContext=""
         catalogDimensions={{}}
         catalogAspectRatios={{}}
         onSelectProject={() => undefined}
         onVisualKindChange={() => undefined}
-        onVisualProviderChange={() => undefined}
         onCatalogDimensionChange={() => undefined}
         onCatalogDimensionsBulkSet={() => undefined}
         onCatalogAspectRatioChange={() => undefined}
         onClearCatalogDimensions={() => undefined}
         onCatalogVisualGenerated={() => undefined}
-        onSelectHistoryItem={() => undefined}
         onShowToast={() => undefined}
         onError={() => undefined}
         onBusyChange={() => undefined}
@@ -195,16 +191,18 @@ test("ContentCreationModule 四列布局：预设+预览与个性设置位于最
   await flush();
   await flush();
 
+  const shell = host.querySelector(".cc-shell");
   const stage = host.querySelector(".cc-stage");
-  const rightcol = host.querySelector(".cc-rightcol");
-  const presetsArea = host.querySelector(".cc-rightcol__presets");
-  const settingsArea = host.querySelector(".cc-rightcol__settings");
+  const paramcol = host.querySelector(".cc-paramcol");
+  const presetsArea = host.querySelector(".cc-paramcol__presets");
+  const settingsArea = host.querySelector(".cc-paramcol__settings");
   const actionBar = host.querySelector(".cc-stage__action-bar");
   const canvas = host.querySelector(".cc-stage__canvas");
   const projectBadge = host.querySelector(".cc-stage__project");
   const presetCard = host.querySelector(".cc-preset-card");
+  assert.ok(shell);
   assert.ok(stage);
-  assert.ok(rightcol);
+  assert.ok(paramcol);
   assert.ok(presetsArea);
   assert.ok(settingsArea);
   assert.ok(actionBar);
@@ -212,22 +210,28 @@ test("ContentCreationModule 四列布局：预设+预览与个性设置位于最
   assert.ok(projectBadge);
   assert.ok(presetCard);
 
-  // 预设选择 + 预览在最右列上半部分，不在中间主区
+  // 参数列（预设+设置）是 cc-shell 的第一个子元素，画布主区是第二个：导航 → 预设+设置列 → 画布
+  const shellChildren = Array.from(shell!.children);
+  assert.equal(shellChildren[0], paramcol);
+  assert.equal(shellChildren[1], stage);
+
+  // 预设选择 + 预览在参数列上半部分，不在中间主区
   assert.match(presetsArea.textContent ?? "", /预设选择/);
   assert.doesNotMatch(canvas.textContent ?? "", /预设选择/);
   assert.ok(presetCard?.querySelector("img"));
   assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /cover-image-styles%2Fwarm\.webp/);
   assert.match(presetCard?.textContent ?? "", /课堂氛围/);
 
-  // 个性设置在最右列下半部分
+  // 个性设置在参数列下半部分
   assert.match(settingsArea.textContent ?? "", /个性设置/);
   assert.match(settingsArea.textContent ?? "", /补充要求（可选）/);
   assert.doesNotMatch(settingsArea.textContent ?? "", /开始生成/);
 
-  // 「开始生成」+ 出图服务选择固定在中间主区底部操作栏，不在右列
-  assert.match(actionBar.textContent ?? "", /出图服务/);
+  // 「开始生成」固定在画布主区底部操作栏，不在参数列；主界面不再出现「出图服务」下拉
   assert.match(actionBar.textContent ?? "", /开始生成/);
-  assert.doesNotMatch(rightcol.textContent ?? "", /开始生成/);
+  assert.doesNotMatch(paramcol.textContent ?? "", /开始生成/);
+  assert.equal(host.querySelector(".cc-params__provider-select"), null);
+  assert.doesNotMatch(actionBar.textContent ?? "", /出图服务/);
   assert.match(projectBadge.textContent ?? "", /当前项目：项目一/);
 
   // 中间主区生成前显示引导占位

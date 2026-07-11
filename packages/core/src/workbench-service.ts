@@ -37,6 +37,11 @@ import type {
 } from "./types.js";
 import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
 import { runCatalogVisual } from "./visual-skill-runner.js";
+import {
+  listProjectVisualArtifacts,
+  trashArtifactFiles,
+  type VisualArtifactGroup
+} from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
   appDataDir: string;
@@ -1158,6 +1163,45 @@ export class WorkbenchService {
 
   listVisualCatalogs() {
     return listVisualCatalogDescriptors();
+  }
+
+  /** 列出某项目下全部内容做图产物（历史记录页数据源），按生成时间倒序 */
+  async listProjectArtifacts(projectId: string): Promise<VisualArtifactGroup[]> {
+    const project = await this.getProject(projectId);
+    return listProjectVisualArtifacts(project.path);
+  }
+
+  /**
+   * 删除一条生成记录（一组产物文件）：移入废纸篓，非真删除。
+   * 校验每个路径确实位于该项目 visuals 子目录内，越界拒绝（全量先校验再执行）。
+   *
+   * `trashDir` 仅供内部/测试注入临时目录使用，默认仍是 `~/.Trash`；
+   * 路由层不应从请求体透传该参数。
+   */
+  async trashProjectArtifact(input: {
+    projectId: string;
+    paths: string[];
+    trashDir?: string;
+  }): Promise<{ trashed: string[]; failed: { path: string; message: string }[] }> {
+    const project = await this.getProject(input.projectId);
+    if (!input.paths.length) {
+      throw new Error("没有可删除的产物路径");
+    }
+
+    const resolvedProjectPath = path.resolve(project.path);
+    const visualsDir = path.join(resolvedProjectPath, "visuals");
+    for (const candidate of input.paths) {
+      const resolvedCandidate = path.resolve(candidate);
+      const relative = path.relative(resolvedProjectPath, resolvedCandidate);
+      if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+        throw new Error(`产物路径不在项目文件夹内，拒绝删除：${candidate}`);
+      }
+      if (path.dirname(resolvedCandidate) !== visualsDir) {
+        throw new Error(`产物路径不在 visuals 目录内，拒绝删除：${candidate}`);
+      }
+    }
+
+    return trashArtifactFiles(input.paths, input.trashDir);
   }
 
   async runCatalogVisualSkill(input: {

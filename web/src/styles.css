@@ -6609,12 +6609,39 @@ details pre {
    SettingsModule — Studio Flow 设置
    ========================================================= */
 
+.studio-settings-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 「当前项目」区块：原左导航 ProjectSelector 移入设置页，靠前展示 */
+.studio-settings-project {
+  flex-shrink: 0;
+  padding: 20px 28px 0;
+}
+
+.studio-settings-project__title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+}
+
+.studio-settings-project .project-selector {
+  padding: 0;
+  border-bottom: none;
+  max-width: 420px;
+}
+
 .studio-settings-shell {
   display: grid;
   grid-template-columns: 1fr 360px;
   gap: 20px;
   padding: 24px 28px 28px;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   box-sizing: border-box;
   animation: fadeInUp var(--dur-normal) var(--ease-out);
@@ -6909,6 +6936,15 @@ details pre {
   background: rgba(124, 111, 242, 0.1);
   color: var(--studio-accent);
   white-space: nowrap;
+}
+
+/* 「内容做图」分组标题（分组下直接展开工具项，替代原「选择类型」列） */
+.nav-rail__group-title {
+  margin: 4px 0 6px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
 }
 
 /* 底部：连接状态 + 设置 */
@@ -7289,46 +7325,153 @@ details pre {
 }
 
 /* =========================================================
+   P4-6 历史记录 (history-*)
+   ========================================================= */
+
+.history-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  height: 100%;
+  padding: 28px 32px;
+  overflow-y: auto;
+}
+
+.history-header h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+}
+
+.history-header p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--studio-text-muted);
+}
+
+.history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 10px;
+  padding: 60px 20px;
+  text-align: center;
+  color: var(--studio-text-muted);
+}
+
+.history-empty__icon {
+  font-size: 40px;
+  opacity: 0.5;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: var(--studio-radius-sm);
+  background: rgba(255, 253, 250, 0.7);
+}
+
+.history-row__thumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.04);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-row__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.history-row__thumb-icon {
+  font-size: 22px;
+  opacity: 0.6;
+}
+
+.history-row__count {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+
+.history-row__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-row__tool {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--studio-text-primary);
+}
+
+.history-row__time {
+  font-size: 12px;
+  color: var(--studio-text-muted);
+}
+
+.history-row__status {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--studio-success);
+}
+
+.history-row__status.is-failed {
+  color: var(--studio-danger);
+}
+
+.history-row__delete {
+  flex-shrink: 0;
+}
+
+/* =========================================================
    P4-2 内容做图 (cc-*)
    ========================================================= */
 
 .cc-shell {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 360px;
+  grid-template-columns: 360px minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
   position: relative;
 }
 
-/* ── 左侧工具列表 ── */
-
-.cc-sidebar {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-right: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.75);
-}
+/* ── 「内容做图」工具列表（挂载于左导航 nav-rail 内） ── */
 
 .cc-sidebar__section {
   display: flex;
   flex-direction: column;
-  padding: 14px 10px;
-}
-
-.cc-sidebar__section--history {
-  flex: 1;
-  overflow: hidden;
-  border-top: 1px solid var(--studio-border-subtle);
-}
-
-.cc-sidebar__label {
-  margin: 0 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--studio-text-muted);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  padding: 4px 0 14px;
 }
 
 .cc-sidebar__tools {
@@ -7680,11 +7823,6 @@ details pre {
   box-shadow: var(--studio-shadow-soft);
 }
 
-.cc-stage__action-bar-main .cc-params__field-label--inline {
-  flex: 0 1 260px;
-  min-width: 200px;
-}
-
 .cc-stage__action-bar-main .cc-params__actions {
   flex: 1 1 auto;
   flex-direction: row;
@@ -7698,18 +7836,18 @@ details pre {
   margin-top: 0;
 }
 
-/* ── 最右列：预设+预览 / 个性设置 ── */
+/* ── 预设+设置列（画布左侧，导航之后） ── */
 
-.cc-rightcol {
+.cc-paramcol {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border-left: 1px solid var(--studio-border-subtle);
+  border-right: 1px solid var(--studio-border-subtle);
   background: rgba(255, 253, 250, 0.68);
 }
 
-.cc-rightcol__presets {
+.cc-paramcol__presets {
   flex: 0 0 48%;
   min-height: 0;
   display: flex;
@@ -7720,7 +7858,7 @@ details pre {
   border-bottom: 1px solid var(--studio-border-subtle);
 }
 
-.cc-rightcol__preset-preview {
+.cc-paramcol__preset-preview {
   flex-shrink: 0;
   border-radius: var(--studio-radius-md);
   overflow: hidden;
@@ -7732,7 +7870,7 @@ details pre {
   max-height: 260px;
 }
 
-.cc-rightcol__preset-preview img {
+.cc-paramcol__preset-preview img {
   width: 100%;
   height: 100%;
   max-height: 260px;
@@ -7740,7 +7878,7 @@ details pre {
   display: block;
 }
 
-.cc-rightcol__settings {
+.cc-paramcol__settings {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -7780,28 +7918,6 @@ details pre {
   max-height: 200px;
 }
 
-.cc-history-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  border-top: 1px solid var(--studio-border-subtle);
-  flex-shrink: 0;
-  background: rgba(255, 253, 250, 0.75);
-}
-
-.cc-history-bar__label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--studio-text-muted);
-  letter-spacing: 0.04em;
-}
-
-.cc-history-bar__value {
-  font-size: 12px;
-  color: var(--studio-text-secondary);
-}
-
 .cc-params__field-label {
   display: flex;
   flex-direction: column;
@@ -7825,23 +7941,6 @@ details pre {
 }
 
 .cc-params__extra-input:focus {
-  border-color: var(--studio-accent);
-  box-shadow: 0 0 0 2px var(--studio-accent-tint);
-}
-
-.cc-params__provider-select {
-  width: 100%;
-  border: 1px solid var(--studio-border-subtle);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-size: 12.5px;
-  background: white;
-  color: var(--studio-text-primary);
-  cursor: pointer;
-  outline: none;
-}
-
-.cc-params__provider-select:focus {
   border-color: var(--studio-accent);
   box-shadow: 0 0 0 2px var(--studio-accent-tint);
 }
@@ -7879,7 +7978,7 @@ details pre {
 
 @media (max-width: 1180px) {
   .cc-shell {
-    grid-template-columns: 180px minmax(0, 1fr) 300px;
+    grid-template-columns: 300px minmax(0, 1fr);
   }
 
   .cc-preview-canvas {
@@ -7902,7 +8001,7 @@ details pre {
 
 @media (max-width: 960px) {
   .cc-shell {
-    grid-template-columns: 160px minmax(0, 1fr) 260px;
+    grid-template-columns: 260px minmax(0, 1fr);
   }
 
   .cc-stage__action-bar-main {

@@ -18,10 +18,22 @@
 import type { AppSettings, ProjectRecord } from "@core/types.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
-import type { PickedSourceFile, PickedDirectory, BootstrapState, ProjectGroup } from "../shared/contracts.js";
+import type {
+  PickedSourceFile,
+  PickedDirectory,
+  BootstrapState,
+  ProjectGroup,
+  VisualArtifactGroup
+} from "../shared/contracts.js";
 
 // Re-export types from contracts so App.tsx can import from one place
-export type { BootstrapState, ProjectGroup, PickedSourceFile, PickedDirectory } from "../shared/contracts.js";
+export type {
+  BootstrapState,
+  ProjectGroup,
+  PickedSourceFile,
+  PickedDirectory,
+  VisualArtifactGroup
+} from "../shared/contracts.js";
 
 // ── 内部 fetch helper ────────────────────────────────────────────────
 
@@ -209,6 +221,22 @@ export const workbenchApi = {
 
   async listVisualCatalogs(): Promise<SkillCatalog[]> {
     return api<SkillCatalog[]>("GET", "/api/skills/catalogs");
+  },
+
+  // ── 历史记录（内容做图产物） ──────────────────────────────────────
+
+  async listProjectArtifacts(projectId: string): Promise<VisualArtifactGroup[]> {
+    const result = await api<{ artifacts: VisualArtifactGroup[] }>(
+      "GET", `/api/projects/${projectId}/artifacts`
+    );
+    return result.artifacts;
+  },
+
+  async trashProjectArtifact(input: { projectId: string; paths: string[] }) {
+    const { projectId, ...rest } = input;
+    return api<{ trashed: string[]; failed: { path: string; message: string }[] }>(
+      "POST", `/api/projects/${projectId}/artifacts/trash`, rest
+    );
   },
 
   async runCatalogVisualSkill(input: {

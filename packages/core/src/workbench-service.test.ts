@@ -701,3 +701,142 @@ test("runCatalogVisualSkill decrypts enc:-prefixed apiKey before injecting env",
   assert.equal(firstEnv?.GEMINI_API_KEY, "google-real-secret");
   assert.equal(firstEnv?.GOOGLE_API_KEY?.startsWith("enc:"), false);
 });
+
+test("WorkbenchService.listProjectArtifacts 列出项目 visuals 目录下的产物，按时间倒序分组", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "历史记录项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const visualsDir = path.join(project.path, "visuals");
+  await fs.mkdir(visualsDir, { recursive: true });
+  await fs.writeFile(path.join(visualsDir, "prompt-baoyu-cover-image-1700000000000-1.md"), "prompt", "utf8");
+  await fs.writeFile(path.join(visualsDir, "baoyu-cover-image-1700000000000-1.png"), "img", "utf8");
+  await fs.writeFile(path.join(visualsDir, "prompt-baoyu-xhs-images-1700000000001-1.md"), "prompt", "utf8");
+  await fs.writeFile(path.join(visualsDir, "baoyu-xhs-images-1700000000001-1.png"), "img", "utf8");
+
+  const artifacts = await service.listProjectArtifacts(project.id);
+
+  assert.equal(artifacts.length, 2);
+  assert.equal(artifacts[0]?.skillName, "baoyu-xhs-images");
+  assert.equal(artifacts[0]?.timestamp, 1700000000001);
+  assert.equal(artifacts[1]?.skillName, "baoyu-cover-image");
+  assert.equal(artifacts[1]?.timestamp, 1700000000000);
+});
+
+test("WorkbenchService.trashProjectArtifact 把产物移入废纸篓，并从磁盘移除", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "待删产物项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const visualsDir = path.join(project.path, "visuals");
+  await fs.mkdir(visualsDir, { recursive: true });
+  const imagePath = path.join(visualsDir, "baoyu-cover-image-1700000000000-1.png");
+  const promptPath = path.join(visualsDir, "prompt-baoyu-cover-image-1700000000000-1.md");
+  await fs.writeFile(imagePath, "img", "utf8");
+  await fs.writeFile(promptPath, "prompt", "utf8");
+
+  // 注入临时废纸篓目录，避免测试污染用户真实 ~/.Trash
+  const trashDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-trash-"));
+  const result = await service.trashProjectArtifact({
+    projectId: project.id,
+    paths: [imagePath, promptPath],
+    trashDir
+  });
+
+  assert.equal(result.trashed.length, 2);
+  assert.equal(result.failed.length, 0);
+  await assert.rejects(fs.stat(imagePath));
+  await assert.rejects(fs.stat(promptPath));
+
+  const artifacts = await service.listProjectArtifacts(project.id);
+  assert.equal(artifacts.length, 0);
+
+  const trashEntries = await fs.readdir(trashDir);
+  assert.equal(trashEntries.length, 2);
+});
+
+test("WorkbenchService.trashProjectArtifact 拒绝删除项目文件夹之外的路径", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "越界删除项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-outside-"));
+  const outsidePath = path.join(outsideDir, "not-mine.png");
+  await fs.writeFile(outsidePath, "img", "utf8");
+
+  await assert.rejects(
+    () => service.trashProjectArtifact({ projectId: project.id, paths: [outsidePath] }),
+    /不在项目文件夹内/
+  );
+
+  // 越界路径未被误删
+  const stillStat = await fs.stat(outsidePath);
+  assert.equal(stillStat.isFile(), true);
+});
+
+test("WorkbenchService.trashProjectArtifact 拒绝项目内非 visuals 子目录下的路径", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "非法子目录删除项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const contentPath = path.join(project.path, "content.md");
+  await fs.writeFile(contentPath, "content", "utf8");
+
+  await assert.rejects(
+    () => service.trashProjectArtifact({ projectId: project.id, paths: [contentPath] }),
+    /不在 visuals 目录内/
+  );
+
+  // 项目内非 visuals 路径未被误删
+  const stillStat = await fs.stat(contentPath);
+  assert.equal(stillStat.isFile(), true);
+});
+
+test("WorkbenchService.trashProjectArtifact 部分文件失败时其余文件仍继续处理，返回 trashed/failed 明细", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "部分失败删除项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const visualsDir = path.join(project.path, "visuals");
+  await fs.mkdir(visualsDir, { recursive: true });
+  const imagePath = path.join(visualsDir, "baoyu-cover-image-1700000000000-1.png");
+  const missingPath = path.join(visualsDir, "baoyu-cover-image-1700000000001-1.png");
+  await fs.writeFile(imagePath, "img", "utf8");
+
+  const trashDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-trash-"));
+  const result = await service.trashProjectArtifact({
+    projectId: project.id,
+    paths: [imagePath, missingPath],
+    trashDir
+  });
+
+  // missingPath 本就不存在，视为已完成（ENOENT 跳过），两者都记入 trashed，无 failed
+  assert.equal(result.failed.length, 0);
+  assert.deepEqual(result.trashed.sort(), [imagePath, missingPath].sort());
+  await assert.rejects(fs.stat(imagePath));
+});
