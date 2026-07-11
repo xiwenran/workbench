@@ -286,6 +286,68 @@ export const workbenchApi = {
     );
   },
 
+  // ── 文字工具（P4-3）────────────────────────────────────────────────
+
+  async translateStandaloneText(input: {
+    projectId: string;
+    text: string;
+    targetLanguage: string;
+    providerId: string;
+    mode?: "quick" | "standard" | "refined";
+    extraRequirements?: string;
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; text: string }>(
+      "POST", `/api/projects/${projectId}/text-tools/translate`, rest
+    );
+  },
+
+  async formatStandaloneText(input: { projectId: string; text: string; providerId: string }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; text: string }>(
+      "POST", `/api/projects/${projectId}/text-tools/format`, rest
+    );
+  },
+
+  async convertMarkdownToHtml(input: { projectId: string; markdown: string }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; html: string }>(
+      "POST", `/api/projects/${projectId}/text-tools/markdown-to-html`, rest
+    );
+  },
+
+  async convertUrlToMarkdown(input: { projectId: string; url: string }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; markdown: string }>(
+      "POST", `/api/projects/${projectId}/text-tools/url-to-markdown`, rest
+    );
+  },
+
+  async extractYoutubeSubtitle(input: { projectId: string; url: string }) {
+    const { projectId, ...rest } = input;
+    return api<{ outputPath: string; text: string; title: string }>(
+      "POST", `/api/projects/${projectId}/text-tools/youtube-transcript`, rest
+    );
+  },
+
+  async compressUploadedImage(input: { projectId: string; file: File }) {
+    const form = new FormData();
+    form.append("file", input.file);
+    const res = await fetch(`/api/projects/${input.projectId}/text-tools/compress-image`, {
+      method: "POST",
+      body: form
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const json = (await res.json()) as { error?: string };
+        if (json.error) msg = json.error;
+      } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    return res.json() as Promise<{ outputPath: string; originalSize: number; compressedSize: number }>;
+  },
+
   // ── System ─────────────────────────────────────────────────────────
 
   async generateTestImage(input: { providerId: string; prompt: string }) {

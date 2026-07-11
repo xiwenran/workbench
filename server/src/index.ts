@@ -22,6 +22,7 @@ import { createBootstrapRouter } from "./routes/bootstrap.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createSkillsRouter } from "./routes/skills.js";
 import { createSystemRouter } from "./routes/system.js";
+import { createTextToolsRouter } from "./routes/text-tools.js";
 
 // ── 配置 ──────────────────────────────────────────────────────────────
 const PORT = parseInt(process.env["PORT"] ?? "3722", 10);
@@ -62,6 +63,7 @@ api.route("/", createBootstrapRouter(svc));
 api.route("/", createProjectsRouter(svc));
 api.route("/", createSkillsRouter(svc));
 api.route("/", createSystemRouter(svc));
+api.route("/", createTextToolsRouter(svc));
 
 app.route("/api", api);
 

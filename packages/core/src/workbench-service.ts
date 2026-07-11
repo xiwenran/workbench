@@ -1090,7 +1090,16 @@ export class WorkbenchService {
       return this.#fetchUrl(url);
     }
 
-    const response = await fetch(url);
+    // 带浏览器 UA：Node 默认 fetch 不带 UA 时，YouTube/部分站点会返回精简版页面
+    // （缺 captionTracks 等内嵌 JSON），导致字幕/正文提取拿不到数据。
+    // 这是 ingestSource(url/youtube/x) 与本轮新增文字工具共用的同一处网络入口，
+    // 修复对两边都生效（P4-3 验收时发现，非本轮新增能力的回归）。
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+      }
+    });
     if (!response.ok) {
       throw new Error(`Failed to fetch URL: ${response.status}`);
     }
@@ -1319,6 +1328,147 @@ export class WorkbenchService {
       outputPaths: result?.outputPaths ?? task.artifacts.map((artifact) => artifact.path),
       task
     };
+  }
+
+  // ── 文字工具（P4-3）── 独立于项目已导入正文，直接处理用户粘贴/上传的内容 ──
+
+  #resolveChatProvider(providerId: string, settings: AppSettings): ChatProvider {
+    const provider =
+      this.#chatProviders[providerId] ??
+      (() => {
+        const config = settings.providers.find((item) => item.id === providerId);
+        return config
+          ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          : undefined;
+      })();
+
+    if (!provider) {
+      throw new Error(`Unknown provider: ${providerId}`);
+    }
+
+    return provider;
+  }
+
+  /** 翻译：输入文本直接翻译，不依赖项目已导入的 normalized.md */
+  async translateStandaloneText(input: {
+    projectId: string;
+    text: string;
+    targetLanguage: string;
+    providerId: string;
+    mode?: "quick" | "standard" | "refined";
+    extraRequirements?: string;
+  }): Promise<{ outputPath: string; text: string }> {
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const provider = this.#resolveChatProvider(input.providerId, settings);
+
+    const result = await provider.chat({
+      content: input.text,
+      targetLanguage: input.targetLanguage,
+      mode: input.mode ?? "standard",
+      extraRequirements: input.extraRequirements
+    });
+
+    const dir = path.join(project.path, "text-tools", "translate");
+    await fs.mkdir(dir, { recursive: true });
+    const outputPath = path.join(dir, `translate-${Date.now()}.md`);
+    await fs.writeFile(outputPath, `${result.text.trim()}\n`, "utf8");
+    return { outputPath, text: result.text.trim() };
+  }
+
+  /**
+   * 整理排版：走 chat provider 提示词方案，不使用 vendored baoyu-format-markdown
+   * （其 unified 依赖缺失，此路已废弃，见 enhanceContent 里遇到的坑）。
+   */
+  async formatStandaloneText(input: {
+    projectId: string;
+    text: string;
+    providerId: string;
+  }): Promise<{ outputPath: string; text: string }> {
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const provider = this.#resolveChatProvider(input.providerId, settings);
+
+    const instruction =
+      "请把以下内容整理成一份干净的 Markdown：合理组织标题层级、列表和段落，修正明显的格式问题，保持原有意思和信息量不变，不要新增或删减实质内容。只输出整理后的 Markdown 正文，不要任何前言、说明或代码块包裹。";
+
+    // 注意：chat provider 的系统提示词是为翻译场景写死的（targetLanguage 会被拼进
+    // "Translate into ${targetLanguage}"）。这里把 targetLanguage 设为项目原语言，
+    // 让模型实质上是同语言转写；真正的格式化指令通过 content 前缀传入。
+    const result = await provider.chat({
+      content: `${instruction}\n\n---\n\n${input.text}`,
+      targetLanguage: project.primaryLanguage || "zh-CN",
+      mode: "standard"
+    });
+
+    const dir = path.join(project.path, "text-tools", "format");
+    await fs.mkdir(dir, { recursive: true });
+    const outputPath = path.join(dir, `format-${Date.now()}.md`);
+    await fs.writeFile(outputPath, `${result.text.trim()}\n`, "utf8");
+    return { outputPath, text: result.text.trim() };
+  }
+
+  /** 转网页 HTML：复用 content-workflows.ts 的 markdownToHtml（markdown-it，无 unified 依赖） */
+  async convertMarkdownToHtmlStandalone(input: {
+    projectId: string;
+    markdown: string;
+  }): Promise<{ outputPath: string; html: string }> {
+    const project = await this.getProject(input.projectId);
+    const html = markdownToHtml(input.markdown);
+    const dir = path.join(project.path, "text-tools", "html");
+    await fs.mkdir(dir, { recursive: true });
+    const outputPath = path.join(dir, `page-${Date.now()}.html`);
+    await fs.writeFile(outputPath, html, "utf8");
+    return { outputPath, html };
+  }
+
+  /** 网页转 Markdown：复用 content-workflows.ts 的 htmlToMarkdown（Readability + Turndown），与 ingestSource(type:"url") 同一实现 */
+  async convertUrlToMarkdownStandalone(input: {
+    projectId: string;
+    url: string;
+  }): Promise<{ outputPath: string; markdown: string }> {
+    const project = await this.getProject(input.projectId);
+    const html = await this.#loadUrl(input.url);
+    const markdown = htmlToMarkdown(html).trim();
+    const dir = path.join(project.path, "text-tools", "url-to-markdown");
+    await fs.mkdir(dir, { recursive: true });
+    const outputPath = path.join(dir, `page-${Date.now()}.md`);
+    await fs.writeFile(outputPath, `${markdown}\n`, "utf8");
+    return { outputPath, markdown };
+  }
+
+  /** YouTube 字幕：复用 youtube-transcript.ts，与 ingestSource(type:"youtube") 同一实现 */
+  async extractYoutubeSubtitleStandalone(input: {
+    projectId: string;
+    url: string;
+  }): Promise<{ outputPath: string; text: string; title: string }> {
+    const project = await this.getProject(input.projectId);
+    const { extractYoutubeTranscript } = await import("./youtube-transcript.js");
+    const result = await extractYoutubeTranscript(input.url, (u) => this.#loadUrl(u));
+    const dir = path.join(project.path, "text-tools", "youtube");
+    await fs.mkdir(dir, { recursive: true });
+    const outputPath = path.join(dir, `subtitle-${Date.now()}.md`);
+    const titleLine = result.title ? `# ${result.title}\n\n` : "";
+    await fs.writeFile(outputPath, `${titleLine}${result.text.trim()}\n`, "utf8");
+    return { outputPath, text: result.text.trim(), title: result.title };
+  }
+
+  /** 图片压缩：浏览器上传的文件先落地到项目文件夹，再复用既有 compressImage（sips） */
+  async compressUploadedImage(input: {
+    projectId: string;
+    fileName: string;
+    data: Buffer;
+    maxDimension?: number;
+  }): Promise<{ outputPath: string; originalSize: number; compressedSize: number }> {
+    const project = await this.getProject(input.projectId);
+    const dir = path.join(project.path, "text-tools", "images");
+    await fs.mkdir(dir, { recursive: true });
+    const ext = path.extname(input.fileName) || ".png";
+    const stem =
+      path.basename(input.fileName, ext).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, "_") || "image";
+    const savedPath = path.join(dir, `${stem}-${Date.now()}${ext}`);
+    await fs.writeFile(savedPath, input.data);
+    return this.compressImage({ imagePath: savedPath, maxDimension: input.maxDimension });
   }
 
   #buildVendoredSkillEnv(
