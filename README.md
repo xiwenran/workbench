@@ -30,7 +30,6 @@ npm start
 - `web/` — Vite + React 前端，build 产物在 `web/dist`
 - `packages/core/` — 所有业务逻辑（项目管理、翻译、视觉生成、导出），零 Electron 依赖
 - `vendor/baoyu-skills/` — vendored 上游 baoyu-image-gen / baoyu-imagine 脚本
-- `apps/desktop/` — 旧 Electron 代码（暂保留，等确认网页版稳定后清理）
 - `docs/` — roadmap、规格、实施计划
 
 关键设计原则：

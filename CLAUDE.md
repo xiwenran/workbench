@@ -52,7 +52,6 @@ The app should avoid becoming:
 - **前端**：`web/`（Vite + React + TypeScript，build 产物在 `web/dist`）
 - **核心业务逻辑**：`packages/core/`（零 Electron 依赖，完整复用）
 - **存储**：SQLite 索引（`~/.config/content-workbench/`）+ 实际项目文件夹（`~/Documents/内容工作台/`）
-- **旧 Electron 代码**：`apps/desktop/`（暂未删除，等用户确认新版可用后单独清理）
 
 ## How to Start（V5）
 
@@ -91,14 +90,12 @@ npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
 - Project-folder-first model must stay（项目文件夹优先）
 - Chinese-first UX, English field names and filesystem naming
 - `packages/core` is the source of workflow truth — never put business logic in server routes
-- `apps/desktop/` 暂不删除，等用户确认网页版可用后统一清理
 - `vendor/baoyu-skills` is a focused vendored subset of baoyu-skills
 
 ## Known Gaps
 
 - 整理（enhance/normalize）依赖 `baoyu-format-markdown`，后者需要 `unified` 包（vendored 环境缺依赖，暂不可用）
 - 出图需用户在设置页配置中转站 key；`baoyu-imagine` CLI 已就位但全链路未用真实 key 验证
-- `apps/desktop/` Electron 代码尚未清理（P3-1 待做）
 
 ## Files Worth Reading First（V5）
 
@@ -114,7 +111,7 @@ npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
 - 新会话开始前读 `docs/roadmap.md` 了解 V5 全貌
 - 文字任务（翻译/改写）直接用 `providerId: "claude-cli"`，无需额外配置
 - 出图任务需用户先在设置页配置中转站（OPENAI_BASE_URL + OPENAI_API_KEY）
-- `apps/desktop/` 不要动，等用户明确说"可以删了"再处理
+- `apps/desktop/` 已于 P3-1 删除（git rm，可从历史找回），不再引用
 
 ---
 

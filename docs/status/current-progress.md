@@ -63,7 +63,7 @@ V5 重构完成：Electron 桌面应用 → 本地网页 + Node 后端。P0-P3 �
 ## What Still Needs Work
 
 ### 待确认后清理
-- `apps/desktop/` Electron 代码（用户确认网页版可用后清理 P3-1）
+- ~~`apps/desktop/` Electron 代码~~（✅ P3-1 已于 2026-07-11 经用户授权删除）
 
 ### 已知缺口
 - **整理（enhance）**：依赖 `baoyu-format-markdown` → 需要 `unified` 包，vendored 环境未安装，当前调用报错

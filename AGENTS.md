@@ -135,11 +135,11 @@ Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项�
 
 ## Recommended Next Steps
 
-1. **端到端出图验证**：用真实 API Key 跑一次 VisualModule → 封面图全流程
-2. **应用图标**：替换 `build-assets/icon.png` 为正式设计图标（1024×1024），重新运行 `npm run package:mac`
-3. **Apple 开发者签名**：获取 Developer ID 证书后，electron-builder 自动签名并公证
-4. **PPT 逐字稿**：新会话中请求「给已导出的 PPT 补充 speaker notes」
-5. **平台直发 API**：如需真正的 X/微信 API 发布，需用户提供开发者账号凭证
+1. **端到端出图验证**：用真实 API Key 跑一次内容做图 → 封面图全流程
+2. **PPT 逐字稿**：新会话中请求「给已导出的 PPT 补充 speaker notes」
+3. **平台直发 API**：如需真正的 X/微信 API 发布，需用户提供开发者账号凭证
+
+> 注：Electron 桌面形态相关步骤（应用图标、electron-builder 签名公证）已随 V5 形态切换和 P3-1 清理（2026-07-11 删除 `apps/desktop/`）废弃。
 
 ## Files Worth Reading First
 

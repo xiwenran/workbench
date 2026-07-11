@@ -5,25 +5,14 @@
   "author": "xiwenran",
   "private": true,
   "type": "module",
-  "main": "dist/apps/desktop/src/main.js",
   "workspaces": [
-    "apps/*",
     "packages/*",
     "server",
     "web"
   ],
   "scripts": {
-    "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
-    "dev:renderer": "vite --config apps/desktop/vite.config.ts",
-    "dev:main": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
-    "dev:electron": "wait-on tcp:5273 file:dist/apps/desktop/src/main.js && electron .",
-    "prebuild": "node -e \"const{execSync}=require('child_process'),fs=require('fs');let c='dev';try{c=execSync('git rev-parse --short HEAD').toString().trim()}catch{}fs.writeFileSync('apps/desktop/src/renderer/lib/build-info.json',JSON.stringify({commit:c,buildTime:new Date().toISOString()},null,2))\"",
-    "build": "npm run build:renderer && npm run build:main",
-    "build:renderer": "vite build --config apps/desktop/vite.config.ts",
-    "build:main": "tsc -p tsconfig.build.json",
     "test": "node --import tsx --test \"packages/**/*.test.ts\"",
     "check": "tsc -p tsconfig.json --noEmit",
-    "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac",
     "dev:server": "node --import tsx server/src/index.ts",
     "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",
     "dev:web": "npm run dev --workspace=web",
@@ -43,15 +32,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
-    "@types/react": "^19.2.2",
-    "@types/react-dom": "^19.2.2",
-    "@vitejs/plugin-react": "^5.1.0",
-    "concurrently": "^9.2.1",
-    "electron": "^39.2.0",
-    "electron-builder": "^26.8.1",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3",
-    "vite": "^7.2.0",
-    "wait-on": "^8.0.5"
+    "typescript": "^5.9.3"
   }
 }
