@@ -26,7 +26,6 @@ export function SettingsEditor(props: {
     <div className="settings-editor-inner">
       {props.activeSection === "workspace" ? (
         <div className="settings-block">
-          <p className="eyebrow">软件准备</p>
           <h4>软件会尽量自动调用本机可用能力</h4>
           <p className="muted">确认项目保存位置后，软件会自行检查运行环境。</p>
           <label className="field-label wide">
@@ -83,7 +82,6 @@ export function SettingsEditor(props: {
         <div className="settings-block">
           <div className="section-head">
             <div>
-              <p className="eyebrow">连接 AI</p>
               <h4>连接文字处理用的 AI</h4>
             </div>
             <button className="ghost-button" onClick={props.onAddProvider}>
@@ -165,8 +163,7 @@ export function SettingsEditor(props: {
         <div className="settings-block">
           <div className="section-head">
             <div>
-              <p className="eyebrow">连接出图服务</p>
-              <h4>连接出图服务</h4>
+              <h4>连接生成图片用的服务</h4>
             </div>
             <button className="ghost-button" onClick={props.onAddImageProvider}>
               添加
