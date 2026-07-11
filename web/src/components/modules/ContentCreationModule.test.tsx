@@ -45,6 +45,12 @@ const catalog: SkillCatalog = {
       id: "preset-study",
       label: "课堂氛围",
       description: "适合教学封面",
+      dimensions: { type: "hero", palette: "warm", style: "warm" }
+    },
+    {
+      id: "preset-no-image",
+      label: "无图预设",
+      description: "没有专属截图",
       dimensions: { type: "hero", palette: "warm" }
     }
   ]
@@ -199,7 +205,9 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   const actionBar = host.querySelector(".cc-stage__action-bar");
   const canvas = host.querySelector(".cc-stage__canvas");
   const projectBadge = host.querySelector(".cc-stage__project");
-  const presetCard = host.querySelector(".cc-preset-card");
+  const presetCards = host.querySelectorAll(".cc-preset-card");
+  const presetCard = presetCards[0] ?? null;
+  const noImagePresetCard = presetCards[1] ?? null;
   assert.ok(shell);
   assert.ok(stage);
   assert.ok(paramcol);
@@ -209,18 +217,26 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   assert.ok(canvas);
   assert.ok(projectBadge);
   assert.ok(presetCard);
+  assert.ok(noImagePresetCard);
 
   // 参数列（预设+设置）是 cc-shell 的第一个子元素，画布主区是第二个：导航 → 预设+设置列 → 画布
   const shellChildren = Array.from(shell!.children);
   assert.equal(shellChildren[0], paramcol);
   assert.equal(shellChildren[1], stage);
 
-  // 预设选择 + 预览在参数列上半部分，不在中间主区
+  // 预设选择在参数列上半部分，不在中间主区；大图预览已移到画布区（不在参数列常驻）
   assert.match(presetsArea.textContent ?? "", /预设选择/);
   assert.doesNotMatch(canvas.textContent ?? "", /预设选择/);
+  assert.equal(host.querySelector(".cc-paramcol__preset-preview"), null);
+
+  // 有专属真图（style: warm 命中 cover-image-styles/warm.webp）的预设显示真实缩略图
   assert.ok(presetCard?.querySelector("img"));
   assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /cover-image-styles%2Fwarm\.webp/);
   assert.match(presetCard?.textContent ?? "", /课堂氛围/);
+
+  // 没有专属真图的预设：禁止兜底复用别的图，显示统一占位样式而不是 img
+  assert.equal(noImagePresetCard?.querySelector("img"), null);
+  assert.ok(noImagePresetCard?.querySelector(".cc-preset-card__preview-placeholder"));
 
   // 个性设置在参数列下半部分
   assert.match(settingsArea.textContent ?? "", /个性设置/);
@@ -234,7 +250,32 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   assert.doesNotMatch(actionBar.textContent ?? "", /出图服务/);
   assert.match(projectBadge.textContent ?? "", /当前项目：项目一/);
 
-  // 中间主区生成前显示引导占位
+  // 未选中预设时，中间主区生成前显示引导占位
+  assert.ok(canvas.querySelector(".cc-preview-placeholder"));
+  assert.match(canvas.textContent ?? "", /配置出图服务后，点「开始生成」/);
+
+  // 选中有专属真图的预设：中间画布区显示该预设的大图预览 + 说明文字，而不是引导占位
+  await act(async () => {
+    presetCard!.dispatchEvent(new window.Event("click", { bubbles: true }));
+  });
+  await flush();
+
+  assert.equal(canvas.querySelector(".cc-preview-placeholder"), null);
+  const canvasPresetPreview = canvas.querySelector(".cc-canvas-preset-preview");
+  assert.ok(canvasPresetPreview);
+  assert.match(
+    canvasPresetPreview?.querySelector("img")?.getAttribute("src") ?? "",
+    /cover-image-styles%2Fwarm\.webp/
+  );
+  assert.match(canvasPresetPreview?.textContent ?? "", /预设效果预览 · 生成后这里显示你的结果/);
+
+  // 切换到选中没有专属真图的预设：画布回到原空态引导，不显示错误 / 空白图
+  await act(async () => {
+    noImagePresetCard!.dispatchEvent(new window.Event("click", { bubbles: true }));
+  });
+  await flush();
+
+  assert.equal(canvas.querySelector(".cc-canvas-preset-preview"), null);
   assert.ok(canvas.querySelector(".cc-preview-placeholder"));
   assert.match(canvas.textContent ?? "", /配置出图服务后，点「开始生成」/);
 

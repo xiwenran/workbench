@@ -32,13 +32,41 @@ export const CONTENT_CREATION_TOOLS: {
   { kind: "illustrator", skillName: "baoyu-article-illustrator", icon: "🖼", name: "文章配图", desc: "正文配图，风格统一" },
 ];
 
-const PRESET_PREVIEW_ALIASES: Record<string, string> = {
-  dark: "dark-atmospheric",
-  dramatic: "dark-atmospheric",
-  editorial: "editorial-infographic",
-  duotone: "bold-editorial",
-  cinematic: "bold-editorial",
-  pixel: "pixel-art"
+// 预设缩略图真实存在性清单：仅当预设的维度取值命中这里列出的文件名，
+// 才认为「有专属真图」。禁止用同义词 / 模糊匹配猜测文件名（宁可无图不可错图）。
+// 来源：vendor/baoyu-skills/screenshots/<dir>/*.webp（该目录只读，不在此增删图片）。
+const SCREENSHOT_MANIFEST: Record<string, ReadonlySet<string>> = {
+  "cover-image-styles": new Set([
+    "blueprint", "bold-editorial", "chalkboard", "dark-atmospheric", "editorial-infographic",
+    "elegant", "fantasy-animation", "flat-doodle", "intuition-machine", "minimal", "nature",
+    "notion", "pixel-art", "playful", "retro", "sketch-notes", "vector-illustration", "vintage",
+    "warm", "watercolor"
+  ]),
+  "infographic-layouts": new Set([
+    "bridge", "circular-flow", "comparison-table", "do-dont", "equation", "feature-list",
+    "fishbone", "funnel", "grid-cards", "iceberg", "journey-path", "layers-stack", "mind-map",
+    "nested-circles", "priority-quadrants", "pyramid", "scale-balance", "timeline-horizontal",
+    "tree-hierarchy", "venn"
+  ]),
+  "infographic-styles": new Set([
+    "aged-academia", "bold-graphic", "chalkboard", "claymation", "corporate-memphis",
+    "craft-handmade", "cyberpunk-neon", "ikea-manual", "kawaii", "knolling", "lego-brick",
+    "origami", "pixel-art", "storybook-watercolor", "subway-map", "technical-schematic",
+    "ui-wireframe"
+  ]),
+  "xhs-images-styles": new Set([
+    "bold", "chalkboard", "cute", "fresh", "minimal", "notion", "pop", "retro", "warm"
+  ]),
+  "xhs-images-layouts": new Set(["balanced", "comparison", "dense", "flow", "list", "sparse"]),
+  "comic-layouts": new Set(["cinematic", "dense", "mixed", "splash", "standard", "webtoon"]),
+  "comic-styles": new Set([
+    "classic", "dramatic", "ohmsha", "realistic", "sepia", "shoujo", "vibrant", "warm", "wuxia"
+  ]),
+  "article-illustrator-styles": new Set([
+    "blueprint", "chalkboard", "editorial", "elegant", "fantasy-animation", "flat-doodle", "flat",
+    "intuition-machine", "minimal", "nature", "notion", "pixel-art", "playful", "retro",
+    "scientific", "sketch-notes", "sketch", "vector-illustration", "vintage", "warm", "watercolor"
+  ])
 };
 
 // ── 辅助函数 ────────────────────────────────────────────────────
@@ -56,6 +84,13 @@ function defaultDimensions(catalog: SkillCatalog): Record<string, string> {
   return out;
 }
 
+/**
+ * 找预设的专属真实截图路径。
+ *
+ * 只做直接匹配：预设某个维度的取值必须命中 SCREENSHOT_MANIFEST 里真实存在的文件名，
+ * 才算「专属真图」。任何维度都没有真实命中时返回空字符串，交给调用方显示统一占位样式——
+ * 禁止同义词 / 模糊猜测，避免把不相关的图错误复用到别的预设上。
+ */
 function buildPresetPreviewPath(
   catalog: SkillCatalog | null,
   screenshotBase: string,
@@ -66,40 +101,12 @@ function buildPresetPreviewPath(
   if (!preset) return "";
   for (const dim of catalog.dimensions) {
     if (!dim.screenshotDir) continue;
-    const value = resolvePresetPreviewValue(dim, preset);
+    const value = preset.dimensions[dim.key];
     if (!value) continue;
+    if (!SCREENSHOT_MANIFEST[dim.screenshotDir]?.has(value)) continue;
     return toFileUrl(`${screenshotBase}/${dim.screenshotDir}/${value}.webp`);
   }
   return "";
-}
-
-function resolvePresetPreviewValue(
-  dim: SkillCatalog["dimensions"][number],
-  preset: SkillCatalog["quickPresets"][number]
-): string {
-  const direct = preset.dimensions[dim.key];
-  if (direct) return direct;
-
-  const optionValues = dim.options.map((optionItem) => optionItem.value).filter(Boolean);
-  const presetValues = Object.values(preset.dimensions);
-  const matchedValue = presetValues.find((value) => optionValues.includes(value));
-  if (matchedValue) return matchedValue;
-
-  const presetTokens = new Set(
-    [preset.id, ...presetValues]
-      .join("-")
-      .split(/[^a-z0-9]+/i)
-      .filter((token) => token.length >= 3)
-  );
-  for (const token of presetTokens) {
-    const aliased = PRESET_PREVIEW_ALIASES[token];
-    if (aliased && optionValues.includes(aliased)) return aliased;
-  }
-  return (
-    optionValues.find((value) =>
-      value.split("-").some((token) => token.length >= 4 && presetTokens.has(token))
-    ) ?? ""
-  );
 }
 
 function validate(catalog: SkillCatalog, values: Record<string, string>): string[] {
@@ -280,7 +287,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
 
   return (
     <div className="cc-shell">
-      {/* ── 左侧：预设+预览 / 个性设置（原最右列，本轮移到画布左侧） ── */}
+      {/* ── 左侧：预设 / 个性设置（原最右列，本轮移到画布左侧；大图预览已移到中间画布区） ── */}
       <aside className="cc-paramcol">
         <div className="cc-paramcol__presets">
           <div className="cc-stage__section-head">
@@ -291,9 +298,8 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           </div>
 
           {currentCatalog ? (
-            <>
-              <div className="cc-preset-grid" role="list" aria-label="预设选择">
-                {currentCatalog.quickPresets.map((preset) => {
+            <div className="cc-preset-grid" role="list" aria-label="预设选择">
+              {currentCatalog.quickPresets.map((preset) => {
                   const active = preset.id === activePresetId;
                   const summary = Object.entries(preset.dimensions)
                     .slice(0, 2)
@@ -333,14 +339,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                     </button>
                   );
                 })}
-              </div>
-
-              {presetPreviewPath && (
-                <div className="cc-paramcol__preset-preview fade-in">
-                  <img src={presetPreviewPath} alt="预设预览" />
-                </div>
-              )}
-            </>
+            </div>
           ) : (
             <p className="cc-params__hint">正在加载预设…</p>
           )}
@@ -430,6 +429,15 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             ) : props.visualPreviewPath ? (
               <div className="cc-art-frame fade-in">
                 <img src={toFileUrl(props.visualPreviewPath)} alt="预览" />
+              </div>
+            ) : presetPreviewPath ? (
+              <div className="cc-canvas-preset-preview fade-in">
+                <div className="cc-art-frame">
+                  <img src={presetPreviewPath} alt="预设效果预览" />
+                </div>
+                <p className="cc-canvas-preset-preview__caption">
+                  预设效果预览 · 生成后这里显示你的结果
+                </p>
               </div>
             ) : (
               <div className="cc-preview-placeholder">

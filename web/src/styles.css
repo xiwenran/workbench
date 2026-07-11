@@ -7774,6 +7774,21 @@ details pre {
   padding: 1px 4px;
 }
 
+.cc-canvas-preset-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.cc-canvas-preset-preview__caption {
+  margin: 0;
+  font-size: 13px;
+  color: var(--studio-text-muted);
+  text-align: center;
+}
+
 .cc-preview-placeholder {
   display: flex;
   flex-direction: column;
@@ -7856,26 +7871,6 @@ details pre {
   padding: 16px 16px 14px;
   overflow-y: auto;
   border-bottom: 1px solid var(--studio-border-subtle);
-}
-
-.cc-paramcol__preset-preview {
-  flex-shrink: 0;
-  border-radius: var(--studio-radius-md);
-  overflow: hidden;
-  background: rgba(124, 111, 242, 0.06);
-  box-shadow: var(--studio-shadow-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  max-height: 260px;
-}
-
-.cc-paramcol__preset-preview img {
-  width: 100%;
-  height: 100%;
-  max-height: 260px;
-  object-fit: contain;
-  display: block;
 }
 
 .cc-paramcol__settings {
