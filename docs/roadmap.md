@@ -90,9 +90,12 @@
 
 #### P2-2：baoyu 出图接入 + 中转站配置
 - 目标：复用 `baoyu-imagine-runner.ts` 调 `baoyu-image-gen` CLI；settings 页配置中转站 base URL + key（注入 `OPENAI_API_KEY` / `OPENAI_BASE_URL`）
-- 涉及文件：`server/src/routes/visual.ts`、settings 相关前后端
 - 验收：用中转站 key 端到端生成一张图成功
 - 状态：⏸ 待用户配置中转站 key 后自测
+
+#### P2-3：引擎扩展——火山引擎 + Codex 订阅管道（2026-07-11 用户定向）
+- 目标：文字引擎新增两个 provider：①火山引擎 Agent 能力（具体形态待用户确认：方舟 API Key 直调模型 vs 已建智能体应用 Bot API）；②codex-cli provider（spawn 本机 Codex CLI headless，复用 Codex 订阅，零额外费用，形态对齐现有 claude-cli provider）。设置页可选默认引擎；现有 claude-cli 保留
+- 状态：⏸ 待确认火山接入形态后启动
 
 ---
 
@@ -101,7 +104,7 @@
 #### P3-1：清理 Electron 残留
 - 目标：删除 `apps/desktop/src/main.ts` / `preload.ts` / `electron-builder.yml` / 旧启动脚本；保留可参考的渲染层已迁出
 - 验收：项目无 electron 依赖残留（`grep electron` 仅历史归档），`npm run check` 通过
-- 状态：⏸ 待用户确认网页版可用后执行
+- 状态：🚧 施工中（2026-07-11 用户明确授权「明确可以删除P3-1这个」）
 
 #### P3-2：文档更新
 - 目标：更新 `CLAUDE.md`（形态/架构/启动方式）、`README.md`、`docs/status/current-progress.md`
