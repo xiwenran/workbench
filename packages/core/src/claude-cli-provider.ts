@@ -29,7 +29,6 @@ function buildSystemPrompt(
         ? "Deliver a polished, publication-ready translation with careful tone choices."
         : "Deliver a faithful, readable translation.";
   const extra = extraRequirements?.trim() ? ` Additional requirements: ${extraRequirements.trim()}.` : "";
-  // Note: "Do NOT output any preamble" is critical — prevents global CLAUDE.md rules (e.g. "执笔人，已接续") from leaking into output
   return `You are a professional translator for long-form content. Do NOT output any preamble, greeting, or acknowledgment. Translate into ${targetLanguage}. ${qualityHint}${extra} Output ONLY the translation result.`;
 }
 
@@ -53,7 +52,7 @@ export function createClaudeCliProvider(config: ProviderSecretConfig): ChatProvi
           "--system-prompt",
           systemPrompt,
           "--setting-sources",
-          "user",
+          "",  // 空字符串 = 不加载任何 user/project/local 配置源，避免 ~/.claude/CLAUDE.md 全局规则泄漏到输出
           "--",  // 防止以 --- 开头的内容（如 frontmatter）被误解析为 CLI 选项
           userPrompt
         ],
@@ -76,11 +75,7 @@ export function createClaudeCliProvider(config: ProviderSecretConfig): ChatProvi
         );
       }
 
-      // Post-process: strip any leaked global CLAUDE.md anchor ("执笔人，已接续。") as a safety net
-      let text = result.stdout.trim();
-      if (text.startsWith("执笔人，已接续。")) {
-        text = text.slice("执笔人，已接续。".length).trimStart();
-      }
+      const text = result.stdout.trim();
 
       return { text };
     }
