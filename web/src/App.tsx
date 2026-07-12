@@ -100,7 +100,7 @@ export function App() {
   // Visual
   const [visualPromptPreview, setVisualPromptPreview] = useState("");
   const [visualPreviewPath, setVisualPreviewPath] = useState("");
-  const [visualKind, setVisualKind] = useState<VisualKind>("cover");
+  const [visualKind, setVisualKind] = useState<VisualKind>("xhs");
   const [textToolKind, setTextToolKind] = useState<TextToolKind>("translate");
   const [publishPlatform, setPublishPlatform] = useState<PublishPlatform>("xiaohongshu");
   const [visualProviderId, setVisualProviderId] = useState("");
@@ -464,7 +464,7 @@ export function App() {
   }
 
   function applyProviderPreset(
-    template: "gemini" | "claude" | "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
+    template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) {
     let nextProvider: ProviderSecretConfig;
     if (template === "claude-cli") {
@@ -496,7 +496,9 @@ export function App() {
     setActiveSettingsSection("llm");
   }
 
-  function applyImageProviderPreset(template: "google-gemini" | "openai-images" | "openai-compatible") {
+  function applyImageProviderPreset(
+    template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark"
+  ) {
     const nextProvider = {
       ...buildImageProviderPreset(template, 0),
       id: createDraftImageProviderId()

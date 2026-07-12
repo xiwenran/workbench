@@ -74,9 +74,9 @@ test("createChatProvider builds a correct OpenAI chat-completions request for th
       id: "provider-1",
       kind: "openai-compatible",
       label: "火山方舟",
-      endpoint: "https://ark.cn-beijing.volces.com/api/v3",
+      endpoint: "https://ark.cn-beijing.volces.com/api/plan/v3",
       apiKey: "ark-secret-key",
-      model: "doubao-seed-1-6-250615"
+      model: "ark-code-latest"
     },
     async (url, init) => {
       request = { url, init };
@@ -95,7 +95,7 @@ test("createChatProvider builds a correct OpenAI chat-completions request for th
     mode: "standard"
   });
 
-  assert.equal(request?.url, "https://ark.cn-beijing.volces.com/api/v3/chat/completions");
+  assert.equal(request?.url, "https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions");
   assert.equal(request?.init?.method, "POST");
   assert.equal(
     (request?.init?.headers as Record<string, string> | undefined)?.["Content-Type"],
@@ -107,7 +107,7 @@ test("createChatProvider builds a correct OpenAI chat-completions request for th
   );
 
   const body = JSON.parse(request?.init?.body as string);
-  assert.equal(body.model, "doubao-seed-1-6-250615");
+  assert.equal(body.model, "ark-code-latest");
   assert.equal(body.stream, false);
   assert.equal(body.messages[0].role, "system");
   assert.equal(body.messages[1].role, "user");

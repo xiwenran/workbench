@@ -11,9 +11,11 @@ export function SettingsEditor(props: {
   onSettingsChange: Dispatch<SetStateAction<AppSettings>>;
   onPickProjectDirectory: () => Promise<void>;
   onApplyProviderPreset: (
-    template: "gemini" | "claude" | "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
+    template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) => void;
-  onApplyImageProviderPreset: (template: "google-gemini" | "openai-images" | "openai-compatible") => void;
+  onApplyImageProviderPreset: (
+    template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark"
+  ) => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
   onImagineRunnerChange: (patch: Partial<NonNullable<AppSettings["imagineRunner"]>>) => void;
@@ -91,15 +93,6 @@ export function SettingsEditor(props: {
             </button>
           </div>
           <div className="artifact-list">
-            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("gemini")}>
-              一键填 Google 官方
-            </button>
-            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("claude")}>
-              一键填 Claude 官方
-            </button>
-            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("openai-compatible")}>
-              一键填通用服务
-            </button>
             <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("claude-cli")}>
               一键填 Claude 本机订阅
             </button>
@@ -108,6 +101,9 @@ export function SettingsEditor(props: {
             </button>
             <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("volcano-ark")}>
               一键填 火山方舟
+            </button>
+            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("openai-compatible")}>
+              一键填通用服务
             </button>
           </div>
           <p className="muted">选择模板后，软件会自动填好常见的网址和推荐设置，通常你只需要再填一个连接密码（API Key）。</p>
@@ -132,8 +128,6 @@ export function SettingsEditor(props: {
                   用哪家 AI
                   <select value={provider.kind} onChange={(event) => props.onProviderChange(index, { kind: event.target.value as ProviderSecretConfig["kind"] })}>
                     <option value="openai-compatible">通用 AI 服务</option>
-                    <option value="anthropic">Claude 官方</option>
-                    <option value="gemini">Google 官方</option>
                     <option value="claude-cli">Claude 订阅（用本机 Claude）</option>
                     <option value="codex-cli">Codex 订阅（用本机 Codex）</option>
                   </select>
@@ -182,8 +176,8 @@ export function SettingsEditor(props: {
             </button>
           </div>
           <div className="artifact-list">
-            <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("google-gemini")}>
-              一键填 Google 官方
+            <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("volcano-ark")}>
+              一键填 火山方舟出图
             </button>
             <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("openai-images")}>
               一键填 OpenAI 官方

@@ -5129,6 +5129,31 @@ details pre {
   gap: 16px;
 }
 
+/* 「AI 服务」分区：文字引擎 / 出图引擎 两小节 */
+.studio-settings-ai-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--studio-border-subtle);
+}
+
+.studio-settings-ai-block:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.studio-settings-ai-block__head h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--studio-text-primary);
+}
+
+.studio-settings-ai-block__head p {
+  margin: 0;
+}
+
 /* AI / 出图 连接状态条：并入分区表单头部，不再是独立悬浮列 */
 .studio-settings-status {
   display: flex;
@@ -5758,6 +5783,54 @@ details pre {
   padding: 8px 10px;
   font-size: 12px;
   color: var(--studio-text-muted);
+}
+
+/* 平铺模式（设置页「项目管理」主区）：项目直接展开成卡片列表，不收进下拉 */
+.project-selector--flat .project-selector__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.project-selector--flat .project-selector__item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--studio-border-subtle);
+  border-radius: 10px;
+  background: white;
+}
+
+.project-selector--flat .project-selector__item.is-active {
+  border-color: var(--studio-accent);
+  background: var(--studio-accent-tint);
+}
+
+.project-selector--flat .project-selector__item-main {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+.project-selector--flat .project-selector__item-name {
+  font-size: 14px;
+}
+
+.project-selector--flat .project-selector__item-actions {
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.project-selector--flat .project-selector__empty {
+  margin-top: 12px;
+  padding: 16px;
+  text-align: center;
+  border: 1px dashed var(--studio-border-subtle);
+  border-radius: 10px;
 }
 
 /* =========================================================

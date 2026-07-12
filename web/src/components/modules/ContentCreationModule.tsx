@@ -69,6 +69,20 @@ const SCREENSHOT_MANIFEST: Record<string, ReadonlySet<string>> = {
   ])
 };
 
+// 封面图预设没有专属截图，但预设参数里的「色调」（palette）维度和 style 维度共用同一批
+// 真实截图目录（cover-image-styles/）。这里只登记「色调取值 → 真实存在的截图文件名」里
+// 语义确实对应的那几个（如 warm→暖调、dark→暗调，dark-atmospheric.webp 本身就标注「暗调氛围」），
+// 没有真实对应的色调（cool/earth/vivid/pastel/mono/duotone/macaron 等）留空，交给占位样式——
+// 延续「宁可无图不可错图」，禁止用视觉相近但语义不对的图片顶替。
+const PALETTE_ALIAS_MANIFEST: Record<string, Record<string, string>> = {
+  "baoyu-cover-image:palette": {
+    warm: "warm",
+    elegant: "elegant",
+    dark: "dark-atmospheric",
+    retro: "retro"
+  }
+};
+
 // ── 辅助函数 ────────────────────────────────────────────────────
 
 function defaultAspectRatio(catalog: SkillCatalog): string {
@@ -105,6 +119,18 @@ function buildPresetPreviewPath(
     if (!value) continue;
     if (!SCREENSHOT_MANIFEST[dim.screenshotDir]?.has(value)) continue;
     return toFileUrl(`${screenshotBase}/${dim.screenshotDir}/${value}.webp`);
+  }
+  // 兜底：预设自身维度没有专属截图目录时（如封面图的「色调」palette），
+  // 按「维度真实对应」的别名表匹配同一 skill 下真实存在的风格截图。
+  for (const dim of catalog.dimensions) {
+    const alias = PALETTE_ALIAS_MANIFEST[`${catalog.skillName}:${dim.key}`];
+    if (!alias) continue;
+    const value = preset.dimensions[dim.key];
+    if (!value) continue;
+    const fileName = alias[value];
+    if (!fileName) continue;
+    if (!SCREENSHOT_MANIFEST["cover-image-styles"]?.has(fileName)) continue;
+    return toFileUrl(`${screenshotBase}/cover-image-styles/${fileName}.webp`);
   }
   return "";
 }

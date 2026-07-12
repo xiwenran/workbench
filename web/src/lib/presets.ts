@@ -101,7 +101,7 @@ export function resolveVisualPreset(preset: VisualPreset) {
 }
 
 export function buildProviderPreset(
-  template: "gemini" | "claude" | "openai-compatible" | "volcano-ark",
+  template: "openai-compatible" | "volcano-ark",
   index: number
 ): ProviderSecretConfig {
   if (template === "volcano-ark") {
@@ -109,31 +109,9 @@ export function buildProviderPreset(
       id: `provider-${index + 1}`,
       kind: "openai-compatible",
       label: "火山方舟",
-      endpoint: "https://ark.cn-beijing.volces.com/api/v3",
+      endpoint: "https://ark.cn-beijing.volces.com/api/plan/v3",
       apiKey: "",
-      model: "doubao-seed-1-6-250615"
-    };
-  }
-
-  if (template === "gemini") {
-    return {
-      id: `provider-${index + 1}`,
-      kind: "gemini",
-      label: "Google 官方 AI",
-      endpoint: "https://generativelanguage.googleapis.com/v1beta",
-      apiKey: "",
-      model: "gemini-2.5-pro"
-    };
-  }
-
-  if (template === "claude") {
-    return {
-      id: `provider-${index + 1}`,
-      kind: "anthropic",
-      label: "Claude 官方 AI",
-      endpoint: "https://api.anthropic.com",
-      apiKey: "",
-      model: "claude-sonnet-4-5"
+      model: "ark-code-latest"
     };
   }
 
@@ -148,9 +126,21 @@ export function buildProviderPreset(
 }
 
 export function buildImageProviderPreset(
-  template: "google-gemini" | "openai-images" | "openai-compatible",
+  template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark",
   index: number
 ): ImageProviderSecretConfig {
+  if (template === "volcano-ark") {
+    return {
+      id: `image-provider-${index + 1}`,
+      kind: "openai-images",
+      label: "火山方舟出图",
+      endpoint: "https://ark.cn-beijing.volces.com/api/plan/v3",
+      apiKey: "",
+      model: "doubao-seedream-5.0-lite",
+      size: "1536x1024"
+    };
+  }
+
   if (template === "google-gemini") {
     return {
       id: `image-provider-${index + 1}`,
