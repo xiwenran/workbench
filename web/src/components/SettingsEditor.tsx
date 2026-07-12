@@ -28,8 +28,8 @@ export function SettingsEditor(props: {
     <div className="settings-editor-inner">
       {props.activeSection === "workspace" ? (
         <div className="settings-block">
-          <h4>软件会尽量自动调用本机可用能力</h4>
-          <p className="muted">确认项目保存位置后，软件会自行检查运行环境。</p>
+          <h4>软件会自动使用你电脑上已有的工具</h4>
+          <p className="muted">确认项目保存位置后，软件会自动检查电脑准备情况。</p>
           <label className="field-label wide">
             项目保存位置
             <div className="field-with-action">
@@ -48,9 +48,9 @@ export function SettingsEditor(props: {
               </button>
             </div>
           </label>
-          <p className="muted">建议选择常用目录，例如「文稿」或单独的新文件夹。</p>
+          <p className="muted">建议选择常用文件夹，例如「文稿」，或专门新建一个文件夹。</p>
           <label className="field-label settings-editor__repo-field">
-            代码仓库地址
+            技能配置地址（GitHub 链接）
             <input
               value={props.settingsDraft.skillsRepoUrl ?? ""}
               onChange={(event) =>
@@ -62,19 +62,19 @@ export function SettingsEditor(props: {
               placeholder="https://github.com/your-account/your-skills"
             />
           </label>
-          <p className="muted">填入存放技能配置文件的代码仓库地址后，可在「技能」模块执行同步。</p>
+          <p className="muted">填入存放技能配置文件的 GitHub 地址后，可以在「技能」页面同步最新配置。</p>
           <article className="panel-card compact-panel">
             <p className="eyebrow">当前状态</p>
             <h3>当前准备情况</h3>
             <p>
               {props.bootstrap?.environment.tools.node.installed
-                ? "软件已经找到本机运行组件。"
-                : "软件还未找到可用的运行组件。"}
+                ? "电脑已经装好了跑程序需要的组件（Node.js）。"
+                : "电脑还没装好跑程序需要的组件（Node.js），部分功能可能无法使用。"}
             </p>
             <p>
               {props.bootstrap?.environment.tools.chrome.installed
-              ? "浏览器能力已经可用。"
-              : "浏览器能力还没接好，暂时会影响部分抓取和自动化能力。"}
+              ? "浏览器已经连接好，可以正常抓取网页内容。"
+              : "浏览器还没连接上，暂时无法抓取网页内容，部分工具会受影响。"}
             </p>
           </article>
         </div>
@@ -110,7 +110,7 @@ export function SettingsEditor(props: {
               一键填 火山方舟
             </button>
           </div>
-          <p className="muted">选择模板后，软件会自动填入常见地址和推荐配置，通常只需补充连接密钥。</p>
+          <p className="muted">选择模板后，软件会自动填好常见的网址和推荐设置，通常你只需要再填一个连接密码（API Key）。</p>
           {props.settingsDraft.providers.map((provider, index) => (
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
@@ -126,10 +126,10 @@ export function SettingsEditor(props: {
                   )}
                 </div>
               </div>
-              <p className="muted">连接名称会自动处理，通常只需选择服务、填写推荐内容版本和连接密钥。</p>
+              <p className="muted">连接名称会自动处理，通常你只需要选好服务、填一下模型版本和连接密码（API Key）。</p>
               <div className="provider-form-grid">
                 <label className="field-label">
-                  AI 服务类型
+                  用哪家 AI
                   <select value={provider.kind} onChange={(event) => props.onProviderChange(index, { kind: event.target.value as ProviderSecretConfig["kind"] })}>
                     <option value="openai-compatible">通用 AI 服务</option>
                     <option value="anthropic">Claude 官方</option>
@@ -139,17 +139,17 @@ export function SettingsEditor(props: {
                   </select>
                 </label>
                 <label className="field-label">
-                  推荐内容版本
+                  模型版本
                   <input value={provider.model ?? ""} onChange={(event) => props.onProviderChange(index, { model: event.target.value })} placeholder="例如: gemini-2.5-pro" />
                 </label>
                 {provider.kind !== "claude-cli" && provider.kind !== "codex-cli" && (
                   <>
                     <label className="field-label wide">
-                      服务地址
-                      <input value={provider.endpoint ?? ""} onChange={(event) => props.onProviderChange(index, { endpoint: event.target.value })} placeholder="大多数情况下可以留空，或填写服务商提供的地址" />
+                      服务网址（选填）
+                      <input value={provider.endpoint ?? ""} onChange={(event) => props.onProviderChange(index, { endpoint: event.target.value })} placeholder="大多数情况下可以留空，或填写服务商提供的网址" />
                     </label>
                     <label className="field-label wide">
-                      连接密钥
+                      连接密码（API Key）
                       <input
                         type="password"
                         value={provider.apiKey ?? ""}
@@ -160,10 +160,10 @@ export function SettingsEditor(props: {
                   </>
                 )}
                 {provider.kind === "claude-cli" && (
-                  <p className="muted" style={{gridColumn: "1 / -1"}}>使用本机 Claude 账号，无需额外密钥。确保已在终端登录过 Claude。</p>
+                  <p className="muted" style={{gridColumn: "1 / -1"}}>直接用你电脑上已登录的 Claude 账号，不用再填密码。请确认你已经在电脑终端（Terminal）里登录过 Claude。</p>
                 )}
                 {provider.kind === "codex-cli" && (
-                  <p className="muted" style={{gridColumn: "1 / -1"}}>使用本机 Codex 账号，无需额外密钥。确保已在终端登录过 Codex（`codex` 命令可用）。</p>
+                  <p className="muted" style={{gridColumn: "1 / -1"}}>直接用你电脑上已登录的 Codex 账号，不用再填密码。请确认你已经在电脑终端（Terminal）里登录过 Codex（能运行 `codex` 命令）。</p>
                 )}
               </div>
             </div>
@@ -192,7 +192,7 @@ export function SettingsEditor(props: {
               一键填通用出图服务
             </button>
           </div>
-          <p className="muted">推荐先选择模板，再填写连接密钥。大多数情况下，其他字段无需手动推测。</p>
+          <p className="muted">推荐先选择模板，再填一下连接密码（API Key）。大多数情况下，其他字段不用自己猜着填。</p>
           {props.settingsDraft.imageProviders.map((provider, index) => (
             <div key={`${provider.id}-${index}`} className="provider-card single-column">
               <div className="provider-card-head">
@@ -208,10 +208,10 @@ export function SettingsEditor(props: {
                   )}
                 </div>
               </div>
-              <p className="muted">出图连接名称会自动处理，通常只需选择服务、填写图片版本和连接密钥。</p>
+              <p className="muted">连接名称会自动处理，通常你只需要选好服务、填一下图片版本和连接密码（API Key）。</p>
               <div className="provider-form-grid">
                 <label className="field-label">
-                  出图服务
+                  用哪家出图服务
                   <select value={provider.kind} onChange={(event) => props.onImageProviderChange(index, { kind: event.target.value as ImageProviderSecretConfig["kind"] })}>
                     <option value="openai-images">通用出图服务</option>
                     <option value="google-images">Google 官方出图</option>
@@ -222,7 +222,7 @@ export function SettingsEditor(props: {
                   <input value={provider.size ?? ""} onChange={(event) => props.onImageProviderChange(index, { size: event.target.value })} placeholder="例如: 1536x1024" />
                 </label>
                 <label className="field-label wide">
-                  服务地址
+                  服务网址（选填）
                   <input value={provider.endpoint ?? ""} onChange={(event) => props.onImageProviderChange(index, { endpoint: event.target.value })} placeholder={provider.kind === "google-images" ? "例如: https://generativelanguage.googleapis.com/v1beta" : "没有特殊需求可以留空"} />
                 </label>
                 <label className="field-label">
@@ -230,7 +230,7 @@ export function SettingsEditor(props: {
                   <input value={provider.model ?? ""} onChange={(event) => props.onImageProviderChange(index, { model: event.target.value })} placeholder={provider.kind === "google-images" ? "例如: gemini-3-pro-image-preview" : "例如: gpt-image-1"} />
                 </label>
                 <label className="field-label wide">
-                  连接密钥
+                  连接密码（API Key）
                   <input
                     type="password"
                     value={provider.apiKey ?? ""}
@@ -245,7 +245,7 @@ export function SettingsEditor(props: {
                       checked={provider.useChatEndpoint ?? false}
                       onChange={(event) => props.onImageProviderChange(index, { useChatEndpoint: event.target.checked })}
                     />
-                    中转站不支持原生图片接口（使用对话接口出图）
+                    如果这个服务不支持直接生成图片，勾选这里（改用聊天对话的方式生成图片）
                   </label>
                 )}
               </div>

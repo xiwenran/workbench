@@ -13,8 +13,8 @@ type SettingsNavSection = "project" | SettingsSection;
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "当前项目", desc: "选择或新建要处理的项目" },
-  { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与运行环境" },
-  { id: "llm", icon: "🤖", name: "连接 AI", desc: "翻译、改写用的文字模型" },
+  { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
+  { id: "llm", icon: "🤖", name: "连接 AI", desc: "翻译、改写用的 AI 服务" },
   { id: "image", icon: "🖼", name: "连接出图服务", desc: "配图 / 出图服务连接" }
 ];
 

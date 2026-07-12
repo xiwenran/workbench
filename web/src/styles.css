@@ -6544,3 +6544,17 @@ details pre {
   max-height: 360px;
   object-fit: contain;
 }
+
+/* ── 轻发布组（P4-4） ─────────────────────────────────────────── */
+
+.pt-char-count {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--studio-text-muted, #8a8272);
+}
+
+.pt-char-count.is-over {
+  color: var(--studio-danger, #c0392b);
+}

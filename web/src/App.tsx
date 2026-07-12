@@ -29,6 +29,7 @@ import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
 import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
+import { PublishToolsModule, PUBLISH_TOOLS, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { PlaceholderModule } from "./components/PlaceholderModule.js";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import {
@@ -39,7 +40,7 @@ import {
 // ── 导航类型 ────────────────────────────────────────────────────
 
 /** 顶级分组 */
-type NavGroup = "content-creation" | "ai-image" | "text-tools" | "publish" | "settings";
+type NavGroup = "content-creation" | "ai-image" | "text-tools" | "settings";
 
 /** 各分组下的子页面 */
 type AppModule =
@@ -62,7 +63,6 @@ const PLACEHOLDER_NAV_GROUPS: {
   module: AppModule;
 }[] = [
   { id: "ai-image", icon: "🤖", label: "AI 出图", module: "ai-image" },
-  { id: "publish", icon: "📢", label: "发布", module: "publish-tools" },
 ];
 
 export function App() {
@@ -102,6 +102,7 @@ export function App() {
   const [visualPreviewPath, setVisualPreviewPath] = useState("");
   const [visualKind, setVisualKind] = useState<VisualKind>("cover");
   const [textToolKind, setTextToolKind] = useState<TextToolKind>("translate");
+  const [publishPlatform, setPublishPlatform] = useState<PublishPlatform>("xiaohongshu");
   const [visualProviderId, setVisualProviderId] = useState("");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
@@ -663,6 +664,32 @@ export function App() {
             </div>
           </div>
 
+          {/* 轻发布：分组标题 + 直接展开 4 个平台工具项（P4-4，做实，去掉「即将上线」占位） */}
+          <div className="cc-sidebar__section">
+            <p className="nav-rail__group-title">📢 发布</p>
+            <div className="cc-sidebar__tools">
+              {PUBLISH_TOOLS.map((tool) => {
+                const active = activeModule === "publish-tools" && publishPlatform === tool.kind;
+                return (
+                  <button
+                    key={tool.kind}
+                    className={`cc-tool-card${active ? " is-active" : ""}`}
+                    onClick={() => {
+                      setActiveModule("publish-tools");
+                      setPublishPlatform(tool.kind);
+                    }}
+                  >
+                    <span className="cc-tool-card__icon">{tool.icon}</span>
+                    <span className="cc-tool-card__body">
+                      <span className="cc-tool-card__name">{tool.name}</span>
+                      <span className="cc-tool-card__desc">{tool.desc}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
           <button
             className={`nav-rail__group-btn${activeModule === "history" ? " is-active" : ""}`}
@@ -806,12 +833,12 @@ export function App() {
             />
           )}
 
-          {/* 发布（占位） */}
+          {/* 发布（P4-4，做实） */}
           {activeModule === "publish-tools" && (
-            <PlaceholderModule
-              icon="📢"
-              title="发布"
-              description="即将上线 — 一键发布到小红书、公众号、微博、X 等平台"
+            <PublishToolsModule
+              activeKind={publishPlatform}
+              onShowToast={showToast}
+              onError={(msg) => setError(humanizeErrorMessage(msg))}
             />
           )}
 
