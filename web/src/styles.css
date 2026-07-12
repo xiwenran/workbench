@@ -425,24 +425,6 @@ select {
   background: var(--studio-success);
 }
 
-/* section-head 兼容（SettingsEditor 等仍在用） */
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 0 6px;
-}
-
-.section-head h2,
-.section-head h4 {
-  margin: 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  letter-spacing: 0.04em;
-}
-
 /* metric-grid 兼容 */
 .metric-grid {
   display: grid;
@@ -1066,7 +1048,7 @@ button.artifact-chip:hover {
   align-items: center;
 }
 
-input,
+input:not([type="checkbox"]):not([type="radio"]),
 textarea,
 select {
   width: 100%;
@@ -1079,7 +1061,16 @@ select {
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
-input:focus,
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  height: auto;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
 textarea:focus,
 select:focus {
   outline: none;
@@ -1136,6 +1127,28 @@ select {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+/* 勾选框 + 说明文案同行左对齐（文案可能换行，勾选框贴第一行顶部对齐） */
+.field-label.checkbox-field {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.field-label.checkbox-field input[type="checkbox"] {
+  margin-top: 3px;
+}
+
+.field-label.checkbox-field span {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+/* 「AI 服务」文字/出图引擎两小节内，「添加」按钮独占一行右对齐，替代旧的 section-head 小标题 */
+.settings-block__actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .provider-card-head {

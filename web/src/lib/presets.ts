@@ -68,6 +68,17 @@ export function initialImageProviderId(settings: AppSettings) {
   return settings.imageProviders[0]?.id ?? "";
 }
 
+/** 服务网址里带 volces.com 的，判定为「火山方舟」系（文字/出图共用），用来决定模型下拉给哪套选项 */
+export function isVolcanoEndpoint(endpoint?: string): boolean {
+  return !!endpoint && endpoint.includes("volces.com");
+}
+
+export const TEXT_MODEL_OPTIONS_VOLCANO = ["ark-code-latest", "doubao-seed-1-6-250615"];
+export const TEXT_MODEL_OPTIONS_GENERIC = ["gpt-4o", "gpt-4o-mini", "deepseek-chat"];
+export const IMAGE_MODEL_OPTIONS_VOLCANO = ["doubao-seedream-5.0-lite"];
+export const IMAGE_MODEL_OPTIONS_GENERIC = ["gpt-image-1", "dall-e-3"];
+export const IMAGE_SIZE_OPTIONS = ["1024x1024", "1536x1024", "1024x1536"];
+
 export function resolveVisualPreset(preset: VisualPreset) {
   if (preset === "social") {
     return {
