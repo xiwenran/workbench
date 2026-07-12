@@ -45,7 +45,7 @@ export function SettingsModule(props: {
     template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) => void;
   onApplyImageProviderPreset: (
-    template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark"
+    template: "google-gemini" | "openai-compatible" | "volcano-ark"
   ) => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;

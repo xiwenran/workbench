@@ -137,7 +137,7 @@ export function buildProviderPreset(
 }
 
 export function buildImageProviderPreset(
-  template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark",
+  template: "google-gemini" | "openai-compatible" | "volcano-ark",
   index: number
 ): ImageProviderSecretConfig {
   if (template === "volcano-ark") {
@@ -164,23 +164,13 @@ export function buildImageProviderPreset(
     };
   }
 
-  if (template === "openai-compatible") {
-    return {
-      id: `image-provider-${index + 1}`,
-      kind: "openai-images",
-      label: "通用出图服务",
-      endpoint: "",
-      apiKey: "",
-      model: "gpt-image-1",
-      size: "1536x1024"
-    };
-  }
-
+  // 通用出图服务：留空服务网址即走 OpenAI 官方（api.openai.com）；
+  // 用第三方中转站则把服务网址改成对应地址即可，二者结构相同不再拆分单独模板
   return {
     id: `image-provider-${index + 1}`,
     kind: "openai-images",
-    label: "OpenAI 官方出图",
-    endpoint: "https://api.openai.com/v1",
+    label: "通用出图服务",
+    endpoint: "",
     apiKey: "",
     model: "gpt-image-1",
     size: "1536x1024"

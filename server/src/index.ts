@@ -67,6 +67,16 @@ api.route("/", createTextToolsRouter(svc));
 
 app.route("/api", api);
 
+// 统一错误处理：把真实错误信息冒泡给前端，而不是让 Hono 返回不带信息的
+// "Internal Server Error" 纯文本（前端 workbench-api.ts 依赖 JSON body 的 error 字段展示报错）
+// 注：必须挂在顶层 app 上——api.route() 是把子路由合并进父路由表，dispatch 走的是父实例，
+// 挂在子实例 api 上的 onError 不会被触发。
+app.onError((err, c) => {
+  console.error(err);
+  const message = err instanceof Error ? err.message : String(err);
+  return c.json({ error: message }, 500);
+});
+
 // 静态文件托管（P1 前端 build 产物，web/dist）
 // 当 web/dist 存在时生效；P0 阶段目录不存在，直接跳过
 const WEB_DIST = path.join(WORKSPACE_ROOT, "web", "dist");

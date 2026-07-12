@@ -497,7 +497,7 @@ export function App() {
   }
 
   function applyImageProviderPreset(
-    template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark"
+    template: "google-gemini" | "openai-compatible" | "volcano-ark"
   ) {
     const nextProvider = {
       ...buildImageProviderPreset(template, 0),
@@ -717,17 +717,20 @@ export function App() {
 
         {/* 底部：连接状态 + 设置 */}
         <div className="nav-rail__footer">
-          <div className="nav-rail__connection-dots">
+          <div
+            className="nav-rail__connection-dots"
+            title="左点：文字服务（未配置时可用免配置的 claude-cli／codex-cli）；右点：出图服务（需在设置页配置 key）"
+          >
             <span
               className={`nav-rail__dot${readyProviderCount > 0 ? " is-on" : ""}`}
-              title={`AI 连接${readyProviderCount > 0 ? "已就绪" : "未配置"}`}
+              title={`文字服务${readyProviderCount > 0 ? "已配置" : "未配置（可用免配置的 claude-cli／codex-cli）"}`}
             />
             <span
               className={`nav-rail__dot${readyImageProviderCount > 0 ? " is-on" : ""}`}
-              title={`出图服务${readyImageProviderCount > 0 ? "已就绪" : "未配置"}`}
+              title={`出图服务${readyImageProviderCount > 0 ? "已配置" : "未配置"}`}
             />
             <span className="nav-rail__dot-label">
-              {readyProviderCount > 0 || readyImageProviderCount > 0 ? "已连接" : "未连接"}
+              {readyProviderCount > 0 || readyImageProviderCount > 0 ? "服务已配置" : "服务未配置"}
             </span>
           </div>
           <button

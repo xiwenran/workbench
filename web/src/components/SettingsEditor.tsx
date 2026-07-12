@@ -59,7 +59,7 @@ export function SettingsEditor(props: {
     template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) => void;
   onApplyImageProviderPreset: (
-    template: "google-gemini" | "openai-images" | "openai-compatible" | "volcano-ark"
+    template: "google-gemini" | "openai-compatible" | "volcano-ark"
   ) => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
@@ -229,14 +229,11 @@ export function SettingsEditor(props: {
             <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("volcano-ark")}>
               一键填 火山方舟出图
             </button>
-            <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("openai-images")}>
-              一键填 OpenAI 官方
-            </button>
             <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("openai-compatible")}>
               一键填通用出图服务
             </button>
           </div>
-          <p className="muted">推荐先选择模板，再填一下连接密码（API Key）。大多数情况下，其他字段不用自己猜着填。</p>
+          <p className="muted">推荐先选择模板，再填一下连接密码（API Key）。大多数情况下，其他字段不用自己猜着填；用 OpenAI 官方出图，选「通用出图服务」模板，把服务网址填成 https://api.openai.com/v1 即可。</p>
           {props.settingsDraft.imageProviders.map((provider, index) => {
             const isGoogle = provider.kind === "google-images";
             const imageModelOptions = isVolcanoEndpoint(provider.endpoint) ? IMAGE_MODEL_OPTIONS_VOLCANO : IMAGE_MODEL_OPTIONS_GENERIC;

@@ -1261,13 +1261,13 @@ export class WorkbenchService {
       }
     });
 
+    if (!result) {
+      throw new Error(task.error ?? "图片生成任务失败");
+    }
+
     return {
-      imagePaths:
-        result?.imagePaths ??
-        task.artifacts.filter((artifact) => /\.(png|svg|jpg|jpeg|webp)$/i.test(artifact.path)).map((artifact) => artifact.path),
-      promptFilePaths:
-        result?.promptFilePaths ??
-        task.artifacts.filter((artifact) => /\.md$/i.test(artifact.path)).map((artifact) => artifact.path),
+      imagePaths: result.imagePaths,
+      promptFilePaths: result.promptFilePaths,
       task
     };
   }
@@ -1323,9 +1323,13 @@ export class WorkbenchService {
       }
     });
 
+    if (!result) {
+      throw new Error(task.error ?? "技能执行任务失败");
+    }
+
     return {
-      outputPath: result?.outputPath ?? task.artifacts[0]?.path,
-      outputPaths: result?.outputPaths ?? task.artifacts.map((artifact) => artifact.path),
+      outputPath: result.outputPath ?? task.artifacts[0]?.path,
+      outputPaths: result.outputPaths ?? task.artifacts.map((artifact) => artifact.path),
       task
     };
   }
