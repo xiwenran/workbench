@@ -22,25 +22,15 @@ import {
   imagineRunnerTemplate,
   initialImageProviderId,
   initialProviderId,
-  providerTemplate,
-  resolveVisualPreset,
-  type VisualPreset
+  providerTemplate
 } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
-import { LibraryModule } from "./components/modules/LibraryModule.js";
-import { ImportModule } from "./components/modules/ImportModule.js";
-import { NormalizeModule } from "./components/modules/NormalizeModule.js";
-import { VisualModule } from "./components/modules/VisualModule.js";
-import { PublishModule } from "./components/modules/PublishModule.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
-import SkillsModule from "./components/modules/SkillsModule.js";
 import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
 import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
 import { PlaceholderModule } from "./components/PlaceholderModule.js";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
-import type { SkillRunProgress, WorkbenchSkill } from "./shared/contracts.js";
-import { deriveProjectStage } from "./shared/project-stage.js";
 import {
   createDraftImageProviderId,
   createDraftProviderId
@@ -53,12 +43,6 @@ type NavGroup = "content-creation" | "ai-image" | "text-tools" | "publish" | "se
 
 /** 各分组下的子页面 */
 type AppModule =
-  | "library"
-  | "import"
-  | "normalize"
-  | "visual"
-  | "publish"
-  | "skills"
   | "settings"
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
@@ -66,7 +50,6 @@ type AppModule =
   | "text-tools"         // 文字工具（占位）
   | "publish-tools";     // 发布（占位）
 
-type ImportMode = "text" | "markdown" | "url" | "youtube" | "x";
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
 
 // ── 导航配置 ────────────────────────────────────────────────────
@@ -108,25 +91,11 @@ export function App() {
   }
 
   // Content
-  const [search, setSearch] = useState("");
   const [newProjectName, setNewProjectName] = useState("新内容项目");
-
-  // Import
-  const [sourceMode, setSourceMode] = useState<ImportMode>("text");
-  const [sourceText, setSourceText] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
-  const [pickedFilePath, setPickedFilePath] = useState("");
 
   // Normalize / translate / format
   const [normalizedPreview, setNormalizedPreview] = useState("");
-  const [translationPreview, setTranslationPreview] = useState("");
   const [translationProviderId, setTranslationProviderId] = useState("");
-  const [translationLanguage, setTranslationLanguage] = useState("zh-CN");
-  const [translationMode, setTranslationMode] = useState<"quick" | "standard" | "refined">("standard");
-  const [enhanceQuotes, setEnhanceQuotes] = useState(false);
-  const [enhanceSpacing, setEnhanceSpacing] = useState(true);
-  const [enhanceEmphasis, setEnhanceEmphasis] = useState(true);
-  const [enhancedPreview, setEnhancedPreview] = useState("");
 
   // Visual
   const [visualPromptPreview, setVisualPromptPreview] = useState("");
@@ -134,8 +103,6 @@ export function App() {
   const [visualKind, setVisualKind] = useState<VisualKind>("cover");
   const [textToolKind, setTextToolKind] = useState<TextToolKind>("translate");
   const [visualProviderId, setVisualProviderId] = useState("");
-  const [visualPreset, setVisualPreset] = useState<VisualPreset>("editorial");
-  const [visualCardCount, setVisualCardCount] = useState("6");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
   const [visualHistory, setVisualHistory] = useState<VisualHistoryItem[]>([]);
@@ -217,10 +184,6 @@ export function App() {
     });
   }
 
-  // Publish / export
-  const [htmlExportPath, setHtmlExportPath] = useState("");
-  const [exportLanguage, setExportLanguage] = useState("source");
-
   // Settings
   const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSection>("workspace");
   const [settingsTestPrompt, setSettingsTestPrompt] = useState(
@@ -230,13 +193,6 @@ export function App() {
 
   // Vendor (kept for SettingsEditor compatibility, not exposed in UI)
   const [vendorImportSource] = useState("/path/to/baoyu-skills");
-
-  // Skills
-  const [skills, setSkills] = useState<WorkbenchSkill[]>([]);
-  const [runningSkillId, setRunningSkillId] = useState<string | null>(null);
-  const [skillProgress, setSkillProgress] = useState<SkillRunProgress[]>([]);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   async function refreshBootstrap(preferredProjectId?: string) {
     const workbenchApi = await waitForWorkbenchApi();
@@ -284,10 +240,8 @@ export function App() {
     const project = projects.find((p) => p.id === projectId) ?? null;
     if (!project) {
       setNormalizedPreview("");
-      setTranslationPreview("");
       setVisualPromptPreview("");
       setVisualPreviewPath("");
-      setHtmlExportPath("");
       return;
     }
 
@@ -300,26 +254,13 @@ export function App() {
     };
 
     const normalized = await readIfExists(`${project.path}/content/normalized.md`);
-    const translated =
-      translationLanguage && translationLanguage !== "source"
-        ? await readIfExists(`${project.path}/translations/${translationLanguage}/translation.md`)
-        : "";
     const prompt = await readIfExists(`${project.path}/visual/${visualKind}/prompt.txt`);
     setNormalizedPreview(normalized);
-    setTranslationPreview(translated);
     setVisualPromptPreview(prompt);
 
-    const htmlPath = `${project.path}/exports/article.html`;
     const visualPath = `${project.path}/visual/${visualKind}/preview.svg`;
     const generatedPngPath = `${project.path}/visual/${visualKind}/generated.png`;
     const generatedSvgPath = `${project.path}/visual/${visualKind}/generated.svg`;
-
-    try {
-      await getWorkbenchApi().readTextFile(htmlPath);
-      setHtmlExportPath(htmlPath);
-    } catch {
-      setHtmlExportPath("");
-    }
 
     try {
       await getWorkbenchApi().readTextFile(visualPath);
@@ -352,12 +293,6 @@ export function App() {
           setActiveModule("settings");
         }
         await hydrateProjectPreview(next.projects[0]?.id ?? "", next);
-        try {
-          const cached = await getWorkbenchApi().listSkills();
-          if (active) setSkills(cached);
-        } catch {
-          // 技能缓存不存在时忽略
-        }
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         setError(humanizeErrorMessage(message));
@@ -369,26 +304,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onProgress = (progress: SkillRunProgress) => {
-      setSkillProgress((prev) => {
-        const idx = prev.findIndex((p) => p.stepIndex === progress.stepIndex && p.skillId === progress.skillId);
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = progress;
-          return next;
-        }
-        return [...prev, progress];
-      });
-    };
-    getWorkbenchApi().onSkillProgress(onProgress);
-    return () => {
-      getWorkbenchApi().offSkillProgress(onProgress);
-    };
-  }, []);
-
-  useEffect(() => {
     void hydrateProjectPreview(selectedProjectId, bootstrap);
-  }, [selectedProjectId, bootstrap, translationLanguage, visualKind]);
+  }, [selectedProjectId, bootstrap, visualKind]);
 
   async function withBusy<T>(label: string, action: () => Promise<T>) {
     try {
@@ -498,14 +415,6 @@ export function App() {
     });
   }
 
-  async function handlePickMarkdown() {
-    const picked = await getWorkbenchApi().pickMarkdownFile();
-    if (!picked) return;
-    setPickedFilePath(picked.path);
-    setSourceMode("markdown");
-    setSourceText(picked.content);
-  }
-
   async function handlePickProjectDirectory() {
     const picked = await getWorkbenchApi().pickProjectDirectory();
     if (!picked) return;
@@ -600,206 +509,6 @@ export function App() {
     setActiveSettingsSection("image");
   }
 
-  async function ingestProjectSource(input: { type: ImportMode; content?: string; url?: string }) {
-    await withBusy("正在导入内容", async () => {
-      const result =
-        input.type === "url" || input.type === "youtube" || input.type === "x"
-          ? await getWorkbenchApi().ingestSource({
-              projectId: selectedProjectId,
-              type: input.type,
-              url: input.url?.trim() || ""
-            })
-          : await getWorkbenchApi().ingestSource({
-              projectId: selectedProjectId,
-              type: input.type as "text" | "markdown",
-              content: input.content || ""
-            });
-
-      const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
-      setNormalizedPreview(normalized);
-      await refreshBootstrap(selectedProjectId);
-    });
-  }
-
-  async function handleIngestSource() {
-    await ingestProjectSource(
-      sourceMode === "url"
-        ? { type: "url", url: sourceUrl }
-        : { type: sourceMode, content: sourceText }
-    );
-  }
-
-  async function handleIngestYoutube(url: string) {
-    await withBusy("正在提取 YouTube 字幕...", async () => {
-      const result = await getWorkbenchApi().ingestSource({
-        projectId: selectedProjectId,
-        type: "youtube",
-        url
-      });
-      const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
-      setNormalizedPreview(normalized);
-      await refreshBootstrap(selectedProjectId);
-      showToast("YouTube 字幕导入成功");
-    });
-  }
-
-  async function handleIngestX(url: string) {
-    await withBusy("正在提取 X 帖子...", async () => {
-      const result = await getWorkbenchApi().ingestSource({
-        projectId: selectedProjectId,
-        type: "x",
-        url
-      });
-      const normalized = await getWorkbenchApi().readTextFile(result.normalizedPath);
-      setNormalizedPreview(normalized);
-      await refreshBootstrap(selectedProjectId);
-      showToast("X 帖子导入成功");
-    });
-  }
-
-  async function handlePickMarkdownAndIngest() {
-    const picked = await getWorkbenchApi().pickMarkdownFile();
-    if (!picked) return;
-    setPickedFilePath(picked.path);
-    setSourceMode("markdown");
-    setSourceText(picked.content);
-    await ingestProjectSource({ type: "markdown", content: picked.content });
-  }
-
-  async function handleEnhance() {
-    if (!selectedProjectId) return;
-    await withBusy("正在格式化 Markdown...", async () => {
-      const result = await getWorkbenchApi().enhanceContent({
-        projectId: selectedProjectId,
-        quotes: enhanceQuotes,
-        spacing: enhanceSpacing,
-        emphasis: enhanceEmphasis
-      });
-      setEnhancedPreview(result.text);
-      showToast("格式化完成");
-    });
-  }
-
-  async function handleTranslate(extraRequirements?: string) {
-    if (!selectedProjectId || !translationProviderId) return;
-    await withBusy("正在翻译内容", async () => {
-      const result = await getWorkbenchApi().translateProject({
-        projectId: selectedProjectId,
-        providerId: translationProviderId,
-        targetLanguage: translationLanguage,
-        mode: translationMode,
-        extraRequirements: extraRequirements?.trim() || undefined
-      });
-      const translated = await getWorkbenchApi().readTextFile(result.outputPath);
-      setTranslationPreview(translated);
-      setExportLanguage(translationLanguage);
-      await refreshBootstrap(selectedProjectId);
-      showToast("翻译完成");
-    });
-  }
-
-  async function handleGenerateVisual() {
-    if (!selectedProjectId) return;
-    setError("");
-    try {
-      setBusyLabel("正在准备提示词...");
-      const resolvedPreset = resolveVisualPreset(visualPreset);
-      setBusyLabel("图片生成中，通常需要 15-60 秒...");
-      const result = await getWorkbenchApi().generateVisual({
-        projectId: selectedProjectId,
-        kind: visualKind,
-        providerId: visualProviderId || undefined,
-        options: {
-          mood: resolvedPreset.mood,
-          style: resolvedPreset.style,
-          cardCount: Number.parseInt(visualCardCount, 10) || 6
-        }
-      });
-      setBusyLabel("正在保存结果...");
-      const prompt = await getWorkbenchApi().readTextFile(result.promptPath);
-      setVisualPromptPreview(prompt);
-      setVisualPreviewPath(result.previewPath);
-      setVisualImagePath(result.imagePath);
-      setVisualImagePaths(result.imagePaths);
-      await refreshBootstrap(selectedProjectId);
-      showToast("图片生成成功");
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      setError(humanizeErrorMessage(message));
-    } finally {
-      setBusyLabel("");
-    }
-  }
-
-  async function handleExportHtml() {
-    if (!selectedProjectId) return;
-    await withBusy("正在导出网页结果", async () => {
-      const result = await getWorkbenchApi().exportHtml({
-        projectId: selectedProjectId,
-        language: exportLanguage === "source" ? undefined : exportLanguage
-      });
-      setHtmlExportPath(result.outputPath);
-      await refreshBootstrap(selectedProjectId);
-      showToast("网页已导出");
-    });
-  }
-
-  const autoPublishSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function handleAutoPublishChange(enabled: boolean) {
-    const next = { ...settingsDraft, autoPublish: enabled };
-    setSettingsDraft(next);
-    if (autoPublishSaveTimer.current) clearTimeout(autoPublishSaveTimer.current);
-    autoPublishSaveTimer.current = setTimeout(() => {
-      void getWorkbenchApi().saveSettings(next);
-    }, 400);
-  }
-
-  async function handlePublishTo(platform: "x" | "wechat" | "weibo") {
-    const content = normalizedPreview.trim();
-    if (!content) return;
-
-    const platformConfig = {
-      x: {
-        url: "https://x.com/compose/post",
-        copy: content.slice(0, 280),
-        toast: "已复制内容（280 字限制），正在打开 X"
-      },
-      wechat: {
-        url: "https://mp.weixin.qq.com/",
-        copy: content,
-        toast: "已复制正文，正在打开微信公众号后台"
-      },
-      weibo: {
-        url: "https://weibo.com/",
-        copy: content.slice(0, 2000),
-        toast: "已复制内容，正在打开微博"
-      }
-    };
-
-    if (settingsDraft.autoPublish && selectedProjectId) {
-      showToast("正在连接浏览器并自动填写内容...");
-      try {
-        const result = await getWorkbenchApi().publishToPlatform({
-          projectId: selectedProjectId,
-          platform,
-          content,
-          imagePath: visualImagePath || undefined
-        });
-        if (result.mode === "cli") {
-          showToast("已在浏览器中自动填写，请检查后手动点击发布");
-          return;
-        }
-      } catch {
-        // fallthrough to V1
-      }
-    }
-
-    const cfg = platformConfig[platform];
-    await navigator.clipboard.writeText(cfg.copy);
-    await getWorkbenchApi().openExternal(cfg.url);
-    showToast(cfg.toast);
-  }
-
   async function handleCompressImage() {
     if (!visualImagePath) return;
     await withBusy("正在压缩图片...", async () => {
@@ -808,35 +517,6 @@ export function App() {
       setVisualImagePath(result.outputPath);
       showToast(`压缩完成，节省 ${saved}%`);
     });
-  }
-
-  async function handleSyncSkills() {
-    setIsSyncing(true);
-    try {
-      const result = await getWorkbenchApi().syncSkills();
-      setSkills(result.skills);
-      setLastSyncedAt(new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }));
-      showToast(`同步完成，共 ${result.count} 个技能`);
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      setError(humanizeErrorMessage(message));
-    } finally {
-      setIsSyncing(false);
-    }
-  }
-
-  async function handleRunSkill(skillId: string, projectId: string) {
-    setRunningSkillId(skillId);
-    setSkillProgress([]);
-    try {
-      await getWorkbenchApi().runSkill({ skillId, projectId });
-      showToast("技能运行完成");
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      setError(humanizeErrorMessage(message));
-    } finally {
-      setRunningSkillId(null);
-    }
   }
 
   async function handleGenerateSettingsTestImage() {
