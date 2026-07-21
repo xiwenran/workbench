@@ -26,10 +26,7 @@
 
 ## 待确认区（等用户裁决：还在做 / 已关闭 / 废弃归档）
 
-### V4 归档 — Studio Flow 全量视觉重构（搁置，形态切换至 V5）  [原文快照 →](roadmap/pending/v4-studio-flow-electron-legacy.md)
-- 缺什么: 全部子项均为 ⏸ 待启动，从未开始施工，无 commit 记录；标题已自陈「搁置」但未见正式关闭动作
-- 待裁决: 是否确认为历史设计方案归档（未实施，被 V5 形态切换直接取代）？
-- 建议: 建议确认为历史归档，仅保留 Studio Flow 视觉设计方案作参考，无需继续追踪
+（空——2026-07-21 用户裁决 V4 转历史归档，见已关闭区。）
 
 ---
 
@@ -51,6 +48,7 @@
 - V5-P4-4 发布组 + 设置页用户视角化 ✅ `727d5c2` — 验证: 四平台页浏览器实测通过（字数提示/复制/打开编辑器调用参数核对），设置页 20 余处文案人话化截图核对无遗留；非阻断遗留：产物带入正文接口、两处标签文案未人话化（不在本单文件范围，另行排期） [详情 →](roadmap/v5-p4-4-publish-group-settings.md)
 - V5-P4-5 清理旧流水线模块 + 端到端验证 ✅ `de99a6b` — 验证: 六个旧流水线模块 + 两个孤儿组件删除，App.tsx -324 行、styles.css -2109 行，core 80/80、web 组件 6/6、check/build 通过，/health 与 bootstrap 实测正常 [详情 →](roadmap/v5-p4-5-cleanup-legacy-pipeline.md)
 - V5-P4-8 设置页交互细化 ✅ `ea3291b` — 验证: Playwright 真实页面 15 项断言全过，core 80/80、check/build 通过，顺带根治全局 input 宽度拉宽 checkbox 的 CSS 坑 [详情 →](roadmap/v5-p4-8-settings-page-refinement.md)
+- V4 归档（Studio Flow 全量视觉重构，未实施） 已归档（验证豁免：全部子项从未施工、无 commit；用户 2026-07-21 裁决历史归档，视觉设计方案保留作参考，未来有需要可重新评估启动） [详情 →](roadmap/v4-studio-flow-electron-legacy.md)
 - V3 归档（UI 改进） ✅ `0a7c6bc`+`311db91` — 验证: P0-A/P0-B/P1/P2 全量完成（`0a7c6bc`），附加项（五大技能 quickPresets 补全、截图目录缺口修复、封面图「不指定」选项）收口至 `311db91` [详情 →](roadmap/v3-ui-improvements.md)
 - V2 归档（baoyu-skills 全量引入） ✅ `7005f26` — 验证: 冷眼审查 9 条修复完成，63/63 测试全绿，tag v2.0.0 [详情 →](roadmap/v2-baoyu-skills-full-adoption.md)
 - V1 归档（Content Workbench 完整实现） ✅ `40f1440` — 验证: 6 模块导航/项目创建/导入/整理/翻译/视觉生成/HTML导出完整实现，打包 内容工作台-1.0.0-arm64.dmg（214MB，ad-hoc 签名） [详情 →](roadmap/v1-content-workbench.md)
