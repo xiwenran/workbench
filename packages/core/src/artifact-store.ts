@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 
 export interface VisualArtifactGroup {
+  kind: "visual";
   /** `${skillName}::${timestamp}`，前端用作 key / 删除入参 */
   id: string;
   skillName: string;
@@ -22,6 +23,25 @@ export interface VisualArtifactGroup {
   imagePaths: string[];
   promptPaths: string[];
 }
+
+/** 文字工具产物（`text-tools/<tool>/` 下单个文件，见 workbench-service.ts 的 *Standalone 方法） */
+export interface TextToolArtifactItem {
+  kind: "text-tool";
+  /** `text-tool::${toolDir}::${fileName}`，前端用作 key / 删除入参 */
+  id: string;
+  /** 子目录名，如 translate / format / html / url-to-markdown / youtube / images */
+  toolDir: string;
+  fileName: string;
+  path: string;
+  /** 文件是否为图片（images/ 工具产物的压缩图），用于前端决定缩略图还是文件图标 */
+  isImage: boolean;
+  timestamp: number;
+}
+
+export type ProjectArtifactEntry = VisualArtifactGroup | TextToolArtifactItem;
+
+// 文件名末尾形如 `-1700000000000.ext` 的时间戳（各 *Standalone 方法统一用 `${prefix}-${Date.now()}.${ext}` 命名）
+const TRAILING_TIMESTAMP_RE = /-(\d{10,})\.[a-zA-Z0-9]+$/;
 
 const IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp|svg)$/i;
 // {skillName}-{timestamp}-{suffix}.{ext}
@@ -65,7 +85,7 @@ export async function listProjectVisualArtifacts(projectPath: string): Promise<V
     const key = `${skillName}::${timestamp}`;
     let group = groups.get(key);
     if (!group) {
-      group = { id: key, skillName, timestamp, imagePaths: [], promptPaths: [] };
+      group = { kind: "visual", id: key, skillName, timestamp, imagePaths: [], promptPaths: [] };
       groups.set(key, group);
     }
     return group;
@@ -96,6 +116,63 @@ export async function listProjectVisualArtifacts(projectPath: string): Promise<V
   }
 
   return Array.from(groups.values()).sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/** 列出某项目下全部文字工具产物（`text-tools/<tool>/` 下的文件），按时间倒序 */
+export async function listProjectTextToolArtifacts(projectPath: string): Promise<TextToolArtifactItem[]> {
+  const textToolsDir = path.join(projectPath, "text-tools");
+  let toolDirs: string[];
+  try {
+    const entries = await fs.readdir(textToolsDir, { withFileTypes: true });
+    toolDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+
+  const items: TextToolArtifactItem[] = [];
+  for (const toolDir of toolDirs) {
+    const dirPath = path.join(textToolsDir, toolDir);
+    let fileNames: string[];
+    try {
+      const entries = await fs.readdir(dirPath, { withFileTypes: true });
+      fileNames = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    } catch {
+      continue;
+    }
+
+    for (const fileName of fileNames) {
+      const filePath = path.join(dirPath, fileName);
+      const trailingMatch = fileName.match(TRAILING_TIMESTAMP_RE);
+      let timestamp: number;
+      if (trailingMatch) {
+        timestamp = Number.parseInt(trailingMatch[1]!, 10);
+      } else {
+        const stat = await fs.stat(filePath);
+        timestamp = stat.mtimeMs;
+      }
+
+      items.push({
+        kind: "text-tool",
+        id: `text-tool::${toolDir}::${fileName}`,
+        toolDir,
+        fileName,
+        path: filePath,
+        isImage: IMAGE_EXT_RE.test(fileName),
+        timestamp
+      });
+    }
+  }
+
+  return items.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/** 历史记录页数据源：合并内容做图产物（visuals/）与文字工具产物（text-tools/），按时间倒序 */
+export async function listProjectArtifacts(projectPath: string): Promise<ProjectArtifactEntry[]> {
+  const [visuals, textTools] = await Promise.all([
+    listProjectVisualArtifacts(projectPath),
+    listProjectTextToolArtifacts(projectPath)
+  ]);
+  return [...visuals, ...textTools].sort((a, b) => b.timestamp - a.timestamp);
 }
 
 export interface TrashArtifactFilesResult {

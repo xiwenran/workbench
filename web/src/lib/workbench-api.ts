@@ -23,7 +23,7 @@ import type {
   PickedDirectory,
   BootstrapState,
   ProjectGroup,
-  VisualArtifactGroup
+  ProjectArtifactEntry
 } from "../shared/contracts.js";
 
 // Re-export types from contracts so App.tsx can import from one place
@@ -32,7 +32,7 @@ export type {
   ProjectGroup,
   PickedSourceFile,
   PickedDirectory,
-  VisualArtifactGroup
+  ProjectArtifactEntry
 } from "../shared/contracts.js";
 
 // ── 内部 fetch helper ────────────────────────────────────────────────
@@ -225,8 +225,8 @@ export const workbenchApi = {
 
   // ── 历史记录（内容做图产物） ──────────────────────────────────────
 
-  async listProjectArtifacts(projectId: string): Promise<VisualArtifactGroup[]> {
-    const result = await api<{ artifacts: VisualArtifactGroup[] }>(
+  async listProjectArtifacts(projectId: string): Promise<ProjectArtifactEntry[]> {
+    const result = await api<{ artifacts: ProjectArtifactEntry[] }>(
       "GET", `/api/projects/${projectId}/artifacts`
     );
     return result.artifacts;

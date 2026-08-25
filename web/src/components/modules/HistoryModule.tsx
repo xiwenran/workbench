@@ -1,25 +1,44 @@
 /**
- * 历史记录 模块（P4-6 第二单）
+ * 历史记录 模块（P4-6 第二单，P4-9 扩展文字工具产物）
  *
  * 把「内容做图」工具页原来的「历史产物」横条 + 「生成记录」文字条
  * 合并成独立的统一历史页：列出当前项目全部生成产物，按时间倒序，
  * 支持单条删除（移入废纸篓，非真删除）。
  *
- * 数据源：packages/core/src/artifact-store.ts 直接扫描
- * `{project.path}/visuals/` 目录（内容做图实际落盘的产物），
- * 不新造存储体系。
+ * 数据源：packages/core/src/artifact-store.ts 合并扫描
+ * `{project.path}/visuals/`（内容做图产物）与
+ * `{project.path}/text-tools/<tool>/`（文字工具产物），不新造存储体系。
+ * 图片类（含文字工具里的图片压缩产物）显示缩略图，其余文字类
+ * （.md/.html/.txt 等）显示文件图标 + 文件名 + 工具名 + 时间。
  */
 import { useEffect, useState } from "react";
 
 import type { BootstrapState } from "../../shared/contracts.js";
-import type { VisualArtifactGroup } from "../../lib/workbench-api.js";
+import type { ProjectArtifactEntry } from "../../lib/workbench-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
+import { TEXT_TOOLS } from "./TextToolsModule.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 
 function toolFor(skillName: string) {
   return CONTENT_CREATION_TOOLS.find((tool) => tool.skillName === skillName);
+}
+
+// text-tools/<toolDir> 与 TEXT_TOOLS 展示信息（icon/name）的映射
+// （磁盘目录名见 workbench-service.ts 的 *Standalone 方法：translate/format/html/url-to-markdown/youtube/images）
+const TEXT_TOOL_DIR_KIND: Record<string, (typeof TEXT_TOOLS)[number]["kind"]> = {
+  translate: "translate",
+  format: "format",
+  html: "html",
+  "url-to-markdown": "url2md",
+  youtube: "youtube",
+  images: "compress"
+};
+
+function textToolFor(toolDir: string) {
+  const kind = TEXT_TOOL_DIR_KIND[toolDir];
+  return TEXT_TOOLS.find((tool) => tool.kind === kind);
 }
 
 function formatTime(timestamp: number) {
@@ -40,9 +59,9 @@ export interface HistoryModuleProps {
 }
 
 export function HistoryModule(props: HistoryModuleProps) {
-  const [items, setItems] = useState<VisualArtifactGroup[]>([]);
+  const [items, setItems] = useState<ProjectArtifactEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [pendingDelete, setPendingDelete] = useState<VisualArtifactGroup | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ProjectArtifactEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const currentProjectName =
@@ -74,22 +93,31 @@ export function HistoryModule(props: HistoryModuleProps) {
     if (!pendingDelete) return;
     setDeleting(true);
     try {
+      const paths =
+        pendingDelete.kind === "visual"
+          ? [...pendingDelete.imagePaths, ...pendingDelete.promptPaths]
+          : [pendingDelete.path];
       const result = await getWorkbenchApi().trashProjectArtifact({
         projectId: props.selectedProjectId,
-        paths: [...pendingDelete.imagePaths, ...pendingDelete.promptPaths]
+        paths
       });
       const trashedSet = new Set(result.trashed);
       setItems((current) =>
         current
           .map((item) => {
             if (item.id !== pendingDelete.id) return item;
+            if (item.kind === "text-tool") return item;
             return {
               ...item,
               imagePaths: item.imagePaths.filter((p) => !trashedSet.has(p)),
               promptPaths: item.promptPaths.filter((p) => !trashedSet.has(p))
             };
           })
-          .filter((item) => item.imagePaths.length > 0 || item.promptPaths.length > 0)
+          .filter((item) => {
+            if (item.id !== pendingDelete.id) return true;
+            if (item.kind === "text-tool") return !trashedSet.has(item.path);
+            return item.imagePaths.length > 0 || item.promptPaths.length > 0;
+          })
       );
       if (result.failed.length > 0) {
         props.onError(
@@ -140,6 +168,35 @@ export function HistoryModule(props: HistoryModuleProps) {
       ) : (
         <ul className="history-list">
           {items.map((item) => {
+            if (item.kind === "text-tool") {
+              const tool = textToolFor(item.toolDir);
+              return (
+                <li key={item.id} className="history-row">
+                  <div className="history-row__thumb">
+                    {item.isImage ? (
+                      <img src={toFileUrl(item.path)} alt={item.fileName} />
+                    ) : (
+                      <span className="history-row__thumb-icon">📄</span>
+                    )}
+                  </div>
+                  <div className="history-row__body">
+                    <span className="history-row__tool">
+                      {tool?.icon ?? "📄"} {tool?.name ?? item.toolDir} · {item.fileName}
+                    </span>
+                    <span className="history-row__time">{formatTime(item.timestamp)}</span>
+                  </div>
+                  <span className="history-row__status">已完成</span>
+                  <button
+                    type="button"
+                    className="studio-btn-ghost-sm history-row__delete"
+                    onClick={() => setPendingDelete(item)}
+                  >
+                    删除
+                  </button>
+                </li>
+              );
+            }
+
             const tool = toolFor(item.skillName);
             const thumbPath = item.imagePaths[0];
             const failed = item.imagePaths.length === 0;

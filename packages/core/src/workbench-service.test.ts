@@ -722,10 +722,14 @@ test("WorkbenchService.listProjectArtifacts 列出项目 visuals 目录下的产
   const artifacts = await service.listProjectArtifacts(project.id);
 
   assert.equal(artifacts.length, 2);
-  assert.equal(artifacts[0]?.skillName, "baoyu-xhs-images");
-  assert.equal(artifacts[0]?.timestamp, 1700000000001);
-  assert.equal(artifacts[1]?.skillName, "baoyu-cover-image");
-  assert.equal(artifacts[1]?.timestamp, 1700000000000);
+  const first = artifacts[0];
+  const second = artifacts[1];
+  assert.equal(first?.kind, "visual");
+  assert.equal(second?.kind, "visual");
+  assert.equal(first?.kind === "visual" ? first.skillName : undefined, "baoyu-xhs-images");
+  assert.equal(first?.timestamp, 1700000000001);
+  assert.equal(second?.kind === "visual" ? second.skillName : undefined, "baoyu-cover-image");
+  assert.equal(second?.timestamp, 1700000000000);
 });
 
 test("WorkbenchService.trashProjectArtifact 把产物移入废纸篓，并从磁盘移除", async () => {
@@ -765,6 +769,70 @@ test("WorkbenchService.trashProjectArtifact 把产物移入废纸篓，并从磁
   assert.equal(trashEntries.length, 2);
 });
 
+test("WorkbenchService.listProjectArtifacts 同时列出 text-tools 文字工具产物，并支持删除", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "文字工具历史项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const translateDir = path.join(project.path, "text-tools", "translate");
+  await fs.mkdir(translateDir, { recursive: true });
+  const translatePath = path.join(translateDir, "translate-1700000000002.md");
+  await fs.writeFile(translatePath, "已翻译内容", "utf8");
+
+  const artifacts = await service.listProjectArtifacts(project.id);
+  assert.equal(artifacts.length, 1);
+  const textItem = artifacts[0];
+  assert.equal(textItem?.kind, "text-tool");
+  if (textItem?.kind === "text-tool") {
+    assert.equal(textItem.toolDir, "translate");
+    assert.equal(textItem.fileName, "translate-1700000000002.md");
+    assert.equal(textItem.isImage, false);
+    assert.equal(textItem.timestamp, 1700000000002);
+  }
+
+  const trashDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-trash-"));
+  const result = await service.trashProjectArtifact({
+    projectId: project.id,
+    paths: [translatePath],
+    trashDir
+  });
+  assert.equal(result.trashed.length, 1);
+  assert.equal(result.failed.length, 0);
+  await assert.rejects(fs.stat(translatePath));
+
+  const artifactsAfter = await service.listProjectArtifacts(project.id);
+  assert.equal(artifactsAfter.length, 0);
+});
+
+test("WorkbenchService.trashProjectArtifact 拒绝 text-tools 下嵌套子目录的路径（只放行直接子目录）", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+
+  const project = await service.createProject({
+    name: "文字工具嵌套越界项目",
+    primaryLanguage: "zh-CN"
+  });
+
+  const nestedDir = path.join(project.path, "text-tools", "translate", "nested");
+  await fs.mkdir(nestedDir, { recursive: true });
+  const nestedPath = path.join(nestedDir, "sneaky.md");
+  await fs.writeFile(nestedPath, "content", "utf8");
+
+  await assert.rejects(
+    () => service.trashProjectArtifact({ projectId: project.id, paths: [nestedPath] }),
+    /不在 visuals 或 text-tools 子目录内/
+  );
+
+  const stillStat = await fs.stat(nestedPath);
+  assert.equal(stillStat.isFile(), true);
+});
+
 test("WorkbenchService.trashProjectArtifact 拒绝删除项目文件夹之外的路径", async () => {
   const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
   const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
@@ -789,7 +857,7 @@ test("WorkbenchService.trashProjectArtifact 拒绝删除项目文件夹之外的
   assert.equal(stillStat.isFile(), true);
 });
 
-test("WorkbenchService.trashProjectArtifact 拒绝项目内非 visuals 子目录下的路径", async () => {
+test("WorkbenchService.trashProjectArtifact 拒绝项目内非 visuals/text-tools 子目录下的路径", async () => {
   const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
   const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
   const service = new WorkbenchService({ appDataDir, projectsRoot });
@@ -804,7 +872,7 @@ test("WorkbenchService.trashProjectArtifact 拒绝项目内非 visuals 子目录
 
   await assert.rejects(
     () => service.trashProjectArtifact({ projectId: project.id, paths: [contentPath] }),
-    /不在 visuals 目录内/
+    /不在 visuals 或 text-tools 子目录内/
   );
 
   // 项目内非 visuals 路径未被误删

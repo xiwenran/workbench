@@ -137,7 +137,7 @@ export function buildProviderPreset(
 }
 
 export function buildImageProviderPreset(
-  template: "google-gemini" | "openai-compatible" | "volcano-ark",
+  template: "openai-compatible" | "volcano-ark",
   index: number
 ): ImageProviderSecretConfig {
   if (template === "volcano-ark") {
@@ -148,18 +148,6 @@ export function buildImageProviderPreset(
       endpoint: "https://ark.cn-beijing.volces.com/api/plan/v3",
       apiKey: "",
       model: "doubao-seedream-5.0-lite",
-      size: "1536x1024"
-    };
-  }
-
-  if (template === "google-gemini") {
-    return {
-      id: `image-provider-${index + 1}`,
-      kind: "google-images",
-      label: "Google 官方出图",
-      endpoint: "https://generativelanguage.googleapis.com/v1beta",
-      apiKey: "",
-      model: "gemini-3-pro-image-preview",
       size: "1536x1024"
     };
   }

@@ -7,7 +7,7 @@ import type {
   SkillCatalog,
   TaskRecord,
   VendoredSkillStatus,
-  VisualArtifactGroup
+  ProjectArtifactEntry
 } from "@core/index.js";
 import type { SkillRunProgress, WorkbenchSkill } from "@core/skill-types.js";
 
@@ -128,8 +128,8 @@ export interface WorkbenchApi {
     task: TaskRecord;
   }>;
   listVisualCatalogs(): Promise<SkillCatalog[]>;
-  // ── 历史记录（内容做图产物） ────────────────────────────────────
-  listProjectArtifacts(projectId: string): Promise<VisualArtifactGroup[]>;
+  // ── 历史记录（内容做图产物 + 文字工具产物） ──────────────────────
+  listProjectArtifacts(projectId: string): Promise<ProjectArtifactEntry[]>;
   trashProjectArtifact(input: {
     projectId: string;
     paths: string[];
@@ -201,7 +201,7 @@ export interface WorkbenchApi {
   offSkillProgress(callback: (progress: SkillRunProgress) => void): void;
 }
 
-export type { ProjectGroup, WorkbenchSkill, SkillRunProgress, VisualArtifactGroup };
+export type { ProjectGroup, WorkbenchSkill, SkillRunProgress, ProjectArtifactEntry };
 
 export type ProjectStage =
   | "empty"

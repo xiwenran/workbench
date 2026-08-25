@@ -59,15 +59,12 @@ export function SettingsEditor(props: {
     template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) => void;
   onApplyImageProviderPreset: (
-    template: "google-gemini" | "openai-compatible" | "volcano-ark"
+    template: "openai-compatible" | "volcano-ark"
   ) => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
-  onImagineRunnerChange: (patch: Partial<NonNullable<AppSettings["imagineRunner"]>>) => void;
-  onExtensionChange: (index: number, url: string) => void;
   onAddProvider: () => void;
   onAddImageProvider: () => void;
-  onAddExtension: () => void;
   onRemoveProvider: (index: number) => void;
   onRemoveImageProvider: (index: number) => void;
 }) {

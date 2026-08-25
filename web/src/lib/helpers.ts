@@ -26,7 +26,7 @@ export function humanizeErrorMessage(message: string) {
 }
 
 export function imageKindLabel(kind: ImageProviderSecretConfig["kind"]) {
-  return kind === "google-images" ? "Google Gemini" : "通用出图接口";
+  return kind === "google-images" ? "Google Gemini" : "通用出图服务";
 }
 
 export function providerKindLabel(kind: ProviderSecretConfig["kind"]) {
@@ -46,7 +46,7 @@ export function providerKindLabel(kind: ProviderSecretConfig["kind"]) {
     return "Codex 订阅（本机）";
   }
 
-  return "通用 AI 接口";
+  return "通用 AI 服务";
 }
 
 export function defaultProviderLabel(provider: ProviderSecretConfig, index: number) {

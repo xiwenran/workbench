@@ -17,9 +17,7 @@ import {
   buildProviderPreset,
   defaultSettingsDraft,
   EMPTY_SETTINGS,
-  extensionTemplate,
   imageProviderTemplate,
-  imagineRunnerTemplate,
   initialImageProviderId,
   initialProviderId,
   providerTemplate
@@ -497,7 +495,7 @@ export function App() {
   }
 
   function applyImageProviderPreset(
-    template: "google-gemini" | "openai-compatible" | "volcano-ark"
+    template: "openai-compatible" | "volcano-ark"
   ) {
     const nextProvider = {
       ...buildImageProviderPreset(template, 0),
@@ -545,24 +543,6 @@ export function App() {
     setSettingsDraft((current) => ({
       ...current,
       imageProviders: current.imageProviders.map((p, i) => (i === index ? { ...p, ...patch } : p))
-    }));
-  }
-
-  function updateImagineRunner(patch: Partial<NonNullable<AppSettings["imagineRunner"]>>) {
-    setSettingsDraft((current) => ({
-      ...current,
-      imagineRunner: {
-        ...(current.imagineRunner ??
-          imagineRunnerTemplate(current.projectRoot || bootstrap?.settings.projectRoot || "")),
-        ...patch
-      }
-    }));
-  }
-
-  function updateExtension(index: number, url: string) {
-    setSettingsDraft((current) => ({
-      ...current,
-      extensions: current.extensions.map((e, i) => (i === index ? { ...e, url } : e))
     }));
   }
 
@@ -875,8 +855,6 @@ export function App() {
               onApplyImageProviderPreset={applyImageProviderPreset}
               onProviderChange={updateProvider}
               onImageProviderChange={updateImageProvider}
-              onImagineRunnerChange={updateImagineRunner}
-              onExtensionChange={updateExtension}
               onAddProvider={() =>
                 setSettingsDraft((current) => ({
                   ...current,
@@ -890,12 +868,6 @@ export function App() {
                     ...current.imageProviders,
                     imageProviderTemplate(current.imageProviders.length + 1)
                   ]
-                }))
-              }
-              onAddExtension={() =>
-                setSettingsDraft((current) => ({
-                  ...current,
-                  extensions: [...current.extensions, extensionTemplate(current.extensions.length + 1)]
                 }))
               }
               onRemoveProvider={removeProvider}
