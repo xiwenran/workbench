@@ -3,6 +3,7 @@ import type {
   ImageProvider,
   ImageProviderSecretConfig
 } from "./types.js";
+import { createCodexImageProvider } from "./codex-image-provider.js";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -40,6 +41,10 @@ export function createImageProvider(
   config: ImageProviderSecretConfig,
   fetchImpl: FetchLike = fetch
 ): ImageProvider {
+  if (config.kind === "codex-cli") {
+    return createCodexImageProvider(config);
+  }
+
   ensureApiKey(config);
   if (config.kind === "google-images") {
     const baseUrl = normalizeBaseUrl(

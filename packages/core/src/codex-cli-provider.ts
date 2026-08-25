@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import type { ChatProvider, ChatRequest, ChatResponse, ProviderSecretConfig } from "./types.js";
 
 /** 动态探测 codex 可执行路径：优先 which，找不到再用默认路径（对齐 claude-cli-provider 的探测逻辑） */
-function resolveCodexBin(): string {
+export function resolveCodexBin(): string {
   if (process.env["CODEX_CLI_PATH"]) {
     return process.env["CODEX_CLI_PATH"];
   }

@@ -27,7 +27,7 @@ export interface ProviderConfig {
 
 export interface ImageProviderConfig {
   id: string;
-  kind: "openai-images" | "google-images";
+  kind: "openai-images" | "google-images" | "codex-cli";
   hasCredential: boolean;
 }
 
@@ -42,7 +42,7 @@ export interface ProviderSecretConfig {
 
 export interface ImageProviderSecretConfig {
   id: string;
-  kind: "openai-images" | "google-images";
+  kind: "openai-images" | "google-images" | "codex-cli";
   label: string;
   endpoint?: string;
   apiKey?: string;

@@ -59,7 +59,7 @@ export function SettingsEditor(props: {
     template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) => void;
   onApplyImageProviderPreset: (
-    template: "openai-compatible" | "volcano-ark"
+    template: "openai-compatible" | "volcano-ark" | "codex-cli"
   ) => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
@@ -223,6 +223,9 @@ export function SettingsEditor(props: {
             </button>
           </div>
           <div className="artifact-list">
+            <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("codex-cli")}>
+              一键填 Codex 本机订阅
+            </button>
             <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("volcano-ark")}>
               一键填 火山方舟出图
             </button>
@@ -230,9 +233,10 @@ export function SettingsEditor(props: {
               一键填通用出图服务
             </button>
           </div>
-          <p className="muted">推荐先选择模板，再填一下连接密码（API Key）。大多数情况下，其他字段不用自己猜着填；用 OpenAI 官方出图，选「通用出图服务」模板，把服务网址填成 https://api.openai.com/v1 即可。</p>
+          <p className="muted">推荐先选择模板，再填一下连接密码（API Key）。大多数情况下，其他字段不用自己猜着填；用 OpenAI 官方出图，选「通用出图服务」模板，把服务网址填成 https://api.openai.com/v1 即可；用「Codex 本机订阅」不需要填任何密码。</p>
           {props.settingsDraft.imageProviders.map((provider, index) => {
             const isGoogle = provider.kind === "google-images";
+            const isCodexCli = provider.kind === "codex-cli";
             const imageModelOptions = isVolcanoEndpoint(provider.endpoint) ? IMAGE_MODEL_OPTIONS_VOLCANO : IMAGE_MODEL_OPTIONS_GENERIC;
             return (
               <div key={`${provider.id}-${index}`} className="provider-card single-column">
@@ -249,50 +253,61 @@ export function SettingsEditor(props: {
                     )}
                   </div>
                 </div>
-                <p className="muted">连接名称会自动处理，通常你只需要选好服务、选一下图片版本、填一下连接密码（API Key）。</p>
+                <p className="muted">
+                  {isCodexCli
+                    ? "连接名称会自动处理，选好服务即可，不需要再填其他内容。"
+                    : "连接名称会自动处理，通常你只需要选好服务、选一下图片版本、填一下连接密码（API Key）。"}
+                </p>
                 <div className="provider-form-grid">
                   <label className="field-label">
                     用哪家出图服务
                     <select value={provider.kind} onChange={(event) => props.onImageProviderChange(index, { kind: event.target.value as ImageProviderSecretConfig["kind"] })}>
                       <option value="openai-images">通用出图服务</option>
                       <option value="google-images">Google 官方出图</option>
+                      <option value="codex-cli">Codex 订阅（用本机 Codex）</option>
                     </select>
                   </label>
-                  {isGoogle ? (
-                    <label className="field-label">
-                      图片版本
-                      <input value={provider.model ?? ""} onChange={(event) => props.onImageProviderChange(index, { model: event.target.value })} placeholder="例如: gemini-3-pro-image-preview" />
-                    </label>
+                  {isCodexCli ? (
+                    <p className="muted" style={{ gridColumn: "1 / -1" }}>直接用你电脑上已登录的 Codex 账号出图，不用再填密码、不用选图片版本或图片大小。请确认你已经在电脑终端（Terminal）里登录过 Codex（能运行 `codex` 命令）。</p>
                   ) : (
-                    <SelectOrCustomField
-                      label="图片版本"
-                      value={provider.model ?? ""}
-                      options={imageModelOptions}
-                      onChange={(value) => props.onImageProviderChange(index, { model: value })}
-                      placeholder="例如: gpt-image-1"
-                    />
+                    <>
+                      {isGoogle ? (
+                        <label className="field-label">
+                          图片版本
+                          <input value={provider.model ?? ""} onChange={(event) => props.onImageProviderChange(index, { model: event.target.value })} placeholder="例如: gemini-3-pro-image-preview" />
+                        </label>
+                      ) : (
+                        <SelectOrCustomField
+                          label="图片版本"
+                          value={provider.model ?? ""}
+                          options={imageModelOptions}
+                          onChange={(value) => props.onImageProviderChange(index, { model: value })}
+                          placeholder="例如: gpt-image-1"
+                        />
+                      )}
+                      <SelectOrCustomField
+                        label="图片大小"
+                        value={provider.size ?? ""}
+                        options={IMAGE_SIZE_OPTIONS}
+                        onChange={(value) => props.onImageProviderChange(index, { size: value })}
+                        placeholder="例如: 1536x1024"
+                        wide
+                      />
+                      <label className="field-label wide">
+                        服务网址（选填）
+                        <input value={provider.endpoint ?? ""} onChange={(event) => props.onImageProviderChange(index, { endpoint: event.target.value })} placeholder={isGoogle ? "例如: https://generativelanguage.googleapis.com/v1beta" : "没有特殊需求可以留空"} />
+                      </label>
+                      <label className="field-label wide">
+                        连接密码（API Key）
+                        <input
+                          type="password"
+                          value={provider.apiKey ?? ""}
+                          onChange={(event) => props.onImageProviderChange(index, { apiKey: event.target.value })}
+                          placeholder="填入后仅保存在本机"
+                        />
+                      </label>
+                    </>
                   )}
-                  <SelectOrCustomField
-                    label="图片大小"
-                    value={provider.size ?? ""}
-                    options={IMAGE_SIZE_OPTIONS}
-                    onChange={(value) => props.onImageProviderChange(index, { size: value })}
-                    placeholder="例如: 1536x1024"
-                    wide
-                  />
-                  <label className="field-label wide">
-                    服务网址（选填）
-                    <input value={provider.endpoint ?? ""} onChange={(event) => props.onImageProviderChange(index, { endpoint: event.target.value })} placeholder={isGoogle ? "例如: https://generativelanguage.googleapis.com/v1beta" : "没有特殊需求可以留空"} />
-                  </label>
-                  <label className="field-label wide">
-                    连接密码（API Key）
-                    <input
-                      type="password"
-                      value={provider.apiKey ?? ""}
-                      onChange={(event) => props.onImageProviderChange(index, { apiKey: event.target.value })}
-                      placeholder="填入后仅保存在本机"
-                    />
-                  </label>
                   {provider.kind === "openai-images" && (
                     <label className="field-label wide checkbox-field">
                       <input

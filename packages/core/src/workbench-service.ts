@@ -187,12 +187,17 @@ function escapeXml(input: string) {
 }
 
 function buildImagineRunnerEnv(imageProvider: {
-  kind: "openai-images" | "google-images";
+  kind: "openai-images" | "google-images" | "codex-cli";
   apiKey?: string;
   endpoint?: string;
   model?: string;
   useChatEndpoint?: boolean;
 }) {
+  // codex-cli 直接由 codex-image-provider 处理，不经 imagineRunner CLI，无需注入环境变量
+  if (imageProvider.kind === "codex-cli") {
+    return {};
+  }
+
   if (imageProvider.kind === "google-images") {
     return {
       GOOGLE_API_KEY: imageProvider.apiKey,

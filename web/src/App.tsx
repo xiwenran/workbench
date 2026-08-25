@@ -325,14 +325,27 @@ export function App() {
       const sanitized: AppSettings = {
         projectRoot: settingsDraft.projectRoot.trim(),
         providers: settingsDraft.providers
-          .filter((p) => (p.apiKey ?? "").trim() || p.model?.trim() || p.endpoint?.trim())
+          .filter(
+            (p) =>
+              p.kind === "claude-cli" ||
+              p.kind === "codex-cli" ||
+              (p.apiKey ?? "").trim() ||
+              p.model?.trim() ||
+              p.endpoint?.trim()
+          )
           .map((p, i) => ({
             ...p,
             id: p.id.trim() || `provider-${i + 1}`,
             label: defaultProviderLabel(p, i)
           })),
         imageProviders: settingsDraft.imageProviders
-          .filter((p) => (p.apiKey ?? "").trim() || p.model?.trim() || p.endpoint?.trim())
+          .filter(
+            (p) =>
+              p.kind === "codex-cli" ||
+              (p.apiKey ?? "").trim() ||
+              p.model?.trim() ||
+              p.endpoint?.trim()
+          )
           .map((p, i) => ({
             ...p,
             id: p.id.trim() || `image-provider-${i + 1}`,
@@ -495,12 +508,20 @@ export function App() {
   }
 
   function applyImageProviderPreset(
-    template: "openai-compatible" | "volcano-ark"
+    template: "openai-compatible" | "volcano-ark" | "codex-cli"
   ) {
-    const nextProvider = {
-      ...buildImageProviderPreset(template, 0),
-      id: createDraftImageProviderId()
-    };
+    const nextProvider: ImageProviderSecretConfig =
+      template === "codex-cli"
+        ? {
+            id: createDraftImageProviderId(),
+            kind: "codex-cli",
+            label: "Codex 本机订阅",
+            model: ""
+          }
+        : {
+            ...buildImageProviderPreset(template, 0),
+            id: createDraftImageProviderId()
+          };
     setSettingsDraft((current) => {
       const nextProviders = [...current.imageProviders];
       nextProviders[0] = nextProvider;

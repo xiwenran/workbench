@@ -26,7 +26,9 @@ export function humanizeErrorMessage(message: string) {
 }
 
 export function imageKindLabel(kind: ImageProviderSecretConfig["kind"]) {
-  return kind === "google-images" ? "Google Gemini" : "通用出图服务";
+  if (kind === "google-images") return "Google Gemini";
+  if (kind === "codex-cli") return "Codex 订阅（本机）";
+  return "通用出图服务";
 }
 
 export function providerKindLabel(kind: ProviderSecretConfig["kind"]) {
@@ -64,5 +66,7 @@ export function providerReady(provider?: ProviderSecretConfig | null) {
 }
 
 export function imageProviderReady(provider?: ImageProviderSecretConfig | null) {
-  return Boolean(provider?.apiKey?.trim()) && Boolean(provider?.model?.trim());
+  if (!provider) return false;
+  if (provider.kind === "codex-cli") return true;
+  return Boolean(provider.apiKey?.trim()) && Boolean(provider.model?.trim());
 }
