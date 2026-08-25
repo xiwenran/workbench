@@ -265,3 +265,49 @@ test("ProjectSelector 删除按钮会先弹警示确认，再调用 onDeleteProj
 
   await view.cleanup();
 });
+
+test("ProjectSelector 平铺模式将缺失项目灰显并只提供移出列表", async () => {
+  const bootstrap = createBootstrap();
+  bootstrap.projects[1] = { ...bootstrap.projects[1]!, status: "missing" };
+  const removedIds: string[] = [];
+
+  const view = await render(
+    <ProjectSelector
+      bootstrap={bootstrap}
+      selectedProjectId="p1"
+      newProjectName=""
+      onSelectProject={() => undefined}
+      onNewProjectNameChange={() => undefined}
+      onCreateProject={() => undefined}
+      onRemoveProject={(id) => removedIds.push(id)}
+      onDeleteProject={() => undefined}
+      variant="flat"
+    />
+  );
+
+  const missingItem = Array.from(view.host.querySelectorAll(".project-selector__item")).find((item) =>
+    item.textContent?.includes("项目二")
+  );
+  assert.ok(missingItem?.classList.contains("is-missing"));
+  assert.match(missingItem.textContent ?? "", /文件夹已不存在，可移出列表/);
+  assert.equal(missingItem.querySelector('[aria-label="删除项目二"]'), null);
+
+  const missingMainButton = missingItem.querySelector(".project-selector__item-main") as HTMLButtonElement;
+  assert.equal(missingMainButton.disabled, true);
+
+  const removeButton = missingItem.querySelector('[aria-label="移出列表项目二"]');
+  assert.ok(removeButton);
+  await act(async () => {
+    click(removeButton, view.window);
+  });
+  const confirmButton = Array.from(view.window.document.body.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "确认移出"
+  );
+  assert.ok(confirmButton);
+  await act(async () => {
+    click(confirmButton, view.window);
+  });
+  assert.deepEqual(removedIds, ["p2"]);
+
+  await view.cleanup();
+});

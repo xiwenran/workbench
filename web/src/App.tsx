@@ -822,6 +822,7 @@ export function App() {
           {activeModule === "publish-tools" && (
             <PublishToolsModule
               activeKind={publishPlatform}
+              selectedProjectId={selectedProjectId}
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
             />

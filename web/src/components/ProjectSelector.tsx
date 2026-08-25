@@ -73,17 +73,21 @@ export function ProjectSelector(props: ProjectSelectorProps) {
 
           {projects.length > 0 ? (
             <div className="project-selector__list">
-              {projects.map((p) => (
+              {projects.map((p) => {
+                const isMissing = p.status === "missing";
+                return (
                 <div
                   key={p.id}
-                  className={`project-selector__item${p.id === props.selectedProjectId ? " is-active" : ""}`}
+                  className={`project-selector__item${p.id === props.selectedProjectId ? " is-active" : ""}${isMissing ? " is-missing" : ""}`}
                 >
                   <button
                     type="button"
                     className="project-selector__item-main"
+                    disabled={isMissing}
                     onClick={() => props.onSelectProject(p.id)}
                   >
                     <span className="project-selector__item-name">{p.name}</span>
+                    {isMissing && <span className="project-selector__missing-note">文件夹已不存在，可移出列表</span>}
                     {p.id === props.selectedProjectId && (
                       <span className="project-selector__item-badge">当前</span>
                     )}
@@ -115,7 +119,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
                         移出列表
                       </button>
                     )}
-                    {props.onDeleteProject && (
+                    {props.onDeleteProject && !isMissing && (
                       <button
                         type="button"
                         className="project-selector__action-btn project-selector__action-btn--danger"
@@ -131,7 +135,8 @@ export function ProjectSelector(props: ProjectSelectorProps) {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className="project-selector__empty">还没有项目，点 + 新建</p>

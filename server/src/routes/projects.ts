@@ -106,6 +106,22 @@ export function createProjectsRouter(svc: WorkbenchService) {
     return c.json({ artifacts });
   });
 
+  // ── 发布文字产物 ──────────────────────────────────────────────────
+  app.get("/projects/:projectId/text-tool-artifacts", async (c) => {
+    const projectId = c.req.param("projectId");
+    const artifacts = await svc.listProjectTextToolArtifacts(projectId);
+    return c.json({ artifacts });
+  });
+
+  // 发布正文仅通过项目作用域读取文字产物；不复用通用文件读取入口。
+  app.get("/projects/:projectId/text-tool-artifacts/read", async (c) => {
+    const projectId = c.req.param("projectId");
+    const filePath = c.req.query("path");
+    if (!filePath) return c.json({ error: "path required" }, 400);
+    const content = await svc.readProjectTextToolArtifact(projectId, filePath);
+    return c.text(content);
+  });
+
   app.post("/projects/:projectId/artifacts/trash", async (c) => {
     const projectId = c.req.param("projectId");
     const body = await c.req.json();

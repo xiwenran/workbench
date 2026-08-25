@@ -64,6 +64,9 @@ test("ProjectStore can search and mark a missing project path", async () => {
   await fs.rm(alpha.path, { recursive: true, force: true });
   const refreshed = await store.refreshProject(alpha.id);
   assert.equal(refreshed.status, "missing");
+
+  const listedAfterFolderRemoved = await store.listProjects({ query: "alpha" });
+  assert.equal(listedAfterFolderRemoved[0]?.status, "missing");
 });
 
 test("ProjectStore.removeProject 只移除索引，保留项目目录", async () => {

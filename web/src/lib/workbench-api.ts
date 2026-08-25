@@ -16,6 +16,7 @@
  */
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
+import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
 import type {
@@ -110,6 +111,14 @@ export const workbenchApi = {
       "POST",
       `/api/projects/${input.projectId}/trash`
     );
+  },
+
+  async listProjectTextToolArtifacts(projectId: string): Promise<TextToolArtifactItem[]> {
+    const result = await api<{ artifacts: TextToolArtifactItem[] }>(
+      "GET",
+      `/api/projects/${projectId}/text-tool-artifacts`
+    );
+    return result.artifacts;
   },
 
   // ── Groups ─────────────────────────────────────────────────────────
@@ -372,6 +381,14 @@ export const workbenchApi = {
    */
   async readTextFile(filePath: string): Promise<string> {
     const res = await fetch(`/api/system/file?path=${encodeURIComponent(filePath)}`);
+    if (!res.ok) throw new Error(`File not found: ${filePath}`);
+    return res.text();
+  },
+
+  async readProjectTextToolArtifact(projectId: string, filePath: string): Promise<string> {
+    const res = await fetch(
+      `/api/projects/${projectId}/text-tool-artifacts/read?path=${encodeURIComponent(filePath)}`
+    );
     if (!res.ok) throw new Error(`File not found: ${filePath}`);
     return res.text();
   },

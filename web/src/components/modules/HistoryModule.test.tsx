@@ -100,6 +100,7 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
   const originalList = workbenchApi.listProjectArtifacts;
   workbenchApi.listProjectArtifacts = async () => [
     {
+      kind: "visual",
       id: "baoyu-xhs-images::2000",
       skillName: "baoyu-xhs-images",
       timestamp: 2000,
@@ -107,6 +108,7 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
       promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-xhs-images-2000-1.md"]
     },
     {
+      kind: "visual",
       id: "baoyu-cover-image::1000",
       skillName: "baoyu-cover-image",
       timestamp: 1000,
@@ -149,6 +151,7 @@ test("HistoryModule 删除一条记录：先弹确认，确认后调用 trashPro
   const originalTrash = workbenchApi.trashProjectArtifact;
   workbenchApi.listProjectArtifacts = async () => [
     {
+      kind: "visual",
       id: "baoyu-cover-image::1000",
       skillName: "baoyu-cover-image",
       timestamp: 1000,

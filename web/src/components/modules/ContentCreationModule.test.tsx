@@ -36,7 +36,10 @@ const catalog: SkillCatalog = {
       label: "色调",
       required: true,
       default: "warm",
-      options: [{ value: "warm", label: "暖调" }]
+      options: [
+        { value: "warm", label: "暖调" },
+        { value: "cool", label: "冷调" }
+      ]
     }
   ],
   basePromptFile: "prompt.md",
@@ -51,7 +54,7 @@ const catalog: SkillCatalog = {
       id: "preset-no-image",
       label: "无图预设",
       description: "没有专属截图",
-      dimensions: { type: "hero", palette: "warm" }
+      dimensions: { type: "hero", palette: "cool" }
     }
   ]
 };
@@ -152,6 +155,23 @@ function setupDom() {
   return { window, host };
 }
 
+async function render(ui: React.ReactNode) {
+  const { window, host } = setupDom();
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(ui);
+  });
+  return {
+    window,
+    host,
+    cleanup: async () => {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  };
+}
+
 async function flush() {
   await act(async () => {
     await Promise.resolve();
@@ -162,37 +182,33 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
   workbenchApi.listVisualCatalogs = async () => [catalog];
 
-  const { host } = setupDom();
-  const root = createRoot(host);
-
-  await act(async () => {
-    root.render(
-      <ContentCreationModule
-        bootstrap={createBootstrap()}
-        selectedProjectId="p1"
-        visualKind="cover"
-        visualProviderId="img-1"
-        visualImagePath=""
-        visualImagePaths={[]}
-        visualPreviewPath=""
-        visualPromptPreview=""
-        articleContext=""
-        catalogDimensions={{}}
-        catalogAspectRatios={{}}
-        onSelectProject={() => undefined}
-        onVisualKindChange={() => undefined}
-        onCatalogDimensionChange={() => undefined}
-        onCatalogDimensionsBulkSet={() => undefined}
-        onCatalogAspectRatioChange={() => undefined}
-        onClearCatalogDimensions={() => undefined}
-        onCatalogVisualGenerated={() => undefined}
-        onShowToast={() => undefined}
-        onError={() => undefined}
-        onBusyChange={() => undefined}
-        onCompressImage={() => undefined}
-      />
-    );
-  });
+  const view = await render(
+    <ContentCreationModule
+      bootstrap={createBootstrap()}
+      selectedProjectId="p1"
+      visualKind="cover"
+      visualProviderId="img-1"
+      visualImagePath=""
+      visualImagePaths={[]}
+      visualPreviewPath=""
+      visualPromptPreview=""
+      articleContext=""
+      catalogDimensions={{}}
+      catalogAspectRatios={{}}
+      onSelectProject={() => undefined}
+      onVisualKindChange={() => undefined}
+      onCatalogDimensionChange={() => undefined}
+      onCatalogDimensionsBulkSet={() => undefined}
+      onCatalogAspectRatioChange={() => undefined}
+      onClearCatalogDimensions={() => undefined}
+      onCatalogVisualGenerated={() => undefined}
+      onShowToast={() => undefined}
+      onError={() => undefined}
+      onBusyChange={() => undefined}
+      onCompressImage={() => undefined}
+    />
+  );
+  const { window, host } = view;
 
   await flush();
   await flush();
@@ -279,8 +295,6 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   assert.ok(canvas.querySelector(".cc-preview-placeholder"));
   assert.match(canvas.textContent ?? "", /配置出图服务后，点「开始生成」/);
 
-  await act(async () => {
-    root.unmount();
-  });
+  await view.cleanup();
   workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
 });

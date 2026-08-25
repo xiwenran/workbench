@@ -39,8 +39,10 @@ import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
 import { runCatalogVisual } from "./visual-skill-runner.js";
 import {
   listProjectArtifacts as listProjectArtifactEntries,
+  listProjectTextToolArtifacts,
   trashArtifactFiles,
-  type ProjectArtifactEntry
+  type ProjectArtifactEntry,
+  type TextToolArtifactItem
 } from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
@@ -1178,6 +1180,38 @@ export class WorkbenchService {
   async listProjectArtifacts(projectId: string): Promise<ProjectArtifactEntry[]> {
     const project = await this.getProject(projectId);
     return listProjectArtifactEntries(project.path);
+  }
+
+  /** 列出当前项目 text-tools 下可带入发布正文的文本产物。 */
+  async listProjectTextToolArtifacts(projectId: string): Promise<TextToolArtifactItem[]> {
+    const project = await this.getProject(projectId);
+    const artifacts = await listProjectTextToolArtifacts(project.path);
+    return artifacts.filter((artifact) => /\.(md|txt)$/i.test(artifact.fileName));
+  }
+
+  /** 读取当前项目 text-tools 中的文字产物，并拒绝符号链接或路径解析后的越界访问。 */
+  async readProjectTextToolArtifact(projectId: string, filePath: string): Promise<string> {
+    const project = await this.getProject(projectId);
+    const textToolsDir = await fs.realpath(path.join(project.path, "text-tools"));
+    const resolvedFilePath = path.resolve(filePath);
+    const realFilePath = await fs.realpath(resolvedFilePath);
+    const relative = path.relative(textToolsDir, realFilePath);
+
+    if (
+      relative === "" ||
+      relative.startsWith("..") ||
+      path.isAbsolute(relative) ||
+      !/\.(md|txt)$/i.test(resolvedFilePath) ||
+      !/\.(md|txt)$/i.test(realFilePath)
+    ) {
+      throw new Error("只能读取当前项目 text-tools 中的 Markdown 或文本产物");
+    }
+
+    const stat = await fs.stat(realFilePath);
+    if (!stat.isFile()) {
+      throw new Error("只能读取文字产物文件");
+    }
+    return fs.readFile(realFilePath, "utf8");
   }
 
   /**

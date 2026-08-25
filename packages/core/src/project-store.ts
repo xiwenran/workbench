@@ -189,7 +189,11 @@ export class ProjectStore {
     }
 
     sql += " ORDER BY updated_at DESC";
-    return this.#db.prepare(sql).all(...params) as unknown as ProjectRecord[];
+    const projects = this.#db.prepare(sql).all(...params) as unknown as ProjectRecord[];
+
+    // 仅在读取项目列表时核验一次目录状态，避免僵尸索引仍被当作可用项目。
+    // 不做后台扫描；真实文件夹恢复前的状态以数据库记录为准。
+    return Promise.all(projects.map((project) => this.refreshProject(project.id)));
   }
 
   async getProject(id: string): Promise<ProjectRecord> {

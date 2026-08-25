@@ -5722,6 +5722,27 @@ details pre {
   font-weight: 500;
 }
 
+.project-selector__item.is-missing {
+  color: var(--studio-text-muted);
+  opacity: 0.68;
+}
+
+.project-selector__item.is-missing:hover {
+  background: transparent;
+  color: var(--studio-text-muted);
+}
+
+.project-selector__item-main:disabled {
+  cursor: not-allowed;
+}
+
+.project-selector__missing-note {
+  margin-left: auto;
+  color: var(--studio-danger);
+  font-size: 11px;
+  font-weight: 400;
+}
+
 .project-selector__item-main {
   min-width: 0;
   display: flex;

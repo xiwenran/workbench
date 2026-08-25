@@ -7,15 +7,10 @@
  * 四个平台：小红书 / 公众号 / 微博 / X。
  * 每个平台页：标题+正文输入 → 复制标题/复制正文/复制全部 → 打开对应平台编辑器（window.open）。
  *
- * 发现清单（未做）：
- * - 「从当前项目产物带入」原计划做成下拉选择项目 text-tools/、visuals/ 目录下的文件填充正文，
- *   但现有后端只提供 /api/system/file?path=...（读单个已知路径的文件）和
- *   /api/projects/:id/artifacts（仅扫描 visuals/ 目录的图片产物，见 packages/core/src/artifact-store.ts），
- *   没有「列出项目目录下任意文件」的接口，无法在前端枚举 text-tools/ 产物文件名。
- *   按派单要求「没有就只做纯输入框」，本组四个平台页均为纯文本输入，不做产物下拉。
- *   如需支持，需要新增后端接口（如 GET /api/projects/:id/files?dir=text-tools），超出本单允许改动范围（不许动 server/）。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { TextToolArtifactItem } from "@core/artifact-store.js";
+import { workbenchApi } from "../../lib/workbench-api.js";
 
 export type PublishPlatform = "xiaohongshu" | "wechat" | "weibo" | "x";
 
@@ -74,13 +69,22 @@ async function copyToClipboard(text: string, onCopied: () => void) {
 
 export interface PublishToolsModuleProps {
   activeKind: PublishPlatform;
+  selectedProjectId: string;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
 }
 
 export function PublishToolsModule(props: PublishToolsModuleProps) {
   const tool = PUBLISH_TOOLS.find((t) => t.kind === props.activeKind) ?? PUBLISH_TOOLS[0]!;
-  return <PlatformTool key={tool.kind} tool={tool} onShowToast={props.onShowToast} onError={props.onError} />;
+  return (
+    <PlatformTool
+      key={tool.kind}
+      tool={tool}
+      selectedProjectId={props.selectedProjectId}
+      onShowToast={props.onShowToast}
+      onError={props.onError}
+    />
+  );
 }
 
 function countLabel(current: number, limit: number | undefined, unit: string) {
@@ -91,12 +95,48 @@ function countLabel(current: number, limit: number | undefined, unit: string) {
 
 function PlatformTool(props: {
   tool: (typeof PUBLISH_TOOLS)[number];
+  selectedProjectId: string;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
 }) {
   const { tool } = props;
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [artifacts, setArtifacts] = useState<TextToolArtifactItem[]>([]);
+  const [selectedArtifactPath, setSelectedArtifactPath] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setArtifacts([]);
+    setSelectedArtifactPath("");
+    if (!props.selectedProjectId) return () => {
+      active = false;
+    };
+
+    void workbenchApi
+      .listProjectTextToolArtifacts(props.selectedProjectId)
+      .then((items) => {
+        if (active) setArtifacts(items);
+      })
+      .catch((cause) => {
+        if (active) props.onError(cause instanceof Error ? cause.message : String(cause));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [props.selectedProjectId, props.onError]);
+
+  async function handleArtifactSelect(filePath: string) {
+    setSelectedArtifactPath(filePath);
+    if (!filePath) return;
+    try {
+      const content = await workbenchApi.readProjectTextToolArtifact(props.selectedProjectId, filePath);
+      setBody(content);
+    } catch (cause) {
+      props.onError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
 
   const hasTitleField = tool.titleLimit !== undefined || tool.kind !== "x";
   const titleOverLimit = tool.titleLimit !== undefined && title.length > tool.titleLimit;
@@ -147,6 +187,23 @@ function PlatformTool(props: {
               </span>
             </label>
           )}
+
+          <label className="cc-params__field-label">
+            文字产物
+            <select
+              className="tt-select"
+              value={selectedArtifactPath}
+              onChange={(event) => void handleArtifactSelect(event.target.value)}
+              disabled={!props.selectedProjectId}
+            >
+              <option value="">选择当前项目的文字产物…</option>
+              {artifacts.map((artifact) => (
+                <option key={artifact.id} value={artifact.path}>
+                  {artifact.toolDir} / {artifact.fileName}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <label className="cc-params__field-label">
             正文

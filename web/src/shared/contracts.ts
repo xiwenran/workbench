@@ -9,6 +9,7 @@ import type {
   VendoredSkillStatus,
   ProjectArtifactEntry
 } from "@core/index.js";
+import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillRunProgress, WorkbenchSkill } from "@core/skill-types.js";
 
 export interface BootstrapState {
@@ -130,6 +131,7 @@ export interface WorkbenchApi {
   listVisualCatalogs(): Promise<SkillCatalog[]>;
   // ── 历史记录（内容做图产物 + 文字工具产物） ──────────────────────
   listProjectArtifacts(projectId: string): Promise<ProjectArtifactEntry[]>;
+  listProjectTextToolArtifacts(projectId: string): Promise<TextToolArtifactItem[]>;
   trashProjectArtifact(input: {
     projectId: string;
     paths: string[];
@@ -182,6 +184,7 @@ export interface WorkbenchApi {
   pickMarkdownFile(): Promise<PickedSourceFile | null>;
   pickProjectDirectory(): Promise<PickedDirectory | null>;
   readTextFile(filePath: string): Promise<string>;
+  readProjectTextToolArtifact(projectId: string, filePath: string): Promise<string>;
   revealPath(filePath: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   importVendoredBaoyuSkills(sourceRoot: string): Promise<{

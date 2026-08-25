@@ -11,7 +11,7 @@
     "web"
   ],
   "scripts": {
-    "test": "node --import tsx --test \"packages/**/*.test.ts\"",
+    "test": "node --import tsx --test $(find packages web/src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\))",
     "check": "tsc -p tsconfig.json --noEmit",
     "dev:server": "node --import tsx server/src/index.ts",
     "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",
