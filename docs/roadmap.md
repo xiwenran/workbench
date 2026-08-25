@@ -9,11 +9,11 @@
 ## 当前主线状态
 
 ### [V5-P4] 界面信息架构重做（当前焦点）  [详情 →](roadmap/v5-p4-3-text-tools-group.md)（P4-3，其余子项详情见对应已关闭条目链接）
-- 当前阶段: P4-1 新导航壳层、P4-2 内容做图组仍在重做中（2026-07-10 用户验收未通过后二次调整）；P4-6 信息架构简化已重做完成，待用户验收（commit 1e13c42）
-- 一句话现状: P4-3/P4-4/P4-5/P4-8 已关闭；P4-1/P4-2 重做中 + P4-6 待验收；整体等用户三件自测收官
-- 阻塞: 等用户三件自测——①P4-1/P4-2/P4-6 整体界面终验；②设置页「AI 服务→出图引擎→一键填 火山方舟出图」填 API Key 真跑一张图；③YouTube 字幕真实网络自测
-- 最近验证: 2026-07-12 P4-8 Playwright 15 项断言全过 + core 80/80 + check/build 通过，/health 正常
-- commit hash: `ea3291b`（P4-8，最新一次验证提交；P4-1/P4-2 初版见 `b5580b3`，已被用户驳回重做）
+- 当前阶段: P4-9 积压缺口补齐施工中（历史页覆盖 text-tools/ 产物 + 三项清理，验证档位：低）；P4-1/P4-2/P4-6 界面待用户终验
+- 一句话现状: P4-3/4/5/7/8 与出图假成功修复均已关闭；P4-9 在做；整体等用户三件自测收官
+- 阻塞: 等用户三件自测——①P4-1/P4-2/P4-6 整体界面终验；②设置页「AI 服务→出图引擎→一键填 火山方舟出图」填 API Key 并**点保存设置**后真跑一张图；③YouTube 字幕真实网络自测
+- 最近验证: 2026-07-12 假成功修复 curl 真机验证（修复前 200+空产物 → 修复后 500+真实错误），core 80/80、check/build 通过
+- commit hash: `66c9596`（P4-1/P4-2 初版见 `b5580b3`，已被用户驳回重做）
 
 ### [V5-P2-2] baoyu 出图中转站接入
 - 当前阶段: 代码已实现（commit `bbcd430`），待用户配置中转站 key 后端到端自测
@@ -47,7 +47,9 @@
 - V5-P4-3 文字工具组 ✅ `6e469c1` — 验证: 翻译/整理排版/转HTML/网页转MD/图片压缩五项真机验证通过，产物落项目 text-tools/；非阻断遗留：YouTube 字幕待用户真实网络自测（已归入 V5-P4 当前主线自测清单）、claude-cli 偶发泄漏全局规则文本（修复单已派） [详情 →](roadmap/v5-p4-3-text-tools-group.md)
 - V5-P4-4 发布组 + 设置页用户视角化 ✅ `727d5c2` — 验证: 四平台页浏览器实测通过（字数提示/复制/打开编辑器调用参数核对），设置页 20 余处文案人话化截图核对无遗留；非阻断遗留：产物带入正文接口、两处标签文案未人话化（不在本单文件范围，另行排期） [详情 →](roadmap/v5-p4-4-publish-group-settings.md)
 - V5-P4-5 清理旧流水线模块 + 端到端验证 ✅ `de99a6b` — 验证: 六个旧流水线模块 + 两个孤儿组件删除，App.tsx -324 行、styles.css -2109 行，core 80/80、web 组件 6/6、check/build 通过，/health 与 bootstrap 实测正常 [详情 →](roadmap/v5-p4-5-cleanup-legacy-pipeline.md)
-- V5-P4-8 设置页交互细化 ✅ `ea3291b` — 验证: Playwright 真实页面 15 项断言全过，core 80/80、check/build 通过，顺带根治全局 input 宽度拉宽 checkbox 的 CSS 坑 [详情 →](roadmap/v5-p4-8-settings-page-refinement.md)
+- V5-P4-7 验收反馈第二轮（六项） ✅ `e36eb39` — 验证: 浏览器实测六项全过（默认落地内容做图/封面图色调映射真图/删官方模板/项目管理平铺/AI 服务合并/火山改 Agent Plan 端点防套餐外扣费），core 80/80、check/build 通过 [详情 →](roadmap/v5-p4-7-acceptance-feedback-round2.md)
+- V5-P4-8 设置页交互细化 ✅ `ea3291b` — 验证: Playwright 真实页面 15 项断言全过，core 80/80、check/build 通过，顺带根治全局 input 宽度拉宽 checkbox 的 CSS 坑（注：本单为纯 UI 低风险改动，写断言脚本属超配，后续同类只需截图核对） [详情 →](roadmap/v5-p4-8-settings-page-refinement.md)
+- V5 出图「假成功」根治 ✅ `66c9596` — 验证: curl 真机对照——修复前 HTTP 200+空产物+错误藏在响应里，修复后 HTTP 500+真实错误冒泡到前端；同款漏洞的 runVendoredSkill 一并补 [详情 →](roadmap/v5-fake-success-fix.md)
 - V4 归档（Studio Flow 全量视觉重构，未实施） 已归档（验证豁免：全部子项从未施工、无 commit；用户 2026-07-21 裁决历史归档，视觉设计方案保留作参考，未来有需要可重新评估启动） [详情 →](roadmap/v4-studio-flow-electron-legacy.md)
 - V3 归档（UI 改进） ✅ `0a7c6bc`+`311db91` — 验证: P0-A/P0-B/P1/P2 全量完成（`0a7c6bc`），附加项（五大技能 quickPresets 补全、截图目录缺口修复、封面图「不指定」选项）收口至 `311db91` [详情 →](roadmap/v3-ui-improvements.md)
 - V2 归档（baoyu-skills 全量引入） ✅ `7005f26` — 验证: 冷眼审查 9 条修复完成，63/63 测试全绿，tag v2.0.0 [详情 →](roadmap/v2-baoyu-skills-full-adoption.md)
