@@ -24,6 +24,7 @@ import {
 } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
+import { ImportModule } from "./components/modules/ImportModule.js";
 import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
 import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
@@ -43,6 +44,7 @@ type NavGroup = "content-creation" | "ai-image" | "text-tools" | "settings";
 /** 各分组下的子页面 */
 type AppModule =
   | "settings"
+  | "ingest"             // 内容导入（补齐 P4-5 误删的入口）
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
   | "ai-image"           // AI 出图（占位）
@@ -615,6 +617,15 @@ export function App() {
         <div className="nav-rail__groups">
           <p className="nav-rail__section-label">功能</p>
 
+          {/* 内容导入：内容做图/文字工具的前置步骤，补齐 P4-5 误删的入口 */}
+          <button
+            className={`nav-rail__group-btn${activeModule === "ingest" ? " is-active" : ""}`}
+            onClick={() => setActiveModule("ingest")}
+          >
+            <span className="nav-rail__group-icon">📥</span>
+            <span className="nav-rail__group-label">内容导入</span>
+          </button>
+
           {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
           <div className="cc-sidebar__section">
             <p className="nav-rail__group-title">🎨 内容做图</p>
@@ -760,6 +771,18 @@ export function App() {
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" key={activeModule}>
 
+          {/* 内容导入：补齐 P4-5 误删的入口 */}
+          {activeModule === "ingest" && (
+            <ImportModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              onShowToast={showToast}
+              onError={(msg) => setError(humanizeErrorMessage(msg))}
+              onBusyChange={setBusyLabel}
+              onImported={() => void hydrateProjectPreview(selectedProjectId, bootstrap)}
+            />
+          )}
+
           {/* 内容做图（P4-2，做实） */}
           {activeModule === "content-creation" && (
             <ContentCreationModule
@@ -842,6 +865,7 @@ export function App() {
           {/* 发布（P4-4，做实） */}
           {activeModule === "publish-tools" && (
             <PublishToolsModule
+              bootstrap={bootstrap}
               activeKind={publishPlatform}
               selectedProjectId={selectedProjectId}
               onShowToast={showToast}

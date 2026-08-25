@@ -10,6 +10,8 @@
  */
 import { useEffect, useState } from "react";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
+import type { BootstrapState } from "../../shared/contracts.js";
+import { isProjectMissing, MISSING_PROJECT_HINT } from "../../lib/helpers.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
 
 export type PublishPlatform = "xiaohongshu" | "wechat" | "weibo" | "x";
@@ -68,6 +70,7 @@ async function copyToClipboard(text: string, onCopied: () => void) {
 }
 
 export interface PublishToolsModuleProps {
+  bootstrap: BootstrapState | null;
   activeKind: PublishPlatform;
   selectedProjectId: string;
   onShowToast: (msg: string) => void;
@@ -76,11 +79,13 @@ export interface PublishToolsModuleProps {
 
 export function PublishToolsModule(props: PublishToolsModuleProps) {
   const tool = PUBLISH_TOOLS.find((t) => t.kind === props.activeKind) ?? PUBLISH_TOOLS[0]!;
+  const projectMissing = isProjectMissing(props.bootstrap, props.selectedProjectId);
   return (
     <PlatformTool
       key={tool.kind}
       tool={tool}
       selectedProjectId={props.selectedProjectId}
+      projectMissing={projectMissing}
       onShowToast={props.onShowToast}
       onError={props.onError}
     />
@@ -96,6 +101,7 @@ function countLabel(current: number, limit: number | undefined, unit: string) {
 function PlatformTool(props: {
   tool: (typeof PUBLISH_TOOLS)[number];
   selectedProjectId: string;
+  projectMissing: boolean;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
 }) {
@@ -109,7 +115,7 @@ function PlatformTool(props: {
     let active = true;
     setArtifacts([]);
     setSelectedArtifactPath("");
-    if (!props.selectedProjectId) return () => {
+    if (!props.selectedProjectId || props.projectMissing) return () => {
       active = false;
     };
 
@@ -125,7 +131,7 @@ function PlatformTool(props: {
     return () => {
       active = false;
     };
-  }, [props.selectedProjectId, props.onError]);
+  }, [props.selectedProjectId, props.projectMissing, props.onError]);
 
   async function handleArtifactSelect(filePath: string) {
     setSelectedArtifactPath(filePath);
@@ -194,7 +200,7 @@ function PlatformTool(props: {
               className="tt-select"
               value={selectedArtifactPath}
               onChange={(event) => void handleArtifactSelect(event.target.value)}
-              disabled={!props.selectedProjectId}
+              disabled={!props.selectedProjectId || props.projectMissing}
             >
               <option value="">选择当前项目的文字产物…</option>
               {artifacts.map((artifact) => (
@@ -250,7 +256,11 @@ function PlatformTool(props: {
         <section className="cc-stage__action-bar">
           <div className="cc-stage__action-bar-main">
             <div className="cc-params__actions">
-              <button className="studio-btn-primary-lg" disabled={!tool.editorUrl} onClick={handleOpenEditor}>
+              <button
+                className="studio-btn-primary-lg"
+                disabled={!tool.editorUrl || (Boolean(props.selectedProjectId) && props.projectMissing)}
+                onClick={handleOpenEditor}
+              >
                 {tool.editorLabel}
               </button>
               <div className="cc-params__secondary">
@@ -276,6 +286,9 @@ function PlatformTool(props: {
             <p className="cc-params__hint">
               内容整理复制 + 一键打开平台编辑器，粘贴发布需要手动完成，本工具不做自动发布。
             </p>
+            {props.selectedProjectId && props.projectMissing && (
+              <p className="cc-params__hint">{MISSING_PROJECT_HINT}</p>
+            )}
           </div>
         </section>
       </main>

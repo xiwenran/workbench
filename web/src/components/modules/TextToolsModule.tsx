@@ -8,7 +8,13 @@
 import { useState, type ReactNode } from "react";
 
 import type { BootstrapState } from "../../shared/contracts.js";
-import { defaultProviderLabel, providerKindLabel, toFileUrl } from "../../lib/helpers.js";
+import {
+  defaultProviderLabel,
+  isProjectMissing,
+  MISSING_PROJECT_HINT,
+  providerKindLabel,
+  toFileUrl
+} from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 
 export type TextToolKind = "translate" | "format" | "html" | "url2md" | "youtube" | "compress";
@@ -69,7 +75,7 @@ export interface TextToolsModuleProps {
 }
 
 export function TextToolsModule(props: TextToolsModuleProps) {
-  const hasProject = Boolean(props.selectedProjectId);
+  const hasProject = Boolean(props.selectedProjectId) && !isProjectMissing(props.bootstrap, props.selectedProjectId);
   const providerOptions = buildProviderOptions(props.bootstrap);
 
   switch (props.activeKind) {
@@ -258,7 +264,13 @@ function TranslateTool(
           >
             {loading ? "翻译中…" : "开始翻译"}
           </button>
-          {!props.hasProject && <p className="cc-params__hint">需要先选择一个项目</p>}
+          {!props.hasProject && (
+            <p className="cc-params__hint">
+              {props.selectedProjectId && isProjectMissing(props.bootstrap, props.selectedProjectId)
+                ? MISSING_PROJECT_HINT
+                : "需要先选择一个项目"}
+            </p>
+          )}
         </>
       }
     />
@@ -325,7 +337,13 @@ function FormatTool(
           >
             {loading ? "整理中…" : "开始整理"}
           </button>
-          {!props.hasProject && <p className="cc-params__hint">需要先选择一个项目</p>}
+          {!props.hasProject && (
+            <p className="cc-params__hint">
+              {props.selectedProjectId && isProjectMissing(props.bootstrap, props.selectedProjectId)
+                ? MISSING_PROJECT_HINT
+                : "需要先选择一个项目"}
+            </p>
+          )}
         </>
       }
     />
@@ -388,7 +406,13 @@ function HtmlTool(props: TextToolsModuleProps & { hasProject: boolean }) {
           >
             {loading ? "转换中…" : "转换为 HTML"}
           </button>
-          {!props.hasProject && <p className="cc-params__hint">需要先选择一个项目</p>}
+          {!props.hasProject && (
+            <p className="cc-params__hint">
+              {props.selectedProjectId && isProjectMissing(props.bootstrap, props.selectedProjectId)
+                ? MISSING_PROJECT_HINT
+                : "需要先选择一个项目"}
+            </p>
+          )}
         </>
       }
     />
@@ -453,7 +477,13 @@ function UrlToMarkdownTool(props: TextToolsModuleProps & { hasProject: boolean }
           >
             {loading ? "抓取中…" : "抓取并转换"}
           </button>
-          {!props.hasProject && <p className="cc-params__hint">需要先选择一个项目</p>}
+          {!props.hasProject && (
+            <p className="cc-params__hint">
+              {props.selectedProjectId && isProjectMissing(props.bootstrap, props.selectedProjectId)
+                ? MISSING_PROJECT_HINT
+                : "需要先选择一个项目"}
+            </p>
+          )}
         </>
       }
     />
@@ -520,7 +550,13 @@ function YoutubeTool(props: TextToolsModuleProps & { hasProject: boolean }) {
           >
             {loading ? "提取中…" : "提取字幕"}
           </button>
-          {!props.hasProject && <p className="cc-params__hint">需要先选择一个项目</p>}
+          {!props.hasProject && (
+            <p className="cc-params__hint">
+              {props.selectedProjectId && isProjectMissing(props.bootstrap, props.selectedProjectId)
+                ? MISSING_PROJECT_HINT
+                : "需要先选择一个项目"}
+            </p>
+          )}
         </>
       }
     />
@@ -599,7 +635,13 @@ function CompressTool(props: TextToolsModuleProps & { hasProject: boolean }) {
           >
             {loading ? "压缩中…" : "开始压缩"}
           </button>
-          {!props.hasProject && <p className="cc-params__hint">需要先选择一个项目</p>}
+          {!props.hasProject && (
+            <p className="cc-params__hint">
+              {props.selectedProjectId && isProjectMissing(props.bootstrap, props.selectedProjectId)
+                ? MISSING_PROJECT_HINT
+                : "需要先选择一个项目"}
+            </p>
+          )}
         </>
       }
     />

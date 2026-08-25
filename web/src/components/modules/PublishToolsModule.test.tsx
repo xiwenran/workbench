@@ -7,6 +7,32 @@ import { parseHTML } from "linkedom";
 
 import { PublishToolsModule } from "./PublishToolsModule.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
+import type { BootstrapState } from "../../shared/contracts.js";
+
+function missingBootstrap(): BootstrapState {
+  return {
+    settings: { projectRoot: "/projects", providers: [], imageProviders: [], extensions: [] },
+    environment: {
+      tools: {
+        bun: { installed: false, path: "" },
+        node: { installed: true, path: "/usr/bin/node" },
+        chrome: { installed: false, path: "" }
+      },
+      providers: { readyCount: 0, totalCount: 0, items: [] },
+      imageProviders: { readyCount: 0, totalCount: 0, items: [] },
+      overall: { readyForOnboarding: true }
+    },
+    projects: [{ id: "p1", name: "项目一", path: "/projects/one", status: "missing", primaryLanguage: "zh-CN", createdAt: "", updatedAt: "", lastOpenedAt: "" }],
+    groups: [],
+    screenshotBase: "",
+    tasks: [],
+    extensions: [],
+    vendoredSkills: {
+      baoyuImageGen: { available: false, kind: "cli", entryPath: "", isStub: false, layout: { scripts: false, prompts: false, references: false } },
+      baoyuImagine: { available: false, kind: "cli", entryPath: "", isStub: false, layout: { scripts: false, prompts: false, references: false } }
+    }
+  };
+}
 
 function setupDom() {
   const { window } = parseHTML("<html><body></body></html>");
@@ -60,6 +86,7 @@ test("PublishToolsModule 选择当前项目文字产物后仅填入正文", asyn
   await act(async () => {
     root.render(
       <PublishToolsModule
+        bootstrap={null}
         activeKind="xiaohongshu"
         selectedProjectId="p1"
         onShowToast={() => undefined}
@@ -87,4 +114,25 @@ test("PublishToolsModule 选择当前项目文字产物后仅填入正文", asyn
   await act(async () => root.unmount());
   workbenchApi.listProjectTextToolArtifacts = originalList;
   workbenchApi.readProjectTextToolArtifact = originalRead;
+});
+
+test("PublishToolsModule 当前项目文件夹不存在时禁用打开平台编辑器并提示切换项目", async () => {
+  const { host } = setupDom();
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(
+      <PublishToolsModule
+        bootstrap={missingBootstrap()}
+        activeKind="xiaohongshu"
+        selectedProjectId="p1"
+        onShowToast={() => undefined}
+        onError={(message) => assert.fail(message)}
+      />
+    );
+  });
+
+  const button = host.querySelector(".studio-btn-primary-lg") as HTMLButtonElement;
+  assert.ok(button.disabled);
+  assert.match(host.textContent ?? "", /当前项目的文件夹已不存在，请到设置 → 项目管理切换或新建项目/);
+  await act(async () => root.unmount());
 });

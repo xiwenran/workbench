@@ -298,3 +298,46 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   await view.cleanup();
   workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
 });
+
+test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提示切换项目", async () => {
+  const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
+  workbenchApi.listVisualCatalogs = async () => [catalog];
+  const bootstrap = createBootstrap();
+  bootstrap.projects[0]!.status = "missing";
+
+  const view = await render(
+    <ContentCreationModule
+      bootstrap={bootstrap}
+      selectedProjectId="p1"
+      visualKind="cover"
+      visualProviderId="img-1"
+      visualImagePath=""
+      visualImagePaths={[]}
+      visualPreviewPath=""
+      visualPromptPreview=""
+      articleContext=""
+      catalogDimensions={{}}
+      catalogAspectRatios={{}}
+      onSelectProject={() => undefined}
+      onVisualKindChange={() => undefined}
+      onCatalogDimensionChange={() => undefined}
+      onCatalogDimensionsBulkSet={() => undefined}
+      onCatalogAspectRatioChange={() => undefined}
+      onClearCatalogDimensions={() => undefined}
+      onCatalogVisualGenerated={() => undefined}
+      onShowToast={() => undefined}
+      onError={() => undefined}
+      onBusyChange={() => undefined}
+      onCompressImage={() => undefined}
+    />
+  );
+  await flush();
+  await flush();
+
+  const button = view.host.querySelector(".studio-btn-primary-lg") as HTMLButtonElement;
+  assert.ok(button.disabled);
+  assert.match(view.host.textContent ?? "", /当前项目的文件夹已不存在，请到设置 → 项目管理切换或新建项目/);
+
+  await view.cleanup();
+  workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
+});

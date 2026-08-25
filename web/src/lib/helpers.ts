@@ -1,4 +1,5 @@
 import type { ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
+import type { BootstrapState } from "../shared/contracts.js";
 
 export type AppTab = "library" | "content" | "translate" | "visual" | "exports" | "settings";
 export type SettingsSection = "workspace" | "llm" | "image" | "runner" | "vendor" | "extensions";
@@ -70,3 +71,12 @@ export function imageProviderReady(provider?: ImageProviderSecretConfig | null) 
   if (provider.kind === "codex-cli") return true;
   return Boolean(provider.apiKey?.trim()) && Boolean(provider.model?.trim());
 }
+
+/** 当前项目文件夹是否已不存在（僵尸项目），判定复用项目管理页已有的 ProjectRecord.status 字段。 */
+export function isProjectMissing(bootstrap: BootstrapState | null, projectId: string) {
+  if (!projectId) return false;
+  const project = bootstrap?.projects.find((p) => p.id === projectId);
+  return project?.status === "missing";
+}
+
+export const MISSING_PROJECT_HINT = "当前项目的文件夹已不存在，请到设置 → 项目管理切换或新建项目。";

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
-import { toFileUrl } from "../../lib/helpers.js";
+import { isProjectMissing, MISSING_PROJECT_HINT, toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { VisualCatalogForm } from "../VisualCatalogForm.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
@@ -227,6 +227,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   );
 
   const hasProject = Boolean(props.selectedProjectId);
+  const projectMissing = isProjectMissing(props.bootstrap, props.selectedProjectId);
   const imageProviders = props.bootstrap?.settings.imageProviders ?? [];
   const hasMultiImages = props.visualImagePaths.length > 1;
 
@@ -269,7 +270,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   }
 
   async function runGenerate() {
-    if (!currentCatalog || !hasProject) return;
+    if (!currentCatalog || !hasProject || projectMissing) return;
     const missing = validate(currentCatalog, dimensionValues);
     if (missing.length) {
       props.onError(`请补齐必填项：${missing.join("、")}`);
@@ -302,7 +303,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   }
 
   function handleGenerate() {
-    if (!currentCatalog || !hasProject) return;
+    if (!currentCatalog || !hasProject || projectMissing) return;
     const estimated = estimateImageCount(currentCatalog, dimensionValues);
     if (estimated > 3) {
       setConfirmGenerateCount(estimated);
@@ -492,7 +493,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             <div className="cc-params__actions">
               <button
                 className="studio-btn-primary-lg"
-                disabled={!currentCatalog || !hasProject || !props.visualProviderId || generating}
+                disabled={!currentCatalog || !hasProject || projectMissing || !props.visualProviderId || generating}
                 onClick={handleGenerate}
               >
                 {generating ? "生成中…" : "开始生成"}
@@ -522,6 +523,9 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             )}
             {!hasProject && (
               <p className="cc-params__hint">需要先选择一个项目</p>
+            )}
+            {hasProject && projectMissing && (
+              <p className="cc-params__hint">{MISSING_PROJECT_HINT}</p>
             )}
           </div>
         </section>
