@@ -34,6 +34,42 @@ class FakeImageProvider {
   }
 }
 
+class FailingImageProvider {
+  async generate(): Promise<ImageGenerateResult> {
+    throw new Error("provider quota exhausted");
+  }
+}
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL0NwAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+class PngImageProvider {
+  async generate(): Promise<ImageGenerateResult> {
+    return { mimeType: "image/png", extension: "png", binary: PNG_1X1 };
+  }
+}
+
+class RecordingImageProvider {
+  readonly requests: ImageGenerateRequest[] = [];
+
+  async generate(input: ImageGenerateRequest): Promise<ImageGenerateResult> {
+    this.requests.push(input);
+    return { mimeType: "image/png", extension: "png", binary: PNG_1X1 };
+  }
+}
+
+class FailsOnSecondImageProvider {
+  #calls = 0;
+
+  async generate(): Promise<ImageGenerateResult> {
+    this.#calls += 1;
+    if (this.#calls === 2) throw new Error("第二张生成失败");
+    return { mimeType: "image/png", extension: "png", binary: PNG_1X1 };
+  }
+}
+
 class FakeImagineRunner {
   async generate(input: ImagineRunnerGenerateRequest): Promise<ImagineRunnerGenerateResult> {
     return {
@@ -638,6 +674,177 @@ test("WorkbenchService can generate a test image through the configured direct i
   const image = await fs.readFile(result.outputPath, "utf8");
   assert.equal(path.basename(result.outputPath), "generated.svg");
   assert.match(image, /Gemini smoke test poster/);
+});
+
+test("WorkbenchService.generateAiImages 只使用 prompt，真实写入 visuals 并可被历史记录分组", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    imageProviders: { "codex-local": new FakeImageProvider() }
+  });
+  await service.saveSettings({
+    projectRoot: projectsRoot,
+    providers: [],
+    imageProviders: [{ id: "codex-local", kind: "codex-cli", label: "Codex 本机订阅" }],
+    extensions: []
+  });
+  const project = await service.createProject({ name: "纯 Prompt 出图", primaryLanguage: "zh-CN" });
+
+  // 此项目没有 content/normalized.md：证明独立出图不依赖文章内容。
+  const result = await service.generateAiImages({
+    projectId: project.id,
+    prompt: "  一只在月光下奔跑的狐狸  ",
+    providerId: "codex-local",
+    count: 2,
+    aspectRatio: "2:3"
+  });
+
+  assert.equal(result.imagePaths.length, 2);
+  assert.equal(result.promptPaths.length, 2);
+  for (const imagePath of result.imagePaths) {
+    assert.match(imagePath, /\/visuals\/ai-image-\d{10,}-\d+\.svg$/);
+    assert.ok((await fs.stat(imagePath)).size > 0);
+  }
+  assert.equal(await fs.readFile(result.promptPaths[0]!, "utf8"), "一只在月光下奔跑的狐狸\n");
+  const artifacts = await service.listProjectArtifacts(project.id);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0]?.kind, "visual");
+  if (artifacts[0]?.kind === "visual") {
+    assert.equal(artifacts[0].skillName, "ai-image");
+    assert.equal(artifacts[0].imagePaths.length, 2);
+  }
+});
+
+test("WorkbenchService.generateAiImages 使用真实 provider 尺寸映射", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const provider = new RecordingImageProvider();
+  const service = new WorkbenchService({ appDataDir, projectsRoot, imageProviders: { recorder: provider } });
+  await service.saveSettings({ projectRoot: projectsRoot, providers: [], imageProviders: [{ id: "recorder", kind: "codex-cli", label: "记录服务" }], extensions: [] });
+  const project = await service.createProject({ name: "尺寸映射", primaryLanguage: "zh-CN" });
+
+  await service.generateAiImages({ projectId: project.id, prompt: "横图", providerId: "recorder", count: 1, aspectRatio: "3:2" });
+  await service.generateAiImages({ projectId: project.id, prompt: "竖图", providerId: "recorder", count: 1, aspectRatio: "2:3" });
+
+  assert.deepEqual(provider.requests.map((request) => request.size), ["1536x1024", "1024x1536"]);
+});
+
+test("WorkbenchService.generateAiImages 第二张失败时不留下历史可识别产物", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot, imageProviders: { flaky: new FailsOnSecondImageProvider() } });
+  await service.saveSettings({ projectRoot: projectsRoot, providers: [], imageProviders: [{ id: "flaky", kind: "codex-cli", label: "波动服务" }], extensions: [] });
+  const project = await service.createProject({ name: "多图失败", primaryLanguage: "zh-CN" });
+
+  await assert.rejects(service.generateAiImages({ projectId: project.id, prompt: "两张图", providerId: "flaky", count: 2, aspectRatio: "1:1" }), /第二张生成失败/);
+  assert.deepEqual(await service.listProjectArtifacts(project.id), []);
+  assert.deepEqual(await fs.readdir(path.join(project.path, "visuals")), []);
+});
+
+test("WorkbenchService.generateAiImages 在 provider 失败时抛出真实错误，不返回成功产物", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    imageProviders: { failed: new FailingImageProvider() }
+  });
+  await service.saveSettings({
+    projectRoot: projectsRoot,
+    providers: [],
+    imageProviders: [{ id: "failed", kind: "codex-cli", label: "失败服务" }],
+    extensions: []
+  });
+  const project = await service.createProject({ name: "失败出图", primaryLanguage: "zh-CN" });
+
+  await assert.rejects(
+    service.generateAiImages({
+      projectId: project.id,
+      prompt: "不会生成",
+      providerId: "failed",
+      count: 1,
+      aspectRatio: "1:1"
+    }),
+    /provider quota exhausted/
+  );
+  assert.deepEqual(await service.listProjectArtifacts(project.id), []);
+});
+
+test("WorkbenchService.generateSlideDeck 生成非空 PPTX 并让历史记录按同次产物分组", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    imageProviders: { slides: new PngImageProvider() }
+  });
+  await service.saveSettings({
+    projectRoot: projectsRoot,
+    providers: [],
+    imageProviders: [{ id: "slides", kind: "codex-cli", label: "PNG 图片服务" }],
+    extensions: []
+  });
+  const project = await service.createProject({ name: "PPT 测试", primaryLanguage: "zh-CN" });
+  await service.ingestSource({ projectId: project.id, type: "text", content: "# PPT 测试\n\n摘要\n\n## 第一节\n\n内容" });
+
+  const result = await service.generateSlideDeck({
+    projectId: project.id,
+    providerId: "slides",
+    style: "minimal",
+    slides: 3
+  });
+
+  const pptx = await fs.readFile(result.pptxPath);
+  assert.ok(pptx.byteLength > 0);
+  assert.equal(pptx.subarray(0, 2).toString("utf8"), "PK");
+  const artifacts = await service.listProjectArtifacts(project.id);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0]?.kind, "visual");
+  if (artifacts[0]?.kind === "visual") {
+    assert.equal(artifacts[0].skillName, "baoyu-slide-deck");
+    assert.equal(artifacts[0].pptxPaths[0], result.pptxPath);
+  }
+});
+
+test("WorkbenchService.generateSlideDeck 第二页失败时不留下历史可识别产物", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot, imageProviders: { slides: new FailsOnSecondImageProvider() } });
+  await service.saveSettings({ projectRoot: projectsRoot, providers: [], imageProviders: [{ id: "slides", kind: "codex-cli", label: "波动服务" }], extensions: [] });
+  const project = await service.createProject({ name: "PPT 失败", primaryLanguage: "zh-CN" });
+  await service.ingestSource({ projectId: project.id, type: "text", content: "# PPT 测试\n\n## 第一节\n\n内容" });
+
+  await assert.rejects(service.generateSlideDeck({ projectId: project.id, providerId: "slides", style: "minimal", slides: 3 }), /第二张生成失败/);
+  assert.deepEqual(await service.listProjectArtifacts(project.id), []);
+  assert.deepEqual(await fs.readdir(path.join(project.path, "visuals")), []);
+});
+
+test("WorkbenchService.generateSlideDeck 提示 16:9 安全区域", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const provider = new RecordingImageProvider();
+  const service = new WorkbenchService({ appDataDir, projectsRoot, imageProviders: { slides: provider } });
+  await service.saveSettings({ projectRoot: projectsRoot, providers: [], imageProviders: [{ id: "slides", kind: "codex-cli", label: "记录服务" }], extensions: [] });
+  const project = await service.createProject({ name: "安全区域", primaryLanguage: "zh-CN" });
+  await service.ingestSource({ projectId: project.id, type: "text", content: "# PPT 测试\n\n## 第一节\n\n内容" });
+
+  await service.generateSlideDeck({ projectId: project.id, providerId: "slides", style: "minimal", slides: 3 });
+  assert.match(provider.requests[0]!.prompt, /中央 16:9 安全区域/);
+  assert.equal(provider.requests[0]!.size, "1536x1024");
+});
+
+test("WorkbenchService.generateSlideDeck 缺少 normalized.md 时返回真实错误", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+  const project = await service.createProject({ name: "空项目", primaryLanguage: "zh-CN" });
+
+  await assert.rejects(
+    service.generateSlideDeck({ projectId: project.id, style: "minimal", slides: 3 }),
+    /无法读取项目内容/
+  );
 });
 
 test("runCatalogVisualSkill decrypts enc:-prefixed apiKey before injecting env", async () => {

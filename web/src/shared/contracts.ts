@@ -147,6 +147,7 @@ export interface WorkbenchApi {
   }): Promise<{
     imagePaths: string[];
     promptFilePaths: string[];
+    pptxPath?: string;
     task: TaskRecord;
   }>;
   generateTestImage(input: {
@@ -156,6 +157,17 @@ export interface WorkbenchApi {
     outputPath: string;
     providerId: string;
     prompt: string;
+  }>;
+  generateAiImages(input: {
+    projectId: string;
+    prompt: string;
+    providerId?: string;
+    count: number;
+    aspectRatio: "1:1" | "3:2" | "2:3";
+  }): Promise<{
+    imagePaths: string[];
+    promptPaths: string[];
+    providerId: string;
   }>;
   enhanceContent(input: {
     projectId: string;

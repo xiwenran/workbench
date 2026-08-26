@@ -22,6 +22,8 @@ export interface VisualArtifactGroup {
   timestamp: number;
   imagePaths: string[];
   promptPaths: string[];
+  /** 幻灯片等非图片视觉产物；与同次图片、提示词按相同键分组。 */
+  pptxPaths: string[];
 }
 
 /** 文字工具产物（`text-tools/<tool>/` 下单个文件，见 workbench-service.ts 的 *Standalone 方法） */
@@ -48,6 +50,7 @@ const IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp|svg)$/i;
 const IMAGE_NAME_RE = /^(.+)-(\d{10,})-(\d+)\.[a-zA-Z0-9]+$/;
 // prompt-{skillName}-{timestamp}-{suffix}.md
 const PROMPT_NAME_RE = /^prompt-(.+)-(\d{10,})-(\d+)\.md$/;
+const PPTX_NAME_RE = /^(.+)-(\d{10,})-(\d+)\.pptx$/i;
 
 function pad2(n: number): string {
   return n.toString().padStart(2, "0");
@@ -85,7 +88,7 @@ export async function listProjectVisualArtifacts(projectPath: string): Promise<V
     const key = `${skillName}::${timestamp}`;
     let group = groups.get(key);
     if (!group) {
-      group = { kind: "visual", id: key, skillName, timestamp, imagePaths: [], promptPaths: [] };
+      group = { kind: "visual", id: key, skillName, timestamp, imagePaths: [], promptPaths: [], pptxPaths: [] };
       groups.set(key, group);
     }
     return group;
@@ -98,6 +101,12 @@ export async function listProjectVisualArtifacts(projectPath: string): Promise<V
       groupFor(skillName!, Number.parseInt(timestampStr!, 10)).promptPaths.push(
         path.join(visualsDir, name)
       );
+      continue;
+    }
+    const pptxMatch = name.match(PPTX_NAME_RE);
+    if (pptxMatch) {
+      const [, skillName, timestampStr] = pptxMatch;
+      groupFor(skillName!, Number.parseInt(timestampStr!, 10)).pptxPaths.push(path.join(visualsDir, name));
       continue;
     }
     if (!IMAGE_EXT_RE.test(name)) continue;
@@ -113,6 +122,7 @@ export async function listProjectVisualArtifacts(projectPath: string): Promise<V
   for (const group of groups.values()) {
     group.imagePaths.sort();
     group.promptPaths.sort();
+    group.pptxPaths.sort();
   }
 
   return Array.from(groups.values()).sort((a, b) => b.timestamp - a.timestamp);

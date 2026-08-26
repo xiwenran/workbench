@@ -105,7 +105,8 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
       skillName: "baoyu-xhs-images",
       timestamp: 2000,
       imagePaths: ["/tmp/projects/one/visuals/baoyu-xhs-images-2000-1.png", "/tmp/projects/one/visuals/baoyu-xhs-images-2000-2.png"],
-      promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-xhs-images-2000-1.md"]
+      promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-xhs-images-2000-1.md"],
+      pptxPaths: []
     },
     {
       kind: "visual",
@@ -113,7 +114,8 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
       skillName: "baoyu-cover-image",
       timestamp: 1000,
       imagePaths: ["/tmp/projects/one/visuals/baoyu-cover-image-1000-1.png"],
-      promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md"]
+      promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md"],
+      pptxPaths: []
     }
   ];
 
@@ -156,7 +158,8 @@ test("HistoryModule 删除一条记录：先弹确认，确认后调用 trashPro
       skillName: "baoyu-cover-image",
       timestamp: 1000,
       imagePaths: ["/tmp/projects/one/visuals/baoyu-cover-image-1000-1.png"],
-      promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md"]
+      promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md"],
+      pptxPaths: ["/tmp/projects/one/visuals/baoyu-cover-image-1000-1.pptx"]
     }
   ];
   const trashCalls: { projectId: string; paths: string[] }[] = [];
@@ -202,7 +205,8 @@ test("HistoryModule 删除一条记录：先弹确认，确认后调用 trashPro
   assert.equal(trashCalls[0]?.projectId, "p1");
   assert.deepEqual(trashCalls[0]?.paths, [
     "/tmp/projects/one/visuals/baoyu-cover-image-1000-1.png",
-    "/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md"
+    "/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md",
+    "/tmp/projects/one/visuals/baoyu-cover-image-1000-1.pptx"
   ]);
   assert.equal(host.querySelectorAll(".history-row").length, 0);
 
@@ -211,4 +215,31 @@ test("HistoryModule 删除一条记录：先弹确认，确认后调用 trashPro
   });
   workbenchApi.listProjectArtifacts = originalList;
   workbenchApi.trashProjectArtifact = originalTrash;
+});
+
+test("HistoryModule 将只有 PPTX 的视觉记录显示为已完成", async () => {
+  const originalList = workbenchApi.listProjectArtifacts;
+  workbenchApi.listProjectArtifacts = async () => [{
+    kind: "visual",
+    id: "baoyu-slide-deck::2000",
+    skillName: "baoyu-slide-deck",
+    timestamp: 2000,
+    imagePaths: [],
+    promptPaths: [],
+    pptxPaths: ["/tmp/projects/one/visuals/baoyu-slide-deck-2000-1.pptx"]
+  }];
+  const { host } = setupDom();
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(<HistoryModule bootstrap={createBootstrap()} selectedProjectId="p1" onShowToast={() => undefined} onError={() => undefined} />);
+  });
+  await flush();
+  await flush();
+
+  assert.match(host.textContent ?? "", /PPT 幻灯片/);
+  assert.match(host.textContent ?? "", /已完成/);
+  assert.doesNotMatch(host.textContent ?? "", /未生成完成/);
+
+  await act(async () => { root.unmount(); });
+  workbenchApi.listProjectArtifacts = originalList;
 });

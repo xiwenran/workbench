@@ -164,6 +164,11 @@ async function render(ui: React.ReactNode) {
   return {
     window,
     host,
+    rerender: async (nextUi: React.ReactNode) => {
+      await act(async () => {
+        root.render(nextUi);
+      });
+    },
     cleanup: async () => {
       await act(async () => {
         root.unmount();
@@ -340,4 +345,55 @@ test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提�
 
   await view.cleanup();
   workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
+});
+
+test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async () => {
+  const slidesCatalog: SkillCatalog = {
+    ...catalog,
+    skillName: "baoyu-slide-deck",
+    displayName: "PPT 幻灯片",
+    dimensions: [{ key: "slides", label: "页数", required: true, default: "3", options: [{ value: "3", label: "3 页" }] }]
+  };
+  const originalList = workbenchApi.listVisualCatalogs;
+  const originalRun = workbenchApi.runCatalogVisualSkill;
+  const originalReveal = workbenchApi.revealPath;
+  workbenchApi.listVisualCatalogs = async () => [slidesCatalog];
+  workbenchApi.runCatalogVisualSkill = async () => ({
+    imagePaths: [], promptFilePaths: [], pptxPath: "/tmp/projects/one/visuals/baoyu-slide-deck-2000-1.pptx", task: {} as never
+  });
+  workbenchApi.revealPath = async () => undefined;
+  let cleared = 0;
+  const moduleProps = {
+    bootstrap: createBootstrap(), selectedProjectId: "p1", visualKind: "slides" as const, visualProviderId: "img-1",
+    visualImagePath: "", visualImagePaths: [], visualPreviewPath: "", visualPromptPreview: "", articleContext: "",
+    catalogDimensions: {}, catalogAspectRatios: {}, onSelectProject: () => undefined, onVisualKindChange: () => undefined,
+    onCatalogDimensionChange: () => undefined, onCatalogDimensionsBulkSet: () => undefined,
+    onCatalogAspectRatioChange: () => undefined, onClearCatalogDimensions: () => undefined,
+    onCatalogVisualGenerated: () => undefined, onClearGeneratedResults: () => { cleared += 1; }, onShowToast: () => undefined, onError: () => undefined,
+    onBusyChange: () => undefined, onCompressImage: () => undefined
+  };
+  const view = await render(
+    <ContentCreationModule
+      {...moduleProps}
+    />
+  );
+  await flush();
+  await flush();
+  const button = view.host.querySelector(".studio-btn-primary-lg") as HTMLButtonElement;
+  await act(async () => { button.dispatchEvent(new view.window.Event("click", { bubbles: true })); });
+  await flush();
+  await flush();
+
+  assert.match(view.host.textContent ?? "", /文件已生成/);
+  assert.match(view.host.textContent ?? "", /打开所在文件夹/);
+  assert.equal(view.host.querySelector(".cc-art-frame"), null);
+
+  await view.rerender(<ContentCreationModule {...moduleProps} selectedProjectId="p2" />);
+  assert.equal(cleared, 1);
+  assert.doesNotMatch(view.host.textContent ?? "", /文件已生成/);
+
+  await view.cleanup();
+  workbenchApi.listVisualCatalogs = originalList;
+  workbenchApi.runCatalogVisualSkill = originalRun;
+  workbenchApi.revealPath = originalReveal;
 });

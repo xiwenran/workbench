@@ -681,12 +681,40 @@ const ARTICLE_ILLUSTRATOR_CATALOG: SkillCatalog = {
   ]
 };
 
+/** 幻灯片仍按内容做图 catalog 展示；实际执行由 slide-deck runner 逐页出图再合并 PPTX。 */
+const SLIDE_DECK_CATALOG: SkillCatalog = {
+  skillName: "baoyu-slide-deck",
+  displayName: "PPT 幻灯片",
+  kind: "visual",
+  aspectRatios: [aspect("16:9", "宽屏 16:9", true)],
+  multiImage: true,
+  multiImageSpec: { minCount: 3, maxCount: 8, countKey: "slides", description: "幻灯片页数" },
+  dimensions: [
+    dimension("style", "演示风格", true, [
+      option("blueprint", "蓝图科技"),
+      option("corporate", "专业商务"),
+      option("sketch-notes", "手绘笔记"),
+      option("minimal", "极简简报"),
+      option("hand-drawn-edu", "教学手绘")
+    ], "blueprint"),
+    dimension("slides", "页数", true, countOptions(8).slice(2), "5")
+  ],
+  basePromptFile: "references/base-prompt.md",
+  inlineBasePrompt: "为文章生成一组 16:9 中文演示幻灯片图片，保持信息层级清晰。",
+  quickPresets: [
+    { id: "briefing", label: "专业简报", dimensions: { style: "corporate", slides: "5" } },
+    { id: "teaching", label: "教学讲解", dimensions: { style: "hand-drawn-edu", slides: "6" } },
+    { id: "minimal", label: "极简汇报", dimensions: { style: "minimal", slides: "4" } }
+  ]
+};
+
 const VISUAL_CATALOGS = [
   COVER_CATALOG,
   INFOGRAPHIC_CATALOG,
   XHS_CATALOG,
   COMIC_CATALOG,
-  ARTICLE_ILLUSTRATOR_CATALOG
+  ARTICLE_ILLUSTRATOR_CATALOG,
+  SLIDE_DECK_CATALOG
 ] as const;
 
 const CATALOGS = new Map(VISUAL_CATALOGS.map((catalog) => [catalog.skillName, catalog]));

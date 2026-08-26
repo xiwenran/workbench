@@ -261,8 +261,22 @@ export const workbenchApi = {
     return api<{
       imagePaths: string[];
       promptFilePaths: string[];
+      pptxPath?: string;
       task: unknown;
     }>("POST", `/api/projects/${projectId}/visual-catalog`, rest);
+  },
+
+  async generateAiImages(input: {
+    projectId: string;
+    prompt: string;
+    providerId?: string;
+    count: number;
+    aspectRatio: "1:1" | "3:2" | "2:3";
+  }) {
+    const { projectId, ...rest } = input;
+    return api<{ imagePaths: string[]; promptPaths: string[]; providerId: string }>(
+      "POST", `/api/projects/${projectId}/ai-images`, rest
+    );
   },
 
   // ── Export ─────────────────────────────────────────────────────────

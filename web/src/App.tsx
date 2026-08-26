@@ -29,7 +29,7 @@ import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modu
 import { HistoryModule } from "./components/modules/HistoryModule.js";
 import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
 import { PublishToolsModule, PUBLISH_TOOLS, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
-import { PlaceholderModule } from "./components/PlaceholderModule.js";
+import { AiImageModule } from "./components/modules/AiImageModule.js";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import {
   createDraftImageProviderId,
@@ -38,32 +38,19 @@ import {
 
 // ── 导航类型 ────────────────────────────────────────────────────
 
-/** 顶级分组 */
-type NavGroup = "content-creation" | "ai-image" | "text-tools" | "settings";
-
 /** 各分组下的子页面 */
 type AppModule =
   | "settings"
   | "ingest"             // 内容导入（补齐 P4-5 误删的入口）
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
-  | "ai-image"           // AI 出图（占位）
+  | "ai-image"           // AI 出图
   | "text-tools"         // 文字工具（占位）
   | "publish-tools";     // 发布（占位）
 
-type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
+type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
 
 // ── 导航配置 ────────────────────────────────────────────────────
-
-/** 「即将上线」占位分组（内容做图已展开为直接工具项，不在此列表中） */
-const PLACEHOLDER_NAV_GROUPS: {
-  id: NavGroup;
-  icon: string;
-  label: string;
-  module: AppModule;
-}[] = [
-  { id: "ai-image", icon: "🤖", label: "AI 出图", module: "ai-image" },
-];
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -713,18 +700,13 @@ export function App() {
             <span className="nav-rail__group-label">历史记录</span>
           </button>
 
-          {/* 其余「即将上线」占位分组 */}
-          {PLACEHOLDER_NAV_GROUPS.map((group) => (
-            <button
-              key={group.id}
-              className={`nav-rail__group-btn${activeModule === group.module ? " is-active" : ""} is-placeholder`}
-              onClick={() => setActiveModule(group.module)}
-            >
-              <span className="nav-rail__group-icon">{group.icon}</span>
-              <span className="nav-rail__group-label">{group.label}</span>
-              <span className="nav-rail__coming-soon">即将上线</span>
-            </button>
-          ))}
+          <button
+            className={`nav-rail__group-btn${activeModule === "ai-image" ? " is-active" : ""}`}
+            onClick={() => setActiveModule("ai-image")}
+          >
+            <span className="nav-rail__group-icon">🤖</span>
+            <span className="nav-rail__group-label">AI 出图</span>
+          </button>
         </div>
 
         {/* 底部：连接状态 + 设置 */}
@@ -824,6 +806,12 @@ export function App() {
                 })();
                 void refreshBootstrap(selectedProjectId);
               }}
+              onClearGeneratedResults={() => {
+                setVisualImagePaths([]);
+                setVisualImagePath("");
+                setVisualPreviewPath("");
+                setVisualPromptPreview("");
+              }}
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onBusyChange={setBusyLabel}
@@ -841,12 +829,14 @@ export function App() {
             />
           )}
 
-          {/* AI 出图（占位） */}
+          {/* AI 出图：纯 prompt，不读取项目文章 */}
           {activeModule === "ai-image" && (
-            <PlaceholderModule
-              icon="🤖"
-              title="AI 出图"
-              description="即将上线 — 通过中转站接入各类 AI 出图服务，一键生成创意图片"
+            <AiImageModule
+              bootstrap={bootstrap}
+              selectedProjectId={selectedProjectId}
+              onShowToast={showToast}
+              onError={(msg) => setError(humanizeErrorMessage(msg))}
+              onBusyChange={setBusyLabel}
             />
           )}
 

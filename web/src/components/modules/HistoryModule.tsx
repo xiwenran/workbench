@@ -95,7 +95,7 @@ export function HistoryModule(props: HistoryModuleProps) {
     try {
       const paths =
         pendingDelete.kind === "visual"
-          ? [...pendingDelete.imagePaths, ...pendingDelete.promptPaths]
+          ? [...pendingDelete.imagePaths, ...pendingDelete.promptPaths, ...pendingDelete.pptxPaths]
           : [pendingDelete.path];
       const result = await getWorkbenchApi().trashProjectArtifact({
         projectId: props.selectedProjectId,
@@ -110,13 +110,14 @@ export function HistoryModule(props: HistoryModuleProps) {
             return {
               ...item,
               imagePaths: item.imagePaths.filter((p) => !trashedSet.has(p)),
-              promptPaths: item.promptPaths.filter((p) => !trashedSet.has(p))
+              promptPaths: item.promptPaths.filter((p) => !trashedSet.has(p)),
+              pptxPaths: item.pptxPaths.filter((p) => !trashedSet.has(p))
             };
           })
           .filter((item) => {
             if (item.id !== pendingDelete.id) return true;
             if (item.kind === "text-tool") return !trashedSet.has(item.path);
-            return item.imagePaths.length > 0 || item.promptPaths.length > 0;
+            return item.imagePaths.length > 0 || item.promptPaths.length > 0 || item.pptxPaths.length > 0;
           })
       );
       if (result.failed.length > 0) {
@@ -199,7 +200,7 @@ export function HistoryModule(props: HistoryModuleProps) {
 
             const tool = toolFor(item.skillName);
             const thumbPath = item.imagePaths[0];
-            const failed = item.imagePaths.length === 0;
+            const failed = item.imagePaths.length === 0 && item.pptxPaths.length === 0;
             return (
               <li key={item.id} className="history-row">
                 <div className="history-row__thumb">

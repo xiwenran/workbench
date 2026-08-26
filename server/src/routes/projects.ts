@@ -99,6 +99,13 @@ export function createProjectsRouter(svc: WorkbenchService) {
     return c.json(result);
   });
 
+  app.post("/projects/:projectId/ai-images", async (c) => {
+    const projectId = c.req.param("projectId");
+    const body = await c.req.json();
+    const result = await svc.generateAiImages({ ...body, projectId });
+    return c.json(result);
+  });
+
   // ── 历史记录（内容做图产物） ─────────────────────────────────────
   app.get("/projects/:projectId/artifacts", async (c) => {
     const projectId = c.req.param("projectId");

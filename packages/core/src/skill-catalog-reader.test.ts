@@ -13,10 +13,10 @@ import { readSkillCatalog } from "./skill-catalog-reader.js";
 const workspaceRoot = process.cwd();
 const vendorRoot = path.join(workspaceRoot, "vendor", "baoyu-skills", "skills");
 
-test("listVisualCatalogs returns the 5 supported visual catalogs", () => {
+test("listVisualCatalogs returns the 6 supported visual catalogs including slide deck", () => {
   const catalogs = listVisualCatalogs();
 
-  assert.equal(catalogs.length, 5);
+  assert.equal(catalogs.length, 6);
   assert.deepEqual(
     catalogs.map((catalog) => catalog.skillName).sort(),
     [
@@ -24,6 +24,7 @@ test("listVisualCatalogs returns the 5 supported visual catalogs", () => {
       "baoyu-comic",
       "baoyu-cover-image",
       "baoyu-infographic",
+      "baoyu-slide-deck",
       "baoyu-xhs-images"
     ]
   );

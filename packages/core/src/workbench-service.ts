@@ -37,6 +37,7 @@ import type {
 } from "./types.js";
 import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
 import { runCatalogVisual } from "./visual-skill-runner.js";
+import { mergeSlideImagesToPptx } from "./slide-deck-runner.js";
 import {
   listProjectArtifacts as listProjectArtifactEntries,
   listProjectTextToolArtifacts,
@@ -107,6 +108,21 @@ interface GenerateVisualInput {
 interface GenerateTestImageInput {
   providerId: string;
   prompt: string;
+}
+
+interface GenerateAiImageInput {
+  projectId: string;
+  prompt: string;
+  providerId?: string;
+  count: number;
+  aspectRatio: "1:1" | "3:2" | "2:3";
+}
+
+interface GenerateSlideDeckInput {
+  projectId: string;
+  providerId?: string;
+  style: string;
+  slides: number;
 }
 
 interface RunDemoFlowInput {
@@ -848,6 +864,200 @@ export class WorkbenchService {
     };
   }
 
+  /**
+   * AI 出图：只使用用户填写的 prompt，不读取项目文章；项目仅提供产物归属目录。
+   * 产物遵循 visuals/ 的既有命名契约，以便历史记录自动扫描并分组。
+   */
+  async generateAiImages(input: GenerateAiImageInput): Promise<{
+    imagePaths: string[];
+    promptPaths: string[];
+    providerId: string;
+  }> {
+    const prompt = input.prompt.trim();
+    if (!prompt) {
+      throw new Error("请输入图片描述");
+    }
+    if (!Number.isInteger(input.count) || input.count < 1 || input.count > 4) {
+      throw new Error("生成数量必须为 1 到 4");
+    }
+
+    const project = await this.getProject(input.projectId);
+    const settings = await this.loadSettings();
+    const providerId = input.providerId ?? settings.imageProviders[0]?.id;
+    const providerConfig = settings.imageProviders.find((item) => item.id === providerId);
+    const imageProvider =
+      (providerId ? this.#imageProviders[providerId] : undefined) ??
+      (providerConfig
+        ? createImageProvider({
+            ...providerConfig,
+            apiKey: this.#resolveKey(providerConfig.apiKey)
+          })
+        : undefined);
+
+    if (!providerId || !imageProvider) {
+      throw new Error("未找到可用的出图服务");
+    }
+
+    const sizeByAspectRatio: Record<GenerateAiImageInput["aspectRatio"], string> = {
+      "1:1": "1024x1024",
+      "3:2": "1536x1024",
+      "2:3": "1024x1536"
+    };
+    const timestamp = Date.now();
+    const visualsDir = path.join(project.path, "visuals");
+    const imagePaths: string[] = [];
+    const promptPaths: string[] = [];
+    const task = await this.#taskEngine.enqueue({
+      type: "generate",
+      title: `AI image generation for ${project.name}`,
+      run: async () => {
+        await fs.mkdir(visualsDir, { recursive: true });
+        const stagedPaths: string[] = [];
+        try {
+          for (let index = 1; index <= input.count; index += 1) {
+            const generated = await imageProvider.generate({ prompt, size: sizeByAspectRatio[input.aspectRatio] });
+            if (!generated.binary?.byteLength) throw new Error("出图服务没有返回有效图片数据");
+            const imagePath = path.join(visualsDir, `ai-image-${timestamp}-${index}.${generated.extension}`);
+            const promptPath = path.join(visualsDir, `prompt-ai-image-${timestamp}-${index}.md`);
+            const stagedImagePath = path.join(visualsDir, `.ai-image-${timestamp}-${index}.${generated.extension}.staging`);
+            const stagedPromptPath = path.join(visualsDir, `.prompt-ai-image-${timestamp}-${index}.md.staging`);
+            await fs.writeFile(stagedImagePath, generated.binary);
+            await fs.writeFile(stagedPromptPath, `${prompt}\n`, "utf8");
+            stagedPaths.push(stagedImagePath, stagedPromptPath);
+            if ((await fs.stat(stagedImagePath)).size <= 0) throw new Error(`图片文件写入失败：${imagePath}`);
+            imagePaths.push(imagePath);
+            promptPaths.push(promptPath);
+          }
+          for (let index = 0; index < imagePaths.length; index += 1) {
+            await fs.rename(stagedPaths[index * 2]!, imagePaths[index]!);
+            await fs.rename(stagedPaths[index * 2 + 1]!, promptPaths[index]!);
+            if ((await fs.stat(imagePaths[index]!)).size <= 0) throw new Error(`图片文件发布失败：${imagePaths[index]}`);
+          }
+        } catch (cause) {
+          await Promise.all(stagedPaths.map(async (stagedPath) => { await fs.unlink(stagedPath).catch(() => undefined); }));
+          throw cause;
+        }
+        return {
+          summary: "AI image artifacts ready",
+          artifacts: imagePaths.map((item) => ({ label: "Image", path: item }))
+        };
+      }
+    });
+
+    if (task.status !== "completed") {
+      throw new Error(task.error ?? "图片生成失败");
+    }
+    if (imagePaths.length !== input.count) {
+      throw new Error("图片生成未产出完整结果");
+    }
+    return { imagePaths, promptPaths, providerId };
+  }
+
+  /**
+   * baoyu-slide-deck 接入：读取 normalized.md，逐页调用当前图片服务，最后把已落盘图片
+   * 合并为 PPTX。这里不复用旧的 exportPptx 内容排版路径。
+   */
+  async generateSlideDeck(input: GenerateSlideDeckInput): Promise<{
+    imagePaths: string[];
+    promptFilePaths: string[];
+    pptxPath: string;
+    task: TaskRecord;
+  }> {
+    if (!Number.isInteger(input.slides) || input.slides < 3 || input.slides > 8) {
+      throw new Error("幻灯片页数必须为 3 到 8");
+    }
+    const project = await this.getProject(input.projectId);
+    const normalizedPath = path.join(project.path, "content", "normalized.md");
+    let markdown: string;
+    try {
+      markdown = await fs.readFile(normalizedPath, "utf8");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`无法读取项目内容 ${normalizedPath}：${message}`);
+    }
+    if (!markdown.trim()) throw new Error("项目内容为空，无法生成 PPT 幻灯片");
+
+    const settings = await this.loadSettings();
+    const providerId = input.providerId ?? settings.imageProviders[0]?.id;
+    const providerConfig = settings.imageProviders.find((item) => item.id === providerId);
+    const imageProvider =
+      (providerId ? this.#imageProviders[providerId] : undefined) ??
+      (providerConfig ? createImageProvider({ ...providerConfig, apiKey: this.#resolveKey(providerConfig.apiKey) }) : undefined);
+    if (!providerId || !imageProvider) throw new Error("未找到可用的出图服务");
+
+    const frontmatter = parseFrontmatter(markdown);
+    const sections = markdown.split(/^##\s+/m).map((part) => part.trim()).filter(Boolean);
+    const timestamp = Date.now();
+    const visualsDir = path.join(project.path, "visuals");
+    const pptxPath = path.join(visualsDir, `baoyu-slide-deck-${timestamp}-1.pptx`);
+    const imagePaths: string[] = [];
+    const promptFilePaths: string[] = [];
+
+    const task = await this.#taskEngine.enqueue({
+      type: "generate",
+      title: `Generate slide deck for ${project.name}`,
+      run: async () => {
+        await fs.mkdir(visualsDir, { recursive: true });
+        const stagedPaths: string[] = [];
+        const stagedImagePaths: string[] = [];
+        const stagedPromptPaths: string[] = [];
+        const stagedPptxPath = path.join(visualsDir, `.staging-baoyu-slide-deck-${timestamp}-1.pptx`);
+        try {
+        for (let index = 1; index <= input.slides; index += 1) {
+          const source = index === 1 ? `${frontmatter.title}\n${frontmatter.summary}` : sections[(index - 2) % Math.max(sections.length, 1)] ?? frontmatter.body;
+          const prompt = [
+            `为以下内容制作第 ${index}/${input.slides} 页中文 16:9 演示幻灯片图片。`,
+            index === 1 ? "这是封面页，突出标题。" : "这是内容页，信息层级清晰，避免过多文字。",
+            "所有标题、正文和关键图形必须位于中央 16:9 安全区域；边缘只放可裁切的背景。",
+            `视觉风格：${input.style}。`,
+            source.slice(0, 1600)
+          ].join("\n\n");
+          const generated = await imageProvider.generate({ prompt, size: "1536x1024" });
+          if (!generated.binary?.byteLength) throw new Error(`第 ${index} 页没有返回有效图片数据`);
+          const extension = generated.extension.toLowerCase();
+          if (!["png", "jpg", "jpeg"].includes(extension)) {
+            throw new Error(`第 ${index} 页出图服务返回 .${extension || "未知"}，PPT 幻灯片只支持 PNG、JPG 或 JPEG 图片。请在设置中选择支持这些格式的出图服务。`);
+          }
+          const imagePath = path.join(visualsDir, `baoyu-slide-deck-${timestamp}-${index}.${generated.extension}`);
+          const promptPath = path.join(visualsDir, `prompt-baoyu-slide-deck-${timestamp}-${index}.md`);
+          const stagedImagePath = path.join(visualsDir, `.staging-baoyu-slide-deck-${timestamp}-${index}.${generated.extension}`);
+          const stagedPromptPath = path.join(visualsDir, `.staging-prompt-baoyu-slide-deck-${timestamp}-${index}.md`);
+          await fs.writeFile(stagedImagePath, generated.binary);
+          await fs.writeFile(stagedPromptPath, `${prompt}\n`, "utf8");
+          stagedPaths.push(stagedImagePath, stagedPromptPath);
+          stagedImagePaths.push(stagedImagePath);
+          stagedPromptPaths.push(stagedPromptPath);
+          if ((await fs.stat(stagedImagePath)).size <= 0) throw new Error(`第 ${index} 页图片写入失败：${imagePath}`);
+          imagePaths.push(imagePath);
+          promptFilePaths.push(promptPath);
+        }
+        await mergeSlideImagesToPptx({ imagePaths: stagedImagePaths, promptPaths: stagedPromptPaths, outputPath: stagedPptxPath });
+        stagedPaths.push(stagedPptxPath);
+        if ((await fs.stat(stagedPptxPath)).size <= 0) throw new Error("PPTX 文件写入失败");
+        for (let index = 0; index < imagePaths.length; index += 1) {
+          await fs.rename(stagedImagePaths[index]!, imagePaths[index]!);
+          await fs.rename(stagedPromptPaths[index]!, promptFilePaths[index]!);
+        }
+        await fs.rename(stagedPptxPath, pptxPath);
+        if ((await fs.stat(pptxPath)).size <= 0) throw new Error("PPTX 文件发布失败");
+        return {
+          summary: "PPT 幻灯片已生成",
+          artifacts: [
+            ...promptFilePaths.map((artifactPath) => ({ label: "Slide prompt", path: artifactPath })),
+            ...imagePaths.map((artifactPath) => ({ label: "Slide image", path: artifactPath })),
+            { label: "PPTX", path: pptxPath }
+          ]
+        };
+        } catch (cause) {
+          await Promise.all(stagedPaths.map(async (stagedPath) => { await fs.unlink(stagedPath).catch(() => undefined); }));
+          throw cause;
+        }
+      }
+    });
+    if (task.status !== "completed") throw new Error(task.error ?? "PPT 幻灯片生成失败");
+    return { imagePaths, promptFilePaths, pptxPath, task };
+  }
+
   async enhanceContent(input: {
     projectId: string;
     providerId?: string;
@@ -1264,7 +1474,15 @@ export class WorkbenchService {
     aspectRatio?: string;
     articleContext?: string;
     extraRequirements?: string;
-  }): Promise<{ imagePaths: string[]; promptFilePaths: string[]; task: TaskRecord }> {
+  }): Promise<{ imagePaths: string[]; promptFilePaths: string[]; pptxPath?: string; task: TaskRecord }> {
+    if (input.skillName === "baoyu-slide-deck") {
+      return this.generateSlideDeck({
+        projectId: input.projectId,
+        providerId: input.providerId,
+        style: input.dimensions.style ?? "blueprint",
+        slides: Number.parseInt(input.dimensions.slides ?? "5", 10)
+      });
+    }
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
     let result:

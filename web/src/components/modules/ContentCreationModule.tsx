@@ -1,10 +1,10 @@
 /**
  * 内容做图 模块
  *
- * 把 5 种 visualKind（xhs/信息图/封面/漫画/文章配图）拆成独立工具入口。
+ * 把 6 种 visualKind（xhs/信息图/封面/漫画/文章配图/PPT）拆成独立工具入口。
  * 核心生成逻辑完全复用 VisualModule 的 catalog-driven 实现，不重写。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
@@ -15,9 +15,9 @@ import { ConfirmDialog } from "../ConfirmDialog.js";
 
 // ── 工具定义 ────────────────────────────────────────────────────
 
-export type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic";
+export type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
 
-/** 内容做图 5 个工具（导航栏与本模块共用同一份定义） */
+/** 内容做图工具（导航栏与本模块共用同一份定义） */
 export const CONTENT_CREATION_TOOLS: {
   kind: VisualKind;
   skillName: string;
@@ -30,6 +30,7 @@ export const CONTENT_CREATION_TOOLS: {
   { kind: "cover", skillName: "baoyu-cover-image", icon: "🎨", name: "封面图", desc: "公众号、文章封面" },
   { kind: "comic", skillName: "baoyu-comic", icon: "🎭", name: "知识漫画", desc: "漫画式知识卡" },
   { kind: "illustrator", skillName: "baoyu-article-illustrator", icon: "🖼", name: "文章配图", desc: "正文配图，风格统一" },
+  { kind: "slides", skillName: "baoyu-slide-deck", icon: "📑", name: "PPT 幻灯片", desc: "按文章生成图片型演示文稿" },
 ];
 
 // 预设缩略图真实存在性清单：仅当预设的维度取值命中这里列出的文件名，
@@ -171,7 +172,8 @@ export interface ContentCreationModuleProps {
   onCatalogDimensionsBulkSet: (skillName: string, dimensions: Record<string, string>) => void;
   onCatalogAspectRatioChange: (skillName: string, value: string) => void;
   onClearCatalogDimensions: (skillName: string) => void;
-  onCatalogVisualGenerated: (input: { imagePaths: string[]; promptFilePaths: string[] }) => void;
+  onCatalogVisualGenerated: (input: { imagePaths: string[]; promptFilePaths: string[]; pptxPath?: string }) => void;
+  onClearGeneratedResults?: () => void;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
   onBusyChange: (label: string) => void;
@@ -189,6 +191,8 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   const [generating, setGenerating] = useState(false);
   const [visualExtra, setVisualExtra] = useState("");
   const [confirmGenerateCount, setConfirmGenerateCount] = useState<number | null>(null);
+  const [pptxPath, setPptxPath] = useState("");
+  const previousProjectId = useRef(props.selectedProjectId);
 
   // 加载 catalogs
   useEffect(() => {
@@ -219,7 +223,15 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
 
   useEffect(() => {
     setActivePresetId(undefined);
+    setPptxPath("");
   }, [currentSkillName]);
+
+  useEffect(() => {
+    if (previousProjectId.current === props.selectedProjectId) return;
+    previousProjectId.current = props.selectedProjectId;
+    setPptxPath("");
+    props.onClearGeneratedResults?.();
+  }, [props.selectedProjectId]);
 
   const currentCatalog = useMemo(
     () => catalogs.find((c) => c.skillName === currentSkillName) ?? null,
@@ -290,9 +302,11 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
       });
       props.onCatalogVisualGenerated({
         imagePaths: result.imagePaths,
-        promptFilePaths: result.promptFilePaths
+        promptFilePaths: result.promptFilePaths,
+        pptxPath: result.pptxPath
       });
-      props.onShowToast("图片生成成功");
+      if (result.pptxPath) setPptxPath(result.pptxPath);
+      props.onShowToast(result.pptxPath ? "PPT 幻灯片生成成功" : "图片生成成功");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       props.onError(message);
@@ -438,6 +452,19 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                   onClick={() => setCatalogRetryKey((k) => k + 1)}
                 >
                   重试
+                </button>
+              </div>
+            ) : pptxPath ? (
+              <div className="cc-preview-placeholder">
+                <span className="cc-preview-placeholder__icon">📑</span>
+                <p className="cc-preview-placeholder__title">文件已生成</p>
+                <p className="cc-preview-placeholder__desc">PPTX 已保存到项目的 visuals 文件夹。</p>
+                <button
+                  className="studio-btn-ghost-sm"
+                  type="button"
+                  onClick={() => void getWorkbenchApi().revealPath(pptxPath).catch((cause) => props.onError(cause instanceof Error ? cause.message : String(cause)))}
+                >
+                  打开所在文件夹
                 </button>
               </div>
             ) : hasMultiImages ? (
