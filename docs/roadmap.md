@@ -11,8 +11,8 @@
 ### [V5-P4] 界面信息架构重做（当前焦点）  [详情 →](roadmap/v5-p4-3-text-tools-group.md)（P4-3，其余子项详情见对应已关闭条目链接）
 - 当前阶段: P4 全部子项 + 收尾三项（Codex 施工）均已关闭，仅剩用户三件自测
 - 一句话现状: P4-3/4/5/7/8/9 与出图假成功修复均已关闭；P4-1/P4-2/P4-6 界面待用户终验
-- 阻塞: 等用户三件自测——①P4-1/P4-2/P4-6 整体界面终验；②设置页「AI 服务→出图引擎→一键填 火山方舟出图」填 API Key 并**点保存设置**后真跑一张图；③YouTube 字幕真实网络自测
-- 最近验证: 2026-07-12 Claude 端独立复核 Codex 交付——自跑 npm test 93/93、check/build 通过、僵尸项目标记真机截图确认、路径校验代码走查（realpath 防符号链接）
+- 阻塞: 只剩①用户对整体界面的主观终验。②出图已由 Codex 本机订阅路径真机跑通（`1242408`），不再依赖火山 Key；③YouTube 字幕已查明是 YouTube 反爬限制（字幕轨存在但 timedtext 返回 200 空 body，需 POT token），非本地问题，提示已改为引导 yt-dlp 下载后粘贴导入
+- 最近验证: 2026-07-12 后端 fetch 代理修复真机验证——修复前境外抓取 Connect Timeout，修复后 URL 导入真实落盘（`a6a265b`）
 - commit hash: `df17cb1`（P4-1/P4-2 初版见 `b5580b3`，已被用户驳回重做）
 
 ### [V5-P5] 补齐方案剩余功能（2026-07-12 用户裁决启动）
@@ -59,6 +59,7 @@
 - V5-P4-9 积压缺口补齐 ✅ `0d4768c` — 验证: 历史页同时列出 visuals 与 text-tools 两类产物并可删除（端到端实测），core 82/82（新增 2 条覆盖合并列表与嵌套路径拒绝）、check/build 通过；验证档位低（无删除/写库核心状态改动）
 - V5-P4-7 验收反馈第二轮（六项） ✅ `e36eb39` — 验证: 浏览器实测六项全过（默认落地内容做图/封面图色调映射真图/删官方模板/项目管理平铺/AI 服务合并/火山改 Agent Plan 端点防套餐外扣费），core 80/80、check/build 通过 [详情 →](roadmap/v5-p4-7-acceptance-feedback-round2.md)
 - V5-P4-8 设置页交互细化 ✅ `ea3291b` — 验证: Playwright 真实页面 15 项断言全过，core 80/80、check/build 通过，顺带根治全局 input 宽度拉宽 checkbox 的 CSS 坑（注：本单为纯 UI 低风险改动，写断言脚本属超配，后续同类只需截图核对） [详情 →](roadmap/v5-p4-8-settings-page-refinement.md)
+- V5 后端 fetch 走系统代理 ✅ `a6a265b` — 验证: 根因是 Node fetch 不读 HTTPS_PROXY + 本机 DNS 把 youtube.com 解析到 Meta 段，境外抓取（YouTube 字幕/网页转 MD/URL 与 X 导入）必定超时；启动入口注入 NODE_USE_ENV_PROXY=1 后 URL 导入真实成功落盘。附带查明 YouTube 字幕受平台反爬限制（timedtext 返回 200 空 body），提示改为引导 yt-dlp
 - V5 出图「假成功」根治 ✅ `66c9596` — 验证: curl 真机对照——修复前 HTTP 200+空产物+错误藏在响应里，修复后 HTTP 500+真实错误冒泡到前端；同款漏洞的 runVendoredSkill 一并补 [详情 →](roadmap/v5-fake-success-fix.md)
 - V4 归档（Studio Flow 全量视觉重构，未实施） 已归档（验证豁免：全部子项从未施工、无 commit；用户 2026-07-21 裁决历史归档，视觉设计方案保留作参考，未来有需要可重新评估启动） [详情 →](roadmap/v4-studio-flow-electron-legacy.md)
 - V3 归档（UI 改进） ✅ `0a7c6bc`+`311db91` — 验证: P0-A/P0-B/P1/P2 全量完成（`0a7c6bc`），附加项（五大技能 quickPresets 补全、截图目录缺口修复、封面图「不指定」选项）收口至 `311db91` [详情 →](roadmap/v3-ui-improvements.md)
