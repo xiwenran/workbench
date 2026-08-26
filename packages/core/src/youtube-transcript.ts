@@ -153,7 +153,11 @@ export async function extractYoutubeTranscript(
   }
 
   if (!transcriptText.trim()) {
-    throw new Error("字幕内容为空。");
+    // YouTube 侧限制：字幕轨存在、请求返回 200，但 body 为空——需要 POT token 等鉴权参数
+    // 才能取到真实字幕，第三方直接抓取已被封。这不是本地网络或代码问题。
+    throw new Error(
+      "YouTube 已限制第三方直接获取字幕（接口返回空内容）。建议先用 yt-dlp 等工具把字幕下载到本地，再用「粘贴文本」或「本地文件」导入。"
+    );
   }
 
   return {

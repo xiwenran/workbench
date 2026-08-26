@@ -40,7 +40,10 @@ const server = spawn(
   {
     cwd: ROOT,
     stdio: "inherit",
-    env: process.env
+    // NODE_USE_ENV_PROXY: 让后端的 fetch 走系统代理环境变量（HTTPS_PROXY 等）。
+    // Node 默认不读系统代理，导致抓取境外站点（YouTube 字幕、网页转 Markdown、URL 导入）
+    // 在需要代理的网络下必定超时；该变量必须在进程启动前注入，运行时设置无效。
+    env: { NODE_USE_ENV_PROXY: "1", ...process.env }
   }
 );
 

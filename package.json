@@ -13,7 +13,7 @@
   "scripts": {
     "test": "node --import tsx --test $(find packages web/src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\))",
     "check": "tsc -p tsconfig.json --noEmit",
-    "dev:server": "node --import tsx server/src/index.ts",
+    "dev:server": "NODE_USE_ENV_PROXY=1 node --import tsx server/src/index.ts",
     "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",
     "dev:web": "npm run dev --workspace=web",
     "build:web": "npm run build --workspace=web",
