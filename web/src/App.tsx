@@ -660,8 +660,8 @@ export function App() {
     return (
       <div className="splash-screen">
         <div className="splash-card">
-          <div className="splash-logo">✦</div>
-          <h1 className="splash-title">内容工作台</h1>
+          <img className="splash-logo" src="/branding/tuyan-icon.png" alt="图言" />
+          <h1 className="splash-title">图言</h1>
           <div className="splash-loader">
             <span /><span /><span />
           </div>
@@ -678,8 +678,8 @@ export function App() {
       <nav className="nav-rail">
         {/* 品牌标识 */}
         <div className="nav-rail__brand">
-          <span className="nav-rail__brand-mark">✦</span>
-          <span className="nav-rail__brand-name">工作台</span>
+          <img className="nav-rail__brand-mark" src="/branding/tuyan-icon.png" alt="" />
+          <span className="nav-rail__brand-name">图言</span>
         </div>
 
         {/* 功能分组 */}

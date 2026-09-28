@@ -1587,11 +1587,11 @@ details pre {
 }
 
 .splash-logo {
-  font-size: 36px;
-  margin-bottom: 16px;
-  color: var(--studio-primary);
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  margin: 0 auto 16px;
   display: block;
-  text-align: center;
 }
 
 .splash-title {
@@ -5358,9 +5358,10 @@ details pre {
 }
 
 .nav-rail__brand-mark {
-  font-size: 18px;
-  line-height: 1;
-  color: var(--studio-accent);
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .nav-rail__brand-name {

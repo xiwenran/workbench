@@ -16,16 +16,21 @@ VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "
 COMMIT="$(git rev-parse --short=7 HEAD)"
 LABEL="v${VERSION} (${COMMIT})"
 RELEASE="$ROOT/dist/release"
-APP="$RELEASE/内容工作台.app"
+APP="$RELEASE/图言.app"
+ICON="$ROOT/web/public/branding/tuyan-icon.icns"
 
 if [[ ! -f web/dist/index.html || ! -d node_modules ]]; then
   echo "缺少 web/dist 或 node_modules；请先构建网页并安装项目依赖。" >&2
   exit 1
 fi
+if [[ ! -f "$ICON" ]]; then
+  echo "缺少应用图标：$ICON" >&2
+  exit 1
+fi
 
 /bin/mkdir -p "$RELEASE"
 STAGE="$(/usr/bin/mktemp -d "$RELEASE/.content-workbench-stage.XXXXXX")"
-STAGED_APP="$STAGE/内容工作台.app"
+STAGED_APP="$STAGE/图言.app"
 /bin/mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources/app"
 /usr/bin/ditto "$NODE_SOURCE" "$STAGED_APP/Contents/MacOS/node"
 CLANG_MODULE_CACHE_PATH="$STAGE/clang-cache" SWIFT_MODULE_CACHE_PATH="$STAGE/swift-cache" \
@@ -40,14 +45,16 @@ for item in package.json server packages vendor node_modules; do
 done
 /bin/mkdir -p "$STAGED_APP/Contents/Resources/app/web"
 /usr/bin/ditto web/dist "$STAGED_APP/Contents/Resources/app/web/dist"
+/usr/bin/ditto "$ICON" "$STAGED_APP/Contents/Resources/tuyan-icon.icns"
 
 cat > "$STAGED_APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>com.xili.contentworkbench</string>
-  <key>CFBundleName</key><string>内容工作台</string>
-  <key>CFBundleDisplayName</key><string>内容工作台</string>
+  <key>CFBundleName</key><string>图言</string>
+  <key>CFBundleDisplayName</key><string>图言</string>
+  <key>CFBundleIconFile</key><string>tuyan-icon</string>
   <key>CFBundleExecutable</key><string>ContentWorkbench</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>

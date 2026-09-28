@@ -1,0 +1,8 @@
+图言 Logo
+生成方式：内置 image_gen
+
+初始生成提示词
+Use case: logo-brand. Create one finished macOS app icon for 图言, a content creation tool that turns words into visual cards and presentations. 1024x1024 square PNG. A single confident white geometric symbol combining a picture frame and a speech bubble: a softly squared frame with a short lower-left speech tail; inside it a simple bold mountain-shaped fold and a small circular sun. The elements form one coherent compact mark, generous negative space, instantly legible at 32px. Center the mark on a rich violet #7864E8 rounded-square tile, macOS icon proportions, tile occupying about 88% of the canvas with genuinely transparent space outside the rounded tile. Flat precise edges, subtle tonal polish, modern and calm, consistent generous stroke weight. Symbol only, no lettering or words, no mockup, no surrounding objects, one icon only. Original design, not a copy of an existing brand.
+
+最终边缘清理提示词（以上一版为参考图）
+Refine this exact app icon for production. Preserve the white picture-frame/speech-bubble symbol, its proportions, violet rounded-square tile and color. Make the tile's outer silhouette mathematically clean and smooth, with clean antialiased rounded corners. Remove ALL stray violet/blue fragments, scattered pixels, halo and texture outside the tile, particularly below its bottom edge. The entire surrounding margin must be perfectly transparent with no stray nontransparent pixels. Keep a centered square composition and generous equal margins. Do not add text or new details. Output one clean high-resolution PNG icon.

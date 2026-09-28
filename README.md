@@ -1,6 +1,6 @@
-# Content Workbench
+# 图言
 
-`Content Workbench` 是一个面向个人长期使用的 macOS 内容工作台，灵感来自 [baoyu-skills](https://github.com/JimLiu/baoyu-skills)。
+「图言」是一个面向个人长期使用的 macOS 内容工作台，灵感来自 [baoyu-skills](https://github.com/JimLiu/baoyu-skills)。
 
 **V5 形态**：自包含 macOS 原生窗口 + 本地服务；窗口显示现有工作台界面。文字任务可复用 Claude 订阅；图片生成已接入 Codex 订阅路径。
 
@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-**本机应用**：[内容工作台.app](dist/release/内容工作台.app)。先退出运行中的工作台，再将 `内容工作台.app` 复制到「应用程序」；后续更新时替换同名应用。旧版带版本号的应用如仍保留，需手动移到废纸篓，不会自动清理或迁移。应用自带 Node.js、前后端资源和程序依赖，不依赖本机的 `~/xhsbj/` 或 Node.js；AI 功能仍需本机已有对应 CLI 并登录，或配置 API 服务。应用采用 ad-hoc 签名，未经过 Apple 开发者公证。
+**本机应用**：[图言.app](dist/release/图言.app)。先退出运行中的旧应用。首次从「内容工作台.app」迁移时，在「应用程序」中将旧安装副本重命名为「图言.app」，再用新包替换这个同名应用；后续更新直接替换「图言.app」。打包过程不会自动删除或改动已安装的应用，仓库中的旧「内容工作台.app」也会保留。Bundle ID 及原有配置、数据库和项目目录保持不变。应用自带 Node.js、前后端资源和程序依赖，不依赖本机的 `~/xhsbj/` 或 Node.js；AI 功能仍需本机已有对应 CLI 并登录，或配置 API 服务。应用采用 ad-hoc 签名，未经过 Apple 开发者公证。
 
 **从源码启动**：需先安装 [Node.js](https://nodejs.org/)；使用 Claude 文字任务时，还需已登录 [Claude Code](https://claude.ai/code)（`claude` 命令可用）。
 
@@ -63,7 +63,7 @@ zsh scripts/pack-mac-app.sh
 
 ## Current Status
 
-V5 的 P4 界面改造和 P5 功能已交付，进入日常试用。导入、文字处理、图片生成、PPT 幻灯片和导出已有实现及阶段验证记录。原生窗口已显示完整工作台，导航、系统文件选择和关闭重开已实测；固定名称应用已完成两轮同名构建与覆盖验证。界面体验待用户反馈，交付状态以 [路线图](docs/roadmap.md) 为准。
+V5 的 P4 界面改造和 P5 功能已交付，进入日常试用。导入、文字处理、图片生成、PPT 幻灯片和导出已有实现及阶段验证记录。原生窗口已显示完整工作台，导航、系统文件选择和关闭重开已实测。现行应用名称为「图言」，本轮品牌构建与验证见 [路线图](docs/roadmap.md)。界面体验待用户反馈。
 
 旧记录中的 `normalize` 与 `baoyu-format-markdown` / `unified` 疑点待实际使用确认，不能据此认定当前整理功能失败。第三方出图中转站是可选路径，真实生图尚未验证；Codex 出图路径已有真实出图记录。
 

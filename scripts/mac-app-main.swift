@@ -14,7 +14,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "内容工作台"
+        window.title = "图言"
         window.minSize = NSSize(width: 960, height: 640)
         window.center()
         webView = WKWebView(frame: window.contentView!.bounds)
@@ -25,7 +25,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(webView)
         NSApp.activate(ignoringOtherApps: true)
-        showMessage("正在启动内容工作台…")
+        showMessage("正在启动图言…")
         startServer()
     }
 
@@ -40,9 +40,9 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: "关于内容工作台", action: #selector(showAbout), keyEquivalent: ""))
+        appMenu.addItem(NSMenuItem(title: "关于图言", action: #selector(showAbout), keyEquivalent: ""))
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "退出内容工作台", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: "退出图言", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
         menu.addItem(appItem)
         let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
@@ -64,7 +64,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     @objc private func showAbout() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleGetInfoString") as? String ?? ""
         let alert = NSAlert()
-        alert.messageText = "内容工作台"
+        alert.messageText = "图言"
         alert.informativeText = version
         alert.runModal()
     }
