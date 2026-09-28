@@ -4,6 +4,10 @@ import type {
 } from "@core/conversation-types.js";
 
 const base = "/api/conversations";
+export type ConversationPreferences = {
+  pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
+  collapsedCwds: string[];
+};
 
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -18,10 +22,14 @@ async function request<T>(url: string, method = "GET", body?: unknown): Promise<
 }
 
 export const conversationApi = {
-  list(cwd: string, cursor?: string) {
-    const query = new URLSearchParams({ cwd });
+  preferences() { return request<ConversationPreferences>(`${base}/preferences`); },
+  savePreferences(input: ConversationPreferences) { return request<ConversationPreferences>(`${base}/preferences`, "PUT", input); },
+  list(cwd?: string, cursor?: string, scan = false) {
+    const query = new URLSearchParams();
+    if (cwd) query.set("cwd", cwd);
     if (cursor) query.set("cursor", cursor);
-    return request<ConversationListResult>(`${base}?${query}`);
+    if (scan) query.set("scan", "1");
+    return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
   },
   start(input: ConversationStartInput) {
     return request<{ thread: CodexThread }>(base, "POST", input);

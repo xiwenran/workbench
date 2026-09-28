@@ -179,6 +179,34 @@ function estimateImageCount(catalog: SkillCatalog, values: Record<string, string
   return spec?.maxCount ?? 1;
 }
 
+function PresetCanvasPreview({ path }: { path: string }) {
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [retryCount, setRetryCount] = useState(0);
+  const imageSrc = retryCount === 0 ? path : `${path}${path.includes("?") ? "&" : "?"}retry=${retryCount}`;
+
+  return (
+    <div className="cc-canvas-preset-preview fade-in">
+      {status === "error" ? (
+        <div className="cc-preview-placeholder" role="alert">
+          <p>预设图片加载失败。</p>
+          <button type="button" className="studio-btn-ghost-sm" onClick={() => {
+            setRetryCount((count) => count + 1);
+            setStatus("loading");
+          }}>重试预览</button>
+        </div>
+      ) : (
+        <>
+          <div className="cc-art-frame">
+            <img src={imageSrc} alt="预设效果预览" onLoad={() => setStatus("ready")} onError={() => setStatus("error")} />
+          </div>
+          {status === "loading" && <p className="cc-canvas-preset-preview__caption" role="status">正在加载预设效果…</p>}
+        </>
+      )}
+      <p className="cc-canvas-preset-preview__caption">预设效果预览 · 生成后这里显示你的结果</p>
+    </div>
+  );
+}
+
 // ── Props ────────────────────────────────────────────────────────
 
 export interface ContentCreationModuleProps {
@@ -262,6 +290,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   const currentSkillName = currentTool.skillName;
   const currentProjectName =
     props.bootstrap?.projects.find((project) => project.id === props.selectedProjectId)?.name ?? "";
+  const projectMissing = isProjectMissing(props.bootstrap, props.selectedProjectId);
 
   useEffect(() => {
     setActivePresetId(undefined);
@@ -286,7 +315,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
     setSelectedContentId("");
     setSelectedContent(null);
     setContentError("");
-    if (!props.selectedProjectId) return () => { active = false; };
+    if (!props.selectedProjectId || projectMissing) return () => { active = false; };
     void projectContentApi.list(props.selectedProjectId).then((items) => {
       if (!active) return;
       const textItems = items.filter((item) => item.kind === "text");
@@ -296,12 +325,12 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
       if (active) setContentError(cause instanceof Error ? cause.message : String(cause));
     });
     return () => { active = false; };
-  }, [props.selectedProjectId]);
+  }, [props.selectedProjectId, projectMissing]);
 
   useEffect(() => {
     let active = true;
     setSelectedContent(null);
-    if (!props.selectedProjectId || !selectedContentId || projectContents?.projectId !== props.selectedProjectId ||
+    if (!props.selectedProjectId || projectMissing || !selectedContentId || projectContents?.projectId !== props.selectedProjectId ||
         !projectContents.items.some((item) => item.id === selectedContentId)) return () => { active = false; };
     void projectContentApi.get(props.selectedProjectId, selectedContentId).then(({ text }) => {
       if (!active) return;
@@ -312,7 +341,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
       if (active) setContentError(cause instanceof Error ? cause.message : String(cause));
     });
     return () => { active = false; };
-  }, [props.selectedProjectId, selectedContentId, projectContents]);
+  }, [props.selectedProjectId, projectMissing, selectedContentId, projectContents]);
 
   const currentCatalog = useMemo(
     () => catalogs.find((c) => c.skillName === currentSkillName) ?? null,
@@ -323,7 +352,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
     : [];
 
   const hasProject = Boolean(props.selectedProjectId);
-  const projectMissing = isProjectMissing(props.bootstrap, props.selectedProjectId);
   const imageProviders = props.bootstrap?.settings.imageProviders ?? [];
   const hasMultiImages = props.visualImagePaths.length > 1;
 
@@ -343,7 +371,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   const isMultiImage = Boolean(currentCatalog?.multiImage);
   const displayedPptxPath = props.historicalPptxPath || pptxPath;
   const sourceMode = props.sourceMode ?? "project";
-  const sourceText = sourceMode === "paste" ? (props.pasteText ?? "") :
+  const sourceText = projectMissing ? "" : sourceMode === "paste" ? (props.pasteText ?? "") :
     (props.restoredSourceText ?? (selectedContent?.projectId === props.selectedProjectId && selectedContent.id === selectedContentId ? selectedContent.text : ""));
   const sourceDisplayText = sourceText.replace(/^---\s*\n[\s\S]*?\n---\s*\n?/, "").trim();
   const sourceTitle = sourceDisplayText.split("\n").find((line) => line.trim())?.replace(/^#+\s*/, "").slice(0, 80) || currentProjectName;
@@ -429,11 +457,13 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             选择项目
             <select className="tt-select" value={props.selectedProjectId} onChange={(event) => props.onSelectProject(event.target.value)} disabled={generating}>
               <option value="">请选择项目</option>
+              {projectMissing && <option value={props.selectedProjectId} disabled>{currentProjectName || "当前项目"}（文件夹不存在）</option>}
               {(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => (
                 <option key={project.id} value={project.id}>{project.name}</option>
               ))}
             </select>
           </label>
+          {projectMissing && <p className="cc-params__hint" role="alert">{MISSING_PROJECT_HINT}</p>}
           <label className="cc-params__field-label">
             本次内容
             <select className="tt-select" value={sourceMode === "paste" ? "new" : selectedContentId} onChange={(event) => {
@@ -442,7 +472,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                 setSelectedContentId(event.target.value);
                 props.onSourceModeChange?.("project");
               }
-            }} disabled={generating || !hasProject}>
+            }} disabled={generating || !hasProject || projectMissing}>
               <option value="" disabled>选择一条内容</option>
               {(projectContents?.projectId === props.selectedProjectId ? projectContents.items : []).map((item) => (
                 <option key={item.id} value={item.id}>{item.title} · {item.status === "confirmed" ? "确认成品" : "项目文本"}</option>
@@ -457,13 +487,13 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             制作要求（可选）
             <textarea className="cc-params__extra-input" rows={4} value={visualExtra} onChange={(event) => setVisualExtra(event.target.value)} disabled={generating} maxLength={300} placeholder="本次生成的额外要求，如「色调更温暖」" />
           </label>
-          {contentError && sourceMode === "project" && <p className="cc-params__hint" role="alert">读取项目内容失败：{contentError}</p>}
+          {contentError && !projectMissing && sourceMode === "project" && <p className="cc-params__hint" role="alert">读取项目内容失败：{contentError}</p>}
           {props.restoredSourceText != null && (
             <button type="button" className="studio-btn-ghost-sm" onClick={props.onEditRestoredSource} disabled={generating}>编辑这份内容</button>
           )}
           {sourceText.trim() ? (
             <p className="cc-params__hint">{props.restoredSourceText !== null && props.restoredSourceText !== undefined ? "历史记录内容" : sourceMode === "paste" ? "输入新内容" : "已有内容"}：{sourceTitle || "无标题"} · {sourceText.length} 字<br />{sourceDisplayText.slice(0, 110)}{sourceDisplayText.length > 110 ? "…" : ""}</p>
-          ) : <p className="cc-params__hint">当前没有可用内容，请选择一条内容或输入新内容。</p>}
+          ) : !projectMissing && <p className="cc-params__hint">当前没有可用内容，请选择一条内容或输入新内容。</p>}
           <button type="button" className="studio-btn-ghost-sm" onClick={props.onImportClick} disabled={generating}>导入新内容</button>
           {props.historyNotice && <p className="cc-params__hint" role="alert">{props.historyNotice}<br /><button type="button" className="studio-btn-ghost-sm" onClick={() => props.onSourceModeChange?.(sourceMode)}>使用当前内容与默认参数继续</button></p>}
         </div>
@@ -614,14 +644,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                 <img src={toFileUrl(props.visualPreviewPath)} alt="预览" />
               </div>
             ) : presetPreviewPath ? (
-              <div className="cc-canvas-preset-preview fade-in">
-                <div className="cc-art-frame">
-                  <img src={presetPreviewPath} alt="预设效果预览" />
-                </div>
-                <p className="cc-canvas-preset-preview__caption">
-                  预设效果预览 · 生成后这里显示你的结果
-                </p>
-              </div>
+              <PresetCanvasPreview key={presetPreviewPath} path={presetPreviewPath} />
             ) : (
               <div className="cc-preview-placeholder">
                 <span className="cc-preview-placeholder__icon">{currentTool.icon}</span>
@@ -679,9 +702,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             )}
             {!hasProject && (
               <p className="cc-params__hint">需要先选择一个项目</p>
-            )}
-            {hasProject && projectMissing && (
-              <p className="cc-params__hint">{MISSING_PROJECT_HINT}</p>
             )}
           </div>
         </section>

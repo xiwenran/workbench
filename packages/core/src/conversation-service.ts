@@ -6,10 +6,48 @@ import { listProjectContents } from "./project-content-store.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationLink,
-  ConversationListResult, ConversationReadResult, ConversationStartInput, ConversationToolResult, ConversationTurnInput
+  ConversationListResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
+  ConversationToolResult, ConversationTurnInput
 } from "./conversation-types.js";
 
 const DEFAULT_MODEL = "gpt-6-sol";
+const MAX_PREFERENCES = 500;
+
+export class InvalidConversationPreferencesError extends Error {}
+
+function preferences(value: unknown): ConversationPreferences {
+  const invalid = (message: string): never => { throw new InvalidConversationPreferencesError(`会话偏好无效：${message}`); };
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid("必须是对象");
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !["pinnedThreads", "collapsedCwds"].includes(key))) invalid("包含未知字段");
+  if (!Array.isArray(input.pinnedThreads) || !Array.isArray(input.collapsedCwds)) invalid("列表格式错误");
+  const pinnedInput = input.pinnedThreads as unknown[];
+  const collapsedInput = input.collapsedCwds as unknown[];
+  if (pinnedInput.length > MAX_PREFERENCES || collapsedInput.length > MAX_PREFERENCES) invalid("列表超过上限");
+  const pinnedThreads: ConversationPreferences["pinnedThreads"] = [];
+  const ids = new Set<string>();
+  for (const item of pinnedInput) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) invalid("置顶项格式错误");
+    const entry = item as Record<string, unknown>;
+    if (Object.keys(entry).some((key) => !["id", "title", "cwd"].includes(key))) invalid("置顶项包含未知字段");
+    if (typeof entry.id !== "string" || !entry.id.trim() || entry.id.length > 256) invalid("会话 ID 无效");
+    if (typeof entry.title !== "string" || entry.title.length > 160) invalid("标题不能超过 160 字符");
+    if (typeof entry.cwd !== "string" || !path.isAbsolute(entry.cwd)) invalid("工作目录必须是绝对路径");
+    const { id, title, cwd } = entry as { id: string; title: string; cwd: string };
+    if (!ids.has(id)) {
+      ids.add(id);
+      pinnedThreads.push({ id, title, cwd });
+    }
+  }
+  const collapsedCwds: string[] = [];
+  const cwds = new Set<string>();
+  for (const cwd of collapsedInput) {
+    if (typeof cwd !== "string" || !path.isAbsolute(cwd)) invalid("折叠目录必须是绝对路径");
+    const absoluteCwd = cwd as string;
+    if (!cwds.has(absoluteCwd)) { cwds.add(absoluteCwd); collapsedCwds.push(absoluteCwd); }
+  }
+  return { pinnedThreads, collapsedCwds };
+}
 type ToolWorkbench = Pick<WorkbenchService,
   "getProject" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
@@ -55,9 +93,11 @@ function optionalString(value: unknown, label: string): string | undefined {
 export class ConversationService {
   readonly client: CodexConversationClient;
   #linksPath: string;
+  #preferencesPath: string;
   #loaded = false;
   #loading?: Promise<void>;
   #saving: Promise<void> = Promise.resolve();
+  #preferencesSaving: Promise<void> = Promise.resolve();
   #links = new Map<string, ConversationLink>();
   #loadedThreads = new Set<string>();
   #newThreads = new Map<string, CodexThread>();
@@ -66,11 +106,13 @@ export class ConversationService {
   #startingTurns = new Set<string>();
   #completedBeforeStart = new Map<string, string>();
   #events = new Map<string, ConversationEvent[]>();
+  #listRequests = new Map<string, Promise<ConversationListResult>>();
   #workbench?: ToolWorkbench;
 
   constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench) {
     this.client = client;
     this.#linksPath = path.join(appDataDir, "conversation-links.json");
+    this.#preferencesPath = path.join(appDataDir, "conversation-preferences.json");
     this.#workbench = workbench;
     this.client.on("event", (event: ConversationEvent) => {
       const threadId = event.params.threadId as string | undefined;
@@ -123,9 +165,51 @@ export class ConversationService {
     await this.#saving;
   }
 
-  async list(cwd?: string, cursor?: string): Promise<ConversationListResult> {
-    const response = await this.client.request<{ data: CodexThread[]; nextCursor?: string | null }>("thread/list", { cwd, cursor });
-    return { threads: response.data, nextCursor: response.nextCursor ?? null };
+  async list(cwd?: string, cursor?: string, scan = false): Promise<ConversationListResult> {
+    const key = JSON.stringify([cwd ?? null, cursor ?? null, scan]);
+    const existing = this.#listRequests.get(key);
+    if (existing) return existing;
+    const request = this.client.request<{ data: CodexThread[]; nextCursor?: string | null }>("thread/list", {
+      ...(cwd ? { cwd } : {}),
+      ...(cursor ? { cursor } : {}),
+      limit: 30,
+      sortKey: "recency_at",
+      sourceKinds: ["cli", "vscode", "appServer"],
+      useStateDbOnly: !scan
+    }).then((response) => ({ threads: response.data, nextCursor: response.nextCursor ?? null }));
+    this.#listRequests.set(key, request);
+    try { return await request; }
+    finally { if (this.#listRequests.get(key) === request) this.#listRequests.delete(key); }
+  }
+
+  async getPreferences(): Promise<ConversationPreferences> {
+    await this.#preferencesSaving;
+    let data: string;
+    try { data = await fs.readFile(this.#preferencesPath, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { pinnedThreads: [], collapsedCwds: [] };
+      throw error;
+    }
+    try { return preferences(JSON.parse(data)); }
+    catch (error) {
+      if (error instanceof SyntaxError || error instanceof InvalidConversationPreferencesError) {
+        throw new Error("会话偏好文件格式错误");
+      }
+      throw error;
+    }
+  }
+
+  async setPreferences(value: unknown): Promise<ConversationPreferences> {
+    const next = preferences(value);
+    const snapshot = JSON.stringify(next, null, 2);
+    this.#preferencesSaving = this.#preferencesSaving.catch(() => {}).then(async () => {
+      await fs.mkdir(path.dirname(this.#preferencesPath), { recursive: true });
+      const temp = `${this.#preferencesPath}.${randomUUID()}.tmp`;
+      await fs.writeFile(temp, snapshot, "utf8");
+      await fs.rename(temp, this.#preferencesPath);
+    });
+    await this.#preferencesSaving;
+    return next;
   }
 
   async start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {

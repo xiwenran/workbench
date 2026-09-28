@@ -65,6 +65,7 @@ export function App() {
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [conversationNavSlot, setConversationNavSlot] = useState<HTMLElement | null>(null);
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
   const [visualNavOpen, setVisualNavOpen] = useState(false);
   const [textNavOpen, setTextNavOpen] = useState(false);
@@ -254,13 +255,10 @@ export function App() {
       setTranslationProviderId((current) => current || initialProviderId(next.settings));
       setVisualProviderId((current) => current || initialImageProviderId(next.settings));
       setSelectedProjectId((current) => {
-        if (preferredProjectId !== undefined) {
-          return preferredProjectId;
-        }
-        if (current && next.projects.some((project) => project.id === current)) {
-          return current;
-        }
-        return next.projects[0]?.id || "";
+        const valid = next.projects.filter((project) => project.status !== "missing");
+        return valid.find((project) => project.id === preferredProjectId)?.id
+          ?? valid.find((project) => project.id === current)?.id
+          ?? valid[0]?.id ?? "";
       });
     });
     return next;
@@ -802,6 +800,8 @@ export function App() {
             <span className="nav-rail__group-label">历史记录</span>
           </button>
 
+          <div ref={setConversationNavSlot} className="conversation__nav-slot" />
+
         </div>
 
         {/* 底部：连接状态 + 设置 */}
@@ -846,8 +846,10 @@ export function App() {
         )}
 
         {/* ── 页面内容 ── */}
-        <div className="main-stage__content" key={activeModule}>
-          {activeModule === "conversation" && <ConversationModule bootstrap={bootstrap} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} />}
+        <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
+          <ConversationModule bootstrap={bootstrap} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} navSlot={conversationNavSlot} onActivate={() => setActiveModule("conversation")} />
+        </div>
+        <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
           {activeModule === "ingest" && (

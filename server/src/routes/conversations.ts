@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
-import type { ConversationService } from "../../../packages/core/src/conversation-service.js";
+import { InvalidConversationPreferencesError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
@@ -35,8 +35,24 @@ export function createConversationsRouter(
   });
 
   app.get("/conversations", async (c) => {
-    const result = await service.list(c.req.query("cwd"), c.req.query("cursor"));
+    const result = await service.list(c.req.query("cwd"), c.req.query("cursor"), c.req.query("scan") === "1");
     return c.json(result);
+  });
+
+  app.get("/conversations/preferences", async (c) => {
+    try { return c.json(await service.getPreferences()); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "会话偏好读取失败" }, 500); }
+  });
+
+  app.put("/conversations/preferences", async (c) => {
+    let body: unknown;
+    try { body = await c.req.json(); }
+    catch { return c.json({ error: "会话偏好必须是有效 JSON" }, 400); }
+    try { return c.json(await service.setPreferences(body)); }
+    catch (error) {
+      if (error instanceof InvalidConversationPreferencesError) return c.json({ error: error.message }, 400);
+      return c.json({ error: "会话偏好保存失败" }, 500);
+    }
   });
 
   app.get("/conversations/skills", async (c) => {

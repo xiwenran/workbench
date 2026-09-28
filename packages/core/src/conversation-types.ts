@@ -33,6 +33,11 @@ export interface ConversationListResult {
   nextCursor: string | null;
 }
 
+export interface ConversationPreferences {
+  pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
+  collapsedCwds: string[];
+}
+
 export interface ConversationReadResult {
   thread: CodexThread;
   turns: CodexTurn[];

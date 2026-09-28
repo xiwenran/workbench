@@ -13,14 +13,23 @@ test("会话 API 使用原生 thread 接口并保留审批结果结构", async (
   }) as typeof fetch;
   try {
     await conversationApi.list("/workspace/project", "next page");
+    await conversationApi.list();
+    await conversationApi.list(undefined, undefined, true);
+    await conversationApi.preferences();
+    await conversationApi.savePreferences({ pinnedThreads: [{ id: "t1", cwd: "/workspace/project", title: "置顶" }], collapsedCwds: [] });
     await conversationApi.send("thread/1", { text: "继续" });
     await conversationApi.approve("thread/1", "approval/2", { decision: "decline" });
     assert.match(calls[0]!.url, /cwd=%2Fworkspace%2Fproject/);
     assert.match(calls[0]!.url, /cursor=next\+page/);
-    assert.equal(calls[1]!.url, "/api/conversations/thread%2F1/turns");
-    assert.deepEqual(JSON.parse(String(calls[1]!.init?.body)), { text: "继续" });
-    assert.equal(calls[2]!.url, "/api/conversations/thread%2F1/approvals/approval%2F2");
-    assert.deepEqual(JSON.parse(String(calls[2]!.init?.body)), { decision: "decline" });
+    assert.equal(calls[1]!.url, "/api/conversations");
+    assert.equal(calls[2]!.url, "/api/conversations?scan=1");
+    assert.equal(calls[3]!.url, "/api/conversations/preferences");
+    assert.equal(calls[4]!.url, "/api/conversations/preferences");
+    assert.equal(calls[4]!.init?.method, "PUT");
+    assert.equal(calls[5]!.url, "/api/conversations/thread%2F1/turns");
+    assert.deepEqual(JSON.parse(String(calls[5]!.init?.body)), { text: "继续" });
+    assert.equal(calls[6]!.url, "/api/conversations/thread%2F1/approvals/approval%2F2");
+    assert.deepEqual(JSON.parse(String(calls[6]!.init?.body)), { decision: "decline" });
   } finally {
     globalThis.fetch = original;
   }

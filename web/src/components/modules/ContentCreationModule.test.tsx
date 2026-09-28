@@ -429,6 +429,28 @@ test("ContentCreationModule 将 13 个补图预设接到各自静态预览", asy
         view.host.querySelector(".cc-canvas-preset-preview img")?.getAttribute("src"),
         `/previews/${group.skillName}/${group.ids[0]}.png`
       );
+      if (group.kind === "cover") {
+        assert.match(view.host.querySelector('.cc-canvas-preset-preview [role="status"]')?.textContent ?? "", /正在加载预设效果/);
+        await act(async () => {
+          view.host.querySelector(".cc-canvas-preset-preview img")!.dispatchEvent(new view.window.Event("error"));
+        });
+        assert.match(view.host.querySelector('.cc-canvas-preset-preview [role="alert"]')?.textContent ?? "", /预设图片加载失败/);
+        assert.equal(view.host.querySelector(".cc-canvas-preset-preview img"), null);
+        await act(async () => {
+          view.host.querySelector(".cc-canvas-preset-preview button")!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
+        });
+        const retriedImage = view.host.querySelector(".cc-canvas-preset-preview img");
+        assert.equal(retriedImage?.getAttribute("src"), `/previews/${group.skillName}/${group.ids[0]}.png?retry=1`);
+        await act(async () => {
+          retriedImage!.dispatchEvent(new view.window.Event("load"));
+        });
+        assert.equal(view.host.querySelector('.cc-canvas-preset-preview [role="status"]'), null);
+        await act(async () => {
+          cards[1]!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
+        });
+        assert.equal(view.host.querySelector(".cc-canvas-preset-preview img")?.getAttribute("src"), `/previews/${group.skillName}/${group.ids[1]}.png`);
+        assert.match(view.host.querySelector('.cc-canvas-preset-preview [role="status"]')?.textContent ?? "", /正在加载预设效果/);
+      }
       await view.cleanup();
     }
   } finally {
@@ -438,6 +460,12 @@ test("ContentCreationModule 将 13 个补图预设接到各自静态预览", asy
 
 test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提示切换项目", async () => {
   const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
+  const originalFetch = globalThis.fetch;
+  let contentRequests = 0;
+  globalThis.fetch = (async () => {
+    contentRequests += 1;
+    throw new Error("缺失项目不应读取内容");
+  }) as typeof fetch;
   workbenchApi.listVisualCatalogs = async () => [catalog];
   const bootstrap = createBootstrap();
   bootstrap.projects[0]!.status = "missing";
@@ -474,9 +502,17 @@ test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提�
   const button = view.host.querySelector(".studio-btn-primary-lg") as HTMLButtonElement;
   assert.ok(button.disabled);
   assert.match(view.host.textContent ?? "", /当前项目的文件夹已不存在，请到设置 → 项目管理切换或新建项目/);
+  assert.equal(contentRequests, 0);
+  const projectSelect = view.host.querySelector(".cc-paramcol__source select") as HTMLSelectElement;
+  assert.equal(projectSelect.value, "p1");
+  assert.match(projectSelect.textContent ?? "", /项目一（文件夹不存在）/);
+  assert.ok(projectSelect.querySelector('option[value="p1"]')?.hasAttribute("disabled"));
+  assert.ok((view.host.querySelectorAll(".cc-paramcol__source select")[1] as HTMLSelectElement).disabled);
+  assert.doesNotMatch(view.host.textContent ?? "", /读取项目内容失败/);
 
   await view.cleanup();
   workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
+  globalThis.fetch = originalFetch;
 });
 
 test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async () => {

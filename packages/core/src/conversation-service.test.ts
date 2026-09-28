@@ -15,9 +15,16 @@ class FakeClient extends EventEmitter {
   runtimeStatus = "idle";
   unmaterialized = false;
   completeDuringStart = false;
+  listGate?: Promise<void>;
+  listFailure = false;
   responses: Array<{ requestId: string; result: Record<string, unknown> }> = [];
   async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
     this.calls.push({ method, params });
+    if (method === "thread/list") {
+      await this.listGate;
+      if (this.listFailure) throw new Error("list failed");
+      return { data: [{ id: "thread-1", cwd: "/tmp" }], nextCursor: "opaque-next" } as T;
+    }
     if (method === "thread/start") return { thread: { id: "thread-1", cwd: "/tmp", status: { type: this.runtimeStatus }, turns: [] } } as T;
     if (method === "thread/read") {
       if (this.unmaterialized) throw new Error("Codex -32600: thread thread-1 is not materialized yet; includeTurns is unavailable before first user message");
@@ -35,6 +42,67 @@ class FakeClient extends EventEmitter {
   respond(_threadId: string, requestId: string, result: Record<string, unknown>) { this.responses.push({ requestId, result }); }
   dispose() {}
 }
+
+test("会话列表默认快速分页，显式扫描旧索引时仍只取一页", async () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  assert.deepEqual(await service.list(), { threads: [{ id: "thread-1", cwd: "/tmp" }], nextCursor: "opaque-next" });
+  assert.deepEqual(fake.calls[0], { method: "thread/list", params: {
+    limit: 30, sortKey: "recency_at", sourceKinds: ["cli", "vscode", "appServer"], useStateDbOnly: true
+  } });
+  await service.list("/tmp", "opaque-cursor", true);
+  assert.deepEqual(fake.calls[1], { method: "thread/list", params: {
+    cwd: "/tmp", cursor: "opaque-cursor", limit: 30, sortKey: "recency_at",
+    sourceKinds: ["cli", "vscode", "appServer"], useStateDbOnly: false
+  } });
+});
+
+test("同参数的并发列表请求只发一次，完成或失败后都允许重试", async () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  let release!: () => void;
+  fake.listGate = new Promise<void>((resolve) => { release = resolve; });
+  const first = service.list("/tmp");
+  const second = service.list("/tmp");
+  assert.equal(fake.calls.length, 1);
+  release();
+  assert.deepEqual(await first, await second);
+  await service.list("/tmp");
+  assert.equal(fake.calls.length, 2);
+  fake.listFailure = true;
+  await assert.rejects(service.list("/tmp", "another-page"), /list failed/);
+  fake.listFailure = false;
+  await service.list("/tmp", "another-page");
+  assert.equal(fake.calls.length, 4);
+});
+
+test("会话界面偏好只保存允许的元数据，跨服务重启可读取", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-conversation-preferences-"));
+  const first = new ConversationService(dir, new FakeClient() as unknown as CodexConversationClient);
+  assert.deepEqual(await first.getPreferences(), { pinnedThreads: [], collapsedCwds: [] });
+  const input = {
+    pinnedThreads: [{ id: "thread-1", title: "标题", cwd: "/tmp" }, { id: "thread-1", title: "重复", cwd: "/tmp" }],
+    collapsedCwds: ["/tmp", "/tmp"]
+  };
+  const saved = await first.setPreferences(input);
+  assert.deepEqual(saved, { pinnedThreads: [{ id: "thread-1", title: "标题", cwd: "/tmp" }], collapsedCwds: ["/tmp"] });
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, "conversation-preferences.json"), "utf8")), saved);
+  const restarted = new ConversationService(dir, new FakeClient() as unknown as CodexConversationClient);
+  assert.deepEqual(await restarted.getPreferences(), saved);
+});
+
+test("会话界面偏好拒绝正文、未知字段和无效路径，损坏文件明确报错", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-conversation-preferences-"));
+  const service = new ConversationService(dir, new FakeClient() as unknown as CodexConversationClient);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [], collapsedCwds: [], turns: [] }), /未知字段/);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [{ id: "one", title: "标题", cwd: "/tmp", body: "正文" }], collapsedCwds: [] }), /未知字段/);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [{ id: "", title: "标题", cwd: "/tmp" }], collapsedCwds: [] }), /会话 ID/);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [{ id: "one", title: "x".repeat(161), cwd: "/tmp" }], collapsedCwds: [] }), /160/);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [], collapsedCwds: ["relative"] }), /绝对路径/);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [], collapsedCwds: Array(501).fill("/tmp") }), /上限/);
+  await fs.writeFile(path.join(dir, "conversation-preferences.json"), "{broken", "utf8");
+  await assert.rejects(service.getPreferences(), /会话偏好文件格式错误/);
+});
 
 test("本连接新建空闲 thread 首发不读取未落盘历史，后续及外部 thread 仍读取", async () => {
   const fake = new FakeClient();

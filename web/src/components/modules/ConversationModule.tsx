@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CodexThread, CodexTurn, ConversationEvent } from "@core/conversation-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
-import { conversationApi } from "../../lib/conversation-api.js";
+import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 
@@ -75,20 +76,37 @@ export function artifactPaths(item: Item): string[] {
     .filter((p) => p.startsWith("/") && !p.includes("/../"));
 }
 
-export function ConversationModule({ bootstrap, selectedProjectId, initialSourcePath = "" }: {
+type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
+const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
+
+export function ConversationModule({ bootstrap, selectedProjectId, initialSourcePath = "", navSlot, onActivate }: {
   bootstrap: BootstrapState | null;
   selectedProjectId: string;
   initialSourcePath?: string;
+  navSlot?: HTMLElement | null;
+  onActivate?: () => void;
 }) {
   const projects = bootstrap?.projects ?? [];
-  const project = projects.find((entry) => entry.id === selectedProjectId);
+  const project = projects.find((entry) => entry.id === selectedProjectId && entry.status !== "missing");
   const [cwd, setCwd] = useState(() => bootstrap?.settings.projectRoot || "");
   const [cwdDraft, setCwdDraft] = useState(cwd);
   const [threads, setThreads] = useState<CodexThread[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
+  const [recentThreads, setRecentThreads] = useState<CodexThread[]>([]);
+  const [recentCursor, setRecentCursor] = useState<string | null>(null);
+  const [scanMode, setScanMode] = useState(false);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [directoryPages, setDirectoryPages] = useState<Record<string, DirectoryPage>>({});
+  const [openDirectories, setOpenDirectories] = useState<Record<string, boolean>>({});
+  const [pinnedThreads, setPinnedThreads] = useState<Record<string, { cwd: string; title: string }>>({});
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const [preferencesError, setPreferencesError] = useState("");
+  const [preferencesReload, setPreferencesReload] = useState(0);
+  const [preferencesSaveRetry, setPreferencesSaveRetry] = useState(0);
+  const preferencesQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsRequested, setSkillsRequested] = useState(false);
   const [skillsError, setSkillsError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [threadId, setThreadId] = useState("");
@@ -107,7 +125,6 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [streamText, setStreamText] = useState<Record<string, string>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [railOpen, setRailOpen] = useState(false);
   const [selectedArtifact, setSelectedArtifact] = useState("");
   const [working, setWorking] = useState(false);
   const [stopPending, setStopPending] = useState(false);
@@ -131,14 +148,49 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   }, [bootstrap?.settings.projectRoot]);
 
   useEffect(() => {
-    if (!selectedProjectId) { setProjectContents([]); return; }
+    if (!project) { setProjectContents([]); setSelectedSource(""); return; }
     setSelectedSource(initialSourcePath);
     let active = true;
     void projectContentApi.list(selectedProjectId).then((result) => {
       if (active) setProjectContents(result.filter((item) => item.status === "confirmed"));
     }).catch((cause: unknown) => { if (active) setError(`内容库加载失败：${cause instanceof Error ? cause.message : String(cause)}`); });
     return () => { active = false; };
-  }, [selectedProjectId, initialSourcePath]);
+  }, [selectedProjectId, initialSourcePath, project?.status]);
+
+  useEffect(() => {
+    let active = true;
+    setPreferencesLoaded(false);
+    void conversationApi.preferences().then((value) => {
+      if (!active) return;
+      setPinnedThreads(Object.fromEntries(value.pinnedThreads.map(({ id, title, cwd }) => [id, { title, cwd }])));
+      setOpenDirectories(Object.fromEntries(value.collapsedCwds.map((directory) => [directory, false])));
+      setPreferencesError("");
+      setPreferencesLoaded(true);
+    }).catch((cause: unknown) => { if (active) setPreferencesError(`侧栏偏好读取失败：${conversationError(cause)}`); });
+    return () => { active = false; };
+  }, [preferencesReload]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const value: ConversationPreferences = {
+      pinnedThreads: Object.entries(pinnedThreads).map(([id, item]) => ({ id, title: item.title.slice(0, 160), cwd: item.cwd })),
+      collapsedCwds: Object.entries(openDirectories).filter(([, open]) => !open).map(([directory]) => directory)
+    };
+    preferencesQueue.current = preferencesQueue.current.catch(() => undefined).then(() => conversationApi.savePreferences(value))
+      .then(() => setPreferencesError(""))
+      .catch((cause: unknown) => setPreferencesError(`侧栏偏好保存失败：${conversationError(cause)}`));
+  }, [preferencesLoaded, pinnedThreads, openDirectories, preferencesSaveRetry]);
+
+  useEffect(() => {
+    let active = true;
+    setThreadsLoading(true);
+    setScanMode(false);
+    void conversationApi.list().then((result) => {
+      if (active) { setRecentThreads(result.threads); setRecentCursor(result.nextCursor); setThreadsError(""); }
+    }).catch((cause: unknown) => { if (active) setThreadsError(conversationError(cause)); })
+      .finally(() => { if (active) setThreadsLoading(false); });
+    return () => { active = false; };
+  }, [reloadKey]);
 
   function applyCwd(next: string) {
     setCwdDraft(next);
@@ -152,26 +204,16 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     setStopPending(false);
     setSelectedSource("");
     setSelectedArtifact("");
+    setSkillsRequested(false);
   }
 
   useEffect(() => {
-    if (!cwd.startsWith("/")) return;
+    if (!cwd.startsWith("/") || !skillsRequested) return;
     const seq = ++listSeq.current;
     setError("");
-    setThreads([]);
-    setNextCursor(null);
     setSkills([]);
-    setThreadsError("");
     setSkillsError("");
-    setThreadsLoading(true);
     setSkillsLoading(true);
-    void conversationApi.list(cwd).then((list) => {
-      if (seq !== listSeq.current) return;
-      setThreads(list.threads);
-      setNextCursor(list.nextCursor);
-    }).catch((cause: unknown) => {
-      if (seq === listSeq.current) setThreadsError(conversationError(cause));
-    }).finally(() => { if (seq === listSeq.current) setThreadsLoading(false); });
     void conversationApi.skills(cwd).then((available) => {
       if (seq !== listSeq.current) return;
       setSkills(available.skills);
@@ -180,7 +222,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       if (seq === listSeq.current) setSkillsError(conversationError(cause));
     }).finally(() => { if (seq === listSeq.current) setSkillsLoading(false); });
     return () => { ++listSeq.current; };
-  }, [cwd, reloadKey]);
+  }, [cwd, reloadKey, skillsRequested]);
 
   async function refresh(id = threadId): Promise<boolean> {
     if (!id) return false;
@@ -241,7 +283,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     setThreadId(id);
     setStopPending(false);
     if (id === threadId && !freshThreadIds.current.has(id)) void refresh(id);
-    setRailOpen(false);
+    onActivate?.();
     setApprovals([]);
     setStreamText({});
   }
@@ -298,12 +340,52 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   }
 
   async function loadMore() {
-    if (!nextCursor) return;
+    if (!recentCursor) return;
     try {
-      const result = await conversationApi.list(cwd, nextCursor);
-      setThreads((current) => [...current, ...result.threads.filter((entry) => !current.some((old) => old.id === entry.id))]);
-      setNextCursor(result.nextCursor);
+      const result = await conversationApi.list(undefined, recentCursor, scanMode);
+      setRecentThreads((current) => [...current, ...result.threads.filter((entry) => !current.some((old) => old.id === entry.id))]);
+      setRecentCursor(result.nextCursor);
     } catch (cause) { setError(conversationError(cause)); }
+  }
+
+  async function scanOlderThreads() {
+    if (scanBusy) return;
+    setScanBusy(true);
+    try {
+      const result = await conversationApi.list(undefined, undefined, true);
+      setRecentThreads(result.threads);
+      setRecentCursor(result.nextCursor);
+      setScanMode(true);
+      setThreadsError("");
+    } catch (cause) { setThreadsError(conversationError(cause)); }
+    finally { setScanBusy(false); }
+  }
+
+  async function loadDirectory(directory: string, cursor?: string) {
+    setDirectoryPages((current) => ({ ...current, [directory]: { ...(current[directory] ?? emptyDirectoryPage()), loading: true, error: "" } }));
+    try {
+      const result = await conversationApi.list(directory, cursor);
+      setDirectoryPages((current) => {
+        const previous = cursor ? (current[directory]?.threads ?? []) : [];
+        return { ...current, [directory]: {
+          threads: [...previous, ...result.threads.filter((entry) => !previous.some((old) => old.id === entry.id))],
+          nextCursor: result.nextCursor, loading: false, error: ""
+        } };
+      });
+    } catch (cause) {
+      setDirectoryPages((current) => ({ ...current, [directory]: { ...(current[directory] ?? emptyDirectoryPage()), loading: false, error: conversationError(cause) } }));
+    }
+  }
+
+  function toggleDirectory(directory: string) {
+    const willOpen = openDirectories[directory] === false;
+    setOpenDirectories((current) => ({ ...current, [directory]: willOpen }));
+    if (willOpen && !directoryPages[directory]) void loadDirectory(directory);
+  }
+
+  function selectDirectoryThread(directory: string, id: string) {
+    if (cwd !== directory) applyCwd(directory);
+    void chooseThread(id);
   }
 
   async function saveResult(item: Item, turnId: string) {
@@ -339,21 +421,74 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
   const existingPaths = projectContents.map((item) => item.path);
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
+  const allKnownThreads = [...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)];
+  const directories = [...new Set([
+    ...recentThreads.map((entry) => entry.cwd).filter((value): value is string => typeof value === "string" && value.startsWith("/")),
+    ...projects.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
+    ...Object.values(pinnedThreads).map((entry) => entry.cwd),
+    ...(cwd.startsWith("/") ? [cwd] : [])
+  ])];
+  const baseName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path;
+  const basenameCounts = new Map<string, number>();
+  for (const directory of directories) basenameCounts.set(baseName(directory), (basenameCounts.get(baseName(directory)) ?? 0) + 1);
+  const directoryLabel = (directory: string) => {
+    const registered = projects.find((entry) => entry.path === directory && entry.status !== "missing");
+    const name = registered?.name || baseName(directory);
+    return (basenameCounts.get(baseName(directory)) ?? 0) > 1
+      ? `${name} · ${directory.split("/").filter(Boolean).at(-2) ?? "/"}` : name;
+  };
+  const nav = <div className="conversation__nav" aria-label="项目与会话">
+    {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
+    <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { setThreadId(""); setTurns([]); onActivate?.(); }}>＋</button></div>
+    {Object.entries(pinnedThreads).map(([id, pinned]) => <div className="conversation__nav-thread" key={id}>
+      <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={pinned.title} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{pinned.title}</button>
+      <button className="conversation__pin is-pinned" disabled={!preferencesLoaded} aria-label={`取消置顶${pinned.title}`} title="取消置顶" onClick={() => setPinnedThreads((current) => { const next = { ...current }; delete next[id]; return next; })}>◆</button>
+    </div>)}
+    <div className="conversation__nav-heading"><span>项目</span></div>
+    <label className="conversation__nav-label" htmlFor="conversation-cwd">添加或切换本机目录</label>
+    <input id="conversation-cwd" className="conversation__cwd" value={cwdDraft} onChange={(event) => setCwdDraft(event.target.value)} onBlur={() => applyCwd(cwdDraft)} onKeyDown={(event) => { if (event.key === "Enter") { applyCwd(cwdDraft); event.currentTarget.blur(); } }} spellCheck={false} />
+    {projects.some((entry) => entry.status !== "missing") && <select className="conversation__select" value="" onChange={(event) => { const found = projects.find((entry) => entry.id === event.target.value); if (found) applyCwd(found.path); }} aria-label="选择图言项目目录">
+      <option value="">选择已登记目录…</option>{projects.filter((entry) => entry.status !== "missing").map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+    </select>}
+    {threadsLoading && <p className="conversation__load-state" role="status">正在读取最近会话…</p>}
+    {threadsError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试</button></p>}
+    {directories.map((directory) => {
+      const page = directoryPages[directory];
+      const baseThreads = page?.threads ?? recentThreads.filter((entry) => entry.cwd === directory);
+      const visible = [
+        ...threads.filter((entry) => entry.cwd === directory),
+        ...baseThreads.filter((entry) => !threads.some((newer) => newer.id === entry.id))
+      ];
+      return <div className="conversation__nav-project" key={directory}>
+        <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => toggleDirectory(directory)}><span className="conversation__chevron">{openDirectories[directory] !== false ? "⌄" : "›"}</span><span className="conversation__project-name">{directoryLabel(directory)}</span></button>
+        {openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
+          {visible.map((entry) => {
+            const title = threadTitle(entry);
+            return <div className="conversation__nav-thread" key={entry.id}>
+              <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={title} onClick={() => selectDirectoryThread(directory, entry.id)}>{title}</button>
+              <button className={`conversation__pin${pinnedThreads[entry.id] ? " is-pinned" : ""}`} disabled={!preferencesLoaded} aria-label={`${pinnedThreads[entry.id] ? "取消置顶" : "置顶"}${title}`} title={pinnedThreads[entry.id] ? "取消置顶" : "置顶"} onClick={() => setPinnedThreads((current) => {
+                const next = { ...current };
+                if (next[entry.id]) delete next[entry.id]; else next[entry.id] = { cwd: directory, title };
+                return next;
+              })}>◇</button>
+            </div>;
+          })}
+          {page?.loading && <p className="conversation__load-state" role="status">正在读取…</p>}
+          {page?.error && <p className="conversation__load-state conversation__load-state--error" role="alert">{page.error}<button onClick={() => void loadDirectory(directory)}>重试</button></p>}
+          {!page?.loading && !page?.error && visible.length === 0 && <p className="conversation__load-state">此目录暂无已加载会话。</p>}
+          {!page && <button className="conversation__more" onClick={() => void loadDirectory(directory)}>加载此目录会话</button>}
+          {page?.nextCursor && <button className="conversation__more" onClick={() => void loadDirectory(directory, page.nextCursor!)}>加载更多</button>}
+        </div>}
+      </div>;
+    })}
+    {recentCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多最近会话</button>}
+    <button className="conversation__scan" disabled={scanBusy} onClick={() => void scanOlderThreads()}>{scanBusy ? "正在补齐旧会话…" : "补齐旧会话（较慢）"}</button>
+  </div>;
 
   return <div className={`conversation${previewOpen ? " conversation--preview" : ""}`}>
-    {railOpen && <button className="conversation__rail-backdrop" aria-label="关闭会话列表" onClick={() => setRailOpen(false)} />}
-    <aside className={`conversation__rail${railOpen ? " is-open" : ""}`} aria-label="会话列表">
-      <div className="conversation__rail-head"><strong>创作会话</strong><div><button onClick={() => { setThreadId(""); setTurns([]); setRailOpen(false); }} title="新建会话">＋</button><button onClick={() => setRailOpen(false)} title="收起会话列表">✕</button></div></div>
-      <label className="conversation__label" htmlFor="conversation-cwd">工作目录</label>
-      <input id="conversation-cwd" className="conversation__cwd" value={cwdDraft} onChange={(event) => setCwdDraft(event.target.value)} onBlur={() => applyCwd(cwdDraft)} onKeyDown={(event) => { if (event.key === "Enter") { applyCwd(cwdDraft); event.currentTarget.blur(); } }} spellCheck={false} />
-      {projects.length > 0 && <select className="conversation__select" value="" onChange={(event) => { const found = projects.find((p) => p.id === event.target.value); if (found) applyCwd(found.path); }} aria-label="选择项目目录">
-        <option value="">选择图言项目目录…</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>}
-      <div className="conversation__thread-list">{threadsLoading ? <p className="conversation__load-state" role="status">正在读取 Codex 会话…</p> : threadsError ? <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></p> : threads.length === 0 ? <p className="conversation__load-state">此目录没有会话。</p> : threads.map((thread) => <button key={thread.id} className={threadId === thread.id ? "is-active" : ""} onClick={() => void chooseThread(thread.id)}><span>{threadTitle(thread)}</span><small>{thread.cwd ?? cwd}</small></button>)}</div>
-      {nextCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多</button>}
-    </aside>
+    {navSlot && createPortal(nav, navSlot)}
     <section className="conversation__main">
-      <header className="conversation__header"><button className="conversation__rail-trigger" onClick={() => setRailOpen(true)} aria-expanded={railOpen}>☰ 会话与目录</button><div className="conversation__header-title"><strong>{threadId ? threadTitle(threads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong><small>{cwd || "选择工作目录"}</small>{threadsLoading ? <small role="status">正在读取 Codex 会话…</small> : threadsError ? <small role="alert">会话读取失败，打开列表重试</small> : null}</div><button onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen}>{previewOpen ? "收起预览" : "打开预览"}</button></header>
+      <header className="conversation__header"><div className="conversation__header-title"><strong>{threadId ? threadTitle(allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong><small>{cwd || "选择工作目录"}</small></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div className="conversation__messages" aria-live="polite">
@@ -381,7 +516,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
           }).catch((cause: unknown) => { setStopPending(false); setError(conversationError(cause)); });
         }}>停止</button></div>}
       </div>
-      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details><summary>{skillsLoading ? "正在读取技能…" : skillsError ? "技能读取失败，点开重试" : `使用技能${selectedSkills.length ? `（${selectedSkills.length}）` : ""}`}</summary>{skillsLoading ? <span role="status">正在读取此目录的技能…</span> : skillsError ? <span role="alert">技能读取失败：{skillsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></span> : skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running || activeTurn?.threadId === threadId} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
+      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{project && initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details onToggle={(event) => { if (event.currentTarget.open) setSkillsRequested(true); }}><summary>{skillsLoading ? "正在读取技能…" : skillsError ? "技能读取失败，点开重试" : `使用技能${selectedSkills.length ? `（${selectedSkills.length}）` : ""}`}</summary>{skillsLoading ? <span role="status">正在读取此目录的技能…</span> : skillsError ? <span role="alert">技能读取失败：{skillsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></span> : skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running || activeTurn?.threadId === threadId} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
     </section>
     {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
   </div>;
