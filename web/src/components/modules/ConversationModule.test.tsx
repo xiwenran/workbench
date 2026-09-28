@@ -96,14 +96,15 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   const originals = {
     list: conversationApi.list, skills: conversationApi.skills, start: conversationApi.start,
     preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
-    send: conversationApi.send, read: conversationApi.read, events: conversationApi.events,
-    interrupt: conversationApi.interrupt
+    send: conversationApi.send, readPage: conversationApi.readPage, events: conversationApi.events,
+    interrupt: conversationApi.interrupt, approve: conversationApi.approve
   };
   const thread = { id: "new-thread", cwd: "/workspace/project", status: { type: "idle" } };
   let reads = 0;
   let sends = 0;
   let interrupts = 0;
-  let onEvent: ((event: { method: string; params: Record<string, unknown> }) => void) | null = null;
+  const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
+  let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string }) => void) | null = null;
   conversationApi.list = async () => ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
@@ -114,14 +115,15 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     if (sends === 2) throw new Error("发送失败");
     return { turnId: "turn-1" };
   };
-  conversationApi.read = async () => {
+  conversationApi.readPage = async () => {
     reads += 1;
     return { thread, turns: [{ id: "turn-1", status: "completed", items: [
       { id: "user-1", type: "userMessage", text: "验证首轮" },
       { id: "agent-1", type: "agentMessage", text: "验证通过" }
-    ] }] };
+    ] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "test" };
   };
   conversationApi.interrupt = async () => { interrupts += 1; return { ok: true }; };
+  conversationApi.approve = async (_id, requestId, input) => { approvalReplies.push({ requestId, connectionNonce: input.connectionNonce }); return { ok: true }; };
   conversationApi.events = (_id, callback) => { onEvent = callback; return () => undefined; };
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
@@ -160,6 +162,20 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.equal(sends, 1);
     assert.match(host.textContent ?? "", /验证首轮/);
     await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turnId: "turn-1" } }));
+    await act(async () => onEvent?.({ method: "item/commandExecution/requestApproval", requestId: "7", connectionNonce: "old", params: { threadId: thread.id, command: "old" } }));
+    assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 1);
+    await act(async () => onEvent?.({ method: "item/commandExecution/requestApproval", requestId: "7", connectionNonce: "new", params: { threadId: thread.id, command: "new" } }));
+    assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 1);
+    assert.match(host.querySelector('[aria-label="需要确认"]')?.textContent ?? "", /new/);
+    await act(async () => onEvent?.({ method: "conversation/connectionLost", connectionNonce: "old", params: { threadId: thread.id, connectionNonce: "old" } }));
+    assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 1);
+    const approve = Array.from(host.querySelectorAll('[aria-label="需要确认"] button')).find((button) => button.textContent === "批准本次");
+    assert.ok(approve);
+    await act(async () => (approve as HTMLButtonElement).click());
+    assert.deepEqual(approvalReplies, [{ requestId: "7", connectionNonce: "new" }]);
+    await act(async () => onEvent?.({ method: "item/commandExecution/requestApproval", requestId: "8", connectionNonce: "new", params: { threadId: thread.id, command: "second" } }));
+    await act(async () => onEvent?.({ method: "conversation/connectionLost", connectionNonce: "new", params: { threadId: thread.id, connectionNonce: "new" } }));
+    assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 0);
     assert.equal(reads, 0);
     assert.equal((host.querySelector(".conversation__composer-footer button") as HTMLButtonElement).disabled, true);
     const stop = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "停止");

@@ -65,3 +65,23 @@ test("会话偏好路由支持读取和保存，并沿用令牌及 Origin 保护
   const invalid = await app.request(url, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, turns: [] }) });
   assert.equal(invalid.status, 400);
 });
+
+test("分页与媒体路由沿用同源认证，媒体不接受调用方文件路径", async () => {
+  const calls: unknown[][] = [];
+  const service = {
+    readPage: async (...args: unknown[]) => { calls.push(args); return { thread: { id: "t" }, turns: [], nextCursor: null,
+      historyMode: "native", eventCursor: 0, eventEpoch: "epoch" }; },
+    readMedia: async (...args: unknown[]) => { calls.push(args); return { bytes: Buffer.from("GIF89a1234567;"), contentType: "image/gif" }; }
+  } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  const base = "http://localhost:3722/conversations/t";
+  assert.equal((await app.request(`${base}/page?cursor=older`)).status, 401);
+  const headers = { "X-Tuyan-Session": "test-secret" };
+  const page = await app.request(`${base}/page?cursor=older`, { headers });
+  assert.equal(page.status, 200);
+  assert.deepEqual(calls[0], ["t", "older"]);
+  const media = await app.request(`${base}/media/item?path=%2Fetc%2Fpasswd`, { headers });
+  assert.equal(media.status, 200);
+  assert.equal(media.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(calls[1], ["t", "item"]);
+});

@@ -1,6 +1,6 @@
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
-  ConversationReadResult, ConversationStartInput, ConversationTurnInput
+  ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput
 } from "@core/conversation-types.js";
 
 const base = "/api/conversations";
@@ -9,9 +9,10 @@ export type ConversationPreferences = {
   collapsedCwds: string[];
 };
 
-async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+async function request<T>(url: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
     method,
+    signal,
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   });
   if (!response.ok) {
@@ -37,6 +38,14 @@ export const conversationApi = {
   read(id: string) {
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
   },
+  readPage(id: string, options: { cursor?: string; signal?: AbortSignal } = {}) {
+    const url = `${base}/${encodeURIComponent(id)}/page${options.cursor ? `?cursor=${encodeURIComponent(options.cursor)}` : ""}`;
+    return request<ConversationPageResult>(url, "GET", undefined, options.signal);
+  },
+  readItemDetail(id: string, turnId: string, itemId: string, offset = 0) {
+    const url = `${base}/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/items/${encodeURIComponent(itemId)}?offset=${offset}`;
+    return request<{ text: string; nextOffset: number | null; detailMode: "fullThreadRead" }>(url);
+  },
   send(id: string, input: ConversationTurnInput) {
     return request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", input);
   },
@@ -53,11 +62,13 @@ export const conversationApi = {
       `${base}/${encodeURIComponent(id)}/approvals/${encodeURIComponent(requestId)}`, "POST", input
     );
   },
-  events(id: string, onEvent: (event: ConversationEvent) => void, onError: () => void) {
-    const source = new EventSource(`${base}/${encodeURIComponent(id)}/events`);
-    source.onmessage = (message) => {
+  events(id: string, onEvent: (event: ConversationEvent) => void, onError: () => void, after?: string) {
+    const source = new EventSource(`${base}/${encodeURIComponent(id)}/events${after ? `?after=${encodeURIComponent(after)}` : ""}`);
+    const receive = (message: MessageEvent) => {
       try { onEvent(JSON.parse(message.data) as ConversationEvent); } catch { /* malformed event */ }
     };
+    source.onmessage = receive;
+    source.addEventListener("gap", receive as EventListener);
     source.onerror = onError;
     return () => source.close();
   }

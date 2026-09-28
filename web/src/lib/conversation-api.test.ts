@@ -19,6 +19,9 @@ test("会话 API 使用原生 thread 接口并保留审批结果结构", async (
     await conversationApi.savePreferences({ pinnedThreads: [{ id: "t1", cwd: "/workspace/project", title: "置顶" }], collapsedCwds: [] });
     await conversationApi.send("thread/1", { text: "继续" });
     await conversationApi.approve("thread/1", "approval/2", { decision: "decline" });
+    const controller = new AbortController();
+    await conversationApi.readPage("thread/1", { cursor: "older page", signal: controller.signal });
+    await conversationApi.readItemDetail("thread/1", "turn/2", "item/3", 128);
     assert.match(calls[0]!.url, /cwd=%2Fworkspace%2Fproject/);
     assert.match(calls[0]!.url, /cursor=next\+page/);
     assert.equal(calls[1]!.url, "/api/conversations");
@@ -30,6 +33,9 @@ test("会话 API 使用原生 thread 接口并保留审批结果结构", async (
     assert.deepEqual(JSON.parse(String(calls[5]!.init?.body)), { text: "继续" });
     assert.equal(calls[6]!.url, "/api/conversations/thread%2F1/approvals/approval%2F2");
     assert.deepEqual(JSON.parse(String(calls[6]!.init?.body)), { decision: "decline" });
+    assert.equal(calls[7]!.url, "/api/conversations/thread%2F1/page?cursor=older%20page");
+    assert.equal(calls[7]!.init?.signal, controller.signal);
+    assert.equal(calls[8]!.url, "/api/conversations/thread%2F1/turns/turn%2F2/items/item%2F3?offset=128");
   } finally {
     globalThis.fetch = original;
   }

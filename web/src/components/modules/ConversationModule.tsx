@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { CodexThread, CodexTurn, ConversationEvent } from "@core/conversation-types.js";
+import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent } from "@core/conversation-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
+import { ConversationTimeline } from "../ConversationTimeline.js";
+import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
+import { applyTimelineEvent, emptyLiveTimeline, timelineEntries, timelineItemText } from "../../lib/conversation-timeline.js";
+import type { TimelineItem } from "../../lib/conversation-timeline.js";
 
 type Item = { id?: string; type: string; [key: string]: unknown };
-type Approval = { requestId: string; method: string; params: Record<string, unknown> };
 const ended = new Set(["completed", "failed", "interrupted", "cancelled"]);
-const approvalMethods = new Set([
-  "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
-  "execCommandApproval", "applyPatchApproval"
-]);
 
 export function conversationError(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -44,10 +43,6 @@ function itemText(item: Item): string {
   if (item.type === "commandExecution") return String(item.command ?? item.cmd ?? "执行命令");
   if (item.type === "fileChange") return "修改文件";
   return contentText(item.text ?? item.content ?? item.message ?? item.output ?? item.result);
-}
-
-function visibleItem(item: Item): boolean {
-  return !["reasoning", "reasoningSummary", "plan"].includes(item.type);
 }
 
 function isImage(path: string): boolean { return /\.(png|jpe?g|webp|gif|svg)$/i.test(path); }
@@ -112,8 +107,13 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [skillReloadKey, setSkillReloadKey] = useState(0);
   const [threadId, setThreadId] = useState("");
   const [turns, setTurns] = useState<CodexTurn[]>([]);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [threadError, setThreadError] = useState("");
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState("");
   const [activeTurn, setActiveTurn] = useState<{ threadId: string; text: string; turnId?: string } | null>(null);
-  const [liveItems, setLiveItems] = useState<Record<string, Item>>({});
+  const [liveTimeline, setLiveTimeline] = useState(emptyLiveTimeline);
   const [draft, setDraft] = useState("");
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -122,13 +122,13 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [selectedSource, setSelectedSource] = useState(initialSourcePath);
   const [projectContents, setProjectContents] = useState<ProjectContentItem[]>([]);
   const [savingItem, setSavingItem] = useState("");
+  const [savingItemData, setSavingItemData] = useState<TimelineItem | null>(null);
   const [saveTitle, setSaveTitle] = useState("");
   const [saveBusy, setSaveBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [skills, setSkills] = useState<Array<{ name: string; path?: string }>>([]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
-  const [approvals, setApprovals] = useState<Approval[]>([]);
-  const [streamText, setStreamText] = useState<Record<string, string>>({});
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [selectedArtifact, setSelectedArtifact] = useState("");
   const [working, setWorking] = useState(false);
@@ -138,6 +138,11 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const sendLock = useRef(false);
   const pendingSaves = useRef<Record<string, string>>({});
   const readSeq = useRef(0);
+  const threadEpoch = useRef(0);
+  const readAbort = useRef<AbortController | null>(null);
+  const olderAbort = useRef<AbortController | null>(null);
+  const eventEpochRef = useRef("");
+  const eventAfterRef = useRef("");
   const listSeq = useRef(0);
   const freshThreadIds = useRef(new Set<string>());
   const activeTurnRef = useRef<{ threadId: string; text: string; turnId?: string } | null>(null);
@@ -206,14 +211,27 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     if (next === cwd) return;
     setCwd(next);
     setThreadId("");
+    ++readSeq.current;
+    ++threadEpoch.current;
+    eventEpochRef.current = "";
+    eventAfterRef.current = "";
+    readAbort.current?.abort();
+    olderAbort.current?.abort();
     setLinkedProjectId(null);
     setTurns([]);
+    setThreadLoading(false);
+    setThreadError("");
+    setOlderCursor(null);
+    setOlderError("");
+    setOlderLoading(false);
     setActiveTurn(null);
     activeTurnRef.current = null;
-    setLiveItems({});
+    setLiveTimeline(emptyLiveTimeline());
     setStopPending(false);
     setSelectedSource("");
     setSelectedArtifact("");
+    setSavingItem("");
+    setSavingItemData(null);
     setSkillsRequested(false);
     setSelectedSkills([]);
     setSkills([]);
@@ -256,47 +274,96 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     return () => { ++listSeq.current; };
   }, [cwd, skillReloadKey, skillsRequested]);
 
-  async function refresh(id = threadId): Promise<boolean> {
+  async function refresh(id = threadId, replace = false): Promise<boolean> {
     if (!id) return false;
     const seq = ++readSeq.current;
+    readAbort.current?.abort();
+    const controller = new AbortController();
+    readAbort.current = controller;
+    setThreadLoading(true);
+    setThreadError("");
     try {
-      const result = await conversationApi.read(id);
+      const result = await conversationApi.readPage(id, { signal: controller.signal });
       if (seq !== readSeq.current) return false;
-      setTurns(result.turns);
+      setTurns((current) => {
+        if (replace) return result.turns;
+        const latest = new Map(result.turns.map((turn) => [turn.id, turn]));
+        return [...current.filter((turn) => !latest.has(turn.id)), ...result.turns];
+      });
+      if (replace || freshThreadIds.current.has(id)) setOlderCursor(result.nextCursor);
+      eventEpochRef.current = result.eventEpoch;
+      eventAfterRef.current = `${result.eventEpoch}:${result.eventCursor}`;
+      if (replace) setLiveTimeline((current) => current.epoch === result.eventEpoch && current.lastSequence > result.eventCursor
+        ? current : { ...emptyLiveTimeline(), lastSequence: result.eventCursor, epoch: result.eventEpoch });
       setLinkedProjectId(result.link?.projectId ?? null);
-      setStreamText({});
-      setLiveItems({});
       setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
       return true;
     } catch (cause) {
-      if (seq === readSeq.current) setError(conversationError(cause));
+      if (seq === readSeq.current && !controller.signal.aborted) setThreadError(conversationError(cause));
       return false;
+    } finally {
+      if (seq === readSeq.current) { setThreadLoading(false); readAbort.current = null; }
+    }
+  }
+
+  async function loadOlder() {
+    if (!threadId || !olderCursor || olderLoading) return;
+    const id = threadId;
+    const cursor = olderCursor;
+    const epoch = threadEpoch.current;
+    const controller = new AbortController();
+    olderAbort.current = controller;
+    setOlderLoading(true);
+    setOlderError("");
+    try {
+      const result = await conversationApi.readPage(id, { cursor, signal: controller.signal });
+      if (epoch !== threadEpoch.current) return;
+      setTurns((current) => {
+        const known = new Set(current.map((turn) => turn.id));
+        return [...result.turns.filter((turn) => !known.has(turn.id)), ...current];
+      });
+      setOlderCursor(result.nextCursor);
+    } catch (cause) {
+      if (epoch === threadEpoch.current && !controller.signal.aborted) setOlderError(conversationError(cause));
+    } finally {
+      if (epoch === threadEpoch.current) setOlderLoading(false);
     }
   }
 
   useEffect(() => {
     if (!threadId) return;
-    if (!freshThreadIds.current.has(threadId)) void refresh(threadId);
-    const close = conversationApi.events(threadId, (event: ConversationEvent) => {
+    let disposed = false;
+    let close: () => void = () => undefined;
+    const onEvent = (event: ConversationEvent) => {
       const params = event.params;
-      const itemId = typeof params.itemId === "string" ? params.itemId
-        : typeof (params.item as Item | undefined)?.id === "string" ? (params.item as Item).id! : "";
-      if (event.requestId) {
-        setApprovals((current) => current.some((entry) => entry.requestId === event.requestId) ? current
-          : [...current, { requestId: event.requestId!, method: event.method, params }]);
+      const incomingEpoch = event.epoch ?? event.eventId?.split(":")[0] ?? "";
+      if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) void refresh(threadId);
+      if (incomingEpoch) eventEpochRef.current = incomingEpoch;
+      if (event.method === "conversation/eventsGap" || event.method === "history/gap") { void refresh(threadId); return; }
+      if (event.method === "serverRequest/resolved") {
+        const resolvedId = typeof params.requestId === "string" || typeof params.requestId === "number" ? String(params.requestId) : "";
+        if (resolvedId && event.connectionNonce) setApprovals((current) => current.filter((entry) =>
+          entry.requestId !== resolvedId || entry.connectionNonce !== event.connectionNonce));
         return;
       }
-      if (event.method === "item/agentMessage/delta" && itemId && typeof params.delta === "string") {
-        setStreamText((current) => ({ ...current, [itemId]: (current[itemId] ?? "") + params.delta }));
+      if (event.method === "conversation/connectionLost") {
+        const lostNonce = typeof params.connectionNonce === "string" ? params.connectionNonce : event.connectionNonce;
+        if (lostNonce) setApprovals((current) => current.filter((entry) => entry.connectionNonce !== lostNonce));
+        return;
       }
-      if ((event.method === "item/started" || event.method === "item/completed") && itemId &&
-          params.item && typeof params.item === "object") {
-        const item = params.item as Item;
-        setLiveItems((current) => ({ ...current, [itemId]: item }));
+      if (event.requestId) {
+        if (!event.connectionNonce) { setError("审批请求缺少连接标识，无法安全提交。"); return; }
+        setApprovals((current) => {
+          const sameConnection = current.filter((entry) => entry.connectionNonce === event.connectionNonce);
+          return sameConnection.some((entry) => entry.requestId === event.requestId) ? sameConnection
+            : [...sameConnection, { requestId: event.requestId!, connectionNonce: event.connectionNonce!, method: event.method, params }];
+        });
+        return;
       }
+      setLiveTimeline((current) => applyTimelineEvent(current, event));
       if (event.method === "turn/started") setStatus("正在处理");
       if (event.method === "turn/completed") {
-        setStatus("正在读取结果");
+        setStatus("正在同步本轮结果");
         setStopPending(false);
         void refresh(threadId).then((loaded) => {
           setStatus("");
@@ -308,18 +375,44 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
           }
         });
       }
-    }, () => setStatus("连接中断，正在重连…"));
-    return () => { close(); ++readSeq.current; setApprovals([]); setStreamText({}); };
+    };
+    void (async () => {
+      if (!freshThreadIds.current.has(threadId)) await refresh(threadId, true);
+      if (disposed) return;
+      close = conversationApi.events(threadId, onEvent, () => setStatus("连接中断，正在重连…"), eventAfterRef.current || undefined);
+    })();
+    return () => { disposed = true; close(); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
 
   async function chooseThread(id: string) {
+    if (id !== threadId) {
+      ++readSeq.current;
+      ++threadEpoch.current;
+      eventEpochRef.current = "";
+      eventAfterRef.current = "";
+      readAbort.current?.abort();
+      olderAbort.current?.abort();
+      setTurns([]);
+      setLiveTimeline(emptyLiveTimeline());
+      setActiveTurn(null);
+      activeTurnRef.current = null;
+      setThreadLoading(true);
+      setThreadError("");
+      setOlderCursor(null);
+      setOlderLoading(false);
+      setOlderError("");
+      setStatus("");
+      setSelectedArtifact("");
+      setSavingItem("");
+      setSavingItemData(null);
+    }
     setThreadId(id);
     if (id !== threadId) setLinkedProjectId(null);
     setStopPending(false);
     if (id === threadId && !freshThreadIds.current.has(id)) void refresh(id);
     onActivate?.();
     setApprovals([]);
-    setStreamText({});
+    setLiveTimeline(emptyLiveTimeline());
   }
 
   async function send() {
@@ -367,11 +460,11 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     }
   }
 
-  async function respond(approval: Approval, decision: "accept" | "decline") {
+  async function respond(approval: ApprovalRequest, input: ConversationApprovalInput) {
     try {
-      await conversationApi.approve(threadId, approval.requestId, { decision });
-      setApprovals((current) => current.filter((entry) => entry.requestId !== approval.requestId));
-    } catch (cause) { setError(conversationError(cause)); }
+      await conversationApi.approve(threadId, approval.requestId, { ...input, connectionNonce: approval.connectionNonce });
+      setApprovals((current) => current.filter((entry) => entry.requestId !== approval.requestId || entry.connectionNonce !== approval.connectionNonce));
+    } catch (cause) { throw new Error(conversationError(cause)); }
   }
 
   async function loadMore() {
@@ -426,7 +519,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   async function saveResult(item: Item, turnId: string) {
     if (saveBusy) return;
     if (!project) { setError("请先在图言选择一个项目，才能保存文字成品。"); return; }
-    const text = itemText(item).trim();
+    const text = timelineItemText(item).trim();
     if (!text || !saveTitle.trim()) { setError("请填写成品标题。"); return; }
     setSaveBusy(true);
     try {
@@ -442,17 +535,14 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       delete pendingSaves.current[sourceKey];
       setProjectContents((current) => [confirmed, ...current]);
       setSavingItem("");
+      setSavingItemData(null);
       setSaveTitle("");
       setNotice("已保存到成品库");
     } catch (cause) { setError(conversationError(cause)); }
     finally { setSaveBusy(false); }
   }
 
-  const items = turns.flatMap((turn) => (turn.items ?? []).filter(visibleItem).map((item, index) => ({
-    item: item as Item, turnId: turn.id, key: `${turn.id}:${item.id ?? index}`
-  })));
-  const knownIds = new Set(items.map(({ item }) => item.id).filter(Boolean));
-  const visibleLiveItems = Object.entries(liveItems).filter(([id]) => !knownIds.has(id));
+  const items = timelineEntries(turns, liveTimeline, activeTurn?.turnId ?? "live");
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
   const existingPaths = projectContents.map((item) => item.path);
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
@@ -477,7 +567,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     (skill.name.toLocaleLowerCase().includes(skillQuery) || skill.path.toLocaleLowerCase().includes(skillQuery)));
   const nav = <aside className="conversation__nav" aria-label="项目与会话">
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
-    <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { setThreadId(""); setTurns([]); onActivate?.(); }}>＋</button></div>
+    <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { ++readSeq.current; ++threadEpoch.current; eventEpochRef.current = ""; eventAfterRef.current = ""; readAbort.current?.abort(); olderAbort.current?.abort(); setThreadId(""); setTurns([]); setLiveTimeline(emptyLiveTimeline()); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setSavingItem(""); setSavingItemData(null); onActivate?.(); }}>＋</button></div>
     {Object.entries(pinnedThreads).map(([id, pinned]) => <div className="conversation__nav-thread" key={id}>
       <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={pinned.title} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{pinned.title}</button>
       <button className="conversation__pin is-pinned" disabled={!preferencesLoaded} aria-label={`取消置顶${pinned.title}`} title="取消置顶" onClick={() => setPinnedThreads((current) => { const next = { ...current }; delete next[id]; return next; })}>◆</button>
@@ -525,20 +615,23 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div className="conversation__messages" aria-live="polite">
+        {threadLoading && <p className="conversation__load-state" role="status">正在读取会话…</p>}
+        {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}
+        {olderCursor && <button className="conversation__timeline-more" disabled={olderLoading} onClick={() => void loadOlder()}>{olderLoading ? "正在读取更早记录…" : "读取更早记录"}</button>}
+        {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
         {!items.length && !threadId && <div className="conversation__empty"><span>✦</span><h2>从一句话开始</h2><p>选择工作目录，描述你要创作或处理的事。会话记录由 Codex 保存。</p></div>}
-        {items.map(({ item, turnId, key }) => <article key={key} className={`conversation__item conversation__item--${item.type === "userMessage" ? "user" : item.type === "agentMessage" ? "agent" : "tool"}`}>
-          <span className="conversation__item-label">{item.type === "userMessage" ? "你" : item.type === "agentMessage" ? "Codex" : item.type === "commandExecution" ? "命令" : item.type === "fileChange" ? "文件修改" : "工具"}</span>
-          <div className="conversation__item-text">{itemText(item) || (item.id ? streamText[item.id] : "") || "处理中…"}</div>
-          {item.type !== "userMessage" && item.type !== "agentMessage" && typeof item.status === "string" && <small>{item.status}</small>}
-          {artifactPaths(item).map((path) => <button key={path} className="conversation__artifact" onClick={() => { setSelectedArtifact(path); setPreviewOpen(true); }}>{path.split("/").at(-1)}</button>)}
-          {item.type === "agentMessage" && itemText(item).trim() && project && !projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id) && (savingItem === key
-            ? <div className="conversation__save"><input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder="成品标题" aria-label="成品标题" /><button disabled={saveBusy} onClick={() => void saveResult(item, turnId)}>{saveBusy ? "保存中…" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => setSavingItem("")}>取消</button></div>
-            : <button className="conversation__artifact" onClick={() => { setSavingItem(key); setSaveTitle(itemText(item).split("\n")[0]?.slice(0, 30) || "文字成品"); }}>保存这段文字</button>)}
-        </article>)}
+        <ConversationTimeline key={threadId} entries={items} onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
+          if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
+          return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
+        }} onSaveAgent={project ? ({ item, turnId, key }) => {
+          if (projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id)) return;
+          setSavingItem(key);
+          setSavingItemData(item);
+          setSaveTitle(timelineItemText(item).split("\n")[0]?.slice(0, 30) || "文字成品");
+        } : undefined} />
+        {savingItem && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}><input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder="成品标题" aria-label="成品标题" /><button disabled={saveBusy} onClick={() => void saveResult(savingItemData ?? item, turnId)}>{saveBusy ? "保存中…" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => { setSavingItem(""); setSavingItemData(null); }}>取消</button></div>)}
         {activeTurn?.threadId === threadId && <article className="conversation__item conversation__item--user"><span className="conversation__item-label">你</span><div className="conversation__item-text">{activeTurn.text}</div></article>}
-        {visibleLiveItems.filter(([, item]) => item.type !== "userMessage").map(([id, item]) => <article key={id} className={`conversation__item conversation__item--${item.type === "agentMessage" ? "agent" : "tool"}`}><span className="conversation__item-label">{item.type === "agentMessage" ? "Codex · 正在回复" : "工具 · 正在处理"}</span><div className="conversation__item-text">{itemText(item) || streamText[id] || "处理中…"}</div>{artifactPaths(item).map((path) => <button key={path} className="conversation__artifact" onClick={() => { setSelectedArtifact(path); setPreviewOpen(true); }}>{path.split("/").at(-1)}</button>)}</article>)}
-        {Object.entries(streamText).filter(([id]) => !knownIds.has(id) && !liveItems[id]).map(([id, text]) => <article key={id} className="conversation__item conversation__item--agent"><span className="conversation__item-label">Codex · 正在回复</span><div className="conversation__item-text">{text}</div></article>)}
-        {approvals.map((approval) => <div key={approval.requestId} className="conversation__approval" role="group" aria-label="需要确认"><strong>需要你确认</strong><p>{approval.method}</p><pre>{JSON.stringify(approval.params, null, 2)}</pre>{approvalMethods.has(approval.method) ? <div><button onClick={() => void respond(approval, "decline")}>拒绝</button><button onClick={() => void respond(approval, "accept")}>批准本次</button></div> : <p>此请求类型暂不支持在图言中处理，请到 Codex 中查看。</p>}</div>)}
+        {approvals.map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}<button disabled={working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId)} onClick={() => {
           if (!threadId) return;
           const id = threadId;

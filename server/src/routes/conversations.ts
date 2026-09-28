@@ -69,6 +69,24 @@ export function createConversationsRouter(
   });
 
   app.get("/conversations/:id", async (c) => c.json(await service.read(c.req.param("id"))));
+  app.get("/conversations/:id/page", async (c) => c.json(await service.readPage(c.req.param("id"), c.req.query("cursor"))));
+  app.get("/conversations/:id/turns/:turnId/items/:itemId", async (c) => {
+    const offset = Number(c.req.query("offset") ?? "0");
+    try { return c.json(await service.readItemDetail(c.req.param("id"), c.req.param("turnId"), c.req.param("itemId"), offset)); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : "详情不可读取";
+      return c.json({ error: message }, message.startsWith("回合仍在执行") ? 409 : 400);
+    }
+  });
+  app.get("/conversations/:id/media/:itemId", async (c) => {
+    try {
+      const media = await service.readMedia(c.req.param("id"), c.req.param("itemId"));
+      return new Response(new Uint8Array(media.bytes), { headers: {
+        "Content-Type": media.contentType, "Content-Length": String(media.bytes.length),
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"
+      } });
+    } catch { return c.json({ error: "图片不可预览" }, 404); }
+  });
 
   app.post("/conversations/:id/turns", async (c) => {
     const input = await c.req.json<ConversationTurnInput>();
@@ -83,8 +101,9 @@ export function createConversationsRouter(
   app.get("/conversations/:id/events", (c) => streamSSE(c, async (stream) => {
     const threadId = c.req.param("id");
     const unsubscribe = service.onEvent(threadId, (event) => {
-      void stream.writeSSE({ data: JSON.stringify(event) });
-    });
+      void stream.writeSSE({ data: JSON.stringify(event), id: event.eventId,
+        ...(event.method === "conversation/eventsGap" ? { event: "gap" } : {}) });
+    }, c.req.header("last-event-id") ?? c.req.query("after"));
     const keepalive = setInterval(() => { void stream.writeSSE({ data: "{}", event: "keepalive" }); }, 15_000);
     try {
       await new Promise<void>((resolve) => {

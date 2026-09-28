@@ -12,11 +12,13 @@ import type { WorkbenchService } from "./workbench-service.js";
 class FakeClient extends EventEmitter {
   calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   status = "completed";
+  cwd = "/tmp";
   runtimeStatus = "idle";
   unmaterialized = false;
   completeDuringStart = false;
   listGate?: Promise<void>;
   listFailure = false;
+  pageTurns?: Array<{ id: string; status: string; items: Array<{ id: string; type: string; [key: string]: unknown }> }>;
   responses: Array<{ requestId: string; result: Record<string, unknown> }> = [];
   async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
     this.calls.push({ method, params });
@@ -28,7 +30,12 @@ class FakeClient extends EventEmitter {
     if (method === "thread/start") return { thread: { id: "thread-1", cwd: "/tmp", status: { type: this.runtimeStatus }, turns: [] } } as T;
     if (method === "thread/read") {
       if (this.unmaterialized) throw new Error("Codex -32600: thread thread-1 is not materialized yet; includeTurns is unavailable before first user message");
-      return { thread: { id: "thread-1", cwd: "/tmp", status: { type: this.runtimeStatus }, turns: [{ id: "turn-1", status: this.status }] } } as T;
+      return { thread: { id: "thread-1", cwd: this.cwd, status: { type: this.runtimeStatus },
+        turns: this.pageTurns ?? [{ id: "turn-1", status: this.status }] } } as T;
+    }
+    if (method === "thread/turns/list") {
+      const all = this.pageTurns ?? [];
+      return { data: params.cursor ? all.slice(0, 1) : all.slice(1).reverse(), nextCursor: params.cursor ? null : "older" } as T;
     }
     if (method === "turn/start") {
       if (this.completeDuringStart) this.emit("event", { method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-2" } } });
@@ -55,6 +62,163 @@ test("会话列表默认快速分页，显式扫描旧索引时仍只取一页",
     cwd: "/tmp", cursor: "opaque-cursor", limit: 30, sortKey: "recency_at",
     sourceKinds: ["cli", "vscode", "appServer"], useStateDbOnly: false
   } });
+});
+
+test("原生轮次分页使用倒序游标，返回页内正序和读取开始事件水位", async () => {
+  const fake = new FakeClient();
+  fake.pageTurns = ["old", "middle", "new"].map((id) => ({ id, status: "completed", items: [] }));
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const recent = await service.readPage("thread-1");
+  assert.deepEqual(recent.turns.map((turn) => turn.id), ["middle", "new"]);
+  assert.equal(recent.nextCursor, "older");
+  assert.equal(recent.historyMode, "native");
+  assert.equal(recent.eventCursor, 0);
+  assert.equal(recent.thread.turns, undefined);
+  assert.deepEqual(fake.calls.slice(0, 2), [
+    { method: "thread/read", params: { threadId: "thread-1", includeTurns: false } },
+    { method: "thread/turns/list", params: { threadId: "thread-1", limit: 8, sortDirection: "desc", itemsView: "full" } }
+  ]);
+  const older = await service.readPage("thread-1", recent.nextCursor!);
+  assert.deepEqual(older.turns.map((turn) => turn.id), ["old"]);
+  assert.equal(older.nextCursor, null);
+});
+
+test("事件按进程纪元和序号回放，过期游标明确报告缺口", async () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const emit = (n: number) => fake.emit("event", { method: "item/updated", params: { threadId: "thread-1", item: { id: `i${n}` } } });
+  emit(1); emit(2);
+  const first: any[] = [];
+  const stop = service.onEvent("thread-1", (event) => first.push(event));
+  assert.deepEqual(first.map((event) => event.sequence), [1, 2]);
+  stop();
+  const replay: any[] = [];
+  service.onEvent("thread-1", (event) => replay.push(event), first[0]!.eventId);
+  assert.deepEqual(replay.map((event) => event.sequence), [2]);
+  for (let i = 3; i < 105; i++) emit(i);
+  const gap: any[] = [];
+  service.onEvent("thread-1", (event) => gap.push(event), first[0]!.eventId);
+  assert.equal(gap[0]?.method, "conversation/eventsGap");
+  assert.equal(gap[0]?.params.reloadRecent, true);
+  assert.equal(gap[0]?.epoch, first[0]?.epoch);
+});
+
+test("原生请求解除通知只进入所属会话事件流", () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const one: any[] = [];
+  const other: any[] = [];
+  service.onEvent("thread-1", (event) => one.push(event));
+  service.onEvent("thread-2", (event) => other.push(event));
+  fake.emit("event", { method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: 42 } });
+  assert.equal(one[0]?.method, "serverRequest/resolved");
+  assert.equal(one[0]?.params.requestId, 42);
+  assert.deepEqual(other, []);
+});
+
+test("媒体只允许已注册且位于会话工作目录内的真实图片", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-media-"));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-outside-"));
+  const png = Buffer.alloc(45);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png);
+  png.write("IHDR", 12);
+  png.write("IEND", 37);
+  await fs.writeFile(path.join(dir, "valid.png"), png);
+  await fs.writeFile(path.join(dir, "fake.png"), "<svg></svg>");
+  await fs.writeFile(path.join(outside, "secret.png"), png);
+  await fs.symlink(path.join(outside, "secret.png"), path.join(dir, "linked.png"));
+  await fs.writeFile(path.join(dir, "oversize.png"), png);
+  await fs.truncate(path.join(dir, "oversize.png"), 8 * 1024 * 1024 + 1);
+  const fake = new FakeClient();
+  fake.cwd = dir;
+  fake.pageTurns = [{ id: "one", status: "completed", items: [
+    { id: "good", type: "imageView", savedPath: path.join(dir, "valid.png") },
+    { id: "fake", type: "imageView", savedPath: path.join(dir, "fake.png") },
+    { id: "outside", type: "imageView", savedPath: path.join(outside, "secret.png") },
+    { id: "symlink", type: "imageView", savedPath: path.join(dir, "linked.png") },
+    { id: "oversize", type: "imageView", savedPath: path.join(dir, "oversize.png") }
+  ] }];
+  const service = new ConversationService(dir, fake as unknown as CodexConversationClient);
+  const page = await service.readPage("thread-1", "older");
+  assert.equal(page.turns[0]?.items?.[0]?.mediaUrl !== undefined, true);
+  assert.equal((await service.readMedia("thread-1", "good")).contentType, "image/png");
+  assert.equal(page.turns[0]?.items?.[1]?.mediaStatus, "unavailable");
+  assert.equal(page.turns[0]?.items?.[2]?.mediaStatus, "unavailable");
+  assert.equal(page.turns[0]?.items?.[3]?.mediaStatus, "unavailable");
+  assert.equal(page.turns[0]?.items?.[4]?.mediaStatus, "unavailable");
+  await assert.rejects(service.readMedia("thread-1", "fake"), /未注册/);
+  await assert.rejects(service.readMedia("thread-1", "outside"), /未注册/);
+  await assert.rejects(service.readMedia("other-thread", "good"), /未注册/);
+});
+
+test("原生图片同时给外部 savedPath 和有效 result 时使用受限字节，非法及超限 result 不开放外部路径", async () => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-result-cwd-"));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-result-outside-"));
+  const externalPath = path.join(outside, "native-cache.png");
+  const image = Buffer.alloc(703_311);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(image);
+  image.write("IHDR", 12);
+  image.write("IEND", image.length - 8);
+  await fs.writeFile(externalPath, image);
+  const fake = new FakeClient();
+  fake.cwd = cwd;
+  fake.pageTurns = [{ id: "turn-image", status: "completed", items: [
+    { id: "native-result", type: "imageGeneration", savedPath: externalPath, result: image.toString("base64"), status: "completed" },
+    { id: "bad-result", type: "imageGeneration", savedPath: externalPath, result: "<svg/onload=alert(1)>", status: "completed" },
+    { id: "oversize-result", type: "imageGeneration", savedPath: externalPath,
+      result: "A".repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 65), status: "completed" }
+  ] }];
+  const service = new ConversationService(cwd, fake as unknown as CodexConversationClient);
+  const page = await service.readPage("thread-1", "older");
+  assert.match(String(page.turns[0]?.items?.[0]?.mediaUrl), /native-result$/);
+  assert.equal(page.turns[0]?.items?.[0]?.result, undefined);
+  const media = await service.readMedia("thread-1", "native-result");
+  assert.equal(media.contentType, "image/png");
+  assert.deepEqual(media.bytes, image);
+  assert.equal(page.turns[0]?.items?.[1]?.mediaStatus, "unavailable");
+  assert.equal(page.turns[0]?.items?.[2]?.mediaStatus, "unavailable");
+  await assert.rejects(service.readMedia("thread-1", "bad-result"), /未注册/);
+  await assert.rejects(service.readMedia("thread-1", "oversize-result"), /未注册/);
+});
+
+test("长条目明确标记截断，按用户请求逐段读取真实详情", async () => {
+  const fake = new FakeClient();
+  fake.pageTurns = [{ id: "turn-long", status: "completed", items: [
+    { id: "item-long", type: "agentMessage", text: "甲".repeat(40_000) }
+  ] }];
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const page = await service.readPage("thread-1", "older");
+  const item = page.turns[0]?.items?.[0];
+  assert.equal(item?.truncated, true);
+  assert.match(String(item?.detailUrl), /turn-long\/items\/item-long/);
+  const first = await service.readItemDetail("thread-1", "turn-long", "item-long");
+  assert.equal(first.detailMode, "fullThreadRead");
+  assert.equal(typeof first.nextOffset, "number");
+  const second = await service.readItemDetail("thread-1", "turn-long", "item-long", first.nextOffset!);
+  assert.ok(second.text.length > 0);
+  assert.equal(fake.calls.at(-1)?.method, "thread/read");
+});
+
+test("执行中的回合拒绝分块详情，reasoning 只公开摘要", async () => {
+  const fake = new FakeClient();
+  fake.pageTurns = [{ id: "reason-turn", status: "inProgress", items: [{ id: "reason-item", type: "reasoning",
+    summary: ["公开摘要"], content: ["内部推理原文"], text: "内部文字", encryptedContent: "密文" }] }];
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const page = await service.readPage("thread-1", "older");
+  const reasoning = page.turns[0]?.items?.[0];
+  assert.deepEqual(reasoning?.summary, ["公开摘要"]);
+  assert.equal("content" in (reasoning ?? {}), false);
+  assert.equal("text" in (reasoning ?? {}), false);
+  await assert.rejects(service.readItemDetail("thread-1", "reason-turn", "reason-item"), /仍在执行/);
+  fake.pageTurns[0]!.status = "completed";
+  const detail = await service.readItemDetail("thread-1", "reason-turn", "reason-item");
+  assert.match(detail.text, /公开摘要/);
+  assert.doesNotMatch(detail.text, /内部推理原文|内部文字|密文/);
+  const events: Array<{ method: string; params: Record<string, unknown> }> = [];
+  service.onEvent("thread-1", (event) => events.push(event));
+  fake.emit("event", { method: "item/reasoning/textDelta", params: { threadId: "thread-1", delta: "内部推理原文" } });
+  fake.emit("event", { method: "item/reasoning/summaryTextDelta", params: { threadId: "thread-1", delta: "公开摘要" } });
+  assert.deepEqual(events.map((event) => event.method), ["item/reasoning/summaryTextDelta"]);
 });
 
 test("同参数的并发列表请求只发一次，完成或失败后都允许重试", async () => {
@@ -119,6 +283,14 @@ test("本连接新建空闲 thread 首发不读取未落盘历史，后续及外
   const external = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await assert.rejects(external.startTurn("thread-1", { text: "外部会话" }), /not materialized yet/);
   assert.equal(fake.calls.at(-1)?.method, "thread/read");
+});
+
+test("新会话显式启用原生 paginated 历史模式", async () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await service.start({ cwd: "/tmp" });
+  assert.equal(fake.calls[0]?.method, "thread/start");
+  assert.equal(fake.calls[0]?.params.historyMode, "paginated");
 });
 
 test("新建 thread 的初始状态异常时不跳过原生读取", async () => {

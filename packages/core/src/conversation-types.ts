@@ -26,6 +26,10 @@ export interface ConversationEvent {
   method: string;
   params: Record<string, unknown>;
   requestId?: string;
+  connectionNonce?: string;
+  eventId?: string;
+  epoch?: string;
+  sequence?: number;
 }
 
 export interface ConversationListResult {
@@ -44,6 +48,13 @@ export interface ConversationReadResult {
   link?: ConversationLink;
 }
 
+export interface ConversationPageResult extends ConversationReadResult {
+  nextCursor: string | null;
+  historyMode: "native" | "compatibility";
+  eventCursor: number;
+  eventEpoch: string;
+}
+
 export interface ConversationStartInput {
   cwd: string;
   projectId?: string;
@@ -56,7 +67,10 @@ export interface ConversationTurnInput {
 }
 
 export interface ConversationApprovalInput {
+  connectionNonce?: string;
   decision?: string;
+  action?: "accept" | "decline" | "cancel";
+  content?: Record<string, unknown>;
   answers?: Record<string, { answers: string[] }>;
   permissions?: Record<string, unknown>;
   scope?: "turn" | "session";

@@ -45,10 +45,38 @@
 .conversation__item-label { font-size: 11px; font-weight: 600; color: var(--studio-accent); }
 .conversation__item-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; font-size: 14px; margin-top: 5px; }
 .conversation__item small { color: var(--studio-text-muted); }
+.conversation__timeline-row { min-width: 0; max-width: 100%; }
+.conversation__timeline-row--user { align-self: flex-end; max-width: 82%; border-radius: 16px 16px 4px 16px; background: var(--studio-accent-tint); padding: 11px 15px; }
+.conversation__timeline-row--agent { align-self: stretch; padding: 4px 0; }
+.conversation__timeline-row--event { align-self: stretch; border-left: 2px solid var(--studio-border-subtle); padding-left: 11px; }
+.conversation__timeline-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; background: transparent; padding: 6px 2px; text-align: left; color: var(--studio-text-secondary); font: inherit; }
+.conversation__timeline-toggle:hover { color: var(--studio-accent); }
+.conversation__timeline-mark { flex: none; width: 12px; color: var(--studio-accent); }
+.conversation__timeline-name { display: flex; flex: 1; min-width: 0; align-items: baseline; gap: 9px; }
+.conversation__timeline-name strong { flex: none; font-size: 11px; }
+.conversation__timeline-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.conversation__timeline-toggle small, .conversation__timeline-detail small { color: var(--studio-text-muted); font-size: 11px; }
+.conversation__timeline-detail { min-width: 0; padding: 3px 6px 10px 20px; }
+.conversation__timeline-text { min-width: 0; }
+.conversation__timeline-text pre { margin: 5px 0; max-height: min(56vh, 520px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.6; }
+.conversation__timeline-text button, .conversation__timeline-more { border: 0; background: transparent; padding: 5px 0; color: var(--studio-accent); font: inherit; font-size: 11px; text-align: left; }
+.conversation__timeline-text small { display: block; color: var(--studio-text-muted); font-size: 11px; }
+.conversation__timeline-detail-control { margin-top: 6px; }
+.conversation__timeline-detail-control small { display: block; color: var(--studio-text-muted); font-size: 11px; }
+.conversation__timeline-detail-control button { margin-top: 5px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; padding: 5px 9px; background: white; color: var(--studio-accent); font: inherit; font-size: 11px; }
+.conversation__timeline-muted { margin: 5px 0; color: var(--studio-text-muted); font-size: 12px; }
+.conversation__timeline-image { display: block; max-width: min(100%, 480px); max-height: 440px; margin-top: 10px; border-radius: 8px; object-fit: contain; }
+.conversation__timeline-more { align-self: center; border: 1px solid var(--studio-border-subtle); border-radius: 8px; padding: 8px 12px; }
 .conversation__artifact { display: inline-block; margin: 8px 7px 0 0; border: 1px solid var(--studio-border-subtle); background: white; border-radius: 7px; padding: 6px 9px; color: var(--studio-accent); }
 .conversation__approval { border: 1px solid #e2c583; background: #fffaf0; border-radius: 11px; padding: 15px; }
 .conversation__approval p { font-size: 12px; }
 .conversation__approval pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; font-size: 11px; }
+.conversation__approval fieldset { margin: 9px 0; border: 1px solid #e2c583; border-radius: 8px; padding: 9px; }
+.conversation__approval fieldset legend { font-size: 12px; font-weight: 600; }
+.conversation__approval fieldset label, .conversation__approval-field { display: block; margin: 7px 0; font-size: 12px; }
+.conversation__approval fieldset label small { display: block; margin-left: 18px; color: var(--studio-text-muted); }
+.conversation__approval fieldset > input, .conversation__approval-field > input, .conversation__approval-field > select { display: block; width: min(100%, 340px); margin-top: 4px; border: 1px solid var(--studio-border-subtle); border-radius: 6px; padding: 6px; font: inherit; }
+.conversation__approval-field > input[type="checkbox"] { width: auto; }
 .conversation__approval button, .conversation__running button { margin-right: 8px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; padding: 6px 11px; background: white; }
 .conversation__running { color: var(--studio-text-muted); font-size: 12px; }
 .conversation__running button { margin-left: 10px; }

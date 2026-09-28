@@ -1,17 +1,60 @@
 import fs from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { listProjectContents } from "./project-content-store.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type {
-  CodexThread, ConversationApprovalInput, ConversationEvent, ConversationLink,
-  ConversationListResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
+  CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
+  ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
   ConversationToolResult, ConversationTurnInput
 } from "./conversation-types.js";
 
 const DEFAULT_MODEL = "gpt-6-sol";
 const MAX_PREFERENCES = 500;
+const PAGE_TURNS = 8;
+const MAX_ITEM_TEXT = 16_384;
+const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
+const EVENT_BUFFER_SIZE = 100;
+
+function publicValue(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") {
+    if (/^data:(?:image|application\/octet-stream)\/?.*;base64,/i.test(value) ||
+        (value.length > 256 && /^[A-Za-z0-9+/=]+$/.test(value.slice(0, 256)))) return "[媒体内容已隐藏]";
+    return value.length > MAX_ITEM_TEXT ? `${value.slice(0, MAX_ITEM_TEXT)}…` : value;
+  }
+  if (depth >= 6) return "[内容层级过深]";
+  if (Array.isArray(value)) return value.slice(0, 100).map((part) => publicValue(part, depth + 1));
+  if (!value || typeof value !== "object") return value;
+  if ((value as Record<string, unknown>).type === "reasoning") {
+    const reasoning = value as Record<string, unknown>;
+    return { id: reasoning.id, type: "reasoning", summary: publicValue(reasoning.summary, depth + 1),
+      ...(reasoning.summaryText !== undefined ? { summaryText: publicValue(reasoning.summaryText, depth + 1) } : {}) };
+  }
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => !["base64", "bytes", "rawContent", "savedPath", "imagePath"].includes(key))
+    .map(([key, part]) => [key, publicValue(part, depth + 1)]));
+}
+
+function hasLongText(value: unknown, depth = 0): boolean {
+  if (typeof value === "string") return value.length > MAX_ITEM_TEXT;
+  if (!value || typeof value !== "object" || depth >= 6) return false;
+  return Object.entries(value).some(([key, part]) => !["result", "base64", "bytes", "rawContent"].includes(key) &&
+    hasLongText(part, depth + 1));
+}
+
+function imageType(bytes: Buffer): string | undefined {
+  if (bytes.length >= 45 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+      bytes.subarray(12, 16).toString() === "IHDR" && bytes.subarray(-8, -4).toString() === "IEND") return "image/png";
+  if (bytes.length >= 16 && bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) &&
+      bytes.subarray(-2).equals(Buffer.from([255, 217]))) return "image/jpeg";
+  if (bytes.length >= 14 && (bytes.subarray(0, 6).toString() === "GIF87a" || bytes.subarray(0, 6).toString() === "GIF89a") &&
+      bytes.at(-1) === 0x3b) return "image/gif";
+  if (bytes.length >= 20 && bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP" &&
+      bytes.readUInt32LE(4) + 8 === bytes.length) return "image/webp";
+  return undefined;
+}
 
 export class InvalidConversationPreferencesError extends Error {}
 
@@ -106,6 +149,12 @@ export class ConversationService {
   #startingTurns = new Set<string>();
   #completedBeforeStart = new Map<string, string>();
   #events = new Map<string, ConversationEvent[]>();
+  #eventListeners = new Map<string, Set<(event: ConversationEvent) => void>>();
+  #evictedSequence = new Map<string, number>();
+  #epoch = randomUUID();
+  #sequence = 0;
+  #media = new Map<string, { threadId: string; savedPath?: string; bytes?: Buffer; cwd: string }>();
+  #threadCwds = new Map<string, string>();
   #listRequests = new Map<string, Promise<ConversationListResult>>();
   #workbench?: ToolWorkbench;
 
@@ -115,12 +164,31 @@ export class ConversationService {
     this.#preferencesPath = path.join(appDataDir, "conversation-preferences.json");
     this.#workbench = workbench;
     this.client.on("event", (event: ConversationEvent) => {
+      if (event.method === "item/reasoning/textDelta") return;
       const threadId = event.params.threadId as string | undefined;
       if (!threadId) return;
+      const sequence = ++this.#sequence;
+      const safe: ConversationEvent = { method: event.method, params: publicValue(event.params) as Record<string, unknown>,
+        ...(event.requestId ? { requestId: event.requestId } : {}),
+        ...(event.connectionNonce ? { connectionNonce: event.connectionNonce } : {}), sequence, epoch: this.#epoch,
+        eventId: `${this.#epoch}:${sequence}` };
+      const liveItem = event.params.item as Record<string, unknown> | undefined;
+      const cwd = this.#threadCwds.get(threadId);
+      if (cwd && liveItem && typeof liveItem === "object" && typeof liveItem.id === "string" &&
+          (liveItem.type === "imageGeneration" || liveItem.type === "imageView")) {
+        if (safe.params.item && typeof safe.params.item === "object") delete (safe.params.item as Record<string, unknown>).result;
+        const url = typeof liveItem.result === "string" ? this.#registerMedia(threadId, { id: liveItem.id, result: liveItem.result }, cwd) : undefined;
+        if (url && safe.params.item && typeof safe.params.item === "object") {
+          (safe.params.item as Record<string, unknown>).mediaUrl = url;
+        } else if (safe.params.item && typeof safe.params.item === "object") {
+          (safe.params.item as Record<string, unknown>).mediaStatus = "unavailable";
+        }
+      }
       const buffer = this.#events.get(threadId) ?? [];
-      buffer.push(event);
-      if (buffer.length > 100) buffer.shift();
+      buffer.push(safe);
+      if (buffer.length > EVENT_BUFFER_SIZE) this.#evictedSequence.set(threadId, buffer.shift()?.sequence ?? 0);
       this.#events.set(threadId, buffer);
+      for (const listener of this.#eventListeners.get(threadId) ?? []) listener(safe);
       if (event.method === "turn/completed") {
         const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string") {
@@ -129,7 +197,7 @@ export class ConversationService {
         }
       }
       if (event.method === "item/tool/call" && event.requestId) {
-        void this.#handleToolCall(event.requestId, event.params as DynamicToolRequest);
+        void this.#handleToolCall(event.requestId, event.connectionNonce, event.params as DynamicToolRequest);
       }
     });
     this.client.on("disconnect", () => {
@@ -217,6 +285,7 @@ export class ConversationService {
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
       cwd: input.cwd,
       model: input.model ?? DEFAULT_MODEL,
+      historyMode: "paginated",
       sandbox: "workspace-write",
       approvalPolicy: "on-request",
       config: { model_reasoning_effort: "medium" },
@@ -232,6 +301,7 @@ export class ConversationService {
     this.#links.set(link.threadId, link);
     await this.#saveLinks();
     this.#loadedThreads.add(link.threadId);
+    this.#threadCwds.set(link.threadId, input.cwd);
     this.#newThreads.set(link.threadId, response.thread);
     return { thread: response.thread, link };
   }
@@ -239,7 +309,145 @@ export class ConversationService {
   async read(threadId: string): Promise<ConversationReadResult> {
     const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: true });
     await this.#loadLinks();
-    return { thread: response.thread, turns: response.thread.turns ?? [], link: this.#links.get(threadId) };
+    const turns = (response.thread.turns ?? []).map((turn) => publicValue(turn) as CodexTurn);
+    const { turns: _nativeTurns, ...metadata } = response.thread;
+    return { thread: { ...publicValue(metadata) as CodexThread, turns }, turns, link: this.#links.get(threadId) };
+  }
+
+  async readPage(threadId: string, cursor?: string): Promise<ConversationPageResult> {
+    const eventCursor = this.#sequence;
+    const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+    if (typeof response.thread.cwd === "string" && path.isAbsolute(response.thread.cwd)) this.#threadCwds.set(threadId, response.thread.cwd);
+    const page = await this.client.request<{ data: CodexTurn[]; nextCursor?: string | null }>("thread/turns/list", {
+      threadId, ...(cursor ? { cursor } : {}), limit: PAGE_TURNS, sortDirection: "desc", itemsView: "full"
+    });
+    await this.#loadLinks();
+    const turns = await Promise.all(page.data.slice().reverse().map(async (turn) => {
+      const items = await Promise.all((turn.items ?? []).map(async (item) => {
+        const safe = publicValue(item) as Record<string, unknown>;
+        if (item.type !== "imageGeneration" && item.type !== "imageView" && hasLongText(item) && typeof item.id === "string") {
+          safe.truncated = true;
+          safe.detailUrl = `/api/conversations/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turn.id)}/items/${encodeURIComponent(item.id)}`;
+        }
+        if ((item.type === "imageGeneration" || item.type === "imageView") && typeof item.id === "string") {
+          delete safe.path;
+          delete safe.result;
+          const cwd = response.thread.cwd;
+          const url = typeof cwd === "string" && path.isAbsolute(cwd) ? this.#registerMedia(threadId, item, cwd) : undefined;
+          if (url) {
+            try { await this.readMedia(threadId, item.id); safe.mediaUrl = url; }
+            catch { this.#media.delete(`${threadId}\0${item.id}`); safe.mediaStatus = "unavailable"; }
+          } else safe.mediaStatus = "unavailable";
+        }
+        return safe as CodexTurn["items"] extends Array<infer T> ? T : never;
+      }));
+      return { ...publicValue(turn) as CodexTurn, items };
+    }));
+    // 读取前水位确保请求期间的新事件可重放；前端以 eventId 去重并让完整回合覆盖增量。
+    const { turns: _nativeTurns, ...threadMeta } = response.thread;
+    return { thread: publicValue(threadMeta) as CodexThread, turns, link: this.#links.get(threadId),
+      nextCursor: page.nextCursor ?? null, historyMode: "native", eventCursor, eventEpoch: this.#epoch };
+  }
+
+  async readMedia(threadId: string, itemId: string): Promise<{ bytes: Buffer; contentType: string }> {
+    const entry = this.#media.get(`${threadId}\0${itemId}`);
+    if (!entry || entry.threadId !== threadId) throw new Error("图片未注册或不可预览");
+    let bytes = entry.bytes;
+    if (!bytes) {
+      if (!entry.savedPath || !path.isAbsolute(entry.savedPath)) throw new Error("图片路径不可预览");
+      const actual = await fs.realpath(entry.savedPath);
+      await this.#loadLinks();
+      const roots = [entry.cwd, this.#links.get(threadId)?.cwd].filter((value): value is string => !!value);
+      const allowed = await Promise.all(roots.map(async (root) => {
+        try { const realRoot = await fs.realpath(root); const relative = path.relative(realRoot, actual);
+          return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative)); }
+        catch { return false; }
+      }));
+      if (!allowed.some(Boolean)) throw new Error("图片不属于此会话工作目录");
+      const before = await fs.stat(actual);
+      if (!before.isFile() || before.size > MAX_MEDIA_BYTES) throw new Error("图片大小或类型不受支持");
+      const handle = await fs.open(actual, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+      try {
+        const opened = await handle.stat();
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > MAX_MEDIA_BYTES ||
+            await fs.realpath(actual) !== actual) throw new Error("图片读取期间路径已变化");
+        const bounded = Buffer.allocUnsafe(MAX_MEDIA_BYTES + 1);
+        let length = 0;
+        while (length < bounded.length) {
+          const { bytesRead } = await handle.read(bounded, length, bounded.length - length, length);
+          if (!bytesRead) break;
+          length += bytesRead;
+        }
+        if (length > MAX_MEDIA_BYTES) throw new Error("图片大小超过上限");
+        const after = await handle.stat();
+        const afterPath = await fs.stat(actual);
+        if (after.dev !== before.dev || after.ino !== before.ino ||
+            afterPath.dev !== after.dev || afterPath.ino !== after.ino || await fs.realpath(actual) !== actual) {
+          throw new Error("图片读取期间路径已变化");
+        }
+        bytes = bounded.subarray(0, length);
+      } finally { await handle.close(); }
+    }
+    const contentType = imageType(bytes);
+    if (!contentType || bytes.length > MAX_MEDIA_BYTES) throw new Error("图片格式不受支持");
+    return { bytes, contentType };
+  }
+
+  #registerMedia(threadId: string, item: Record<string, unknown>, cwd: string): string | undefined {
+    if (typeof item.id !== "string") return undefined;
+    const source = typeof item.savedPath === "string" ? item.savedPath
+      : typeof item.imagePath === "string" ? item.imagePath : typeof item.path === "string" ? item.path : undefined;
+    const raw = typeof item.result === "string" ? item.result : undefined;
+    const key = `${threadId}\0${item.id}`;
+    this.#media.delete(key);
+    if (raw && raw.length <= Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 64) {
+      const encoded = raw.replace(/^data:image\/(?:png|jpeg|webp|gif);base64,/, "");
+      if (encoded.length <= Math.ceil(MAX_MEDIA_BYTES / 3) * 4 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+        const bytes = Buffer.from(encoded, "base64");
+        if (bytes.length <= MAX_MEDIA_BYTES && imageType(bytes) &&
+            bytes.toString("base64").replace(/=+$/, "") === encoded.replace(/=+$/, "")) {
+          this.#media.set(key, { threadId, cwd, bytes });
+        }
+      }
+    }
+    if (!this.#media.has(key) && source && path.isAbsolute(source)) this.#media.set(key, { threadId, cwd, savedPath: source });
+    let retainedBytes = [...this.#media.values()].reduce((sum, entry) => sum + (entry.bytes?.length ?? 0), 0);
+    while (this.#media.size > 64 || retainedBytes > 24 * 1024 * 1024) {
+      const oldest = this.#media.keys().next().value!;
+      retainedBytes -= this.#media.get(oldest)?.bytes?.length ?? 0;
+      this.#media.delete(oldest);
+    }
+    return this.#media.has(key) ? `/api/conversations/${encodeURIComponent(threadId)}/media/${encodeURIComponent(item.id)}` : undefined;
+  }
+
+  async readItemDetail(threadId: string, turnId: string, itemId: string, offset = 0): Promise<{
+    text: string; nextOffset: number | null; detailMode: "fullThreadRead";
+  }> {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("详情游标无效");
+    // 当前原生 items/list 不支持；只有用户打开详情时才由服务端读取完整原生会话。
+    const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: true });
+    const item = response.thread.turns?.find((turn) => turn.id === turnId)?.items?.find((entry) => entry.id === itemId);
+    if (!item) throw new Error("详情不存在");
+    const targetTurn = response.thread.turns?.find((turn) => turn.id === turnId);
+    if (!targetTurn || !["completed", "failed", "interrupted", "cancelled"].includes(targetTurn.status)) {
+      throw new Error("回合仍在执行，结束后读取完整详情");
+    }
+    if (item.type === "reasoning") {
+      const summary = JSON.stringify(publicValue(item));
+      const text = summary.slice(offset, offset + 32_768);
+      return { text, nextOffset: offset + text.length < summary.length ? offset + text.length : null,
+        detailMode: "fullThreadRead" };
+    }
+    const media = item.type === "imageGeneration" || item.type === "imageView";
+    const content = JSON.stringify(item, (key, value) => {
+      if (["base64", "bytes", "rawContent", "savedPath", "imagePath"].includes(key) || media && key === "result") return undefined;
+      if (typeof value === "string" && (/^data:image\/[^;]+;base64,/i.test(value) ||
+          value.length > 256 && /^[A-Za-z0-9+/=]+$/.test(value.slice(0, 256)))) return "[媒体内容已隐藏]";
+      return value;
+    });
+    const text = content.slice(offset, offset + 32_768);
+    const nextOffset = offset + text.length < content.length ? offset + text.length : null;
+    return { text, nextOffset, detailMode: "fullThreadRead" };
   }
 
   async startTurn(threadId: string, input: ConversationTurnInput): Promise<{ turnId: string }> {
@@ -413,37 +621,47 @@ export class ConversationService {
     await this.#saveLinks();
   }
 
-  async #handleToolCall(requestId: string, request: DynamicToolRequest): Promise<void> {
+  async #handleToolCall(requestId: string, connectionNonce: string | undefined, request: DynamicToolRequest): Promise<void> {
     try {
       const result = await this.runTool(request.threadId, request.tool, request.arguments);
       this.client.respond(request.threadId, requestId, {
         success: true, contentItems: [{ type: "inputText", text: JSON.stringify(result) }]
-      });
+      }, connectionNonce);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       try {
         this.client.respond(request.threadId, requestId, {
           success: false, contentItems: [{ type: "inputText", text: message }]
-        });
+        }, connectionNonce);
       } catch { /* 连接断开时原生请求已经失效。 */ }
     }
   }
 
   approve(threadId: string, requestId: string, input: ConversationApprovalInput): void {
-    const result = input.answers ? { answers: input.answers }
+    const result = input.action ? { action: input.action, ...(input.action === "accept" ? { content: input.content } : {}) }
+      : input.answers ? { answers: input.answers }
       : input.permissions ? { permissions: input.permissions, scope: input.scope ?? "turn" }
       : { decision: input.decision };
-    if (!input.answers && !input.permissions && !input.decision) throw new Error("审批决定不能为空");
-    this.client.respondApproval(threadId, requestId, result);
+    if (!input.action && !input.answers && !input.permissions && !input.decision) throw new Error("审批决定不能为空");
+    this.client.respondApproval(threadId, requestId, result, input.connectionNonce);
   }
 
-  onEvent(threadId: string, listener: (event: ConversationEvent) => void): () => void {
-    const filtered = (event: ConversationEvent) => {
-      if (event.params.threadId === threadId) listener(event);
-    };
-    this.client.on("event", filtered);
-    for (const event of this.#events.get(threadId) ?? []) listener(event);
-    return () => this.client.off("event", filtered);
+  onEvent(threadId: string, listener: (event: ConversationEvent) => void, lastEventId?: string): () => void {
+    const listeners = this.#eventListeners.get(threadId) ?? new Set();
+    listeners.add(listener);
+    this.#eventListeners.set(threadId, listeners);
+    const buffer = this.#events.get(threadId) ?? [];
+    if (lastEventId) {
+      const [epoch, rawSequence] = lastEventId.split(":");
+      const sequence = Number(rawSequence);
+      if (epoch !== this.#epoch || !Number.isSafeInteger(sequence) || sequence > this.#sequence ||
+          sequence < (this.#evictedSequence.get(threadId) ?? 0)) {
+        listener({ method: "conversation/eventsGap", params: { threadId, reloadRecent: true,
+          currentEpoch: this.#epoch, earliest: buffer[0]?.sequence ?? this.#sequence, latest: this.#sequence },
+          eventId: `${this.#epoch}:${this.#sequence}`, epoch: this.#epoch, sequence: this.#sequence });
+      } else for (const event of buffer) if ((event.sequence ?? 0) > sequence) listener(event);
+    } else for (const event of buffer) listener(event);
+    return () => { listeners.delete(listener); if (!listeners.size) this.#eventListeners.delete(threadId); };
   }
 
   dispose(): void { this.client.dispose(); }
