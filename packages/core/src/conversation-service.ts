@@ -166,20 +166,13 @@ export class ConversationService {
     this.#turnLocks.set(threadId, currentLock);
     await previous;
     try {
-      let current: ConversationReadResult;
-      try {
-        current = await this.read(threadId);
-      } catch (error) {
-        const newThread = this.#newThreads.get(threadId);
-        const notMaterialized = `Codex -32600: thread ${threadId} is not materialized yet; includeTurns is unavailable before first user message`;
-        const newStatus = newThread?.status;
-        if (!(error instanceof Error) || error.message !== notMaterialized || !newThread ||
-            newThread.turns?.length || !newStatus || typeof newStatus !== "object" ||
-            (newStatus.type !== "idle" && newStatus.type !== "notLoaded")) {
-          throw error;
-        }
-        current = { thread: newThread, turns: [] };
-      }
+      const newThread = this.#newThreads.get(threadId);
+      const newStatus = newThread?.status;
+      const isNewIdleThread = newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0 && newStatus &&
+        typeof newStatus === "object" && (newStatus.type === "idle" || newStatus.type === "notLoaded");
+      const current: ConversationReadResult = isNewIdleThread
+        ? { thread: newThread, turns: [] }
+        : await this.read(threadId);
       const last = current.turns.at(-1);
       const status = current.thread.status;
       if (last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {

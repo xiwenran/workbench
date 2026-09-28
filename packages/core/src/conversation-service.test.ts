@@ -36,14 +36,14 @@ class FakeClient extends EventEmitter {
   dispose() {}
 }
 
-test("仅本进程新建且未落盘的 thread 可发送首条消息", async () => {
+test("本连接新建空闲 thread 首发不读取未落盘历史，后续及外部 thread 仍读取", async () => {
   const fake = new FakeClient();
   fake.unmaterialized = true;
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await service.start({ cwd: "/tmp" });
   const result = await service.startTurn("thread-1", { text: "第一条" });
   assert.equal(result.turnId, "turn-2");
-  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "thread/read", "turn/start"]);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "turn/start"]);
 
   await assert.rejects(service.startTurn("thread-1", { text: "第二条" }), /not materialized yet/);
   assert.equal(fake.calls.at(-1)?.method, "thread/read");
@@ -53,6 +53,16 @@ test("仅本进程新建且未落盘的 thread 可发送首条消息", async () 
   assert.equal(fake.calls.at(-1)?.method, "thread/read");
 });
 
+test("新建 thread 的初始状态异常时不跳过原生读取", async () => {
+  const fake = new FakeClient();
+  fake.runtimeStatus = "active";
+  fake.unmaterialized = true;
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await service.start({ cwd: "/tmp" });
+  await assert.rejects(service.startTurn("thread-1", { text: "第一条" }), /not materialized yet/);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "thread/read"]);
+});
+
 test("本连接首轮停止使用 turn/start 返回的精确 turnId，未知回合仍读取原生状态", async () => {
   const fake = new FakeClient();
   fake.unmaterialized = true;
@@ -60,7 +70,7 @@ test("本连接首轮停止使用 turn/start 返回的精确 turnId，未知回�
   await service.start({ cwd: "/tmp" });
   await service.startTurn("thread-1", { text: "第一条" });
   await service.interrupt("thread-1");
-  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "thread/read", "turn/start", "turn/interrupt"]);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "turn/start", "turn/interrupt"]);
   assert.deepEqual(fake.calls.at(-1)?.params, { threadId: "thread-1", turnId: "turn-2" });
 
   await assert.rejects(service.interrupt("thread-1"), /not materialized yet/);
