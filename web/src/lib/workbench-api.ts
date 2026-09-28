@@ -256,6 +256,7 @@ export const workbenchApi = {
     aspectRatio?: string;
     articleContext?: string;
     extraRequirements?: string;
+    sourceMode?: "project" | "paste";
   }) {
     const { projectId, ...rest } = input;
     return api<{

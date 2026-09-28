@@ -377,13 +377,20 @@ test("WorkbenchService runs catalog visual skills end-to-end through the CLI run
     dimensions: {
       style: "notion",
       palette: "warm"
-    }
+    },
+    sourceMode: "paste",
+    articleContext: "# 本次内容\n\n## 第一节\nA\n\n## 第二节\nB"
   });
 
   assert.equal(result.imagePaths.length, 2);
   assert.equal(result.promptFilePaths.length, 2);
   assert.equal(result.task.artifacts.length >= 2, true);
   assert.equal(commands.length, 2);
+  const generated = (await service.listProjectArtifacts(project.id)).find((item) => item.kind === "visual");
+  assert.equal(generated?.kind === "visual" ? generated.edit?.sourceMode : undefined, "paste");
+  assert.equal(generated?.kind === "visual" ? generated.edit?.sourceText.startsWith("# 本次内容") : false, true);
+  assert.equal(generated?.kind === "visual" ? generated.edit?.dimensions.style : undefined, "notion");
+  assert.ok((await fs.readFile(path.join(project.path, "content", "normalized.md"), "utf8")).includes("Catalog Visual"));
 });
 
 test("WorkbenchService runs vendored baoyu imagine skills with mapped image provider env", async () => {

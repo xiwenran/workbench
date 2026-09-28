@@ -6,6 +6,7 @@ import type {
   ProviderSecretConfig
 } from "@core/types.js";
 import type { BootstrapState, ProjectGroup } from "./shared/contracts.js";
+import type { VisualArtifactGroup } from "@core/artifact-store.js";
 import type { SettingsSection } from "./lib/helpers.js";
 import {
   defaultImageProviderLabel,
@@ -82,6 +83,7 @@ export function App() {
 
   // Normalize / translate / format
   const [normalizedPreview, setNormalizedPreview] = useState("");
+  const [normalizedProjectId, setNormalizedProjectId] = useState("");
   const [translationProviderId, setTranslationProviderId] = useState("");
 
   // Visual
@@ -93,6 +95,17 @@ export function App() {
   const [visualProviderId, setVisualProviderId] = useState("");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
+  const [sourceMode, setSourceMode] = useState<"project" | "paste">("project");
+  const [pasteText, setPasteText] = useState("");
+  const [restoredSourceText, setRestoredSourceText] = useState<string | null>(null);
+  const [historyNotice, setHistoryNotice] = useState("");
+  const [historyRecordId, setHistoryRecordId] = useState("");
+  const [historyExtraRequirements, setHistoryExtraRequirements] = useState("");
+  const [historyPptxPath, setHistoryPptxPath] = useState("");
+  const previewRequestId = useRef(0);
+  const pinnedHistory = useRef<{ projectId: string; skillName: string } | null>(null);
+  const currentVisualSelection = useRef({ projectId: selectedProjectId, kind: visualKind });
+  currentVisualSelection.current = { projectId: selectedProjectId, kind: visualKind };
   const [visualHistory, setVisualHistory] = useState<VisualHistoryItem[]>([]);
   const [activeHistoryTimestamp, setActiveHistoryTimestamp] = useState<number | null>(null);
   const [catalogDimensions, setCatalogDimensions] = useState<
@@ -172,6 +185,47 @@ export function App() {
     });
   }
 
+  function selectVisualProject(id: string) {
+    pinnedHistory.current = null;
+    setRestoredSourceText(null);
+    setHistoryNotice("");
+    setHistoryRecordId("");
+    setHistoryPptxPath("");
+    setSelectedProjectId(id);
+  }
+
+  function openVisualHistory(item: VisualArtifactGroup) {
+    const projectId = item.edit?.projectId ?? selectedProjectId;
+    const kind = CONTENT_CREATION_TOOLS.find((tool) => tool.skillName === item.skillName)?.kind;
+    if (!kind) return;
+    ++previewRequestId.current;
+    pinnedHistory.current = { projectId, skillName: item.skillName };
+    setSelectedProjectId(projectId);
+    setVisualKind(kind);
+    setActiveModule("content-creation");
+    setVisualImagePaths(item.imagePaths);
+    setVisualImagePath(item.imagePaths[0] ?? "");
+    setVisualPromptPreview("");
+    setHistoryRecordId(item.id);
+    setHistoryPptxPath(item.pptxPaths[0] ?? "");
+    if (item.edit) {
+      setCatalogDimensionsBulk(item.skillName, item.edit.dimensions);
+      setCatalogAspectRatio(item.skillName, item.edit.aspectRatio);
+      setSourceMode(item.edit.sourceMode);
+      setRestoredSourceText(item.edit.sourceMode === "project" ? item.edit.sourceText : null);
+      setPasteText(item.edit.sourceMode === "paste" ? item.edit.sourceText : "");
+      setHistoryNotice("");
+      setHistoryExtraRequirements(item.edit.extraRequirements);
+    } else {
+      clearCatalogDimensions(item.skillName);
+      setRestoredSourceText(null);
+      setPasteText("");
+      setSourceMode("project");
+      setHistoryNotice("这条旧记录未保存原内容和参数，请重新选择内容与样式后再生成。");
+      setHistoryExtraRequirements("");
+    }
+  }
+
   // Settings
   const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSection>("workspace");
   const [settingsTestPrompt, setSettingsTestPrompt] = useState(
@@ -219,10 +273,18 @@ export function App() {
   }
 
   async function hydrateProjectPreview(projectId: string, bootstrap_: BootstrapState | null) {
-    setVisualImagePath("");
-    setVisualImagePaths([]);
-    setVisualHistory([]);
-    setActiveHistoryTimestamp(null);
+    const requestId = ++previewRequestId.current;
+    const keepHistory = pinnedHistory.current?.projectId === projectId &&
+      pinnedHistory.current.skillName === CONTENT_CREATION_TOOLS.find((tool) => tool.kind === visualKind)?.skillName;
+    if (!keepHistory) {
+      setVisualImagePath("");
+      setVisualImagePaths([]);
+    }
+    setNormalizedProjectId("");
+    if (!keepHistory) {
+      setVisualHistory([]);
+      setActiveHistoryTimestamp(null);
+    }
 
     const projects = bootstrap_?.projects ?? [];
     const project = projects.find((p) => p.id === projectId) ?? null;
@@ -243,8 +305,28 @@ export function App() {
 
     const normalized = await readIfExists(`${project.path}/content/normalized.md`);
     const prompt = await readIfExists(`${project.path}/visual/${visualKind}/prompt.txt`);
+    if (requestId !== previewRequestId.current) return;
     setNormalizedPreview(normalized);
-    setVisualPromptPreview(prompt);
+    setNormalizedProjectId(projectId);
+    if (!keepHistory) setVisualPromptPreview(prompt);
+    if (keepHistory) return;
+
+    try {
+      const skillName = CONTENT_CREATION_TOOLS.find((tool) => tool.kind === visualKind)?.skillName;
+      const artifacts = await getWorkbenchApi().listProjectArtifacts(projectId);
+      if (requestId !== previewRequestId.current) return;
+      const latest = artifacts.find((item) => item.kind === "visual" && item.skillName === skillName && item.imagePaths.length);
+      if (latest?.kind === "visual") {
+        setVisualImagePaths(latest.imagePaths);
+        setVisualImagePath(latest.imagePaths[0] ?? "");
+        const latestPrompt = latest.promptPaths[0] ? await readIfExists(latest.promptPaths[0]) : "";
+        if (requestId !== previewRequestId.current) return;
+        setVisualPromptPreview(latestPrompt);
+        return;
+      }
+    } catch (cause) {
+      setError(humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause)));
+    }
 
     const visualPath = `${project.path}/visual/${visualKind}/preview.svg`;
     const generatedPngPath = `${project.path}/visual/${visualKind}/generated.png`;
@@ -252,20 +334,20 @@ export function App() {
 
     try {
       await getWorkbenchApi().readTextFile(visualPath);
-      setVisualPreviewPath(visualPath);
+      if (requestId === previewRequestId.current) setVisualPreviewPath(visualPath);
     } catch {
-      setVisualPreviewPath("");
+      if (requestId === previewRequestId.current) setVisualPreviewPath("");
     }
 
     try {
       await getWorkbenchApi().readTextFile(generatedPngPath);
-      setVisualImagePath(generatedPngPath);
+      if (requestId === previewRequestId.current) setVisualImagePath(generatedPngPath);
     } catch {
       try {
         await getWorkbenchApi().readTextFile(generatedSvgPath);
-        setVisualImagePath(generatedSvgPath);
+        if (requestId === previewRequestId.current) setVisualImagePath(generatedSvgPath);
       } catch {
-        setVisualImagePath("");
+        if (requestId === previewRequestId.current) setVisualImagePath("");
       }
     }
   }
@@ -293,7 +375,7 @@ export function App() {
 
   useEffect(() => {
     void hydrateProjectPreview(selectedProjectId, bootstrap);
-  }, [selectedProjectId, bootstrap, visualKind]);
+  }, [selectedProjectId, visualKind]);
 
   async function withBusy<T>(label: string, action: () => Promise<T>) {
     try {
@@ -625,6 +707,13 @@ export function App() {
                     className={`cc-tool-card${active ? " is-active" : ""}`}
                     onClick={() => {
                       setActiveModule("content-creation");
+                      if (visualKind !== tool.kind) {
+                        pinnedHistory.current = null;
+                        setRestoredSourceText(null);
+                        setHistoryNotice("");
+                        setHistoryRecordId("");
+                        setHistoryPptxPath("");
+                      }
                       setVisualKind(tool.kind);
                     }}
                   >
@@ -761,7 +850,15 @@ export function App() {
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onBusyChange={setBusyLabel}
-              onImported={() => void hydrateProjectPreview(selectedProjectId, bootstrap)}
+              onImported={() => {
+                pinnedHistory.current = null;
+                setRestoredSourceText(null);
+                setSourceMode("project");
+                setHistoryNotice("");
+                setHistoryRecordId("");
+                setHistoryPptxPath("");
+                void hydrateProjectPreview(selectedProjectId, bootstrap);
+              }}
             />
           )}
 
@@ -776,16 +873,37 @@ export function App() {
               visualImagePaths={visualImagePaths}
               visualPreviewPath={visualPreviewPath}
               visualPromptPreview={visualPromptPreview}
-              articleContext={normalizedPreview}
+              articleContext={normalizedProjectId === selectedProjectId ? normalizedPreview : ""}
+              sourceMode={sourceMode}
+              pasteText={pasteText}
+              restoredSourceText={restoredSourceText}
+              historyNotice={historyNotice}
+              historyRecordId={historyRecordId}
+              historyExtraRequirements={historyExtraRequirements}
+              historicalPptxPath={historyPptxPath}
+              onSourceModeChange={(mode) => { setSourceMode(mode); setRestoredSourceText(null); setHistoryNotice(""); }}
+              onPasteTextChange={setPasteText}
+              onEditRestoredSource={() => {
+                setPasteText(restoredSourceText ?? "");
+                setRestoredSourceText(null);
+                setSourceMode("paste");
+              }}
+              onImportClick={() => setActiveModule("ingest")}
               catalogDimensions={catalogDimensions}
               catalogAspectRatios={catalogAspectRatios}
-              onSelectProject={setSelectedProjectId}
-              onVisualKindChange={setVisualKind}
+              onSelectProject={selectVisualProject}
+              onVisualKindChange={(kind) => { pinnedHistory.current = null; setVisualKind(kind); }}
               onCatalogDimensionChange={setCatalogDimension}
               onCatalogDimensionsBulkSet={setCatalogDimensionsBulk}
               onCatalogAspectRatioChange={setCatalogAspectRatio}
               onClearCatalogDimensions={clearCatalogDimensions}
-              onCatalogVisualGenerated={({ imagePaths, promptFilePaths }) => {
+              onCatalogVisualGenerated={({ projectId, skillName, imagePaths, promptFilePaths }) => {
+                if (currentVisualSelection.current.projectId !== projectId ||
+                    CONTENT_CREATION_TOOLS.find((tool) => tool.kind === currentVisualSelection.current.kind)?.skillName !== skillName) return;
+                ++previewRequestId.current;
+                pinnedHistory.current = null;
+                setHistoryRecordId("");
+                setHistoryPptxPath("");
                 setVisualImagePaths(imagePaths);
                 setVisualImagePath(imagePaths[0] ?? "");
                 const timestamp = Date.now();
@@ -804,7 +922,6 @@ export function App() {
                     setVisualPromptPreview("");
                   }
                 })();
-                void refreshBootstrap(selectedProjectId);
               }}
               onClearGeneratedResults={() => {
                 setVisualImagePaths([]);
@@ -826,6 +943,7 @@ export function App() {
               selectedProjectId={selectedProjectId}
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
+              onContinueEditing={openVisualHistory}
             />
           )}
 

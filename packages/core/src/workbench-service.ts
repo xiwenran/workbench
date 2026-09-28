@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { VisualEditMetadata } from "./artifact-store.js";
 
 import { htmlToMarkdown, markdownToHtml, normalizeMarkdown } from "./content-workflows.js";
 import {
@@ -123,6 +124,16 @@ interface GenerateSlideDeckInput {
   providerId?: string;
   style: string;
   slides: number;
+  articleContext?: string;
+}
+
+async function writeVisualEditMetadata(projectPath: string, metadata: VisualEditMetadata) {
+  const firstPath = metadata.imagePaths[0] ?? metadata.pptxPath;
+  const timestamp = firstPath && path.basename(firstPath).match(/-(\d{10,})-\d+\.[^.]+$/)?.[1];
+  if (!timestamp) throw new Error("无法关联生成记录与编辑参数");
+  const editPath = path.join(projectPath, "visuals", `edit-${metadata.skillName}-${timestamp}.json`);
+  await fs.writeFile(editPath, JSON.stringify(metadata), "utf8");
+  return editPath;
 }
 
 interface RunDemoFlowInput {
@@ -970,7 +981,7 @@ export class WorkbenchService {
     const normalizedPath = path.join(project.path, "content", "normalized.md");
     let markdown: string;
     try {
-      markdown = await fs.readFile(normalizedPath, "utf8");
+      markdown = input.articleContext ?? await fs.readFile(normalizedPath, "utf8");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       throw new Error(`无法读取项目内容 ${normalizedPath}：${message}`);
@@ -1474,16 +1485,37 @@ export class WorkbenchService {
     aspectRatio?: string;
     articleContext?: string;
     extraRequirements?: string;
+    sourceMode?: "project" | "paste";
   }): Promise<{ imagePaths: string[]; promptFilePaths: string[]; pptxPath?: string; task: TaskRecord }> {
+    const project = await this.getProject(input.projectId);
+    const sourceText = input.articleContext ?? await fs.readFile(path.join(project.path, "content", "normalized.md"), "utf8");
+    if (!sourceText.trim()) throw new Error("内容为空，请先选择或输入内容");
+    const editBase = {
+      schemaVersion: 1 as const,
+      projectId: input.projectId,
+      skillName: input.skillName,
+      dimensions: { ...input.dimensions },
+      aspectRatio: input.aspectRatio ?? "",
+      extraRequirements: input.extraRequirements ?? "",
+      sourceMode: input.sourceMode ?? "project",
+      sourceText
+    };
     if (input.skillName === "baoyu-slide-deck") {
-      return this.generateSlideDeck({
+      const result = await this.generateSlideDeck({
         projectId: input.projectId,
         providerId: input.providerId,
         style: input.dimensions.style ?? "blueprint",
-        slides: Number.parseInt(input.dimensions.slides ?? "5", 10)
+        slides: Number.parseInt(input.dimensions.slides ?? "5", 10),
+        articleContext: sourceText
       });
+      await writeVisualEditMetadata(project.path, {
+        ...editBase,
+        imagePaths: result.imagePaths,
+        promptFilePaths: result.promptFilePaths,
+        pptxPath: result.pptxPath
+      });
+      return result;
     }
-    const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
     let result:
       | {
@@ -1505,6 +1537,11 @@ export class WorkbenchService {
           shellExec: (shellInput) => this.#shellExec(shellInput),
           resolveKey: (value) => this.#resolveKey(value)
         });
+        const editPath = await writeVisualEditMetadata(project.path, {
+          ...editBase,
+          imagePaths: result.imagePaths,
+          promptFilePaths: result.promptFilePaths
+        });
 
         return {
           summary: `${input.skillName} ready`,
@@ -1516,7 +1553,8 @@ export class WorkbenchService {
             ...result.imagePaths.map((artifactPath, index) => ({
               label: `Image ${index + 1}`,
               path: artifactPath
-            }))
+            })),
+            { label: "Edit settings", path: editPath }
           ]
         };
       }

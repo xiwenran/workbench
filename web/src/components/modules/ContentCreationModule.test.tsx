@@ -222,7 +222,7 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   const stage = host.querySelector(".cc-stage");
   const paramcol = host.querySelector(".cc-paramcol");
   const presetsArea = host.querySelector(".cc-paramcol__presets");
-  const settingsArea = host.querySelector(".cc-paramcol__settings");
+  const settingsArea = host.querySelectorAll(".cc-paramcol__settings")[1];
   const actionBar = host.querySelector(".cc-stage__action-bar");
   const canvas = host.querySelector(".cc-stage__canvas");
   const projectBadge = host.querySelector(".cc-stage__project");
@@ -365,7 +365,7 @@ test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async
   let cleared = 0;
   const moduleProps = {
     bootstrap: createBootstrap(), selectedProjectId: "p1", visualKind: "slides" as const, visualProviderId: "img-1",
-    visualImagePath: "", visualImagePaths: [], visualPreviewPath: "", visualPromptPreview: "", articleContext: "",
+    visualImagePath: "", visualImagePaths: [], visualPreviewPath: "", visualPromptPreview: "", articleContext: "# 待生成内容",
     catalogDimensions: {}, catalogAspectRatios: {}, onSelectProject: () => undefined, onVisualKindChange: () => undefined,
     onCatalogDimensionChange: () => undefined, onCatalogDimensionsBulkSet: () => undefined,
     onCatalogAspectRatioChange: () => undefined, onClearCatalogDimensions: () => undefined,
@@ -389,7 +389,7 @@ test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async
   assert.equal(view.host.querySelector(".cc-art-frame"), null);
 
   await view.rerender(<ContentCreationModule {...moduleProps} selectedProjectId="p2" />);
-  assert.equal(cleared, 1);
+  assert.equal(cleared, 0);
   assert.doesNotMatch(view.host.textContent ?? "", /文件已生成/);
 
   await view.cleanup();

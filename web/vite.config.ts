@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const previewApiTarget = process.env["CONTENT_WORKBENCH_PREVIEW_API_TARGET"] ?? "http://localhost:3722";
 
 export default defineConfig({
   root: __dirname,
@@ -19,11 +20,11 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       "/api": {
-        target: "http://localhost:3722",
+        target: previewApiTarget,
         changeOrigin: true
       },
       "/health": {
-        target: "http://localhost:3722",
+        target: previewApiTarget,
         changeOrigin: true
       }
     }

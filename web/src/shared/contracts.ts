@@ -144,6 +144,7 @@ export interface WorkbenchApi {
     aspectRatio?: string;
     articleContext?: string;
     extraRequirements?: string;
+    sourceMode?: "project" | "paste";
   }): Promise<{
     imagePaths: string[];
     promptFilePaths: string[];

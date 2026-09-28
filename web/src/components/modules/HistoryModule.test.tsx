@@ -121,6 +121,7 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
 
   const { host } = setupDom();
   const root = createRoot(host);
+  let continuedId = "";
 
   await act(async () => {
     root.render(
@@ -129,6 +130,7 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
         selectedProjectId="p1"
         onShowToast={() => undefined}
         onError={() => undefined}
+        onContinueEditing={(item) => { continuedId = item.id; }}
       />
     );
   });
@@ -141,6 +143,10 @@ test("HistoryModule 加载并展示当前项目的生成记录，按时间倒序
   assert.match(rows[0]!.textContent ?? "", /小红书卡片/);
   assert.match(rows[0]!.textContent ?? "", /×2/);
   assert.match(rows[1]!.textContent ?? "", /封面图/);
+  const continueButton = Array.from(rows[0]!.querySelectorAll("button")).find((button) => button.textContent === "继续编辑");
+  assert.ok(continueButton);
+  await act(async () => { continueButton.dispatchEvent(new window.Event("click", { bubbles: true })); });
+  assert.equal(continuedId, "baoyu-xhs-images::2000");
 
   await act(async () => {
     root.unmount();
@@ -159,7 +165,8 @@ test("HistoryModule 删除一条记录：先弹确认，确认后调用 trashPro
       timestamp: 1000,
       imagePaths: ["/tmp/projects/one/visuals/baoyu-cover-image-1000-1.png"],
       promptPaths: ["/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md"],
-      pptxPaths: ["/tmp/projects/one/visuals/baoyu-cover-image-1000-1.pptx"]
+      pptxPaths: ["/tmp/projects/one/visuals/baoyu-cover-image-1000-1.pptx"],
+      editPath: "/tmp/projects/one/visuals/edit-baoyu-cover-image-1000.json"
     }
   ];
   const trashCalls: { projectId: string; paths: string[] }[] = [];
@@ -206,7 +213,8 @@ test("HistoryModule 删除一条记录：先弹确认，确认后调用 trashPro
   assert.deepEqual(trashCalls[0]?.paths, [
     "/tmp/projects/one/visuals/baoyu-cover-image-1000-1.png",
     "/tmp/projects/one/visuals/prompt-baoyu-cover-image-1000-1.md",
-    "/tmp/projects/one/visuals/baoyu-cover-image-1000-1.pptx"
+    "/tmp/projects/one/visuals/baoyu-cover-image-1000-1.pptx",
+    "/tmp/projects/one/visuals/edit-baoyu-cover-image-1000.json"
   ]);
   assert.equal(host.querySelectorAll(".history-row").length, 0);
 

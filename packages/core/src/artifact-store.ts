@@ -24,6 +24,22 @@ export interface VisualArtifactGroup {
   promptPaths: string[];
   /** 幻灯片等非图片视觉产物；与同次图片、提示词按相同键分组。 */
   pptxPaths: string[];
+  edit?: VisualEditMetadata;
+  editPath?: string;
+}
+
+export interface VisualEditMetadata {
+  schemaVersion: 1;
+  projectId: string;
+  skillName: string;
+  dimensions: Record<string, string>;
+  aspectRatio: string;
+  extraRequirements: string;
+  sourceMode: "project" | "paste";
+  sourceText: string;
+  imagePaths: string[];
+  promptFilePaths: string[];
+  pptxPath?: string;
 }
 
 /** 文字工具产物（`text-tools/<tool>/` 下单个文件，见 workbench-service.ts 的 *Standalone 方法） */
@@ -51,6 +67,7 @@ const IMAGE_NAME_RE = /^(.+)-(\d{10,})-(\d+)\.[a-zA-Z0-9]+$/;
 // prompt-{skillName}-{timestamp}-{suffix}.md
 const PROMPT_NAME_RE = /^prompt-(.+)-(\d{10,})-(\d+)\.md$/;
 const PPTX_NAME_RE = /^(.+)-(\d{10,})-(\d+)\.pptx$/i;
+const EDIT_NAME_RE = /^edit-(.+)-(\d{10,})\.json$/;
 
 function pad2(n: number): string {
   return n.toString().padStart(2, "0");
@@ -95,6 +112,27 @@ export async function listProjectVisualArtifacts(projectPath: string): Promise<V
   }
 
   for (const name of entries) {
+    const editMatch = name.match(EDIT_NAME_RE);
+    if (editMatch) {
+      const [, skillName, timestampStr] = editMatch;
+      const editPath = path.join(visualsDir, name);
+      const group = groupFor(skillName!, Number.parseInt(timestampStr!, 10));
+      group.editPath = editPath;
+      try {
+        const edit = JSON.parse(await fs.readFile(editPath, "utf8")) as VisualEditMetadata;
+        if (edit.schemaVersion === 1 && edit.skillName === skillName &&
+            typeof edit.projectId === "string" && typeof edit.sourceText === "string" &&
+            typeof edit.aspectRatio === "string" && typeof edit.extraRequirements === "string" &&
+            edit.dimensions && typeof edit.dimensions === "object" && !Array.isArray(edit.dimensions) &&
+            Array.isArray(edit.imagePaths) && Array.isArray(edit.promptFilePaths) &&
+            (edit.sourceMode === "project" || edit.sourceMode === "paste")) {
+          group.edit = edit;
+        }
+      } catch {
+        // An incomplete metadata file cannot be used to restore edit settings.
+      }
+      continue;
+    }
     const promptMatch = name.match(PROMPT_NAME_RE);
     if (promptMatch) {
       const [, skillName, timestampStr] = promptMatch;

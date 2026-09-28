@@ -17,7 +17,6 @@ COMMIT="$(git rev-parse --short=7 HEAD)"
 LABEL="v${VERSION} (${COMMIT})"
 RELEASE="$ROOT/dist/release"
 APP="$RELEASE/内容工作台.app"
-DMG="$RELEASE/内容工作台-arm64.dmg"
 
 if [[ ! -f web/dist/index.html || ! -d node_modules ]]; then
   echo "缺少 web/dist 或 node_modules；请先构建网页并安装项目依赖。" >&2
@@ -27,7 +26,6 @@ fi
 /bin/mkdir -p "$RELEASE"
 STAGE="$(/usr/bin/mktemp -d "$RELEASE/.content-workbench-stage.XXXXXX")"
 STAGED_APP="$STAGE/内容工作台.app"
-STAGED_DMG="$STAGE/内容工作台-arm64.dmg"
 /bin/mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources/app"
 /usr/bin/ditto "$NODE_SOURCE" "$STAGED_APP/Contents/MacOS/node"
 CLANG_MODULE_CACHE_PATH="$STAGE/clang-cache" SWIFT_MODULE_CACHE_PATH="$STAGE/swift-cache" \
@@ -63,22 +61,11 @@ EOF
 /usr/bin/plutil -lint "$STAGED_APP/Contents/Info.plist"
 /usr/bin/codesign --force --deep --sign - "$STAGED_APP"
 /usr/bin/codesign --verify --deep --strict "$STAGED_APP"
-/usr/bin/hdiutil create -volname "内容工作台" -srcfolder "$STAGED_APP" -format UDZO "$STAGED_DMG"
-/usr/bin/hdiutil verify "$STAGED_DMG"
 
 if [[ -e "$APP" ]]; then /bin/mv "$APP" "$STAGE/previous.app"; fi
-if [[ -e "$DMG" ]]; then /bin/mv "$DMG" "$STAGE/previous.dmg"; fi
 if ! /bin/mv "$STAGED_APP" "$APP"; then
   [[ -e "$STAGE/previous.app" ]] && /bin/mv "$STAGE/previous.app" "$APP"
-  [[ -e "$STAGE/previous.dmg" ]] && /bin/mv "$STAGE/previous.dmg" "$DMG"
-  exit 1
-fi
-if ! /bin/mv "$STAGED_DMG" "$DMG"; then
-  /bin/mv "$APP" "$STAGED_APP"
-  [[ -e "$STAGE/previous.app" ]] && /bin/mv "$STAGE/previous.app" "$APP"
-  [[ -e "$STAGE/previous.dmg" ]] && /bin/mv "$STAGE/previous.dmg" "$DMG"
   exit 1
 fi
 echo "APP=$APP"
-echo "DMG=$DMG"
 echo "STAGE=$STAGE"

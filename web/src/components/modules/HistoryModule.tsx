@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 
 import type { BootstrapState } from "../../shared/contracts.js";
 import type { ProjectArtifactEntry } from "../../lib/workbench-api.js";
+import type { VisualArtifactGroup } from "@core/artifact-store.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
@@ -56,6 +57,7 @@ export interface HistoryModuleProps {
   selectedProjectId: string;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
+  onContinueEditing?: (item: VisualArtifactGroup) => void;
 }
 
 export function HistoryModule(props: HistoryModuleProps) {
@@ -95,7 +97,7 @@ export function HistoryModule(props: HistoryModuleProps) {
     try {
       const paths =
         pendingDelete.kind === "visual"
-          ? [...pendingDelete.imagePaths, ...pendingDelete.promptPaths, ...pendingDelete.pptxPaths]
+          ? [...pendingDelete.imagePaths, ...pendingDelete.promptPaths, ...pendingDelete.pptxPaths, ...(pendingDelete.editPath ? [pendingDelete.editPath] : [])]
           : [pendingDelete.path];
       const result = await getWorkbenchApi().trashProjectArtifact({
         projectId: props.selectedProjectId,
@@ -222,6 +224,7 @@ export function HistoryModule(props: HistoryModuleProps) {
                 <span className={`history-row__status${failed ? " is-failed" : ""}`}>
                   {failed ? "未生成完成" : "已完成"}
                 </span>
+                {tool && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueEditing?.(item)}>继续编辑</button>}
                 <button
                   type="button"
                   className="studio-btn-ghost-sm history-row__delete"

@@ -164,6 +164,17 @@ export interface ContentCreationModuleProps {
   visualPreviewPath: string;
   visualPromptPreview: string;
   articleContext: string;
+  sourceMode?: "project" | "paste";
+  pasteText?: string;
+  restoredSourceText?: string | null;
+  historyNotice?: string;
+  historyRecordId?: string;
+  historyExtraRequirements?: string;
+  historicalPptxPath?: string;
+  onSourceModeChange?: (mode: "project" | "paste") => void;
+  onPasteTextChange?: (text: string) => void;
+  onEditRestoredSource?: () => void;
+  onImportClick?: () => void;
   catalogDimensions: Record<string, Record<string, string>>;
   catalogAspectRatios: Record<string, string>;
   onSelectProject: (id: string) => void;
@@ -172,7 +183,7 @@ export interface ContentCreationModuleProps {
   onCatalogDimensionsBulkSet: (skillName: string, dimensions: Record<string, string>) => void;
   onCatalogAspectRatioChange: (skillName: string, value: string) => void;
   onClearCatalogDimensions: (skillName: string) => void;
-  onCatalogVisualGenerated: (input: { imagePaths: string[]; promptFilePaths: string[]; pptxPath?: string }) => void;
+  onCatalogVisualGenerated: (input: { projectId: string; skillName: string; imagePaths: string[]; promptFilePaths: string[]; pptxPath?: string }) => void;
   onClearGeneratedResults?: () => void;
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
@@ -227,10 +238,15 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   }, [currentSkillName]);
 
   useEffect(() => {
+    if (!props.historyRecordId) return;
+    setVisualExtra(props.historyExtraRequirements ?? "");
+    setActivePresetId(undefined);
+  }, [props.historyRecordId]);
+
+  useEffect(() => {
     if (previousProjectId.current === props.selectedProjectId) return;
     previousProjectId.current = props.selectedProjectId;
     setPptxPath("");
-    props.onClearGeneratedResults?.();
   }, [props.selectedProjectId]);
 
   const currentCatalog = useMemo(
@@ -257,6 +273,11 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   );
 
   const isMultiImage = Boolean(currentCatalog?.multiImage);
+  const displayedPptxPath = props.historicalPptxPath || pptxPath;
+  const sourceMode = props.sourceMode ?? "project";
+  const sourceText = sourceMode === "paste" ? (props.pasteText ?? "") : (props.restoredSourceText ?? props.articleContext);
+  const sourceDisplayText = sourceText.replace(/^---\s*\n[\s\S]*?\n---\s*\n?/, "").trim();
+  const sourceTitle = sourceDisplayText.split("\n").find((line) => line.trim())?.replace(/^#+\s*/, "").slice(0, 80) || currentProjectName;
 
   function handleDimensionChange(key: string, value: string) {
     if (!currentCatalog) return;
@@ -282,7 +303,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   }
 
   async function runGenerate() {
-    if (!currentCatalog || !hasProject || projectMissing) return;
+    if (!currentCatalog || !hasProject || projectMissing || !sourceText.trim() || props.historyNotice) return;
     const missing = validate(currentCatalog, dimensionValues);
     if (missing.length) {
       props.onError(`请补齐必填项：${missing.join("、")}`);
@@ -297,10 +318,13 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
         projectId: props.selectedProjectId,
         providerId: props.visualProviderId || undefined,
         aspectRatio: aspectRatio || undefined,
-        articleContext: props.articleContext || undefined,
+        articleContext: sourceText,
+        sourceMode,
         extraRequirements: visualExtra.trim() || undefined
       });
       props.onCatalogVisualGenerated({
+        projectId: props.selectedProjectId,
+        skillName: currentCatalog.skillName,
         imagePaths: result.imagePaths,
         promptFilePaths: result.promptFilePaths,
         pptxPath: result.pptxPath
@@ -330,6 +354,36 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
     <div className="cc-shell">
       {/* ── 左侧：预设 / 个性设置（原最右列，本轮移到画布左侧；大图预览已移到中间画布区） ── */}
       <aside className="cc-paramcol">
+        <div className="cc-paramcol__settings cc-paramcol__source">
+          <div className="cc-stage__section-head"><div><h3>内容来源</h3><p>确认这次要做图的内容</p></div></div>
+          <label className="cc-params__field-label">
+            选择项目
+            <select className="tt-select" value={props.selectedProjectId} onChange={(event) => props.onSelectProject(event.target.value)} disabled={generating}>
+              <option value="">请选择项目</option>
+              {(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => (
+                <option key={project.id} value={project.id}>{project.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="cc-params__field-label">
+            本次内容
+            <select className="tt-select" value={sourceMode} onChange={(event) => props.onSourceModeChange?.(event.target.value as "project" | "paste")} disabled={generating}>
+              <option value="project">当前项目已导入内容</option>
+              <option value="paste">本次粘贴内容</option>
+            </select>
+          </label>
+          {sourceMode === "paste" ? (
+            <textarea className="cc-params__extra-input tt-input-textarea" rows={7} value={props.pasteText ?? ""} onChange={(event) => props.onPasteTextChange?.(event.target.value)} disabled={generating} placeholder="粘贴这次要做图的内容…" aria-label="本次粘贴内容" />
+          ) : null}
+          {props.restoredSourceText != null && (
+            <button type="button" className="studio-btn-ghost-sm" onClick={props.onEditRestoredSource} disabled={generating}>编辑这份内容</button>
+          )}
+          {sourceText.trim() ? (
+            <p className="cc-params__hint">{props.restoredSourceText !== null && props.restoredSourceText !== undefined ? "历史记录内容" : sourceMode === "paste" ? "本次粘贴" : "已导入内容"}：{sourceTitle || "无标题"} · {sourceText.length} 字<br />{sourceDisplayText.slice(0, 110)}{sourceDisplayText.length > 110 ? "…" : ""}</p>
+          ) : <p className="cc-params__hint">当前没有可用内容，请导入或粘贴。</p>}
+          <button type="button" className="studio-btn-ghost-sm" onClick={props.onImportClick} disabled={generating}>导入新内容</button>
+          {props.historyNotice && <p className="cc-params__hint" role="alert">{props.historyNotice}<br /><button type="button" className="studio-btn-ghost-sm" onClick={() => props.onSourceModeChange?.(sourceMode)}>使用当前内容与默认参数继续</button></p>}
+        </div>
         <div className="cc-paramcol__presets">
           <div className="cc-stage__section-head">
             <div>
@@ -454,7 +508,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                   重试
                 </button>
               </div>
-            ) : pptxPath ? (
+            ) : displayedPptxPath ? (
               <div className="cc-preview-placeholder">
                 <span className="cc-preview-placeholder__icon">📑</span>
                 <p className="cc-preview-placeholder__title">文件已生成</p>
@@ -462,7 +516,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                 <button
                   className="studio-btn-ghost-sm"
                   type="button"
-                  onClick={() => void getWorkbenchApi().revealPath(pptxPath).catch((cause) => props.onError(cause instanceof Error ? cause.message : String(cause)))}
+                  onClick={() => void getWorkbenchApi().revealPath(displayedPptxPath).catch((cause) => props.onError(cause instanceof Error ? cause.message : String(cause)))}
                 >
                   打开所在文件夹
                 </button>
@@ -520,7 +574,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
             <div className="cc-params__actions">
               <button
                 className="studio-btn-primary-lg"
-                disabled={!currentCatalog || !hasProject || projectMissing || !props.visualProviderId || generating}
+                disabled={!currentCatalog || !hasProject || projectMissing || !props.visualProviderId || generating || !sourceText.trim() || Boolean(props.historyNotice)}
                 onClick={handleGenerate}
               >
                 {generating ? "生成中…" : "开始生成"}
