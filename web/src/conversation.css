@@ -11,8 +11,11 @@
 .conversation button { cursor: pointer; }
 .conversation__rail-head button, .conversation__header button, .conversation__preview header button { border: 1px solid var(--studio-border-subtle); background: white; border-radius: 8px; padding: 5px 9px; color: var(--studio-text-secondary); }
 .conversation__label { font-size: 11px; color: var(--studio-text-muted); padding: 0 15px 5px; }
-.conversation__cwd, .conversation__select { margin: 0 12px 8px; border: 1px solid var(--studio-border-subtle); background: white; border-radius: 8px; padding: 8px; color: var(--studio-text-primary); min-width: 0; font: inherit; font-size: 12px; }
+.conversation__cwd, .conversation__select { box-sizing: border-box; width: calc(100% - 24px); min-width: 0; margin: 0 12px 8px; border: 1px solid var(--studio-border-subtle); background: white; border-radius: 8px; padding: 8px; color: var(--studio-text-primary); font: inherit; font-size: 12px; }
 .conversation__thread-list { overflow-y: auto; flex: 1; padding: 8px; }
+.conversation__load-state { margin: 8px; color: var(--studio-text-muted); font-size: 12px; line-height: 1.5; }
+.conversation__load-state--error { color: #9d3030; overflow-wrap: anywhere; }
+.conversation__load-state button { display: block; margin-top: 6px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; background: white; padding: 5px 8px; color: var(--studio-accent); }
 .conversation__thread-list button { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 9px; padding: 10px; color: var(--studio-text-primary); }
 .conversation__thread-list button:hover, .conversation__thread-list button.is-active { background: var(--studio-accent-tint); }
 .conversation__thread-list button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%; font-size: 13px; }

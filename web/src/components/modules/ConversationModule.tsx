@@ -13,6 +13,13 @@ const approvalMethods = new Set([
   "execCommandApproval", "applyPatchApproval"
 ]);
 
+export function conversationError(cause: unknown): string {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return /already has an active writer/i.test(message)
+    ? "该会话正被其他 Codex 客户端占用。已有记录可查看；请在原客户端释放会话后重试，或新建会话。"
+    : message;
+}
+
 function contentText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map((part) => contentText(part)).filter(Boolean).join("\n");
@@ -79,6 +86,11 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [cwdDraft, setCwdDraft] = useState(cwd);
   const [threads, setThreads] = useState<CodexThread[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [threadsLoading, setThreadsLoading] = useState(false);
+  const [threadsError, setThreadsError] = useState("");
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [threadId, setThreadId] = useState("");
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [draft, setDraft] = useState("");
@@ -137,18 +149,29 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     if (!cwd.startsWith("/")) return;
     const seq = ++listSeq.current;
     setError("");
-    void Promise.all([conversationApi.list(cwd), conversationApi.skills(cwd)]).then(([list, available]) => {
+    setThreads([]);
+    setNextCursor(null);
+    setSkills([]);
+    setThreadsError("");
+    setSkillsError("");
+    setThreadsLoading(true);
+    setSkillsLoading(true);
+    void conversationApi.list(cwd).then((list) => {
       if (seq !== listSeq.current) return;
       setThreads(list.threads);
       setNextCursor(list.nextCursor);
+    }).catch((cause: unknown) => {
+      if (seq === listSeq.current) setThreadsError(conversationError(cause));
+    }).finally(() => { if (seq === listSeq.current) setThreadsLoading(false); });
+    void conversationApi.skills(cwd).then((available) => {
+      if (seq !== listSeq.current) return;
       setSkills(available.skills);
       setSelectedSkills([]);
-      setThreadId("");
-      setTurns([]);
     }).catch((cause: unknown) => {
-      if (seq === listSeq.current) setError(cause instanceof Error ? cause.message : String(cause));
-    });
-  }, [cwd]);
+      if (seq === listSeq.current) setSkillsError(conversationError(cause));
+    }).finally(() => { if (seq === listSeq.current) setSkillsLoading(false); });
+    return () => { ++listSeq.current; };
+  }, [cwd, reloadKey]);
 
   async function refresh(id = threadId) {
     if (!id) return;
@@ -160,7 +183,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       setStreamText({});
       setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
     } catch (cause) {
-      if (seq === readSeq.current) setError(cause instanceof Error ? cause.message : String(cause));
+      if (seq === readSeq.current) setError(conversationError(cause));
     }
   }
 
@@ -223,7 +246,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       setStatus("正在处理");
       await refresh(id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(conversationError(cause));
     } finally {
       sendLock.current = false;
       setWorking(false);
@@ -234,7 +257,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     try {
       await conversationApi.approve(threadId, approval.requestId, { decision });
       setApprovals((current) => current.filter((entry) => entry.requestId !== approval.requestId));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(conversationError(cause)); }
   }
 
   async function loadMore() {
@@ -243,7 +266,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       const result = await conversationApi.list(cwd, nextCursor);
       setThreads((current) => [...current, ...result.threads.filter((entry) => !current.some((old) => old.id === entry.id))]);
       setNextCursor(result.nextCursor);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(conversationError(cause)); }
   }
 
   async function saveResult(item: Item, turnId: string) {
@@ -267,7 +290,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       setSavingItem("");
       setSaveTitle("");
       setNotice("已保存到成品库");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(conversationError(cause)); }
     finally { setSaveBusy(false); }
   }
 
@@ -288,11 +311,11 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       {projects.length > 0 && <select className="conversation__select" value="" onChange={(event) => { const found = projects.find((p) => p.id === event.target.value); if (found) applyCwd(found.path); }} aria-label="选择项目目录">
         <option value="">选择图言项目目录…</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>}
-      <div className="conversation__thread-list">{threads.map((thread) => <button key={thread.id} className={threadId === thread.id ? "is-active" : ""} onClick={() => void chooseThread(thread.id)}><span>{threadTitle(thread)}</span><small>{thread.cwd ?? cwd}</small></button>)}</div>
+      <div className="conversation__thread-list">{threadsLoading ? <p className="conversation__load-state" role="status">正在读取 Codex 会话…</p> : threadsError ? <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></p> : threads.length === 0 ? <p className="conversation__load-state">此目录没有会话。</p> : threads.map((thread) => <button key={thread.id} className={threadId === thread.id ? "is-active" : ""} onClick={() => void chooseThread(thread.id)}><span>{threadTitle(thread)}</span><small>{thread.cwd ?? cwd}</small></button>)}</div>
       {nextCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多</button>}
     </aside>
     <section className="conversation__main">
-      <header className="conversation__header"><button className="conversation__rail-trigger" onClick={() => setRailOpen(true)} aria-expanded={railOpen}>☰ 会话与目录</button><div className="conversation__header-title"><strong>{threadId ? threadTitle(threads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong><small>{cwd || "选择工作目录"}</small></div><button onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen}>{previewOpen ? "收起预览" : "打开预览"}</button></header>
+      <header className="conversation__header"><button className="conversation__rail-trigger" onClick={() => setRailOpen(true)} aria-expanded={railOpen}>☰ 会话与目录</button><div className="conversation__header-title"><strong>{threadId ? threadTitle(threads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong><small>{cwd || "选择工作目录"}</small>{threadsLoading ? <small role="status">正在读取 Codex 会话…</small> : threadsError ? <small role="alert">会话读取失败，打开列表重试</small> : null}</div><button onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen}>{previewOpen ? "收起预览" : "打开预览"}</button></header>
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div className="conversation__messages" aria-live="polite">
@@ -308,9 +331,9 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
         </article>)}
         {Object.entries(streamText).filter(([id]) => !knownIds.has(id)).map(([id, text]) => <article key={id} className="conversation__item conversation__item--agent"><span className="conversation__item-label">Codex · 正在回复</span><div className="conversation__item-text">{text}</div></article>)}
         {approvals.map((approval) => <div key={approval.requestId} className="conversation__approval" role="group" aria-label="需要确认"><strong>需要你确认</strong><p>{approval.method}</p><pre>{JSON.stringify(approval.params, null, 2)}</pre>{approvalMethods.has(approval.method) ? <div><button onClick={() => void respond(approval, "decline")}>拒绝</button><button onClick={() => void respond(approval, "accept")}>批准本次</button></div> : <p>此请求类型暂不支持在图言中处理，请到 Codex 中查看。</p>}</div>)}
-        {(running || status) && <div className="conversation__running">{status || "正在处理"}<button onClick={() => { if (threadId) void conversationApi.interrupt(threadId).then(() => refresh(threadId)).catch((cause: unknown) => setError(String(cause))); }}>停止</button></div>}
+        {(running || status) && <div className="conversation__running">{status || "正在处理"}<button onClick={() => { if (threadId) void conversationApi.interrupt(threadId).then(() => refresh(threadId)).catch((cause: unknown) => setError(conversationError(cause))); }}>停止</button></div>}
       </div>
-      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details><summary>使用技能{selectedSkills.length ? `（${selectedSkills.length}）` : ""}</summary>{skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
+      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details><summary>{skillsLoading ? "正在读取技能…" : skillsError ? "技能读取失败，点开重试" : `使用技能${selectedSkills.length ? `（${selectedSkills.length}）` : ""}`}</summary>{skillsLoading ? <span role="status">正在读取此目录的技能…</span> : skillsError ? <span role="alert">技能读取失败：{skillsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></span> : skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
     </section>
     {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
   </div>;

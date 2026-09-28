@@ -60,6 +60,7 @@ export class ConversationService {
   #saving: Promise<void> = Promise.resolve();
   #links = new Map<string, ConversationLink>();
   #loadedThreads = new Set<string>();
+  #newThreads = new Map<string, CodexThread>();
   #turnLocks = new Map<string, Promise<void>>();
   #events = new Map<string, ConversationEvent[]>();
   #workbench?: ToolWorkbench;
@@ -133,6 +134,7 @@ export class ConversationService {
     this.#links.set(link.threadId, link);
     await this.#saveLinks();
     this.#loadedThreads.add(link.threadId);
+    this.#newThreads.set(link.threadId, response.thread);
     return { thread: response.thread, link };
   }
 
@@ -150,7 +152,20 @@ export class ConversationService {
     this.#turnLocks.set(threadId, currentLock);
     await previous;
     try {
-      const current = await this.read(threadId);
+      let current: ConversationReadResult;
+      try {
+        current = await this.read(threadId);
+      } catch (error) {
+        const newThread = this.#newThreads.get(threadId);
+        const notMaterialized = `Codex -32600: thread ${threadId} is not materialized yet; includeTurns is unavailable before first user message`;
+        const newStatus = newThread?.status;
+        if (!(error instanceof Error) || error.message !== notMaterialized || !newThread ||
+            newThread.turns?.length || !newStatus || typeof newStatus !== "object" ||
+            (newStatus.type !== "idle" && newStatus.type !== "notLoaded")) {
+          throw error;
+        }
+        current = { thread: newThread, turns: [] };
+      }
       const last = current.turns.at(-1);
       const status = current.thread.status;
       if (last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
@@ -181,6 +196,7 @@ export class ConversationService {
         await this.client.request("thread/resume", { threadId });
         this.#loadedThreads.add(threadId);
       }
+      this.#newThreads.delete(threadId);
       const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
         threadId,
         input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
