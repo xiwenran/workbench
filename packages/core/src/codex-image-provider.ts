@@ -52,10 +52,9 @@ function buildInstruction(prompt: string, size: string | undefined, targetPath: 
 }
 
 export function createCodexImageProvider(config: ImageProviderSecretConfig): ImageProvider {
-  const codexBin = resolveCodexBin();
-
   return {
     async generate(input): Promise<ImageGenerateResult> {
+      const codexBin = resolveCodexBin();
       const model = config.model?.trim();
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-image-"));
       const targetPath = path.join(workDir, OUTPUT_FILENAME);

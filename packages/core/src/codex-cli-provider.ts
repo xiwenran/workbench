@@ -6,16 +6,44 @@ import crypto from "node:crypto";
 
 import type { ChatProvider, ChatRequest, ChatResponse, ProviderSecretConfig } from "./types.js";
 
-/** 动态探测 codex 可执行路径：优先 which，找不到再用默认路径（对齐 claude-cli-provider 的探测逻辑） */
+/** 验证 CLI 外壳确实能启动底层平台二进制。 */
+function checkCodexBin(bin: string): string | undefined {
+  const result = spawnSync(bin, ["--version"], {
+    encoding: "utf8",
+    timeout: 5_000,
+    env: process.env
+  });
+  if (result.status === 0 && /^codex-cli\s/m.test(result.stdout ?? "")) return undefined;
+  return (result.error?.message || result.stderr?.trim() || result.stdout?.trim() || `退出码 ${result.status}`)
+    .split(/\r?\n/, 1)[0]!
+    .slice(0, 300);
+}
+
+/** 优先用 PATH 中的 CLI；外壳损坏时验证并选用本机已存在的受支持候选。 */
 export function resolveCodexBin(): string {
-  if (process.env["CODEX_CLI_PATH"]) {
-    return process.env["CODEX_CLI_PATH"];
+  const explicit = process.env["CODEX_CLI_PATH"]?.trim();
+  if (explicit) {
+    const error = checkCodexBin(explicit);
+    if (error) throw new Error(`CODEX_CLI_PATH 指向的 Codex CLI 无法启动（${explicit}）：${error}`);
+    return explicit;
   }
   const whichResult = spawnSync("which", ["codex"], { encoding: "utf8" });
-  if (whichResult.status === 0 && whichResult.stdout.trim()) {
-    return whichResult.stdout.trim();
+  const fromPath = whichResult.status === 0 ? whichResult.stdout.trim().split("\n")[0] : undefined;
+  const candidates = [
+    fromPath,
+    `${os.homedir()}/.local/bin/codex`,
+    "/Applications/ChatGPT.app/Contents/Resources/codex"
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  const failures: string[] = [];
+  for (const candidate of new Set(candidates)) {
+    const error = checkCodexBin(candidate);
+    if (!error) {
+      if (failures.length) console.warn(`Codex CLI 候选不可用：${failures.join("；")}；改用 ${candidate}`);
+      return candidate;
+    }
+    failures.push(`${candidate}: ${error}`);
   }
-  return `${process.env["HOME"] ?? os.homedir()}/.local/bin/codex`;
+  throw new Error(`没有可用的 Codex CLI：${failures.join("；")}`);
 }
 
 function buildSystemPrompt(
@@ -34,10 +62,9 @@ function buildSystemPrompt(
 }
 
 export function createCodexCliProvider(config: ProviderSecretConfig): ChatProvider {
-  const codexBin = resolveCodexBin();
-
   return {
     async chat(input: ChatRequest): Promise<ChatResponse> {
+      const codexBin = resolveCodexBin();
       const model = config.model?.trim();
       const systemPrompt = buildSystemPrompt(input.targetLanguage, input.mode, input.extraRequirements);
       const combinedPrompt = `${systemPrompt}\n\n${input.content}`;
