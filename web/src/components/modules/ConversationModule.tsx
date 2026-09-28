@@ -93,6 +93,8 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [reloadKey, setReloadKey] = useState(0);
   const [threadId, setThreadId] = useState("");
   const [turns, setTurns] = useState<CodexTurn[]>([]);
+  const [activeTurn, setActiveTurn] = useState<{ threadId: string; text: string; turnId?: string } | null>(null);
+  const [liveItems, setLiveItems] = useState<Record<string, Item>>({});
   const [draft, setDraft] = useState("");
   const [selectedSource, setSelectedSource] = useState(initialSourcePath);
   const [projectContents, setProjectContents] = useState<ProjectContentItem[]>([]);
@@ -108,12 +110,15 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [railOpen, setRailOpen] = useState(false);
   const [selectedArtifact, setSelectedArtifact] = useState("");
   const [working, setWorking] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const sendLock = useRef(false);
   const pendingSaves = useRef<Record<string, string>>({});
   const readSeq = useRef(0);
   const listSeq = useRef(0);
+  const freshThreadIds = useRef(new Set<string>());
+  const activeTurnRef = useRef<{ threadId: string; text: string; turnId?: string } | null>(null);
 
   const lastTurn = turns.at(-1);
   const running = !!lastTurn && !ended.has(lastTurn.status);
@@ -141,6 +146,10 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     setCwd(next);
     setThreadId("");
     setTurns([]);
+    setActiveTurn(null);
+    activeTurnRef.current = null;
+    setLiveItems({});
+    setStopPending(false);
     setSelectedSource("");
     setSelectedArtifact("");
   }
@@ -173,23 +182,26 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     return () => { ++listSeq.current; };
   }, [cwd, reloadKey]);
 
-  async function refresh(id = threadId) {
-    if (!id) return;
+  async function refresh(id = threadId): Promise<boolean> {
+    if (!id) return false;
     const seq = ++readSeq.current;
     try {
       const result = await conversationApi.read(id);
-      if (seq !== readSeq.current) return;
+      if (seq !== readSeq.current) return false;
       setTurns(result.turns);
       setStreamText({});
+      setLiveItems({});
       setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
+      return true;
     } catch (cause) {
       if (seq === readSeq.current) setError(conversationError(cause));
+      return false;
     }
   }
 
   useEffect(() => {
     if (!threadId) return;
-    void refresh(threadId);
+    if (!freshThreadIds.current.has(threadId)) void refresh(threadId);
     const close = conversationApi.events(threadId, (event: ConversationEvent) => {
       const params = event.params;
       const itemId = typeof params.itemId === "string" ? params.itemId
@@ -202,11 +214,24 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       if (event.method === "item/agentMessage/delta" && itemId && typeof params.delta === "string") {
         setStreamText((current) => ({ ...current, [itemId]: (current[itemId] ?? "") + params.delta }));
       }
-      if (event.method === "item/started" || event.method === "item/completed" ||
-          event.method === "turn/started" || event.method === "turn/completed") {
-        if (event.method === "turn/started") setStatus("正在处理");
-        if (event.method === "turn/completed") setStatus("");
-        void refresh(threadId);
+      if ((event.method === "item/started" || event.method === "item/completed") && itemId &&
+          params.item && typeof params.item === "object") {
+        const item = params.item as Item;
+        setLiveItems((current) => ({ ...current, [itemId]: item }));
+      }
+      if (event.method === "turn/started") setStatus("正在处理");
+      if (event.method === "turn/completed") {
+        setStatus("正在读取结果");
+        setStopPending(false);
+        void refresh(threadId).then((loaded) => {
+          setStatus("");
+          if (!loaded) return;
+          freshThreadIds.current.delete(threadId);
+          if (activeTurnRef.current?.threadId === threadId) {
+            activeTurnRef.current = null;
+            setActiveTurn(null);
+          }
+        });
       }
     }, () => setStatus("连接中断，正在重连…"));
     return () => { close(); ++readSeq.current; setApprovals([]); setStreamText({}); };
@@ -214,6 +239,8 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
 
   async function chooseThread(id: string) {
     setThreadId(id);
+    setStopPending(false);
+    if (id === threadId && !freshThreadIds.current.has(id)) void refresh(id);
     setRailOpen(false);
     setApprovals([]);
     setStreamText({});
@@ -221,7 +248,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
 
   async function send() {
     const text = draft.trim();
-    if (!text || sendLock.current || working || running) return;
+    if (!text || sendLock.current || working || running || activeTurnRef.current?.threadId === threadId) return;
     if (!cwd.startsWith("/")) { setError("工作目录请输入绝对路径。"); return; }
     sendLock.current = true;
     setWorking(true);
@@ -232,21 +259,31 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
         const associatedProject = project && (cwd === project.path || cwd === bootstrap?.settings.projectRoot);
         const result = await conversationApi.start({ cwd, ...(associatedProject ? { projectId: project.id } : {}) });
         id = result.thread.id;
+        freshThreadIds.current.add(id);
         setThreadId(id);
         setThreads((current) => [result.thread, ...current]);
       }
+      const pending = { threadId: id, text };
+      activeTurnRef.current = pending;
+      setActiveTurn(pending);
       const sourceHint = selectedSource ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
-      await conversationApi.send(id, {
+      const started = await conversationApi.send(id, {
         text: text + sourceHint,
         skillPaths: skills.filter((skill) => skill.path && selectedSkills.includes(skill.path))
           .map((skill) => ({ name: skill.name, path: skill.path! }))
       });
+      if (activeTurnRef.current === pending) {
+        activeTurnRef.current = { ...pending, turnId: started.turnId };
+        setActiveTurn(activeTurnRef.current);
+      }
       setDraft("");
       setSelectedSource("");
-      setStatus("正在处理");
-      await refresh(id);
+      if (activeTurnRef.current?.threadId === id) setStatus("正在处理");
     } catch (cause) {
       setError(conversationError(cause));
+      activeTurnRef.current = null;
+      setActiveTurn(null);
+      setStatus("");
     } finally {
       sendLock.current = false;
       setWorking(false);
@@ -298,6 +335,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     item: item as Item, turnId: turn.id, key: `${turn.id}:${item.id ?? index}`
   })));
   const knownIds = new Set(items.map(({ item }) => item.id).filter(Boolean));
+  const visibleLiveItems = Object.entries(liveItems).filter(([id]) => !knownIds.has(id));
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
   const existingPaths = projectContents.map((item) => item.path);
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
@@ -329,11 +367,21 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
             ? <div className="conversation__save"><input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder="成品标题" aria-label="成品标题" /><button disabled={saveBusy} onClick={() => void saveResult(item, turnId)}>{saveBusy ? "保存中…" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => setSavingItem("")}>取消</button></div>
             : <button className="conversation__artifact" onClick={() => { setSavingItem(key); setSaveTitle(itemText(item).split("\n")[0]?.slice(0, 30) || "文字成品"); }}>保存这段文字</button>)}
         </article>)}
-        {Object.entries(streamText).filter(([id]) => !knownIds.has(id)).map(([id, text]) => <article key={id} className="conversation__item conversation__item--agent"><span className="conversation__item-label">Codex · 正在回复</span><div className="conversation__item-text">{text}</div></article>)}
+        {activeTurn?.threadId === threadId && <article className="conversation__item conversation__item--user"><span className="conversation__item-label">你</span><div className="conversation__item-text">{activeTurn.text}</div></article>}
+        {visibleLiveItems.filter(([, item]) => item.type !== "userMessage").map(([id, item]) => <article key={id} className={`conversation__item conversation__item--${item.type === "agentMessage" ? "agent" : "tool"}`}><span className="conversation__item-label">{item.type === "agentMessage" ? "Codex · 正在回复" : "工具 · 正在处理"}</span><div className="conversation__item-text">{itemText(item) || streamText[id] || "处理中…"}</div>{artifactPaths(item).map((path) => <button key={path} className="conversation__artifact" onClick={() => { setSelectedArtifact(path); setPreviewOpen(true); }}>{path.split("/").at(-1)}</button>)}</article>)}
+        {Object.entries(streamText).filter(([id]) => !knownIds.has(id) && !liveItems[id]).map(([id, text]) => <article key={id} className="conversation__item conversation__item--agent"><span className="conversation__item-label">Codex · 正在回复</span><div className="conversation__item-text">{text}</div></article>)}
         {approvals.map((approval) => <div key={approval.requestId} className="conversation__approval" role="group" aria-label="需要确认"><strong>需要你确认</strong><p>{approval.method}</p><pre>{JSON.stringify(approval.params, null, 2)}</pre>{approvalMethods.has(approval.method) ? <div><button onClick={() => void respond(approval, "decline")}>拒绝</button><button onClick={() => void respond(approval, "accept")}>批准本次</button></div> : <p>此请求类型暂不支持在图言中处理，请到 Codex 中查看。</p>}</div>)}
-        {(running || status) && <div className="conversation__running">{status || "正在处理"}<button onClick={() => { if (threadId) void conversationApi.interrupt(threadId).then(() => refresh(threadId)).catch((cause: unknown) => setError(conversationError(cause))); }}>停止</button></div>}
+        {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}<button disabled={working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId)} onClick={() => {
+          if (!threadId) return;
+          const id = threadId;
+          setStopPending(true);
+          void conversationApi.interrupt(id).then(() => {
+            if (freshThreadIds.current.has(id)) setStatus("正在停止…");
+            else void refresh(id);
+          }).catch((cause: unknown) => { setStopPending(false); setError(conversationError(cause)); });
+        }}>停止</button></div>}
       </div>
-      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details><summary>{skillsLoading ? "正在读取技能…" : skillsError ? "技能读取失败，点开重试" : `使用技能${selectedSkills.length ? `（${selectedSkills.length}）` : ""}`}</summary>{skillsLoading ? <span role="status">正在读取此目录的技能…</span> : skillsError ? <span role="alert">技能读取失败：{skillsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></span> : skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
+      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details><summary>{skillsLoading ? "正在读取技能…" : skillsError ? "技能读取失败，点开重试" : `使用技能${selectedSkills.length ? `（${selectedSkills.length}）` : ""}`}</summary>{skillsLoading ? <span role="status">正在读取此目录的技能…</span> : skillsError ? <span role="alert">技能读取失败：{skillsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></span> : skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running || activeTurn?.threadId === threadId} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
     </section>
     {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
   </div>;

@@ -14,6 +14,7 @@ class FakeClient extends EventEmitter {
   status = "completed";
   runtimeStatus = "idle";
   unmaterialized = false;
+  completeDuringStart = false;
   responses: Array<{ requestId: string; result: Record<string, unknown> }> = [];
   async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
     this.calls.push({ method, params });
@@ -22,7 +23,11 @@ class FakeClient extends EventEmitter {
       if (this.unmaterialized) throw new Error("Codex -32600: thread thread-1 is not materialized yet; includeTurns is unavailable before first user message");
       return { thread: { id: "thread-1", cwd: "/tmp", status: { type: this.runtimeStatus }, turns: [{ id: "turn-1", status: this.status }] } } as T;
     }
-    if (method === "turn/start") return { turn: { id: "turn-2" } } as T;
+    if (method === "turn/start") {
+      if (this.completeDuringStart) this.emit("event", { method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-2" } } });
+      return { turn: { id: "turn-2" } } as T;
+    }
+    if (method === "turn/interrupt") return {} as T;
     if (method === "thread/resume") return { thread: { id: "thread-1" } } as T;
     if (method === "skills/list") return { data: [{ cwd: "/tmp", skills: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] }] } as T;
     throw new Error(`Unexpected ${method}`);
@@ -45,6 +50,35 @@ test("仅本进程新建且未落盘的 thread 可发送首条消息", async () 
 
   const external = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await assert.rejects(external.startTurn("thread-1", { text: "外部会话" }), /not materialized yet/);
+  assert.equal(fake.calls.at(-1)?.method, "thread/read");
+});
+
+test("本连接首轮停止使用 turn/start 返回的精确 turnId，未知回合仍读取原生状态", async () => {
+  const fake = new FakeClient();
+  fake.unmaterialized = true;
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await service.start({ cwd: "/tmp" });
+  await service.startTurn("thread-1", { text: "第一条" });
+  await service.interrupt("thread-1");
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "thread/read", "turn/start", "turn/interrupt"]);
+  assert.deepEqual(fake.calls.at(-1)?.params, { threadId: "thread-1", turnId: "turn-2" });
+
+  await assert.rejects(service.interrupt("thread-1"), /not materialized yet/);
+  assert.equal(fake.calls.at(-1)?.method, "thread/read");
+
+  const external = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await assert.rejects(external.interrupt("thread-1"), /not materialized yet/);
+  assert.equal(fake.calls.at(-1)?.method, "thread/read");
+});
+
+test("turn/completed 早于 turn/start 响应时不保留旧回合停止入口", async () => {
+  const fake = new FakeClient();
+  fake.unmaterialized = true;
+  fake.completeDuringStart = true;
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await service.start({ cwd: "/tmp" });
+  await service.startTurn("thread-1", { text: "第一条" });
+  await assert.rejects(service.interrupt("thread-1"), /not materialized yet/);
   assert.equal(fake.calls.at(-1)?.method, "thread/read");
 });
 

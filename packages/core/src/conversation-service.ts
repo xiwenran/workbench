@@ -62,6 +62,9 @@ export class ConversationService {
   #loadedThreads = new Set<string>();
   #newThreads = new Map<string, CodexThread>();
   #turnLocks = new Map<string, Promise<void>>();
+  #ownTurns = new Map<string, string>();
+  #startingTurns = new Set<string>();
+  #completedBeforeStart = new Map<string, string>();
   #events = new Map<string, ConversationEvent[]>();
   #workbench?: ToolWorkbench;
 
@@ -76,11 +79,22 @@ export class ConversationService {
       buffer.push(event);
       if (buffer.length > 100) buffer.shift();
       this.#events.set(threadId, buffer);
+      if (event.method === "turn/completed") {
+        const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
+        if (typeof turnId === "string") {
+          if (this.#ownTurns.get(threadId) === turnId) this.#ownTurns.delete(threadId);
+          if (this.#startingTurns.has(threadId)) this.#completedBeforeStart.set(threadId, turnId);
+        }
+      }
       if (event.method === "item/tool/call" && event.requestId) {
         void this.#handleToolCall(event.requestId, event.params as DynamicToolRequest);
       }
     });
-    this.client.on("disconnect", () => this.#loadedThreads.clear());
+    this.client.on("disconnect", () => {
+      this.#loadedThreads.clear();
+      this.#newThreads.clear();
+      this.#ownTurns.clear();
+    });
   }
 
   async #loadLinks(): Promise<void> {
@@ -197,11 +211,19 @@ export class ConversationService {
         this.#loadedThreads.add(threadId);
       }
       this.#newThreads.delete(threadId);
-      const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
-        threadId,
-        input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
-      });
-      return { turnId: response.turn.id };
+      this.#startingTurns.add(threadId);
+      try {
+        const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
+          threadId,
+          input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
+        });
+        const turnId = response.turn.id;
+        if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
+        return { turnId };
+      } finally {
+        this.#startingTurns.delete(threadId);
+        this.#completedBeforeStart.delete(threadId);
+      }
     } finally {
       unlock();
       if (this.#turnLocks.get(threadId) === currentLock) this.#turnLocks.delete(threadId);
@@ -209,6 +231,12 @@ export class ConversationService {
   }
 
   async interrupt(threadId: string): Promise<void> {
+    const ownTurnId = this.#ownTurns.get(threadId);
+    if (ownTurnId) {
+      this.#ownTurns.delete(threadId);
+      await this.client.request("turn/interrupt", { threadId, turnId: ownTurnId });
+      return;
+    }
     const current = await this.read(threadId);
     const last = current.turns.at(-1);
     if (!last || last.status !== "inProgress") throw new Error("此会话没有正在运行的回合");
