@@ -76,6 +76,12 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         webView.loadHTMLString("<html><meta charset='utf-8'><body style='font:18px system-ui;display:grid;place-items:center;height:90vh;color:#555'>\(safe)</body></html>", baseURL: nil)
     }
 
+    private func logStartup(_ message: String) {
+        guard let logHandle else { return }
+        let line = "[native \(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
+        try? logHandle.write(contentsOf: Data(line.utf8))
+    }
+
     private func availablePort() -> UInt16? {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
@@ -123,15 +129,19 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         }
         logHandle = try? FileHandle(forWritingTo: logURL)
         logHandle?.seekToEndOfFile()
+        logStartup("launch server port=\(port)")
 
         let process = Process()
         process.executableURL = node
         process.arguments = ["--import", "tsx", "server/src/index.ts"]
         process.currentDirectoryURL = appRoot
+        let sessionToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         var environment = ProcessInfo.processInfo.environment
         environment["PORT"] = String(port)
         environment["HOST"] = "127.0.0.1"
         environment["NO_OPEN"] = "1"
+        environment["TUYAN_SESSION_TOKEN"] = sessionToken
         environment["NODE_USE_ENV_PROXY"] = "1"
         environment["PATH"] = node.deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
         process.environment = environment
@@ -141,13 +151,13 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             try process.run()
             server = process
             localURL = URL(string: "http://127.0.0.1:\(port)/")
-            waitUntilReady(attempt: 0)
+            waitUntilReady(attempt: 0, sessionToken: sessionToken)
         } catch {
             showMessage("无法启动本地服务：\(error.localizedDescription)")
         }
     }
 
-    private func waitUntilReady(attempt: Int) {
+    private func waitUntilReady(attempt: Int, sessionToken: String) {
         guard let server, server.isRunning, let localURL else {
             showMessage("本地服务已退出，请查看启动日志。")
             return
@@ -164,18 +174,69 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
                 if let data, let html = String(data: data, encoding: .utf8),
                    (response as? HTTPURLResponse)?.statusCode == 200,
                    html.contains("id=\"root\""), html.contains("/assets/") {
-                    self.webView.load(URLRequest(url: localURL))
+                    self.logStartup("server ready; installing session cookie")
+                    self.installSessionCookie(for: localURL, token: sessionToken)
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        self.waitUntilReady(attempt: attempt + 1)
+                        self.waitUntilReady(attempt: attempt + 1, sessionToken: sessionToken)
                     }
                 }
             }
         }.resume()
     }
 
+    private func installSessionCookie(for url: URL, token: String) {
+        guard let port = url.port else {
+            showMessage("无法建立本地会话。")
+            return
+        }
+        let name = "tuyan_session_\(port)"
+        let path = "/api/conversations"
+        let properties: [HTTPCookiePropertyKey: Any] = [
+            .originURL: url,
+            .name: name,
+            .value: token,
+            .path: path,
+            .sameSitePolicy: "Strict",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE"
+        ]
+        guard let cookie = HTTPCookie(properties: properties) else {
+            showMessage("无法建立本地会话。")
+            return
+        }
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        store.setCookie(cookie) { [weak self] in
+            store.getAllCookies { cookies in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let installed = cookies.contains {
+                        $0.name == name && $0.value == token && $0.path == path && $0.isHTTPOnly
+                    }
+                    guard installed, self.server?.isRunning == true else {
+                        self.showMessage("无法建立本地会话，请重新启动图言。")
+                        return
+                    }
+                    self.logStartup("session cookie installed; loading local page")
+                    self.webView.load(URLRequest(url: url))
+                }
+            }
+        }
+    }
+
     private func isLocal(_ url: URL) -> Bool {
         url.scheme == "blob" || (url.host == "127.0.0.1" && url.port == localURL?.port)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        logStartup("provisional navigation failed code=\((error as NSError).code)")
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        logStartup("navigation failed code=\((error as NSError).code)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        logStartup("WebContent process terminated")
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

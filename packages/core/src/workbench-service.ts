@@ -273,6 +273,17 @@ function buildDemoMarkdown() {
 `;
 }
 
+function resolveImageProviderId(settings: AppSettings, requestedId?: string): string | undefined {
+  if (requestedId) return requestedId;
+  if (settings.defaultImageProviderId) {
+    if (!settings.imageProviders.some((provider) => provider.id === settings.defaultImageProviderId)) {
+      throw new Error(`默认出图连接已不存在：${settings.defaultImageProviderId}，请在设置中重新选择。`);
+    }
+    return settings.defaultImageProviderId;
+  }
+  return settings.imageProviders[0]?.id;
+}
+
 export class WorkbenchService {
   #projectStore: ProjectStore;
   #appDataDir: string;
@@ -691,7 +702,7 @@ export class WorkbenchService {
       ? this.#imagineRunner ??
         createBaoyuImagineRunner(settings.imagineRunner, this.#shellExec)
       : undefined;
-    const resolvedProviderId = input.providerId ?? settings.imageProviders[0]?.id;
+    const resolvedProviderId = resolveImageProviderId(settings, input.providerId);
     const resolvedImageProviderConfig = settings.imageProviders.find(
       (item) => item.id === resolvedProviderId
     );
@@ -894,7 +905,7 @@ export class WorkbenchService {
 
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
-    const providerId = input.providerId ?? settings.imageProviders[0]?.id;
+    const providerId = resolveImageProviderId(settings, input.providerId);
     const providerConfig = settings.imageProviders.find((item) => item.id === providerId);
     const imageProvider =
       (providerId ? this.#imageProviders[providerId] : undefined) ??
@@ -989,7 +1000,7 @@ export class WorkbenchService {
     if (!markdown.trim()) throw new Error("项目内容为空，无法生成 PPT 幻灯片");
 
     const settings = await this.loadSettings();
-    const providerId = input.providerId ?? settings.imageProviders[0]?.id;
+    const providerId = resolveImageProviderId(settings, input.providerId);
     const providerConfig = settings.imageProviders.find((item) => item.id === providerId);
     const imageProvider =
       (providerId ? this.#imageProviders[providerId] : undefined) ??
@@ -1390,7 +1401,7 @@ export class WorkbenchService {
         };
       },
       getDefaultProviderId: () => settings.providers[0]?.id,
-      getDefaultImageProviderId: () => settings.imageProviders[0]?.id,
+      getDefaultImageProviderId: () => resolveImageProviderId(settings),
     };
 
     const runner = new SkillRunner(adapter);
@@ -1458,6 +1469,7 @@ export class WorkbenchService {
     }
 
     const resolvedProjectPath = path.resolve(project.path);
+    const realProjectPath = await fs.realpath(project.path);
     const visualsDir = path.join(resolvedProjectPath, "visuals");
     const textToolsDir = path.join(resolvedProjectPath, "text-tools");
     for (const candidate of input.paths) {
@@ -1471,6 +1483,29 @@ export class WorkbenchService {
       const isInTextToolsSubdir = path.dirname(parentDir) === textToolsDir;
       if (!isInVisuals && !isInTextToolsSubdir) {
         throw new Error(`产物路径不在 visuals 或 text-tools 子目录内，拒绝删除：${candidate}`);
+      }
+
+      // 项目根自身可以是用户选定的符号链接；其下允许目录不得再跳转到别处。
+      const allowedDirs = isInVisuals ? [visualsDir] : [textToolsDir, parentDir];
+      for (const allowedDir of allowedDirs) {
+        const dirStat = await fs.lstat(allowedDir);
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+          throw new Error(`产物目录不是项目内真实目录，拒绝删除：${candidate}`);
+        }
+      }
+      const realParentDir = await fs.realpath(parentDir);
+      const realRelative = path.relative(realProjectPath, realParentDir);
+      if (realRelative === "" || realRelative.startsWith("..") || path.isAbsolute(realRelative)) {
+        throw new Error(`产物路径解析后不在项目文件夹内，拒绝删除：${candidate}`);
+      }
+      try {
+        const fileStat = await fs.lstat(resolvedCandidate);
+        if (fileStat.isSymbolicLink() || !fileStat.isFile() || path.dirname(await fs.realpath(resolvedCandidate)) !== realParentDir) {
+          throw new Error(`产物文件不是项目内真实文件，拒绝删除：${candidate}`);
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        // 兼容原有语义：文件已不存在时由废纸篓流程按完成处理。
       }
     }
 
@@ -1530,6 +1565,7 @@ export class WorkbenchService {
       run: async () => {
         result = await runCatalogVisual({
           ...input,
+          providerId: resolveImageProviderId(settings, input.providerId),
           projectPath: project.path,
           vendorRoot: path.join(this.#workspaceRoot, "vendor", "baoyu-skills", "skills"),
           workspaceRoot: this.#workspaceRoot,
@@ -1783,9 +1819,9 @@ export class WorkbenchService {
       return undefined;
     }
 
-    const imageProvider = providerId
-      ? settings.imageProviders.find((item) => item.id === providerId)
-      : settings.imageProviders[0];
+    const imageProvider = settings.imageProviders.find(
+      (item) => item.id === resolveImageProviderId(settings, providerId)
+    );
     const llmProvider = providerId
       ? settings.providers.find((item) => item.id === providerId)
       : settings.providers[0];

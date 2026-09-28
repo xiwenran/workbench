@@ -4,6 +4,8 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { parseHTML } from "linkedom";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { ContentCreationModule } from "./ContentCreationModule.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
@@ -261,7 +263,7 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
 
   // 个性设置在参数列下半部分
   assert.match(settingsArea.textContent ?? "", /个性设置/);
-  assert.match(settingsArea.textContent ?? "", /补充要求（可选）/);
+  assert.match(host.querySelector(".cc-paramcol__source")?.textContent ?? "", /制作要求（可选）/);
   assert.doesNotMatch(settingsArea.textContent ?? "", /开始生成/);
 
   // 「开始生成」固定在画布主区底部操作栏，不在参数列；主界面不再出现「出图服务」下拉
@@ -302,6 +304,136 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
 
   await view.cleanup();
   workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
+});
+
+test("ContentCreationModule 可选择项目中的具体文本和确认成品", async () => {
+  const originalList = workbenchApi.listVisualCatalogs;
+  const originalRun = workbenchApi.runCatalogVisualSkill;
+  const originalFetch = globalThis.fetch;
+  workbenchApi.listVisualCatalogs = async () => [catalog];
+  let generatedWith = "";
+  workbenchApi.runCatalogVisualSkill = async (input) => {
+    generatedWith = input.articleContext;
+    return { imagePaths: [], promptFilePaths: [], task: {} as never };
+  };
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    requested.push(url);
+    const body = url.endsWith("/contents") ? { items: [
+      { id: "normalized", title: "当前正文", kind: "text", status: "draft", path: "/tmp/a.md", tool: "导入正文", timestamp: 1 },
+      { id: "confirmed-1", title: "第二条成品", kind: "text", status: "confirmed", path: "/tmp/b.md", tool: "创作会话", timestamp: 2 }
+    ] } : { item: {}, text: url.endsWith("/confirmed-1") ? "第二条的正文" : "第一条的正文" };
+    return { ok: true, json: async () => body } as Response;
+  }) as typeof fetch;
+  try {
+    const view = await render(<ContentCreationModule
+      bootstrap={createBootstrap()} selectedProjectId="p1" visualKind="cover" visualProviderId="img-1"
+      visualImagePath="" visualImagePaths={[]} visualPreviewPath="" visualPromptPreview="" articleContext="旧项目预览"
+      catalogDimensions={{}} catalogAspectRatios={{}}
+      onSelectProject={() => undefined} onVisualKindChange={() => undefined}
+      onCatalogDimensionChange={() => undefined} onCatalogDimensionsBulkSet={() => undefined}
+      onCatalogAspectRatioChange={() => undefined} onClearCatalogDimensions={() => undefined}
+      onCatalogVisualGenerated={() => undefined} onShowToast={() => undefined} onError={() => undefined}
+      onBusyChange={() => undefined} onCompressImage={() => undefined}
+    />);
+    await flush();
+    await flush();
+    const source = view.host.querySelector(".cc-paramcol__source")!;
+    const select = source.querySelectorAll("select")[1] as HTMLSelectElement;
+    assert.match(source.textContent ?? "", /第一条的正文/);
+    assert.doesNotMatch(source.textContent ?? "", /旧项目预览/);
+    assert.match(select.textContent ?? "", /第二条成品 · 确认成品/);
+    Object.defineProperty(select, "value", { configurable: true, value: "confirmed-1" });
+    await act(async () => {
+      select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    });
+    await flush();
+    assert.match(source.textContent ?? "", /第二条的正文/);
+    assert.doesNotMatch(source.textContent ?? "", /第一条的正文/);
+    assert.ok(requested.includes("/api/projects/p1/contents/confirmed-1"));
+    await act(async () => {
+      view.host.querySelector(".studio-btn-primary-lg")!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
+    });
+    assert.equal(generatedWith, "第二条的正文");
+    await view.cleanup();
+  } finally {
+    globalThis.fetch = originalFetch;
+    workbenchApi.listVisualCatalogs = originalList;
+    workbenchApi.runCatalogVisualSkill = originalRun;
+  }
+});
+
+test("ContentCreationModule 将 13 个补图预设接到各自静态预览", async () => {
+  const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
+  const groups = [
+    { kind: "cover", skillName: "baoyu-cover-image", ids: ["minimal-typography", "blueprint-tech", "nature-scene", "playful-doodle", "cinematic-duotone", "pixel-art-cover"] },
+    { kind: "infographic", skillName: "baoyu-infographic", ids: ["dense-guide", "linear-tutorial", "winding-roadmap"] },
+    { kind: "comic", skillName: "baoyu-comic", ids: ["four-panel"] },
+    { kind: "slides", skillName: "baoyu-slide-deck", ids: ["briefing", "teaching", "minimal"] }
+  ] as const;
+
+  try {
+    for (const group of groups) {
+      const previewCatalog: SkillCatalog = {
+        ...catalog,
+        skillName: group.skillName,
+        quickPresets: group.ids.map((id) => ({ id, label: id, dimensions: {} }))
+      };
+      workbenchApi.listVisualCatalogs = async () => [previewCatalog];
+      const bootstrap = createBootstrap();
+      bootstrap.screenshotBase = "";
+      const view = await render(
+        <ContentCreationModule
+          bootstrap={bootstrap}
+          selectedProjectId="p1"
+          visualKind={group.kind}
+          visualProviderId="img-1"
+          visualImagePath=""
+          visualImagePaths={[]}
+          visualPreviewPath=""
+          visualPromptPreview=""
+          articleContext=""
+          catalogDimensions={{}}
+          catalogAspectRatios={{}}
+          onSelectProject={() => undefined}
+          onVisualKindChange={() => undefined}
+          onCatalogDimensionChange={() => undefined}
+          onCatalogDimensionsBulkSet={() => undefined}
+          onCatalogAspectRatioChange={() => undefined}
+          onClearCatalogDimensions={() => undefined}
+          onCatalogVisualGenerated={() => undefined}
+          onShowToast={() => undefined}
+          onError={() => undefined}
+          onBusyChange={() => undefined}
+          onCompressImage={() => undefined}
+        />
+      );
+      await flush();
+      await flush();
+
+      const cards = view.host.querySelectorAll(".cc-preset-card");
+      assert.equal(cards.length, group.ids.length);
+      group.ids.forEach((id, index) => {
+        const image = cards[index]?.querySelector("img");
+        const path = `/previews/${group.skillName}/${id}.png`;
+        assert.equal(image?.getAttribute("src"), path);
+        assert.match(image?.getAttribute("style") ?? "", /object-fit:\s*contain/);
+        assert.ok(existsSync(join(process.cwd(), "web/public", path.slice(1))), path);
+      });
+
+      await act(async () => {
+        cards[0]!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
+      });
+      assert.equal(
+        view.host.querySelector(".cc-canvas-preset-preview img")?.getAttribute("src"),
+        `/previews/${group.skillName}/${group.ids[0]}.png`
+      );
+      await view.cleanup();
+    }
+  } finally {
+    workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
+  }
 });
 
 test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提示切换项目", async () => {
@@ -357,6 +489,13 @@ test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async
   const originalList = workbenchApi.listVisualCatalogs;
   const originalRun = workbenchApi.runCatalogVisualSkill;
   const originalReveal = workbenchApi.revealPath;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => ({
+    ok: true,
+    json: async () => String(input).endsWith("/contents")
+      ? { items: [{ id: "normalized", title: "当前正文", kind: "text", status: "draft", path: "/tmp/a.md", tool: "导入正文", timestamp: 1 }] }
+      : { item: {}, text: "# 待生成内容" }
+  } as Response)) as typeof fetch;
   workbenchApi.listVisualCatalogs = async () => [slidesCatalog];
   workbenchApi.runCatalogVisualSkill = async () => ({
     imagePaths: [], promptFilePaths: [], pptxPath: "/tmp/projects/one/visuals/baoyu-slide-deck-2000-1.pptx", task: {} as never
@@ -396,4 +535,5 @@ test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async
   workbenchApi.listVisualCatalogs = originalList;
   workbenchApi.runCatalogVisualSkill = originalRun;
   workbenchApi.revealPath = originalReveal;
+  globalThis.fetch = originalFetch;
 });

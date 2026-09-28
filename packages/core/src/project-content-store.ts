@@ -1,0 +1,204 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { listProjectArtifacts, trashArtifactFiles, type ProjectArtifactEntry } from "./artifact-store.js";
+
+export type ProjectContentStatus = "draft" | "confirmed";
+export type ProjectContentKind = "text" | "image" | "pptx";
+
+export interface ProjectContentItem {
+  id: string;
+  title: string;
+  kind: ProjectContentKind;
+  status: ProjectContentStatus;
+  path: string;
+  preview?: string;
+  tool: string;
+  timestamp: number;
+  artifactId?: string;
+  source?: { threadId?: string; turnId?: string; itemId?: string };
+}
+
+interface SavedMetadata {
+  id: string;
+  title: string;
+  createdAt: number;
+  status: ProjectContentStatus;
+  source?: ProjectContentItem["source"];
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function within(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+async function safeExistingFile(projectPath: string, candidate: string): Promise<boolean> {
+  try {
+    const root = await fs.realpath(projectPath);
+    const real = await fs.realpath(candidate);
+    return within(root, real) && (await fs.stat(real)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function readStatus(projectPath: string): Promise<Record<string, ProjectContentStatus>> {
+  try {
+    const statusPath = path.join(projectPath, "content", "status.json");
+    if (!(await safeExistingFile(projectPath, statusPath))) return {};
+    const parsed: unknown = JSON.parse(await fs.readFile(statusPath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value === "confirmed"));
+  } catch {
+    return {};
+  }
+}
+
+function textTitle(name: string): string {
+  return name.replace(/\.(md|txt|html)$/i, "").replace(/[-_]/g, " ");
+}
+
+function itemFromArtifact(artifact: ProjectArtifactEntry): ProjectContentItem[] {
+  if (artifact.kind === "text-tool") {
+    return [{
+      id: artifact.id,
+      title: textTitle(artifact.fileName),
+      kind: artifact.isImage ? "image" : "text",
+      status: "draft",
+      path: artifact.path,
+      preview: artifact.isImage ? artifact.path : undefined,
+      tool: artifact.toolDir,
+      timestamp: artifact.timestamp,
+      artifactId: artifact.id
+    }];
+  }
+  const paths = artifact.pptxPaths.length ? artifact.pptxPaths : artifact.imagePaths;
+  if (!paths.length) return [];
+  return [{
+    id: `visual:${artifact.id}`,
+    title: artifact.skillName,
+    kind: artifact.pptxPaths.length ? "pptx" : "image",
+    status: "draft",
+    path: paths[0]!,
+    preview: artifact.imagePaths[0],
+    tool: artifact.skillName,
+    timestamp: artifact.timestamp,
+    artifactId: artifact.id
+  }];
+}
+
+/** 文件夹为真相源；每次重新枚举，旧文件不会被复制或迁移。 */
+export async function listProjectContents(
+  projectPath: string,
+  artifacts?: ProjectArtifactEntry[]
+): Promise<ProjectContentItem[]> {
+  const root = await fs.realpath(projectPath);
+  const status = await readStatus(root);
+  const items: ProjectContentItem[] = [];
+  const normalized = path.join(root, "content", "normalized.md");
+  if (await safeExistingFile(root, normalized)) {
+    items.push({ id: "normalized", title: "当前正文", kind: "text", status: "draft", path: normalized,
+      tool: "导入正文", timestamp: (await fs.stat(normalized)).mtimeMs });
+  }
+
+  const savedDir = path.join(root, "content", "items");
+  const entries = await fs.readdir(savedDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const id = entry.name.slice(0, -5);
+    if (!UUID_RE.test(id)) continue;
+    const metaPath = path.join(savedDir, entry.name);
+    const filePath = path.join(savedDir, `${id}.md`);
+    if (!(await safeExistingFile(root, metaPath)) || !(await safeExistingFile(root, filePath))) continue;
+    try {
+      const meta = JSON.parse(await fs.readFile(metaPath, "utf8")) as SavedMetadata;
+      if (meta.id !== id || typeof meta.title !== "string" || typeof meta.createdAt !== "number" || !Number.isFinite(meta.createdAt)) continue;
+      items.push({ id, title: meta.title, kind: "text", status: meta.status === "confirmed" ? "confirmed" : "draft",
+        path: filePath, tool: "创作会话", timestamp: meta.createdAt, source: meta.source });
+    } catch { /* Ignore an incomplete metadata file. */ }
+  }
+
+  const discovered = artifacts ?? await listProjectArtifacts(root);
+  for (const artifact of discovered) {
+    for (const item of itemFromArtifact(artifact)) {
+      if (!(await safeExistingFile(root, item.path))) continue;
+      if (item.preview && !(await safeExistingFile(root, item.preview))) item.preview = undefined;
+      items.push(item);
+    }
+  }
+  return items.map((item) => ({ ...item, status: status[item.id] === "confirmed" ? "confirmed" : item.status }))
+    .sort((a, b) => b.timestamp - a.timestamp);
+}
+
+export async function getProjectContent(projectPath: string, contentId: string): Promise<{ item: ProjectContentItem; text?: string }> {
+  const item = (await listProjectContents(projectPath)).find((candidate) => candidate.id === contentId);
+  if (!item) throw new Error("内容不存在或不属于当前项目");
+  if (!(await safeExistingFile(projectPath, item.path))) throw new Error("内容文件不可读取");
+  return { item, text: item.kind === "text" ? await fs.readFile(item.path, "utf8") : undefined };
+}
+
+export async function saveProjectTextContent(projectPath: string, input: {
+  title: string;
+  text: string;
+  source?: ProjectContentItem["source"];
+}): Promise<ProjectContentItem> {
+  if (typeof input.title !== "string" || !input.title.trim() || typeof input.text !== "string" || !input.text.trim()) {
+    throw new Error("标题和正文不能为空");
+  }
+  if (input.source && (typeof input.source !== "object" || Object.values(input.source).some((value) => value !== undefined && typeof value !== "string"))) {
+    throw new Error("来源信息无效");
+  }
+  const root = await fs.realpath(projectPath);
+  const contentDir = path.join(root, "content");
+  if (await fs.lstat(contentDir).then((stat) => stat.isSymbolicLink()).catch(() => false)) throw new Error("内容目录不能是符号链接");
+  const dir = path.join(contentDir, "items");
+  if (await fs.lstat(dir).then((stat) => stat.isSymbolicLink()).catch(() => false)) throw new Error("内容目录不能是符号链接");
+  await fs.mkdir(dir, { recursive: true });
+  const id = randomUUID();
+  const createdAt = Date.now();
+  const title = input.title.trim().slice(0, 200);
+  const filePath = path.join(dir, `${id}.md`);
+  const meta: SavedMetadata = { id, title, createdAt, status: "draft", source: input.source };
+  await fs.writeFile(filePath, input.text, { encoding: "utf8", flag: "wx" });
+  await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify(meta, null, 2), { encoding: "utf8", flag: "wx" });
+  return { id, title, kind: "text", status: "draft", path: filePath, tool: "创作会话", timestamp: createdAt, source: input.source };
+}
+
+export async function confirmProjectContent(projectPath: string, contentId: string): Promise<ProjectContentItem> {
+  const root = await fs.realpath(projectPath);
+  const item = (await listProjectContents(root)).find((candidate) => candidate.id === contentId);
+  if (!item) throw new Error("内容不存在或不属于当前项目");
+  if (item.status === "confirmed") return item;
+  if (UUID_RE.test(contentId)) {
+    const metaPath = path.join(root, "content", "items", `${contentId}.json`);
+    if (!(await safeExistingFile(root, metaPath))) throw new Error("内容元数据不可写入");
+    const meta = JSON.parse(await fs.readFile(metaPath, "utf8")) as SavedMetadata;
+    if (meta.id !== contentId) throw new Error("内容元数据不匹配");
+    await fs.writeFile(metaPath, JSON.stringify({ ...meta, status: "confirmed" }, null, 2), "utf8");
+  } else {
+    const statusPath = path.join(root, "content", "status.json");
+    const dir = path.dirname(statusPath);
+    if (await fs.lstat(dir).then((stat) => stat.isSymbolicLink()).catch(() => false)) throw new Error("内容目录不能是符号链接");
+    if (await fs.lstat(statusPath).then((stat) => stat.isSymbolicLink()).catch(() => false)) throw new Error("状态文件不能是符号链接");
+    const status = await readStatus(root);
+    status[contentId] = "confirmed";
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(statusPath, JSON.stringify(status, null, 2), "utf8");
+  }
+  return { ...item, status: "confirmed" };
+}
+
+/** 新保存的正文也使用现有废纸篓逻辑；只接受当前项目清单中的 UUID 项。 */
+export async function trashSavedProjectContent(projectPath: string, contentId: string, trashDir?: string) {
+  if (!UUID_RE.test(contentId)) throw new Error("只能删除已保存的创作正文");
+  const root = await fs.realpath(projectPath);
+  const item = (await listProjectContents(root)).find((candidate) => candidate.id === contentId);
+  if (!item || item.tool !== "创作会话") throw new Error("内容不存在或不属于当前项目");
+  const metaPath = path.join(root, "content", "items", `${contentId}.json`);
+  if (!(await safeExistingFile(root, metaPath)) || !(await safeExistingFile(root, item.path))) {
+    throw new Error("内容文件不可删除");
+  }
+  return trashArtifactFiles([item.path, metaPath], trashDir);
+}

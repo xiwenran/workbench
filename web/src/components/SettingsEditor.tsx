@@ -138,14 +138,11 @@ export function SettingsEditor(props: {
             <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("codex-cli")}>
               一键填 Codex 本机订阅
             </button>
-            <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("volcano-ark")}>
-              一键填 火山方舟
-            </button>
             <button className="artifact-chip" onClick={() => props.onApplyProviderPreset("openai-compatible")}>
-              一键填通用服务
+              新建兼容 API 连接
             </button>
           </div>
-          <p className="muted">选择模板后，软件会自动填好常见的网址和推荐设置，通常你只需要再填一个连接密码（API Key）。</p>
+          <p className="muted">使用备用连接时，请按服务商说明填写兼容 API 的网址、模型和连接密码。</p>
           {props.settingsDraft.providers.map((provider, index) => {
             const isCliKind = provider.kind === "claude-cli" || provider.kind === "codex-cli";
             const textModelOptions = isVolcanoEndpoint(provider.endpoint) ? TEXT_MODEL_OPTIONS_VOLCANO : TEXT_MODEL_OPTIONS_GENERIC;
@@ -217,23 +214,34 @@ export function SettingsEditor(props: {
 
       {props.activeSection === "image" ? (
         <div className="settings-block">
+          <label className="field-label wide settings-default-provider">
+            默认出图连接
+            <select
+              value={props.settingsDraft.defaultImageProviderId ?? props.settingsDraft.imageProviders[0]?.id ?? ""}
+              onChange={(event) => props.onSettingsChange((current) => ({ ...current, defaultImageProviderId: event.target.value }))}
+            >
+              {props.settingsDraft.imageProviders.map((provider, index) => (
+                <option key={provider.id} value={provider.id}>{defaultImageProviderLabel(provider, index)}</option>
+              ))}
+            </select>
+          </label>
+          {props.settingsDraft.defaultImageProviderId && !props.settingsDraft.imageProviders.some((provider) => provider.id === props.settingsDraft.defaultImageProviderId) ? (
+            <p role="alert" className="preset-manager__error">默认出图连接已不存在，请重新选择。</p>
+          ) : null}
           <div className="settings-block__actions">
             <button className="ghost-button" onClick={props.onAddImageProvider}>
-              添加
+              添加备用连接
             </button>
           </div>
           <div className="artifact-list">
             <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("codex-cli")}>
               一键填 Codex 本机订阅
             </button>
-            <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("volcano-ark")}>
-              一键填 火山方舟出图
-            </button>
             <button className="artifact-chip" onClick={() => props.onApplyImageProviderPreset("openai-compatible")}>
-              一键填通用出图服务
+              新建兼容 API 连接
             </button>
           </div>
-          <p className="muted">推荐先选择模板，再填一下连接密码（API Key）。大多数情况下，其他字段不用自己猜着填；用 OpenAI 官方出图，选「通用出图服务」模板，把服务网址填成 https://api.openai.com/v1 即可；用「Codex 本机订阅」不需要填任何密码。</p>
+          <p className="muted">本机 Codex 无需连接密码。备用连接请填写服务商提供的兼容 API 地址、模型和密码。</p>
           {props.settingsDraft.imageProviders.map((provider, index) => {
             const isGoogle = provider.kind === "google-images";
             const isCodexCli = provider.kind === "codex-cli";
@@ -243,7 +251,7 @@ export function SettingsEditor(props: {
                 <div className="provider-card-head">
                   <strong>{defaultImageProviderLabel(provider, index)}</strong>
                   <div className="provider-card-head__meta">
-                    <span className="status-pill draft">{imageKindLabel(provider.kind)}</span>
+                    <span className="status-pill draft">{isGoogle ? "旧连接 · Google 官方出图" : imageKindLabel(provider.kind)}</span>
                     {props.settingsDraft.imageProviders.length > 1 && (
                       <button
                         className="provider-delete-btn"
@@ -262,8 +270,8 @@ export function SettingsEditor(props: {
                   <label className="field-label">
                     用哪家出图服务
                     <select value={provider.kind} onChange={(event) => props.onImageProviderChange(index, { kind: event.target.value as ImageProviderSecretConfig["kind"] })}>
-                      <option value="openai-images">通用出图服务</option>
-                      <option value="google-images">Google 官方出图</option>
+                      <option value="openai-images">兼容 API 出图服务</option>
+                      {isGoogle ? <option value="google-images">Google 官方出图（旧连接）</option> : null}
                       <option value="codex-cli">Codex 订阅（用本机 Codex）</option>
                     </select>
                   </label>
@@ -294,8 +302,8 @@ export function SettingsEditor(props: {
                         wide
                       />
                       <label className="field-label wide">
-                        服务网址（选填）
-                        <input value={provider.endpoint ?? ""} onChange={(event) => props.onImageProviderChange(index, { endpoint: event.target.value })} placeholder={isGoogle ? "例如: https://generativelanguage.googleapis.com/v1beta" : "没有特殊需求可以留空"} />
+                        服务网址
+                        <input value={provider.endpoint ?? ""} onChange={(event) => props.onImageProviderChange(index, { endpoint: event.target.value })} placeholder={isGoogle ? "原有 Google 服务网址" : "填写兼容 API 地址"} />
                       </label>
                       <label className="field-label wide">
                         连接密码（API Key）

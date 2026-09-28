@@ -10,7 +10,8 @@ interface SettingsStoreOptions {
 const DEFAULT_SETTINGS: AppSettings = {
   projectRoot: "",
   providers: [],
-  imageProviders: [],
+  imageProviders: [{ id: "image-provider-codex", kind: "codex-cli", label: "Codex 本机订阅", model: "" }],
+  defaultImageProviderId: "image-provider-codex",
   imagineRunner: undefined,
   extensions: []
 };
@@ -30,8 +31,12 @@ export class SettingsStore {
         projectRoot: parsed.projectRoot ?? DEFAULT_SETTINGS.projectRoot,
         providers: parsed.providers ?? DEFAULT_SETTINGS.providers,
         imageProviders: parsed.imageProviders ?? DEFAULT_SETTINGS.imageProviders,
+        defaultImageProviderId: parsed.defaultImageProviderId,
+        visualPresetPrefs: parsed.visualPresetPrefs,
         imagineRunner: parsed.imagineRunner ?? DEFAULT_SETTINGS.imagineRunner,
-        extensions: parsed.extensions ?? DEFAULT_SETTINGS.extensions
+        extensions: parsed.extensions ?? DEFAULT_SETTINGS.extensions,
+        skillsRepoUrl: parsed.skillsRepoUrl,
+        autoPublish: parsed.autoPublish
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {

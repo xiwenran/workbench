@@ -23,6 +23,8 @@ import { createProjectsRouter } from "./routes/projects.js";
 import { createSkillsRouter } from "./routes/skills.js";
 import { createSystemRouter } from "./routes/system.js";
 import { createTextToolsRouter } from "./routes/text-tools.js";
+import { createConversationsRouter } from "./routes/conversations.js";
+import { ConversationService } from "../../packages/core/src/conversation-service.js";
 
 // ── 配置 ──────────────────────────────────────────────────────────────
 const PORT = parseInt(process.env["PORT"] ?? "3722", 10);
@@ -48,6 +50,9 @@ const svc = new WorkbenchService({
     "codex-cli": codexCliProvider
   }
 });
+const conversations = new ConversationService(APP_DATA_DIR, undefined, svc);
+process.once("SIGINT", () => { conversations.dispose(); process.exit(0); });
+process.once("SIGTERM", () => { conversations.dispose(); process.exit(0); });
 
 // ── Hono App ──────────────────────────────────────────────────────────
 const app = new Hono();
@@ -64,6 +69,7 @@ api.route("/", createProjectsRouter(svc));
 api.route("/", createSkillsRouter(svc));
 api.route("/", createSystemRouter(svc));
 api.route("/", createTextToolsRouter(svc));
+api.route("/", createConversationsRouter(conversations, svc, { port: PORT, sessionToken: process.env["TUYAN_SESSION_TOKEN"] }));
 
 app.route("/api", api);
 
@@ -115,7 +121,7 @@ app.get("/*", (c) => {
 });
 
 // ── 启动 ──────────────────────────────────────────────────────────────
-serve({ fetch: app.fetch, port: PORT, hostname: process.env["HOST"] ?? undefined }, (info) => {
+serve({ fetch: app.fetch, port: PORT, hostname: "127.0.0.1" }, (info) => {
   const url = `http://localhost:${info.port}`;
   console.log(`✓ 内容工作台后端已启动: ${url}`);
   console.log(`  /health          — 健康检查`);

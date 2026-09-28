@@ -181,6 +181,13 @@ export interface AppSettings {
   projectRoot: string;
   providers: ProviderSecretConfig[];
   imageProviders: ImageProviderSecretConfig[];
+  /** 用户明确选择的默认出图连接；为空时沿用首个连接。 */
+  defaultImageProviderId?: string;
+  /** 仅控制预设展示与用户自建预设，不改动内置目录。 */
+  visualPresetPrefs?: Record<string, {
+    hiddenBuiltinIds: string[];
+    customPresets: Array<{ id: string; label: string; description?: string; dimensions: Record<string, string> }>;
+  }>;
   imagineRunner?: ImagineRunnerConfig;
   extensions: ExtensionEndpoint[];
   /** GitHub 技能仓库地址，如 https://github.com/owner/my-skills */

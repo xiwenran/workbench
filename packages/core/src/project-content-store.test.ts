@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { confirmProjectContent, getProjectContent, listProjectContents, saveProjectTextContent, trashSavedProjectContent } from "./project-content-store.js";
+
+test("内容清单枚举旧正文、文字工具、图片和 PPT；保存与确认只更新项目内轻量文件", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "content-store-"));
+  try {
+    await fs.mkdir(path.join(root, "content"));
+    await fs.writeFile(path.join(root, "content", "normalized.md"), "旧正文");
+    await fs.mkdir(path.join(root, "text-tools", "format"), { recursive: true });
+    await fs.writeFile(path.join(root, "text-tools", "format", "format-1700000000000.md"), "工具正文");
+    await fs.mkdir(path.join(root, "visuals"));
+    await fs.writeFile(path.join(root, "visuals", "baoyu-cover-image-1700000000001-1.png"), "image");
+    await fs.writeFile(path.join(root, "visuals", "baoyu-slide-deck-1700000000002-1.png"), "page");
+    await fs.writeFile(path.join(root, "visuals", "baoyu-slide-deck-1700000000002-1.pptx"), "slides");
+
+    const initial = await listProjectContents(root);
+    assert.equal(initial.length, 4);
+    assert.ok(initial.every((item) => item.status === "draft"));
+    assert.equal(initial.find((item) => item.kind === "pptx")?.preview?.endsWith(".png"), true);
+
+    const saved = await saveProjectTextContent(root, { title: "新文案", text: "仅保存正文", source: { threadId: "thread-1" } });
+    assert.equal(saved.status, "draft");
+    assert.equal((await getProjectContent(root, saved.id)).text, "仅保存正文");
+    assert.equal((await getProjectContent(root, "normalized")).text, "旧正文");
+    await confirmProjectContent(root, saved.id);
+    await confirmProjectContent(root, "visual:baoyu-cover-image::1700000000001");
+    const final = await listProjectContents(root);
+    assert.equal(final.find((item) => item.id === saved.id)?.status, "confirmed");
+    assert.equal(final.find((item) => item.id === "visual:baoyu-cover-image::1700000000001")?.status, "confirmed");
+    assert.equal(await fs.readFile(path.join(root, "visuals", "baoyu-cover-image-1700000000001-1.png"), "utf8"), "image");
+    await assert.rejects(() => getProjectContent(root, "../../outside"), /不存在/);
+    await assert.rejects(() => confirmProjectContent(root, "../../outside"), /不存在/);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("符号链接指向项目外文件时不出现在清单中", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "content-store-safe-"));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "content-store-outside-"));
+  try {
+    await fs.mkdir(path.join(root, "content"));
+    await fs.writeFile(path.join(outside, "secret.md"), "outside");
+    await fs.symlink(path.join(outside, "secret.md"), path.join(root, "content", "normalized.md"));
+    assert.deepEqual(await listProjectContents(root), []);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("新保存正文经校验后连同元数据移入废纸篓", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "content-store-trash-"));
+  const trash = await fs.mkdtemp(path.join(os.tmpdir(), "content-store-trash-target-"));
+  try {
+    const saved = await saveProjectTextContent(root, { title: "待移除", text: "内容" });
+    await assert.rejects(() => trashSavedProjectContent(root, "../../other", trash), /只能删除/);
+    const result = await trashSavedProjectContent(root, saved.id, trash);
+    assert.equal(result.failed.length, 0);
+    assert.equal(result.trashed.length, 2);
+    assert.equal((await listProjectContents(root)).length, 0);
+    assert.equal((await fs.readdir(trash)).length, 2);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(trash, { recursive: true, force: true });
+  }
+});

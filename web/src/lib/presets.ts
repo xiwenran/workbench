@@ -1,4 +1,5 @@
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
+import type { SkillCatalog, SkillQuickPreset } from "@core/skill-catalog-types.js";
 import { createImagineRunnerPreset } from "./imagine-runner-preset.js";
 
 export type VisualPreset = "editorial" | "social" | "clean" | "dramatic";
@@ -41,9 +42,13 @@ export function imageProviderTemplate(seed: number): ImageProviderSecretConfig {
     label: `出图服务 ${seed}`,
     endpoint: "",
     apiKey: "",
-    model: "gpt-image-1",
+    model: "",
     size: "1536x1024"
   };
+}
+
+export function codexImageProviderTemplate(): ImageProviderSecretConfig {
+  return { id: "image-provider-codex", kind: "codex-cli", label: "Codex 本机订阅", model: "" };
 }
 
 export function imagineRunnerTemplate(workspaceRoot: string) {
@@ -54,9 +59,13 @@ export function defaultSettingsDraft(settings: AppSettings, workspaceRoot: strin
   return {
     projectRoot: settings.projectRoot,
     providers: settings.providers.length > 0 ? settings.providers : [providerTemplate(1)],
-    imageProviders: settings.imageProviders.length > 0 ? settings.imageProviders : [imageProviderTemplate(1)],
+    imageProviders: settings.imageProviders.length > 0 ? settings.imageProviders : [codexImageProviderTemplate()],
+    defaultImageProviderId: settings.defaultImageProviderId,
+    visualPresetPrefs: settings.visualPresetPrefs,
     imagineRunner: settings.imagineRunner ?? imagineRunnerTemplate(workspaceRoot),
-    extensions: settings.extensions.length > 0 ? settings.extensions : [extensionTemplate(1)]
+    extensions: settings.extensions.length > 0 ? settings.extensions : [extensionTemplate(1)],
+    skillsRepoUrl: settings.skillsRepoUrl,
+    autoPublish: settings.autoPublish
   };
 }
 
@@ -65,7 +74,21 @@ export function initialProviderId(settings: AppSettings) {
 }
 
 export function initialImageProviderId(settings: AppSettings) {
+  if (settings.defaultImageProviderId) {
+    return settings.imageProviders.find((provider) => provider.id === settings.defaultImageProviderId)?.id ?? "";
+  }
   return settings.imageProviders[0]?.id ?? "";
+}
+
+export function getVisibleQuickPresets(catalog: SkillCatalog, prefs?: AppSettings["visualPresetPrefs"]): SkillQuickPreset[] {
+  const current = prefs?.[catalog.skillName];
+  const hidden = new Set(current?.hiddenBuiltinIds ?? []);
+  return [
+    ...catalog.quickPresets.filter((preset) => !hidden.has(preset.id)),
+    ...(current?.customPresets ?? []).filter((preset) =>
+      !catalog.quickPresets.some((builtIn) => builtIn.id === preset.id)
+    )
+  ];
 }
 
 /** 服务网址里带 volces.com 的，判定为「火山方舟」系（文字/出图共用），用来决定模型下拉给哪套选项 */
@@ -129,10 +152,10 @@ export function buildProviderPreset(
   return {
     id: `provider-${index + 1}`,
     kind: "openai-compatible",
-    label: "通用 AI 服务",
-    endpoint: "https://api.openai.com/v1",
+    label: "自定义 AI 连接",
+    endpoint: "",
     apiKey: "",
-    model: "gpt-5.1-mini"
+    model: ""
   };
 }
 
@@ -152,15 +175,13 @@ export function buildImageProviderPreset(
     };
   }
 
-  // 通用出图服务：留空服务网址即走 OpenAI 官方（api.openai.com）；
-  // 用第三方中转站则把服务网址改成对应地址即可，二者结构相同不再拆分单独模板
   return {
     id: `image-provider-${index + 1}`,
     kind: "openai-images",
-    label: "通用出图服务",
+    label: "自定义出图连接",
     endpoint: "",
     apiKey: "",
-    model: "gpt-image-1",
+    model: "",
     size: "1536x1024"
   };
 }

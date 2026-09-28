@@ -5,16 +5,18 @@ import type { BootstrapState } from "../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { defaultImageProviderLabel, imageKindLabel, imageProviderReady, providerKindLabel, providerReady, toFileUrl } from "../../lib/helpers.js";
 import { SettingsEditor } from "../SettingsEditor.js";
+import { PresetManager } from "../PresetManager.js";
 import { ProjectSelector } from "../ProjectSelector.js";
 import { APP_VERSION } from "../../lib/app-version.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets";
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
-  { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" }
+  { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
+  { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" }
 ];
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -45,7 +47,7 @@ export function SettingsModule(props: {
     template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
   ) => void;
   onApplyImageProviderPreset: (
-    template: "openai-compatible" | "volcano-ark"
+    template: "openai-compatible" | "volcano-ark" | "codex-cli"
   ) => void;
   onProviderChange: (index: number, patch: Partial<ProviderSecretConfig>) => void;
   onImageProviderChange: (index: number, patch: Partial<ImageProviderSecretConfig>) => void;
@@ -165,6 +167,8 @@ export function SettingsModule(props: {
               onRemoveProvider={props.onRemoveProvider}
               onRemoveImageProvider={props.onRemoveImageProvider}
             />
+          ) : navSection === "presets" ? (
+            <PresetManager settingsDraft={props.settingsDraft} onSettingsChange={props.onSettingsChange} />
           ) : (
             <>
               {/* 文字引擎 */}
@@ -202,7 +206,7 @@ export function SettingsModule(props: {
               <section className="studio-settings-ai-block">
                 <div className="studio-settings-ai-block__head">
                   <h4>出图引擎</h4>
-                  <p className="muted">出图必须连接一个出图服务。</p>
+                  <p className="muted">默认使用本机 Codex 出图；也可以填写兼容 API 的备用连接。</p>
                 </div>
                 <div className={`studio-settings-status${draftImageReady ? " is-ok" : ""}`}>
                   <span className={`studio-settings-status__dot${draftImageReady ? " is-on" : ""}`} />

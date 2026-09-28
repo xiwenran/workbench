@@ -78,3 +78,40 @@ test("SettingsStore persists google image provider config", async () => {
   assert.equal(saved.imageProviders[0]?.kind, "google-images");
   assert.equal(saved.imageProviders[0]?.model, "gemini-3-pro-image-preview");
 });
+
+test("SettingsStore defaults fresh installations to local Codex imaging", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-settings-"));
+  const saved = await new SettingsStore({ appDataDir: tempRoot }).load();
+  assert.equal(saved.imageProviders[0]?.kind, "codex-cli");
+  assert.equal(saved.defaultImageProviderId, saved.imageProviders[0]?.id);
+});
+
+test("SettingsStore keeps selected provider, legacy connections, and preset preferences", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-settings-"));
+  const store = new SettingsStore({ appDataDir: tempRoot });
+  await store.save({
+    projectRoot: "/tmp/projects",
+    providers: [],
+    imageProviders: [
+      { id: "old-google", kind: "google-images", label: "原有连接", apiKey: "fixture-google-key" },
+      { id: "my-api", kind: "openai-images", label: "备用 API", endpoint: "https://example.invalid/v1", apiKey: "fixture-api-key" }
+    ],
+    defaultImageProviderId: "my-api",
+    visualPresetPrefs: {
+      "baoyu-cover-image": {
+        hiddenBuiltinIds: ["minimal"],
+        customPresets: [{ id: "custom-one", label: "我的封面", dimensions: { style: "warm" } }]
+      }
+    },
+    extensions: [],
+    skillsRepoUrl: "https://example.invalid/skills",
+    autoPublish: true
+  });
+  const saved = await store.load();
+  assert.equal(saved.defaultImageProviderId, "my-api");
+  assert.equal(saved.imageProviders[0]?.kind, "google-images");
+  assert.equal(saved.imageProviders[0]?.apiKey, "fixture-google-key");
+  assert.equal(saved.visualPresetPrefs?.["baoyu-cover-image"]?.customPresets[0]?.label, "我的封面");
+  assert.equal(saved.skillsRepoUrl, "https://example.invalid/skills");
+  assert.equal(saved.autoPublish, true);
+});

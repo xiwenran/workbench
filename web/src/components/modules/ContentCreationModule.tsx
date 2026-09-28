@@ -6,10 +6,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { SkillCatalog } from "@core/skill-catalog-types.js";
+import type { SkillCatalog, SkillQuickPreset } from "@core/skill-catalog-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import { isProjectMissing, MISSING_PROJECT_HINT, toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { getVisibleQuickPresets } from "../../lib/presets.js";
+import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { VisualCatalogForm } from "../VisualCatalogForm.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 
@@ -84,6 +86,30 @@ const PALETTE_ALIAS_MANIFEST: Record<string, Record<string, string>> = {
   }
 };
 
+const GENERATED_PRESET_PREVIEWS: Record<string, Record<string, string>> = {
+  "baoyu-cover-image": {
+    "minimal-typography": "/previews/baoyu-cover-image/minimal-typography.png",
+    "blueprint-tech": "/previews/baoyu-cover-image/blueprint-tech.png",
+    "nature-scene": "/previews/baoyu-cover-image/nature-scene.png",
+    "playful-doodle": "/previews/baoyu-cover-image/playful-doodle.png",
+    "cinematic-duotone": "/previews/baoyu-cover-image/cinematic-duotone.png",
+    "pixel-art-cover": "/previews/baoyu-cover-image/pixel-art-cover.png"
+  },
+  "baoyu-infographic": {
+    "dense-guide": "/previews/baoyu-infographic/dense-guide.png",
+    "linear-tutorial": "/previews/baoyu-infographic/linear-tutorial.png",
+    "winding-roadmap": "/previews/baoyu-infographic/winding-roadmap.png"
+  },
+  "baoyu-comic": {
+    "four-panel": "/previews/baoyu-comic/four-panel.png"
+  },
+  "baoyu-slide-deck": {
+    briefing: "/previews/baoyu-slide-deck/briefing.png",
+    teaching: "/previews/baoyu-slide-deck/teaching.png",
+    minimal: "/previews/baoyu-slide-deck/minimal.png"
+  }
+};
+
 // ── 辅助函数 ────────────────────────────────────────────────────
 
 function defaultAspectRatio(catalog: SkillCatalog): string {
@@ -109,11 +135,12 @@ function defaultDimensions(catalog: SkillCatalog): Record<string, string> {
 function buildPresetPreviewPath(
   catalog: SkillCatalog | null,
   screenshotBase: string,
-  presetId: string | undefined
+  preset: SkillQuickPreset | undefined
 ): string {
-  if (!catalog || !screenshotBase || !presetId) return "";
-  const preset = catalog.quickPresets.find((item) => item.id === presetId);
-  if (!preset) return "";
+  if (!catalog || !preset) return "";
+  const generatedPreview = GENERATED_PRESET_PREVIEWS[catalog.skillName]?.[preset.id];
+  if (generatedPreview) return generatedPreview;
+  if (!screenshotBase) return "";
   for (const dim of catalog.dimensions) {
     if (!dim.screenshotDir) continue;
     const value = preset.dimensions[dim.key];
@@ -203,6 +230,10 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   const [visualExtra, setVisualExtra] = useState("");
   const [confirmGenerateCount, setConfirmGenerateCount] = useState<number | null>(null);
   const [pptxPath, setPptxPath] = useState("");
+  const [projectContents, setProjectContents] = useState<{ projectId: string; items: ProjectContentItem[] } | null>(null);
+  const [selectedContentId, setSelectedContentId] = useState("");
+  const [selectedContent, setSelectedContent] = useState<{ projectId: string; id: string; text: string } | null>(null);
+  const [contentError, setContentError] = useState("");
   const previousProjectId = useRef(props.selectedProjectId);
 
   // 加载 catalogs
@@ -249,10 +280,47 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
     setPptxPath("");
   }, [props.selectedProjectId]);
 
+  useEffect(() => {
+    let active = true;
+    setProjectContents(null);
+    setSelectedContentId("");
+    setSelectedContent(null);
+    setContentError("");
+    if (!props.selectedProjectId) return () => { active = false; };
+    void projectContentApi.list(props.selectedProjectId).then((items) => {
+      if (!active) return;
+      const textItems = items.filter((item) => item.kind === "text");
+      setProjectContents({ projectId: props.selectedProjectId, items: textItems });
+      setSelectedContentId(textItems.find((item) => item.id === "normalized")?.id ?? textItems[0]?.id ?? "");
+    }).catch((cause) => {
+      if (active) setContentError(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => { active = false; };
+  }, [props.selectedProjectId]);
+
+  useEffect(() => {
+    let active = true;
+    setSelectedContent(null);
+    if (!props.selectedProjectId || !selectedContentId || projectContents?.projectId !== props.selectedProjectId ||
+        !projectContents.items.some((item) => item.id === selectedContentId)) return () => { active = false; };
+    void projectContentApi.get(props.selectedProjectId, selectedContentId).then(({ text }) => {
+      if (!active) return;
+      if (text === undefined) throw new Error("所选内容没有可读取的正文");
+      setSelectedContent({ projectId: props.selectedProjectId, id: selectedContentId, text });
+      setContentError("");
+    }).catch((cause) => {
+      if (active) setContentError(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => { active = false; };
+  }, [props.selectedProjectId, selectedContentId, projectContents]);
+
   const currentCatalog = useMemo(
     () => catalogs.find((c) => c.skillName === currentSkillName) ?? null,
     [catalogs, currentSkillName]
   );
+  const visiblePresets = currentCatalog
+    ? getVisibleQuickPresets(currentCatalog, props.bootstrap?.settings.visualPresetPrefs)
+    : [];
 
   const hasProject = Boolean(props.selectedProjectId);
   const projectMissing = isProjectMissing(props.bootstrap, props.selectedProjectId);
@@ -269,13 +337,14 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
   const presetPreviewPath = buildPresetPreviewPath(
     currentCatalog,
     props.bootstrap?.screenshotBase ?? "",
-    activePresetId
+    visiblePresets.find((preset) => preset.id === activePresetId)
   );
 
   const isMultiImage = Boolean(currentCatalog?.multiImage);
   const displayedPptxPath = props.historicalPptxPath || pptxPath;
   const sourceMode = props.sourceMode ?? "project";
-  const sourceText = sourceMode === "paste" ? (props.pasteText ?? "") : (props.restoredSourceText ?? props.articleContext);
+  const sourceText = sourceMode === "paste" ? (props.pasteText ?? "") :
+    (props.restoredSourceText ?? (selectedContent?.projectId === props.selectedProjectId && selectedContent.id === selectedContentId ? selectedContent.text : ""));
   const sourceDisplayText = sourceText.replace(/^---\s*\n[\s\S]*?\n---\s*\n?/, "").trim();
   const sourceTitle = sourceDisplayText.split("\n").find((line) => line.trim())?.replace(/^#+\s*/, "").slice(0, 80) || currentProjectName;
 
@@ -367,20 +436,34 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           </label>
           <label className="cc-params__field-label">
             本次内容
-            <select className="tt-select" value={sourceMode} onChange={(event) => props.onSourceModeChange?.(event.target.value as "project" | "paste")} disabled={generating}>
-              <option value="project">当前项目已导入内容</option>
-              <option value="paste">本次粘贴内容</option>
+            <select className="tt-select" value={sourceMode === "paste" ? "new" : selectedContentId} onChange={(event) => {
+              if (event.target.value === "new") props.onSourceModeChange?.("paste");
+              else {
+                setSelectedContentId(event.target.value);
+                props.onSourceModeChange?.("project");
+              }
+            }} disabled={generating || !hasProject}>
+              <option value="" disabled>选择一条内容</option>
+              {(projectContents?.projectId === props.selectedProjectId ? projectContents.items : []).map((item) => (
+                <option key={item.id} value={item.id}>{item.title} · {item.status === "confirmed" ? "确认成品" : "项目文本"}</option>
+              ))}
+              <option value="new">输入新内容</option>
             </select>
           </label>
           {sourceMode === "paste" ? (
-            <textarea className="cc-params__extra-input tt-input-textarea" rows={7} value={props.pasteText ?? ""} onChange={(event) => props.onPasteTextChange?.(event.target.value)} disabled={generating} placeholder="粘贴这次要做图的内容…" aria-label="本次粘贴内容" />
+            <textarea className="cc-params__extra-input tt-input-textarea" rows={7} value={props.pasteText ?? ""} onChange={(event) => props.onPasteTextChange?.(event.target.value)} disabled={generating} placeholder="输入或粘贴这次要做图的内容…" aria-label="输入新内容" />
           ) : null}
+          <label className="cc-params__field-label">
+            制作要求（可选）
+            <textarea className="cc-params__extra-input" rows={4} value={visualExtra} onChange={(event) => setVisualExtra(event.target.value)} disabled={generating} maxLength={300} placeholder="本次生成的额外要求，如「色调更温暖」" />
+          </label>
+          {contentError && sourceMode === "project" && <p className="cc-params__hint" role="alert">读取项目内容失败：{contentError}</p>}
           {props.restoredSourceText != null && (
             <button type="button" className="studio-btn-ghost-sm" onClick={props.onEditRestoredSource} disabled={generating}>编辑这份内容</button>
           )}
           {sourceText.trim() ? (
-            <p className="cc-params__hint">{props.restoredSourceText !== null && props.restoredSourceText !== undefined ? "历史记录内容" : sourceMode === "paste" ? "本次粘贴" : "已导入内容"}：{sourceTitle || "无标题"} · {sourceText.length} 字<br />{sourceDisplayText.slice(0, 110)}{sourceDisplayText.length > 110 ? "…" : ""}</p>
-          ) : <p className="cc-params__hint">当前没有可用内容，请导入或粘贴。</p>}
+            <p className="cc-params__hint">{props.restoredSourceText !== null && props.restoredSourceText !== undefined ? "历史记录内容" : sourceMode === "paste" ? "输入新内容" : "已有内容"}：{sourceTitle || "无标题"} · {sourceText.length} 字<br />{sourceDisplayText.slice(0, 110)}{sourceDisplayText.length > 110 ? "…" : ""}</p>
+          ) : <p className="cc-params__hint">当前没有可用内容，请选择一条内容或输入新内容。</p>}
           <button type="button" className="studio-btn-ghost-sm" onClick={props.onImportClick} disabled={generating}>导入新内容</button>
           {props.historyNotice && <p className="cc-params__hint" role="alert">{props.historyNotice}<br /><button type="button" className="studio-btn-ghost-sm" onClick={() => props.onSourceModeChange?.(sourceMode)}>使用当前内容与默认参数继续</button></p>}
         </div>
@@ -394,7 +477,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
 
           {currentCatalog ? (
             <div className="cc-preset-grid" role="list" aria-label="预设选择">
-              {currentCatalog.quickPresets.map((preset) => {
+              {visiblePresets.map((preset) => {
                   const active = preset.id === activePresetId;
                   const summary = Object.entries(preset.dimensions)
                     .slice(0, 2)
@@ -407,7 +490,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                   const previewPath = buildPresetPreviewPath(
                     currentCatalog,
                     props.bootstrap?.screenshotBase ?? "",
-                    preset.id
+                    preset
                   );
                   return (
                     <button
@@ -420,7 +503,11 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                       {active && <span className="cc-preset-card__badge">✓</span>}
                       <span className="cc-preset-card__preview">
                         {previewPath ? (
-                          <img src={previewPath} alt={`${preset.label} 预览`} />
+                          <img
+                            src={previewPath}
+                            alt={`${preset.label} 预览`}
+                            style={previewPath.startsWith("/previews/") ? { objectFit: "contain" } : undefined}
+                          />
                         ) : (
                           <span className="cc-preset-card__preview-placeholder">{currentTool.icon}</span>
                         )}
@@ -460,18 +547,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                 disabled={generating}
               />
 
-              <label className="cc-params__field-label">
-                补充要求（可选）
-                <textarea
-                  className="cc-params__extra-input"
-                  rows={4}
-                  value={visualExtra}
-                  onChange={(e) => setVisualExtra(e.target.value)}
-                  disabled={generating}
-                  maxLength={300}
-                  placeholder="本次生成的额外要求，如「色调更温暖」"
-                />
-              </label>
             </>
           ) : (
             <p className="cc-params__hint">正在加载配置…</p>

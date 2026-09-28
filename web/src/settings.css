@@ -1,0 +1,21 @@
+.preset-manager { display: grid; gap: 18px; color: var(--studio-text-primary); }
+.preset-manager__intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.preset-manager__intro h4, .preset-manager__form h5 { margin: 0 0 5px; font-size: 15px; }
+.preset-manager__intro p { margin: 0; }
+.preset-manager__selector { max-width: 320px; }
+.preset-manager__section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--studio-border-subtle); font-size: 13px; font-weight: 700; }
+.preset-manager__section-title span { color: var(--studio-text-secondary); font-size: 11px; font-weight: 400; }
+.preset-manager__list { display: grid; gap: 8px; }
+.preset-manager__item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--studio-border-subtle); border-radius: var(--studio-radius-md); background: rgba(255,255,255,.86); box-shadow: var(--studio-shadow-soft); }
+.preset-manager__item.is-hidden { opacity: .6; }
+.preset-manager__item strong, .preset-manager__item small { display: block; }
+.preset-manager__item strong { font-size: 13px; }
+.preset-manager__item small { margin-top: 3px; color: var(--studio-text-secondary); font-size: 11px; }
+.preset-manager__item-actions { display: flex; gap: 6px; }
+.preset-manager__item .ghost-button { white-space: nowrap; }
+.preset-manager__form { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--studio-border-subtle); border-radius: var(--studio-radius-md); background: var(--studio-accent-tint); }
+.preset-manager__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.preset-manager__form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.preset-manager__error { margin: 0; color: #a62f46; font-size: 12px; }
+.settings-default-provider { margin-bottom: 8px; }
+@media (max-width: 700px) { .preset-manager__intro, .preset-manager__item { align-items: stretch; flex-direction: column; } .preset-manager__fields { grid-template-columns: 1fr; } }

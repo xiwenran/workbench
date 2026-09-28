@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import type { WorkbenchService } from "../../../../packages/core/src/workbench-service.js";
+import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+import { listProjectContents, getProjectContent, saveProjectTextContent, confirmProjectContent, trashSavedProjectContent } from "../../../packages/core/src/project-content-store.js";
 
 export function createProjectsRouter(svc: WorkbenchService) {
   const app = new Hono();
@@ -111,6 +112,33 @@ export function createProjectsRouter(svc: WorkbenchService) {
     const projectId = c.req.param("projectId");
     const artifacts = await svc.listProjectArtifacts(projectId);
     return c.json({ artifacts });
+  });
+
+  app.get("/projects/:projectId/contents", async (c) => {
+    const project = await svc.getProject(c.req.param("projectId"));
+    return c.json({ items: await listProjectContents(project.path) });
+  });
+
+  app.get("/projects/:projectId/contents/:contentId", async (c) => {
+    const project = await svc.getProject(c.req.param("projectId"));
+    return c.json(await getProjectContent(project.path, c.req.param("contentId")));
+  });
+
+  app.post("/projects/:projectId/contents", async (c) => {
+    const project = await svc.getProject(c.req.param("projectId"));
+    const body = await c.req.json();
+    const item = await saveProjectTextContent(project.path, body);
+    return c.json({ item }, 201);
+  });
+
+  app.post("/projects/:projectId/contents/:contentId/confirm", async (c) => {
+    const project = await svc.getProject(c.req.param("projectId"));
+    return c.json({ item: await confirmProjectContent(project.path, c.req.param("contentId")) });
+  });
+
+  app.post("/projects/:projectId/contents/:contentId/trash", async (c) => {
+    const project = await svc.getProject(c.req.param("projectId"));
+    return c.json(await trashSavedProjectContent(project.path, c.req.param("contentId")));
   });
 
   // ── 发布文字产物 ──────────────────────────────────────────────────

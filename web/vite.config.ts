@@ -19,6 +19,15 @@ export default defineConfig({
     port: 5274,
     strictPort: true,
     proxy: {
+      "/api/conversations": {
+        target: previewApiTarget,
+        changeOrigin: true,
+        configure(proxy) {
+          proxy.on("proxyReq", (request) => {
+            request.setHeader("Origin", new URL(previewApiTarget).origin);
+          });
+        }
+      },
       "/api": {
         target: previewApiTarget,
         changeOrigin: true

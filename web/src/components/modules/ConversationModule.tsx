@@ -1,0 +1,317 @@
+import { useEffect, useRef, useState } from "react";
+import type { CodexThread, CodexTurn, ConversationEvent } from "@core/conversation-types.js";
+import type { BootstrapState } from "../../shared/contracts.js";
+import { conversationApi } from "../../lib/conversation-api.js";
+import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
+import { toFileUrl } from "../../lib/helpers.js";
+
+type Item = { id?: string; type: string; [key: string]: unknown };
+type Approval = { requestId: string; method: string; params: Record<string, unknown> };
+const ended = new Set(["completed", "failed", "interrupted", "cancelled"]);
+const approvalMethods = new Set([
+  "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+  "execCommandApproval", "applyPatchApproval"
+]);
+
+function contentText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map((part) => contentText(part)).filter(Boolean).join("\n");
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    return contentText(obj.text ?? obj.content ?? obj.message ?? "");
+  }
+  return "";
+}
+
+function threadTitle(thread: CodexThread): string {
+  return typeof thread.name === "string" && thread.name.trim() ? thread.name
+    : typeof thread.preview === "string" && thread.preview.trim() ? thread.preview
+    : `会话 ${thread.id.slice(0, 8)}`;
+}
+
+function itemText(item: Item): string {
+  if (item.type === "dynamicToolCall") {
+    const result = toolResult(item);
+    return `${String(item.tool ?? "图言工具")} · ${result?.summary ?? (item.success === false ? "执行失败" : "执行中")}`;
+  }
+  if (item.type === "commandExecution") return String(item.command ?? item.cmd ?? "执行命令");
+  if (item.type === "fileChange") return "修改文件";
+  return contentText(item.text ?? item.content ?? item.message ?? item.output ?? item.result);
+}
+
+function visibleItem(item: Item): boolean {
+  return !["reasoning", "reasoningSummary", "plan"].includes(item.type);
+}
+
+function isImage(path: string): boolean { return /\.(png|jpe?g|webp|gif|svg)$/i.test(path); }
+export function toolResult(item: Item): { summary?: string; artifactPaths?: string[] } | null {
+  if (item.type !== "dynamicToolCall" || !Array.isArray(item.contentItems)) return null;
+  const content = item.contentItems.find((entry: unknown) => entry && typeof entry === "object" &&
+    typeof (entry as { text?: unknown }).text === "string") as { text: string } | undefined;
+  if (!content) return null;
+  try {
+    const result: unknown = JSON.parse(content.text);
+    if (!result || typeof result !== "object") return { summary: content.text };
+    const obj = result as Record<string, unknown>;
+    return {
+      summary: typeof obj.summary === "string" ? obj.summary : content.text,
+      artifactPaths: Array.isArray(obj.artifactPaths)
+        ? obj.artifactPaths.filter((path): path is string => typeof path === "string" && path.startsWith("/") && !path.includes("/../"))
+        : []
+    };
+  } catch { return { summary: content.text }; }
+}
+export function artifactPaths(item: Item): string[] {
+  const direct = [item.path, item.outputPath, item.filePath].filter((p): p is string => typeof p === "string");
+  const paths = Array.isArray(item.paths) ? item.paths.filter((p): p is string => typeof p === "string") : [];
+  return [...new Set([...direct, ...paths, ...(toolResult(item)?.artifactPaths ?? [])])]
+    .filter((p) => p.startsWith("/") && !p.includes("/../"));
+}
+
+export function ConversationModule({ bootstrap, selectedProjectId, initialSourcePath = "" }: {
+  bootstrap: BootstrapState | null;
+  selectedProjectId: string;
+  initialSourcePath?: string;
+}) {
+  const projects = bootstrap?.projects ?? [];
+  const project = projects.find((entry) => entry.id === selectedProjectId);
+  const [cwd, setCwd] = useState(() => bootstrap?.settings.projectRoot || "");
+  const [cwdDraft, setCwdDraft] = useState(cwd);
+  const [threads, setThreads] = useState<CodexThread[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [threadId, setThreadId] = useState("");
+  const [turns, setTurns] = useState<CodexTurn[]>([]);
+  const [draft, setDraft] = useState("");
+  const [selectedSource, setSelectedSource] = useState(initialSourcePath);
+  const [projectContents, setProjectContents] = useState<ProjectContentItem[]>([]);
+  const [savingItem, setSavingItem] = useState("");
+  const [saveTitle, setSaveTitle] = useState("");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [skills, setSkills] = useState<Array<{ name: string; path?: string }>>([]);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [streamText, setStreamText] = useState<Record<string, string>>({});
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(false);
+  const [selectedArtifact, setSelectedArtifact] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const sendLock = useRef(false);
+  const pendingSaves = useRef<Record<string, string>>({});
+  const readSeq = useRef(0);
+  const listSeq = useRef(0);
+
+  const lastTurn = turns.at(-1);
+  const running = !!lastTurn && !ended.has(lastTurn.status);
+
+  useEffect(() => {
+    if (bootstrap?.settings.projectRoot && !cwd) {
+      setCwd(bootstrap.settings.projectRoot);
+      setCwdDraft(bootstrap.settings.projectRoot);
+    }
+  }, [bootstrap?.settings.projectRoot]);
+
+  useEffect(() => {
+    if (!selectedProjectId) { setProjectContents([]); return; }
+    setSelectedSource(initialSourcePath);
+    let active = true;
+    void projectContentApi.list(selectedProjectId).then((result) => {
+      if (active) setProjectContents(result.filter((item) => item.status === "confirmed"));
+    }).catch((cause: unknown) => { if (active) setError(`内容库加载失败：${cause instanceof Error ? cause.message : String(cause)}`); });
+    return () => { active = false; };
+  }, [selectedProjectId, initialSourcePath]);
+
+  function applyCwd(next: string) {
+    setCwdDraft(next);
+    if (!next.startsWith("/") || next === cwd) return;
+    setCwd(next);
+    setThreadId("");
+    setTurns([]);
+    setSelectedSource("");
+    setSelectedArtifact("");
+  }
+
+  useEffect(() => {
+    if (!cwd.startsWith("/")) return;
+    const seq = ++listSeq.current;
+    setError("");
+    void Promise.all([conversationApi.list(cwd), conversationApi.skills(cwd)]).then(([list, available]) => {
+      if (seq !== listSeq.current) return;
+      setThreads(list.threads);
+      setNextCursor(list.nextCursor);
+      setSkills(available.skills);
+      setSelectedSkills([]);
+      setThreadId("");
+      setTurns([]);
+    }).catch((cause: unknown) => {
+      if (seq === listSeq.current) setError(cause instanceof Error ? cause.message : String(cause));
+    });
+  }, [cwd]);
+
+  async function refresh(id = threadId) {
+    if (!id) return;
+    const seq = ++readSeq.current;
+    try {
+      const result = await conversationApi.read(id);
+      if (seq !== readSeq.current) return;
+      setTurns(result.turns);
+      setStreamText({});
+      setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
+    } catch (cause) {
+      if (seq === readSeq.current) setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  useEffect(() => {
+    if (!threadId) return;
+    void refresh(threadId);
+    const close = conversationApi.events(threadId, (event: ConversationEvent) => {
+      const params = event.params;
+      const itemId = typeof params.itemId === "string" ? params.itemId
+        : typeof (params.item as Item | undefined)?.id === "string" ? (params.item as Item).id! : "";
+      if (event.requestId) {
+        setApprovals((current) => current.some((entry) => entry.requestId === event.requestId) ? current
+          : [...current, { requestId: event.requestId!, method: event.method, params }]);
+        return;
+      }
+      if (event.method === "item/agentMessage/delta" && itemId && typeof params.delta === "string") {
+        setStreamText((current) => ({ ...current, [itemId]: (current[itemId] ?? "") + params.delta }));
+      }
+      if (event.method === "item/started" || event.method === "item/completed" ||
+          event.method === "turn/started" || event.method === "turn/completed") {
+        if (event.method === "turn/started") setStatus("正在处理");
+        if (event.method === "turn/completed") setStatus("");
+        void refresh(threadId);
+      }
+    }, () => setStatus("连接中断，正在重连…"));
+    return () => { close(); ++readSeq.current; setApprovals([]); setStreamText({}); };
+  }, [threadId]);
+
+  async function chooseThread(id: string) {
+    setThreadId(id);
+    setRailOpen(false);
+    setApprovals([]);
+    setStreamText({});
+  }
+
+  async function send() {
+    const text = draft.trim();
+    if (!text || sendLock.current || working || running) return;
+    if (!cwd.startsWith("/")) { setError("工作目录请输入绝对路径。"); return; }
+    sendLock.current = true;
+    setWorking(true);
+    setError("");
+    try {
+      let id = threadId;
+      if (!id) {
+        const associatedProject = project && (cwd === project.path || cwd === bootstrap?.settings.projectRoot);
+        const result = await conversationApi.start({ cwd, ...(associatedProject ? { projectId: project.id } : {}) });
+        id = result.thread.id;
+        setThreadId(id);
+        setThreads((current) => [result.thread, ...current]);
+      }
+      const sourceHint = selectedSource ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
+      await conversationApi.send(id, {
+        text: text + sourceHint,
+        skillPaths: skills.filter((skill) => skill.path && selectedSkills.includes(skill.path))
+          .map((skill) => ({ name: skill.name, path: skill.path! }))
+      });
+      setDraft("");
+      setSelectedSource("");
+      setStatus("正在处理");
+      await refresh(id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      sendLock.current = false;
+      setWorking(false);
+    }
+  }
+
+  async function respond(approval: Approval, decision: "accept" | "decline") {
+    try {
+      await conversationApi.approve(threadId, approval.requestId, { decision });
+      setApprovals((current) => current.filter((entry) => entry.requestId !== approval.requestId));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  }
+
+  async function loadMore() {
+    if (!nextCursor) return;
+    try {
+      const result = await conversationApi.list(cwd, nextCursor);
+      setThreads((current) => [...current, ...result.threads.filter((entry) => !current.some((old) => old.id === entry.id))]);
+      setNextCursor(result.nextCursor);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  }
+
+  async function saveResult(item: Item, turnId: string) {
+    if (saveBusy) return;
+    if (!project) { setError("请先在图言选择一个项目，才能保存文字成品。"); return; }
+    const text = itemText(item).trim();
+    if (!text || !saveTitle.trim()) { setError("请填写成品标题。"); return; }
+    setSaveBusy(true);
+    try {
+      const sourceKey = `${project.id}:${threadId}:${turnId}:${item.id ?? ""}`;
+      if (!pendingSaves.current[sourceKey]) {
+        const saved = await projectContentApi.save(project.id, {
+          title: saveTitle.trim(), text,
+          source: { threadId, turnId, ...(item.id ? { itemId: item.id } : {}) }
+        });
+        pendingSaves.current[sourceKey] = saved.id;
+      }
+      const confirmed = await projectContentApi.confirm(project.id, pendingSaves.current[sourceKey]!);
+      delete pendingSaves.current[sourceKey];
+      setProjectContents((current) => [confirmed, ...current]);
+      setSavingItem("");
+      setSaveTitle("");
+      setNotice("已保存到成品库");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setSaveBusy(false); }
+  }
+
+  const items = turns.flatMap((turn) => (turn.items ?? []).filter(visibleItem).map((item, index) => ({
+    item: item as Item, turnId: turn.id, key: `${turn.id}:${item.id ?? index}`
+  })));
+  const knownIds = new Set(items.map(({ item }) => item.id).filter(Boolean));
+  const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
+  const existingPaths = projectContents.map((item) => item.path);
+  const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
+
+  return <div className={`conversation${previewOpen ? " conversation--preview" : ""}`}>
+    {railOpen && <button className="conversation__rail-backdrop" aria-label="关闭会话列表" onClick={() => setRailOpen(false)} />}
+    <aside className={`conversation__rail${railOpen ? " is-open" : ""}`} aria-label="会话列表">
+      <div className="conversation__rail-head"><strong>创作会话</strong><div><button onClick={() => { setThreadId(""); setTurns([]); setRailOpen(false); }} title="新建会话">＋</button><button onClick={() => setRailOpen(false)} title="收起会话列表">✕</button></div></div>
+      <label className="conversation__label" htmlFor="conversation-cwd">工作目录</label>
+      <input id="conversation-cwd" className="conversation__cwd" value={cwdDraft} onChange={(event) => setCwdDraft(event.target.value)} onBlur={() => applyCwd(cwdDraft)} onKeyDown={(event) => { if (event.key === "Enter") { applyCwd(cwdDraft); event.currentTarget.blur(); } }} spellCheck={false} />
+      {projects.length > 0 && <select className="conversation__select" value="" onChange={(event) => { const found = projects.find((p) => p.id === event.target.value); if (found) applyCwd(found.path); }} aria-label="选择项目目录">
+        <option value="">选择图言项目目录…</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>}
+      <div className="conversation__thread-list">{threads.map((thread) => <button key={thread.id} className={threadId === thread.id ? "is-active" : ""} onClick={() => void chooseThread(thread.id)}><span>{threadTitle(thread)}</span><small>{thread.cwd ?? cwd}</small></button>)}</div>
+      {nextCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多</button>}
+    </aside>
+    <section className="conversation__main">
+      <header className="conversation__header"><button className="conversation__rail-trigger" onClick={() => setRailOpen(true)} aria-expanded={railOpen}>☰ 会话与目录</button><div className="conversation__header-title"><strong>{threadId ? threadTitle(threads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong><small>{cwd || "选择工作目录"}</small></div><button onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen}>{previewOpen ? "收起预览" : "打开预览"}</button></header>
+      {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
+      {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
+      <div className="conversation__messages" aria-live="polite">
+        {!items.length && !threadId && <div className="conversation__empty"><span>✦</span><h2>从一句话开始</h2><p>选择工作目录，描述你要创作或处理的事。会话记录由 Codex 保存。</p></div>}
+        {items.map(({ item, turnId, key }) => <article key={key} className={`conversation__item conversation__item--${item.type === "userMessage" ? "user" : item.type === "agentMessage" ? "agent" : "tool"}`}>
+          <span className="conversation__item-label">{item.type === "userMessage" ? "你" : item.type === "agentMessage" ? "Codex" : item.type === "commandExecution" ? "命令" : item.type === "fileChange" ? "文件修改" : "工具"}</span>
+          <div className="conversation__item-text">{itemText(item) || (item.id ? streamText[item.id] : "") || "处理中…"}</div>
+          {item.type !== "userMessage" && item.type !== "agentMessage" && typeof item.status === "string" && <small>{item.status}</small>}
+          {artifactPaths(item).map((path) => <button key={path} className="conversation__artifact" onClick={() => { setSelectedArtifact(path); setPreviewOpen(true); }}>{path.split("/").at(-1)}</button>)}
+          {item.type === "agentMessage" && itemText(item).trim() && project && !projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id) && (savingItem === key
+            ? <div className="conversation__save"><input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder="成品标题" aria-label="成品标题" /><button disabled={saveBusy} onClick={() => void saveResult(item, turnId)}>{saveBusy ? "保存中…" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => setSavingItem("")}>取消</button></div>
+            : <button className="conversation__artifact" onClick={() => { setSavingItem(key); setSaveTitle(itemText(item).split("\n")[0]?.slice(0, 30) || "文字成品"); }}>保存这段文字</button>)}
+        </article>)}
+        {Object.entries(streamText).filter(([id]) => !knownIds.has(id)).map(([id, text]) => <article key={id} className="conversation__item conversation__item--agent"><span className="conversation__item-label">Codex · 正在回复</span><div className="conversation__item-text">{text}</div></article>)}
+        {approvals.map((approval) => <div key={approval.requestId} className="conversation__approval" role="group" aria-label="需要确认"><strong>需要你确认</strong><p>{approval.method}</p><pre>{JSON.stringify(approval.params, null, 2)}</pre>{approvalMethods.has(approval.method) ? <div><button onClick={() => void respond(approval, "decline")}>拒绝</button><button onClick={() => void respond(approval, "accept")}>批准本次</button></div> : <p>此请求类型暂不支持在图言中处理，请到 Codex 中查看。</p>}</div>)}
+        {(running || status) && <div className="conversation__running">{status || "正在处理"}<button onClick={() => { if (threadId) void conversationApi.interrupt(threadId).then(() => refresh(threadId)).catch((cause: unknown) => setError(String(cause))); }}>停止</button></div>}
+      </div>
+      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details><summary>使用技能{selectedSkills.length ? `（${selectedSkills.length}）` : ""}</summary>{skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
+    </section>
+    {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
+  </div>;
+}

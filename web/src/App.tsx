@@ -29,8 +29,12 @@ import { ImportModule } from "./components/modules/ImportModule.js";
 import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
 import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
-import { PublishToolsModule, PUBLISH_TOOLS, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
+import { PublishToolsModule, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { AiImageModule } from "./components/modules/AiImageModule.js";
+import { ConversationModule } from "./components/modules/ConversationModule.js";
+import "./conversation.css";
+import "./history.css";
+import "./settings.css";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import {
   createDraftImageProviderId,
@@ -42,6 +46,7 @@ import {
 /** 各分组下的子页面 */
 type AppModule =
   | "settings"
+  | "conversation"
   | "ingest"             // 内容导入（补齐 P4-5 误删的入口）
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
@@ -60,7 +65,10 @@ export function App() {
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [activeModule, setActiveModule] = useState<AppModule>("content-creation");
+  const [activeModule, setActiveModule] = useState<AppModule>("conversation");
+  const [visualNavOpen, setVisualNavOpen] = useState(false);
+  const [textNavOpen, setTextNavOpen] = useState(false);
+  const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
@@ -422,11 +430,19 @@ export function App() {
             id: p.id.trim() || `image-provider-${i + 1}`,
             label: defaultImageProviderLabel(p, i)
           })),
+        defaultImageProviderId: settingsDraft.defaultImageProviderId,
+        visualPresetPrefs: settingsDraft.visualPresetPrefs,
         imagineRunner: settingsDraft.imagineRunner,
         extensions: settingsDraft.extensions.filter((e) => e.url.trim()),
         skillsRepoUrl: settingsDraft.skillsRepoUrl,
         autoPublish: settingsDraft.autoPublish
       };
+
+      if (sanitized.defaultImageProviderId &&
+          !sanitized.imageProviders.some((provider) => provider.id === sanitized.defaultImageProviderId)) {
+        setError("默认出图连接未保存在连接列表中，请重新选择默认连接。");
+        return;
+      }
 
       await getWorkbenchApi().saveSettings(sanitized);
       const next = await refreshBootstrap(selectedProjectId);
@@ -646,14 +662,22 @@ export function App() {
   }
 
   function removeImageProvider(index: number) {
-    setSettingsDraft((current) => ({
-      ...current,
-      imageProviders: current.imageProviders.filter((_, i) => i !== index)
-    }));
+    setSettingsDraft((current) => {
+      const removed = current.imageProviders[index];
+      const imageProviders = current.imageProviders.filter((_, i) => i !== index);
+      return {
+        ...current,
+        imageProviders,
+        defaultImageProviderId: removed?.id === current.defaultImageProviderId
+          ? imageProviders[0]?.id : current.defaultImageProviderId
+      };
+    });
   }
 
-  const readyProviderCount = bootstrap?.environment.providers.readyCount ?? 0;
-  const readyImageProviderCount = bootstrap?.environment.imageProviders.readyCount ?? 0;
+  const usesLocalCodex = Boolean(bootstrap?.settings.providers.some((provider) => provider.kind === "codex-cli") ||
+    bootstrap?.settings.imageProviders.some((provider) => provider.kind === "codex-cli"));
+  const remoteTextReady = Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
+  const remoteImageReady = Boolean(bootstrap?.environment.imageProviders.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
 
   // splash screen
   if (loading) {
@@ -668,6 +692,21 @@ export function App() {
         </div>
       </div>
     );
+  }
+
+  if (!bootstrap) {
+    return <div className="splash-screen"><div className="splash-card">
+      <img className="splash-logo" src="/branding/tuyan-icon.png" alt="图言" />
+      <h1 className="splash-title">图言暂时无法连接</h1>
+      <p role="alert">{error || "启动信息未加载，请确认图言后台已启动。"}</p>
+      <button onClick={() => {
+        setLoading(true);
+        setError("");
+        void refreshBootstrap().catch((cause: unknown) => {
+          setError(humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause)));
+        }).finally(() => setLoading(false));
+      }}>重试连接</button>
+    </div></div>;
   }
 
   // ── 渲染 ────────────────────────────────────────────────────────
@@ -686,19 +725,19 @@ export function App() {
         <div className="nav-rail__groups">
           <p className="nav-rail__section-label">功能</p>
 
-          {/* 内容导入：内容做图/文字工具的前置步骤，补齐 P4-5 误删的入口 */}
+          {/* 会话是默认工作入口；导入仍可从内容做图进入。 */}
           <button
-            className={`nav-rail__group-btn${activeModule === "ingest" ? " is-active" : ""}`}
-            onClick={() => setActiveModule("ingest")}
+            className={`nav-rail__group-btn${activeModule === "conversation" ? " is-active" : ""}`}
+            onClick={() => { setConversationSourcePath(""); setActiveModule("conversation"); }}
           >
-            <span className="nav-rail__group-icon">📥</span>
-            <span className="nav-rail__group-label">内容导入</span>
+            <span className="nav-rail__group-icon">✦</span>
+            <span className="nav-rail__group-label">创作会话</span>
           </button>
 
           {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
           <div className="cc-sidebar__section">
-            <p className="nav-rail__group-title">🎨 内容做图</p>
-            <div className="cc-sidebar__tools">
+            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}>🎨 内容做图 <span>{visualNavOpen ? "⌄" : "›"}</span></button>
+            {visualNavOpen && <div className="cc-sidebar__tools">
               {CONTENT_CREATION_TOOLS.map((tool) => {
                 const active = activeModule === "content-creation" && visualKind === tool.kind;
                 return (
@@ -725,13 +764,13 @@ export function App() {
                   </button>
                 );
               })}
-            </div>
+            </div>}
           </div>
 
           {/* 文字工具：分组标题 + 直接展开 6 个工具项（P4-3，做实，去掉「即将上线」占位） */}
           <div className="cc-sidebar__section">
-            <p className="nav-rail__group-title">✍️ 文字工具</p>
-            <div className="cc-sidebar__tools">
+            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setTextNavOpen((value) => !value)} aria-expanded={textNavOpen}>✍️ 文字工具 <span>{textNavOpen ? "⌄" : "›"}</span></button>
+            {textNavOpen && <div className="cc-sidebar__tools">
               {TEXT_TOOLS.map((tool) => {
                 const active = activeModule === "text-tools" && textToolKind === tool.kind;
                 return (
@@ -751,33 +790,7 @@ export function App() {
                   </button>
                 );
               })}
-            </div>
-          </div>
-
-          {/* 轻发布：分组标题 + 直接展开 4 个平台工具项（P4-4，做实，去掉「即将上线」占位） */}
-          <div className="cc-sidebar__section">
-            <p className="nav-rail__group-title">📢 发布</p>
-            <div className="cc-sidebar__tools">
-              {PUBLISH_TOOLS.map((tool) => {
-                const active = activeModule === "publish-tools" && publishPlatform === tool.kind;
-                return (
-                  <button
-                    key={tool.kind}
-                    className={`cc-tool-card${active ? " is-active" : ""}`}
-                    onClick={() => {
-                      setActiveModule("publish-tools");
-                      setPublishPlatform(tool.kind);
-                    }}
-                  >
-                    <span className="cc-tool-card__icon">{tool.icon}</span>
-                    <span className="cc-tool-card__body">
-                      <span className="cc-tool-card__name">{tool.name}</span>
-                      <span className="cc-tool-card__desc">{tool.desc}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            </div>}
           </div>
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
@@ -789,31 +802,24 @@ export function App() {
             <span className="nav-rail__group-label">历史记录</span>
           </button>
 
-          <button
-            className={`nav-rail__group-btn${activeModule === "ai-image" ? " is-active" : ""}`}
-            onClick={() => setActiveModule("ai-image")}
-          >
-            <span className="nav-rail__group-icon">🤖</span>
-            <span className="nav-rail__group-label">AI 出图</span>
-          </button>
         </div>
 
         {/* 底部：连接状态 + 设置 */}
         <div className="nav-rail__footer">
           <div
             className="nav-rail__connection-dots"
-            title="左点：文字服务（未配置时可用免配置的 claude-cli／codex-cli）；右点：出图服务（需在设置页配置 key）"
+            title="左点：文字服务；右点：出图服务。本机 Codex 仅表示已选择使用，不代表服务已连接。"
           >
             <span
-              className={`nav-rail__dot${readyProviderCount > 0 ? " is-on" : ""}`}
-              title={`文字服务${readyProviderCount > 0 ? "已配置" : "未配置（可用免配置的 claude-cli／codex-cli）"}`}
+              className={`nav-rail__dot${remoteTextReady ? " is-on" : ""}`}
+              title={`文字服务${remoteTextReady ? "已配置" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
             />
             <span
-              className={`nav-rail__dot${readyImageProviderCount > 0 ? " is-on" : ""}`}
-              title={`出图服务${readyImageProviderCount > 0 ? "已配置" : "未配置"}`}
+              className={`nav-rail__dot${remoteImageReady ? " is-on" : ""}`}
+              title={`出图服务${remoteImageReady ? "已配置" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
             />
             <span className="nav-rail__dot-label">
-              {readyProviderCount > 0 || readyImageProviderCount > 0 ? "服务已配置" : "服务未配置"}
+              {remoteTextReady || remoteImageReady ? "服务已配置" : usesLocalCodex ? "使用本机 Codex" : "服务未配置"}
             </span>
           </div>
           <button
@@ -841,6 +847,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" key={activeModule}>
+          {activeModule === "conversation" && <ConversationModule bootstrap={bootstrap} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
           {activeModule === "ingest" && (
@@ -944,6 +951,10 @@ export function App() {
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onContinueEditing={openVisualHistory}
+              onContinueContentEditing={(item) => {
+                setConversationSourcePath(item.path);
+                setActiveModule("conversation");
+              }}
             />
           )}
 

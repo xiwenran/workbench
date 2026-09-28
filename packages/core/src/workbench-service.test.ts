@@ -724,6 +724,32 @@ test("WorkbenchService.generateAiImages 只使用 prompt，真实写入 visuals 
   }
 });
 
+test("WorkbenchService uses the selected default image connection and rejects a stale default", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const preferred = new RecordingImageProvider();
+  const service = new WorkbenchService({
+    appDataDir,
+    projectsRoot,
+    imageProviders: { first: new FailingImageProvider(), preferred }
+  });
+  const imageProviders = [
+    { id: "first", kind: "codex-cli" as const, label: "首项" },
+    { id: "preferred", kind: "codex-cli" as const, label: "已选择" }
+  ];
+  await service.saveSettings({ projectRoot: projectsRoot, providers: [], imageProviders, defaultImageProviderId: "preferred", extensions: [] });
+  const project = await service.createProject({ name: "默认出图连接", primaryLanguage: "zh-CN" });
+  await service.generateAiImages({ projectId: project.id, prompt: "测试默认连接", count: 1, aspectRatio: "1:1" });
+  assert.equal(preferred.requests.length, 1);
+
+  await service.saveSettings({ projectRoot: projectsRoot, providers: [], imageProviders, defaultImageProviderId: "missing", extensions: [] });
+  await assert.rejects(
+    service.generateAiImages({ projectId: project.id, prompt: "失效默认连接", count: 1, aspectRatio: "1:1" }),
+    /默认出图连接已不存在/
+  );
+  assert.equal(preferred.requests.length, 1);
+});
+
 test("WorkbenchService.generateAiImages 使用真实 provider 尺寸映射", async () => {
   const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
   const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
@@ -1092,6 +1118,52 @@ test("WorkbenchService.trashProjectArtifact 拒绝项目内非 visuals/text-tool
   // 项目内非 visuals 路径未被误删
   const stillStat = await fs.stat(contentPath);
   assert.equal(stillStat.isFile(), true);
+});
+
+test("WorkbenchService.trashProjectArtifact 拒绝指向项目外的产物目录符号链接，且整批文件均未移动", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-outside-"));
+  const trashDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-trash-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+  const project = await service.createProject({ name: "符号链接边界项目", primaryLanguage: "zh-CN" });
+  const validDir = path.join(project.path, "text-tools", "format");
+  await fs.mkdir(validDir, { recursive: true });
+  const validPath = path.join(validDir, "valid.md");
+  await fs.writeFile(validPath, "valid", "utf8");
+  const outsidePath = path.join(outsideDir, "outside.png");
+  await fs.writeFile(outsidePath, "outside", "utf8");
+  await fs.symlink(outsideDir, path.join(project.path, "visuals"));
+
+  await assert.rejects(
+    () => service.trashProjectArtifact({ projectId: project.id, paths: [validPath, path.join(project.path, "visuals", "outside.png")], trashDir }),
+    /产物目录不是项目内真实目录/
+  );
+  assert.equal(await fs.readFile(validPath, "utf8"), "valid");
+  assert.equal(await fs.readFile(outsidePath, "utf8"), "outside");
+  assert.deepEqual(await fs.readdir(trashDir), []);
+});
+
+test("WorkbenchService.trashProjectArtifact 拒绝单个产物文件符号链接", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-outside-"));
+  const trashDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-trash-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+  const project = await service.createProject({ name: "文件链接边界项目", primaryLanguage: "zh-CN" });
+  const visualsDir = path.join(project.path, "visuals");
+  await fs.mkdir(visualsDir);
+  const outsidePath = path.join(outsideDir, "outside.png");
+  await fs.writeFile(outsidePath, "outside", "utf8");
+  const linkedPath = path.join(visualsDir, "linked.png");
+  await fs.symlink(outsidePath, linkedPath);
+  await assert.rejects(
+    () => service.trashProjectArtifact({ projectId: project.id, paths: [linkedPath], trashDir }),
+    /产物文件不是项目内真实文件/
+  );
+  assert.equal(await fs.readFile(outsidePath, "utf8"), "outside");
+  assert.equal((await fs.lstat(linkedPath)).isSymbolicLink(), true);
+  assert.deepEqual(await fs.readdir(trashDir), []);
 });
 
 test("WorkbenchService.trashProjectArtifact 部分文件失败时其余文件仍继续处理，返回 trashed/failed 明细", async () => {
