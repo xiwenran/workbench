@@ -65,7 +65,6 @@ export function App() {
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [conversationNavSlot, setConversationNavSlot] = useState<HTMLElement | null>(null);
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
   const [visualNavOpen, setVisualNavOpen] = useState(false);
   const [textNavOpen, setTextNavOpen] = useState(false);
@@ -800,8 +799,6 @@ export function App() {
             <span className="nav-rail__group-label">历史记录</span>
           </button>
 
-          <div ref={setConversationNavSlot} className="conversation__nav-slot" />
-
         </div>
 
         {/* 底部：连接状态 + 设置 */}
@@ -847,7 +844,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule bootstrap={bootstrap} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} navSlot={conversationNavSlot} onActivate={() => setActiveModule("conversation")} />
+          <ConversationModule bootstrap={bootstrap} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
 

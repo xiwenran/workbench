@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type { CodexThread, CodexTurn, ConversationEvent } from "@core/conversation-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
@@ -79,17 +78,18 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, selectedProjectId, initialSourcePath = "", navSlot, onActivate }: {
+export function ConversationModule({ bootstrap, selectedProjectId, initialSourcePath = "", onActivate, onSelectProject }: {
   bootstrap: BootstrapState | null;
   selectedProjectId: string;
   initialSourcePath?: string;
-  navSlot?: HTMLElement | null;
   onActivate?: () => void;
+  onSelectProject?: (projectId: string) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
-  const project = projects.find((entry) => entry.id === selectedProjectId && entry.status !== "missing");
   const [cwd, setCwd] = useState(() => bootstrap?.settings.projectRoot || "");
-  const [cwdDraft, setCwdDraft] = useState(cwd);
+  const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null);
+  const project = projects.find((entry) => entry.id === linkedProjectId && entry.status !== "missing")
+    ?? projects.find((entry) => entry.path === cwd && entry.status !== "missing");
   const [threads, setThreads] = useState<CodexThread[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
@@ -109,11 +109,16 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const [skillsRequested, setSkillsRequested] = useState(false);
   const [skillsError, setSkillsError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [skillReloadKey, setSkillReloadKey] = useState(0);
   const [threadId, setThreadId] = useState("");
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [activeTurn, setActiveTurn] = useState<{ threadId: string; text: string; turnId?: string } | null>(null);
   const [liveItems, setLiveItems] = useState<Record<string, Item>>({});
   const [draft, setDraft] = useState("");
+  const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [slashStart, setSlashStart] = useState<number | null>(null);
+  const [skillFocus, setSkillFocus] = useState(0);
   const [selectedSource, setSelectedSource] = useState(initialSourcePath);
   const [projectContents, setProjectContents] = useState<ProjectContentItem[]>([]);
   const [savingItem, setSavingItem] = useState("");
@@ -136,6 +141,8 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const listSeq = useRef(0);
   const freshThreadIds = useRef(new Set<string>());
   const activeTurnRef = useRef<{ threadId: string; text: string; turnId?: string } | null>(null);
+  const composingRef = useRef(false);
+  const cwdInputRef = useRef<HTMLInputElement | null>(null);
 
   const lastTurn = turns.at(-1);
   const running = !!lastTurn && !ended.has(lastTurn.status);
@@ -143,19 +150,18 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   useEffect(() => {
     if (bootstrap?.settings.projectRoot && !cwd) {
       setCwd(bootstrap.settings.projectRoot);
-      setCwdDraft(bootstrap.settings.projectRoot);
     }
   }, [bootstrap?.settings.projectRoot]);
 
   useEffect(() => {
     if (!project) { setProjectContents([]); setSelectedSource(""); return; }
-    setSelectedSource(initialSourcePath);
+    setSelectedSource(initialSourcePath.startsWith(`${project.path}/`) ? initialSourcePath : "");
     let active = true;
-    void projectContentApi.list(selectedProjectId).then((result) => {
+    void projectContentApi.list(project.id).then((result) => {
       if (active) setProjectContents(result.filter((item) => item.status === "confirmed"));
     }).catch((cause: unknown) => { if (active) setError(`内容库加载失败：${cause instanceof Error ? cause.message : String(cause)}`); });
     return () => { active = false; };
-  }, [selectedProjectId, initialSourcePath, project?.status]);
+  }, [project?.id, initialSourcePath]);
 
   useEffect(() => {
     let active = true;
@@ -193,10 +199,14 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   }, [reloadKey]);
 
   function applyCwd(next: string) {
-    setCwdDraft(next);
-    if (!next.startsWith("/") || next === cwd) return;
+    if (!next.startsWith("/")) { setError("工作目录请输入绝对路径。"); return; }
+    setDirectoryMenuOpen(false);
+    const matchingProject = projects.find((entry) => entry.path === next && entry.status !== "missing");
+    if (matchingProject && matchingProject.id !== selectedProjectId) onSelectProject?.(matchingProject.id);
+    if (next === cwd) return;
     setCwd(next);
     setThreadId("");
+    setLinkedProjectId(null);
     setTurns([]);
     setActiveTurn(null);
     activeTurnRef.current = null;
@@ -205,6 +215,28 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     setSelectedSource("");
     setSelectedArtifact("");
     setSkillsRequested(false);
+    setSelectedSkills([]);
+    setSkills([]);
+    setSkillsError("");
+    setSkillMenuOpen(false);
+    setSlashStart(null);
+  }
+
+  function updateDraft(value: string) {
+    setDraft(value);
+    const match = /(?:^|\s)\/([^\s/]*)$/.exec(value);
+    if (!match) { setSkillMenuOpen(false); setSlashStart(null); return; }
+    setSlashStart(value.length - match[1].length - 1);
+    setSkillFocus(0);
+    setSkillMenuOpen(true);
+    setSkillsRequested(true);
+  }
+
+  function chooseSkill(path: string) {
+    if (slashStart !== null) setDraft((current) => current.slice(0, slashStart).trimEnd() + (current.slice(0, slashStart).trimEnd() ? " " : ""));
+    setSelectedSkills((current) => current.includes(path) ? current : [...current, path]);
+    setSkillMenuOpen(false);
+    setSlashStart(null);
   }
 
   useEffect(() => {
@@ -222,7 +254,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       if (seq === listSeq.current) setSkillsError(conversationError(cause));
     }).finally(() => { if (seq === listSeq.current) setSkillsLoading(false); });
     return () => { ++listSeq.current; };
-  }, [cwd, reloadKey, skillsRequested]);
+  }, [cwd, skillReloadKey, skillsRequested]);
 
   async function refresh(id = threadId): Promise<boolean> {
     if (!id) return false;
@@ -231,6 +263,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       const result = await conversationApi.read(id);
       if (seq !== readSeq.current) return false;
       setTurns(result.turns);
+      setLinkedProjectId(result.link?.projectId ?? null);
       setStreamText({});
       setLiveItems({});
       setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
@@ -281,6 +314,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
 
   async function chooseThread(id: string) {
     setThreadId(id);
+    if (id !== threadId) setLinkedProjectId(null);
     setStopPending(false);
     if (id === threadId && !freshThreadIds.current.has(id)) void refresh(id);
     onActivate?.();
@@ -289,7 +323,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   }
 
   async function send() {
-    const text = draft.trim();
+    const text = draft.trim() || selectedSkills.map((path) => `$${skills.find((skill) => skill.path === path)?.name ?? path.split("/").at(-1)}`).join(" ");
     if (!text || sendLock.current || working || running || activeTurnRef.current?.threadId === threadId) return;
     if (!cwd.startsWith("/")) { setError("工作目录请输入绝对路径。"); return; }
     sendLock.current = true;
@@ -298,8 +332,9 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     try {
       let id = threadId;
       if (!id) {
-        const associatedProject = project && (cwd === project.path || cwd === bootstrap?.settings.projectRoot);
-        const result = await conversationApi.start({ cwd, ...(associatedProject ? { projectId: project.id } : {}) });
+        const associatedProject = projects.find((entry) => entry.path === cwd && entry.status !== "missing");
+        const result = await conversationApi.start({ cwd, ...(associatedProject ? { projectId: associatedProject.id } : {}) });
+        setLinkedProjectId(associatedProject?.id ?? null);
         id = result.thread.id;
         freshThreadIds.current.add(id);
         setThreadId(id);
@@ -437,7 +472,10 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     return (basenameCounts.get(baseName(directory)) ?? 0) > 1
       ? `${name} · ${directory.split("/").filter(Boolean).at(-2) ?? "/"}` : name;
   };
-  const nav = <div className="conversation__nav" aria-label="项目与会话">
+  const skillQuery = slashStart === null ? "" : draft.slice(slashStart + 1).toLocaleLowerCase();
+  const skillChoices = skills.filter((skill) => skill.path &&
+    (skill.name.toLocaleLowerCase().includes(skillQuery) || skill.path.toLocaleLowerCase().includes(skillQuery)));
+  const nav = <aside className="conversation__nav" aria-label="项目与会话">
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
     <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { setThreadId(""); setTurns([]); onActivate?.(); }}>＋</button></div>
     {Object.entries(pinnedThreads).map(([id, pinned]) => <div className="conversation__nav-thread" key={id}>
@@ -445,11 +483,6 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
       <button className="conversation__pin is-pinned" disabled={!preferencesLoaded} aria-label={`取消置顶${pinned.title}`} title="取消置顶" onClick={() => setPinnedThreads((current) => { const next = { ...current }; delete next[id]; return next; })}>◆</button>
     </div>)}
     <div className="conversation__nav-heading"><span>项目</span></div>
-    <label className="conversation__nav-label" htmlFor="conversation-cwd">添加或切换本机目录</label>
-    <input id="conversation-cwd" className="conversation__cwd" value={cwdDraft} onChange={(event) => setCwdDraft(event.target.value)} onBlur={() => applyCwd(cwdDraft)} onKeyDown={(event) => { if (event.key === "Enter") { applyCwd(cwdDraft); event.currentTarget.blur(); } }} spellCheck={false} />
-    {projects.some((entry) => entry.status !== "missing") && <select className="conversation__select" value="" onChange={(event) => { const found = projects.find((entry) => entry.id === event.target.value); if (found) applyCwd(found.path); }} aria-label="选择图言项目目录">
-      <option value="">选择已登记目录…</option>{projects.filter((entry) => entry.status !== "missing").map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-    </select>}
     {threadsLoading && <p className="conversation__load-state" role="status">正在读取最近会话…</p>}
     {threadsError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试</button></p>}
     {directories.map((directory) => {
@@ -483,12 +516,12 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     })}
     {recentCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多最近会话</button>}
     <button className="conversation__scan" disabled={scanBusy} onClick={() => void scanOlderThreads()}>{scanBusy ? "正在补齐旧会话…" : "补齐旧会话（较慢）"}</button>
-  </div>;
+  </aside>;
 
-  return <div className={`conversation${previewOpen ? " conversation--preview" : ""}`}>
-    {navSlot && createPortal(nav, navSlot)}
-    <section className="conversation__main">
-      <header className="conversation__header"><div className="conversation__header-title"><strong>{threadId ? threadTitle(allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong><small>{cwd || "选择工作目录"}</small></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
+  return <div className="conversation">
+    {nav}
+    <section className={`conversation__main${previewOpen ? " conversation__main--preview" : ""}`}>
+      <header className="conversation__header"><div className="conversation__header-title"><strong>{threadId ? threadTitle(allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div className="conversation__messages" aria-live="polite">
@@ -516,8 +549,34 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
           }).catch((cause: unknown) => { setStopPending(false); setError(conversationError(cause)); });
         }}>停止</button></div>}
       </div>
-      <div className="conversation__composer"><div className="conversation__composer-options"><select value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用已有内容"><option value="">新内容</option>{project && <option value={`${project.path}/content/normalized.md`}>引用当前项目内容</option>}{project && initialSourcePath && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>来自历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>引用成品：{path.split("/").at(-1)}</option>)}</select><details onToggle={(event) => { if (event.currentTarget.open) setSkillsRequested(true); }}><summary>{skillsLoading ? "正在读取技能…" : skillsError ? "技能读取失败，点开重试" : `使用技能${selectedSkills.length ? `（${selectedSkills.length}）` : ""}`}</summary>{skillsLoading ? <span role="status">正在读取此目录的技能…</span> : skillsError ? <span role="alert">技能读取失败：{skillsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试读取</button></span> : skills.length ? skills.filter((skill) => skill.path).map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.path!)} onChange={(event) => setSelectedSkills((current) => event.target.checked ? [...current, skill.path!] : current.filter((p) => p !== skill.path))} />{skill.name}</label>) : <span>此目录没有可用技能</span>}</details></div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder="描述要做什么…" rows={3} /><div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button disabled={!draft.trim() || working || running || activeTurn?.threadId === threadId} onClick={() => void send()}>{working ? "发送中…" : "发送"}</button></div></div>
+      <div className="conversation__workspace">
+        <button className="conversation__cwd-trigger" title={cwd || "选择工作目录"} aria-label={`工作目录：${cwd || "未选择"}`} aria-expanded={directoryMenuOpen} onClick={() => setDirectoryMenuOpen((open) => !open)}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3V7Z"/><path d="m9 14 3 3 3-3"/></svg>
+          <span>{cwd ? baseName(cwd) : "选择目录"}</span><span aria-hidden="true">⌄</span>
+        </button>
+        <select className="conversation__source-select" value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用内容" title="引用内容"><option value="">引用内容</option>{project && <option value={`${project.path}/content/normalized.md`}>当前项目内容</option>}{project && initialSourcePath.startsWith(`${project.path}/`) && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>成品：{path.split("/").at(-1)}</option>)}</select>
+        {directoryMenuOpen && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
+          {directories.map((directory) => <button key={directory} title={directory} className={cwd === directory ? "is-current" : ""} onClick={() => applyCwd(directory)}>{directoryLabel(directory)}</button>)}
+          <div className="conversation__cwd-entry"><input ref={cwdInputRef} aria-label="本机目录绝对路径" defaultValue={cwd} onKeyDown={(event) => { if (event.key === "Enter") applyCwd(event.currentTarget.value.trim()); }} spellCheck={false} placeholder="输入本机目录绝对路径" /><button onClick={() => applyCwd(cwdInputRef.current?.value.trim() ?? "")}>切换</button></div>
+        </div>}
+      </div>
+      <div className="conversation__composer">
+        {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((path) => <span className="conversation__skill-chip" key={path}>{skills.find((skill) => skill.path === path)?.name ?? path.split("/").at(-1)}<button aria-label={`移除技能${skills.find((skill) => skill.path === path)?.name ?? ""}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item !== path))}>×</button></span>)}</div>}
+        {skillMenuOpen && <div className="conversation__skill-menu" role="listbox" aria-label="选择技能">
+          {skillsLoading ? <p role="status">正在读取技能…</p> : skillsError ? <p role="alert">技能读取失败：{skillsError}<button onClick={() => setSkillReloadKey((value) => value + 1)}>重试</button></p> : skillChoices.length ? skillChoices.map((skill, index) => <button key={skill.path} role="option" aria-selected={skillFocus === index} className={skillFocus === index ? "is-focused" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill.path!)}><span>{skill.name}</span></button>) : <p>没有匹配的技能，仍可直接发送文字。</p>}
+        </div>}
+        <textarea value={draft} onChange={(event) => updateDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
+          if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (skillMenuOpen) {
+            if (event.key === "Escape") { event.preventDefault(); setSkillMenuOpen(false); return; }
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSkillFocus((current) => Math.max(0, Math.min(skillChoices.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))); return; }
+            if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (skillChoices[skillFocus]?.path) chooseSkill(skillChoices[skillFocus].path); return; }
+          }
+          if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
+        }} placeholder="描述要做什么…输入 / 选择技能" rows={3} />
+        <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
+      </div>
+      {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
     </section>
-    {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
   </div>;
 }

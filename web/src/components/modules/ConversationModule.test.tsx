@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import { artifactPaths, conversationError, toolResult } from "./ConversationModule.js";
 import { ConversationModule } from "./ConversationModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
+import { projectContentApi } from "../../lib/project-content-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 
 test("图言动态工具回执仅提取结果路径与摘要", () => {
@@ -52,27 +53,34 @@ test("侧栏先加载全局最近会话，展开目录时才加载该目录", as
   globalThis.React = React;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const host = window.document.createElement("div");
-  const navSlot = window.document.createElement("div");
-  window.document.body.append(host, navSlot);
+  window.document.body.append(host);
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
   try {
     const bootstrap = { settings: { projectRoot: "/workspace/project" }, projects: [] } as BootstrapState;
-    await act(async () => root.render(<ConversationModule bootstrap={bootstrap} selectedProjectId="" navSlot={navSlot} />));
+    await act(async () => root.render(<ConversationModule bootstrap={bootstrap} selectedProjectId="" />));
+    const nav = host.querySelector(".conversation__nav") as HTMLElement;
+    assert.equal(host.querySelector(".conversation")?.firstElementChild, nav);
+    assert.equal(host.querySelector(".conversation")?.children.length, 2);
+    assert.equal(host.querySelector(".conversation__main textarea")?.closest(".conversation__main"), host.querySelector(".conversation__main"));
+    assert.equal(host.querySelector(".conversation__preview"), null);
+    await act(async () => (host.querySelector(".conversation__preview-toggle") as HTMLButtonElement).click());
+    assert.ok(host.querySelector(".conversation__main > .conversation__preview"));
+    assert.equal(host.querySelector(".conversation")?.children.length, 2);
     assert.deepEqual(calls, [undefined]);
     assert.equal(skillCalls, 0);
-    assert.match(navSlot.textContent ?? "", /正在读取最近会话/);
+    assert.match(nav.textContent ?? "", /正在读取最近会话/);
     await act(async () => resolveList({ threads: [{ id: "recent", cwd: "/workspace/project", name: "最近会话" }], nextCursor: null }));
-    assert.match(navSlot.textContent ?? "", /项目/);
-    const load = Array.from(navSlot.querySelectorAll("button")).find((button) => button.textContent === "加载此目录会话");
+    assert.match(nav.textContent ?? "", /项目/);
+    const load = Array.from(nav.querySelectorAll("button")).find((button) => button.textContent === "加载此目录会话");
     assert.ok(load);
     await act(async () => load.click());
     assert.deepEqual(calls, [undefined, "/workspace/project"]);
-    assert.match(navSlot.textContent ?? "", /目录内会话/);
-    const pin = navSlot.querySelector('button[aria-label="置顶目录内会话"]') as HTMLButtonElement;
+    assert.match(nav.textContent ?? "", /目录内会话/);
+    const pin = nav.querySelector('button[aria-label="置顶目录内会话"]') as HTMLButtonElement;
     await act(async () => pin.click());
     assert.deepEqual(savedPreferences.at(-1)?.pinnedThreads, [{ id: "directory-thread", title: "目录内会话", cwd: "/workspace/project" }]);
-    const toggle = navSlot.querySelector(".conversation__nav-project-toggle") as HTMLButtonElement;
+    const toggle = nav.querySelector(".conversation__nav-project-toggle") as HTMLButtonElement;
     await act(async () => toggle.click());
     assert.deepEqual(savedPreferences.at(-1)?.collapsedCwds, ["/workspace/project"]);
   } finally {
@@ -144,7 +152,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
       textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
       textarea.dispatchEvent(new window.Event("change", { bubbles: true }));
     });
-    const send = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "发送");
+    const send = host.querySelector('button[aria-label="发送"]') as HTMLButtonElement;
     assert.ok(send);
     assert.equal((send as HTMLButtonElement).disabled, false);
     await act(async () => send.dispatchEvent(new window.Event("click", { bubbles: true })));
@@ -166,7 +174,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.match(host.textContent ?? "", /验证通过/);
     const nextTextarea = host.querySelector("textarea") as HTMLTextAreaElement;
     await act(async () => { setter.call(nextTextarea, "保留草稿"); nextTextarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
-    const nextSend = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "发送");
+    const nextSend = host.querySelector('button[aria-label="发送"]') as HTMLButtonElement;
     assert.ok(nextSend);
     await act(async () => nextSend.dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.equal(sends, 2);
@@ -176,5 +184,104 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   } finally {
     await act(async () => root.unmount());
     Object.assign(conversationApi, originals);
+  }
+});
+
+test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能单独可发送", async () => {
+  const originals = {
+    list: conversationApi.list, skills: conversationApi.skills, start: conversationApi.start,
+    send: conversationApi.send, events: conversationApi.events,
+    preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
+    contentList: projectContentApi.list
+  };
+  const starts: Array<{ cwd: string; projectId?: string }> = [];
+  const sends: Array<{ text: string; skillPaths?: Array<{ name: string; path: string }> }> = [];
+  let selectedProject = "first";
+  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async (value) => value;
+  conversationApi.skills = async (cwd) => {
+    if (cwd === "/workspace/bad") throw new Error("技能目录不可读");
+    return { skills: cwd === "/workspace/second"
+      ? [{ name: "画封面", path: "/workspace/second/skills/cover" }] : [] };
+  };
+  conversationApi.start = async (input) => { starts.push(input); return { thread: { id: "selected-skill-thread", cwd: input.cwd } }; };
+  conversationApi.send = async (_id, input) => { sends.push(input); return { turnId: "turn-1" }; };
+  conversationApi.events = () => () => undefined;
+  projectContentApi.list = async () => [];
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  window.document.oninput = null;
+  globalThis.window = window as typeof globalThis.window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  globalThis.HTMLElement = window.HTMLElement;
+  globalThis.HTMLTextAreaElement = window.HTMLTextAreaElement;
+  globalThis.HTMLInputElement = window.HTMLInputElement;
+  globalThis.Event = window.Event;
+  globalThis.Node = window.Node;
+  globalThis.React = React;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  const keydown = async (element: Element, key: string, isComposing = false) => act(async () => {
+    const event = new window.Event("keydown", { bubbles: true });
+    Object.defineProperty(event, "key", { value: key });
+    Object.defineProperty(event, "isComposing", { value: isComposing });
+    element.dispatchEvent(event);
+  });
+  try {
+    const bootstrap = { settings: { projectRoot: "/workspace/first" }, projects: [
+      { id: "first", name: "first", path: "/workspace/first", status: "active" },
+      { id: "second", name: "second", path: "/workspace/second", status: "active" }
+    ] } as BootstrapState;
+    await act(async () => root.render(<ConversationModule bootstrap={bootstrap} selectedProjectId="first" onSelectProject={(id) => { selectedProject = id; }} />));
+    await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
+    await act(async () => (host.querySelector('.conversation__cwd-menu button[title="/workspace/second"]') as HTMLButtonElement).click());
+    assert.match(host.querySelector(".conversation__cwd-trigger")?.textContent ?? "", /second/);
+    assert.equal(selectedProject, "second");
+    const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    assert.ok(setter);
+    await act(async () => { setter.call(textarea, "/"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    assert.match(host.textContent ?? "", /画封面/);
+    await keydown(textarea, "Enter", true);
+    assert.equal(starts.length, 0);
+    assert.equal(host.querySelector(".conversation__skill-chip"), null);
+    await keydown(textarea, "Enter");
+    assert.equal(starts.length, 0);
+    assert.match(host.querySelector(".conversation__skill-chip")?.textContent ?? "", /画封面/);
+    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, false);
+    await keydown(textarea, "Enter");
+    assert.deepEqual(starts, [{ cwd: "/workspace/second", projectId: "second" }]);
+    assert.deepEqual(sends, [{ text: "$画封面", skillPaths: [{ name: "画封面", path: "/workspace/second/skills/cover" }] }]);
+    await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
+    const directoryInput = host.querySelector('input[aria-label="本机目录绝对路径"]') as HTMLInputElement;
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    assert.ok(inputSetter);
+    await act(async () => { inputSetter.call(directoryInput, "/workspace/external"); directoryInput.dispatchEvent(new window.Event("input", { bubbles: true })); directoryInput.dispatchEvent(new window.Event("change", { bubbles: true })); });
+    await act(async () => (host.querySelector(".conversation__cwd-entry button") as HTMLButtonElement).click());
+    assert.match(host.querySelector(".conversation__cwd-trigger")?.textContent ?? "", /external/);
+    assert.equal(selectedProject, "second");
+    await act(async () => { setter.call(textarea, "/"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /没有匹配的技能/);
+    await keydown(textarea, "Enter");
+    assert.equal(starts.length, 1);
+    await keydown(textarea, "Escape");
+    await act(async () => { setter.call(textarea, "普通文本"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await keydown(textarea, "Enter");
+    assert.deepEqual(starts[1], { cwd: "/workspace/external" });
+    await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
+    const nextInput = host.querySelector('input[aria-label="本机目录绝对路径"]') as HTMLInputElement;
+    await act(async () => { inputSetter.call(nextInput, "/workspace/bad"); nextInput.dispatchEvent(new window.Event("input", { bubbles: true })); nextInput.dispatchEvent(new window.Event("change", { bubbles: true })); });
+    await act(async () => (host.querySelector(".conversation__cwd-entry button") as HTMLButtonElement).click());
+    await act(async () => { setter.call(textarea, "/"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /技能读取失败：技能目录不可读/);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(conversationApi, originals);
+    projectContentApi.list = originals.contentList;
   }
 });
