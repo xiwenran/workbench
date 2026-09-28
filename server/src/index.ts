@@ -115,7 +115,7 @@ app.get("/*", (c) => {
 });
 
 // ── 启动 ──────────────────────────────────────────────────────────────
-serve({ fetch: app.fetch, port: PORT }, (info) => {
+serve({ fetch: app.fetch, port: PORT, hostname: process.env["HOST"] ?? undefined }, (info) => {
   const url = `http://localhost:${info.port}`;
   console.log(`✓ 内容工作台后端已启动: ${url}`);
   console.log(`  /health          — 健康检查`);
