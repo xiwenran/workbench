@@ -185,7 +185,7 @@ function PresetCanvasPreview({ path }: { path: string }) {
   const imageSrc = retryCount === 0 ? path : `${path}${path.includes("?") ? "&" : "?"}retry=${retryCount}`;
 
   return (
-    <div className="cc-canvas-preset-preview fade-in">
+    <div className="cc-canvas-preset-preview">
       {status === "error" ? (
         <div className="cc-preview-placeholder" role="alert">
           <p>预设图片加载失败。</p>
