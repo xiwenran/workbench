@@ -6,7 +6,7 @@ unsetopt bg_nice 2>/dev/null || true
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$HOME/.nvm/versions/node/current/bin:$PATH"
 
-APP_URL="http://localhost:3722"
+APP_URL="http://127.0.0.1:3722"
 HEALTH_URL="$APP_URL/health"
 LOG_DIR=""
 STATE_DIR=""
@@ -32,7 +32,7 @@ run_or_fail() {
 }
 
 is_workbench_ready() {
-  curl -fsS "$HEALTH_URL" >/dev/null 2>&1
+  curl --noproxy '*' -fsS --max-time 2 "$HEALTH_URL" 2>/dev/null | grep -q '"service":"content-workbench"'
 }
 
 open_workbench() {
