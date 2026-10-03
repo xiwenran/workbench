@@ -18,6 +18,7 @@ test("签名忽略官方引擎完整目录，仍签Electron宿主与Framework he
   assert.equal(options.identityValidation, false);
   assert.equal(options.strictVerify, true);
   assert.equal(options.preEmbedProvisioningProfile, false);
+  assert.equal(options.optionsForFile().hardenedRuntime, false);
 });
 
 test("本机候选保持默认入口，另一平台使用独立候选目录", () => {

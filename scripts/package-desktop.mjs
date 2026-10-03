@@ -38,7 +38,7 @@ export function macSigningOptions(appPath) {
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
     // 官方引擎及其动态库保留原签名；Electron 内层先签，最后封外层应用。
     ignore: [(filePath) => filePath === nativeResources || filePath.startsWith(nativeResources + path.sep)],
-    optionsForFile: () => ({ timestamp: "none" }),
+    optionsForFile: () => ({ timestamp: "none", hardenedRuntime: false }),
   };
 }
 
