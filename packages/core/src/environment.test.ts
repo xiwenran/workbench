@@ -47,3 +47,25 @@ test("inspectEnvironment does not require bun when node is installed", async () 
   assert.equal(snapshot.tools.node.installed, true);
   assert.equal(snapshot.overall.readyForOnboarding, true);
 });
+
+test("打包环境实际启动托管 Node，缺少 PATH node 时仍按版本探针就绪，失败不回退开发候选", async () => {
+  const prior = { CONTENT_WORKBENCH_PACKAGED: process.env["CONTENT_WORKBENCH_PACKAGED"], CONTENT_WORKBENCH_NODE_PATH: process.env["CONTENT_WORKBENCH_NODE_PATH"], PATH: process.env["PATH"] };
+  try {
+    process.env["CONTENT_WORKBENCH_PACKAGED"] = "1";
+    process.env["CONTENT_WORKBENCH_NODE_PATH"] = process.execPath;
+    process.env["PATH"] = "/no-system-runtime";
+    const installed = await inspectEnvironment();
+    assert.equal(installed.tools.node.installed, true);
+    assert.equal(installed.tools.node.path, process.execPath);
+    process.env["CONTENT_WORKBENCH_NODE_PATH"] = "/missing-managed-runtime";
+    const missing = await inspectEnvironment({ candidates: { node: [process.execPath] } });
+    assert.equal(missing.tools.node.installed, false);
+    assert.equal(missing.tools.node.path, undefined);
+    delete process.env["CONTENT_WORKBENCH_NODE_PATH"];
+    assert.equal((await inspectEnvironment({ candidates: { node: [process.execPath] } })).tools.node.installed, false);
+  } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
