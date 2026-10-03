@@ -6,9 +6,12 @@ import { BAOYU_IMAGINE_SKILL_SCHEMA } from "./skill-schemas/baoyu-imagine.js";
 import { readSkillCatalog } from "./skill-catalog-reader.js";
 import { buildVisualPrompt } from "./visual-prompt-builder.js";
 import { createImageProvider } from "./image-provider-factory.js";
+import type { CodexNativeWorkflow, NativeWorkflowScopeReader } from "./codex-native-workflow.js";
 import type { AppSettings, ProjectRecord } from "./types.js";
 
 export interface RunCatalogVisualInput {
+  nativeWorkflow?: CodexNativeWorkflow;
+  nativeScope?: NativeWorkflowScopeReader;
   skillName: string;
   dimensions: Record<string, string>;
   projectId: string;
@@ -108,8 +111,9 @@ export async function runCatalogVisual(input: RunCatalogVisualInput): Promise<Ru
     // codex-cli 出图不经 baoyu-imagine CLI（它只会调用 OpenAI 兼容接口）；直接走
     // image-provider-factory 驱动本机 codex exec，与「测试出图」走同一条真实生成路径。
     const resolvedImageProvider = resolveImageProvider(input.settings, input.providerId);
-    const useCodexCli = resolvedImageProvider?.kind === "codex-cli";
-    const codexImageProvider = useCodexCli ? createImageProvider(resolvedImageProvider!) : undefined;
+    const useCodexCli = Boolean(input.nativeWorkflow) || resolvedImageProvider?.kind === "codex-cli";
+    if (input.nativeWorkflow && !resolvedImageProvider) throw new Error("内置 Codex 图片连接不存在");
+    const codexImageProvider = useCodexCli ? createImageProvider(resolvedImageProvider!, fetch, input.nativeWorkflow, input.nativeScope) : undefined;
 
     for (const [index, prompt] of promptList.entries()) {
       const suffix = index + 1;
@@ -129,6 +133,7 @@ export async function runCatalogVisual(input: RunCatalogVisualInput): Promise<Ru
         continue;
       }
 
+      if (input.nativeWorkflow) throw new Error("内置 Codex 不支持旧图片 CLI 回退");
       const result = await runner.run({
         schema: BAOYU_IMAGINE_SKILL_SCHEMA,
         params: {

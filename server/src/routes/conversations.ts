@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { timingSafeEqual } from "node:crypto";
+import { localSessionGuard } from "../local-session.js";
 import { InvalidConversationPreferencesError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
@@ -12,27 +12,7 @@ export function createConversationsRouter(
 ) {
   const app = new Hono();
 
-  // 浏览器使用原生宿主预置的 HttpOnly cookie；受控本机测试可用请求头。
-  app.use("*", async (c, next) => {
-    const expected = options.sessionToken;
-    if (!expected) return c.json({ error: "图言会话未启用：缺少本机会话令牌" }, 401);
-    const cookieName = `tuyan_session_${options.port}`;
-    const cookieValue = c.req.header("cookie")?.split(";").map((part) => part.trim())
-      .find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
-    const presented = c.req.header("x-tuyan-session") ?? cookieValue;
-    const actualBuffer = Buffer.from(presented ?? "");
-    const expectedBuffer = Buffer.from(expected);
-    if (actualBuffer.length !== expectedBuffer.length || !timingSafeEqual(actualBuffer, expectedBuffer)) {
-      return c.json({ error: "图言会话未授权" }, 401);
-    }
-    const origin = c.req.header("origin");
-    if (origin) {
-      let sameOrigin = false;
-      try { sameOrigin = new URL(origin).origin === new URL(c.req.url).origin; } catch { /* Invalid Origin */ }
-      if (!sameOrigin) return c.json({ error: "跨来源请求已拒绝" }, 403);
-    }
-    await next();
-  });
+  app.use("*", localSessionGuard(options));
 
   app.get("/conversations", async (c) => {
     const result = await service.list(c.req.query("cwd"), c.req.query("cursor"), c.req.query("scan") === "1");

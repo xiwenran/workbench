@@ -1,0 +1,90 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, constants } from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
+import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
+import { stopOwnedProcess } from "./owned-process.js";
+
+export interface CodexRuntimeDescription {
+  source: "bundled";
+  platform: string;
+  arch: string;
+  executablePath: string;
+  codexHome: string;
+  version: string;
+}
+
+export class CodexRuntimeUnavailableError extends Error {
+  readonly code = "CODEX_RUNTIME_UNAVAILABLE";
+  constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = "CodexRuntimeUnavailableError"; }
+}
+
+export async function codexFileSha256(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+/** 固定资源是唯一入口；缺文件或损坏时由调用端报告不可用。 */
+export async function resolveBundledCodexRuntime(options: {
+  resourceRoot: string; codexHome: string; platform?: string; arch?: string;
+}): Promise<CodexRuntimeDescription> {
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const entry = (manifest.targets as Record<string, { executable: string; files: Record<string, string> }>)[`${platform}-${arch}`];
+  if (!entry) throw new CodexRuntimeUnavailableError(`此构建未包含 ${platform}/${arch} 的 ChatGPT 引擎。`);
+  if (!path.isAbsolute(options.resourceRoot) || !path.isAbsolute(options.codexHome)) {
+    throw new CodexRuntimeUnavailableError("ChatGPT 引擎资源与独立数据目录必须使用绝对路径。");
+  }
+  const directory = path.join(options.resourceRoot, "vendor/codex", `${platform}-${arch}`);
+  try {
+    const realDirectory = await fs.realpath(directory);
+    if (realDirectory !== path.join(await fs.realpath(options.resourceRoot), "vendor/codex", `${platform}-${arch}`)) {
+      throw new Error("引擎资源目录不能重定向到安装资源之外。");
+    }
+    for (const [relative, expected] of Object.entries(entry.files)) {
+      const file = path.join(directory, relative);
+      const stat = await fs.lstat(file);
+      const real = await fs.realpath(file);
+      if (!stat.isFile() || !real.startsWith(realDirectory + path.sep) || await codexFileSha256(file) !== expected) {
+        throw new Error(`资源校验失败：${relative}`);
+      }
+    }
+    if (platform !== "win32") await fs.access(path.join(directory, entry.executable), constants.X_OK);
+    await fs.mkdir(options.codexHome, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw new CodexRuntimeUnavailableError("内置 ChatGPT 引擎缺失、损坏或不可执行，请重新准备桌面资源。", { cause: error });
+  }
+  return Object.freeze({ source: "bundled", platform, arch, executablePath: path.join(directory, entry.executable),
+    codexHome: options.codexHome, version: manifest.version });
+}
+
+/** 保留系统路径和代理；身份、模型路由与工作台认证不向引擎传递。 */
+export function codexChildEnv(runtime: CodexRuntimeDescription, inherited: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(inherited)) {
+    if (/^(CODEX_|OPENAI_|CHATGPT_|AZURE_OPENAI_|TUYAN_|CONTENT_WORKBENCH_)/i.test(key) ||
+      /SESSION.*TOKEN|TOKEN.*SESSION/i.test(key) || /^(ELECTRON_RUN_AS_NODE|NODE_OPTIONS)$/i.test(key)) continue;
+    env[key] = value;
+  }
+  env.CODEX_HOME = runtime.codexHome;
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const delimiter = runtime.platform === "win32" ? ";" : ":";
+  env[pathKey] = path.join(path.dirname(path.dirname(runtime.executablePath)), "codex-path") +
+    (env[pathKey] ? delimiter + env[pathKey] : "");
+  return env;
+}
+
+export const codexAppServerArgs = ["-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="file"',
+  "-c", 'forced_login_method="chatgpt"', "app-server", "--listen", "stdio://"];
+
+export function spawnBundledCodexAppServer(runtime: CodexRuntimeDescription, options: {
+  cwd?: string; env?: NodeJS.ProcessEnv;
+} = {}): ChildProcessWithoutNullStreams {
+  return spawn(runtime.executablePath, codexAppServerArgs, { cwd: options.cwd,
+    env: codexChildEnv(runtime, options.env ?? process.env), stdio: ["pipe", "pipe", "pipe"],
+    detached: process.platform !== "win32", windowsHide: true });
+}
+
+export const stopBundledCodexChild = stopOwnedProcess;

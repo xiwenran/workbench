@@ -58,6 +58,25 @@ test("桌面模式资源缺项时报错，Mac 原目录与 Windows 标准目录�
   assert.equal(defaultAppDataDir("win32", "/fake-home", { APPDATA: "/fake-roaming" }), path.join("/fake-roaming", "content-workbench"));
 });
 
+test("managed资源缺失仍提供本地页面和项目API，账户明确不可用且不退回CLI", async () => {
+  const dir = await fs.mkdtemp(path.join(path.resolve(".tmp"), "managed-unavailable-"));
+  const webRoot = path.join(dir, "web");
+  await fs.mkdir(webRoot);
+  await fs.writeFile(path.join(webRoot, "index.html"), "<h1>独立本地页面</h1>");
+  const service = await startLocalService({ applicationRoot: dir, webRoot, appDataDir: path.join(dir, "data"),
+    projectsRoot: path.join(dir, "projects"), port: 0, managedCodex: { resourceRoot: path.join(dir, "absent-resources"), codexHome: path.join(dir, "data", "codex") } });
+  try {
+    assert.match(await (await fetch(service.origin)).text(), /独立本地页面/);
+    assert.equal((await fetch(`${service.origin}/api/bootstrap`)).status, 200);
+    const headers = { "x-tuyan-session": service.sessionToken };
+    assert.deepEqual(await (await fetch(`${service.origin}/api/codex/runtime`, { headers })).json(), { managed: true, available: false });
+    assert.equal((await (await fetch(`${service.origin}/api/codex/account/status`, { headers })).json()).state, "unavailable");
+    assert.equal((await fetch(`${service.origin}/api/codex/account/login`, { method: "POST", headers })).status, 503);
+    assert.equal((await fetch(`${service.origin}/api/conversations`)).status, 401);
+    assert.equal((await fetch(`${service.origin}/api/conversations`, { headers })).status, 503);
+  } finally { await service.stop(); }
+});
+
 test("停止所属进程组会结束子任务，不结束独立进程", { skip: process.platform === "win32" }, async () => {
   const script = "const {spawn}=require('node:child_process');const sub=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});console.log(sub.pid);setInterval(()=>{},1000);";
   const owned = spawn(process.execPath, ["-e", script], { detached: true, stdio: ["ignore", "pipe", "ignore"] });

@@ -62,6 +62,8 @@ async function start(): Promise<void> {
   service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "图言本地服务", stdio: "pipe", env: {
     ...process.env, CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
+    CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
+    CONTENT_WORKBENCH_CODEX_HOME: path.join(appData, "codex"),
     CONTENT_WORKBENCH_PROJECTS_ROOT: path.join(app.getPath("documents"), "内容工作台"),
     CONTENT_WORKBENCH_WORKSPACE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_WEB_ROOT: path.join(resourceRoot, "web/dist"),

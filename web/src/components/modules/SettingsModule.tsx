@@ -7,6 +7,9 @@ import { defaultImageProviderLabel, imageKindLabel, imageProviderReady, provider
 import { SettingsEditor } from "../SettingsEditor.js";
 import { PresetManager } from "../PresetManager.js";
 import { ProjectSelector } from "../ProjectSelector.js";
+import { CodexAccountPanel } from "../CodexAccountPanel.js";
+import type { CodexAccountStatus } from "@core/codex-account-types.js";
+import { validPreference } from "../../lib/codex-account-api.js";
 import { APP_VERSION } from "../../lib/app-version.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
@@ -27,6 +30,9 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 
 export function SettingsModule(props: {
   bootstrap: BootstrapState | null;
+  accountStatus?: CodexAccountStatus | null;
+  accountDisconnected?: boolean;
+  onRefreshAccount: () => Promise<void>;
   selectedProjectId: string;
   newProjectName: string;
   onSelectProject: (id: string) => void;
@@ -64,7 +70,7 @@ export function SettingsModule(props: {
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
-  const [navSection, setNavSection] = useState<SettingsNavSection>("project");
+  const [navSection, setNavSection] = useState<SettingsNavSection>(props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project");
   const prevActiveSection = useRef(props.activeSection);
   useEffect(() => {
     if (props.activeSection !== prevActiveSection.current) {
@@ -86,15 +92,16 @@ export function SettingsModule(props: {
 
   const currentProjectName =
     props.bootstrap?.projects.find((project) => project.id === props.selectedProjectId)?.name ?? "";
-  const draftLlmReady = providerReady(props.settingsDraft.providers[0] ?? null);
-  const draftImageReady = imageProviderReady(props.selectedImageProvider);
+  const managed = props.bootstrap?.managedCodex === true;
+  const draftLlmReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && validPreference(props.accountStatus ?? null) : providerReady(props.settingsDraft.providers[0] ?? null);
+  const draftImageReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && props.accountStatus.imageGeneration === "available" : imageProviderReady(props.selectedImageProvider);
 
   const activeItem = NAV_ITEMS.find((item) => item.id === navSection) ?? NAV_ITEMS[0]!;
 
   function navItemDesc(id: SettingsNavSection, fallback: string): string {
     if (id === "project") return currentProjectName || "未选择项目";
     if (id === "ai") {
-      return `文字 ${draftLlmReady ? "已连接" : "未配置"} · 出图 ${draftImageReady ? "已连接" : "未配置"}`;
+      return `文字 ${draftLlmReady ? "已连接" : managed ? "请登录并选择模型" : "未配置"} · 出图 ${draftImageReady ? "已验证" : managed ? "尚未验证" : "未配置"}`;
     }
     return fallback;
   }
@@ -171,6 +178,8 @@ export function SettingsModule(props: {
             <PresetManager settingsDraft={props.settingsDraft} onSettingsChange={props.onSettingsChange} />
           ) : (
             <>
+              {managed && <CodexAccountPanel status={props.accountStatus ?? null} disconnected={Boolean(props.accountDisconnected)} refresh={props.onRefreshAccount} />}
+              {!managed && <>
               {/* 文字引擎 */}
               <section className="studio-settings-ai-block">
                 <div className="studio-settings-ai-block__head">
@@ -262,6 +271,7 @@ export function SettingsModule(props: {
                   </div>
                 )}
               </section>
+              </>}
             </>
           )}
         </div>

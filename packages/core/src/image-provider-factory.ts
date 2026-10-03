@@ -1,3 +1,4 @@
+import { CodexNativeWorkflow, type NativeWorkflowScopeReader, createNativeImageProvider } from "./codex-native-workflow.js";
 import type {
   ImageGenerateResult,
   ImageProvider,
@@ -39,8 +40,12 @@ function buildTypedImageResult(base64: string, mimeType: string | undefined): Im
 
 export function createImageProvider(
   config: ImageProviderSecretConfig,
-  fetchImpl: FetchLike = fetch
+  fetchImpl: FetchLike = fetch,
+  nativeWorkflow?: CodexNativeWorkflow,
+  nativeScope?: NativeWorkflowScopeReader
 ): ImageProvider {
+  if (nativeWorkflow) return createNativeImageProvider(nativeWorkflow, nativeScope);
+
   if (config.kind === "codex-cli") {
     return createCodexImageProvider(config);
   }

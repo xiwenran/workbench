@@ -13,6 +13,8 @@ import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillRunProgress, WorkbenchSkill } from "@core/skill-types.js";
 
 export interface BootstrapState {
+  managedCodex?: boolean;
+  imageCapability?: "unverified" | "supported" | "unsupported";
   settings: AppSettings;
   environment: EnvironmentSnapshot;
   projects: ProjectRecord[];

@@ -7,6 +7,8 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import JSZip from "jszip";
+import { sign } from "@electron/osx-sign";
+import { manifest as codexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export async function archiveDirectory(directory, archive) {
@@ -29,11 +31,22 @@ export async function archiveDirectory(directory, archive) {
   await pipeline(zip.generateNodeStream({ streamFiles: true, platform: "UNIX", compression: "DEFLATE", compressionOptions: { level: 6 } }), createWriteStream(archive, { flags: "wx" }));
 }
 
-export function finalizeMacBundle(appPath) {
+export function macSigningOptions(appPath) {
+  const nativeResources = path.join(appPath, "Contents/Resources/app/resources/vendor/codex");
+  return {
+    app: appPath, platform: "darwin", identity: "-", identityValidation: false,
+    preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
+    // 官方引擎及其动态库保留原签名；Electron 内层先签，最后封外层应用。
+    ignore: [(filePath) => filePath === nativeResources || filePath.startsWith(nativeResources + path.sep)],
+    optionsForFile: () => ({ timestamp: "none" }),
+  };
+}
+
+export async function finalizeMacBundle(appPath) {
   if (process.platform !== "darwin") throw new Error("macOS 个人构建须在 Mac 上进行临时签名");
   execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName 图言", path.join(appPath, "Contents/Info.plist")]);
   // 只使用 ad-hoc 身份，不查找证书或访问签名凭据；资源固定后重封完整应用。
-  execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", "--timestamp=none", "--preserve-metadata=entitlements", appPath], { stdio: "inherit" });
+  await sign(macSigningOptions(appPath));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
 }
 
@@ -42,13 +55,19 @@ async function main() {
   const arch = process.argv[3] ?? (platform === "win32" ? "x64" : process.arch);
   if (!["darwin", "win32"].includes(platform)) throw new Error("桌面包仅支持 macOS 和 Windows");
   if (platform === "darwin" && process.platform !== "darwin") throw new Error("macOS 打包及临时签名须在 Mac 上执行");
+  const codexTarget = codexManifest.targets[`${platform}-${arch}`];
+  if (!codexTarget) throw new Error(`未固定内置引擎平台：${platform}-${arch}`);
+  const runtime = desktopRuntimeDirectory(root, platform, arch);
+  await verifyCodexResources(path.join(runtime, "resources/vendor/codex", `${platform}-${arch}`), codexTarget);
   const electronVersion = JSON.parse(await fs.readFile(path.join(root, "node_modules/electron/package.json"), "utf8")).version;
-  const buildInfo = JSON.parse(await fs.readFile(path.join(root, "apps/desktop/dist/package/build-info.json"), "utf8"));
+  const buildInfo = JSON.parse(await fs.readFile(path.join(runtime, "build-info.json"), "utf8"));
+  if (buildInfo.codexTarget !== `${platform}-${arch}`) throw new Error("桌面候选与打包目标平台不一致，请重新构建该平台候选。");
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
-    dir: path.join(root, "apps/desktop/dist/package"), out: path.join(root, "dist/electron", runId),
+    dir: runtime, out: path.join(root, "dist/electron", runId),
     name: "图言", appBundleId: "com.xili.contentworkbench", executableName: "Tuyan",
     platform, arch, electronVersion, overwrite: false, asar: false, prune: false,
+    ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
     icon: path.join(root, "web/public/branding", platform === "darwin" ? "tuyan-icon.icns" : "tuyan-icon.ico"),
     download: { cacheRoot: path.join(root, ".tmp/electron-phase1/electron-cache") },
     tmpdir: path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
@@ -58,7 +77,10 @@ async function main() {
   const archives = [];
   for (const packagePath of packagePaths) {
     const archive = `${packagePath}.zip`;
-    if (platform === "darwin") finalizeMacBundle(path.join(packagePath, "图言.app"));
+    if (platform === "darwin") await finalizeMacBundle(path.join(packagePath, "图言.app"));
+    // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
+    const packagedApp = platform === "darwin" ? path.join(packagePath, "图言.app/Contents/Resources/app") : path.join(packagePath, "resources/app");
+    await verifyCodexResources(path.join(packagedApp, "resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }

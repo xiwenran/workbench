@@ -1,3 +1,4 @@
+import { CodexNativeWorkflow, type NativeWorkflowScopeReader, createNativeChatProvider } from "./codex-native-workflow.js";
 import type { ChatProvider, ProviderSecretConfig } from "./types.js";
 import { createClaudeCliProvider } from "./claude-cli-provider.js";
 import { createCodexCliProvider } from "./codex-cli-provider.js";
@@ -83,8 +84,12 @@ function extractGeminiText(payload: any) {
 
 export function createChatProvider(
   config: ProviderSecretConfig,
-  fetchImpl: FetchLike = fetch
+  fetchImpl: FetchLike = fetch,
+  nativeWorkflow?: CodexNativeWorkflow,
+  nativeScope?: NativeWorkflowScopeReader
 ): ChatProvider {
+  if (nativeWorkflow) return createNativeChatProvider(nativeWorkflow, nativeScope);
+
   if (config.kind === "claude-cli") {
     return createClaudeCliProvider(config);
   }

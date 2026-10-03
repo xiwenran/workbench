@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { TaskDefinition } from "./types.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { VisualEditMetadata } from "./artifact-store.js";
@@ -15,6 +17,7 @@ import { inspectEnvironment } from "./environment.js";
 import { ExtensionRegistry } from "./extension-registry.js";
 import { createImageProvider } from "./image-provider-factory.js";
 import { createChatProvider } from "./provider-factory.js";
+import { CodexNativeWorkflow } from "./codex-native-workflow.js";
 import { ProjectStore } from "./project-store.js";
 import type { EnvMappingRule } from "./skill-param-schema.js";
 import { createSkillCliRunner, shellQuote } from "./skill-cli-runner.js";
@@ -48,6 +51,7 @@ import {
 } from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
+  nativeWorkflow?: CodexNativeWorkflow;
   appDataDir: string;
   projectsRoot: string;
   workspaceRoot?: string;
@@ -301,10 +305,13 @@ export class WorkbenchService {
   #disposeShell?: () => Promise<void>;
   #providers = new Set<ChatProvider | ImageProvider>();
   #stopping?: Promise<void>;
+  #nativeWorkflow?: CodexNativeWorkflow;
+  #nativeScopeStorage = new AsyncLocalStorage<{ taskId?: string }>();
   #decryptApiKey?: (encrypted: string) => string;
   #environmentCandidates?: WorkbenchServiceOptions["environmentCandidates"];
 
   constructor(options: WorkbenchServiceOptions) {
+    this.#nativeWorkflow = options.nativeWorkflow;
     this.#appDataDir = options.appDataDir;
     this.#defaultProjectsRoot = options.projectsRoot;
     this.#projectStoreRoot = options.projectsRoot;
@@ -319,8 +326,8 @@ export class WorkbenchService {
     this.#taskEngine = new TaskEngine();
     this.#extensionRegistry = new ExtensionRegistry();
     this.#fetchUrl = options.fetchUrl;
-    this.#chatProviders = options.chatProviders ?? {};
-    this.#imageProviders = options.imageProviders ?? {};
+    this.#chatProviders = options.nativeWorkflow ? {} : options.chatProviders ?? {};
+    this.#imageProviders = options.nativeWorkflow ? {} : options.imageProviders ?? {};
     for (const provider of [...Object.values(this.#chatProviders), ...Object.values(this.#imageProviders)]) {
       if (provider.dispose) this.#providers.add(provider);
     }
@@ -336,29 +343,42 @@ export class WorkbenchService {
     if (this.#stopping) return this.#stopping;
     this.#taskEngine.stopAccepting();
     return this.#stopping = (async () => {
-      await Promise.all([this.#disposeShell?.(), ...[...this.#providers].map((provider) => provider.dispose?.())]);
+      await Promise.all([this.#nativeWorkflow?.dispose(), this.#disposeShell?.(), ...[...this.#providers].map((provider) => provider.dispose?.())]);
       await this.#taskEngine.drain();
       this.#providers.clear();
       this.#projectStore.dispose();
     })();
   }
 
-  #createChatProvider(config: Parameters<typeof createChatProvider>[0]): ChatProvider {
+  #createChatProvider(config: Parameters<typeof createChatProvider>[0], projectId?: string): ChatProvider {
     if (this.#stopping) throw new Error("工作台正在关闭");
-    const provider = createChatProvider(config);
+    const provider = createChatProvider(config, fetch, this.#nativeWorkflow, () => this.#nativeScope(projectId));
     if (provider.dispose) this.#providers.add(provider);
     return provider;
   }
 
-  #createImageProvider(config: Parameters<typeof createImageProvider>[0]): ImageProvider {
+  #createImageProvider(config: Parameters<typeof createImageProvider>[0], projectId?: string): ImageProvider {
     if (this.#stopping) throw new Error("工作台正在关闭");
-    const provider = createImageProvider(config);
+    const provider = createImageProvider(config, fetch, this.#nativeWorkflow, () => this.#nativeScope(projectId));
     if (provider.dispose) this.#providers.add(provider);
     return provider;
+  }
+
+  #enqueueTask(definition: TaskDefinition): Promise<TaskRecord> {
+    return this.#taskEngine.enqueue({ ...definition, run: () => {
+      const taskId = this.#taskEngine.getTasks().find((task) => task.status === "running")?.id;
+      return this.#nativeScopeStorage.run({ taskId }, () => definition.run());
+    } });
+  }
+
+  #nativeScope(projectId?: string) {
+    const taskId = this.#nativeScopeStorage.getStore()?.taskId;
+    return { ...(taskId ? { taskId } : {}), ...(projectId ? { projectId } : {}) };
   }
 
   /** 解密单个 apiKey —— 若未配置 decryptApiKey 则直接返回原值（兼容测试环境）*/
   #resolveKey(value: string | undefined): string | undefined {
+    if (this.#nativeWorkflow) return undefined;
     if (!value || !this.#decryptApiKey) return value;
     return this.#decryptApiKey(value);
   }
@@ -417,13 +437,28 @@ export class WorkbenchService {
   }
 
   async loadSettings(): Promise<AppSettings> {
-    return this.#settingsStore.load();
+    const settings = await this.#settingsStore.load();
+    if (!this.#nativeWorkflow) return settings;
+    return { ...settings,
+      providers: [{ id: "provider-codex", kind: "codex-cli", label: "内置 Codex" }],
+      imageProviders: [{ id: "image-provider-codex", kind: "codex-cli", label: "内置 Codex 出图" }],
+      defaultImageProviderId: "image-provider-codex", imagineRunner: undefined
+    };
   }
 
   async saveSettings(input: AppSettings): Promise<AppSettings> {
-    const saved = await this.#settingsStore.save(input);
+    let persist = input;
+    if (this.#nativeWorkflow) {
+      if ([...input.providers, ...input.imageProviders].some((entry) => entry.apiKey || entry.endpoint)) {
+        throw new Error("内置 Codex 设置不接受 API 密钥或服务地址");
+      }
+      const prior = await this.#settingsStore.load();
+      persist = { ...input, providers: prior.providers, imageProviders: prior.imageProviders,
+        defaultImageProviderId: prior.defaultImageProviderId, imagineRunner: prior.imagineRunner };
+    }
+    const saved = await this.#settingsStore.save(persist);
     await this.#resolveProjectStore(saved.projectRoot);
-    return saved;
+    return this.#nativeWorkflow ? this.loadSettings() : saved;
   }
 
   async inspectEnvironment(): Promise<EnvironmentSnapshot> {
@@ -554,7 +589,7 @@ export class WorkbenchService {
       : path.join(project.path, "content", "normalized.md");
     const outputPath = path.join(project.path, "exports", "article.html");
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "export",
       title: `Export HTML for ${project.name}`,
       run: async () => {
@@ -627,7 +662,7 @@ export class WorkbenchService {
       ? path.join(project.path, "translations", input.language, "translation.md")
       : path.join(project.path, "content", "normalized.md");
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "export",
       title: `Export PPTX for ${project.name}`,
       run: async () => {
@@ -665,7 +700,7 @@ export class WorkbenchService {
       (() => {
         const config = settings.providers.find((item) => item.id === input.providerId);
         return config
-          ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) }, input.projectId)
           : undefined;
       })();
 
@@ -680,7 +715,7 @@ export class WorkbenchService {
     const workflow = new TranslationWorkflow({ provider });
     let runResult: Awaited<ReturnType<TranslationWorkflow["run"]>> | undefined;
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "transform",
       title: `Translate ${project.name} to ${input.targetLanguage}`,
       run: async () => {
@@ -746,7 +781,7 @@ export class WorkbenchService {
           ? this.#createImageProvider({
               ...resolvedImageProviderConfig,
               apiKey: this.#resolveKey(resolvedImageProviderConfig.apiKey)
-            })
+            }, input.projectId)
           : undefined;
       })();
 
@@ -754,7 +789,7 @@ export class WorkbenchService {
       throw new Error("Unknown image provider");
     }
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "generate",
       title: `Generate ${input.kind} visual for ${project.name}`,
       run: async () => {
@@ -946,7 +981,7 @@ export class WorkbenchService {
         ? this.#createImageProvider({
             ...providerConfig,
             apiKey: this.#resolveKey(providerConfig.apiKey)
-          })
+          }, input.projectId)
         : undefined);
 
     if (!providerId || !imageProvider) {
@@ -962,7 +997,7 @@ export class WorkbenchService {
     const visualsDir = path.join(project.path, "visuals");
     const imagePaths: string[] = [];
     const promptPaths: string[] = [];
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "generate",
       title: `AI image generation for ${project.name}`,
       run: async () => {
@@ -1037,7 +1072,7 @@ export class WorkbenchService {
     const providerConfig = settings.imageProviders.find((item) => item.id === providerId);
     const imageProvider =
       (providerId ? this.#imageProviders[providerId] : undefined) ??
-      (providerConfig ? this.#createImageProvider({ ...providerConfig, apiKey: this.#resolveKey(providerConfig.apiKey) }) : undefined);
+      (providerConfig ? this.#createImageProvider({ ...providerConfig, apiKey: this.#resolveKey(providerConfig.apiKey) }, input.projectId) : undefined);
     if (!providerId || !imageProvider) throw new Error("未找到可用的出图服务");
 
     const frontmatter = parseFrontmatter(markdown);
@@ -1048,7 +1083,7 @@ export class WorkbenchService {
     const imagePaths: string[] = [];
     const promptFilePaths: string[] = [];
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "generate",
       title: `Generate slide deck for ${project.name}`,
       run: async () => {
@@ -1162,7 +1197,7 @@ export class WorkbenchService {
             (() => {
               const config = settings.providers.find((item) => item.id === providerId);
               return config
-                ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+                ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) }, input.projectId)
                 : undefined;
             })()
           : undefined;
@@ -1327,6 +1362,8 @@ export class WorkbenchService {
 
     return {
       settings,
+      managedCodex: Boolean(this.#nativeWorkflow),
+      imageCapability: this.#nativeWorkflow?.imageCapability,
       environment,
       projects,
       groups,
@@ -1594,12 +1631,14 @@ export class WorkbenchService {
         }
       | undefined;
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: "generate",
       title: `Run ${input.skillName} for ${project.name}`,
       run: async () => {
         result = await runCatalogVisual({
           ...input,
+          nativeWorkflow: this.#nativeWorkflow,
+          nativeScope: () => this.#nativeScope(input.projectId),
           providerId: resolveImageProviderId(settings, input.providerId),
           projectPath: project.path,
           vendorRoot: path.join(this.#workspaceRoot, "vendor", "baoyu-skills", "skills"),
@@ -1652,6 +1691,9 @@ export class WorkbenchService {
     if (!schema) {
       throw new Error(`Unknown vendored skill: ${input.skillName}`);
     }
+    if (this.#nativeWorkflow && schema.envMapping?.length) {
+      throw new Error("内置 Codex 模式请使用原生出图工具；旧 API 技能路径不可用");
+    }
 
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
@@ -1669,7 +1711,7 @@ export class WorkbenchService {
         }
       | undefined;
 
-    const task = await this.#taskEngine.enqueue({
+    const task = await this.#enqueueTask({
       type: mapSkillCategoryToTaskType(schema.category),
       title: `Run ${schema.displayName} for ${project.name}`,
       run: async () => {
@@ -1706,13 +1748,13 @@ export class WorkbenchService {
 
   // ── 文字工具（P4-3）── 独立于项目已导入正文，直接处理用户粘贴/上传的内容 ──
 
-  #resolveChatProvider(providerId: string, settings: AppSettings): ChatProvider {
+  #resolveChatProvider(providerId: string, settings: AppSettings, projectId?: string): ChatProvider {
     const provider =
       this.#chatProviders[providerId] ??
       (() => {
         const config = settings.providers.find((item) => item.id === providerId);
         return config
-          ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) }, projectId)
           : undefined;
       })();
 
@@ -1734,7 +1776,7 @@ export class WorkbenchService {
   }): Promise<{ outputPath: string; text: string }> {
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
-    const provider = this.#resolveChatProvider(input.providerId, settings);
+    const provider = this.#resolveChatProvider(input.providerId, settings, input.projectId);
 
     const result = await provider.chat({
       content: input.text,
@@ -1761,7 +1803,7 @@ export class WorkbenchService {
   }): Promise<{ outputPath: string; text: string }> {
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
-    const provider = this.#resolveChatProvider(input.providerId, settings);
+    const provider = this.#resolveChatProvider(input.providerId, settings, input.projectId);
 
     const instruction =
       "请把以下内容整理成一份干净的 Markdown：合理组织标题层级、列表和段落，修正明显的格式问题，保持原有意思和信息量不变，不要新增或删减实质内容。只输出整理后的 Markdown 正文，不要任何前言、说明或代码块包裹。";

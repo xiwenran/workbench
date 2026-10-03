@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { resolveCodexBin } from "./codex-cli-provider.js";
 import { stopOwnedProcess } from "./owned-process.js";
 import type { ConversationEvent } from "./conversation-types.js";
+import { spawnBundledCodexAppServer, type CodexRuntimeDescription } from "./codex-runtime.js";
 
 type RpcResponse = { id: number | string; result?: unknown; error?: { code?: number; message?: string } };
 type RpcIncoming = RpcResponse & { method?: string; params?: Record<string, unknown> };
@@ -55,6 +56,8 @@ export class CodexRpcError extends Error {
 }
 
 export class CodexConversationClient extends EventEmitter {
+  constructor(readonly runtime?: CodexRuntimeDescription) { super(); }
+  get connectionNonce(): string | undefined { return this.#connectionNonce; }
   #child?: ChildProcessWithoutNullStreams;
   #connecting?: Promise<void>;
   #nextId = 1;
@@ -76,7 +79,7 @@ export class CodexConversationClient extends EventEmitter {
   async #open(): Promise<void> {
     const childEnv = { ...process.env };
     delete childEnv["TUYAN_SESSION_TOKEN"];
-    const child = spawn(resolveCodexBin(), ["app-server", "--stdio"], {
+    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
       stdio: ["pipe", "pipe", "pipe"], env: childEnv, detached: process.platform !== "win32", windowsHide: true
     });
     this.#owned.add(child);

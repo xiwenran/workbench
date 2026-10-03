@@ -5,6 +5,16 @@ export interface ConversationLink {
   projectId?: string;
   artifactPaths?: string[];
   createdAt: string;
+  taskId?: string;
+  workflowKind?: "text" | "image";
+}
+
+export interface WorkflowThreadRegistration {
+  threadId: string;
+  taskId: string;
+  kind: "text" | "image";
+  projectId?: string;
+  cwd?: string;
 }
 
 export interface CodexThread {

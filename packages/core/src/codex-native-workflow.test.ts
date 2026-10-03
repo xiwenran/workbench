@@ -1,0 +1,154 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { CodexNativeWorkflow, type CodexNativeWorkflowOptions } from "./codex-native-workflow.js";
+import { createChatProvider } from "./provider-factory.js";
+import { createImageProvider } from "./image-provider-factory.js";
+import { WorkbenchService } from "./workbench-service.js";
+
+type Turn = { id: string; status: string; items: object[] };
+class FakeRpc extends EventEmitter {
+  calls: { method: string; params: any }[] = [];
+  turns = new Map<string, Turn>();
+  count = 0;
+  auto = true;
+  items: object[] = [{ type: "reasoning", text: "summary" }, { type: "agentMessage", phase: "commentary", text: "progress" }, { type: "agentMessage", phase: "final_answer", text: "final" }];
+  status = "completed";
+  async request<T>(method: string, params: any): Promise<T> {
+    this.calls.push({ method, params });
+    if (method === "thread/start") return { thread: { id: `t${++this.count}` } } as T;
+    if (method === "turn/start") {
+      const turn = { id: `u${params.threadId}`, status: "inProgress", items: [] };
+      this.turns.set(params.threadId, turn);
+      if (this.auto) this.complete(params.threadId, this.items, this.status);
+      return { turn } as T;
+    }
+    if (method === "thread/read") return { thread: { turns: [this.turns.get(params.threadId)] } } as T;
+    return {} as T;
+  }
+  complete(threadId: string, items: object[], status = "completed") {
+    const turn = { id: `u${threadId}`, status, items };
+    this.turns.set(threadId, turn);
+    this.emit("event", { method: "turn/completed", params: { threadId, turn } });
+  }
+}
+const opts = (client: FakeRpc, cwd = os.tmpdir()): CodexNativeWorkflowOptions => ({ client, cwd, generatedRoots: [cwd], getExecutionConfig: async () => ({ model: "account-model", effort: "medium" }), timeoutMs: 1000 });
+const ready = async () => { await new Promise<void>((resolve) => setImmediate(resolve)); };
+
+test("原生并发任务按thread和turn隔离，正文只取完成快照", async () => {
+  const rpc = new FakeRpc(); rpc.auto = false;
+  const workflow = new CodexNativeWorkflow(opts(rpc));
+  const a = workflow.text("A"); const b = workflow.text("B");
+  await ready();
+  rpc.emit("event", { method: "turn/completed", params: { threadId: "t1", turn: { id: "wrong", status: "completed", items: [{ type: "agentMessage", text: "wrong" }] } } });
+  rpc.complete("t2", [{ type: "agentMessage", text: "B" }]);
+  rpc.complete("t1", [{ type: "reasoning", text: "hidden" }, { type: "agentMessage", phase: "commentary", text: "progress" }, { type: "agentMessage", phase: "final_answer", text: "A" }]);
+  assert.deepEqual(await Promise.all([a, b]), ["A", "B"]);
+  const start = rpc.calls.find((entry) => entry.method === "turn/start")!;
+  assert.equal(start.params.model, "account-model"); assert.equal(start.params.effort, "medium");
+  assert.equal(start.params.approvalPolicy, "never");
+});
+
+test("早到completion不丢帧，失败回合不交假正文", async () => {
+  const rpc = new FakeRpc(); const workflow = new CodexNativeWorkflow(opts(rpc));
+  assert.equal(await workflow.text("prompt"), "final");
+  rpc.status = "failed";
+  await assert.rejects(workflow.text("failure"), /失败/);
+});
+
+test("取消仅interrupt自己的turn，另一workflow仍可完成", async () => {
+  const rpc = new FakeRpc(); rpc.auto = false;
+  const a = new CodexNativeWorkflow(opts(rpc)); const b = new CodexNativeWorkflow(opts(rpc));
+  const taskA = a.text("A"); const taskB = b.text("B");
+  const rejection = assert.rejects(taskA, /取消/);
+  await ready(); await a.dispose();
+  rpc.complete("t2", [{ type: "agentMessage", text: "B" }]);
+  await rejection; assert.equal(await taskB, "B");
+  assert.deepEqual(rpc.calls.filter((entry) => entry.method === "turn/interrupt").map((entry) => entry.params.threadId), ["t1"]);
+  assert.equal(rpc.listenerCount("event"), 0);
+});
+
+const png = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+test("原生出图只接已完成imageGeneration和合法有界图片", async () => {
+  const rpc = new FakeRpc(); const workflow = new CodexNativeWorkflow(opts(rpc));
+  assert.equal(workflow.imageCapability, "unverified");
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: png.toString("base64") }];
+  assert.deepEqual((await workflow.image("image")).binary, png);
+  assert.equal(workflow.imageCapability, "supported");
+  rpc.items = [{ type: "agentMessage", text: "fake image" }];
+  await assert.rejects(workflow.image("image"), /尚不可用/);
+  assert.equal(workflow.imageCapability, "unsupported");
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: Buffer.from("not image").toString("base64") }];
+  await assert.rejects(workflow.image("image"), /不是支持的图片/);
+});
+
+test("savedPath只读owned目录图片，拒绝auth路径和symlink外逃", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "native-images-"));
+  const owned = path.join(root, "generated"); await fs.mkdir(owned);
+  await fs.writeFile(path.join(owned, "image.png"), png);
+  const rpc = new FakeRpc(); const workflow = new CodexNativeWorkflow({ ...opts(rpc, owned), generatedRoots: [owned] });
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: "", savedPath: path.join(owned, "image.png") }];
+  assert.deepEqual((await workflow.image("image")).binary, png);
+  // 使用自造敏感路径样本，不读取真实凭据。
+  const forbidden = path.join(root, "auth.json"); await fs.writeFile(forbidden, "PRIVATE");
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: "", savedPath: forbidden }];
+  await assert.rejects(workflow.image("image"), /不属于/);
+  await fs.symlink(forbidden, path.join(owned, "escape.png"));
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: "", savedPath: path.join(owned, "escape.png") }];
+  await assert.rejects(workflow.image("image"), /不属于/);
+});
+
+test("managed factories忽略旧Claude/Google配置，统一同账号RPC", async () => {
+  const rpc = new FakeRpc(); const workflow = new CodexNativeWorkflow(opts(rpc));
+  const fetchFail = async () => { throw new Error("旧服务不应调用"); };
+  const chat = createChatProvider({ id: "old", kind: "claude-cli", label: "old", model: "old-model" }, fetchFail, workflow);
+  assert.equal((await chat.chat({ content: "text", targetLanguage: "zh", mode: "standard" })).text, "final");
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: png.toString("base64") }];
+  const image = createImageProvider({ id: "old", kind: "google-images", label: "old" }, fetchFail, workflow);
+  assert.equal((await image.generate({ prompt: "image" })).mimeType, "image/png");
+});
+
+test("managed设置有效投影保留磁盘旧凭据，本地非AI工具无需登录", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "native-workbench-"));
+  const state = path.join(root, "state"); await fs.mkdir(state);
+  const prior = { projectRoot: path.join(root, "projects"), providers: [{ id: "old", kind: "anthropic", label: "old", apiKey: "fixture-private" }], imageProviders: [{ id: "old-image", kind: "google-images", label: "old", apiKey: "fixture-private" }], imagineRunner: { enabled: true, command: "forbidden", args: [] }, extensions: [] };
+  await fs.writeFile(path.join(state, "settings.json"), JSON.stringify(prior));
+  const workflow = new CodexNativeWorkflow({ ...opts(new FakeRpc(), root), getExecutionConfig: async () => { throw new Error("未登录"); } });
+  const service = new WorkbenchService({ appDataDir: root, projectsRoot: prior.projectRoot, nativeWorkflow: workflow });
+  try {
+    const effective = await service.loadSettings();
+    assert.equal(effective.providers[0]?.id, "provider-codex"); assert.equal(effective.providers[0]?.apiKey, undefined);
+    assert.equal(effective.imagineRunner, undefined);
+    await service.saveSettings({ ...effective, autoPublish: false });
+    const saved = JSON.parse(await fs.readFile(path.join(state, "settings.json"), "utf8"));
+    assert.deepEqual(saved.providers, prior.providers); assert.deepEqual(saved.imageProviders, prior.imageProviders);
+    assert.deepEqual(saved.imagineRunner, prior.imagineRunner);
+    await assert.rejects(service.saveSettings({ ...effective, providers: [{ ...effective.providers[0]!, apiKey: "reject" }] }), /不接受/);
+    const project = await service.createProject({ name: "Local", primaryLanguage: "zh" });
+    const source = await service.ingestSource({ projectId: project.id, type: "text", content: "# local\n\n正文" });
+    assert.match(source.sourceMarkdown, /正文/);
+  } finally { await service.dispose(); }
+});
+
+test("managed目录视觉只走native，线程关联实际task/project且不复制正文", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "native-catalog-"));
+  const rpc = new FakeRpc();
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: png.toString("base64") }];
+  const links: Array<{ taskId: string; projectId?: string; kind: string }> = [];
+  const workflow = new CodexNativeWorkflow({ ...opts(rpc, root), onThreadStarted: (link) => { links.push(link); } });
+  const service = new WorkbenchService({ appDataDir: root, projectsRoot: path.join(root, "projects"), workspaceRoot: process.cwd(), nativeWorkflow: workflow,
+    shellExec: async () => { throw new Error("旧runner不应被调用"); } });
+  try {
+    const project = await service.createProject({ name: "Catalog", primaryLanguage: "zh" });
+    await service.ingestSource({ projectId: project.id, type: "text", content: "# 标题\n\n## 一\n正文" });
+    const result = await service.runCatalogVisualSkill({ projectId: project.id, skillName: "baoyu-article-illustrator", dimensions: { style: "notion", palette: "warm" } });
+    assert.ok(result.imagePaths.length);
+    assert.ok(links.length);
+    assert.ok(links.every((link) => link.taskId === result.task.id && link.projectId === project.id && link.kind === "image"));
+    assert.deepEqual(await fs.readFile(result.imagePaths[0]!), png);
+    assert.ok(!("text" in links[0]!));
+  } finally { await service.dispose(); }
+});

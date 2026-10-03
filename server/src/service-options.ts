@@ -34,6 +34,10 @@ export function localServiceOptionsFromEnvironment(env: NodeJS.ProcessEnv = proc
     appDataDir: env["CONTENT_WORKBENCH_APP_DATA_DIR"] ?? defaultAppDataDir(),
     projectsRoot: env["CONTENT_WORKBENCH_PROJECTS_ROOT"] ?? path.join(os.homedir(), "Documents", "内容工作台"),
     port,
+    ...(desktop ? { managedCodex: {
+      resourceRoot: env["CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT"] ?? "",
+      codexHome: env["CONTENT_WORKBENCH_CODEX_HOME"] ?? path.join(env["CONTENT_WORKBENCH_APP_DATA_DIR"]!, "codex")
+    } } : {}),
     ...(!desktop && env["TUYAN_SESSION_TOKEN"] ? { sessionToken: env["TUYAN_SESSION_TOKEN"] } : {})
   };
 }

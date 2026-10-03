@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { Server } from "node:http";
 
 import { WorkbenchService } from "../../packages/core/src/workbench-service.js";
@@ -15,6 +17,12 @@ import { createSystemRouter } from "./routes/system.js";
 import { createTextToolsRouter } from "./routes/text-tools.js";
 import { createConversationsRouter } from "./routes/conversations.js";
 import { ConversationService } from "../../packages/core/src/conversation-service.js";
+import { CodexConversationClient } from "../../packages/core/src/codex-conversation-client.js";
+import { CodexAccountService } from "../../packages/core/src/codex-account-service.js";
+import { resolveBundledCodexRuntime } from "../../packages/core/src/codex-runtime.js";
+import { CodexNativeWorkflow } from "../../packages/core/src/codex-native-workflow.js";
+import { createCodexAccountRouter } from "./routes/codex-account.js";
+import { localSessionGuard } from "./local-session.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -23,11 +31,40 @@ export interface LocalServiceOptions {
   projectsRoot: string;
   port?: number;
   sessionToken?: string;
+  managedCodex?: { resourceRoot: string; codexHome: string };
 }
 
 /** 创建独立本地服务；导入本模块不会启动监听或打开浏览器。 */
 export async function startLocalService(options: LocalServiceOptions) {
   const authorization = { port: options.port ?? 3722, sessionToken: options.sessionToken ?? randomBytes(32).toString("hex") };
+  let client: CodexConversationClient | undefined;
+  let account: CodexAccountService | undefined;
+  let nativeWorkflow: CodexNativeWorkflow | undefined;
+  let conversations!: ConversationService;
+  let runtimeAvailable = false;
+  if (options.managedCodex) {
+    try {
+      if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
+      const runtime = await resolveBundledCodexRuntime(options.managedCodex);
+      client = new CodexConversationClient(runtime);
+      account = new CodexAccountService(client, options.appDataDir);
+      runtimeAvailable = true;
+    } catch {
+      // 明确失败客户端确保任何 managed 工作流都不会落到 PATH 旧 CLI。
+      class UnavailableClient extends CodexConversationClient {
+        override async connect(): Promise<void> { throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" }); }
+      }
+      client = new UnavailableClient();
+    }
+    const cwd = path.join(options.appDataDir, "codex-workflows");
+    await fs.mkdir(cwd, { recursive: true });
+    nativeWorkflow = new CodexNativeWorkflow({ client, cwd, generatedRoots: [cwd],
+      onThreadStarted: async (link) => { await conversations.registerWorkflowThread(link); },
+      getExecutionConfig: async () => {
+        if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
+        return account.getExecutionConfig();
+      } });
+  }
   // ── 初始化 WorkbenchService ────────────────────────────────────────────
   // 预注入 claude-cli / codex-cli chat provider
   // 用户无需在设置页配置即可使用本机 Claude / Codex 订阅额度做文字任务
@@ -39,12 +76,18 @@ export async function startLocalService(options: LocalServiceOptions) {
     projectsRoot: options.projectsRoot,
     workspaceRoot: options.applicationRoot,
     decryptApiKey,
+    ...(nativeWorkflow ? { nativeWorkflow } : {}),
     chatProviders: {
       "claude-cli": claudeCliProvider,
       "codex-cli": codexCliProvider
     }
   });
-  const conversations = new ConversationService(options.appDataDir, undefined, svc);
+  conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
+    ownsClient: false, namespace: "codex-managed", getExecutionConfig: async () => {
+      if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
+      return account.getExecutionConfig();
+    }
+  } : {});
 
   // ── Hono App ──────────────────────────────────────────────────────────
   const app = new Hono();
@@ -56,12 +99,29 @@ export async function startLocalService(options: LocalServiceOptions) {
 
   // API 路由（挂载到 /api）
   const api = new Hono();
+  let accepting = true;
+  api.use("*", async (c, next) => {
+    if (!accepting) return c.json({ error: "本地服务正在关闭" }, 503);
+    await next();
+  });
+  api.get("/codex/runtime", localSessionGuard(authorization), (c) => c.json({ managed: !!options.managedCodex, available: runtimeAvailable }));
+  if (options.managedCodex) {
+    api.use("/conversations/*", localSessionGuard(authorization));
+    api.use("/conversations", localSessionGuard(authorization));
+    const guardRuntime = async (c: import("hono").Context, next: import("hono").Next) => {
+      if (!runtimeAvailable) return c.json({ error: "内置 Codex 引擎不可用", code: "CODEX_RUNTIME_UNAVAILABLE" }, 503);
+      await next();
+    };
+    api.use("/conversations/*", guardRuntime);
+    api.use("/conversations", guardRuntime);
+  }
   api.route("/", createBootstrapRouter(svc));
   api.route("/", createProjectsRouter(svc));
   api.route("/", createSkillsRouter(svc));
   api.route("/", createSystemRouter(svc));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
+  if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
 
   app.route("/api", api);
 
@@ -70,6 +130,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   // 注：必须挂在顶层 app 上——api.route() 是把子路由合并进父路由表，dispatch 走的是父实例，
   // 挂在子实例 api 上的 onError 不会被触发。
   app.onError((err, c) => {
+    if (c.req.path.startsWith("/api/codex/account/")) return c.json({ error: "账户操作失败，请重试" }, 502);
     console.error(err);
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: message }, 500);
@@ -120,7 +181,10 @@ export async function startLocalService(options: LocalServiceOptions) {
       server.once("error", reject);
     });
   } catch (error) {
+    await nativeWorkflow?.dispose();
+    account?.dispose();
     await conversations.dispose();
+    await client?.dispose();
     await svc.dispose();
     throw error;
   }
@@ -134,11 +198,15 @@ export async function startLocalService(options: LocalServiceOptions) {
     sessionToken: authorization.sessionToken,
     stop(): Promise<void> {
       return stopping ??= (async () => {
+        accepting = false;
         const closed = new Promise<void>((resolve, reject) => {
           server.close((error) => error ? reject(error) : resolve());
           server.closeAllConnections();
         });
+        await nativeWorkflow?.dispose();
+        account?.dispose();
         await conversations.dispose();
+        await client?.dispose();
         await closed;
         await svc.dispose();
       })();

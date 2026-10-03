@@ -1,0 +1,190 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { constants as fsConstants } from "node:fs";
+import { randomUUID } from "node:crypto";
+import type { ConversationEvent } from "./conversation-types.js";
+import type { ChatProvider, ImageProvider, ImageGenerateResult } from "./types.js";
+
+export interface NativeWorkflowClient {
+  request<T>(method: string, params?: object, timeoutMs?: number): Promise<T>;
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  off(event: string, listener: (...args: any[]) => void): unknown;
+  respondApproval?(threadId: string, requestId: string, result: object, connectionNonce?: string): void;
+}
+export interface NativeWorkflowScope { taskId?: string; projectId?: string }
+export interface NativeWorkflowThreadLink { threadId: string; taskId: string; kind: "text" | "image"; projectId?: string; cwd: string }
+export type NativeWorkflowScopeReader = () => NativeWorkflowScope;
+export interface CodexNativeWorkflowOptions {
+  client: NativeWorkflowClient;
+  getExecutionConfig(): Promise<{ model: string; effort: string }>;
+  cwd: string;
+  generatedRoots: string[];
+  timeoutMs?: number;
+  onThreadStarted?(link: NativeWorkflowThreadLink): Promise<void> | void;
+}
+type Item = { id?: string; type?: string; text?: string; phase?: string; status?: string; result?: string; savedPath?: string };
+type Turn = { id: string; status: string; items?: Item[]; error?: { message?: string } | null };
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+function checkedImage(bytes: Buffer): ImageGenerateResult {
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("原生图片超过大小限制或为空");
+  if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return { binary: bytes, mimeType: "image/png", extension: "png" };
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { binary: bytes, mimeType: "image/jpeg", extension: "jpg" };
+  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return { binary: bytes, mimeType: "image/webp", extension: "webp" };
+  throw new Error("原生出图结果不是支持的图片");
+}
+
+/** 每次工作流独占原生线程；共享引擎的关闭权仍归本地服务。 */
+export class CodexNativeWorkflow {
+  imageCapability: "unverified" | "supported" | "unsupported" = "unverified";
+  #active = new Map<string, { turnId?: string; cancel: (error: Error) => void }>();
+  #disposed = false;
+  constructor(readonly options: CodexNativeWorkflowOptions) {}
+
+  async #run(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
+    if (this.#disposed) throw new Error("原生工作流已关闭");
+    const config = await this.options.getExecutionConfig();
+    const { thread } = await this.options.client.request<{ thread: { id: string } }>("thread/start", {
+      model: config.model, cwd: this.options.cwd, approvalPolicy: "never", sandbox: "read-only"
+    });
+    if (!thread?.id) throw new Error("Codex 未返回工作流线程");
+    const threadId = thread.id;
+    await this.options.onThreadStarted?.({ threadId, taskId: scope.taskId ?? randomUUID(), kind,
+      ...(scope.projectId ? { projectId: scope.projectId } : {}), cwd: this.options.cwd });
+    const timeoutMs = this.options.timeoutMs ?? 180_000;
+    let turnId: string | undefined;
+    const early = new Map<string, Turn>();
+    let settled = false;
+    let cancellation: Error | undefined;
+    let resolve!: (items: Item[]) => void;
+    let reject!: (error: Error) => void;
+    const completion = new Promise<Item[]>((ok, fail) => { resolve = ok; reject = fail; });
+    // 在 turn/start 返回前也监听 completion，避免短任务丢帧。
+    const finish = (turn: Turn) => {
+      if (settled || turn.id !== turnId) return;
+      settled = true;
+      if (turn.status !== "completed") reject(new Error(turn.error?.message ?? `Codex 工作流${turn.status === "interrupted" ? "已取消" : "失败"}`));
+      else resolve(turn.items ?? []);
+    };
+    const cancel = (error: Error) => { if (!settled) { cancellation = error; settled = true; reject(error); } };
+    const listener = (event: ConversationEvent) => {
+      if (event.params.threadId !== threadId) return;
+      if (event.requestId) {
+        try { this.options.client.respondApproval?.(threadId, event.requestId, { decision: "cancel" }, event.connectionNonce); }
+        catch { /* 不识别的请求也按下方停止，绝不扩大权限。 */ }
+        cancel(new Error("原生工作流请求额外权限，已停止"));
+      }
+      if (event.method !== "turn/completed") return;
+      const turn = event.params.turn as Turn | undefined;
+      if (!turn?.id) return;
+      if (!turnId) early.set(turn.id, turn);
+      else finish(turn);
+    };
+    const disconnect = () => cancel(new Error("Codex 引擎连接已中断"));
+    this.options.client.on("event", listener);
+    this.options.client.on("disconnect", disconnect);
+    this.#active.set(threadId, { cancel });
+    const timer = setTimeout(() => {
+      cancel(new Error("Codex 原生工作流超时"));
+    }, timeoutMs);
+    // start 请求失败时 completion 的取消不会形成未处理 rejection。
+    void completion.catch(() => {});
+    try {
+      const result = await this.options.client.request<{ turn: Turn }>("turn/start", {
+        threadId, model: config.model, effort: config.effort,
+        input: [{ type: "text", text: prompt, text_elements: [] }], approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly" }
+      });
+      turnId = result.turn?.id;
+      if (!turnId) throw new Error("Codex 未返回工作流回合");
+      this.#active.set(threadId, { turnId, cancel });
+      if (this.#disposed || cancellation) {
+        await this.options.client.request("turn/interrupt", { threadId, turnId });
+        throw cancellation ?? new Error("原生工作流已关闭");
+      }
+      const earlyTurn = early.get(turnId);
+      if (earlyTurn) finish(earlyTurn);
+      else if (result.turn.status !== "inProgress") finish(result.turn);
+      await completion;
+      // 以持久化 completed snapshot 校验最终文本，不使用 delta/推理摘要。
+      const snapshot = await this.options.client.request<{ thread: { turns?: Turn[] } }>("thread/read", { threadId, includeTurns: true });
+      const completed = snapshot.thread?.turns?.find((turn) => turn.id === turnId);
+      if (!completed || completed.status !== "completed") throw new Error("Codex 最终工作流快照未完成");
+      return completed.items ?? [];
+    } finally {
+      clearTimeout(timer);
+      this.#active.delete(threadId);
+      this.options.client.off("event", listener);
+      this.options.client.off("disconnect", disconnect);
+      if (cancellation && turnId && !this.#disposed) {
+        await this.options.client.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+      }
+    }
+  }
+
+  async text(prompt: string, scope: NativeWorkflowScope = {}): Promise<string> {
+    const items = await this.#run(prompt, "text", scope);
+    const messages = items.filter((item) => item.type === "agentMessage" && item.phase !== "commentary");
+    const finals = messages.filter((item) => item.phase === "final_answer");
+    const text = (finals.length ? finals : messages.slice(-1))
+      .map((item) => item.text?.trim() ?? "").filter(Boolean).join("\n\n");
+    if (!text) throw new Error("Codex 已完成，但没有最终正文");
+    return text;
+  }
+
+  async image(prompt: string, scope: NativeWorkflowScope = {}): Promise<ImageGenerateResult> {
+    const items = await this.#run(`Use the native image generation tool to create the requested raster image. Return the generated image.\n\n${prompt}`, "image", scope);
+    const item = items.find((entry) => entry.type === "imageGeneration" && entry.status === "completed");
+    if (!item || (!item.result && !item.savedPath)) {
+      this.imageCapability = "unsupported";
+      throw new Error("当前内置 Codex 未返回原生出图结果；图片能力尚不可用");
+    }
+    let bytes: Buffer;
+    if (item.result) {
+      const data = item.result.replace(/^data:image\/(png|jpeg|webp);base64,/, "");
+      if (data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("原生图片数据无效或过大");
+      bytes = Buffer.from(data, "base64");
+      if (bytes.toString("base64").replace(/=+$/, "") !== data.replace(/=+$/, "")) throw new Error("原生图片编码无效");
+    } else {
+      const source = await fs.realpath(path.resolve(this.options.cwd, item.savedPath!));
+      const roots = await Promise.all(this.options.generatedRoots.map((root) => fs.realpath(root)));
+      if (!roots.some((root) => { const rel = path.relative(root, source); return rel !== "" && !rel.startsWith(`..${path.sep}`) && rel !== ".." && !path.isAbsolute(rel); })) throw new Error("原生图片路径不属于本次生成目录");
+      if (!/\.(png|jpe?g|webp)$/i.test(source)) throw new Error("原生图片路径不是图片文件");
+      const before = await fs.stat(source);
+      const handle = await fs.open(source, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES || stat.ino !== before.ino || stat.dev !== before.dev || await fs.realpath(source) !== source) throw new Error("原生图片文件无效或过大");
+        bytes = Buffer.alloc(stat.size);
+        const read = await handle.read(bytes, 0, bytes.length, 0);
+        const after = await handle.stat();
+        const afterPath = await fs.stat(source);
+        if (read.bytesRead !== stat.size || after.size !== stat.size || afterPath.ino !== stat.ino || afterPath.dev !== stat.dev || await fs.realpath(source) !== source) throw new Error("原生图片读取期间文件已变化");
+      } finally { await handle.close(); }
+    }
+    const result = checkedImage(bytes);
+    this.imageCapability = "supported";
+    return result;
+  }
+
+  async dispose(): Promise<void> {
+    this.#disposed = true;
+    await Promise.all([...this.#active].map(async ([threadId, task]) => {
+      task.cancel(new Error("原生工作流已取消"));
+      if (task.turnId) await this.options.client.request("turn/interrupt", { threadId, turnId: task.turnId });
+    }));
+  }
+}
+
+export function createNativeChatProvider(workflow: CodexNativeWorkflow, scope?: NativeWorkflowScopeReader): ChatProvider {
+  return { chat: async (input) => {
+    const quality = input.mode === "quick" ? "Keep the translation concise and natural."
+      : input.mode === "refined" ? "Deliver a polished, publication-ready translation with careful tone choices."
+      : "Deliver a faithful, readable translation.";
+    const extra = input.extraRequirements?.trim() ? ` Additional requirements: ${input.extraRequirements.trim()}.` : "";
+    return { text: await workflow.text(`You are a professional translator for long-form content. Translate into ${input.targetLanguage}. ${quality}${extra} Output ONLY the translation result.\n\n${input.content}`, scope?.()) };
+  } };
+}
+export function createNativeImageProvider(workflow: CodexNativeWorkflow, scope?: NativeWorkflowScopeReader): ImageProvider {
+  return { generate: (input) => workflow.image(`${input.prompt}\nPreferred output size: ${input.size ?? "1536x1024"}`, scope?.()) };
+}

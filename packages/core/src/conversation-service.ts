@@ -8,7 +8,7 @@ import type { WorkbenchService } from "./workbench-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
-  ConversationToolResult, ConversationTurnInput
+  ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration
 } from "./conversation-types.js";
 
 const DEFAULT_MODEL = "gpt-6-sol";
@@ -95,6 +95,11 @@ type ToolWorkbench = Pick<WorkbenchService,
   "getProject" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
+export interface ConversationServiceOptions {
+  ownsClient?: boolean;
+  namespace?: "codex-managed";
+  getExecutionConfig?: () => Promise<{ model: string; effort: string }>;
+}
 
 const PROJECT_TOOL_NAMES = ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image"] as const;
 const EMPTY_ARGS = { type: "object", properties: {}, additionalProperties: false };
@@ -157,13 +162,16 @@ export class ConversationService {
   #threadCwds = new Map<string, string>();
   #listRequests = new Map<string, Promise<ConversationListResult>>();
   #workbench?: ToolWorkbench;
+  #disposed = false;
+  #eventHandler: (event: ConversationEvent) => void;
+  #disconnectHandler: () => void;
 
-  constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench) {
+  constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench, readonly options: ConversationServiceOptions = {}) {
     this.client = client;
-    this.#linksPath = path.join(appDataDir, "conversation-links.json");
-    this.#preferencesPath = path.join(appDataDir, "conversation-preferences.json");
+    this.#linksPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-links.json` : "conversation-links.json");
+    this.#preferencesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-preferences.json` : "conversation-preferences.json");
     this.#workbench = workbench;
-    this.client.on("event", (event: ConversationEvent) => {
+    this.#eventHandler = (event: ConversationEvent) => {
       if (event.method === "item/reasoning/textDelta") return;
       const threadId = event.params.threadId as string | undefined;
       if (!threadId) return;
@@ -199,12 +207,14 @@ export class ConversationService {
       if (event.method === "item/tool/call" && event.requestId) {
         void this.#handleToolCall(event.requestId, event.connectionNonce, event.params as DynamicToolRequest);
       }
-    });
-    this.client.on("disconnect", () => {
+    };
+    this.client.on("event", this.#eventHandler);
+    this.#disconnectHandler = () => {
       this.#loadedThreads.clear();
       this.#newThreads.clear();
       this.#ownTurns.clear();
-    });
+    };
+    this.client.on("disconnect", this.#disconnectHandler);
   }
 
   async #loadLinks(): Promise<void> {
@@ -281,14 +291,17 @@ export class ConversationService {
   }
 
   async start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
+    if (this.#disposed) throw new Error("会话服务已关闭");
     if (!path.isAbsolute(input.cwd)) throw new Error("cwd 必须是绝对路径");
+    const execution = await this.options.getExecutionConfig?.();
+    if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
       cwd: input.cwd,
-      model: input.model ?? DEFAULT_MODEL,
+      model: execution?.model ?? input.model ?? DEFAULT_MODEL,
       historyMode: "paginated",
       sandbox: "workspace-write",
       approvalPolicy: "on-request",
-      config: { model_reasoning_effort: "medium" },
+      config: { model_reasoning_effort: execution?.effort ?? "medium" },
       ...(input.projectId ? { dynamicTools: TOOL_SPECS } : {})
     });
     const link: ConversationLink = {
@@ -304,6 +317,33 @@ export class ConversationService {
     this.#threadCwds.set(link.threadId, input.cwd);
     this.#newThreads.set(link.threadId, response.thread);
     return { thread: response.thread, link };
+  }
+
+  /** 只由共享原生工作流的内部回调注册；原生日志仍是正文真相源。 */
+  async registerWorkflowThread(input: WorkflowThreadRegistration): Promise<ConversationLink> {
+    if (this.#disposed || this.options.namespace !== "codex-managed") throw new Error("原生工作流关联仅供当前独立引擎使用");
+    if (typeof input.threadId !== "string" || !input.threadId.trim() || input.threadId.length > 256 ||
+        typeof input.taskId !== "string" || !input.taskId.trim() || input.taskId.length > 256 ||
+        !["text", "image"].includes(input.kind) ||
+        (input.projectId !== undefined && (typeof input.projectId !== "string" || !input.projectId.trim() || input.projectId.length > 256))) {
+      throw new Error("原生工作流关联元数据无效");
+    }
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: input.threadId, includeTurns: false });
+    if (thread.id !== input.threadId || typeof thread.cwd !== "string" || !path.isAbsolute(thread.cwd) ||
+        (input.cwd !== undefined && (typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) || path.resolve(input.cwd) !== path.resolve(thread.cwd)))) {
+      throw new Error("工作流会话或目录与当前原生引擎不匹配");
+    }
+    await this.#loadLinks();
+    const existing = this.#links.get(input.threadId);
+    if (existing && (existing.taskId !== input.taskId || existing.workflowKind !== input.kind || existing.projectId !== input.projectId || existing.cwd !== thread.cwd)) {
+      throw new Error("此原生会话已属于其他关联，拒绝覆盖");
+    }
+    const link: ConversationLink = existing ?? { threadId: thread.id, cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
+      ...(input.projectId ? { projectId: input.projectId } : {}), createdAt: new Date().toISOString() };
+    this.#links.set(link.threadId, link);
+    this.#threadCwds.set(link.threadId, link.cwd);
+    await this.#saveLinks();
+    return { ...link };
   }
 
   async read(threadId: string): Promise<ConversationReadResult> {
@@ -451,6 +491,7 @@ export class ConversationService {
   }
 
   async startTurn(threadId: string, input: ConversationTurnInput): Promise<{ turnId: string }> {
+    if (this.#disposed) throw new Error("会话服务已关闭");
     if (!input.text?.trim()) throw new Error("请输入消息");
     const previous = this.#turnLocks.get(threadId) ?? Promise.resolve();
     let unlock!: () => void;
@@ -498,8 +539,10 @@ export class ConversationService {
       this.#newThreads.delete(threadId);
       this.#startingTurns.add(threadId);
       try {
+        const execution = await this.options.getExecutionConfig?.();
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
           threadId,
+          ...(execution ? { model: execution.model, effort: execution.effort } : {}),
           input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
         });
         const turnId = response.turn.id;
@@ -522,6 +565,7 @@ export class ConversationService {
       await this.client.request("turn/interrupt", { threadId, turnId: ownTurnId });
       return;
     }
+    if (this.options.ownsClient === false) throw new Error("此服务没有正在运行的所属回合");
     const current = await this.read(threadId);
     const last = current.turns.at(-1);
     if (!last || last.status !== "inProgress") throw new Error("此会话没有正在运行的回合");
@@ -664,5 +708,14 @@ export class ConversationService {
     return () => { listeners.delete(listener); if (!listeners.size) this.#eventListeners.delete(threadId); };
   }
 
-  dispose(): Promise<void> { return this.client.dispose(); }
+  async dispose(): Promise<void> {
+    this.#disposed = true;
+    await Promise.all(this.#turnLocks.values());
+    this.client.off("event", this.#eventHandler);
+    this.client.off("disconnect", this.#disconnectHandler);
+    for (const threadId of this.#ownTurns.keys()) await this.interrupt(threadId);
+    this.#eventListeners.clear();
+    this.#events.clear();
+    if (this.options.ownsClient !== false) await this.client.dispose();
+  }
 }

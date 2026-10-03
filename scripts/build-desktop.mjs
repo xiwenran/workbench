@@ -3,10 +3,20 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { prepareCodexRuntime, manifest as codexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const output = path.join(root, "apps/desktop/dist");
-const runtime = path.join(output, "package");
+const codexPlatform = process.argv[2] ?? process.platform;
+const codexArch = process.argv[3] ?? (codexPlatform === "win32" ? "x64" : process.arch);
+const runtime = desktopRuntimeDirectory(root, codexPlatform, codexArch);
+for (const key of Object.keys(codexManifest.targets)) {
+  if (key === `${codexPlatform}-${codexArch}`) continue;
+  let existing = false;
+  try { await fs.access(path.join(runtime, "resources/vendor/codex", key)); existing = true; }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (existing) throw new Error(`候选目录含其他平台引擎 ${key}，请先移走该旧候选目录。`);
+}
+const codexSource = await prepareCodexRuntime(codexPlatform, codexArch);
 await fs.mkdir(path.join(runtime, "dist"), { recursive: true });
 const options = { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "info" };
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"] });
@@ -14,6 +24,12 @@ await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preloa
 await build({ ...options, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const resourceRoot = path.join(runtime, "resources");
 await fs.cp(path.join(root, "web/dist"), path.join(resourceRoot, "web/dist"), { recursive: true });
+const codexDestination = path.join(resourceRoot, "vendor/codex", `${codexPlatform}-${codexArch}`);
+await fs.cp(codexSource, codexDestination, { recursive: true });
+await verifyCodexResources(codexDestination, codexManifest.targets[`${codexPlatform}-${codexArch}`]);
+for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
+  await fs.copyFile(path.join(root, "vendor/codex", file), path.join(resourceRoot, "vendor/codex", file));
+}
 
 // Vendor 的知识文件和运行资源保留；脚本转为 JS，不复制开发依赖树。
 async function copyVendor(source, destination) {
@@ -41,5 +57,5 @@ await build({ ...options, entryPoints: [path.join(root, "vendor/baoyu-skills/ski
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "图言", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
-await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit }, null, 2));
+await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version }, null, 2));
 console.log(`图言桌面资源已构建：${runtime}`);

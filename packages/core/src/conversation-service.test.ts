@@ -405,3 +405,49 @@ test("图言工具只使用关联项目，拒绝超量和非法技能，产物�
   assert.equal(fake.responses[0]?.result.success, false);
   assert.match(JSON.stringify(fake.responses[0]?.result), /1 到 4/);
 });
+
+test("managed偏好与关联永久隔离，dispose只中断自己的turn和释放监听", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "managed-conversation-"));
+  const legacy = { pinnedThreads: [{ id: "legacy", title: "旧", cwd: "/tmp" }], collapsedCwds: [] };
+  await fs.writeFile(path.join(root, "conversation-preferences.json"), JSON.stringify(legacy));
+  const fake = new FakeClient(); let disposed = 0; fake.dispose = () => { disposed++; };
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, {
+    namespace: "codex-managed", ownsClient: false, getExecutionConfig: async () => ({ model: "account-model", effort: "high" })
+  });
+  assert.deepEqual(await service.getPreferences(), { pinnedThreads: [], collapsedCwds: [] });
+  await service.start({ cwd: "/tmp" });
+  assert.equal(fake.calls.find((c) => c.method === "thread/start")?.params.model, "account-model");
+  await service.startTurn("thread-1", { text: "test" });
+  assert.equal(fake.calls.find((c) => c.method === "turn/start")?.params.effort, "high");
+  await service.dispose();
+  assert.equal(disposed, 0); assert.equal(fake.listenerCount("event"), 0);
+  assert.ok(fake.calls.some((c) => c.method === "turn/interrupt" && c.params.turnId === "turn-2"));
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, "conversation-preferences.json"), "utf8")), legacy);
+});
+
+test("共享引擎停止拒绝其他业务回合，关闭后禁止启动新回合", async () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient, undefined, { ownsClient: false });
+  await assert.rejects(service.interrupt("foreign-thread"), /所属回合/);
+  assert.equal(fake.calls.length, 0);
+  await service.dispose();
+  await assert.rejects(service.startTurn("thread-1", { text: "x" }), /已关闭/);
+});
+
+test("内部工作流关联只保存managed元数据，核验原生归属并拒绝串任务覆盖", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workflow-link-"));
+  const fake = new FakeClient();
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", ownsClient: false });
+  const link = await service.registerWorkflowThread({ threadId: "thread-1", taskId: "task-1", kind: "text", projectId: "project-1", cwd: "/tmp" });
+  assert.deepEqual(fake.calls[0], { method: "thread/read", params: { threadId: "thread-1", includeTurns: false } });
+  assert.equal(link.taskId, "task-1"); assert.equal(link.workflowKind, "text");
+  const disk = JSON.parse(await fs.readFile(path.join(root, "codex-managed-conversation-links.json"), "utf8"));
+  assert.deepEqual(disk, [link]); assert.ok(!JSON.stringify(disk).includes('turn-1'));
+  await assert.rejects(fs.access(path.join(root, "conversation-links.json")));
+  await assert.rejects(service.registerWorkflowThread({ threadId: "thread-1", taskId: "other", kind: "image", cwd: "/tmp" }), /其他关联/);
+  await assert.rejects(service.registerWorkflowThread({ threadId: "foreign-thread", taskId: "task-1", kind: "text", cwd: "/tmp" }), /不匹配/);
+  await assert.rejects(service.registerWorkflowThread({ threadId: "thread-1", taskId: "task-1", kind: "text", cwd: "/foreign" }), /不匹配/);
+  const legacy = new ConversationService(root, fake as unknown as CodexConversationClient);
+  await assert.rejects(legacy.registerWorkflowThread({ threadId: "thread-1", taskId: "task-1", kind: "text" }), /独立引擎/);
+  assert.equal((await service.read("thread-1")).link?.taskId, "task-1");
+});

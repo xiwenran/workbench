@@ -24,6 +24,8 @@ import {
   providerTemplate
 } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
+import { useCodexAccount } from "./lib/use-codex-account.js";
+import { validPreference } from "./lib/codex-account-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { ImportModule } from "./components/modules/ImportModule.js";
 import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
@@ -60,6 +62,8 @@ type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "s
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
+  const managedCodex = bootstrap?.managedCodex === true;
+  const codexAccount = useCodexAccount(managedCodex);
   const [groups, setGroups] = useState<ProjectGroup[]>([]);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(
     defaultSettingsDraft(EMPTY_SETTINGS, "")
@@ -671,10 +675,10 @@ export function App() {
     });
   }
 
-  const usesLocalCodex = Boolean(bootstrap?.settings.providers.some((provider) => provider.kind === "codex-cli") ||
+  const usesLocalCodex = !managedCodex && Boolean(bootstrap?.settings.providers.some((provider) => provider.kind === "codex-cli") ||
     bootstrap?.settings.imageProviders.some((provider) => provider.kind === "codex-cli"));
-  const remoteTextReady = Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
-  const remoteImageReady = Boolean(bootstrap?.environment.imageProviders.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
+  const remoteTextReady = managedCodex ? codexAccount.status?.state === "ready" && !codexAccount.disconnected && validPreference(codexAccount.status) : Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
+  const remoteImageReady = managedCodex ? codexAccount.status?.imageGeneration === "available" && codexAccount.status.state === "ready" && !codexAccount.disconnected : Boolean(bootstrap?.environment.imageProviders.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
 
   // splash screen
   if (loading) {
@@ -809,14 +813,14 @@ export function App() {
           >
             <span
               className={`nav-rail__dot${remoteTextReady ? " is-on" : ""}`}
-              title={`文字服务${remoteTextReady ? "已配置" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
+              title={`文字服务${remoteTextReady ? "已配置" : managedCodex ? "请登录并检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
             />
             <span
               className={`nav-rail__dot${remoteImageReady ? " is-on" : ""}`}
-              title={`出图服务${remoteImageReady ? "已配置" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
+              title={`出图服务${remoteImageReady ? "已配置" : managedCodex ? "请登录并检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
             />
             <span className="nav-rail__dot-label">
-              {remoteTextReady || remoteImageReady ? "服务已配置" : usesLocalCodex ? "使用本机 Codex" : "服务未配置"}
+              {remoteTextReady || remoteImageReady ? "服务已配置" : managedCodex ? "内置账号待连接" : usesLocalCodex ? "使用本机 Codex" : "服务未配置"}
             </span>
           </div>
           <button
@@ -841,6 +845,14 @@ export function App() {
             <button className="error-dismiss" onClick={() => setError("")}>✕</button>
           </div>
         )}
+
+          {managedCodex && ["conversation", "content-creation", "ai-image", "text-tools"].includes(activeModule) &&
+            (codexAccount.disconnected || codexAccount.status?.state !== "ready" || !validPreference(codexAccount.status)) && (
+              <div role="status" className="studio-settings-status">
+                <span>{codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。"}</span>
+                <button className="ghost-button" onClick={() => { setActiveModule("settings"); setActiveSettingsSection("llm"); }}>设置账号</button>
+              </div>
+            )}
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
@@ -994,6 +1006,9 @@ export function App() {
           {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
+              accountStatus={codexAccount.status}
+              accountDisconnected={codexAccount.disconnected}
+              onRefreshAccount={codexAccount.refresh}
               bootstrap={bootstrap}
               selectedProjectId={selectedProjectId}
               newProjectName={newProjectName}
