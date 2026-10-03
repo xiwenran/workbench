@@ -81,6 +81,10 @@ export class ProjectStore {
     this.#setup();
   }
 
+  dispose(): void {
+    this.#db.close();
+  }
+
   #setup() {
     this.#db.exec(`PRAGMA journal_mode = WAL;`);
     this.#db.exec(`

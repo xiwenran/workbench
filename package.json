@@ -18,7 +18,13 @@
     "dev:web": "npm run dev --workspace=web",
     "build:web": "npm run build --workspace=web",
     "start": "npm run start:app",
-    "start:app": "node scripts/start-app.mjs"
+    "start:app": "node scripts/start-app.mjs",
+    "check:desktop": "tsc -p apps/desktop/tsconfig.json --noEmit",
+    "test:desktop": "node --import tsx --test apps/desktop/tests/*.test.ts",
+    "build:desktop": "npm run build:web && node scripts/build-desktop.mjs",
+    "dev:desktop": "electron apps/desktop/dist/package",
+    "package:desktop:mac": "npm run build:desktop && node scripts/package-desktop.mjs darwin",
+    "package:desktop:win": "npm run build:desktop && node scripts/package-desktop.mjs win32 x64"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
@@ -31,7 +37,10 @@
     "turndown-plugin-gfm": "^1.0.2"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.0",
     "@types/node": "^24.10.1",
+    "electron": "44.5.1",
+    "esbuild": "0.27.4",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
   }

@@ -135,6 +135,7 @@ export interface ChatResponse {
 }
 
 export interface ChatProvider {
+  dispose?(): Promise<void>;
   chat(input: ChatRequest): Promise<ChatResponse>;
 }
 
@@ -150,6 +151,7 @@ export interface ImageGenerateResult {
 }
 
 export interface ImageProvider {
+  dispose?(): Promise<void>;
   generate(input: ImageGenerateRequest): Promise<ImageGenerateResult>;
 }
 

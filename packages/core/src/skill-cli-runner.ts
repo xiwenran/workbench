@@ -4,6 +4,8 @@ import type { SkillParamDef, SkillParamSchema, SkillOutputDef } from "./skill-pa
 
 export interface SkillCliShellInvocation {
   cmd: string;
+  executable?: string;
+  args?: string[];
   cwd?: string;
   env?: Record<string, string | undefined>;
 }
@@ -80,8 +82,12 @@ function buildRuntimeCommand(workspaceRoot: string, schema: SkillParamSchema) {
     workspaceRoot,
     "vendor/baoyu-skills/skills",
     schema.skillName,
-    schema.cliRelativePath
+    process.env["CONTENT_WORKBENCH_PACKAGED"] === "1" ? schema.cliRelativePath.replace(/\.ts$/, ".js") : schema.cliRelativePath
   );
+
+  if (process.env["CONTENT_WORKBENCH_PACKAGED"] === "1") {
+    return { command: process.env["CONTENT_WORKBENCH_NODE_PATH"] ?? "node", args: [entryPath] };
+  }
 
   if (schema.runtime === "bun") {
     return {
@@ -205,7 +211,9 @@ export function createSkillCliRunner(opts: {
 
       const stdout = await opts.execLike({
         cmd: joinCommand(runtime.command, args),
-        env: input.env
+        ...(process.env["CONTENT_WORKBENCH_PACKAGED"] === "1" ? { executable: runtime.command, args } : {}),
+        env: process.env["CONTENT_WORKBENCH_PACKAGED"] === "1" && process.env["CONTENT_WORKBENCH_NODE_PATH"]
+          ? { ...input.env, ELECTRON_RUN_AS_NODE: "1" } : input.env
       });
       const parsed = parseStdout(stdout);
       const outputPaths = collectOutputPaths(parsed, input.schema.outputs, input.outputDir);

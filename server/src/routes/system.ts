@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import type { WorkbenchService } from "../../../../packages/core/src/workbench-service.js";
+import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
 /** 用 macOS `open` 命令打开 URL 或文件路径 */
 function openNative(target: string): Promise<void> {
@@ -116,7 +116,7 @@ export function createSystemRouter(svc: WorkbenchService) {
       loader: async () => {
         const resp = await fetch(manifestUrl);
         if (!resp.ok) throw new Error(`Failed to load manifest from ${manifestUrl}: ${resp.status}`);
-        return resp.json() as Promise<import("../../../../packages/core/src/types.js").ExtensionManifest>;
+        return resp.json() as Promise<import("../../../packages/core/src/types.js").ExtensionManifest>;
       }
     });
     return c.json({ ok: true });

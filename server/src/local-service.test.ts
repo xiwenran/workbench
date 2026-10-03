@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import test from "node:test";
+import { startLocalService } from "./local-service.js";
+import { defaultAppDataDir, localServiceOptionsFromEnvironment } from "./service-options.js";
+import { stopOwnedProcess } from "../../packages/core/src/owned-process.js";
+
+test("本地服务随机端口、nonce、持久化与重启停止均在独立临时目录运行", async () => {
+  const tempRoot = path.resolve(".tmp");
+  await fs.mkdir(tempRoot, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(tempRoot, "desktop-service-"));
+  const options = {
+    applicationRoot: dir, webRoot: path.join(dir, "web"),
+    appDataDir: path.join(dir, "data"), projectsRoot: path.join(dir, "projects"), port: 0
+  };
+  await fs.mkdir(options.webRoot);
+  await fs.writeFile(path.join(options.webRoot, "index.html"), "<h1>隔离资源</h1>");
+  const first = await startLocalService(options);
+  let second: Awaited<ReturnType<typeof startLocalService>> | undefined;
+  try {
+    assert.ok(first.port > 0);
+    assert.equal((await fetch(`${first.origin}/health`)).status, 200);
+    assert.match(await (await fetch(first.origin)).text(), /隔离资源/);
+    assert.equal((await fetch(`${first.origin}/api/conversations/preferences`)).status, 401);
+    assert.equal((await fetch(`${first.origin}/api/conversations/preferences`, { headers: { "x-tuyan-session": "wrong" } })).status, 401);
+    assert.equal((await fetch(`${first.origin}/api/conversations/preferences`, {
+      headers: { cookie: `tuyan_session_${first.port}=${first.sessionToken}` }
+    })).status, 200);
+    assert.equal((await fetch(`${first.origin}/api/conversations/preferences`, {
+      headers: { "x-tuyan-session": first.sessionToken, origin: "http://untrusted.example" }
+    })).status, 403);
+    const created = await fetch(`${first.origin}/api/projects`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "桌面隔离测试" })
+    });
+    assert.equal(created.status, 201);
+    const { project } = await created.json() as { project: { id: string; path: string } };
+    assert.ok(project.path.startsWith(options.projectsRoot + path.sep));
+    await first.stop();
+    await assert.rejects(fetch(`${first.origin}/health`));
+    // 复用同一端口与数据目录证明监听和 SQLite 资源已释放。
+    second = await startLocalService({ ...options, port: first.port });
+    assert.notEqual(second.sessionToken, first.sessionToken);
+    assert.equal((await fetch(`${second.origin}/api/projects/${project.id}/artifacts`)).status, 200);
+    await second.stop();
+    await second.stop();
+    await assert.rejects(fetch(`${second.origin}/health`));
+  } finally {
+    await first.stop();
+    await second?.stop();
+  }
+});
+
+test("桌面模式资源缺项时报错，Mac 原目录与 Windows 标准目录只做纯路径计算", () => {
+  assert.throws(() => localServiceOptionsFromEnvironment({ CONTENT_WORKBENCH_DESKTOP: "1" }), /缺少/);
+  assert.equal(defaultAppDataDir("darwin", "/fake-home", {}), path.join("/fake-home", ".config", "content-workbench"));
+  assert.equal(defaultAppDataDir("win32", "/fake-home", { APPDATA: "/fake-roaming" }), path.join("/fake-roaming", "content-workbench"));
+});
+
+test("停止所属进程组会结束子任务，不结束独立进程", { skip: process.platform === "win32" }, async () => {
+  const script = "const {spawn}=require('node:child_process');const sub=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});console.log(sub.pid);setInterval(()=>{},1000);";
+  const owned = spawn(process.execPath, ["-e", script], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  const unrelated = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+  try {
+    const subPid = await new Promise<number>((resolve) => owned.stdout!.once("data", (data) => resolve(Number(data.toString().trim()))));
+    await stopOwnedProcess(owned);
+    assert.throws(() => process.kill(owned.pid!, 0), /ESRCH/);
+    assert.throws(() => process.kill(subPid, 0), /ESRCH/);
+    assert.doesNotThrow(() => process.kill(unrelated.pid!, 0));
+  } finally {
+    await stopOwnedProcess(owned);
+    await stopOwnedProcess(unrelated);
+  }
+});

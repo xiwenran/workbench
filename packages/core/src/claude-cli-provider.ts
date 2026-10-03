@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import os from "node:os";
+import { createShellExecutor } from "./system-shell.js";
 
 import type { ChatProvider, ChatRequest, ChatResponse, ProviderSecretConfig } from "./types.js";
 
@@ -34,16 +35,18 @@ function buildSystemPrompt(
 
 export function createClaudeCliProvider(config: ProviderSecretConfig): ChatProvider {
   const claudeBin = resolveClaudeBin();
+  const executor = createShellExecutor();
 
   return {
+    dispose: executor.dispose,
     async chat(input: ChatRequest): Promise<ChatResponse> {
       const model = config.model?.trim() || "sonnet";
       const systemPrompt = buildSystemPrompt(input.targetLanguage, input.mode, input.extraRequirements);
       const userPrompt = input.content;
 
-      const result = spawnSync(
-        claudeBin,
-        [
+      const result = await executor.executeResult({
+        cmd: "", executable: claudeBin,
+        args: [
           "--print",
           "--output-format",
           "text",
@@ -56,13 +59,11 @@ export function createClaudeCliProvider(config: ProviderSecretConfig): ChatProvi
           "--",  // 防止以 --- 开头的内容（如 frontmatter）被误解析为 CLI 选项
           userPrompt
         ],
-        {
           env: process.env,
           cwd: os.tmpdir(),
-          encoding: "utf8",
-          timeout: 120000
-        }
-      );
+          timeoutMs: 120000,
+          maxBuffer: 1024 * 1024
+      });
 
       if (
         result.status !== 0 ||

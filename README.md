@@ -1,14 +1,14 @@
 # 图言
 
-「图言」是一个面向个人长期使用的 macOS 内容工作台，灵感来自 [baoyu-skills](https://github.com/JimLiu/baoyu-skills)。
+「图言」是一个面向个人长期使用的内容工作台，灵感来自 [baoyu-skills](https://github.com/JimLiu/baoyu-skills)。
 
-**当前形态**：自包含 macOS 原生窗口 + 本地服务。V6 增加 Codex 原生创作会话；文字任务仍可复用 Claude 订阅，图片生成可使用已接入的 Codex 订阅路径。
+**当前形态**：V7 第一批迁入 Electron + React 桌面窗口，支持 macOS、Windows 目录包构建。现有内容工具和 Codex 原生会话继续复用；代码已落地，最终包与完整界面验收尚未完成。
 
 核心流程：`导入 -> 整理 -> 翻译 -> 视觉生成 -> 导出`
 
 ## 快速开始
 
-**本机应用**：[图言.app](dist/release/图言.app)。先退出运行中的旧应用。首次从「内容工作台.app」迁移时，在「应用程序」中将旧安装副本重命名为「图言.app」，再用新包替换这个同名应用；后续更新直接替换「图言.app」。打包过程不会自动删除或改动已安装的应用，仓库中的旧「内容工作台.app」也会保留。Bundle ID 及原有配置、数据库和项目目录保持不变。应用自带 Node.js、前后端资源和程序依赖，不依赖本机的 `~/xhsbj/` 或 Node.js；AI 功能仍需本机已有对应 CLI 并登录，或配置 API 服务。应用采用 ad-hoc 签名，未经过 Apple 开发者公证。
+**桌面应用**：构建产物位于 `dist/electron/<版本-提交-构建时间>/`。macOS 目录内含「图言.app」，Windows x64 目录内含 `Tuyan.exe`；各平台打包时也生成 ZIP。当前没有安装程序，包未签名或公证，Windows 实机尚未验收。原有配置、数据库和项目目录继续使用原位置；AI 功能仍需本机对应 CLI 已登录，或配置 API 服务，内置 Codex 登录与内置引擎属于下一批。
 
 **从源码启动**：需先安装 [Node.js](https://nodejs.org/)；使用 Claude 文字任务时，还需已登录 [Claude Code](https://claude.ai/code)（`claude` 命令可用）。
 
@@ -16,19 +16,19 @@
 # 安装依赖（首次）
 npm install
 
-# 启动（自动检查前端 build，打开浏览器）
-npm start
+# 构建并打开 Electron 开发窗口
+npm run build:desktop
+npm run dev:desktop
 ```
 
-根目录提供 **启动工作台.command** 双击入口。脚本已增加直连与超时处理，但此前双击失败的根因尚未定位，也未完成用户实机复验。
-
-从源码启动后，浏览器自动打开 `http://localhost:3722`；安装版在独立窗口内显示工作台。
+`npm start` 和根目录的「启动工作台.command」保留为旧浏览器入口；`scripts/pack-mac-app.sh` 保留为旧 Swift 应用打包入口。新桌面应用使用下方 Electron 构建命令。
 
 ## Architecture
 
 仓库单仓结构：
 
-- `server/` — Hono HTTP 后端（端口 3722），托管前端静态文件，暴露 REST API
+- `apps/desktop/` — Electron 主进程与隔离的窗口桥，负责窗口、原生目录选择和服务生命周期
+- `server/` — Hono HTTP 后端；桌面模式在 `utilityProcess` 中运行，使用本机动态端口和鉴权，浏览器模式仍使用端口 3722
 - `web/` — Vite + React 前端，build 产物在 `web/dist`
 - `packages/core/` — 所有业务逻辑（项目管理、翻译、视觉生成、导出），零 Electron 依赖
 - `vendor/baoyu-skills/` — vendored 上游 baoyu-image-gen / baoyu-imagine 脚本
@@ -57,11 +57,30 @@ npm run check
 # 测试
 npm test
 
-# 重新制作本机应用
-zsh scripts/pack-mac-app.sh
+# 桌面类型检查与定点测试
+npm run check:desktop
+npm run test:desktop
+
+# 构建并启动桌面开发窗口
+npm run build:desktop
+npm run dev:desktop
+
+# macOS 目录包与 ZIP（架构默认随构建主机）
+npm run package:desktop:mac
+
+# Windows x64 目录包与 ZIP
+npm run package:desktop:win
 ```
 
 ## Current Status
+
+V7 第一批 Electron 迁移的代码已落地：本地服务由 `utilityProcess` 承载，窗口隔离 Node.js，桥接仅允许顶层页面调用，鉴权 Cookie 仅发送到精确服务地址，弹窗默认拒绝。退出时先停止接收任务，再取消本进程持有的任务、等待回调，最后关闭 SQLite；原数据保持原位置。
+
+本批相关自动测试 18 项、桌面定点检查 8 项、窗口桥定点检查 7 项、对应类型检查与 `npm run check` 通过，独立安全与生命周期局部复核无新增阻断。真实 Electron 44.5.1 / Node.js 24.21 环境已验证 SQLite、服务初始化、网页与健康检查返回 200，服务停止后监听关闭且数据保留；macOS、Windows 目录包曾构建成功，正式提交后的最终包与 ZIP 待制作。
+
+macOS 开发应用已实际启动，并读取旧项目与自有原生验收会话的命令输出。界面操作受本机窗口状态阻断，图片显示、目录对话框与退出重开尚未复验；Windows 实机未验。额外的严格后端类型检查仍受 `system.ts` 中两处既有不存在方法引用阻断。可选 vendored Markdown／排版工具原有依赖缺口未修复，内置 HTML 功能待界面验证，不能据此认为全部上游工具可用。内置 Codex 登录与引擎属于第二批，融景、知发接入后置，GitHub 仅纳入基础服务设计。
+
+### V6 旧阶段交付与已知限制
 
 V5 的 P4 界面改造和 P5 功能已交付。V6 会话工作台已交付，进入日常试用：创作会话复用 Codex 本机任务与日志；成品历史可按工具筛选、继续编辑内容并确认成品；内容工具保留，独立 AI 出图与发布入口从导航中隐藏；设置中可管理模板，13 张模板预览已完成。手动做图输入支持逐项选择已有文本或确认成品，制作要求紧邻输入框，并显示本机 Codex 状态。Echo 的三个固定范围只读 MCP 工具已完成，微信桥尚未重启或部署。
 
@@ -71,7 +90,7 @@ V6 的 130 项自动测试与 2 项会话路由测试通过，`npm run check`、
 
 原生会话能力扩展仍在施工：长历史按原生轮次分页，长单轮详情按需整读后在界面分块；新建线程显式使用 `historyMode: paginated`，旧 `legacy` 会话缺失的工具记录无法恢复，图言不另造日志。`656492a` 已推送并安装，包与安装文件一致，严格签名检查通过。用户解锁后原生主界面正常显示；自有分页会话的命令卡展开可见 `printf` 标记，图片卡点击后显示蓝圆 PNG，长会话「检查项目进度与方案复杂度」首屏加载完成，点击「读取更早记录」从 938 条增至 1893 条，界面保持 80 条窗口。另一轮 GUI 测试显示命令从进行中到已结束，随后助手完成。多段 `printf` 最终只保留 2／3 行；直接读取原生 `thread/turns/list` 也缺同一行，`readPage` 与其一致，这是本机原生历史接口的已知限制，不能当作图言前端修复完成。Echo 侧新增补丁仍待本轮四文件授权，尚未应用。
 
-旧记录中的 `normalize` 与 `baoyu-format-markdown` / `unified` 疑点待实际使用确认，不能据此认定当前整理功能失败。第三方出图中转站是可选路径，真实生图尚未验证；Codex 出图路径已有真实出图记录。
+可选 vendored Markdown／排版工具的依赖缺口仍保留。第三方出图中转站是可选路径，真实生图尚未验证；旧 Codex 出图路径已有真实出图记录。
 
 ## Docs
 

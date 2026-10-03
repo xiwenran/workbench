@@ -21,7 +21,7 @@ import { createSkillCliRunner, shellQuote } from "./skill-cli-runner.js";
 import { listVisualCatalogs as listVisualCatalogDescriptors } from "./skill-catalog-registry.js";
 import { SKILL_SCHEMAS } from "./skill-schemas/index.js";
 import { SettingsStore } from "./settings-store.js";
-import { executeShellCommand } from "./system-shell.js";
+import { createShellExecutor, executeShellCommand } from "./system-shell.js";
 import { TaskEngine } from "./task-engine.js";
 import { TranslationWorkflow } from "./translation-workflow.js";
 import type {
@@ -298,6 +298,9 @@ export class WorkbenchService {
   #imageProviders: Record<string, ImageProvider>;
   #imagineRunner?: ImagineRunner;
   #shellExec: typeof executeShellCommand;
+  #disposeShell?: () => Promise<void>;
+  #providers = new Set<ChatProvider | ImageProvider>();
+  #stopping?: Promise<void>;
   #decryptApiKey?: (encrypted: string) => string;
   #environmentCandidates?: WorkbenchServiceOptions["environmentCandidates"];
 
@@ -318,10 +321,40 @@ export class WorkbenchService {
     this.#fetchUrl = options.fetchUrl;
     this.#chatProviders = options.chatProviders ?? {};
     this.#imageProviders = options.imageProviders ?? {};
+    for (const provider of [...Object.values(this.#chatProviders), ...Object.values(this.#imageProviders)]) {
+      if (provider.dispose) this.#providers.add(provider);
+    }
     this.#imagineRunner = options.imagineRunner;
-    this.#shellExec = options.shellExec ?? executeShellCommand;
+    const executor = options.shellExec ? undefined : createShellExecutor();
+    this.#shellExec = options.shellExec ?? executor!.execute;
+    this.#disposeShell = executor?.dispose;
     this.#decryptApiKey = options.decryptApiKey;
     this.#environmentCandidates = options.environmentCandidates;
+  }
+
+  dispose(): Promise<void> {
+    if (this.#stopping) return this.#stopping;
+    this.#taskEngine.stopAccepting();
+    return this.#stopping = (async () => {
+      await Promise.all([this.#disposeShell?.(), ...[...this.#providers].map((provider) => provider.dispose?.())]);
+      await this.#taskEngine.drain();
+      this.#providers.clear();
+      this.#projectStore.dispose();
+    })();
+  }
+
+  #createChatProvider(config: Parameters<typeof createChatProvider>[0]): ChatProvider {
+    if (this.#stopping) throw new Error("工作台正在关闭");
+    const provider = createChatProvider(config);
+    if (provider.dispose) this.#providers.add(provider);
+    return provider;
+  }
+
+  #createImageProvider(config: Parameters<typeof createImageProvider>[0]): ImageProvider {
+    if (this.#stopping) throw new Error("工作台正在关闭");
+    const provider = createImageProvider(config);
+    if (provider.dispose) this.#providers.add(provider);
+    return provider;
   }
 
   /** 解密单个 apiKey —— 若未配置 decryptApiKey 则直接返回原值（兼容测试环境）*/
@@ -632,7 +665,7 @@ export class WorkbenchService {
       (() => {
         const config = settings.providers.find((item) => item.id === input.providerId);
         return config
-          ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
           : undefined;
       })();
 
@@ -710,7 +743,7 @@ export class WorkbenchService {
       (resolvedProviderId ? this.#imageProviders[resolvedProviderId] : undefined) ??
       (() => {
         return resolvedImageProviderConfig
-          ? createImageProvider({
+          ? this.#createImageProvider({
               ...resolvedImageProviderConfig,
               apiKey: this.#resolveKey(resolvedImageProviderConfig.apiKey)
             })
@@ -843,7 +876,7 @@ export class WorkbenchService {
     const imageProvider =
       this.#imageProviders[input.providerId] ??
       (resolvedImageProviderConfig
-        ? createImageProvider({
+        ? this.#createImageProvider({
             ...resolvedImageProviderConfig,
             apiKey: this.#resolveKey(resolvedImageProviderConfig.apiKey)
           })
@@ -910,7 +943,7 @@ export class WorkbenchService {
     const imageProvider =
       (providerId ? this.#imageProviders[providerId] : undefined) ??
       (providerConfig
-        ? createImageProvider({
+        ? this.#createImageProvider({
             ...providerConfig,
             apiKey: this.#resolveKey(providerConfig.apiKey)
           })
@@ -1004,7 +1037,7 @@ export class WorkbenchService {
     const providerConfig = settings.imageProviders.find((item) => item.id === providerId);
     const imageProvider =
       (providerId ? this.#imageProviders[providerId] : undefined) ??
-      (providerConfig ? createImageProvider({ ...providerConfig, apiKey: this.#resolveKey(providerConfig.apiKey) }) : undefined);
+      (providerConfig ? this.#createImageProvider({ ...providerConfig, apiKey: this.#resolveKey(providerConfig.apiKey) }) : undefined);
     if (!providerId || !imageProvider) throw new Error("未找到可用的出图服务");
 
     const frontmatter = parseFrontmatter(markdown);
@@ -1129,7 +1162,7 @@ export class WorkbenchService {
             (() => {
               const config = settings.providers.find((item) => item.id === providerId);
               return config
-                ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+                ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
                 : undefined;
             })()
           : undefined;
@@ -1314,11 +1347,13 @@ export class WorkbenchService {
     const nextRoot = settings.projectRoot || this.#defaultProjectsRoot;
 
     if (nextRoot !== this.#projectStoreRoot) {
-      this.#projectStoreRoot = nextRoot;
-      this.#projectStore = new ProjectStore({
+      const nextStore = new ProjectStore({
         appDataDir: this.#appDataDir,
         projectsRoot: nextRoot
       });
+      this.#projectStore.dispose();
+      this.#projectStoreRoot = nextRoot;
+      this.#projectStore = nextStore;
     }
 
     return this.#projectStore;
@@ -1677,7 +1712,7 @@ export class WorkbenchService {
       (() => {
         const config = settings.providers.find((item) => item.id === providerId);
         return config
-          ? createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
+          ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) })
           : undefined;
       })();
 

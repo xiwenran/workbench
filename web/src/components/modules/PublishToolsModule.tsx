@@ -163,8 +163,9 @@ function PlatformTool(props: {
     }
   }
 
-  function handleOpenEditor() {
-    window.open(tool.editorUrl, "_blank", "noopener,noreferrer");
+  async function handleOpenEditor() {
+    try { await workbenchApi.openExternal(tool.editorUrl); }
+    catch (cause) { props.onError(cause instanceof Error ? cause.message : String(cause)); }
   }
 
   return (

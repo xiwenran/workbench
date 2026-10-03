@@ -4,6 +4,26 @@ import assert from "node:assert/strict";
 import { createSkillCliRunner } from "./skill-cli-runner.js";
 import { BAOYU_IMAGINE_SKILL_SCHEMA } from "./skill-schemas/baoyu-imagine.js";
 
+test("打包 CLI 使用 main.js 与结构化参数，只给所属 Electron 子任务注入 RunAsNode", async () => {
+  const priorPackaged = process.env["CONTENT_WORKBENCH_PACKAGED"];
+  const priorNode = process.env["CONTENT_WORKBENCH_NODE_PATH"];
+  process.env["CONTENT_WORKBENCH_PACKAGED"] = "1";
+  process.env["CONTENT_WORKBENCH_NODE_PATH"] = "/application/Electron";
+  try {
+    let invocation: import("./skill-cli-runner.js").SkillCliShellInvocation | undefined;
+    const runner = createSkillCliRunner({ workspaceRoot: "/resources", execLike: async (value) => { invocation = value; return "{}"; } });
+    await runner.run({ schema: BAOYU_IMAGINE_SKILL_SCHEMA, projectId: "p", outputDir: "/project/out", params: { "--prompt-file": "/project/a ' &.txt" } });
+    assert.equal(invocation?.executable, "/application/Electron");
+    assert.equal(invocation?.args?.[0], "/resources/vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.js");
+    assert.ok(invocation?.args?.includes("/project/a ' &.txt"));
+    assert.deepEqual(invocation?.env, { ELECTRON_RUN_AS_NODE: "1" });
+    assert.doesNotMatch(invocation?.cmd ?? "", /--import|tsx/);
+  } finally {
+    if (priorPackaged === undefined) delete process.env["CONTENT_WORKBENCH_PACKAGED"]; else process.env["CONTENT_WORKBENCH_PACKAGED"] = priorPackaged;
+    if (priorNode === undefined) delete process.env["CONTENT_WORKBENCH_NODE_PATH"]; else process.env["CONTENT_WORKBENCH_NODE_PATH"] = priorNode;
+  }
+});
+
 test("createSkillCliRunner builds the vendored baoyu imagine command and extracts output paths", async () => {
   let invocation:
     | {

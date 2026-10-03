@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { createShellExecutor } from "./system-shell.js";
 
 import type { ChatProvider, ChatRequest, ChatResponse, ProviderSecretConfig } from "./types.js";
 
@@ -62,7 +63,9 @@ function buildSystemPrompt(
 }
 
 export function createCodexCliProvider(config: ProviderSecretConfig): ChatProvider {
+  const executor = createShellExecutor();
   return {
+    dispose: executor.dispose,
     async chat(input: ChatRequest): Promise<ChatResponse> {
       const codexBin = resolveCodexBin();
       const model = config.model?.trim();
@@ -88,13 +91,19 @@ export function createCodexCliProvider(config: ProviderSecretConfig): ChatProvid
         combinedPrompt
       ];
 
-      const result = spawnSync(codexBin, args, {
+      let result: Awaited<ReturnType<typeof executor.executeResult>>;
+      try {
+        result = await executor.executeResult({
+        cmd: "", executable: codexBin, args,
         env: process.env,
         cwd: os.tmpdir(),
-        encoding: "utf8",
-        timeout: 120000,
-        input: "" // 避免 codex 在无 TTY 时挂起等待 stdin
-      });
+        timeoutMs: 120000,
+        maxBuffer: 1024 * 1024
+        });
+      } catch (error) {
+        try { fs.unlinkSync(outFile); } catch { /* 本次临时输出尚未生成。 */ }
+        throw error;
+      }
 
       let text: string | undefined;
       try {

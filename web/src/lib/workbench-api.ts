@@ -19,6 +19,9 @@ import type { AppSettings, ProjectRecord } from "@core/types.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
+import { getNativeBridge, installNativeExternalLinks } from "./native-bridge.js";
+
+installNativeExternalLinks();
 import type {
   PickedSourceFile,
   PickedDirectory,
@@ -413,6 +416,8 @@ export const workbenchApi = {
    * 网页版通过后端 /api/system/reveal-path 实现
    */
   async revealPath(filePath: string): Promise<void> {
+    const native = getNativeBridge();
+    if (native) return native.revealPath(filePath);
     await api<{ ok: boolean }>("POST", "/api/system/reveal-path", { filePath });
   },
 
@@ -421,6 +426,8 @@ export const workbenchApi = {
    * 网页版直接用 window.open（浏览器原生支持）
    */
   async openExternal(url: string): Promise<void> {
+    const native = getNativeBridge();
+    if (native) return native.openExternal(url);
     window.open(url, "_blank", "noopener,noreferrer");
   },
 
@@ -451,6 +458,11 @@ export const workbenchApi = {
    * 个人自用场景下路径是本机固定路径，直接输入即可。
    */
   async pickProjectDirectory(): Promise<PickedDirectory | null> {
+    const native = getNativeBridge();
+    if (native) {
+      const path = await native.selectDirectory();
+      return path === null ? null : { path };
+    }
     // 尝试使用 File System Access API
     if ("showDirectoryPicker" in window) {
       try {

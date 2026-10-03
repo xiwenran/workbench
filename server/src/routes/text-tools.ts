@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { WorkbenchService } from "../../../../packages/core/src/workbench-service.js";
+import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
 /**
  * 文字工具组（P4-3）路由

@@ -32,7 +32,7 @@ function vendoredSkillRoot(workspaceRoot: string, skillName: VendoredSkillName) 
 }
 
 export function getVendoredSkillEntry(workspaceRoot: string, skillName: VendoredSkillName) {
-  return path.join(vendoredSkillRoot(workspaceRoot, skillName), "scripts/main.ts");
+  return path.join(vendoredSkillRoot(workspaceRoot, skillName), process.env["CONTENT_WORKBENCH_PACKAGED"] === "1" ? "scripts/main.js" : "scripts/main.ts");
 }
 
 export function getVendoredBaoyuImageGenEntry(workspaceRoot: string) {

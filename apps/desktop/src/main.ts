@@ -1,0 +1,95 @@
+import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender, readyMessage } from "./security.js";
+import { stopService } from "./lifecycle.js";
+
+const dist = path.dirname(fileURLToPath(import.meta.url));
+let window: BrowserWindow | undefined;
+let service: Electron.UtilityProcess | undefined;
+let serviceExited = false;
+let origin: string | undefined;
+let nonce = "";
+let quitting = false;
+let startupTimer: NodeJS.Timeout | undefined;
+
+app.setName("图言");
+function errorPage(message: string): void {
+  origin = undefined;
+  nonce = "";
+  const safe = message.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  void window?.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>图言</title><style>body{font:16px system-ui;background:#f8f7f4;padding:64px;color:#34312d}h1{font-size:24px}p{line-height:1.8;white-space:pre-wrap}</style><h1>图言暂时无法启动</h1><p>${safe}</p><p>请关闭应用后重新打开。</p>`)}`).then(() => window?.show());
+}
+
+function assertSender(event: Electron.IpcMainInvokeEvent): void {
+  if (!window || !isTrustedSender(event, window.webContents, origin)) throw new Error("来源不受信任");
+}
+
+ipcMain.handle("tuyan:select-directory", async (event) => {
+  assertSender(event);
+  const result = await dialog.showOpenDialog(window!, { title: "选择内容项目文件夹", properties: ["openDirectory", "createDirectory"] });
+  return result.canceled ? null : result.filePaths[0] ?? null;
+});
+ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
+ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender(event); shell.showItemInFolder(absoluteFilePath(filePath)); });
+
+async function start(): Promise<void> {
+  const resourceRoot = path.join(app.getAppPath(), "resources");
+  const appData = process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
+  window = new BrowserWindow({ title: "图言", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
+    icon: path.join(resourceRoot, "web/dist/branding/tuyan-icon.png"),
+    webPreferences: { preload: path.join(dist, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, partition: "tuyan-workbench" },
+  });
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  // Cookie 的隔离单位是主机而非端口，仅向本服务精确 origin 发送。
+  window.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
+    callback({ requestHeaders: headersForServiceOrigin(details.requestHeaders, details.url, origin) });
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const guardNavigation = (event: Electron.Event, url: string) => {
+    let local = false;
+    try { local = !!origin && new URL(url).origin === origin; } catch { /* 地址无效时阻断。 */ }
+    if (!local) event.preventDefault();
+  };
+  window.webContents.on("will-navigate", guardNavigation);
+  window.webContents.on("will-redirect", guardNavigation);
+  window.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  window.webContents.on("render-process-gone", () => { if (!quitting) errorPage("界面进程已退出。"); });
+  window.on("closed", () => { window = undefined; app.quit(); });
+  startupTimer = setTimeout(() => { errorPage("本地服务启动超时。"); void (service && !serviceExited && stopService(service)); }, 30000);
+  service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "图言本地服务", stdio: "pipe", env: {
+    ...process.env, CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
+    CONTENT_WORKBENCH_APP_DATA_DIR: appData,
+    CONTENT_WORKBENCH_PROJECTS_ROOT: path.join(app.getPath("documents"), "内容工作台"),
+    CONTENT_WORKBENCH_WORKSPACE_ROOT: resourceRoot,
+    CONTENT_WORKBENCH_WEB_ROOT: path.join(resourceRoot, "web/dist"),
+  } });
+  service.stdout?.on("data", (chunk) => console.log(String(chunk).trimEnd()));
+  service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));
+  service.on("message", (value) => {
+    if (quitting) return;
+    if (value?.type === "error") { clearTimeout(startupTimer); errorPage(String(value.message)); return; }
+    if (value?.type !== "ready") return;
+    try {
+      const ready = readyMessage(value);
+      origin = ready.origin; nonce = ready.sessionToken;
+      clearTimeout(startupTimer);
+      const readyOrigin = origin;
+      void window?.webContents.session.cookies.set({ url: readyOrigin, name: `tuyan_session_${new URL(readyOrigin).port}`, value: nonce, httpOnly: true, sameSite: "strict", secure: false, path: "/" })
+        .then(() => window?.loadURL(readyOrigin))
+        .then(() => { window?.show(); console.log("TUYAN_DESKTOP_READY", readyOrigin); })
+        .catch((error) => errorPage(`界面加载失败：${error.message}`));
+    } catch (error) { errorPage(String(error)); }
+  });
+  service.on("exit", (code) => { serviceExited = true; clearTimeout(startupTimer); if (!quitting) errorPage(`本地服务已退出（${code}）。`); });
+}
+
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  event.preventDefault(); quitting = true; clearTimeout(startupTimer);
+  void (service && !serviceExited ? stopService(service) : Promise.resolve()).finally(() => app.quit());
+});
+app.on("window-all-closed", () => app.quit());
+void app.whenReady().then(start).catch((error) => { if (window) errorPage(String(error)); else { dialog.showErrorBox("图言无法启动", String(error)); app.quit(); } });

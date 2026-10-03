@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { createShellExecutor } from "./system-shell.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,7 +52,9 @@ function buildInstruction(prompt: string, size: string | undefined, targetPath: 
 }
 
 export function createCodexImageProvider(config: ImageProviderSecretConfig): ImageProvider {
+  const executor = createShellExecutor();
   return {
+    dispose: executor.dispose,
     async generate(input): Promise<ImageGenerateResult> {
       const codexBin = resolveCodexBin();
       const model = config.model?.trim();
@@ -75,22 +77,22 @@ export function createCodexImageProvider(config: ImageProviderSecretConfig): Ima
         instruction
       ];
 
-      const result = spawnSync(codexBin, args, {
+      let result: Awaited<ReturnType<typeof executor.executeResult>>;
+      try {
+        result = await executor.executeResult({
+        cmd: "", executable: codexBin, args,
         env: process.env,
         cwd: workDir,
-        encoding: "utf8" as const,
-        timeout: DEFAULT_TIMEOUT_MS,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
         maxBuffer: 64 * 1024 * 1024,
-        input: ""
-      });
+        });
+      } catch (error) {
+        cleanup(workDir);
+        throw new Error(`Codex CLI 未安装或调用失败: ${error instanceof Error ? error.message : String(error)}`);
+      }
 
       const stdout = result.stdout ?? "";
       const stderr = result.stderr ?? "";
-
-      if (result.error) {
-        cleanup(workDir);
-        throw new Error(`Codex CLI 未安装或调用失败: ${result.error.message}`);
-      }
 
       if (result.status !== 0) {
         cleanup(workDir);

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { WorkbenchService } from "../../../../packages/core/src/workbench-service.js";
+import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
 export function createBootstrapRouter(svc: WorkbenchService) {
   const app = new Hono();

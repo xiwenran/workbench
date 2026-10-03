@@ -1,0 +1,41 @@
+/** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
+export interface TuyanDesktopBridge {
+  selectDirectory(): Promise<string | null>;
+  openExternal(url: string): Promise<void>;
+  revealPath(filePath: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    readonly tuyanDesktop?: Readonly<TuyanDesktopBridge>;
+  }
+}
+
+export function getNativeBridge(): Readonly<TuyanDesktopBridge> | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (window.top !== window) return undefined;
+  // preload 只为本机服务启用；实际调用仍由主进程核对窗口、主 frame 和来源。
+  if (window.location.protocol !== "http:" || window.location.hostname !== "127.0.0.1" || !window.location.port) {
+    return undefined;
+  }
+  return window.tuyanDesktop;
+}
+
+/** 仅桌面顶层文档把外部网页链接交给系统浏览器；本地导航和下载保持原样。 */
+export function installNativeExternalLinks(): (() => void) | undefined {
+  const native = getNativeBridge();
+  if (!native) return undefined;
+  const onClick = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button > 0) return;
+    const anchor = (event.target as Element | null)?.closest?.("a[href]");
+    if (!anchor || anchor.hasAttribute("download")) return;
+    let url: URL;
+    try { url = new URL(anchor.getAttribute("href")!, window.location.href); }
+    catch { return; }
+    if (!["http:", "https:"].includes(url.protocol) || url.origin === window.location.origin) return;
+    event.preventDefault();
+    void native.openExternal(url.href).catch(() => window.alert("无法打开外部页面，请稍后重试。"));
+  };
+  window.document.addEventListener("click", onClick);
+  return () => window.document.removeEventListener("click", onClick);
+}

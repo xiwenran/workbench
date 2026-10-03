@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
 import { resolveCodexBin } from "./codex-cli-provider.js";
+import { stopOwnedProcess } from "./owned-process.js";
 import type { ConversationEvent } from "./conversation-types.js";
 
 type RpcResponse = { id: number | string; result?: unknown; error?: { code?: number; message?: string } };
@@ -61,6 +62,8 @@ export class CodexConversationClient extends EventEmitter {
   #approvals = new Map<string, { id: number | string; threadId?: string; method: string; params: Record<string, unknown>; connectionNonce: string }>();
   #connectionNonce?: string;
   #disposed = false;
+  #owned = new Set<ChildProcessWithoutNullStreams>();
+  #stopping?: Promise<void>;
 
   async connect(): Promise<void> {
     if (this.#connecting) return this.#connecting;
@@ -73,7 +76,10 @@ export class CodexConversationClient extends EventEmitter {
   async #open(): Promise<void> {
     const childEnv = { ...process.env };
     delete childEnv["TUYAN_SESSION_TOKEN"];
-    const child = spawn(resolveCodexBin(), ["app-server", "--stdio"], { stdio: ["pipe", "pipe", "pipe"], env: childEnv });
+    const child = spawn(resolveCodexBin(), ["app-server", "--stdio"], {
+      stdio: ["pipe", "pipe", "pipe"], env: childEnv, detached: process.platform !== "win32", windowsHide: true
+    });
+    this.#owned.add(child);
     this.#child = child;
     const connectionNonce = randomUUID();
     this.#connectionNonce = connectionNonce;
@@ -105,6 +111,7 @@ export class CodexConversationClient extends EventEmitter {
     child.on("error", (error) => { if (this.#child === child) this.#fail(error); });
     child.on("exit", (code, signal) => {
       if (this.#child === child) this.#fail(new Error(`Codex app-server 已退出（${signal ?? code}）`));
+      if (!this.#disposed) void stopOwnedProcess(child).then(() => this.#owned.delete(child), (error) => this.emit("diagnostic", String(error)));
     });
     try {
       await this.#requestRaw("initialize", {
@@ -113,7 +120,8 @@ export class CodexConversationClient extends EventEmitter {
       }, 30_000);
       this.#write({ method: "initialized" });
     } catch (error) {
-      child.kill();
+      await stopOwnedProcess(child);
+      this.#owned.delete(child);
       this.#fail(error instanceof Error ? error : new Error(String(error)));
       throw error;
     }
@@ -248,9 +256,10 @@ export class CodexConversationClient extends EventEmitter {
     this.respond(threadId, requestId, result, connectionNonce);
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
+    if (this.#stopping) return this.#stopping;
     this.#disposed = true;
-    this.#child?.kill();
     this.#fail(new Error("Codex 会话客户端已关闭"));
+    return this.#stopping = Promise.all([...this.#owned].map(stopOwnedProcess)).then(() => { this.#owned.clear(); });
   }
 }

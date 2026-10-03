@@ -664,5 +664,5 @@ export class ConversationService {
     return () => { listeners.delete(listener); if (!listeners.size) this.#eventListeners.delete(threadId); };
   }
 
-  dispose(): void { this.client.dispose(); }
+  dispose(): Promise<void> { return this.client.dispose(); }
 }

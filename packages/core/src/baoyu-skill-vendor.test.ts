@@ -4,6 +4,19 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+test("打包资源入口为 main.js，开发资源仍为 main.ts", async () => {
+  const { getVendoredSkillEntry } = await import("./baoyu-skill-vendor.js");
+  const prior = process.env["CONTENT_WORKBENCH_PACKAGED"];
+  try {
+    process.env["CONTENT_WORKBENCH_PACKAGED"] = "1";
+    assert.equal(getVendoredSkillEntry("/resources", "baoyu-imagine"), "/resources/vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.js");
+    delete process.env["CONTENT_WORKBENCH_PACKAGED"];
+    assert.equal(getVendoredSkillEntry("/workspace", "baoyu-imagine"), "/workspace/vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.ts");
+  } finally {
+    if (prior === undefined) delete process.env["CONTENT_WORKBENCH_PACKAGED"]; else process.env["CONTENT_WORKBENCH_PACKAGED"] = prior;
+  }
+});
+
 import {
   getVendoredBaoyuImageGenStatus,
   getVendoredBaoyuImageGenEntry,

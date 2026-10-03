@@ -1,6 +1,113 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { workbenchApi } from "./workbench-api";
+import type { TuyanDesktopBridge } from "./native-bridge.js";
+import { installNativeExternalLinks } from "./native-bridge.js";
+import { parseHTML } from "linkedom";
+
+function installWindow(value: object): () => void {
+  if (!("top" in value)) Object.defineProperty(value, "top", { value });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value });
+  return () => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  };
+}
+
+test("桌面路径使用原生目录与系统打开能力，bootstrap 保留同源请求", async () => {
+  const calls: string[] = [];
+  const bridge: TuyanDesktopBridge = {
+    selectDirectory: async () => "C:\\内容项目",
+    openExternal: async (url) => { calls.push(url); },
+    revealPath: async (path) => { calls.push(path); }
+  };
+  const restoreWindow = installWindow({
+    location: new URL("http://127.0.0.1:48231"), tuyanDesktop: bridge
+  });
+  const fetchMock = mock.method(globalThis, "fetch", async () => new Response("{}"));
+  try {
+    assert.deepEqual(await workbenchApi.pickProjectDirectory(), { path: "C:\\内容项目" });
+    await workbenchApi.openExternal("https://example.com");
+    await workbenchApi.revealPath("C:\\内容项目\\结果.pptx");
+    assert.equal(fetchMock.mock.calls.length, 0);
+    await workbenchApi.bootstrap();
+    assert.equal(fetchMock.mock.calls[0]!.arguments[0], "/api/bootstrap");
+    assert.deepEqual(calls, ["https://example.com", "C:\\内容项目\\结果.pptx"]);
+    bridge.selectDirectory = async () => null;
+    assert.equal(await workbenchApi.pickProjectDirectory(), null);
+    bridge.selectDirectory = async () => { throw new Error("目录选择失败"); };
+    await assert.rejects(workbenchApi.pickProjectDirectory(), /目录选择失败/);
+  } finally {
+    fetchMock.mock.restore();
+    restoreWindow();
+  }
+});
+
+test("桌面顶层外链点击经桥打开，本地下载和锚点保持原样，子 frame 不安装", async () => {
+  const { document } = parseHTML('<html><body><a id="external" href="https://example.com/verify" target="_blank"><span>验证</span></a><a id="download" href="https://example.com/file" download>下载</a><a id="local" href="/api/files/one" target="_blank">本地</a><a id="anchor" href="#details">锚点</a></body></html>');
+  const opened: string[] = [];
+  const host = {
+    location: new URL("http://127.0.0.1:48231"), document,
+    tuyanDesktop: { openExternal: async (url: string) => { opened.push(url); } }
+  };
+  const restoreWindow = installWindow(host);
+  const uninstall = installNativeExternalLinks();
+  try {
+    function click(selector: string) {
+      const event = new document.defaultView!.Event("click", { bubbles: true, cancelable: true });
+      document.querySelector(selector)!.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+    assert.equal(click("#external span"), true);
+    assert.equal(click("#download"), false);
+    assert.equal(click("#local"), false);
+    assert.equal(click("#anchor"), false);
+    assert.deepEqual(opened, ["https://example.com/verify"]);
+  } finally {
+    uninstall?.();
+    restoreWindow();
+  }
+  const restoreFrame = installWindow({ ...host, top: {} });
+  try { assert.equal(installNativeExternalLinks(), undefined); }
+  finally { restoreFrame(); }
+});
+
+test("浏览器与 Swift 无桥入口保留网页打开和目录输入", async () => {
+  const opened: string[] = [];
+  const restoreWindow = installWindow({
+    location: new URL("http://localhost:3722"),
+    open: (url: string) => { opened.push(url); }
+  });
+  const previousPrompt = Object.getOwnPropertyDescriptor(globalThis, "prompt");
+  Object.defineProperty(globalThis, "prompt", { configurable: true, value: () => "/workspace/内容项目" });
+  const fetchMock = mock.method(globalThis, "fetch", async () => new Response('{"ok":true}'));
+  try {
+    assert.deepEqual(await workbenchApi.pickProjectDirectory(), { path: "/workspace/内容项目" });
+    await workbenchApi.openExternal("https://example.com");
+    await workbenchApi.revealPath("/workspace/内容项目");
+    assert.deepEqual(opened, ["https://example.com"]);
+    assert.equal(fetchMock.mock.calls[0]!.arguments[0], "/api/system/reveal-path");
+  } finally {
+    fetchMock.mock.restore();
+    restoreWindow();
+    if (previousPrompt) Object.defineProperty(globalThis, "prompt", previousPrompt);
+    else Reflect.deleteProperty(globalThis, "prompt");
+  }
+});
+
+test("外部网页上的同名桥不会触发宿主能力", async () => {
+  const opened: string[] = [];
+  const restoreWindow = installWindow({
+    location: new URL("https://example.com"),
+    tuyanDesktop: { openExternal: () => { throw new Error("来源错误"); } },
+    open: (url: string) => { opened.push(url); }
+  });
+  try {
+    await workbenchApi.openExternal("https://example.org");
+    assert.deepEqual(opened, ["https://example.org"]);
+  } finally { restoreWindow(); }
+});
 
 test("createProject should unwrap { project } response", async () => {
   const expectedProject = {
