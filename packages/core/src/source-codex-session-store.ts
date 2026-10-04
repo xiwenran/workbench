@@ -282,7 +282,7 @@ export class SourceCodexSessionStore {
   }
 
   async withSnapshot<T>(sourceKey: string, expected: string, temporaryRoot: string,
-    consume: (snapshot: { path: string; source: SourceCodexSession; sha256: string }) => Promise<T>): Promise<T> {
+    consume: (snapshot: { path: string; source: SourceCodexSession; sha256: string; originalHistoryMode: "legacy" | "paginated" }) => Promise<T>): Promise<T> {
     const entry = this.#entry(sourceKey, expected);
     const { handle, stat } = await this.#open(entry.file);
     let directory: string | undefined; let output: FileHandle | undefined;
@@ -293,6 +293,7 @@ export class SourceCodexSessionStore {
       const snapshot = path.join(directory, "source.jsonl");
       output = await fs.open(snapshot, "wx", 0o600);
       const hash = createHash("sha256"); let offset = 0; let completed = false; let lastStarted: string | undefined;
+      let originalHistoryMode: "legacy" | "paginated" = "legacy";
       const active = new Set<string>();
       while (offset < stat.size) {
         const line = await this.#line(handle, offset, stat.size);
@@ -311,14 +312,25 @@ export class SourceCodexSessionStore {
           active.delete(payload.turn_id); completed = true;
         }
         if (row.type === "event_msg" && ["turn_aborted", "task_interrupted", "task_failed"].includes(String(payload.type))) completed = false;
-        hash.update(line.bytes); await output.writeFile(line.bytes); offset = line.next;
+        hash.update(line.bytes);
+        let snapshotBytes = line.bytes;
+        if (offset === 0) {
+          if (payload.history_mode !== undefined && payload.history_mode !== "legacy" && payload.history_mode !== "paginated") {
+            throw new SourceCodexSessionError("来源历史模式暂未支持，无法按日志导入", 409);
+          }
+          originalHistoryMode = payload.history_mode === "paginated" ? "paginated" : "legacy";
+          // 仅适配自产副本首行的读取模式；来源哈希按原字节计算，正文和其他元数据保留。
+          if (originalHistoryMode === "paginated") snapshotBytes = Buffer.from(JSON.stringify({ ...row,
+            payload: { ...payload, history_mode: "legacy" } }) + "\n");
+        }
+        await output.writeFile(snapshotBytes); offset = line.next;
       }
       if (active.size || !completed) throw new SourceCodexSessionError("来源最后回合未完成，请在原入口完成后再导入", 409);
       if (revision(await handle.stat()) !== expected || revision((await fs.stat(entry.file))) !== expected) {
         throw new SourceCodexSessionError("来源在快照期间发生变化，请重新选择", 409);
       }
       await output.close(); output = undefined;
-      return await consume({ path: snapshot, source: entry.source, sha256: hash.digest("hex") });
+      return await consume({ path: snapshot, source: entry.source, sha256: hash.digest("hex"), originalHistoryMode });
     } finally {
       await handle.close(); await output?.close();
       // 仅清理本调用以随机目录和 wx 创建的临时副本，不触及来源。

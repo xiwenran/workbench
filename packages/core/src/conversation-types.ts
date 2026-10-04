@@ -7,7 +7,7 @@ export interface ConversationLink {
   createdAt: string;
   taskId?: string;
   workflowKind?: "text" | "image";
-  source?: { threadId: string; sha256: string; cwd: string; importedAt: string };
+  source?: { threadId: string; sha256: string; cwd: string; importedAt: string; originalHistoryMode?: "legacy" | "paginated" };
 }
 
 export interface SourceCodexSession {

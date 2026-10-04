@@ -415,7 +415,8 @@ export class ConversationService {
         const importedAt = new Date().toISOString();
         const link: ConversationLink = { threadId: thread.id, cwd, createdAt: importedAt,
           ...(input.projectId ? { projectId: input.projectId } : {}),
-          source: { threadId: snapshot.source.threadId, sha256: snapshot.sha256, cwd: snapshot.source.cwd, importedAt } };
+          source: { threadId: snapshot.source.threadId, sha256: snapshot.sha256, cwd: snapshot.source.cwd, importedAt,
+            originalHistoryMode: snapshot.originalHistoryMode } };
         this.#links.set(thread.id, link);
         await this.#saveLinks();
         this.#loadedThreads.add(thread.id); this.#threadCwds.set(thread.id, cwd);

@@ -130,3 +130,27 @@ test("元数据列表分页与候选上限明确提示，不完整新用户消�
   const [source] = (await complete.store.list()).sources; assert.ok(source);
   await assert.rejects(complete.store.withSnapshot(source.sourceKey, source.revision, path.join(complete.root, "temp"), async () => {}), /最后回合未完成/);
 });
+
+test("分页来源仅在临时副本首行适配为legacy，原始SHA和其余元数据及正文bytes保持，未知模式拒绝", async () => {
+  const f = await fixture(); const original = Buffer.from(f.content); const newline = original.indexOf(10);
+  const header = JSON.parse(original.subarray(0, newline).toString("utf8")); header.payload.history_mode = "paginated";
+  header.payload.extra_fixture_metadata = { preserve: true };
+  const paginated = Buffer.concat([Buffer.from(JSON.stringify(header) + "\n"), original.subarray(newline + 1)]);
+  await fs.writeFile(f.file, paginated); const sourceSha = createHash("sha256").update(paginated).digest("hex");
+  const [source] = (await f.store.list()).sources; assert.ok(source);
+  await f.store.withSnapshot(source.sourceKey, source.revision, path.join(f.root, "temp"), async (snapshot) => {
+    assert.equal(snapshot.originalHistoryMode, "paginated"); assert.equal(snapshot.sha256, sourceSha);
+    const bytes = await fs.readFile(snapshot.path); const boundary = bytes.indexOf(10);
+    const adapted = JSON.parse(bytes.subarray(0, boundary).toString("utf8"));
+    assert.deepEqual(adapted, { ...header, payload: { ...header.payload, history_mode: "legacy" } });
+    assert.deepEqual(bytes.subarray(boundary + 1), paginated.subarray(paginated.indexOf(10) + 1));
+  });
+  assert.deepEqual(await fs.readFile(f.file), paginated);
+  assert.equal(createHash("sha256").update(await fs.readFile(f.file)).digest("hex"), sourceSha);
+  header.payload.history_mode = "future_unknown";
+  await fs.writeFile(f.file, Buffer.concat([Buffer.from(JSON.stringify(header) + "\n"), original.subarray(newline + 1)]));
+  const [unknown] = (await f.store.list()).sources; assert.ok(unknown);
+  let consumed = false;
+  await assert.rejects(f.store.withSnapshot(unknown.sourceKey, unknown.revision, path.join(f.root, "temp"), async () => { consumed = true; }), /历史模式暂未支持/);
+  assert.equal(consumed, false); assert.deepEqual(await fs.readdir(path.join(f.root, "temp")), []);
+});
