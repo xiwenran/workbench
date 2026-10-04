@@ -21,6 +21,7 @@ export interface CodexNativeWorkflowOptions {
   generatedRoots: string[];
   timeoutMs?: number;
   onThreadStarted?(link: NativeWorkflowThreadLink): Promise<void> | void;
+  onImageCapabilityChanged?(): void;
 }
 type Item = { id?: string; type?: string; text?: string; phase?: string; status?: string; result?: string; savedPath?: string };
 type Turn = { id: string; status: string; items?: Item[]; error?: { message?: string } | null };
@@ -40,6 +41,12 @@ export class CodexNativeWorkflow {
   #active = new Map<string, { turnId?: string; cancel: (error: Error) => void }>();
   #disposed = false;
   constructor(readonly options: CodexNativeWorkflowOptions) {}
+
+  #setImageCapability(capability: CodexNativeWorkflow["imageCapability"]): void {
+    if (this.imageCapability === capability) return;
+    this.imageCapability = capability;
+    this.options.onImageCapabilityChanged?.();
+  }
 
   async #run(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
     if (this.#disposed) throw new Error("原生工作流已关闭");
@@ -136,7 +143,7 @@ export class CodexNativeWorkflow {
     const items = await this.#run(`Use the native image generation tool to create the requested raster image. Return the generated image.\n\n${prompt}`, "image", scope);
     const item = items.find((entry) => entry.type === "imageGeneration" && entry.status === "completed");
     if (!item || (!item.result && !item.savedPath)) {
-      this.imageCapability = "unsupported";
+      this.#setImageCapability("unsupported");
       throw new Error("当前内置 Codex 未返回原生出图结果；图片能力尚不可用");
     }
     let bytes: Buffer;
@@ -163,7 +170,7 @@ export class CodexNativeWorkflow {
       } finally { await handle.close(); }
     }
     const result = checkedImage(bytes);
-    this.imageCapability = "supported";
+    this.#setImageCapability("supported");
     return result;
   }
 

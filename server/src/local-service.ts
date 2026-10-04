@@ -47,7 +47,9 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
       const runtime = await resolveBundledCodexRuntime(options.managedCodex);
       client = new CodexConversationClient(runtime);
-      account = new CodexAccountService(client, options.appDataDir);
+      account = new CodexAccountService(client, options.appDataDir, {
+        getImageCapability: () => nativeWorkflow?.imageCapability ?? "unverified"
+      });
       runtimeAvailable = true;
     } catch {
       // 明确失败客户端确保任何 managed 工作流都不会落到 PATH 旧 CLI。
@@ -59,6 +61,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     const cwd = path.join(options.appDataDir, "codex-workflows");
     await fs.mkdir(cwd, { recursive: true });
     nativeWorkflow = new CodexNativeWorkflow({ client, cwd, generatedRoots: [cwd],
+      onImageCapabilityChanged: () => account?.notifyImageCapabilityChanged(),
       onThreadStarted: async (link) => { await conversations.registerWorkflowThread(link); },
       getExecutionConfig: async () => {
         if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });

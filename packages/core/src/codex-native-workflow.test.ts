@@ -73,16 +73,25 @@ test("取消仅interrupt自己的turn，另一workflow仍可完成", async () =>
 
 const png = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
 test("原生出图只接已完成imageGeneration和合法有界图片", async () => {
-  const rpc = new FakeRpc(); const workflow = new CodexNativeWorkflow(opts(rpc));
+  const rpc = new FakeRpc(); const changes: string[] = [];
+  const workflow = new CodexNativeWorkflow({ ...opts(rpc), onImageCapabilityChanged: () => changes.push(workflow.imageCapability) });
   assert.equal(workflow.imageCapability, "unverified");
+  assert.deepEqual(changes, []);
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: Buffer.from("not image").toString("base64") }];
+  await assert.rejects(workflow.image("image"), /不是支持的图片/);
+  assert.equal(workflow.imageCapability, "unverified");
+  assert.deepEqual(changes, []);
   rpc.items = [{ type: "imageGeneration", status: "completed", result: png.toString("base64") }];
   assert.deepEqual((await workflow.image("image")).binary, png);
   assert.equal(workflow.imageCapability, "supported");
+  assert.deepEqual(changes, ["supported"]);
   rpc.items = [{ type: "agentMessage", text: "fake image" }];
   await assert.rejects(workflow.image("image"), /尚不可用/);
   assert.equal(workflow.imageCapability, "unsupported");
+  assert.deepEqual(changes, ["supported", "unsupported"]);
   rpc.items = [{ type: "imageGeneration", status: "completed", result: Buffer.from("not image").toString("base64") }];
   await assert.rejects(workflow.image("image"), /不是支持的图片/);
+  assert.deepEqual(changes, ["supported", "unsupported"]);
 });
 
 test("savedPath只读owned目录图片，拒绝auth路径和symlink外逃", async () => {

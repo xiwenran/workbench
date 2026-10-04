@@ -30,12 +30,20 @@ export class CodexAccountService {
     this.#status = { ...this.#status, state: 'disconnected', account: null, models: [], rateLimits: [], requiresOpenaiAuth: null };
     this.#publish();
   };
-  constructor(readonly client: CodexConversationClient, appDataDir: string) {
+  constructor(readonly client: CodexConversationClient, appDataDir: string, readonly options: {
+    getImageCapability?: () => 'unverified' | 'supported' | 'unsupported';
+  } = {}) {
     if (client.runtime) this.#status.engine = { managed: true, available: true, source: 'bundled', runtimeVersion: client.runtime.version, platform: client.runtime.platform, arch: client.runtime.arch };
     this.#preferencePath = path.join(appDataDir, 'codex-managed-model-preference.json');
     client.on('event', this.#eventHandler); client.on('disconnect', this.#disconnectHandler);
   }
-  readStatus(): CodexAccountStatus { return structuredClone(this.#status); }
+  readStatus(): CodexAccountStatus {
+    const status = structuredClone(this.#status);
+    const capability = this.options.getImageCapability?.();
+    if (capability) status.imageGeneration = capability === 'supported' ? 'available' : capability === 'unsupported' ? 'failed' : 'unverified';
+    return status;
+  }
+  notifyImageCapabilityChanged(): void { this.#publish(); }
   subscribe(listener: (status: CodexAccountStatus) => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
   #publish(): void { for (const listener of this.#listeners) listener(this.readStatus()); }
   async #loadPreference(): Promise<void> {

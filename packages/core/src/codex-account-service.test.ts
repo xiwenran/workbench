@@ -25,6 +25,23 @@ class Fake extends EventEmitter {
 }
 async function setup() { const fake = new Fake(); const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'account-')); const service = new CodexAccountService(fake as unknown as CodexConversationClient, dir); return { fake, dir, service }; }
 const tick = () => new Promise((r) => setTimeout(r, 10));
+test('图片能力从工作流单一状态投影，变更推送不请求模型或修改账号身份', () => {
+  const fake = new Fake();
+  let capability: 'unverified' | 'supported' | 'unsupported' = 'unverified';
+  const service = new CodexAccountService(fake as unknown as CodexConversationClient, os.tmpdir(), { getImageCapability: () => capability });
+  const pushed: string[] = [];
+  service.subscribe((status) => pushed.push(status.imageGeneration));
+  assert.equal(service.readStatus().imageGeneration, 'unverified');
+  capability = 'supported'; service.notifyImageCapabilityChanged();
+  assert.equal(service.readStatus().imageGeneration, 'available');
+  capability = 'unsupported'; service.notifyImageCapabilityChanged();
+  assert.equal(service.readStatus().imageGeneration, 'failed');
+  assert.deepEqual(pushed, ['available', 'failed']);
+  assert.equal(service.readStatus().state, 'disconnected');
+  assert.equal(service.readStatus().account, null);
+  assert.deepEqual(fake.calls, []);
+  service.dispose();
+});
 test('登录完成绑定连接及loginId，取消旧登录不影响新登录；DTO不泄露额外字段或URL', async () => {
   const { fake, service } = await setup();
   const events: unknown[] = []; service.subscribe((s) => events.push(s));
