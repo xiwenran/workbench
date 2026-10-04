@@ -6,8 +6,10 @@ import { larkApi, type LarkStatus, type LarkTargets } from "../lib/lark-api.js";
 import { LarkConnectionPanel, safeLarkUrl } from "./LarkConnectionPanel.js";
 
 test("飞书链接只接受指定域名内容地址", () => {
+  const syntheticUserUrl = new URL("https://sample.feishu.cn/docx/sample");
+  syntheticUserUrl.username = "fixture-user";
   for (const url of ["https://sample.feishu.cn/docx/sample", "https://sample.larksuite.com/drive/folder/sample", "https://feishu.cn/wiki/sample"]) assert.ok(safeLarkUrl(url));
-  for (const url of ["javascript:alert(1)", "http://sample.feishu.cn/docx/sample", "https://feishu.cn.evil.test/docx/sample", "https://user@sample.feishu.cn/docx/sample", "https://sample.feishu.cn:444/docx/sample", "https://sample.feishu.cn/auth", "https://sample.feishu.cn/folder/sample"]) assert.equal(safeLarkUrl(url), undefined);
+  for (const url of ["javascript:alert(1)", "http://sample.feishu.cn/docx/sample", "https://feishu.cn.evil.test/docx/sample", syntheticUserUrl.toString(), "https://sample.feishu.cn:444/docx/sample", "https://sample.feishu.cn/auth", "https://sample.feishu.cn/folder/sample"]) assert.equal(safeLarkUrl(url), undefined);
 });
 
 test("四种登录状态与版本分开，常用入口显式保存，错误不变成假成功", async () => {
