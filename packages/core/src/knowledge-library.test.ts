@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { KnowledgeLibrary, KnowledgeLibraryError, KNOWLEDGE_LIMITS } from "./knowledge-library.js";
+
+async function fixture() {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-")));
+  const root = path.join(temp, "vault"); const appData = path.join(temp, "appData");
+  await fs.mkdir(path.join(root, "方案", "子目录"), { recursive: true });
+  await fs.mkdir(path.join(root, "其他"));
+  await fs.writeFile(path.join(root, "方案", "样本.md"), "# 方案\n本机知识库样本：只读读取。\n");
+  await fs.writeFile(path.join(root, "其他", "私有.md"), "不在授权目录");
+  return { temp, root, appData, library: new KnowledgeLibrary(appData), connection: { root, allowedDirectories: ["方案"], enabled: true, readonly: true } };
+}
+const code = (expected: string) => (error: unknown) => error instanceof KnowledgeLibraryError && error.code === expected;
+
+test("默认未授权；显式登记持久化；原库只读，取消连接持久化", async () => {
+  const f = await fixture();
+  assert.equal((await f.library.status()).configured, false);
+  await assert.rejects(f.library.read("方案/样本.md"), code("NOT_CONFIGURED"));
+  await f.library.register({ ...f.connection, enabled: false });
+  await assert.rejects(f.library.list("方案"), code("NOT_ENABLED"));
+  await f.library.register(f.connection);
+  const reopened = new KnowledgeLibrary(f.appData);
+  assert.equal((await reopened.status()).health.ok, true);
+  const read = await reopened.read("方案/样本.md");
+  assert.match(read.content, /只读读取/);
+  assert.equal(read.content, await fs.readFile(path.join(f.root, "方案", "样本.md"), "utf8"));
+  const list = await reopened.list("方案"); assert.equal(list.entries.length, 2);
+  assert.equal((await reopened.search("知识库")).results[0].path, "方案/样本.md");
+  await reopened.remove(); assert.equal((await new KnowledgeLibrary(f.appData).status()).configured, false);
+  assert.match(await fs.readFile(path.join(f.root, "方案", "样本.md"), "utf8"), /只读读取/);
+});
+
+test("拒绝穿越、未授权目录、非Markdown、链接外逃和缺失目录", async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  for (const rel of ["../其他/私有.md", "/etc/passwd", "方案/../其他/私有.md", "其他/私有.md", "方案/.env.md", "方案\\样本.md"]) await assert.rejects(f.library.read(rel), error => error instanceof KnowledgeLibraryError);
+  await assert.rejects(f.library.read("方案/plain.txt"), code("INVALID_FILE_TYPE"));
+  await fs.symlink(path.join(f.root, "其他", "私有.md"), path.join(f.root, "方案", "链接.md"));
+  await assert.rejects(f.library.read("方案/链接.md"), code("SYMLINK_FORBIDDEN"));
+  await assert.rejects(f.library.list("方案"), code("SYMLINK_FORBIDDEN"));
+  await assert.rejects(f.library.search("样本"), code("SYMLINK_FORBIDDEN"));
+  await fs.symlink(path.join(f.root, "其他"), path.join(f.root, "方案", "链接目录"));
+  await assert.rejects(f.library.register({ ...f.connection, allowedDirectories: ["方案/链接目录"] }), code("SYMLINK_FORBIDDEN"));
+  await assert.rejects(f.library.register({ ...f.connection, allowedDirectories: ["缺目录"] }), code("PATH_MISSING"));
+  await assert.rejects(f.library.register({ ...f.connection, allowedDirectories: [] }), code("INVALID_CONNECTION"));
+});
+
+test("健康检查显示原目录已失效；读上限与搜索错误明确", async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  await fs.writeFile(path.join(f.root, "方案", "大文件.md"), "x".repeat(KNOWLEDGE_LIMITS.fileBytes + 1));
+  await assert.rejects(f.library.read("方案/大文件.md"), code("FILE_TOO_LARGE"));
+  await assert.rejects(f.library.search("样本"), code("FILE_TOO_LARGE"));
+  await assert.rejects(f.library.search(" "), code("INVALID_QUERY"));
+  await fs.rename(f.root, f.root + "-moved");
+  assert.equal((await f.library.status()).health.code, "PATH_MISSING");
+  await assert.rejects(f.library.list("方案"), code("PATH_MISSING"));
+});
+
+test("搜索/列表结果有界且明确截断，隐藏目录不扫描，显式全库授权", async () => {
+  const f = await fixture();
+  await fs.mkdir(path.join(f.root, "方案", ".hidden"));
+  await fs.writeFile(path.join(f.root, "方案", ".hidden", "秘.md"), "唯一隐藏关键词");
+  for (let i = 0; i < KNOWLEDGE_LIMITS.results + 2; i++) await fs.writeFile(path.join(f.root, "方案", `文档${i}.md`), "命中关键词");
+  await f.library.register(f.connection);
+  const result = await f.library.search("命中关键词"); assert.equal(result.results.length, 100); assert.equal(result.truncated, true);
+  const listing = await f.library.list("方案"); assert.equal(listing.entries.length, 100); assert.equal(listing.truncated, true);
+  assert.equal((await f.library.search("唯一隐藏关键词")).results.length, 0);
+  await f.library.register({ ...f.connection, allowedDirectories: ["."] });
+  assert.match((await f.library.read("其他/私有.md")).content, /不在授权目录/);
+  assert.equal((await f.library.list(".")).entries.length, 2);
+});
+
+test("扫描计数有硬上限，配置损坏不能伪装未配置", async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  for (let i = 0; i < KNOWLEDGE_LIMITS.scanned + 1; i++) await fs.writeFile(path.join(f.root, "方案", `skip${i}.txt`), "");
+  const search = await f.library.search("不存在"); assert.equal(search.scanned, KNOWLEDGE_LIMITS.scanned); assert.equal(search.truncated, true);
+  await fs.writeFile(path.join(f.appData, "knowledge-library.json"), "{bad");
+  await assert.rejects(f.library.status(), code("CONFIG_INVALID"));
+});

@@ -65,6 +65,8 @@ export interface CodexThread {
 export interface CodexTurn {
   id: string;
   status: string;
+  historySource?: "importedLog";
+  historyWarnings?: string[];
   items?: Array<{ type: string; [key: string]: unknown }>;
   [key: string]: unknown;
 }

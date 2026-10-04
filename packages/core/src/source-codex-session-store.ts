@@ -281,6 +281,70 @@ export class SourceCodexSessionStore {
     } finally { await handle.close(); }
   }
 
+  /** 仅从已归属的目标日志补充公开文字，不生成原生执行条目或修改日志。 */
+  async readImportedTextTurns(file: string, owner: { threadId: string; cwd: string; sourceThreadId: string; sourceCwd: string; importedAt: string },
+    turnIds: string[]): Promise<Map<string, { records: SourceCodexRecord[]; warnings: string[] }>> {
+    if (!UUID.test(owner.threadId) || !UUID.test(owner.sourceThreadId) || !Number.isFinite(Date.parse(owner.importedAt)) || !path.basename(file).endsWith(`${owner.threadId}.jsonl`) ||
+        path.relative(this.home, file).split(path.sep)[0] !== "sessions") {
+      throw new SourceCodexSessionError("导入历史的目标路径或身份不匹配", 409);
+    }
+    const requested = new Set(turnIds);
+    const result = new Map([...requested].map((id) => [id, { records: [] as SourceCodexRecord[],
+      warnings: ["从目标原生日志补充公开文字；工具和图片记录未完整还原。"] }]));
+    const { handle, stat } = await this.#open(file);
+    try {
+      const first = await this.#line(handle, 0, stat.size);
+      const row = parse(first.line); const meta = object(row.payload);
+      if (!first.complete || row.type !== "session_meta" || meta.id !== owner.threadId || meta.cwd !== owner.cwd ||
+          meta.forked_from_id !== owner.sourceThreadId) throw new SourceCodexSessionError("导入历史的目标或来源身份不匹配", 409);
+      let offset = first.next; let current: string | undefined; let total = 0;
+      const completed = new Set<string>();
+      const laterTurns = new Set<string>();
+      while (offset < stat.size) {
+        const line = await this.#line(handle, offset, stat.size);
+        if (!line.complete) throw new SourceCodexSessionError("目标日志末行未完成，请稍后重新读取", 409);
+        const entry = line.line.trim() ? parse(line.line) : {}; const payload = object(entry.payload);
+        if (entry.type === "session_meta" && !((payload.id === owner.sourceThreadId && payload.cwd === owner.sourceCwd) ||
+            (payload.id === owner.threadId && payload.cwd === owner.cwd && payload.forked_from_id === owner.sourceThreadId))) {
+          throw new SourceCodexSessionError("导入历史的来源元数据不匹配", 409);
+        }
+        if (entry.type === "event_msg" && ["task_started", "turn_started"].includes(String(payload.type))) {
+          current = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
+          if (current && requested.has(current)) {
+            if (typeof entry.timestamp !== "string" || !Number.isFinite(Date.parse(entry.timestamp))) {
+              throw new SourceCodexSessionError("目标历史回合时间无法核对", 409);
+            }
+            if (Date.parse(entry.timestamp) > Date.parse(owner.importedAt)) laterTurns.add(current);
+          }
+        }
+        const bucket = current && !laterTurns.has(current) ? result.get(current) : undefined;
+        if (bucket && entry.type === "response_item") {
+          const record = publicRecord(entry, offset);
+          if (record && (record.type === "userMessage" || record.type === "agentMessage")) {
+            if (bucket.records.length < 100 && total < 800) {
+              bucket.records.push({ ...record, id: `imported-log-${offset}` }); total++;
+              if (record.truncated) bucket.warnings.push("部分公开文字超过 16 Ki 字符，已明确截断。");
+            } else bucket.warnings.push("公开文字条目达到读取上限，此回合未完整展示。");
+          }
+        }
+        if (entry.type === "event_msg" && ["task_complete", "task_completed", "turn_complete", "turn_completed"].includes(String(payload.type))) {
+          if (current && payload.turn_id === current) completed.add(current);
+          current = undefined;
+        }
+        offset = line.next;
+      }
+      if (revision(await handle.stat()) !== revision(stat) || revision(await fs.stat(file)) !== revision(stat)) {
+        throw new SourceCodexSessionError("目标日志在读取期间发生变化，请重新读取", 409);
+      }
+      for (const [id, bucket] of result) {
+        if (laterTurns.has(id)) { result.delete(id); continue; }
+        if (!completed.has(id)) throw new SourceCodexSessionError("目标日志中的历史回合未完成或无法匹配", 409);
+        bucket.warnings = [...new Set(bucket.warnings)];
+      }
+      return result;
+    } finally { await handle.close(); }
+  }
+
   async withSnapshot<T>(sourceKey: string, expected: string, temporaryRoot: string,
     consume: (snapshot: { path: string; source: SourceCodexSession; sha256: string; originalHistoryMode: "legacy" | "paginated" }) => Promise<T>): Promise<T> {
     const entry = this.#entry(sourceKey, expected);

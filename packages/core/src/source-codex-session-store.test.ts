@@ -154,3 +154,58 @@ test("分页来源仅在临时副本首行适配为legacy，原始SHA和其余�
   await assert.rejects(f.store.withSnapshot(unknown.sourceKey, unknown.revision, path.join(f.root, "temp"), async () => { consumed = true; }), /历史模式暂未支持/);
   assert.equal(consumed, false); assert.deepEqual(await fs.readdir(path.join(f.root, "temp")), []);
 });
+
+async function importedTargetFixture() {
+  const f = await fixture(); const home = path.join(f.root, "managed"); await fs.mkdir(path.join(home, "sessions"), { recursive: true });
+  const id = randomUUID(); const file = path.join(home, "sessions", `rollout-${id}.jsonl`);
+  const owner = { threadId: id, cwd: f.root, sourceThreadId: f.id, sourceCwd: f.root, importedAt: "2026-10-04T00:00:00Z" };
+  const first = row("session_meta", { id, cwd: owner.cwd, timestamp: "2026-10-04T00:00:00Z", forked_from_id: f.id, history_mode: "legacy" });
+  let content = first + f.content.split("\n")[0] + "\n";
+  for (const turn of ["old-one", "old-two"]) {
+    content += row("event_msg", { type: "task_started", turn_id: turn });
+    content += row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: `${turn}公开问题` }] });
+    for (const channel of ["analysis", "internal", "unknown_future"]) content += row("response_item", { type: "message", role: "assistant", channel, content: [{ type: "output_text", text: "PRIVATE_CHANNEL" }] });
+    content += row("response_item", { type: "message", role: "assistant", phase: "analysis", content: [{ type: "output_text", text: "PRIVATE_PHASE" }] });
+    content += row("response_item", { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: `${turn}公开回答` }] });
+    content += row("event_msg", { type: "task_complete", turn_id: turn });
+  }
+  await fs.writeFile(file, content); return { ...f, targetHome: home, targetFile: file, owner, targetContent: content, reader: new SourceCodexSessionStore(home), first };
+}
+
+test("无legacy消息事件的目标日志按原turn补公开文字，过滤analysis并不改源目标字节", async () => {
+  const f = await importedTargetFixture();
+  const restored = await f.reader.readImportedTextTurns(f.targetFile, f.owner, ["old-two"]);
+  assert.deepEqual([...restored.keys()], ["old-two"]);
+  assert.deepEqual(restored.get("old-two")?.records.map((item) => item.text), ["old-two公开问题", "old-two公开回答"]);
+  assert.doesNotMatch(JSON.stringify([...restored]), /PRIVATE|old-one/);
+  assert.match(restored.get("old-two")?.warnings.join() ?? "", /未完整还原/);
+  assert.equal(await fs.readFile(f.targetFile, "utf8"), f.targetContent); assert.equal(await fs.readFile(f.file, "utf8"), f.content);
+  await fs.appendFile(f.targetFile, [
+    { type: "event_msg", payload: { type: "task_started", turn_id: "after-import" } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "新回合不补" }] } },
+    { type: "event_msg", payload: { type: "task_complete", turn_id: "after-import" } }
+  ].map((entry) => JSON.stringify({ ...entry, timestamp: "2026-10-05T00:00:00Z" }) + "\n").join(""));
+  assert.equal((await f.reader.readImportedTextTurns(f.targetFile, f.owner, ["after-import"])).size, 0);
+});
+
+test("目标补文拒绝路径越界、来源或cwd串线和缺少完成边界，不放开任意日志读取", async () => {
+  const f = await importedTargetFixture();
+  await assert.rejects(f.reader.readImportedTextTurns(f.file, f.owner, ["old-one"]), /路径或身份/);
+  await assert.rejects(f.reader.readImportedTextTurns(f.targetFile, { ...f.owner, sourceThreadId: randomUUID() }, ["old-one"]), /来源身份/);
+  await assert.rejects(f.reader.readImportedTextTurns(f.targetFile, { ...f.owner, cwd: path.join(f.root, "wrong") }, ["old-one"]), /来源身份/);
+  await assert.rejects(f.reader.readImportedTextTurns(f.targetFile, f.owner, ["not-in-log"]), /无法匹配/);
+  const alias = path.join(f.targetHome, "sessions", `rollout-alias-${f.owner.threadId}.jsonl`); await fs.symlink(f.targetFile, alias);
+  await assert.rejects(f.reader.readImportedTextTurns(alias, f.owner, ["old-one"]), /符号链接/);
+});
+
+test("目标补文单turn条数和长文字限额明确提示，不合成native执行条目", async () => {
+  const f = await importedTargetFixture();
+  let body = f.first + row("event_msg", { type: "task_started", turn_id: "long-turn" });
+  for (let i = 0; i < 101; i++) body += row("response_item", { type: "message", role: "assistant", channel: "final", content: [{ type: "output_text", text: i === 0 ? "长".repeat(20_000) : `公开${i}` }] });
+  body += row("response_item", { type: "custom_tool_call", name: "apply_patch", input: "PRIVATE_TOOL_INPUT" }) + row("event_msg", { type: "task_complete", turn_id: "long-turn" });
+  await fs.writeFile(f.targetFile, body);
+  const restored = (await f.reader.readImportedTextTurns(f.targetFile, f.owner, ["long-turn"])).get("long-turn")!;
+  assert.equal(restored.records.length, 100); assert.equal(restored.records[0]?.text.length, 16_384); assert.equal(restored.records[0]?.truncated, true);
+  assert.match(restored.warnings.join(), /截断/); assert.match(restored.warnings.join(), /条目达到/);
+  assert.ok(restored.records.every((item) => item.type === "agentMessage")); assert.doesNotMatch(JSON.stringify(restored), /PRIVATE_TOOL_INPUT/);
+});

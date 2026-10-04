@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Hono } from "hono";
+import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
+import { createKnowledgeRouter } from "./knowledge.js";
+
+test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/读取/取消", async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-router-")));
+  const root = path.join(temp, "vault"); await fs.mkdir(path.join(root, "方案"), { recursive: true });
+  await fs.writeFile(path.join(root, "方案", "例.md"), "# 正文\n知识样本");
+  const app = new Hono(); app.route("/api", createKnowledgeRouter(new KnowledgeLibrary(path.join(temp, "appData")), { port: 1234, sessionToken: "sample-session" }));
+  const headers = { cookie: "tuyan_session_1234=sample-session", "content-type": "application/json" };
+  const req = (route: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/knowledge/${route}`, { method, headers: { ...headers, ...extra }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  assert.equal((await app.request("http://localhost/api/knowledge/status")).status, 401);
+  assert.equal((await req("status", "GET", undefined, { origin: "https://other.example" })).status, 403);
+  assert.equal((await req("read?path=方案/例.md")).status, 403);
+  assert.equal((await req("status")).headers.get("cache-control"), "no-store");
+  const connection = { root, allowedDirectories: ["方案"], enabled: true, readonly: true };
+  assert.equal((await req("register", "PUT", { ...connection, arbitrary: true })).status, 400);
+  const register = await req("register", "PUT", connection); assert.equal(register.status, 200); assert.equal((await register.json()).connection.readonly, true);
+  assert.equal((await req("list?directory=方案")).status, 200);
+  const search = await req("search?q=知识"); assert.equal((await search.json()).results[0].path, "方案/例.md");
+  const read = await req("read?path=方案/例.md"); assert.match((await read.json()).content, /知识样本/);
+  assert.equal((await req("read?path=../例.md")).status, 403);
+  assert.equal((await req("list")).status, 400);
+  const remove = await req("remove", "DELETE"); assert.equal(remove.status, 200); assert.equal((await remove.json()).configured, false);
+  assert.equal((await req("status")).status, 200);
+});

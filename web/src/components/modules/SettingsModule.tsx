@@ -13,14 +13,16 @@ import { validPreference } from "../../lib/codex-account-api.js";
 import { APP_VERSION } from "../../lib/app-version.js";
 import { NativeSkillsPanel } from "../NativeSkillsPanel.js";
 import { EchoRulePanel } from "../EchoRulePanel.js";
+import { KnowledgeLibraryPanel } from "../KnowledgeLibraryPanel.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge";
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
   { id: "skills", icon: "🧩", name: "技能管理", desc: "查看目录中的原生技能与用户登记" },
   { id: "echo", icon: "📖", name: "Echo 规则", desc: "读取来源、查看固定版本与使用范围" },
+  { id: "knowledge", icon: "📚", name: "知识库", desc: "连接本地知识库，检索与只读预览" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
   { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" }
@@ -189,6 +191,8 @@ export function SettingsModule(props: {
             <NativeSkillsPanel bootstrap={props.bootstrap} workspaceDirectories={props.workspaceDirectories} />
           ) : navSection === "echo" ? (
             <EchoRulePanel />
+          ) : navSection === "knowledge" ? (
+            <KnowledgeLibraryPanel />
           ) : navSection === "workspace" ? (
             <SettingsEditor
               activeSection="workspace"

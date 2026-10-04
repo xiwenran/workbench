@@ -7,6 +7,7 @@ import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
+import type { KnowledgeLibrary } from "./knowledge-library.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
@@ -193,6 +194,7 @@ type ToolWorkbench = Pick<WorkbenchService,
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  knowledgeLibrary?: KnowledgeLibrary;
   echoRulePackages?: EchoRulePackageManager;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
@@ -202,6 +204,18 @@ export interface ConversationServiceOptions {
 }
 
 const PROJECT_TOOL_NAMES = ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image"] as const;
+const KNOWLEDGE_TOOL_NAMES = ["knowledge_list", "knowledge_search", "knowledge_read"] as const;
+const KNOWLEDGE_TOOL_SPECS: DynamicToolSpec[] = [
+  { type: "function", name: "knowledge_list", description: "列出用户已授权知识库目录中的 Markdown 文件与子目录。使用库内相对路径。", inputSchema: {
+    type: "object", additionalProperties: false, required: ["directory"], properties: { directory: { type: "string", minLength: 1 } }
+  } },
+  { type: "function", name: "knowledge_search", description: "在用户已授权知识库范围内搜索 Markdown，返回相对路径和片段。", inputSchema: {
+    type: "object", additionalProperties: false, required: ["query"], properties: { query: { type: "string", minLength: 1, maxLength: 200 } }
+  } },
+  { type: "function", name: "knowledge_read", description: "读取用户已授权知识库中的 Markdown 文件。使用库内相对路径。", inputSchema: {
+    type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string", minLength: 1 } }
+  } }
+];
 const EMPTY_ARGS = { type: "object", properties: {}, additionalProperties: false };
 const TOOL_SPECS: DynamicToolSpec[] = [
   { type: "function", name: "tuyan_list_contents", description: "列出当前图言项目中的正文与已生成内容。", inputSchema: EMPTY_ARGS },
@@ -528,6 +542,9 @@ export class ConversationService {
     const execution = await this.options.getExecutionConfig?.();
     if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
     const echo = await this.options.echoRulePackages?.instructionsForNew();
+    const knowledge = await this.options.knowledgeLibrary?.status();
+    const dynamicTools = [...(input.projectId ? TOOL_SPECS : []),
+      ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : [])];
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
       ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
       cwd: input.cwd,
@@ -536,7 +553,7 @@ export class ConversationService {
       sandbox: "workspace-write",
       approvalPolicy: "on-request",
       config: { model_reasoning_effort: execution?.effort ?? "medium" },
-      ...(input.projectId ? { dynamicTools: TOOL_SPECS } : {})
+      ...(dynamicTools.length ? { dynamicTools } : {})
     });
     const link: ConversationLink = {
       ...(echo ? { echo: echo.binding } : {}),
@@ -584,9 +601,34 @@ export class ConversationService {
   async read(threadId: string): Promise<ConversationReadResult> {
     const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: true });
     await this.#loadLinks();
-    const turns = (response.thread.turns ?? []).map((turn) => publicValue(turn) as CodexTurn);
+    const turns = (await this.#fillImportedText(response.thread, response.thread.turns ?? [])).map((turn) => publicValue(turn) as CodexTurn);
     const { turns: _nativeTurns, ...metadata } = response.thread;
     return { thread: { ...publicValue(metadata) as CodexThread, turns }, turns, link: this.#links.get(threadId) };
+  }
+
+  async #fillImportedText(thread: CodexThread, turns: CodexTurn[]): Promise<CodexTurn[]> {
+    const link = this.#links.get(thread.id);
+    if (this.options.namespace !== "codex-managed" || !this.options.managedCodexHome || link?.source?.originalHistoryMode !== "paginated") return turns;
+    const missing = turns.filter((turn) => turn.status === "completed" && Array.isArray(turn.items) && turn.items.length === 0);
+    if (!missing.length) return turns;
+    if (thread.cwd !== link.cwd || thread.forkedFromId !== link.source.threadId || typeof thread.path !== "string") {
+      throw new SourceCodexSessionError("导入历史的原生会话归属不匹配", 409);
+    }
+    const reader = new SourceCodexSessionStore(this.options.managedCodexHome);
+    const restored = await reader.readImportedTextTurns(thread.path, { threadId: thread.id, cwd: link.cwd,
+      sourceThreadId: link.source.threadId, sourceCwd: link.source.cwd, importedAt: link.source.importedAt }, missing.map((turn) => turn.id));
+    return turns.map((turn) => {
+      const bucket = restored.get(turn.id);
+      if (!bucket) return turn;
+      return { ...turn, historySource: "importedLog", historyWarnings: bucket.warnings,
+        items: bucket.records.map((record) => {
+          const notice = "\n[这段历史文字超过展示上限，当前只显示摘录。]";
+          const text = record.truncated ? record.text.slice(0, MAX_ITEM_TEXT - notice.length) + notice : record.text;
+          return { id: record.id, type: record.type,
+            ...(record.type === "userMessage" ? { content: [{ type: "text", text }] } : { text }),
+            ...(record.truncated ? { historyTextTruncated: true } : {}), historySource: "importedLog" };
+        }) };
+    });
   }
 
   async readPage(threadId: string, cursor?: string): Promise<ConversationPageResult> {
@@ -597,7 +639,8 @@ export class ConversationService {
       threadId, ...(cursor ? { cursor } : {}), limit: PAGE_TURNS, sortDirection: "desc", itemsView: "full"
     });
     await this.#loadLinks();
-    const turns = await Promise.all(page.data.slice().reverse().map(async (turn) => {
+    const restored = await this.#fillImportedText(response.thread, page.data);
+    const turns = await Promise.all(restored.slice().reverse().map(async (turn) => {
       const items = await Promise.all((turn.items ?? []).map(async (item) => {
         const safe = publicValue(item) as Record<string, unknown>;
         if (item.type !== "imageGeneration" && item.type !== "imageView" && hasLongText(item) && typeof item.id === "string") {
@@ -897,6 +940,16 @@ export class ConversationService {
   }
 
   async runTool(threadId: string, tool: string, rawArgs: unknown): Promise<ConversationToolResult> {
+    if ((KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) {
+      const library = this.options.knowledgeLibrary;
+      if (!library) throw new Error("知识库服务不可用");
+      const key = tool === "knowledge_list" ? "directory" : tool === "knowledge_search" ? "query" : "path";
+      const args = objectArgs(rawArgs, [key]);
+      // 保留原始值交给核心检查，路径不会被 trim 或改写；每次调用重新读取授权状态。
+      const result = tool === "knowledge_list" ? await library.list(args.directory)
+        : tool === "knowledge_search" ? await library.search(args.query) : await library.read(args.path);
+      return { summary: "知识库读取结果", artifactPaths: [], ...result };
+    }
     if (!(PROJECT_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error(`图言工具不存在：${tool}`);
     await this.#loadLinks();
     const link = this.#links.get(threadId);

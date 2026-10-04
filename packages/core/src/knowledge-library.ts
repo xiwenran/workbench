@@ -1,0 +1,155 @@
+import fs from "node:fs/promises";
+import { constants } from "node:fs";
+import path from "node:path";
+
+export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true }
+export interface KnowledgeEntry { path: string; name: string; type: "directory" | "file"; size?: number; modifiedAt?: string }
+export const KNOWLEDGE_LIMITS = { fileBytes: 1024 * 1024, results: 100, scanned: 2000, queryLength: 200 } as const;
+export class KnowledgeLibraryError extends Error {
+  constructor(message: string, public code: string, public status: 400 | 403 | 404 | 413 | 500 = 400) { super(message); }
+}
+const fail = (message: string, code: string, status: 400 | 403 | 404 | 413 | 500 = 400): never => { throw new KnowledgeLibraryError(message, code, status); };
+const sensitive = (part: string) => part.startsWith(".") || /^node_modules$/i.test(part) || /credentials|secrets/i.test(part) || /^token(?:[.-]|$)/i.test(part) || /\.(?:key|pem)$/i.test(part);
+function relative(value: unknown): string {
+  if (value === ".") return ".";
+  if (typeof value !== "string" || !value || path.isAbsolute(value) || value.includes("\\") || value.includes("\0")) return fail("请提供库内相对路径", "INVALID_PATH");
+  const parts = value.split("/");
+  if (parts.some((part) => !part || part === "." || part === ".." || sensitive(part))) return fail("路径超出允许范围", "PATH_FORBIDDEN", 403);
+  return parts.join("/");
+}
+const inside = (root: string, target: string) => target === root || target.startsWith(root + path.sep);
+
+/** 单个用户显式授权的原库连接；仅 appData 保存连接元数据。 */
+export class KnowledgeLibrary {
+  private metadata: string;
+  private mutations: Promise<unknown> = Promise.resolve();
+  constructor(appDataDir: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
+  private async load(): Promise<KnowledgeConnection | null> {
+    let raw: string;
+    try { raw = await fs.readFile(this.metadata, "utf8"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; return fail("无法读取知识库连接配置", "CONFIG_UNREADABLE", 500); }
+    try { const parsed: unknown = JSON.parse(raw); return parsed === null ? null : this.parse(parsed); } catch { return fail("知识库连接配置损坏，请重新登记", "CONFIG_INVALID", 500); }
+  }
+  private parse(input: unknown): KnowledgeConnection {
+    if (!input || typeof input !== "object" || Array.isArray(input)) return fail("连接参数无效", "INVALID_CONNECTION");
+    const record = input as Record<string, unknown>;
+    if (Object.keys(record).sort().join(",") !== "allowedDirectories,enabled,readonly,root" || typeof record.root !== "string" || !path.isAbsolute(record.root) || record.root.includes("\0") || typeof record.enabled !== "boolean" || record.readonly !== true || !Array.isArray(record.allowedDirectories) || !record.allowedDirectories.length || record.allowedDirectories.length > 32) return fail("需明确库根、允许目录、启用状态和只读授权", "INVALID_CONNECTION");
+    if (record.root.split(path.sep).filter(Boolean).some(sensitive)) return fail("库根不能指向隐藏或凭据目录", "PATH_FORBIDDEN", 403);
+    return { root: path.resolve(record.root), allowedDirectories: [...new Set(record.allowedDirectories.map(relative))], enabled: record.enabled, readonly: true };
+  }
+  private async resolve(connection: KnowledgeConnection, rel?: string, type?: "directory" | "file") {
+    const target = rel ? path.join(connection.root, rel) : connection.root;
+    try {
+      const root = await fs.realpath(connection.root);
+      if (root !== connection.root) return fail("库根包含符号链接，请选择真实目录", "SYMLINK_FORBIDDEN", 403);
+      const resolved = await fs.realpath(target);
+      if (!inside(root, resolved) || resolved !== target) return fail("符号链接或库外路径已拒绝", "SYMLINK_FORBIDDEN", 403);
+      const stat = await fs.lstat(target);
+      if (stat.isSymbolicLink() || (type === "directory" && !stat.isDirectory()) || (type === "file" && !stat.isFile())) return fail("路径类型无效", "INVALID_FILE_TYPE");
+      return { target, stat };
+    } catch (error) {
+      if (error instanceof KnowledgeLibraryError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return fail("知识库目录或文件不存在", "PATH_MISSING", 404);
+      return fail("知识库路径不可访问，请检查本机权限", "PATH_UNREADABLE", 403);
+    }
+  }
+  private async validate(connection: KnowledgeConnection) {
+    await this.resolve(connection, undefined, "directory");
+    for (const directory of connection.allowedDirectories) await this.resolve(connection, directory, "directory");
+  }
+  async status() {
+    const connection = await this.load();
+    if (!connection) return { configured: false, connection: null, health: { ok: false, code: "NOT_CONFIGURED", error: "尚未登记知识库" } };
+    try { await this.validate(connection); return { configured: true, connection, health: { ok: true } }; }
+    catch (error) { if (!(error instanceof KnowledgeLibraryError)) throw error; return { configured: true, connection, health: { ok: false, code: error.code, error: error.message } }; }
+  }
+  private mutate(action: () => Promise<void>) {
+    const result = this.mutations.then(action); this.mutations = result.catch(() => undefined); return result;
+  }
+  async register(input: unknown) {
+    const connection = this.parse(input);
+    await this.validate(connection);
+    await this.mutate(async () => {
+      await fs.mkdir(path.dirname(this.metadata), { recursive: true });
+      await fs.writeFile(this.metadata + ".tmp", JSON.stringify(connection, null, 2), { mode: 0o600 });
+      await fs.rename(this.metadata + ".tmp", this.metadata);
+    });
+    return this.status();
+  }
+  async remove() {
+    // 保留空连接标记，不删除源库或元数据文件。
+    await this.mutate(async () => { await fs.mkdir(path.dirname(this.metadata), { recursive: true }); await fs.writeFile(this.metadata, "null", { mode: 0o600 }); });
+    return { configured: false, connection: null, health: { ok: false, code: "NOT_CONFIGURED", error: "尚未登记知识库" } };
+  }
+  private async authorized() {
+    const connection = await this.load();
+    if (!connection) return fail("尚未登记知识库", "NOT_CONFIGURED", 403);
+    if (!connection.enabled) return fail("知识库未启用", "NOT_ENABLED", 403);
+    await this.validate(connection); return connection;
+  }
+  private allowed(connection: KnowledgeConnection, value: unknown) {
+    const rel = relative(value);
+    if (!connection.allowedDirectories.some((dir) => dir === "." || rel === dir || rel.startsWith(dir + "/"))) return fail("路径不在已授权目录内", "PATH_FORBIDDEN", 403);
+    return rel;
+  }
+  private async entries(connection: KnowledgeConnection, directory: string) {
+    const { target } = await this.resolve(connection, directory, "directory");
+    try { return await fs.opendir(target); } catch { return fail("目录不可读取", "PATH_UNREADABLE", 403); }
+  }
+  async list(directory: unknown) {
+    const connection = await this.authorized();
+    const rel = this.allowed(connection, directory);
+    const entries: KnowledgeEntry[] = []; let scanned = 0; let truncated = false;
+    for await (const item of await this.entries(connection, rel)) {
+      if (++scanned > KNOWLEDGE_LIMITS.scanned) { truncated = true; break; }
+      if (sensitive(item.name) || (!item.isDirectory() && !item.name.toLowerCase().endsWith(".md"))) continue;
+      const file = rel === "." ? item.name : `${rel}/${item.name}`;
+      const { stat } = await this.resolve(connection, file);
+      if (!stat.isDirectory() && !stat.isFile()) continue;
+      if (entries.length >= KNOWLEDGE_LIMITS.results) { truncated = true; break; }
+      entries.push({ path: file, name: item.name, type: stat.isDirectory() ? "directory" : "file", ...(stat.isFile() ? { size: stat.size, modifiedAt: stat.mtime.toISOString() } : {}) });
+    }
+    return { entries, scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated };
+  }
+  private async readWith(connection: KnowledgeConnection, rel: string) {
+    if (!rel.toLowerCase().endsWith(".md")) return fail("仅可读取 Markdown 文件", "INVALID_FILE_TYPE");
+    const { target } = await this.resolve(connection, rel, "file");
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return fail("仅可读取普通文件", "INVALID_FILE_TYPE");
+      const current = await this.resolve(connection, rel, "file");
+      if (current.stat.dev !== stat.dev || current.stat.ino !== stat.ino) return fail("读取期间文件路径发生变化，请重试", "PATH_CHANGED", 403);
+      if (stat.size > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
+      const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1);
+      let total = 0;
+      while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
+      if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
+      return { path: rel, name: path.basename(rel), content: buffer.subarray(0, total).toString("utf8"), size: total, modifiedAt: stat.mtime.toISOString() };
+    } finally { await handle.close(); }
+  }
+  async read(value: unknown) { const connection = await this.authorized(); return this.readWith(connection, this.allowed(connection, value)); }
+  async search(query: unknown) {
+    if (typeof query !== "string" || !query.trim() || query.length > KNOWLEDGE_LIMITS.queryLength) return fail("搜索词需为 1—200 个字符", "INVALID_QUERY");
+    const connection = await this.authorized(); const needle = query.trim().toLowerCase();
+    const queue = connection.allowedDirectories.filter((dir, index, all) => !all.some((other, n) => n !== index && (other === "." || dir.startsWith(other + "/"))));
+    const results: { path: string; name: string; snippet: string }[] = []; let scanned = 0; let truncated = false;
+    outer: while (queue.length) {
+      const directory = queue.shift()!;
+      for await (const item of await this.entries(connection, directory)) {
+        if (++scanned > KNOWLEDGE_LIMITS.scanned) { truncated = true; break outer; }
+        if (sensitive(item.name)) continue;
+        const rel = directory === "." ? item.name : `${directory}/${item.name}`;
+        if (item.isSymbolicLink()) return fail("搜索遇到符号链接，请移出授权目录", "SYMLINK_FORBIDDEN", 403);
+        if (item.isDirectory()) { await this.resolve(connection, rel, "directory"); queue.push(rel); continue; }
+        if (!item.isFile() || !item.name.toLowerCase().endsWith(".md")) continue;
+        const file = await this.readWith(connection, rel);
+        const position = file.content.toLowerCase().indexOf(needle);
+        if (position < 0 && !file.name.toLowerCase().includes(needle)) continue;
+        results.push({ path: rel, name: file.name, snippet: file.content.slice(Math.max(0, position - 60), Math.max(0, position - 60) + 240) });
+        if (results.length >= KNOWLEDGE_LIMITS.results) { truncated = true; break outer; }
+      }
+    }
+    return { results, scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated };
+  }
+}

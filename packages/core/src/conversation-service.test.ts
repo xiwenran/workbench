@@ -10,6 +10,7 @@ import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import { SourceCodexSessionStore } from "./source-codex-session-store.js";
 import { EchoRulePackageManager } from "./echo-rule-package.js";
+import { KnowledgeLibrary } from "./knowledge-library.js";
 
 async function sourceImportFixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-source-import-")));
@@ -78,6 +79,62 @@ test("来源fork失败和返回旧ID均拒绝关联且不重试，revision变化
   await fs.appendFile(bad.sourcePath, "\n");
   await assert.rejects(bad.service.importSource(badSource.sourceKey, { revision: badSource.revision, cwd: bad.targetCwd }), /变化/);
   assert.equal(bad.fake.calls.filter((call) => call.method === "thread/fork").length, 1);
+});
+
+async function importedTextServiceFixture() {
+  const f = await sourceImportFixture(); const targetId = randomUUID(); const targetPath = path.join(f.managedHome, "sessions", `rollout-${targetId}.jsonl`);
+  const row = (type: string, payload: unknown) => JSON.stringify({ type, timestamp: "2026-10-04T00:00:00Z", payload }) + "\n";
+  const first = row("session_meta", { id: targetId, cwd: f.targetCwd, timestamp: "2026-10-04T00:00:00Z", history_mode: "legacy", forked_from_id: f.sourceId });
+  let body = first + f.content.split("\n")[0] + "\n";
+  for (const turnId of ["old-one", "old-two"]) {
+    body += row("event_msg", { type: "task_started", turn_id: turnId });
+    body += row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: `${turnId}公开问题` }] });
+    body += row("response_item", { type: "message", role: "assistant", channel: "analysis", content: [{ type: "output_text", text: "PRIVATE_INTERNAL" }] });
+    body += row("response_item", { type: "message", role: "assistant", channel: "final", content: [{ type: "output_text", text: turnId === "old-two" ? "长".repeat(20_000) : `${turnId}公开回答` }] });
+    body += row("event_msg", { type: "task_complete", turn_id: turnId });
+  }
+  await fs.writeFile(targetPath, body); const appData = path.join(f.root, "restoredAppData"); await fs.mkdir(appData);
+  const link = { threadId: targetId, cwd: f.targetCwd, createdAt: "2026-10-04T00:00:00Z",
+    source: { threadId: f.sourceId, cwd: f.root, sha256: "test-original-sha", importedAt: "2026-10-04T00:00:00Z", originalHistoryMode: "paginated" } };
+  await fs.writeFile(path.join(appData, "codex-managed-conversation-links.json"), JSON.stringify([link]));
+  const nativeItems = [{ id: "native-user", type: "userMessage", content: [{ type: "text", text: "新原生消息" }] }, { id: "native-answer", type: "agentMessage", text: "新原生回复" }];
+  const turns = [{ id: "old-one", status: "completed", items: [] }, { id: "old-two", status: "completed", items: [] }, { id: "new-native", status: "completed", items: nativeItems }];
+  class TextClient extends FakeClient {
+    wrongSource = false;
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      this.calls.push({ method, params });
+      if (method === "thread/read") return { thread: { id: targetId, cwd: f.targetCwd, path: targetPath,
+        forkedFromId: this.wrongSource ? randomUUID() : f.sourceId, status: { type: "idle" }, turns } } as T;
+      if (method === "thread/turns/list") return { data: params.cursor ? [turns[0]] : turns.slice().reverse(), nextCursor: params.cursor ? null : "native-next-cursor" } as T;
+      throw new Error(`Unexpected ${method}`);
+    }
+  }
+  const fake = new TextClient(); const service = new ConversationService(appData, fake as unknown as CodexConversationClient, undefined,
+    { namespace: "codex-managed", managedCodexHome: f.managedHome });
+  return { ...f, targetId, targetPath, body, link, fake, service, nativeItems };
+}
+
+test("导入分页只补空completed原turn公开文字，保留native新items和页cursor，摘录不接原生详情", async () => {
+  const f = await importedTextServiceFixture(); const result = await f.service.readPage(f.targetId);
+  assert.deepEqual(result.turns.map((turn) => turn.id), ["old-one", "old-two", "new-native"]);
+  assert.deepEqual(result.turns.map((turn) => turn.items?.length), [2, 2, 2]);
+  assert.equal(result.nextCursor, "native-next-cursor"); assert.deepEqual(result.turns[2]?.items, f.nativeItems);
+  assert.equal(result.turns[0]?.historySource, "importedLog"); assert.match(result.turns[0]?.historyWarnings?.join() ?? "", /未完整还原/);
+  const excerpt = result.turns[1]?.items?.[1]!; assert.equal(excerpt.historyTextTruncated, true);
+  assert.equal(excerpt.truncated, undefined); assert.equal(excerpt.detailUrl, undefined); assert.match(String(excerpt.text), /当前只显示摘录/);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_INTERNAL/);
+  const older = await f.service.readPage(f.targetId, result.nextCursor!); assert.deepEqual(older.turns.map((turn) => turn.id), ["old-one"]); assert.equal(older.nextCursor, null);
+  const full = await f.service.read(f.targetId); assert.deepEqual(full.turns.map((turn) => turn.items?.length), [2, 2, 2]);
+  assert.equal(await fs.readFile(f.targetPath, "utf8"), f.body); assert.equal(await fs.readFile(f.sourcePath, "utf8"), f.content);
+  assert.ok(f.fake.calls.every((call) => ["thread/read", "thread/turns/list"].includes(call.method)));
+});
+
+test("导入补文核对原生source归属，不对普通会话或已有条目做日志替换", async () => {
+  const f = await importedTextServiceFixture(); f.fake.wrongSource = true;
+  await assert.rejects(f.service.readPage(f.targetId), /原生会话归属不匹配/);
+  const ordinary = new ConversationService(path.join(f.root, "ordinary"), f.fake as unknown as CodexConversationClient, undefined,
+    { namespace: "codex-managed", managedCodexHome: f.managedHome });
+  const page = await ordinary.readPage(f.targetId); assert.deepEqual(page.turns.map((turn) => turn.items?.length), [0, 0, 2]);
 });
 
 test("普通目录登记按真实路径去重，跨服务保留名称，移出只更改本机登记", async () => {
@@ -605,6 +662,79 @@ test("同一 thread 的 read/resume/start 串行执行", async () => {
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await Promise.all([service.startTurn("thread-1", { text: "第一条" }), service.startTurn("thread-1", { text: "第二条" })]);
   assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "thread/resume", "turn/start", "thread/read", "turn/start"]);
+});
+
+async function knowledgeConversationFixture() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-chat-knowledge-")));
+  const libraryRoot = path.join(root, "library"); const appData = path.join(root, "appData");
+  await fs.mkdir(path.join(libraryRoot, "notes"), { recursive: true });
+  await fs.writeFile(path.join(libraryRoot, "notes", "sample.md"), "# 样例\n这是临时知识正文。");
+  const library = new KnowledgeLibrary(appData);
+  const connection = { root: libraryRoot, allowedDirectories: ["notes"], readonly: true as const, enabled: true };
+  const fake = new FakeClient();
+  const service = new ConversationService(appData, fake as unknown as CodexConversationClient, undefined, { knowledgeLibrary: library });
+  return { root, libraryRoot, library, connection, fake, service };
+}
+
+test("普通工程新聊天按知识库真实状态注入三个严格工具，项目内容工具保留", async () => {
+  const f = await knowledgeConversationFixture();
+  const tools = () => f.fake.calls.filter((call) => call.method === "thread/start").at(-1)!.params.dynamicTools as
+    Array<{ name: string; inputSchema: { additionalProperties: boolean; required: string[]; properties: Record<string, unknown> } }> | undefined;
+  await f.service.start({ cwd: f.root }); assert.equal(tools(), undefined);
+  await f.library.register(f.connection);
+  await f.service.start({ cwd: f.root });
+  assert.deepEqual(tools()!.map((tool) => tool.name), ["knowledge_list", "knowledge_search", "knowledge_read"]);
+  for (const tool of tools()!) { assert.equal(tool.inputSchema.additionalProperties, false); assert.equal(tool.inputSchema.required.length, 1); }
+  assert.deepEqual(tools()![1]!.inputSchema.properties.query, { type: "string", minLength: 1, maxLength: 200 });
+  await f.service.start({ cwd: f.root, projectId: "content" }); assert.equal(tools()!.length, 7);
+  assert.deepEqual(tools()!.slice(0, 4).map((tool) => tool.name),
+    ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image"]);
+  await f.library.register({ ...f.connection, enabled: false });
+  await f.service.start({ cwd: f.root }); assert.equal(tools(), undefined);
+  await f.service.start({ cwd: f.root, projectId: "content" }); assert.equal(tools()!.length, 4);
+  await f.library.register(f.connection);
+  await fs.rename(path.join(f.libraryRoot, "notes"), path.join(f.libraryRoot, "unavailable"));
+  await f.service.start({ cwd: f.root }); assert.equal(tools(), undefined);
+});
+
+test("已存在会话续接不补动态工具，启用知识库仍只使用固定原生resume和turn协议", async () => {
+  const f = await knowledgeConversationFixture(); await f.library.register(f.connection);
+  await f.service.startTurn("existing-thread", { text: "继续" });
+  assert.deepEqual(f.fake.calls.map((call) => call.method), ["thread/read", "thread/resume", "turn/start"]);
+  for (const call of f.fake.calls) assert.equal(call.params.dynamicTools, undefined);
+});
+
+test("知识工具调用复用核心相对路径授权，无需内容项目；参数、范围和关闭均真实拒绝", async () => {
+  const f = await knowledgeConversationFixture(); await f.library.register(f.connection);
+  await f.service.start({ cwd: f.root });
+  const list = await f.service.runTool("thread-1", "knowledge_list", { directory: "notes" });
+  assert.equal((list.entries as Array<{ path: string }>)[0]!.path, "notes/sample.md");
+  const search = await f.service.runTool("thread-1", "knowledge_search", { query: "知识正文" });
+  assert.equal((search.results as Array<{ path: string }>)[0]!.path, "notes/sample.md");
+  const read = await f.service.runTool("thread-1", "knowledge_read", { path: "notes/sample.md" });
+  assert.equal(read.content, "# 样例\n这是临时知识正文。"); assert.deepEqual(read.artifactPaths, []);
+  f.fake.emit("event", { method: "item/tool/call", requestId: "knowledge-success", params: {
+    threadId: "thread-1", tool: "knowledge_read", arguments: { path: "notes/sample.md" }
+  } });
+  for (let n = 0; n < 100 && !f.fake.responses.length; n++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(f.fake.responses[0]?.result.success, true);
+  assert.match(JSON.stringify(f.fake.responses[0]?.result), /临时知识正文/);
+  for (const args of [null, [], {}, { path: 1 }, { path: "/etc/passwd" }, { path: "../sample.md" }, { path: "unapproved/sample.md" },
+    { path: "notes/sample.md", root: f.root }, { path: "notes/sample.md", auth: true }]) {
+    await assert.rejects(f.service.runTool("thread-1", "knowledge_read", args));
+  }
+  for (const query of ["", " ", "x".repeat(201), 1]) await assert.rejects(f.service.runTool("thread-1", "knowledge_search", { query }));
+  await f.library.register({ ...f.connection, enabled: false });
+  for (const [tool, args] of [["knowledge_list", { directory: "notes" }], ["knowledge_search", { query: "知识" }], ["knowledge_read", { path: "notes/sample.md" }]] as const) {
+    await assert.rejects(f.service.runTool("thread-1", tool, args), /未启用/);
+  }
+  f.fake.emit("event", { method: "item/tool/call", requestId: "knowledge-request", params: {
+    threadId: "thread-1", tool: "knowledge_read", arguments: { path: "notes/sample.md" }
+  } });
+  // 等待异步文件授权检查和原生工具错误回传。
+  for (let n = 0; n < 100 && f.fake.responses.length < 2; n++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(f.fake.responses[1]?.result.success, false);
+  assert.match(JSON.stringify(f.fake.responses[1]?.result), /未启用/);
 });
 
 test("图言工具只使用关联项目，拒绝超量和非法技能，产物返回原生可读 JSON", async () => {
