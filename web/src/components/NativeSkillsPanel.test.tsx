@@ -10,12 +10,13 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
   const original = { skills: conversationApi.skills, registrations: conversationApi.skillRegistrations, register: conversationApi.registerSkill, remove: conversationApi.removeSkillRegistration };
   const reads: Array<[string, boolean | undefined]> = [];
   let fail = false;
+  const longDescription = "详细说明。".repeat(40);
   conversationApi.skills = async (cwd, forceReload) => {
     reads.push([cwd, forceReload]);
     if (fail) throw new Error("连接中断");
     return { cwd, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
       { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled: false },
-      { name: "同名", description: "另一个技能", path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
+      { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
     ] };
   };
   conversationApi.skillRegistrations = async () => ({ registrations: [{ name: "仅登记", path: "/skills/not-found/SKILL.md", source: "用户提供", version: "v1" }] });
@@ -45,6 +46,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await act(async () => root.render(<NativeSkillsPanel bootstrap={{ settings: { projectRoot: "/project" }, projects: [] } as unknown as BootstrapState} workspaceDirectories={[]} />));
     const native = host.querySelector('[aria-label="原生技能清单"]')!;
     const metadata = host.querySelector('[aria-label="用户登记技能"]')!;
+    assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, metadata);
     assert.deepEqual(reads, [["/project", false]]);
     assert.equal(native.querySelectorAll("article").length, 2);
     assert.match(native.textContent ?? "", /已停用/);
@@ -54,6 +56,27 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.match(native.textContent ?? "", /解析失败/);
     assert.doesNotMatch(native.textContent ?? "", /仅登记/);
     assert.match(metadata.textContent ?? "", /版本：v1.*本次原生未发现/);
+    const details = native.querySelector("details") as HTMLDetailsElement;
+    assert.ok(details);
+    assert.equal(details.hasAttribute("open"), false);
+    assert.ok((details.querySelector("summary")?.textContent?.length ?? 0) < longDescription.length);
+    assert.equal(details.querySelector("p")?.textContent, longDescription);
+    details.setAttribute("open", "");
+    assert.equal(details.hasAttribute("open"), true);
+    const search = native.querySelector('[aria-label="按名称或路径搜索技能"]') as HTMLInputElement;
+    const searchSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const searchFor = async (query: string) => act(async () => { searchSetter.call(search, query); search.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await searchFor("repo");
+    assert.equal(native.querySelectorAll("article").length, 1);
+    assert.match(native.textContent ?? "", /共 2 项，显示 1 项/);
+    assert.match(native.textContent ?? "", /解析失败/);
+    await searchFor("同名");
+    assert.equal(native.querySelectorAll("article").length, 2);
+    await searchFor("无匹配");
+    assert.equal(native.querySelectorAll("article").length, 0);
+    assert.match(native.textContent ?? "", /共 2 项，显示 0 项/);
+    await searchFor("");
+    assert.equal(reads.length, 1);
     fail = true;
     const refresh = [...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!;
     await act(async () => refresh.click());

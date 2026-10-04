@@ -25,6 +25,9 @@
 .native-skills-panel__card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--studio-border-subtle); border-radius: var(--studio-radius-md); background: rgba(255,255,255,.86); overflow-wrap: anywhere; }
 .native-skills-panel__path { font-size: 12px; color: var(--studio-text-secondary); overflow-wrap: anywhere; }
 .native-skills-panel__error { color: #a62f46; overflow-wrap: anywhere; }
+.native-skills-panel__description summary { cursor: pointer; color: var(--studio-text-secondary); font-size: 12px; }
+.native-skills-panel__description summary span { color: var(--studio-accent); white-space: nowrap; }
+.native-skills-panel__description[open] p { margin-top: 8px; white-space: pre-wrap; }
 .native-skills-panel__form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
 .native-skills-panel__form button { justify-self: start; }
 @media (max-width: 700px) { .native-skills-panel__form { grid-template-columns: 1fr; } }

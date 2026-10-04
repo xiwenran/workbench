@@ -20,6 +20,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
   const [loading, setLoading] = useState(false);
   const [readError, setReadError] = useState("");
   const [reload, setReload] = useState(0);
+  const [search, setSearch] = useState("");
   const readSequence = useRef(0);
   const [registrations, setRegistrations] = useState<RegisteredSkill[] | null>(null);
   const [registrationError, setRegistrationError] = useState("");
@@ -74,26 +75,31 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
     finally { setRegistrationBusy(false); }
   }
 
-  return <div className="native-skills-panel">
-    <section aria-label="原生技能清单">
+  const query = search.trim().toLocaleLowerCase();
+  const filteredSkills = result?.skills.filter((skill) => !query || skill.name.toLocaleLowerCase().includes(query) || skill.path.toLocaleLowerCase().includes(query)) ?? [];
+  const nativeSection = <section aria-label="原生技能清单">
       <div className="native-skills-panel__heading"><h4>当前目录的原生技能</h4><button className="ghost-button" disabled={!cwd || loading} onClick={() => setReload((value) => value + 1)}>刷新技能</button></div>
       <label className="field-label">工作目录<select aria-label="技能工作目录" value={cwd} onChange={(event) => { setCwd(event.target.value); setResult(null); }}>
         {!cwd && <option value="">请先添加或选择项目目录</option>}
         {directories.map((entry) => <option key={entry.cwd} value={entry.cwd} disabled={entry.unavailable}>{entry.name} · {entry.cwd}{entry.unavailable ? " · 目录不可用" : ""}</option>)}
       </select></label>
       <p className="muted">由 Codex 读取当前目录可发现的技能。版本未由原生清单提供；启用状态未知时会明确标注。</p>
+      <label className="field-label">搜索技能<input type="search" aria-label="按名称或路径搜索技能" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="输入名称或路径" /></label>
+      {result && <p className="muted">共 {result.skills.length} 项，显示 {filteredSkills.length} 项。</p>}
       {loading && <p role="status">正在读取技能…</p>}
       {readError && <p className="native-skills-panel__error" role="alert">技能读取失败：{readError}{result && "。下方为上次读取结果。"}</p>}
       {result?.errors.map((entry, index) => <p className="native-skills-panel__error" role="alert" key={`${entry.path}:${index}`}>读取失败：{entry.path} — {entry.message}</p>)}
-      {result && <div className="native-skills-panel__list">{result.skills.map((skill) => <article className="native-skills-panel__card" key={skill.path}>
+      {result && <div className="native-skills-panel__list">{filteredSkills.map((skill) => <article className="native-skills-panel__card" key={skill.path}>
         <div className="native-skills-panel__heading"><strong>{skill.name}</strong><span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span></div>
-        {skill.description && <p>{skill.description}</p>}
+        {skill.description && (skill.description.length > 120 ? <details className="native-skills-panel__description"><summary>{skill.description.slice(0, 120)}… <span>查看完整说明</span></summary><p>{skill.description}</p></details> : <p>{skill.description}</p>)}
         <p className="native-skills-panel__path">{skill.path}</p>
         <p className="muted">来源：{skill.scope ? scopeLabel[skill.scope] : "未知"}{skill.pluginId ? ` · 插件：${skill.pluginId}` : ""}</p>
         {!!skill.dependencies?.tools.length && <div><p className="muted">依赖声明，尚未核验</p><ul>{skill.dependencies.tools.map((dependency, index) => <li key={index}>{dependency.type}：{dependency.value}{dependency.description ? ` · ${dependency.description}` : ""}{dependency.transport ? ` · ${dependency.transport}` : ""}{dependency.command ? ` · ${dependency.command}` : ""}{dependency.url ? ` · ${dependency.url}` : ""}</li>)}</ul></div>}
       </article>)}</div>}
       {result && !loading && !readError && !result.skills.length && !result.errors.length && <p className="muted">当前目录未发现原生技能。</p>}
-    </section>
+      {result && result.skills.length > 0 && !filteredSkills.length && <p className="muted">没有匹配的名称或路径。</p>}
+    </section>;
+  return <div className="native-skills-panel">
     <section aria-label="用户登记技能">
       <div className="native-skills-panel__heading"><h4>用户登记</h4><button className="ghost-button" disabled={registrationBusy} onClick={() => setRegistrationReload((value) => value + 1)}>刷新登记</button></div>
       <p className="muted">保存名称、路径、来源与可选版本信息。登记不会复制文件或访问来源；只有本次原生发现的技能才能作为调用项。</p>
@@ -112,5 +118,6 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
       </article>)}
       {registrations?.length === 0 && !registrationError && <p className="muted">尚无用户登记。</p>}
     </section>
+    {nativeSection}
   </div>;
 }
