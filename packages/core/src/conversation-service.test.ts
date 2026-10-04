@@ -8,6 +8,76 @@ import test from "node:test";
 import { ConversationService } from "./conversation-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
+import { SourceCodexSessionStore } from "./source-codex-session-store.js";
+
+async function sourceImportFixture() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-source-import-")));
+  const sourceHome = path.join(root, "source"); const managedHome = path.join(root, "managed"); const targetCwd = path.join(root, "target");
+  await fs.mkdir(path.join(sourceHome, "sessions"), { recursive: true }); await fs.mkdir(path.join(managedHome, "sessions"), { recursive: true }); await fs.mkdir(targetCwd);
+  const sourceId = randomUUID();
+  const sourcePath = path.join(sourceHome, "sessions", `rollout-${sourceId}.jsonl`);
+  const content = [
+    { type: "session_meta", payload: { id: sourceId, cwd: root, timestamp: "2026-10-04T00:00:00Z" } },
+    { type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } },
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "来源正文" }] } },
+    { type: "event_msg", payload: { type: "task_complete", turn_id: "turn-1" } }
+  ].map((row) => JSON.stringify(row)).join("\n") + "\n";
+  await fs.writeFile(sourcePath, content);
+  const store = new SourceCodexSessionStore(sourceHome);
+  class ImportClient extends FakeClient {
+    forkGate?: Promise<void>; forkEntered?: () => void; badId = false; fail = false;
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method !== "thread/fork") return super.request<T>(method, params);
+      this.calls.push({ method, params }); this.forkEntered?.(); await this.forkGate;
+      if (this.fail) throw new Error("fork failed; no retry");
+      const id = this.badId ? sourceId : randomUUID(); const targetPath = path.join(managedHome, "sessions", `rollout-${id}.jsonl`);
+      await fs.writeFile(targetPath, await fs.readFile(String(params.path)));
+      return { thread: { id, forkedFromId: sourceId, cwd: targetCwd, path: targetPath, status: { type: "idle" }, turns: [] } } as T;
+    }
+  }
+  const fake = new ImportClient(); const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, {
+    namespace: "codex-managed", managedCodexHome: managedHome, sourceStore: store, getExecutionConfig: async () => ({ model: "gpt-6.1-sol", effort: "medium" })
+  });
+  return { root, sourceHome, managedHome, targetCwd, sourceId, sourcePath, content, store, fake, service };
+}
+
+test("来源导入独立新thread关联，锁按来源ID覆盖不同opaque选择，快照消费后清理且来源不变", async () => {
+  const f = await sourceImportFixture(); const [source] = (await f.service.listSources()).sources; assert.ok(source);
+  const [sameSource] = (await f.service.listSources()).sources; assert.ok(sameSource);
+  let release!: () => void; let entered!: () => void;
+  f.fake.forkGate = new Promise<void>((resolve) => { release = resolve; });
+  const gate = new Promise<void>((resolve) => { entered = resolve; }); f.fake.forkEntered = entered;
+  const first = f.service.importSource(source.sourceKey, { revision: source.revision, cwd: f.targetCwd }); await gate;
+  await assert.rejects(f.service.importSource(sameSource.sourceKey, { revision: sameSource.revision, cwd: f.targetCwd }), /正在导入/);
+  const fork = f.fake.calls.find((call) => call.method === "thread/fork")!;
+  assert.notEqual(fork.params.path, f.sourcePath); assert.equal(fork.params.threadId, f.sourceId);
+  assert.equal(fork.params.deferGoalContinuation, true); assert.equal(fork.params.model, "gpt-6.1-sol");
+  assert.deepEqual(fork.params.config, { model_reasoning_effort: "medium" });
+  assert.equal(fork.params.approvalPolicy, "on-request"); assert.equal(fork.params.sandbox, "workspace-write");
+  release(); const result = await first; assert.notEqual(result.thread.id, f.sourceId);
+  assert.equal(result.link.source?.threadId, f.sourceId); assert.equal(result.link.cwd, f.targetCwd);
+  await assert.rejects(fs.stat(String(fork.params.path)), /ENOENT/);
+  assert.equal(await fs.readFile(f.sourcePath, "utf8"), f.content);
+  await assert.rejects(f.service.importSource(source.sourceKey, { revision: source.revision, cwd: f.targetCwd }), /已经导入/);
+  assert.equal(f.fake.calls.filter((call) => call.method === "thread/fork").length, 1);
+  const saved = JSON.parse(await fs.readFile(path.join(f.root, "appData", "codex-managed-conversation-links.json"), "utf8"));
+  assert.equal(saved[0].threadId, result.thread.id); assert.doesNotMatch(JSON.stringify(saved), /来源正文/);
+});
+
+test("来源fork失败和返回旧ID均拒绝关联且不重试，revision变化不触发fork", async () => {
+  const failed = await sourceImportFixture(); const [source] = (await failed.service.listSources()).sources; assert.ok(source);
+  failed.fake.fail = true;
+  await assert.rejects(failed.service.importSource(source.sourceKey, { revision: source.revision, cwd: failed.targetCwd }), /fork failed/);
+  assert.equal(failed.fake.calls.filter((call) => call.method === "thread/fork").length, 1);
+  assert.deepEqual(await fs.readdir(path.join(failed.root, "appData", "source-imports")), []);
+  const bad = await sourceImportFixture(); const [badSource] = (await bad.service.listSources()).sources; assert.ok(badSource); bad.fake.badId = true;
+  await assert.rejects(bad.service.importSource(badSource.sourceKey, { revision: badSource.revision, cwd: bad.targetCwd }), /返回信息不匹配/);
+  assert.equal(bad.fake.calls.filter((call) => call.method === "thread/fork").length, 1);
+  assert.equal(await fs.readFile(bad.sourcePath, "utf8"), bad.content);
+  await fs.appendFile(bad.sourcePath, "\n");
+  await assert.rejects(bad.service.importSource(badSource.sourceKey, { revision: badSource.revision, cwd: bad.targetCwd }), /变化/);
+  assert.equal(bad.fake.calls.filter((call) => call.method === "thread/fork").length, 1);
+});
 
 test("普通目录登记按真实路径去重，跨服务保留名称，移出只更改本机登记", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-directories-"));

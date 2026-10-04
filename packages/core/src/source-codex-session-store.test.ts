@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID, createHash } from "node:crypto";
+import { SourceCodexSessionStore } from "./source-codex-session-store.js";
+
+const row = (type: string, payload: unknown) => JSON.stringify({ type, timestamp: "2026-10-04T00:00:00Z", payload }) + "\n";
+async function fixture(body?: string) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-source-test-"));
+  const home = path.join(root, "home"); const directory = path.join(home, "sessions/2026/10/04"); await fs.mkdir(directory, { recursive: true });
+  const id = randomUUID(); const cwd = root;
+  const file = path.join(directory, `rollout-2026-10-04-${id}.jsonl`);
+  const content = row("session_meta", { id, cwd, timestamp: "2026-10-04T00:00:00Z", base_instructions: "PRIVATE INSTRUCTIONS" }) + (body ?? (
+    row("event_msg", { type: "task_started", turn_id: "turn-1" }) +
+    row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "公开问题" }] }) +
+    row("response_item", { type: "reasoning", encrypted_content: "PRIVATE REASONING" }) +
+    row("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: "PRIVATE DEVELOPER" }] }) +
+    row("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "公开回答" }] }) +
+    row("response_item", { type: "new_public_type", bytes: "PRIVATE BYTES" }) +
+    row("event_msg", { type: "task_complete", turn_id: "turn-1" })
+  ));
+  await fs.writeFile(file, content); return { root, home, directory, file, id, content, store: new SourceCodexSessionStore(home) };
+}
+
+test("原记录列表只读元数据与名称索引，公开页过滤指令、reasoning和媒体并提示未知项", async () => {
+  const f = await fixture();
+  await fs.writeFile(path.join(f.home, "session_index.jsonl"), row("ignored", {}) + JSON.stringify({ id: f.id, thread_name: "原生标题" }) + "\n");
+  const [source] = (await f.store.list()).sources; assert.ok(source); assert.equal(source.title, "原生标题");
+  assert.equal("path" in source, false);
+  const page = await f.store.readPage(source.sourceKey, source.revision);
+  assert.deepEqual(page.items.map((item) => item.type), ["userMessage", "agentMessage", "unsupported"]);
+  assert.equal(page.readOnly, true); assert.match(page.warnings.join(), /未支持/);
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE/);
+  assert.equal(await fs.readFile(f.file, "utf8"), f.content);
+  await assert.rejects(f.store.readPage("../auth.json", source.revision), /失效/);
+});
+
+test("公开消息通道采用允许清单，response和event均不泄露分析、内部或未知通道且来源hash不变", async () => {
+  let body = row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "PUBLIC_USER" }] });
+  for (const [channel, phase, marker] of [
+    [undefined, undefined, "PUBLIC_LEGACY"], ["commentary", "commentary", "PUBLIC_COMMENTARY"],
+    ["final", "final_answer", "PUBLIC_FINAL"], [undefined, "final_answer", "PUBLIC_PHASE_FINAL"],
+    ["analysis", undefined, "PRIVATE_ANALYSIS"], ["internal", undefined, "PRIVATE_INTERNAL"],
+    ["config", undefined, "PRIVATE_CONFIG"], ["future_unknown", undefined, "PRIVATE_UNKNOWN_CHANNEL"],
+    [undefined, "analysis", "PRIVATE_ANALYSIS_PHASE"], ["final", "future_unknown", "PRIVATE_UNKNOWN_PHASE"],
+    ["analysis", "final_answer", "PRIVATE_ANALYSIS_WITH_FINAL_PHASE"]
+  ] as Array<[string | undefined, string | undefined, string]>) {
+    body += row("response_item", { type: "message", role: "assistant", channel, phase, content: [{ type: "output_text", text: marker }] });
+    body += row("event_msg", { type: "agent_message", channel, phase, message: marker });
+  }
+  for (const role of ["developer", "system"]) body += row("response_item", { type: "message", role, channel: "final", content: [{ type: "input_text", text: `PRIVATE_${role}` }] });
+  body += row("turn_context", { config: "PRIVATE_CONFIG_CONTEXT" }) + row("response_item", { type: "reasoning", summary: "PRIVATE_REASONING" });
+  const f = await fixture(body); const before = createHash("sha256").update(await fs.readFile(f.file)).digest("hex");
+  const [source] = (await f.store.list()).sources; assert.ok(source);
+  const page = await f.store.readPage(source.sourceKey, source.revision);
+  assert.deepEqual(page.items.map((item) => item.text), ["PUBLIC_USER", "PUBLIC_LEGACY", "PUBLIC_COMMENTARY", "PUBLIC_FINAL", "PUBLIC_PHASE_FINAL"]);
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE/);
+  assert.equal(createHash("sha256").update(await fs.readFile(f.file)).digest("hex"), before);
+});
+
+test("原记录拒绝符号链接和越界文件，source key和revision失效明确报错", async () => {
+  const f = await fixture(); const [source] = (await f.store.list()).sources; assert.ok(source);
+  await fs.rename(f.file, path.join(f.root, "outside.jsonl"));
+  await fs.symlink(path.join(f.root, "outside.jsonl"), f.file);
+  await assert.rejects(f.store.readPage(source.sourceKey, source.revision), /符号链接/);
+  await assert.rejects(f.store.readPage(source.sourceKey, "wrong"), /版本/);
+  const linkedHome = path.join(f.root, "linkedHome"); await fs.symlink(f.home, linkedHome);
+  await assert.rejects(new SourceCodexSessionStore(linkedHome).list(), /符号链接/);
+});
+
+test("公开历史按opaque cursor分页，部分末行明确提示且拒绝导入", async () => {
+  let body = "";
+  for (let i = 0; i < 45; i++) body += row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: `消息${i}` }] });
+  const f = await fixture(body + '{"partial":'); const [source] = (await f.store.list()).sources; assert.ok(source);
+  const first = await f.store.readPage(source.sourceKey, source.revision); assert.equal(first.items.length, 30); assert.ok(first.nextCursor);
+  const second = await f.store.readPage(source.sourceKey, source.revision, first.nextCursor); assert.equal(second.items.length, 15); assert.equal(second.nextCursor, null); assert.match(second.warnings.join(), /末行/);
+  assert.equal(new Set([...first.items, ...second.items].map((item) => item.id)).size, 45);
+  await assert.rejects(f.store.withSnapshot(source.sourceKey, source.revision, path.join(f.root, "temp"), async () => {}), /末行/);
+  assert.deepEqual(await fs.readdir(path.join(f.root, "temp")), []);
+});
+
+test("导入只接受匹配的完成回合与稳定revision，快照保持原字节且消费后清理", async () => {
+  const f = await fixture(); const [source] = (await f.store.list()).sources; assert.ok(source);
+  let snapshotPath = "";
+  await f.store.withSnapshot(source.sourceKey, source.revision, path.join(f.root, "temp"), async (snapshot) => {
+    snapshotPath = snapshot.path; assert.equal(await fs.readFile(snapshot.path, "utf8"), f.content);
+    assert.equal(snapshot.sha256, createHash("sha256").update(f.content).digest("hex"));
+  });
+  await assert.rejects(fs.stat(snapshotPath), /ENOENT/); assert.equal(await fs.readFile(f.file, "utf8"), f.content);
+  await fs.appendFile(f.file, row("event_msg", { type: "task_started", turn_id: "turn-2" }));
+  await assert.rejects(f.store.readPage(source.sourceKey, source.revision), /变化/);
+  const [active] = (await f.store.list()).sources; assert.ok(active);
+  await assert.rejects(f.store.withSnapshot(active.sourceKey, active.revision, path.join(f.root, "temp"), async () => {}), /最后回合未完成/);
+  await fs.appendFile(f.file, row("event_msg", { type: "task_complete", turn_id: "wrong-turn" }));
+  const [mismatch] = (await f.store.list()).sources; assert.ok(mismatch);
+  await assert.rejects(f.store.withSnapshot(mismatch.sourceKey, mismatch.revision, path.join(f.root, "temp"), async () => {}), /无法匹配/);
+});
+
+test("超过64MiB及16MiB单行明确拒绝，大型图片行可读但媒体bytes不返回", async () => {
+  const f = await fixture(row("response_item", { type: "image_generation_call", result: "A".repeat(2 * 1024 * 1024) }));
+  const [source] = (await f.store.list()).sources; assert.ok(source);
+  const page = await f.store.readPage(source.sourceKey, source.revision); assert.equal(page.items[0]?.type, "imageGeneration"); assert.ok(JSON.stringify(page).length < 4096);
+  const handle = await fs.open(f.file, "r+"); await handle.truncate(65 * 1024 * 1024); await handle.close();
+  await assert.rejects(f.store.readPage(source.sourceKey, source.revision), /64 MiB/);
+  const large = await fixture(row("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "大".repeat(6 * 1024 * 1024) }] }));
+  const [big] = (await large.store.list()).sources; assert.ok(big);
+  await assert.rejects(large.store.readPage(big.sourceKey, big.revision), /16 MiB/);
+});
+
+test("同回合event/response消息副本跨分页去重，不合并下一回合的同文消息", async () => {
+  let body = row("event_msg", { type: "task_started", turn_id: "one" });
+  for (let i = 0; i < 30; i++) body += row("event_msg", { type: "user_message", message: `公开${i}` }) + row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: `公开${i}` }] });
+  body += row("event_msg", { type: "task_complete", turn_id: "one" }) + row("event_msg", { type: "task_started", turn_id: "two" }) + row("event_msg", { type: "user_message", message: "公开0" });
+  const f = await fixture(body); const [source] = (await f.store.list()).sources; assert.ok(source);
+  const first = await f.store.readPage(source.sourceKey, source.revision); assert.equal(first.items.length, 30); assert.ok(first.nextCursor);
+  const second = await f.store.readPage(source.sourceKey, source.revision, first.nextCursor); assert.equal(second.items.length, 1); assert.equal(second.items[0]?.text, "公开0");
+});
+
+test("元数据列表分页与候选上限明确提示，不完整新用户消息拒绝导入", async () => {
+  const f = await fixture();
+  for (let i = 0; i < 202; i++) {
+    const id = randomUUID(); await fs.writeFile(path.join(f.directory, `rollout-${id}.jsonl`), row("session_meta", { id, cwd: f.root, timestamp: "2026-10-04T00:00:00Z" }));
+  }
+  const first = await f.store.list(); assert.equal(first.sources.length, 30); assert.ok(first.nextCursor); assert.match(first.warnings.join(), /不是全部历史/);
+  const second = await f.store.list(first.nextCursor); assert.equal(second.sources.length, 30);
+  assert.equal(first.sources.some((entry) => second.sources.some((next) => next.sourceKey === entry.sourceKey)), false);
+  const complete = await fixture(); await fs.appendFile(complete.file, row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "新的未完成问题" }] }));
+  const [source] = (await complete.store.list()).sources; assert.ok(source);
+  await assert.rejects(complete.store.withSnapshot(source.sourceKey, source.revision, path.join(complete.root, "temp"), async () => {}), /最后回合未完成/);
+});

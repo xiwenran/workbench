@@ -2,6 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conversationApi } from "./conversation-api.js";
 
+test("来源目录与只读分页保留revision，导入走独立POST而非源线程续发", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response("{}");
+  }) as typeof fetch;
+  try {
+    const source = { sourceKey: "source/key", threadId: "old-id", cwd: "/original", title: "旧会话", createdAt: "", updatedAt: "", archived: false, revision: "revision value" };
+    await conversationApi.sources();
+    await conversationApi.sources("next page");
+    await conversationApi.sourcePage(source, "page token");
+    await conversationApi.importSource(source, { cwd: "/target", projectId: "content-project" });
+    assert.equal(calls[0]?.url, "/api/conversations/sources");
+    assert.equal(calls[1]?.url, "/api/conversations/sources?cursor=next%20page");
+    assert.equal(calls[2]?.url, "/api/conversations/sources/source%2Fkey/page?revision=revision+value&cursor=page+token");
+    assert.equal(calls[3]?.url, "/api/conversations/sources/source%2Fkey/import");
+    assert.equal(calls[3]?.init?.method, "POST");
+    assert.deepEqual(JSON.parse(String(calls[3]?.init?.body)), { revision: "revision value", cwd: "/target", projectId: "content-project" });
+  } finally { globalThis.fetch = original; }
+});
+
 test("原生技能按目录强制刷新，用户登记仅传元数据", async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const original = globalThis.fetch;

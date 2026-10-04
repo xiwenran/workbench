@@ -1,7 +1,7 @@
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
   ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput,
-  NativeSkillsResult, RegisteredSkill
+  NativeSkillsResult, RegisteredSkill, SourceCodexSession, SourceCodexListResult, SourceCodexPageResult, ConversationLink
 } from "@core/conversation-types.js";
 
 const base = "/api/conversations";
@@ -24,6 +24,17 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
 }
 
 export const conversationApi = {
+  sources(cursor?: string) {
+    return request<SourceCodexListResult>(`${base}/sources${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+  },
+  sourcePage(source: SourceCodexSession, cursor?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ revision: source.revision });
+    if (cursor) query.set("cursor", cursor);
+    return request<SourceCodexPageResult>(`${base}/sources/${encodeURIComponent(source.sourceKey)}/page?${query}`, "GET", undefined, signal);
+  },
+  importSource(source: SourceCodexSession, input: { cwd: string; projectId?: string }) {
+    return request<{ thread: CodexThread; link: ConversationLink }>(`${base}/sources/${encodeURIComponent(source.sourceKey)}/import`, "POST", { revision: source.revision, ...input });
+  },
   preferences() { return request<ConversationPreferences>(`${base}/preferences`); },
   savePreferences(input: ConversationPreferences) { return request<ConversationPreferences>(`${base}/preferences`, "PUT", input); },
   list(cwd?: string, cursor?: string, scan = false) {

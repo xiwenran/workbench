@@ -108,6 +108,18 @@
 .conversation__skill-menu > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .conversation__skill-menu > button small { font-size: 10px; color: var(--studio-text-muted); overflow-wrap: anywhere; text-align: left; }
 .conversation__skill-menu > button:disabled { opacity: .55; cursor: not-allowed; }
+.conversation__source-list { border-top: 1px solid var(--studio-border-subtle); margin-top: 12px; padding-top: 10px; }
+.conversation__source-entry { display: grid; gap: 5px; padding: 10px 5px; border-bottom: 1px solid var(--studio-border-subtle); min-width: 0; }
+.conversation__source-entry strong { font-size: 12px; }
+.conversation__source-entry small { font-size: 10px; color: var(--studio-text-muted); overflow-wrap: anywhere; }
+.conversation__source-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.conversation__source-actions button, .conversation__source-import button { border: 1px solid var(--studio-border-subtle); border-radius: 5px; padding: 5px 7px; background: white; font-size: 11px; color: var(--studio-accent); }
+.conversation__source-actions button:disabled, .conversation__source-import button:disabled { opacity: .5; cursor: not-allowed; }
+.conversation__source-import { display: grid; gap: 8px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; padding: 9px; margin: 8px 0; font-size: 11px; overflow-wrap: anywhere; }
+.conversation__source-import label { display: grid; gap: 5px; }
+.conversation__source-import select { min-width: 0; max-width: 100%; }
+.conversation__source-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; }
+.conversation__source-viewer details summary { cursor: pointer; color: var(--studio-text-secondary); }
 .conversation__skill-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px 0; }
 .conversation__skill-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 6px; padding: 3px 6px; background: var(--studio-accent-tint); color: var(--studio-accent); font-size: 11px; }
 .conversation__skill-chip button { border: 0; background: transparent; color: inherit; padding: 0 2px; font-size: 14px; }

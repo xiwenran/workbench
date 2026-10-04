@@ -7,6 +7,42 @@ export interface ConversationLink {
   createdAt: string;
   taskId?: string;
   workflowKind?: "text" | "image";
+  source?: { threadId: string; sha256: string; cwd: string; importedAt: string };
+}
+
+export interface SourceCodexSession {
+  sourceKey: string;
+  threadId: string;
+  cwd: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  archived: boolean;
+  revision: string;
+}
+export interface SourceCodexListResult {
+  sources: SourceCodexSession[];
+  nextCursor: string | null;
+  warnings: string[];
+}
+export interface SourceCodexRecord {
+  id: string;
+  type: "userMessage" | "agentMessage" | "commandExecution" | "mcpToolCall" | "imageGeneration" | "unsupported";
+  text: string;
+  timestamp?: string;
+  truncated?: boolean;
+}
+export interface SourceCodexPageResult {
+  source: SourceCodexSession;
+  items: SourceCodexRecord[];
+  nextCursor: string | null;
+  warnings: string[];
+  readOnly: true;
+}
+export interface SourceCodexImportInput {
+  revision: string;
+  cwd: string;
+  projectId?: string;
 }
 
 export interface WorkflowThreadRegistration {

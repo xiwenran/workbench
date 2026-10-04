@@ -86,7 +86,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     }
   });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    ownsClient: false, namespace: "codex-managed", getExecutionConfig: async () => {
+    ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, getExecutionConfig: async () => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig();
     }

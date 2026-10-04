@@ -9,6 +9,7 @@ export type { CodexRuntimeDescription } from "./codex-runtime.js";
 export { CodexAccountService } from "./codex-account-service.js";
 export type * from "./codex-account-types.js";
 export * from "./codex-native-workflow.js";
+export type * from "./conversation-types.js";
 export * from "./environment.js";
 export * from "./extension-registry.js";
 export * from "./image-provider-factory.js";

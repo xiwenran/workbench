@@ -8,6 +8,28 @@ import { createConversationsRouter } from "./conversations.js";
 import { ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
+test("原记录来源路由沿用令牌与Origin保护，只有公开读取和显式导入，无path和来源写回入口", async () => {
+  const calls: Array<unknown[]> = [];
+  const service = {
+    listSources: async (...args: unknown[]) => { calls.push(["list", ...args]); return { sources: [], nextCursor: null, warnings: [] }; },
+    readSourcePage: async (...args: unknown[]) => { calls.push(["page", ...args]); return { source: {}, items: [], nextCursor: null, warnings: [], readOnly: true }; },
+    importSource: async (...args: unknown[]) => { calls.push(["import", ...args]); return { thread: { id: "new" }, link: {} }; }
+  } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
+  for (const [method, url] of [["GET", "/conversations/sources"], ["GET", "/conversations/sources/opaque/page?revision=rev"], ["POST", "/conversations/sources/opaque/import"]]) {
+    const body = method === "POST" ? JSON.stringify({ revision: "rev", cwd: "/tmp" }) : undefined;
+    assert.equal((await app.request(`http://localhost:3722${url}`, { method, body })).status, 401);
+    assert.equal((await app.request(`http://localhost:3722${url}`, { method, body, headers: { ...headers, Origin: "https://evil.example" } })).status, 403);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await app.request("http://localhost:3722/conversations/sources?cursor=list", { headers })).status, 200);
+  assert.equal((await app.request("http://localhost:3722/conversations/sources/opaque/page?revision=rev&cursor=page", { headers })).status, 200);
+  assert.equal((await app.request("http://localhost:3722/conversations/sources/opaque/import", { method: "POST", headers, body: JSON.stringify({ revision: "rev", cwd: "/tmp" }) })).status, 201);
+  assert.deepEqual(calls, [["list", "list"], ["page", "opaque", "rev", "page"], ["import", "opaque", { revision: "rev", cwd: "/tmp" }]]);
+  for (const suffix of ["turns", "approvals/1", "interrupt"]) assert.equal((await app.request(`http://localhost:3722/conversations/sources/opaque/${suffix}`, { method: "POST", headers, body: "{}" })).status, 404);
+});
+
 test("普通目录登记路由沿用会话保护，移出登记保留工程文件并报告目录失效", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-directory-routes-"));
   const cwd = path.join(root, "工程");

@@ -8,6 +8,95 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { projectContentApi } from "../../lib/project-content-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 
+test("原记录显式查看才读正文，只读分页不开放输入，导入后选择新的工作台会话", async () => {
+  const original = {
+    list: conversationApi.list, preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
+    sources: conversationApi.sources, sourcePage: conversationApi.sourcePage, importSource: conversationApi.importSource,
+    readPage: conversationApi.readPage, events: conversationApi.events, send: conversationApi.send
+  };
+  const source = { sourceKey: "source-key", threadId: "original-thread", cwd: "/old-directory", title: "测试原记录", createdAt: "2026-01-01", updatedAt: "2026-01-02", archived: false, revision: "revision-1" };
+  let lists = 0;
+  const pages: Array<string | undefined> = [];
+  const imports: Array<{ cwd: string; projectId?: string }> = [];
+  const reads: string[] = [];
+  let sends = 0;
+  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async (value) => value;
+  conversationApi.sources = async () => { lists += 1; return { sources: [source], nextCursor: null, warnings: [] }; };
+  conversationApi.sourcePage = async (selected, cursor) => {
+    assert.equal(selected.revision, "revision-1"); pages.push(cursor);
+    return { source, readOnly: true, items: cursor ? [{ id: "tool", type: "commandExecution", text: "公开工具结果", truncated: true }] : [{ id: "message", type: "agentMessage", text: "原记录公开文字" }], nextCursor: cursor ? null : "next-page", warnings: ["原记录图片预览尚未支持"] };
+  };
+  conversationApi.importSource = async (selected, input) => {
+    assert.equal(selected.threadId, "original-thread"); imports.push(input);
+    if (imports.length === 1) throw new Error("原记录仍在变化，请结束后再导入。");
+    return { thread: { id: "new-target-thread", cwd: input.cwd }, link: { threadId: "new-target-thread", cwd: input.cwd, createdAt: "now" } };
+  };
+  conversationApi.readPage = async (id) => { reads.push(id); return { thread: { id, cwd: "/workspace/project" }, turns: [], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "test" }; };
+  conversationApi.events = () => () => undefined;
+  conversationApi.send = async () => { sends += 1; return { turnId: "unexpected" }; };
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  window.document.oninput = null;
+  globalThis.window = window as typeof globalThis.window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  globalThis.HTMLElement = window.HTMLElement;
+  globalThis.HTMLTextAreaElement = window.HTMLTextAreaElement;
+  globalThis.HTMLInputElement = window.HTMLInputElement;
+  globalThis.Event = window.Event;
+  globalThis.Node = window.Node;
+  (globalThis as typeof globalThis & { React: typeof React; IS_REACT_ACT_ENVIRONMENT: boolean }).React = React;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  const clickText = async (label: string) => {
+    const button = [...host.querySelectorAll("button")].find((entry) => entry.textContent === label);
+    assert.ok(button, label);
+    await act(async () => button.click());
+  };
+  try {
+    await act(async () => root.render(<React.StrictMode><ConversationModule bootstrap={{ settings: { projectRoot: "/workspace/project" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" /></React.StrictMode>));
+    assert.equal(lists, 0);
+    assert.deepEqual(pages, []);
+    await clickText("Codex 原记录");
+    assert.equal(lists, 1);
+    assert.deepEqual(pages, []);
+    await clickText("查看原记录");
+    const viewer = host.querySelector('[aria-label="原记录，只读"]');
+    assert.ok(viewer);
+    assert.equal(host.querySelector("textarea"), null);
+    assert.equal(viewer.querySelector('[aria-label="需要确认"]'), null);
+    assert.equal(viewer.querySelector("img"), null);
+    assert.match(viewer.textContent ?? "", /原记录公开文字/);
+    await clickText("读取下一页原记录");
+    assert.deepEqual(pages, [undefined, undefined, "next-page"]);
+    assert.equal(viewer.querySelectorAll("article").length, 2);
+    assert.match(viewer.textContent ?? "", /公开工具结果/);
+    assert.match(viewer.textContent ?? "", /已截断/);
+    assert.equal(sends, 0);
+    await clickText("导入并继续");
+    assert.equal((host.querySelector('[aria-label="导入后的工作目录"]') as HTMLSelectElement).value, "/workspace/project");
+    await clickText("确认导入并继续");
+    assert.ok(host.querySelector('[aria-label="原记录，只读"]'));
+    assert.match(host.textContent ?? "", /原记录仍在变化/);
+    assert.deepEqual(reads, []);
+    await clickText("确认导入并继续");
+    assert.deepEqual(imports, [{ cwd: "/workspace/project" }, { cwd: "/workspace/project" }]);
+    assert.deepEqual(reads, ["new-target-thread"]);
+    assert.equal(host.querySelector('[aria-label="原记录，只读"]'), null);
+    assert.ok(host.querySelector("textarea"));
+    assert.match(host.textContent ?? "", /已导入为工作台的新会话/);
+    assert.equal(sends, 0);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(conversationApi, original);
+  }
+});
+
 test("图言动态工具回执仅提取结果路径与摘要", () => {
   const item = {
     type: "dynamicToolCall",

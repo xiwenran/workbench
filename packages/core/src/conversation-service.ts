@@ -4,12 +4,13 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { listProjectContents } from "./project-content-store.js";
+import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
   ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration, WorkspaceDirectory,
-  NativeSkill, NativeSkillsResult, RegisteredSkill
+  NativeSkill, NativeSkillsResult, RegisteredSkill, SourceCodexImportInput
 } from "./conversation-types.js";
 
 const DEFAULT_MODEL = "gpt-6-sol";
@@ -191,6 +192,8 @@ type ToolWorkbench = Pick<WorkbenchService,
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  sourceStore?: SourceCodexSessionStore;
+  managedCodexHome?: string;
   ownsClient?: boolean;
   namespace?: "codex-managed";
   getExecutionConfig?: () => Promise<{ model: string; effort: string }>;
@@ -260,6 +263,9 @@ export class ConversationService {
   #media = new Map<string, { threadId: string; savedPath?: string; bytes?: Buffer; cwd: string }>();
   #threadCwds = new Map<string, string>();
   #listRequests = new Map<string, Promise<ConversationListResult>>();
+  #sourceImports = new Set<string>();
+  #sourceStore: SourceCodexSessionStore;
+  #sourceTemporaryRoot: string;
   #workbench?: ToolWorkbench;
   #disposed = false;
   #eventHandler: (event: ConversationEvent) => void;
@@ -267,6 +273,8 @@ export class ConversationService {
 
   constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench, readonly options: ConversationServiceOptions = {}) {
     this.client = client;
+    this.#sourceStore = options.sourceStore ?? new SourceCodexSessionStore();
+    this.#sourceTemporaryRoot = path.join(appDataDir, "source-imports");
     this.#linksPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-links.json` : "conversation-links.json");
     this.#preferencesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-preferences.json` : "conversation-preferences.json");
     this.#directoriesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-workspace-directories.json` : "workspace-directories.json");
@@ -359,6 +367,61 @@ export class ConversationService {
     this.#listRequests.set(key, request);
     try { return await request; }
     finally { if (this.#listRequests.get(key) === request) this.#listRequests.delete(key); }
+  }
+
+  listSources(cursor?: string) { return this.#sourceStore.list(cursor); }
+  readSourcePage(sourceKey: string, revision: string, cursor?: string) {
+    return this.#sourceStore.readPage(sourceKey, revision, cursor);
+  }
+  async importSource(sourceKey: string, input: SourceCodexImportInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
+    if (this.#disposed) throw new Error("会话服务已关闭");
+    if (this.options.namespace !== "codex-managed" || !this.options.managedCodexHome) {
+      throw new SourceCodexSessionError("来源导入仅供内置独立引擎使用", 503);
+    }
+    if (!input || typeof input !== "object" || Object.keys(input).some((key) => !["revision", "cwd", "projectId"].includes(key)) ||
+        typeof input.revision !== "string" || typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) ||
+        (input.projectId !== undefined && (typeof input.projectId !== "string" || !input.projectId.trim()))) {
+      throw new SourceCodexSessionError("来源导入参数无效");
+    }
+    const sourceId = this.#sourceStore.selection(sourceKey, input.revision).threadId;
+    if (this.#sourceImports.has(sourceId)) throw new SourceCodexSessionError("此来源正在导入，请等待当前请求结果", 409);
+    this.#sourceImports.add(sourceId);
+    try {
+      await requireDirectory(input.cwd);
+      const cwd = await fs.realpath(input.cwd);
+      const execution = await this.options.getExecutionConfig?.();
+      if (!execution) throw new SourceCodexSessionError("当前账户执行设置不可用", 503);
+      await this.#loadLinks();
+      return await this.#sourceStore.withSnapshot(sourceKey, input.revision, this.#sourceTemporaryRoot, async (snapshot) => {
+        const existing = [...this.#links.values()].find((link) => link.source?.threadId === snapshot.source.threadId &&
+          link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
+        if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从图言会话列表继续", 409);
+        const response = await this.client.request<{ thread: CodexThread }>("thread/fork", {
+          threadId: snapshot.source.threadId, path: snapshot.path, cwd,
+          runtimeWorkspaceRoots: [cwd], model: execution.model, modelProvider: "openai",
+          approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write",
+          config: { model_reasoning_effort: execution.effort }, excludeTurns: true,
+          deferGoalContinuation: true, ephemeral: false
+        });
+        const thread = response.thread;
+        const home = await fs.realpath(this.options.managedCodexHome!);
+        const targetPath = typeof thread.path === "string" ? await fs.realpath(thread.path) : "";
+        if (typeof thread.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(thread.id) || thread.id === snapshot.source.threadId ||
+            thread.forkedFromId !== snapshot.source.threadId || thread.cwd !== cwd || !targetPath.startsWith(path.join(home, "sessions") + path.sep) ||
+            !path.basename(targetPath).endsWith(`${thread.id}.jsonl`) || !(await fs.lstat(targetPath)).isFile() ||
+            this.#links.has(thread.id)) {
+          throw new SourceCodexSessionError("新会话返回信息不匹配；请检查图言会话列表，不要自动重复导入", 409);
+        }
+        const importedAt = new Date().toISOString();
+        const link: ConversationLink = { threadId: thread.id, cwd, createdAt: importedAt,
+          ...(input.projectId ? { projectId: input.projectId } : {}),
+          source: { threadId: snapshot.source.threadId, sha256: snapshot.sha256, cwd: snapshot.source.cwd, importedAt } };
+        this.#links.set(thread.id, link);
+        await this.#saveLinks();
+        this.#loadedThreads.add(thread.id); this.#threadCwds.set(thread.id, cwd);
+        return { thread, link };
+      });
+    } finally { this.#sourceImports.delete(sourceId); }
   }
 
   async getPreferences(): Promise<ConversationPreferences> {

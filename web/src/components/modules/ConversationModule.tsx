@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, NativeSkill } from "@core/conversation-types.js";
+import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, NativeSkill, SourceCodexSession } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
+import { SourceConversationsPanel, SourceConversationViewer } from "../SourceConversationsPanel.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
 import { applyTimelineEvent, emptyLiveTimeline, timelineEntries, timelineItemText } from "../../lib/conversation-timeline.js";
 import type { TimelineItem } from "../../lib/conversation-timeline.js";
@@ -84,6 +85,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 }) {
   const projects = bootstrap?.projects ?? [];
   const [cwd, setCwd] = useState(() => bootstrap?.settings.projectRoot || "");
+  const [sourceView, setSourceView] = useState<SourceCodexSession | null>(null);
   const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null);
   const project = projects.find((entry) => entry.id === linkedProjectId && entry.status !== "missing")
     ?? projects.find((entry) => entry.path === cwd && entry.status !== "missing");
@@ -210,6 +212,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!isAbsoluteDirectory(next)) { setError("工作目录请输入绝对路径。"); return; }
     const unavailable = workspaceDirectories.find((entry) => entry.cwd === next && entry.status !== "available");
     if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
+    setSourceView(null);
     setDirectoryMenuOpen(false);
     const matchingProject = projects.find((entry) => entry.path === next && entry.status !== "missing");
     if (matchingProject && matchingProject.id !== selectedProjectId) onSelectProject?.(matchingProject.id);
@@ -392,6 +395,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [threadId]);
 
   async function chooseThread(id: string) {
+    setSourceView(null);
     if (id !== threadId) {
       ++readSeq.current;
       ++threadEpoch.current;
@@ -623,11 +627,23 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     })}
     {recentCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多最近会话</button>}
     <button className="conversation__scan" disabled={scanBusy} onClick={() => void scanOlderThreads()}>{scanBusy ? "正在补齐旧会话…" : "补齐旧会话（较慢）"}</button>
+    <SourceConversationsPanel currentCwd={cwd} nativeBusy={working || running || Boolean(activeTurn)} directories={directories.filter((directory) =>
+      !workspaceDirectories.some((entry) => entry.cwd === directory && entry.status !== "available") &&
+      !projects.some((entry) => entry.path === directory && entry.status === "missing")
+    ).map((directory) => {
+      const contentProject = projects.find((entry) => entry.path === directory && entry.status !== "missing");
+      return { cwd: directory, name: directoryLabel(directory), ...(contentProject ? { projectId: contentProject.id } : {}) };
+    })} onView={(source) => { setSourceView(source); onActivate?.(); }} onImported={(thread, targetCwd) => {
+      applyCwd(targetCwd);
+      setThreads((current) => [thread, ...current.filter((entry) => entry.id !== thread.id)]);
+      setNotice("已导入为工作台的新会话，可在此继续。原记录保留；工具与图片的完整覆盖尚未核验。");
+      void chooseThread(thread.id);
+    }} />
   </aside>;
 
   return <div className="conversation">
     {nav}
-    <section className={`conversation__main${previewOpen ? " conversation__main--preview" : ""}`}>
+    {sourceView ? <SourceConversationViewer key={`${sourceView.sourceKey}:${sourceView.revision}`} source={sourceView} onClose={() => setSourceView(null)} /> : <section className={`conversation__main${previewOpen ? " conversation__main--preview" : ""}`}>
       <header className="conversation__header"><div className="conversation__header-title"><strong>{threadId ? threadTitle(allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
@@ -694,6 +710,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
       {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
-    </section>
+    </section>}
   </div>;
 }

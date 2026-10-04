@@ -1,9 +1,12 @@
 import { Hono } from "hono";
+import path from "node:path";
 import { streamSSE } from "hono/streaming";
 import { localSessionGuard } from "../local-session.js";
 import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, InvalidSkillRegistrationError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+import { SourceCodexSessionError } from "../../../packages/core/src/source-codex-session-store.js";
+import type { SourceCodexImportInput } from "../../../packages/core/src/conversation-types.js";
 
 export function createConversationsRouter(
   service: ConversationService,
@@ -13,6 +16,30 @@ export function createConversationsRouter(
   const app = new Hono();
 
   app.use("*", localSessionGuard(options));
+
+  app.get("/conversations/sources", async (c) => {
+    try { return c.json(await service.listSources(c.req.query("cursor"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "原记录列表不可读取" }, error instanceof SourceCodexSessionError ? error.status : 500); }
+  });
+  app.get("/conversations/sources/:sourceKey/page", async (c) => {
+    try { return c.json(await service.readSourcePage(c.req.param("sourceKey"), c.req.query("revision") ?? "", c.req.query("cursor"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "原记录不可读取" }, error instanceof SourceCodexSessionError ? error.status : 500); }
+  });
+  app.post("/conversations/sources/:sourceKey/import", async (c) => {
+    let input: SourceCodexImportInput;
+    try { input = await c.req.json<SourceCodexImportInput>(); }
+    catch { return c.json({ error: "来源导入必须是有效 JSON" }, 400); }
+    try {
+      if (input?.projectId) {
+        const project = await workbench.getProject(input.projectId);
+        if (typeof input.cwd !== "string" || path.resolve(project.path) !== path.resolve(input.cwd)) return c.json({ error: "目标目录与内容项目不匹配" }, 400);
+      }
+      return c.json(await service.importSource(c.req.param("sourceKey"), input), 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : "来源导入失败；请检查会话列表后再操作" },
+        error instanceof SourceCodexSessionError ? error.status : error instanceof InvalidWorkspaceDirectoryError ? 400 : 500);
+    }
+  });
 
   app.get("/conversations", async (c) => {
     const result = await service.list(c.req.query("cwd"), c.req.query("cursor"), c.req.query("scan") === "1");
