@@ -53,3 +53,10 @@
 .knowledge-library-panel__preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; padding: 16px; background: var(--surface-alt, #f3f4f6); }
 .knowledge-library-panel [role="alert"] { color: var(--danger, #b42318); overflow-wrap: anywhere; }
 @media (max-width: 700px) { .knowledge-library-panel__search { align-items: stretch; flex-direction: column; } }
+.github-repository-panel, .github-repository-panel__list, .github-repository-panel__form { display: grid; gap: 12px; }
+.github-repository-panel p, .github-repository-panel h4 { margin: 0; line-height: 1.6; }
+.github-repository-panel__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.github-repository-panel__card { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--studio-border-subtle); border-radius: var(--studio-radius-md); background: rgba(255,255,255,.86); overflow-wrap: anywhere; }
+.github-repository-panel__form > button, .github-repository-panel__list > button { justify-self: start; }
+.github-repository-panel select { width: 100%; min-width: 0; }
+.github-repository-panel [role="alert"] { color: var(--danger, #b42318); overflow-wrap: anywhere; }

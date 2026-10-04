@@ -27,6 +27,8 @@ import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-packag
 import { createEchoRouter } from "./routes/echo.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
+import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
+import { createGitHubRouter } from "./routes/github.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -97,6 +99,13 @@ export async function startLocalService(options: LocalServiceOptions) {
       return account.getExecutionConfig();
     }
   } : { echoRulePackages, knowledgeLibrary });
+  const githubRepositories = new GitHubRepositoryService(options.appDataDir, { listLocalProjects: async () => {
+    const [projects, directories] = await Promise.all([svc.listProjects(), conversations.listDirectories()]);
+    return [
+      ...projects.map((project) => ({ id: `content:${project.id}`, name: project.name, path: project.path, kind: "content" as const })),
+      ...directories.filter((directory) => directory.status === "available").map((directory) => ({ id: `directory:${directory.cwd}`, name: directory.name, path: directory.cwd, kind: "directory" as const }))
+    ];
+  } });
 
   // ── Hono App ──────────────────────────────────────────────────────────
   const app = new Hono();
@@ -132,6 +141,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization));
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization));
+  api.route("/", createGitHubRouter(githubRepositories, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
 
   app.route("/api", api);
@@ -192,6 +202,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       server.once("error", reject);
     });
   } catch (error) {
+    await githubRepositories.dispose();
     await nativeWorkflow?.dispose();
     account?.dispose();
     await conversations.dispose();
@@ -215,6 +226,7 @@ export async function startLocalService(options: LocalServiceOptions) {
           server.closeAllConnections();
         });
         await nativeWorkflow?.dispose();
+        await githubRepositories.dispose();
         account?.dispose();
         await conversations.dispose();
         await client?.dispose();
