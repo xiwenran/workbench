@@ -8,7 +8,8 @@ import type { WorkbenchService } from "./workbench-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
-  ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration, WorkspaceDirectory
+  ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration, WorkspaceDirectory,
+  NativeSkill, NativeSkillsResult, RegisteredSkill
 } from "./conversation-types.js";
 
 const DEFAULT_MODEL = "gpt-6-sol";
@@ -58,6 +59,66 @@ function imageType(bytes: Buffer): string | undefined {
 
 export class InvalidConversationPreferencesError extends Error {}
 export class InvalidWorkspaceDirectoryError extends Error {}
+export class InvalidSkillRegistrationError extends Error {}
+
+function skillRegistration(value: unknown): RegisteredSkill {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidSkillRegistrationError("技能登记必须是对象");
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !["name", "path", "source", "version"].includes(key))) {
+    throw new InvalidSkillRegistrationError("技能登记包含未知字段");
+  }
+  const bounded = (key: string, max: number): string => {
+    const part = input[key];
+    if (typeof part !== "string" || !part.trim() || part.length > max || part.includes("\0")) {
+      throw new InvalidSkillRegistrationError(`技能 ${key} 必须为 1 至 ${max} 字符`);
+    }
+    return key === "path" ? part : part.trim();
+  };
+  const skillPath = bounded("path", 4096);
+  if (!path.isAbsolute(skillPath)) throw new InvalidSkillRegistrationError("技能路径必须是绝对路径");
+  return { name: bounded("name", 160), path: skillPath, source: bounded("source", 2048),
+    ...(input.version !== undefined ? { version: bounded("version", 160) } : {}) };
+}
+
+function nativeSkill(value: unknown): NativeSkill {
+  const invalid = (): never => { throw new Error("原生技能清单格式错误"); };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
+  const input = value as Record<string, unknown>;
+  if (typeof input.name !== "string" || !input.name || typeof input.description !== "string" ||
+      typeof input.path !== "string" || !path.isAbsolute(input.path)) return invalid();
+  const skill: NativeSkill = { name: input.name, description: input.description, path: input.path };
+  if (input.enabled !== undefined) {
+    if (typeof input.enabled !== "boolean") return invalid();
+    skill.enabled = input.enabled;
+  }
+  if (input.scope !== undefined) {
+    if (!["user", "repo", "system", "admin"].includes(input.scope as string)) return invalid();
+    skill.scope = input.scope as NativeSkill["scope"];
+  }
+  if (input.pluginId !== undefined) {
+    if (input.pluginId !== null && typeof input.pluginId !== "string") return invalid();
+    skill.pluginId = input.pluginId as string | null;
+  }
+  if (input.dependencies !== undefined) {
+    if (!input.dependencies || typeof input.dependencies !== "object" || Array.isArray(input.dependencies)) return invalid();
+    const tools = (input.dependencies as Record<string, unknown>).tools;
+    if (!Array.isArray(tools)) return invalid();
+    skill.dependencies = { tools: tools.map((tool: unknown) => {
+      if (!tool || typeof tool !== "object" || Array.isArray(tool)) return invalid();
+      const entry = tool as Record<string, unknown>;
+      if (typeof entry.type !== "string" || typeof entry.value !== "string") return invalid();
+      const result: NonNullable<NativeSkill["dependencies"]>["tools"][number] = { type: entry.type, value: entry.value };
+      for (const key of ["description", "transport", "command", "url"] as const) {
+        if (entry[key] !== undefined) {
+          if (typeof entry[key] !== "string") return invalid();
+          result[key] = entry[key];
+        }
+      }
+      return result;
+    }) };
+  }
+  return skill;
+}
 
 function directoryInput(value: unknown, allowName = true): { cwd: string; name?: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidWorkspaceDirectoryError("目录登记必须是对象");
@@ -177,11 +238,13 @@ export class ConversationService {
   #linksPath: string;
   #preferencesPath: string;
   #directoriesPath: string;
+  #skillRegistrationsPath: string;
   #loaded = false;
   #loading?: Promise<void>;
   #saving: Promise<void> = Promise.resolve();
   #preferencesSaving: Promise<void> = Promise.resolve();
   #directoriesSaving: Promise<void> = Promise.resolve();
+  #skillRegistrationsSaving: Promise<void> = Promise.resolve();
   #links = new Map<string, ConversationLink>();
   #loadedThreads = new Set<string>();
   #newThreads = new Map<string, CodexThread>();
@@ -207,6 +270,7 @@ export class ConversationService {
     this.#linksPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-links.json` : "conversation-links.json");
     this.#preferencesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-preferences.json` : "conversation-preferences.json");
     this.#directoriesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-workspace-directories.json` : "workspace-directories.json");
+    this.#skillRegistrationsPath = path.join(appDataDir, options.namespace ? `${options.namespace}-skill-registrations.json` : "skill-registrations.json");
     this.#workbench = workbench;
     this.#eventHandler = (event: ConversationEvent) => {
       if (event.method === "item/reasoning/textDelta") return;
@@ -623,7 +687,7 @@ export class ConversationService {
         const selected = new Set<string>();
         for (const skill of skills) {
           if (!skill || typeof skill.name !== "string" || typeof skill.path !== "string" ||
-              !available.some((item) => item.name === skill.name && item.path === skill.path)) {
+              !available.some((item) => item.name === skill.name && item.path === skill.path && item.enabled !== false)) {
             throw new Error("Skill 名称和路径不属于此会话工作目录的可用清单");
           }
           const key = `${skill.name}\0${skill.path}`;
@@ -671,12 +735,89 @@ export class ConversationService {
     await this.client.request("turn/interrupt", { threadId, turnId: last.id });
   }
 
-  async skills(cwd: string): Promise<Array<{ name: string; description?: string; path?: string }>> {
+  async skillInventory(cwd: string, forceReload = false): Promise<NativeSkillsResult> {
     if (!path.isAbsolute(cwd)) throw new Error("cwd 必须是绝对路径");
     await requireDirectory(cwd);
-    const response = await this.client.request<{ data: Array<{ cwd: string; skills: Array<{ name: string; description?: string; path?: string }> }> }>("skills/list", { cwds: [cwd] });
-    return response.data.filter((entry) => entry.cwd === cwd)
-      .flatMap((entry) => entry.skills.map(({ name, description, path }) => ({ name, description, path })));
+    const response = await this.client.request<{ data: unknown[] }>("skills/list", { cwds: [cwd], ...(forceReload ? { forceReload: true } : {}) });
+    if (!response || !Array.isArray(response.data)) throw new Error("原生技能清单格式错误");
+    const entry = response.data.find((item) => item && typeof item === "object" && (item as Record<string, unknown>).cwd === cwd) as Record<string, unknown> | undefined;
+    if (!entry) throw new Error("原生技能清单未返回当前工作目录");
+    if (!Array.isArray(entry.skills) || !Array.isArray(entry.errors)) throw new Error("原生技能清单格式错误");
+    const seen = new Set<string>();
+    const skills = entry.skills.map(nativeSkill).filter((skill) => {
+      if (seen.has(skill.path)) return false;
+      seen.add(skill.path);
+      return true;
+    });
+    const errors = entry.errors.map((error: unknown) => {
+      if (!error || typeof error !== "object" || Array.isArray(error) || typeof (error as Record<string, unknown>).path !== "string" ||
+          typeof (error as Record<string, unknown>).message !== "string") throw new Error("原生技能错误清单格式错误");
+      const { path, message } = error as { path: string; message: string };
+      return { path, message };
+    });
+    return { cwd, skills, errors };
+  }
+
+  async skills(cwd: string): Promise<NativeSkill[]> { return (await this.skillInventory(cwd)).skills; }
+
+  async #readSkillRegistrations(): Promise<RegisteredSkill[]> {
+    let data: string;
+    try { data = await fs.readFile(this.#skillRegistrationsPath, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    try {
+      const entries: unknown = JSON.parse(data);
+      if (!Array.isArray(entries) || entries.length > MAX_PREFERENCES) throw new Error("列表格式错误");
+      const seen = new Set<string>();
+      return entries.map((entry) => {
+        const registration = skillRegistration(entry);
+        if (seen.has(registration.path)) throw new Error("路径重复");
+        seen.add(registration.path);
+        return registration;
+      });
+    } catch { throw new Error("技能登记文件格式错误"); }
+  }
+
+  async listSkillRegistrations(): Promise<RegisteredSkill[]> {
+    await this.#skillRegistrationsSaving;
+    return this.#readSkillRegistrations();
+  }
+
+  async #updateSkillRegistrations(update: (entries: RegisteredSkill[]) => void): Promise<RegisteredSkill[]> {
+    const saving = this.#skillRegistrationsSaving.then(async () => {
+      const entries = await this.#readSkillRegistrations();
+      update(entries);
+      await fs.mkdir(path.dirname(this.#skillRegistrationsPath), { recursive: true });
+      const temp = `${this.#skillRegistrationsPath}.${randomUUID()}.tmp`;
+      await fs.writeFile(temp, JSON.stringify(entries, null, 2), "utf8");
+      await fs.rename(temp, this.#skillRegistrationsPath);
+      return entries;
+    });
+    this.#skillRegistrationsSaving = saving.then(() => {}, () => {});
+    return saving;
+  }
+
+  async registerSkill(value: unknown): Promise<RegisteredSkill[]> {
+    const registration = skillRegistration(value);
+    return this.#updateSkillRegistrations((entries) => {
+      const index = entries.findIndex((entry) => entry.path === registration.path);
+      if (index !== -1) { entries[index] = registration; return; }
+      if (entries.length >= MAX_PREFERENCES) throw new InvalidSkillRegistrationError("技能登记列表超过上限");
+      entries.push(registration);
+    });
+  }
+
+  async unregisterSkill(value: unknown): Promise<RegisteredSkill[]> {
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((key) => key !== "path")) {
+      throw new InvalidSkillRegistrationError("移出技能登记只接受 path");
+    }
+    const registration = skillRegistration({ name: "移出", source: "本机登记", path: (value as Record<string, unknown>).path });
+    return this.#updateSkillRegistrations((entries) => {
+      const index = entries.findIndex((entry) => entry.path === registration.path);
+      if (index !== -1) entries.splice(index, 1);
+    });
   }
 
   async runTool(threadId: string, tool: string, rawArgs: unknown): Promise<ConversationToolResult> {

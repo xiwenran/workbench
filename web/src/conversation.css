@@ -105,6 +105,9 @@
 .conversation__skill-menu > button:hover, .conversation__skill-menu > button.is-focused { background: var(--studio-accent-tint); }
 .conversation__skill-menu p { margin: 5px; color: var(--studio-text-muted); font-size: 12px; }
 .conversation__skill-menu p button { border: 0; background: transparent; color: var(--studio-accent); }
+.conversation__skill-menu > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.conversation__skill-menu > button small { font-size: 10px; color: var(--studio-text-muted); overflow-wrap: anywhere; text-align: left; }
+.conversation__skill-menu > button:disabled { opacity: .55; cursor: not-allowed; }
 .conversation__skill-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px 0; }
 .conversation__skill-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 6px; padding: 3px 6px; background: var(--studio-accent-tint); color: var(--studio-accent); font-size: 11px; }
 .conversation__skill-chip button { border: 0; background: transparent; color: inherit; padding: 0 2px; font-size: 14px; }

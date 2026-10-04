@@ -1,6 +1,7 @@
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
-  ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput
+  ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput,
+  NativeSkillsResult, RegisteredSkill
 } from "@core/conversation-types.js";
 
 const base = "/api/conversations";
@@ -52,11 +53,14 @@ export const conversationApi = {
   interrupt(id: string) {
     return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/interrupt`, "POST");
   },
-  skills(cwd: string) {
-    return request<{ skills: Array<{ name: string; description?: string; path?: string }> }>(
-      `${base}/skills?cwd=${encodeURIComponent(cwd)}`
+  skills(cwd: string, forceReload = false) {
+    return request<NativeSkillsResult>(
+      `${base}/skills?cwd=${encodeURIComponent(cwd)}${forceReload ? "&forceReload=1" : ""}`
     );
   },
+  skillRegistrations() { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`); },
+  registerSkill(input: RegisteredSkill) { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`, "POST", input); },
+  removeSkillRegistration(path: string) { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`, "DELETE", { path }); },
   approve(id: string, requestId: string, input: ConversationApprovalInput) {
     return request<{ ok: true }>(
       `${base}/${encodeURIComponent(id)}/approvals/${encodeURIComponent(requestId)}`, "POST", input

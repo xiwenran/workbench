@@ -94,7 +94,7 @@ export function SettingsEditor(props: {
           </label>
           <p className="muted">建议选择常用文件夹，例如「文稿」，或专门新建一个文件夹。</p>
           <label className="field-label settings-editor__repo-field">
-            技能配置地址（GitHub 链接）
+            旧版工作流配置地址（GitHub 链接）
             <input
               value={props.settingsDraft.skillsRepoUrl ?? ""}
               onChange={(event) =>
@@ -106,7 +106,7 @@ export function SettingsEditor(props: {
               placeholder="https://github.com/your-account/your-skills"
             />
           </label>
-          <p className="muted">填入存放技能配置文件的 GitHub 地址后，可以在「技能」页面同步最新配置。</p>
+          <p className="muted">此地址用于旧版 JSON 工作流配置同步。Codex 原生技能请在「技能管理」中按工作目录查看；登记来源不会安装技能。</p>
           <article className="panel-card compact-panel">
             <p className="eyebrow">当前状态</p>
             <h3>当前准备情况</h3>

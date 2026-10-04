@@ -2,6 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conversationApi } from "./conversation-api.js";
 
+test("原生技能按目录强制刷新，用户登记仅传元数据", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ cwd: "/workspace/project", skills: [], errors: [{ path: "/bad", message: "解析失败" }], registrations: [] }));
+  }) as typeof fetch;
+  try {
+    const result = await conversationApi.skills("/workspace/project", true);
+    assert.equal(result.errors[0]?.message, "解析失败");
+    await conversationApi.skillRegistrations();
+    const entry = { name: "例子", path: "/skills/example/SKILL.md", source: "https://example.com/source", version: "v2" };
+    await conversationApi.registerSkill(entry);
+    await conversationApi.removeSkillRegistration(entry.path);
+    assert.equal(calls[0]?.url, "/api/conversations/skills?cwd=%2Fworkspace%2Fproject&forceReload=1");
+    assert.equal(calls[1]?.url, "/api/conversations/skill-registrations");
+    assert.equal(calls[2]?.init?.method, "POST");
+    assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), entry);
+    assert.equal(calls[3]?.init?.method, "DELETE");
+    assert.deepEqual(JSON.parse(String(calls[3]?.init?.body)), { path: entry.path });
+  } finally { globalThis.fetch = original; }
+});
+
 test("会话 API 使用原生 thread 接口并保留审批结果结构", async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const original = globalThis.fetch;

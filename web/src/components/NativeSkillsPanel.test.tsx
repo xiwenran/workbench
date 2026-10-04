@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { parseHTML } from "linkedom";
+import { conversationApi } from "../lib/conversation-api.js";
+import { NativeSkillsPanel } from "./NativeSkillsPanel.js";
+import type { BootstrapState } from "../shared/contracts.js";
+
+test("技能管理保留状态、读取错误与依赖声明，刷新失败不假空，登记不进入原生清单", async () => {
+  const original = { skills: conversationApi.skills, registrations: conversationApi.skillRegistrations, register: conversationApi.registerSkill, remove: conversationApi.removeSkillRegistration };
+  const reads: Array<[string, boolean | undefined]> = [];
+  let fail = false;
+  conversationApi.skills = async (cwd, forceReload) => {
+    reads.push([cwd, forceReload]);
+    if (fail) throw new Error("连接中断");
+    return { cwd, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
+      { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled: false },
+      { name: "同名", description: "另一个技能", path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
+    ] };
+  };
+  conversationApi.skillRegistrations = async () => ({ registrations: [{ name: "仅登记", path: "/skills/not-found/SKILL.md", source: "用户提供", version: "v1" }] });
+  const removed: string[] = [];
+  conversationApi.removeSkillRegistration = async (path) => { removed.push(path); return { registrations: [] }; };
+  const registered: Array<Parameters<typeof conversationApi.registerSkill>[0]> = [];
+  conversationApi.registerSkill = async (entry) => { registered.push(entry); return { registrations: [entry] }; };
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  window.document.oninput = null;
+  globalThis.window = window as typeof globalThis.window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  globalThis.HTMLElement = window.HTMLElement;
+  globalThis.HTMLInputElement = window.HTMLInputElement;
+  globalThis.HTMLTextAreaElement = window.HTMLTextAreaElement;
+  globalThis.Event = window.Event;
+  globalThis.MouseEvent = window.MouseEvent;
+  globalThis.Node = window.Node;
+  globalThis.React = React;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<NativeSkillsPanel bootstrap={{ settings: { projectRoot: "/project" }, projects: [] } as unknown as BootstrapState} workspaceDirectories={[]} />));
+    const native = host.querySelector('[aria-label="原生技能清单"]')!;
+    const metadata = host.querySelector('[aria-label="用户登记技能"]')!;
+    assert.deepEqual(reads, [["/project", false]]);
+    assert.equal(native.querySelectorAll("article").length, 2);
+    assert.match(native.textContent ?? "", /已停用/);
+    assert.match(native.textContent ?? "", /启用状态未知/);
+    assert.match(native.textContent ?? "", /插件：plugin-example/);
+    assert.match(native.textContent ?? "", /依赖声明，尚未核验/);
+    assert.match(native.textContent ?? "", /解析失败/);
+    assert.doesNotMatch(native.textContent ?? "", /仅登记/);
+    assert.match(metadata.textContent ?? "", /版本：v1.*本次原生未发现/);
+    fail = true;
+    const refresh = [...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!;
+    await act(async () => refresh.click());
+    assert.deepEqual(reads.at(-1), ["/project", true]);
+    assert.match(native.textContent ?? "", /连接中断.*上次读取结果/);
+    assert.equal(native.querySelectorAll("article").length, 2);
+    assert.doesNotMatch(native.textContent ?? "", /当前目录未发现原生技能/);
+    await act(async () => (metadata.querySelector('[aria-label="移出技能登记仅登记"]') as HTMLButtonElement).click());
+    assert.deepEqual(removed, ["/skills/not-found/SKILL.md"]);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const [label, value] of [["登记技能名称", "登记例子"], ["登记技能路径", "/skills/new/SKILL.md"], ["登记技能来源", "https://example.com/source"]]) {
+      const input = metadata.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
+      // linkedom 没有浏览器默认的 input.type="text"；React 按类型识别输入事件。
+      input.type = "text";
+      await act(async () => { setter.call(input, value); input.dispatchEvent(new window.Event("input", { bubbles: true })); input.dispatchEvent(new window.Event("change", { bubbles: true })); });
+    }
+    await act(async () => metadata.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(registered, [{ name: "登记例子", path: "/skills/new/SKILL.md", source: "https://example.com/source" }]);
+    assert.match(metadata.textContent ?? "", /版本：未登记/);
+  } finally {
+    await act(async () => root.unmount());
+    conversationApi.skills = original.skills;
+    conversationApi.skillRegistrations = original.registrations;
+    conversationApi.registerSkill = original.register;
+    conversationApi.removeSkillRegistration = original.remove;
+  }
+});

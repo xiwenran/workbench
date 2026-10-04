@@ -60,6 +60,37 @@ export interface WorkspaceDirectory {
   error?: string;
 }
 
+export interface NativeSkill {
+  name: string;
+  description: string;
+  path: string;
+  scope?: "user" | "repo" | "system" | "admin";
+  enabled?: boolean;
+  pluginId?: string | null;
+  dependencies?: { tools: Array<{
+    type: string;
+    value: string;
+    description?: string;
+    transport?: string;
+    command?: string;
+    url?: string;
+  }> };
+}
+
+export interface NativeSkillsResult {
+  cwd: string;
+  skills: NativeSkill[];
+  errors: Array<{ path: string; message: string }>;
+}
+
+/** 图言登记的来源信息；是否可用只由当前 cwd 的原生清单判断。 */
+export interface RegisteredSkill {
+  name: string;
+  path: string;
+  source: string;
+  version?: string;
+}
+
 export interface ConversationReadResult {
   thread: CodexThread;
   turns: CodexTurn[];

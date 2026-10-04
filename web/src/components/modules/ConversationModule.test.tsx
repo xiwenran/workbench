@@ -40,7 +40,7 @@ test("侧栏先加载全局最近会话，展开目录时才加载该目录", as
     ? Promise.resolve({ threads: [{ id: "directory-thread", cwd, name: "目录内会话" }], nextCursor: null })
     : new Promise((resolve) => { resolveList = resolve; }); };
   let skillCalls = 0;
-  conversationApi.skills = async () => { skillCalls += 1; return { skills: [] }; };
+  conversationApi.skills = async (cwd) => { skillCalls += 1; return { cwd, skills: [], errors: [] }; };
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   window.document.oninput = null;
@@ -108,7 +108,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   conversationApi.list = async () => ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
-  conversationApi.skills = async () => ({ skills: [] });
+  conversationApi.skills = async (cwd) => ({ cwd, skills: [], errors: [] });
   conversationApi.start = async () => ({ thread });
   conversationApi.send = async () => {
     sends += 1;
@@ -218,8 +218,12 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
   conversationApi.savePreferences = async (value) => value;
   conversationApi.skills = async (cwd) => {
     if (cwd === "/workspace/bad") throw new Error("技能目录不可读");
-    return { skills: cwd === "/workspace/second"
-      ? [{ name: "画封面", path: "/workspace/second/skills/cover" }] : [] };
+    return { cwd, errors: [], skills: cwd === "/workspace/second"
+      ? [
+        { name: "画封面", description: "已停用", path: "/workspace/second/skills/disabled", enabled: false },
+        { name: "画封面", description: "封面", path: "/workspace/second/skills/cover", enabled: true, scope: "repo" as const },
+        { name: "画封面", description: "未知", path: "/workspace/second/skills/unknown", scope: "user" as const }
+      ] : [] };
   };
   conversationApi.start = async (input) => { starts.push(input); return { thread: { id: "selected-skill-thread", cwd: input.cwd } }; };
   conversationApi.send = async (_id, input) => { sends.push(input); return { turnId: "turn-1" }; };
@@ -269,6 +273,9 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     assert.ok(setter);
     await act(async () => { setter.call(textarea, "/"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     assert.match(host.textContent ?? "", /画封面/);
+    assert.equal((host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/disabled"]') as HTMLButtonElement).disabled, true);
+    assert.match(host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/unknown"]')?.textContent ?? "", /启用状态未知/);
+    assert.match(host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/cover"]')?.textContent ?? "", /项目.*\/workspace\/second\/skills\/cover/);
     await keydown(textarea, "Enter", true);
     assert.equal(starts.length, 0);
     assert.equal(host.querySelector(".conversation__skill-chip"), null);

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { localSessionGuard } from "../local-session.js";
-import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
+import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, InvalidSkillRegistrationError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
@@ -38,12 +38,32 @@ export function createConversationsRouter(
   app.get("/conversations/skills", async (c) => {
     const cwd = c.req.query("cwd");
     if (!cwd) return c.json({ error: "cwd required" }, 400);
-    try { return c.json({ skills: await service.skills(cwd) }); }
+    try { return c.json(await service.skillInventory(cwd, c.req.query("forceReload") === "1")); }
     catch (error) {
-      if (error instanceof InvalidWorkspaceDirectoryError) return c.json({ error: error.message }, 400);
-      throw error;
+      return c.json({ error: error instanceof Error ? error.message : "原生技能清单读取失败" },
+        error instanceof InvalidWorkspaceDirectoryError ? 400 : 500);
     }
   });
+
+  app.get("/conversations/skill-registrations", async (c) => {
+    try { return c.json({ registrations: await service.listSkillRegistrations() }); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "技能登记读取失败" }, 500); }
+  });
+
+  for (const method of ["post", "delete"] as const) {
+    app[method]("/conversations/skill-registrations", async (c) => {
+      let body: unknown;
+      try { body = await c.req.json(); }
+      catch { return c.json({ error: "技能登记必须是有效 JSON" }, 400); }
+      try {
+        const registrations = method === "post" ? await service.registerSkill(body) : await service.unregisterSkill(body);
+        return c.json({ registrations }, method === "post" ? 201 : 200);
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : "技能登记保存失败" },
+          error instanceof InvalidSkillRegistrationError ? 400 : 500);
+      }
+    });
+  }
 
   app.get("/conversations/directories", async (c) => {
     try { return c.json({ directories: await service.listDirectories() }); }

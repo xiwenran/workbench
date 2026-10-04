@@ -86,6 +86,51 @@ test("列表路由仅在 scan=1 时请求补齐旧索引", async () => {
   assert.deepEqual(calls, [[undefined, undefined, false], ["/tmp", "opaque", true]]);
 });
 
+test("技能清单路由传递原生字段、错误与刷新参数，损坏清单明确返回错误", async () => {
+  const calls: unknown[][] = [];
+  const inventory = { cwd: "/tmp", skills: [{ name: "demo", description: "说明", path: "/tmp/SKILL.md", enabled: false, scope: "repo" }],
+    errors: [{ path: "/tmp/broken", message: "格式错误" }] };
+  const service = { skillInventory: async (...args: unknown[]) => { calls.push(args); return inventory; } } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  const url = "http://localhost:3722/conversations/skills?cwd=%2Ftmp";
+  const headers = { "X-Tuyan-Session": "test-secret" };
+  assert.equal((await app.request(url)).status, 401);
+  assert.deepEqual(await (await app.request(url, { headers })).json(), inventory);
+  assert.deepEqual(await (await app.request(`${url}&forceReload=1`, { headers })).json(), inventory);
+  assert.deepEqual(calls, [["/tmp", false], ["/tmp", true]]);
+  service.skillInventory = async () => { throw new Error("原生技能清单未返回当前工作目录"); };
+  const failed = await app.request(url, { headers });
+  assert.equal(failed.status, 500);
+  assert.match((await failed.json() as { error: string }).error, /未返回当前工作目录/);
+});
+
+test("技能登记路由保存及移出元数据，沿用会话令牌和Origin保护", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-registration-routes-"));
+  const service = new ConversationService(root);
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  const url = "http://localhost:3722/conversations/skill-registrations";
+  const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
+  const registration = { name: "demo", path: path.join(root, "unread-SKILL.md"), source: "https://example.invalid", version: "1" };
+  for (const method of ["GET", "POST", "DELETE"]) {
+    const mutation = method === "GET" ? {} : { body: JSON.stringify(method === "POST" ? registration : { path: registration.path }) };
+    assert.equal((await app.request(url, { method, ...mutation })).status, 401);
+    assert.equal((await app.request(url, { method, headers: { ...headers, Origin: "https://other.example" }, ...mutation })).status, 403);
+  }
+  const saved = await app.request(url, { method: "POST", headers, body: JSON.stringify(registration) });
+  assert.equal(saved.status, 201);
+  assert.deepEqual(await saved.json(), { registrations: [registration] });
+  assert.deepEqual(await (await app.request(url, { headers })).json(), { registrations: [registration] });
+  const removed = await app.request(url, { method: "DELETE", headers, body: JSON.stringify({ path: registration.path }) });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await removed.json(), { registrations: [] });
+  assert.equal((await app.request(url, { method: "POST", headers, body: "broken" })).status, 400);
+  assert.equal((await app.request(url, { method: "POST", headers, body: JSON.stringify({ ...registration, path: "relative" }) })).status, 400);
+  await fs.writeFile(path.join(root, "skill-registrations.json"), "broken");
+  const failed = await app.request(url, { headers });
+  assert.equal(failed.status, 500);
+  assert.match((await failed.json() as { error: string }).error, /登记文件格式错误/);
+});
+
 test("会话偏好路由支持读取和保存，并沿用令牌及 Origin 保护", async () => {
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()));
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });

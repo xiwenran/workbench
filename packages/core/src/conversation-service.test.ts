@@ -76,6 +76,7 @@ class FakeClient extends EventEmitter {
   completeDuringStart = false;
   listGate?: Promise<void>;
   listFailure = false;
+  skillsResponse?: unknown;
   pageTurns?: Array<{ id: string; status: string; items: Array<{ id: string; type: string; [key: string]: unknown }> }>;
   responses: Array<{ requestId: string; result: Record<string, unknown> }> = [];
   async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
@@ -101,7 +102,7 @@ class FakeClient extends EventEmitter {
     }
     if (method === "turn/interrupt") return {} as T;
     if (method === "thread/resume") return { thread: { id: "thread-1" } } as T;
-    if (method === "skills/list") return { data: [{ cwd: (params.cwds as string[])[0], skills: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] }] } as T;
+    if (method === "skills/list") return (this.skillsResponse ?? { data: [{ cwd: (params.cwds as string[])[0], skills: [{ name: "demo", description: "演示", path: "/tmp/demo/SKILL.md" }], errors: [] }] }) as T;
     throw new Error(`Unexpected ${method}`);
   }
   respond(_threadId: string, requestId: string, result: Record<string, unknown>) { this.responses.push({ requestId, result }); }
@@ -418,6 +419,74 @@ test("拒绝未经当前 cwd skills/list 返回的裸 Skill 路径", async () =>
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await assert.rejects(service.startTurn("thread-1", { text: "用技能", skillPaths: [{ name: "demo", path: "/elsewhere/SKILL.md" }] }), /不属于此会话/);
   assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "skills/list"]);
+});
+
+test("原生技能清单保留范围、启用状态、插件、依赖和错误，按路径去重并显式刷新", async () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const skill = { name: "demo", description: "说明", path: "/tmp/demo/SKILL.md", scope: "repo", enabled: false, pluginId: "plugin-a",
+    dependencies: { tools: [{ type: "mcp", value: "docs", description: "文档", transport: "stdio", command: "tool", url: "https://example.invalid" }] } };
+  const other = { name: "demo", description: "同名另一路径", path: "/tmp/other/SKILL.md", pluginId: null };
+  const errors = [{ path: "/tmp/broken/SKILL.md", message: "格式错误" }];
+  fake.skillsResponse = { data: [{ cwd: "/other", skills: [], errors: [] }, { cwd: "/tmp", skills: [skill, skill, other], errors }] };
+  assert.deepEqual(await service.skillInventory("/tmp", true), { cwd: "/tmp", skills: [skill, other], errors });
+  assert.deepEqual(fake.calls[0], { method: "skills/list", params: { cwds: ["/tmp"], forceReload: true } });
+  const listed = await service.skills("/tmp");
+  assert.deepEqual(listed, [skill, other]);
+  assert.equal(listed[1]?.enabled, undefined);
+  assert.equal(listed[1]?.scope, undefined);
+  assert.deepEqual(fake.calls[1]?.params, { cwds: ["/tmp"] });
+  for (const response of [
+    {}, { data: [] }, { data: [{ cwd: "/other", skills: [], errors: [] }] },
+    { data: [{ cwd: "/tmp", skills: [skill] }] },
+    { data: [{ cwd: "/tmp", skills: [{ ...skill, enabled: "true" }], errors: [] }] },
+    { data: [{ cwd: "/tmp", skills: [{ ...skill, dependencies: { tools: [{ type: "mcp", value: "x", command: 1 }] } }], errors: [] }] },
+    { data: [{ cwd: "/tmp", skills: [], errors: [{ path: 1, message: "x" }] }] }
+  ]) {
+    fake.skillsResponse = response;
+    await assert.rejects(service.skillInventory("/tmp"), /格式错误|未返回当前工作目录/);
+  }
+});
+
+test("原生禁用技能与仅登记未发现的技能均不能附加到发送白名单", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-disabled-skills-"));
+  const fake = new FakeClient();
+  fake.runtimeStatus = "idle";
+  fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [{ name: "demo", description: "禁用", path: "/tmp/demo/SKILL.md", enabled: false }], errors: [] }] };
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient);
+  await service.registerSkill({ name: "registered", path: "/tmp/registered/SKILL.md", source: "https://example.invalid" });
+  for (const skill of [{ name: "demo", path: "/tmp/demo/SKILL.md" }, { name: "registered", path: "/tmp/registered/SKILL.md" }]) {
+    await assert.rejects(service.startTurn("thread-1", { text: "使用技能", skillPaths: [skill] }), /不属于此会话/);
+  }
+  assert.equal(fake.calls.some((call) => call.method === "turn/start"), false);
+  assert.equal(fake.calls.some((call) => call.method === "thread/resume"), false);
+});
+
+test("技能来源登记按精确路径更新，重启保留且移出不碰原文件，非法输入和损坏文件报错", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-registration-"));
+  const skillPath = path.join(root, "SKILL.md");
+  await fs.writeFile(skillPath, "源文件原样保留");
+  const appData = path.join(root, "appData");
+  const service = new ConversationService(appData, new FakeClient() as unknown as CodexConversationClient, undefined, { namespace: "codex-managed" });
+  const original = { name: "demo", path: skillPath, source: "https://example.invalid/private", version: "1.0" };
+  const updated = { ...original, version: "2.0" };
+  assert.deepEqual(await service.listSkillRegistrations(), []);
+  await Promise.all([service.registerSkill(original), service.registerSkill(updated)]);
+  const restarted = new ConversationService(appData, new FakeClient() as unknown as CodexConversationClient, undefined, { namespace: "codex-managed" });
+  assert.deepEqual(await restarted.listSkillRegistrations(), [updated]);
+  const metadata = path.join(appData, "codex-managed-skill-registrations.json");
+  assert.deepEqual(JSON.parse(await fs.readFile(metadata, "utf8")), [updated]);
+  assert.deepEqual(await restarted.unregisterSkill({ path: skillPath }), []);
+  assert.equal(await fs.readFile(skillPath, "utf8"), "源文件原样保留");
+  for (const invalid of [null, { ...original, name: " " }, { ...original, path: "relative" },
+    { ...original, source: "x".repeat(2049) }, { ...original, version: "" }, { ...original, enabled: true }]) {
+    await assert.rejects(restarted.registerSkill(invalid), /登记|name|路径|source|version/);
+  }
+  await assert.rejects(restarted.unregisterSkill({ path: skillPath, name: "demo" }), /只接受 path/);
+  await fs.writeFile(metadata, "broken");
+  await assert.rejects(restarted.listSkillRegistrations(), /登记文件格式错误/);
+  await assert.rejects(restarted.registerSkill(original), /登记文件格式错误/);
+  assert.equal(await fs.readFile(metadata, "utf8"), "broken");
 });
 
 test("同一 thread 的 read/resume/start 串行执行", async () => {
