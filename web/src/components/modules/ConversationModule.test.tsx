@@ -250,14 +250,20 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
   });
   try {
     const bootstrap = { settings: { projectRoot: "/workspace/first" }, projects: [
-      { id: "first", name: "first", path: "/workspace/first", status: "active" },
-      { id: "second", name: "second", path: "/workspace/second", status: "active" }
+      { id: "first", name: "first", path: "/workspace/first", status: "active" }
     ] } as BootstrapState;
-    await act(async () => root.render(<ConversationModule bootstrap={bootstrap} selectedProjectId="first" onSelectProject={(id) => { selectedProject = id; }} />));
+    await act(async () => root.render(<ConversationModule bootstrap={bootstrap} workspaceDirectories={[
+      { cwd: "/workspace/first", name: "重复登记", status: "available" },
+      { cwd: "/workspace/second", name: "second", status: "available" },
+      { cwd: "/workspace/missing", name: "missing", status: "missing", error: "文件夹已不存在" }
+    ]} selectedProjectId="first" onSelectProject={(id) => { selectedProject = id; }} />));
+    assert.equal(host.querySelectorAll('.conversation__nav-project-toggle[title="/workspace/first"]').length, 1);
+    assert.equal((host.querySelector('.conversation__nav-project-toggle[title="/workspace/missing"]') as HTMLButtonElement).disabled, true);
+    assert.match(host.querySelector(".conversation__nav")?.textContent ?? "", /文件夹已不存在/);
     await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
     await act(async () => (host.querySelector('.conversation__cwd-menu button[title="/workspace/second"]') as HTMLButtonElement).click());
     assert.match(host.querySelector(".conversation__cwd-trigger")?.textContent ?? "", /second/);
-    assert.equal(selectedProject, "second");
+    assert.equal(selectedProject, "first");
     const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
     assert.ok(setter);
@@ -271,7 +277,7 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     assert.match(host.querySelector(".conversation__skill-chip")?.textContent ?? "", /画封面/);
     assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, false);
     await keydown(textarea, "Enter");
-    assert.deepEqual(starts, [{ cwd: "/workspace/second", projectId: "second" }]);
+    assert.deepEqual(starts, [{ cwd: "/workspace/second" }]);
     assert.deepEqual(sends, [{ text: "$画封面", skillPaths: [{ name: "画封面", path: "/workspace/second/skills/cover" }] }]);
     await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
     const directoryInput = host.querySelector('input[aria-label="本机目录绝对路径"]') as HTMLInputElement;
@@ -280,7 +286,7 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     await act(async () => { inputSetter.call(directoryInput, "/workspace/external"); directoryInput.dispatchEvent(new window.Event("input", { bubbles: true })); directoryInput.dispatchEvent(new window.Event("change", { bubbles: true })); });
     await act(async () => (host.querySelector(".conversation__cwd-entry button") as HTMLButtonElement).click());
     assert.match(host.querySelector(".conversation__cwd-trigger")?.textContent ?? "", /external/);
-    assert.equal(selectedProject, "second");
+    assert.equal(selectedProject, "first");
     await act(async () => { setter.call(textarea, "/"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /没有匹配的技能/);
     await keydown(textarea, "Enter");

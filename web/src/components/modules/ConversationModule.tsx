@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent } from "@core/conversation-types.js";
-import type { BootstrapState } from "../../shared/contracts.js";
+import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
@@ -46,6 +46,7 @@ function itemText(item: Item): string {
 }
 
 function isImage(path: string): boolean { return /\.(png|jpe?g|webp|gif|svg)$/i.test(path); }
+function isAbsoluteDirectory(path: string): boolean { return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path); }
 export function toolResult(item: Item): { summary?: string; artifactPaths?: string[] } | null {
   if (item.type !== "dynamicToolCall" || !Array.isArray(item.contentItems)) return null;
   const content = item.contentItems.find((entry: unknown) => entry && typeof entry === "object" &&
@@ -73,8 +74,9 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, selectedProjectId, initialSourcePath = "", onActivate, onSelectProject }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", onActivate, onSelectProject }: {
   bootstrap: BootstrapState | null;
+  workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
   initialSourcePath?: string;
   onActivate?: () => void;
@@ -204,7 +206,9 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   }, [reloadKey]);
 
   function applyCwd(next: string) {
-    if (!next.startsWith("/")) { setError("工作目录请输入绝对路径。"); return; }
+    if (!isAbsoluteDirectory(next)) { setError("工作目录请输入绝对路径。"); return; }
+    const unavailable = workspaceDirectories.find((entry) => entry.cwd === next && entry.status !== "available");
+    if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
     setDirectoryMenuOpen(false);
     const matchingProject = projects.find((entry) => entry.path === next && entry.status !== "missing");
     if (matchingProject && matchingProject.id !== selectedProjectId) onSelectProject?.(matchingProject.id);
@@ -258,7 +262,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   }
 
   useEffect(() => {
-    if (!cwd.startsWith("/") || !skillsRequested) return;
+    if (!isAbsoluteDirectory(cwd) || !skillsRequested) return;
     const seq = ++listSeq.current;
     setError("");
     setSkills([]);
@@ -418,7 +422,9 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   async function send() {
     const text = draft.trim() || selectedSkills.map((path) => `$${skills.find((skill) => skill.path === path)?.name ?? path.split("/").at(-1)}`).join(" ");
     if (!text || sendLock.current || working || running || activeTurnRef.current?.threadId === threadId) return;
-    if (!cwd.startsWith("/")) { setError("工作目录请输入绝对路径。"); return; }
+    if (!isAbsoluteDirectory(cwd)) { setError("工作目录请输入绝对路径。"); return; }
+    const unavailable = workspaceDirectories.find((entry) => entry.cwd === cwd && entry.status !== "available");
+    if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
     sendLock.current = true;
     setWorking(true);
     setError("");
@@ -548,17 +554,18 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
   const allKnownThreads = [...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)];
   const directories = [...new Set([
-    ...recentThreads.map((entry) => entry.cwd).filter((value): value is string => typeof value === "string" && value.startsWith("/")),
+    ...recentThreads.map((entry) => entry.cwd).filter((value): value is string => typeof value === "string" && isAbsoluteDirectory(value)),
     ...projects.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
+    ...workspaceDirectories.map((entry) => entry.cwd),
     ...Object.values(pinnedThreads).map((entry) => entry.cwd),
-    ...(cwd.startsWith("/") ? [cwd] : [])
+    ...(isAbsoluteDirectory(cwd) ? [cwd] : [])
   ])];
-  const baseName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path;
+  const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
   const basenameCounts = new Map<string, number>();
   for (const directory of directories) basenameCounts.set(baseName(directory), (basenameCounts.get(baseName(directory)) ?? 0) + 1);
   const directoryLabel = (directory: string) => {
     const registered = projects.find((entry) => entry.path === directory && entry.status !== "missing");
-    const name = registered?.name || baseName(directory);
+    const name = registered?.name || workspaceDirectories.find((entry) => entry.cwd === directory)?.name || baseName(directory);
     return (basenameCounts.get(baseName(directory)) ?? 0) > 1
       ? `${name} · ${directory.split("/").filter(Boolean).at(-2) ?? "/"}` : name;
   };
@@ -576,6 +583,7 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
     {threadsLoading && <p className="conversation__load-state" role="status">正在读取最近会话…</p>}
     {threadsError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试</button></p>}
     {directories.map((directory) => {
+      const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
       const page = directoryPages[directory];
       const baseThreads = page?.threads ?? recentThreads.filter((entry) => entry.cwd === directory);
       const visible = [
@@ -583,8 +591,9 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
         ...baseThreads.filter((entry) => !threads.some((newer) => newer.id === entry.id))
       ];
       return <div className="conversation__nav-project" key={directory}>
-        <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => toggleDirectory(directory)}><span className="conversation__chevron">{openDirectories[directory] !== false ? "⌄" : "›"}</span><span className="conversation__project-name">{directoryLabel(directory)}</span></button>
-        {openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
+        <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => { applyCwd(directory); toggleDirectory(directory); }}><span className="conversation__chevron">{openDirectories[directory] !== false ? "⌄" : "›"}</span><span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span></button>
+        {unavailable && <p className="conversation__load-state conversation__load-state--error">{unavailable.error || "目录不可用，请检查文件夹位置"}</p>}
+        {!unavailable && openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
           {visible.map((entry) => {
             const title = threadTitle(entry);
             return <div className="conversation__nav-thread" key={entry.id}>
@@ -649,7 +658,10 @@ export function ConversationModule({ bootstrap, selectedProjectId, initialSource
         </button>
         <select className="conversation__source-select" value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用内容" title="引用内容"><option value="">引用内容</option>{project && <option value={`${project.path}/content/normalized.md`}>当前项目内容</option>}{project && initialSourcePath.startsWith(`${project.path}/`) && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>成品：{path.split("/").at(-1)}</option>)}</select>
         {directoryMenuOpen && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
-          {directories.map((directory) => <button key={directory} title={directory} className={cwd === directory ? "is-current" : ""} onClick={() => applyCwd(directory)}>{directoryLabel(directory)}</button>)}
+          {directories.map((directory) => {
+            const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
+            return <button key={directory} title={unavailable?.error || directory} disabled={Boolean(unavailable)} className={cwd === directory ? "is-current" : ""} onClick={() => applyCwd(directory)}>{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</button>;
+          })}
           <div className="conversation__cwd-entry"><input ref={cwdInputRef} aria-label="本机目录绝对路径" defaultValue={cwd} onKeyDown={(event) => { if (event.key === "Enter") applyCwd(event.currentTarget.value.trim()); }} spellCheck={false} placeholder="输入本机目录绝对路径" /><button onClick={() => applyCwd(cwdInputRef.current?.value.trim() ?? "")}>切换</button></div>
         </div>}
       </div>

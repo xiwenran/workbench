@@ -25,6 +25,7 @@ installNativeExternalLinks();
 import type {
   PickedSourceFile,
   PickedDirectory,
+  WorkspaceDirectory,
   BootstrapState,
   ProjectGroup,
   ProjectArtifactEntry
@@ -78,6 +79,15 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  async listWorkspaceDirectories(): Promise<WorkspaceDirectory[]> {
+    return (await api<{ directories: WorkspaceDirectory[] }>("GET", "/api/conversations/directories")).directories;
+  },
+  async addWorkspaceDirectory(input: { cwd: string; name?: string }): Promise<WorkspaceDirectory[]> {
+    return (await api<{ directories: WorkspaceDirectory[] }>("POST", "/api/conversations/directories", input)).directories;
+  },
+  async removeWorkspaceDirectory(input: { cwd: string }): Promise<WorkspaceDirectory[]> {
+    return (await api<{ directories: WorkspaceDirectory[] }>("DELETE", "/api/conversations/directories", input)).directories;
+  },
   // ── Bootstrap ──────────────────────────────────────────────────────
 
   async bootstrap(): Promise<BootstrapState> {

@@ -1,11 +1,50 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createConversationsRouter } from "./conversations.js";
 import { ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+
+test("普通目录登记路由沿用会话保护，移出登记保留工程文件并报告目录失效", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-directory-routes-"));
+  const cwd = path.join(root, "工程");
+  await fs.mkdir(cwd);
+  await fs.writeFile(path.join(cwd, "keep.txt"), "保留");
+  const service = new ConversationService(path.join(root, "appData"));
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  const url = "http://localhost:3722/conversations/directories";
+  const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
+  for (const method of ["GET", "POST", "DELETE"]) {
+    const mutation = method === "GET" ? {} : { body: JSON.stringify({ cwd }) };
+    assert.equal((await app.request(url, { method, ...mutation })).status, 401);
+    assert.equal((await app.request(url, { method, headers: { ...headers, Origin: "https://other.example" }, ...mutation })).status, 403);
+  }
+  assert.deepEqual(await (await app.request(url, { headers })).json(), { directories: [] });
+  const saved = await app.request(url, { method: "POST", headers, body: JSON.stringify({ cwd, name: "工程名称" }) });
+  assert.equal(saved.status, 201);
+  const { directories } = await saved.json() as { directories: Array<{ cwd: string; name: string; status: string }> };
+  assert.equal(directories[0]?.name, "工程名称");
+  assert.equal(directories[0]?.status, "available");
+  assert.deepEqual(await (await app.request(url, { headers })).json(), { directories });
+  const removed = await app.request(url, { method: "DELETE", headers, body: JSON.stringify({ cwd: directories[0]!.cwd }) });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await removed.json(), { directories: [] });
+  assert.equal(await fs.readFile(path.join(cwd, "keep.txt"), "utf8"), "保留");
+  assert.equal((await app.request(url, { method: "POST", headers, body: "broken" })).status, 400);
+  assert.equal((await app.request(url, { method: "POST", headers, body: JSON.stringify({ cwd: "relative" }) })).status, 400);
+  const absent = path.join(root, "absent");
+  for (const response of [
+    await app.request(url, { method: "POST", headers, body: JSON.stringify({ cwd: absent }) }),
+    await app.request("http://localhost:3722/conversations", { method: "POST", headers, body: JSON.stringify({ cwd: absent }) }),
+    await app.request(`http://localhost:3722/conversations/skills?cwd=${encodeURIComponent(absent)}`, { headers })
+  ]) {
+    assert.equal(response.status, 400);
+    assert.match((await response.json() as { error: string }).error, /不存在/);
+  }
+});
 
 test("会话路由拒绝外部网页 Origin，接受同源浏览器和无 Origin 的 CLI", async () => {
   const service = { list: async () => ({ threads: [], nextCursor: null }), start: async () => ({ thread: { id: "one" } }) } as unknown as ConversationService;

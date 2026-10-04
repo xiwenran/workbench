@@ -9,6 +9,64 @@ import { ConversationService } from "./conversation-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
 
+test("普通目录登记按真实路径去重，跨服务保留名称，移出只更改本机登记", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-directories-"));
+  const cwd = path.join(root, "工程");
+  const alias = path.join(root, "alias");
+  await fs.mkdir(cwd);
+  await fs.writeFile(path.join(cwd, "keep.txt"), "原文件");
+  await fs.symlink(cwd, alias, process.platform === "win32" ? "junction" : "dir");
+  const fake = new FakeClient();
+  const first = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed" });
+  const canonical = await fs.realpath(cwd);
+  const expected = [{ cwd: canonical, name: "普通工程", status: "available" }];
+  await Promise.all([first.registerDirectory({ cwd, name: "普通工程" }), first.registerDirectory({ cwd: alias })]);
+  assert.deepEqual(await first.listDirectories(), expected);
+  const restarted = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed" });
+  assert.deepEqual(await restarted.listDirectories(), expected);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, "appData", "codex-managed-workspace-directories.json"), "utf8")),
+    [{ cwd: canonical, name: "普通工程" }]);
+  assert.deepEqual(await fs.readdir(cwd), ["keep.txt"]);
+  await restarted.list(canonical);
+  await restarted.start({ cwd: canonical });
+  assert.equal(fake.calls.find((call) => call.method === "thread/list")?.params.cwd, canonical);
+  const start = fake.calls.find((call) => call.method === "thread/start");
+  assert.equal(start?.params.cwd, canonical);
+  assert.equal(start?.params.dynamicTools, undefined);
+  assert.equal((await restarted.skills(canonical))[0]?.name, "demo");
+  assert.deepEqual(fake.calls.find((call) => call.method === "skills/list")?.params, { cwds: [canonical] });
+  assert.deepEqual(await restarted.unregisterDirectory({ cwd: canonical }), []);
+  assert.equal(await fs.readFile(path.join(cwd, "keep.txt"), "utf8"), "原文件");
+  assert.deepEqual(await fs.readdir(cwd), ["keep.txt"]);
+});
+
+test("普通目录失效可见且拒绝启动与技能读取，登记格式和损坏存储明确报错", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-directories-invalid-"));
+  const cwd = path.join(root, "工程");
+  await fs.mkdir(cwd);
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient);
+  const [registered] = await service.registerDirectory({ cwd });
+  assert.equal(registered?.name, "工程");
+  await fs.rename(cwd, path.join(root, "moved"));
+  const [missing] = await service.listDirectories();
+  assert.equal(missing?.status, "missing");
+  assert.match(missing?.error ?? "", /不存在/);
+  await assert.rejects(service.start({ cwd: registered!.cwd }), /不存在/);
+  await assert.rejects(service.skills(registered!.cwd), /不存在/);
+  assert.equal(fake.calls.length, 0);
+  assert.deepEqual(await service.unregisterDirectory({ cwd: registered!.cwd }), []);
+  await assert.rejects(service.registerDirectory({ cwd }), /不存在/);
+  await assert.rejects(service.registerDirectory({ cwd: "relative" }), /绝对路径/);
+  await assert.rejects(service.registerDirectory({ cwd: root, name: " " }), /名称/);
+  await assert.rejects(service.registerDirectory({ cwd: root, projectId: "content" }), /未知字段/);
+  const file = path.join(root, "file.txt");
+  await fs.writeFile(file, "不是目录");
+  await assert.rejects(service.registerDirectory({ cwd: file }), /不是文件夹/);
+  await fs.writeFile(path.join(root, "appData", "workspace-directories.json"), "broken");
+  await assert.rejects(service.listDirectories(), /文件格式错误/);
+});
+
 class FakeClient extends EventEmitter {
   calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   status = "completed";
@@ -43,7 +101,7 @@ class FakeClient extends EventEmitter {
     }
     if (method === "turn/interrupt") return {} as T;
     if (method === "thread/resume") return { thread: { id: "thread-1" } } as T;
-    if (method === "skills/list") return { data: [{ cwd: "/tmp", skills: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] }] } as T;
+    if (method === "skills/list") return { data: [{ cwd: (params.cwds as string[])[0], skills: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] }] } as T;
     throw new Error(`Unexpected ${method}`);
   }
   respond(_threadId: string, requestId: string, result: Record<string, unknown>) { this.responses.push({ requestId, result }); }

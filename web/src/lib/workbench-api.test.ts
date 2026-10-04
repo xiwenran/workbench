@@ -15,6 +15,21 @@ function installWindow(value: object): () => void {
   };
 }
 
+test("已有目录登记 API 独立于内容项目，移出仅发送 cwd", async () => {
+  const directories = [{ cwd: "/workspace/existing", name: "existing", status: "available" }];
+  const fetchMock = mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ directories })));
+  try {
+    assert.deepEqual(await workbenchApi.listWorkspaceDirectories(), directories);
+    assert.deepEqual(await workbenchApi.addWorkspaceDirectory({ cwd: "/workspace/existing" }), directories);
+    assert.deepEqual(await workbenchApi.removeWorkspaceDirectory({ cwd: "/workspace/existing" }), directories);
+    assert.deepEqual(fetchMock.mock.calls.map((call) => [call.arguments[0], call.arguments[1]?.method, call.arguments[1]?.body]), [
+      ["/api/conversations/directories", "GET", undefined],
+      ["/api/conversations/directories", "POST", '{"cwd":"/workspace/existing"}'],
+      ["/api/conversations/directories", "DELETE", '{"cwd":"/workspace/existing"}']
+    ]);
+  } finally { fetchMock.mock.restore(); }
+});
+
 test("桌面路径使用原生目录与系统打开能力，bootstrap 保留同源请求", async () => {
   const calls: string[] = [];
   const bridge: TuyanDesktopBridge = {

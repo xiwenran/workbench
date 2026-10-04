@@ -8,7 +8,7 @@ import type { WorkbenchService } from "./workbench-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
-  ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration
+  ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration, WorkspaceDirectory
 } from "./conversation-types.js";
 
 const DEFAULT_MODEL = "gpt-6-sol";
@@ -57,6 +57,40 @@ function imageType(bytes: Buffer): string | undefined {
 }
 
 export class InvalidConversationPreferencesError extends Error {}
+export class InvalidWorkspaceDirectoryError extends Error {}
+
+function directoryInput(value: unknown, allowName = true): { cwd: string; name?: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidWorkspaceDirectoryError("目录登记必须是对象");
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !["cwd", ...(allowName ? ["name"] : [])].includes(key))) {
+    throw new InvalidWorkspaceDirectoryError("目录登记包含未知字段");
+  }
+  if (typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) || input.cwd.includes("\0")) {
+    throw new InvalidWorkspaceDirectoryError("工作目录必须是绝对路径");
+  }
+  if (input.name !== undefined && (typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > 160)) {
+    throw new InvalidWorkspaceDirectoryError("目录名称应为 1 至 160 字符");
+  }
+  return { cwd: path.normalize(input.cwd), ...(typeof input.name === "string" ? { name: input.name.trim() } : {}) };
+}
+
+async function directoryStatus(cwd: string): Promise<Pick<WorkspaceDirectory, "status" | "error">> {
+  try {
+    if (!(await fs.stat(cwd)).isDirectory()) return { status: "unavailable", error: "该路径不是文件夹" };
+    await fs.access(cwd, fsConstants.R_OK | fsConstants.X_OK);
+    return { status: "available" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing", error: "文件夹已不存在，请重新选择目录" };
+    if (code === "EACCES" || code === "EPERM") return { status: "unavailable", error: "无法访问文件夹，请检查访问权限" };
+    throw error;
+  }
+}
+
+async function requireDirectory(cwd: string): Promise<void> {
+  const state = await directoryStatus(cwd);
+  if (state.status !== "available") throw new InvalidWorkspaceDirectoryError(state.error);
+}
 
 function preferences(value: unknown): ConversationPreferences {
   const invalid = (message: string): never => { throw new InvalidConversationPreferencesError(`会话偏好无效：${message}`); };
@@ -142,10 +176,12 @@ export class ConversationService {
   readonly client: CodexConversationClient;
   #linksPath: string;
   #preferencesPath: string;
+  #directoriesPath: string;
   #loaded = false;
   #loading?: Promise<void>;
   #saving: Promise<void> = Promise.resolve();
   #preferencesSaving: Promise<void> = Promise.resolve();
+  #directoriesSaving: Promise<void> = Promise.resolve();
   #links = new Map<string, ConversationLink>();
   #loadedThreads = new Set<string>();
   #newThreads = new Map<string, CodexThread>();
@@ -170,6 +206,7 @@ export class ConversationService {
     this.client = client;
     this.#linksPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-links.json` : "conversation-links.json");
     this.#preferencesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-preferences.json` : "conversation-preferences.json");
+    this.#directoriesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-workspace-directories.json` : "workspace-directories.json");
     this.#workbench = workbench;
     this.#eventHandler = (event: ConversationEvent) => {
       if (event.method === "item/reasoning/textDelta") return;
@@ -290,9 +327,71 @@ export class ConversationService {
     return next;
   }
 
+  async #readDirectories(): Promise<Array<Pick<WorkspaceDirectory, "cwd" | "name">>> {
+    let data: string;
+    try { data = await fs.readFile(this.#directoriesPath, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    try {
+      const entries: unknown = JSON.parse(data);
+      if (!Array.isArray(entries) || entries.length > MAX_PREFERENCES) throw new Error("列表格式错误");
+      const seen = new Set<string>();
+      return entries.map((entry) => {
+        const input = directoryInput(entry);
+        if (!input.name || seen.has(input.cwd)) throw new Error("目录名称缺失或路径重复");
+        seen.add(input.cwd);
+        return { cwd: input.cwd, name: input.name };
+      });
+    } catch { throw new Error("目录登记文件格式错误"); }
+  }
+
+  async listDirectories(): Promise<WorkspaceDirectory[]> {
+    await this.#directoriesSaving;
+    const entries = await this.#readDirectories();
+    return Promise.all(entries.map(async (entry) => ({ ...entry, ...await directoryStatus(entry.cwd) })));
+  }
+
+  async #updateDirectories(update: (entries: Array<Pick<WorkspaceDirectory, "cwd" | "name">>) => void): Promise<WorkspaceDirectory[]> {
+    const saving = this.#directoriesSaving.catch(() => {}).then(async () => {
+      const entries = await this.#readDirectories();
+      update(entries);
+      await fs.mkdir(path.dirname(this.#directoriesPath), { recursive: true });
+      const temp = `${this.#directoriesPath}.${randomUUID()}.tmp`;
+      await fs.writeFile(temp, JSON.stringify(entries, null, 2), "utf8");
+      await fs.rename(temp, this.#directoriesPath);
+      return Promise.all(entries.map(async (entry) => ({ ...entry, ...await directoryStatus(entry.cwd) })));
+    });
+    // 队列允许下一次操作继续；本次失败仍由返回的 saving 原样报告。
+    this.#directoriesSaving = saving.then(() => {}, () => {});
+    return saving;
+  }
+
+  async registerDirectory(value: unknown): Promise<WorkspaceDirectory[]> {
+    const input = directoryInput(value);
+    await requireDirectory(input.cwd);
+    const cwd = await fs.realpath(input.cwd);
+    return this.#updateDirectories((entries) => {
+      const existing = entries.find((entry) => entry.cwd === cwd);
+      if (existing) { if (input.name) existing.name = input.name; return; }
+      if (entries.length >= MAX_PREFERENCES) throw new InvalidWorkspaceDirectoryError("目录登记列表超过上限");
+      entries.push({ cwd, name: input.name ?? (path.basename(cwd) || cwd) });
+    });
+  }
+
+  async unregisterDirectory(value: unknown): Promise<WorkspaceDirectory[]> {
+    const { cwd } = directoryInput(value, false);
+    return this.#updateDirectories((entries) => {
+      const index = entries.findIndex((entry) => entry.cwd === cwd);
+      if (index !== -1) entries.splice(index, 1);
+    });
+  }
+
   async start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
     if (this.#disposed) throw new Error("会话服务已关闭");
     if (!path.isAbsolute(input.cwd)) throw new Error("cwd 必须是绝对路径");
+    await requireDirectory(input.cwd);
     const execution = await this.options.getExecutionConfig?.();
     if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
@@ -574,6 +673,7 @@ export class ConversationService {
 
   async skills(cwd: string): Promise<Array<{ name: string; description?: string; path?: string }>> {
     if (!path.isAbsolute(cwd)) throw new Error("cwd 必须是绝对路径");
+    await requireDirectory(cwd);
     const response = await this.client.request<{ data: Array<{ cwd: string; skills: Array<{ name: string; description?: string; path?: string }> }> }>("skills/list", { cwds: [cwd] });
     return response.data.filter((entry) => entry.cwd === cwd)
       .flatMap((entry) => entry.skills.map(({ name, description, path }) => ({ name, description, path })));

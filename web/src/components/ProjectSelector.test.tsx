@@ -6,6 +6,7 @@ import { act } from "react";
 import { parseHTML } from "linkedom";
 
 import { ProjectSelector } from "./ProjectSelector.js";
+import { SettingsModule } from "./modules/SettingsModule.js";
 import type { BootstrapState } from "../shared/contracts.js";
 
 function createBootstrap(): BootstrapState {
@@ -122,6 +123,36 @@ function click(element: Element, window: Window) {
   const event = new window.Event("click", { bubbles: true });
   element.dispatchEvent(event);
 }
+
+test("设置项目管理显示内容项目和工程目录，工程目录只有登记移出", async () => {
+  const bootstrap = createBootstrap();
+  let additions = 0;
+  const removed: string[] = [];
+  const noop = () => undefined;
+  const view = await render(<SettingsModule bootstrap={bootstrap} selectedProjectId="p1" newProjectName=""
+    onRefreshAccount={async () => undefined} onSelectProject={noop} onNewProjectNameChange={noop}
+    onCreateProject={noop} onRemoveProject={noop} onDeleteProject={noop} onManageProject={noop}
+    workspaceDirectories={[{ cwd: "/tmp/工程", name: "工程", status: "missing", error: "文件夹已不存在" }]}
+    onAddWorkspaceDirectory={() => { additions += 1; }} onRemoveWorkspaceDirectory={(cwd) => removed.push(cwd)}
+    settingsDraft={bootstrap.settings} activeSection="workspace" selectedImageProvider={null}
+    settingsTestPrompt="" settingsTestImagePath="" onSectionChange={noop} onSettingsChange={noop}
+    onPickProjectDirectory={async () => undefined} onApplyProviderPreset={noop} onApplyImageProviderPreset={noop}
+    onProviderChange={noop} onImageProviderChange={noop} onAddProvider={noop} onAddImageProvider={noop}
+    onRemoveProvider={noop} onRemoveImageProvider={noop} onSaveSettings={noop} onSettingsTestPromptChange={noop}
+    onGenerateSettingsTestImage={noop} onOpenImageSettings={noop} onOpenLlmSettings={noop} />);
+  try {
+    assert.ok(view.host.querySelector('[aria-label="删除项目一"]'));
+    const registry = view.host.querySelector('[aria-label="已有工程目录"]')!;
+    assert.match(registry.textContent ?? "", /文件夹已不存在/);
+    assert.match(registry.textContent ?? "", /\/tmp\/工程/);
+    assert.equal(registry.querySelector('[aria-label^="删除"]'), null);
+    const add = [...registry.querySelectorAll("button")].find((button) => button.textContent === "添加已有文件夹")!;
+    await act(async () => click(add, view.window));
+    await act(async () => click(registry.querySelector('[aria-label="移出工程目录工程"]')!, view.window));
+    assert.equal(additions, 1);
+    assert.deepEqual(removed, ["/tmp/工程"]);
+  } finally { await view.cleanup(); }
+});
 
 test("ProjectSelector 点击其他项目后会更新当前项目名称并收起下拉", async () => {
   const selectedIds: string[] = [];

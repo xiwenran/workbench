@@ -5,7 +5,7 @@ import type {
   ImageProviderSecretConfig,
   ProviderSecretConfig
 } from "@core/types.js";
-import type { BootstrapState, ProjectGroup } from "./shared/contracts.js";
+import type { BootstrapState, ProjectGroup, WorkspaceDirectory } from "./shared/contracts.js";
 import type { VisualArtifactGroup } from "@core/artifact-store.js";
 import type { SettingsSection } from "./lib/helpers.js";
 import {
@@ -62,6 +62,7 @@ type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "s
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
+  const [workspaceDirectories, setWorkspaceDirectories] = useState<WorkspaceDirectory[]>([]);
   const managedCodex = bootstrap?.managedCodex === true;
   const codexAccount = useCodexAccount(managedCodex);
   const [groups, setGroups] = useState<ProjectGroup[]>([]);
@@ -250,9 +251,10 @@ export function App() {
 
   async function refreshBootstrap(preferredProjectId?: string) {
     const workbenchApi = await waitForWorkbenchApi();
-    const next = await workbenchApi.bootstrap();
+    const [next, directories] = await Promise.all([workbenchApi.bootstrap(), workbenchApi.listWorkspaceDirectories()]);
     startTransition(() => {
       setBootstrap(next);
+      setWorkspaceDirectories(directories);
       setGroups(next.groups ?? []);
       setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
       setTranslationProviderId((current) => current || initialProviderId(next.settings));
@@ -519,6 +521,22 @@ export function App() {
     const picked = await getWorkbenchApi().pickProjectDirectory();
     if (!picked) return;
     setSettingsDraft((current) => ({ ...current, projectRoot: picked.path }));
+  }
+
+  async function handleAddWorkspaceDirectory() {
+    await withBusy("正在添加已有文件夹", async () => {
+      const picked = await getWorkbenchApi().pickProjectDirectory();
+      if (!picked) return;
+      setWorkspaceDirectories(await getWorkbenchApi().addWorkspaceDirectory({ cwd: picked.path }));
+      showToast("文件夹已登记，可在会话中选择工作目录");
+    });
+  }
+
+  async function handleRemoveWorkspaceDirectory(cwd: string) {
+    await withBusy("正在移出目录登记", async () => {
+      setWorkspaceDirectories(await getWorkbenchApi().removeWorkspaceDirectory({ cwd }));
+      showToast("已移出列表，本地文件夹保留");
+    });
   }
 
   async function handleRevealProject(projectId: string) {
@@ -856,7 +874,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule bootstrap={bootstrap} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
+          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
 
@@ -1016,6 +1034,9 @@ export function App() {
               onNewProjectNameChange={setNewProjectName}
               onCreateProject={() => void handleCreateProject()}
               onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
+              workspaceDirectories={workspaceDirectories}
+              onAddWorkspaceDirectory={() => void handleAddWorkspaceDirectory()}
+              onRemoveWorkspaceDirectory={(cwd) => void handleRemoveWorkspaceDirectory(cwd)}
               onDeleteProject={(projectId) => void handleDeleteProject(projectId)}
               onManageProject={(projectId) => void handleRevealProject(projectId)}
               settingsDraft={settingsDraft}

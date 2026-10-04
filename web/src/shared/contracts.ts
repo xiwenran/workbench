@@ -37,8 +37,14 @@ export interface PickedDirectory {
   path: string;
 }
 
+import type { WorkspaceDirectory } from "@core/conversation-types.js";
+export type { WorkspaceDirectory } from "@core/conversation-types.js";
+
 export interface WorkbenchApi {
   bootstrap(): Promise<BootstrapState>;
+  listWorkspaceDirectories(): Promise<WorkspaceDirectory[]>;
+  addWorkspaceDirectory(input: { cwd: string; name?: string }): Promise<WorkspaceDirectory[]>;
+  removeWorkspaceDirectory(input: { cwd: string }): Promise<WorkspaceDirectory[]>;
   saveSettings(input: AppSettings): Promise<AppSettings>;
   createProject(input: {
     name: string;

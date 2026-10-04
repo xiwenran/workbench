@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { localSessionGuard } from "../local-session.js";
-import { InvalidConversationPreferencesError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
+import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
@@ -38,14 +38,42 @@ export function createConversationsRouter(
   app.get("/conversations/skills", async (c) => {
     const cwd = c.req.query("cwd");
     if (!cwd) return c.json({ error: "cwd required" }, 400);
-    return c.json({ skills: await service.skills(cwd) });
+    try { return c.json({ skills: await service.skills(cwd) }); }
+    catch (error) {
+      if (error instanceof InvalidWorkspaceDirectoryError) return c.json({ error: error.message }, 400);
+      throw error;
+    }
   });
+
+  app.get("/conversations/directories", async (c) => {
+    try { return c.json({ directories: await service.listDirectories() }); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "目录登记读取失败" }, 500); }
+  });
+
+  for (const method of ["post", "delete"] as const) {
+    app[method]("/conversations/directories", async (c) => {
+      let body: unknown;
+      try { body = await c.req.json(); }
+      catch { return c.json({ error: "目录登记必须是有效 JSON" }, 400); }
+      try {
+        const directories = method === "post" ? await service.registerDirectory(body) : await service.unregisterDirectory(body);
+        return c.json({ directories }, method === "post" ? 201 : 200);
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : "目录登记保存失败" },
+          error instanceof InvalidWorkspaceDirectoryError ? 400 : 500);
+      }
+    });
+  }
 
   app.post("/conversations", async (c) => {
     const body = await c.req.json<ConversationStartInput>();
     if (!body.cwd) return c.json({ error: "cwd required" }, 400);
     if (body.projectId) await workbench.getProject(body.projectId);
-    return c.json(await service.start(body), 201);
+    try { return c.json(await service.start(body), 201); }
+    catch (error) {
+      if (error instanceof InvalidWorkspaceDirectoryError) return c.json({ error: error.message }, 400);
+      throw error;
+    }
   });
 
   app.get("/conversations/:id", async (c) => c.json(await service.read(c.req.param("id"))));

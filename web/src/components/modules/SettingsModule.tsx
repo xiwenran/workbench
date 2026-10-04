@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
-import type { BootstrapState } from "../../shared/contracts.js";
+import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { defaultImageProviderLabel, imageKindLabel, imageProviderReady, providerKindLabel, providerReady, toFileUrl } from "../../lib/helpers.js";
 import { SettingsEditor } from "../SettingsEditor.js";
@@ -41,6 +41,9 @@ export function SettingsModule(props: {
   onRemoveProject: (id: string) => void;
   onDeleteProject: (id: string) => void;
   onManageProject: (id: string) => void;
+  workspaceDirectories: WorkspaceDirectory[];
+  onAddWorkspaceDirectory: () => void;
+  onRemoveWorkspaceDirectory: (cwd: string) => void;
   settingsDraft: AppSettings;
   activeSection: SettingsSection;
   selectedImageProvider: ImageProviderSecretConfig | null;
@@ -145,6 +148,7 @@ export function SettingsModule(props: {
 
         <div className="studio-settings-main__body">
           {navSection === "project" ? (
+            <>
             <ProjectSelector
               bootstrap={props.bootstrap}
               selectedProjectId={props.selectedProjectId}
@@ -158,6 +162,25 @@ export function SettingsModule(props: {
               variant="flat"
               hideLabel
             />
+            <section className="project-selector project-selector--flat" aria-label="已有工程目录">
+              <div className="project-selector__header">
+                <span className="project-selector__label">已有工程目录</span>
+                <button className="ghost-button" onClick={props.onAddWorkspaceDirectory}>添加已有文件夹</button>
+              </div>
+              <p className="muted">登记已有文件夹，在会话中选择工作目录。目录中的文件保持原样。</p>
+              <div className="project-selector__list">
+                {props.workspaceDirectories.map((directory) => <div className={`project-selector__item${directory.status !== "available" ? " is-missing" : ""}`} key={directory.cwd}>
+                  <div className="project-selector__item-main" title={directory.cwd} style={{ flexDirection: "column", alignItems: "flex-start", cursor: "default" }}>
+                    <span className="project-selector__item-name">{directory.name}</span>
+                    <span className="muted" style={{ overflowWrap: "anywhere" }}>{directory.cwd}</span>
+                    {directory.status !== "available" && <span className="project-selector__missing-note">{directory.error || "目录不可用，请检查文件夹位置"}</span>}
+                  </div>
+                  <div className="project-selector__item-actions"><button className="project-selector__action-btn" title="只移除登记，保留文件夹" aria-label={`移出工程目录${directory.name}`} onClick={() => props.onRemoveWorkspaceDirectory(directory.cwd)}>移出列表</button></div>
+                </div>)}
+              </div>
+              {!props.workspaceDirectories.length && <p className="project-selector__empty">尚未登记已有文件夹</p>}
+            </section>
+            </>
           ) : navSection === "workspace" ? (
             <SettingsEditor
               activeSection="workspace"
