@@ -15,7 +15,10 @@ async function fixture(execute: (input: ShellInvocation) => Promise<ProcessResul
 }
 test("GitHub 固定命令、页码边界与最小metadata；无Git读写或凭据URL", async () => {
   const calls: ShellInvocation[] = [];
-  const { service } = await fixture(async (input) => { calls.push(input); return ok([{ ...repository, url: "https://other.invalid/repository", token: "do-not-forward" }]); });
+  const syntheticCredentialUrl = new URL("https://other.invalid/repository");
+  syntheticCredentialUrl.username = "fixture-user";
+  syntheticCredentialUrl.password = "fixture-password";
+  const { service } = await fixture(async (input) => { calls.push(input); return ok([{ ...repository, url: syntheticCredentialUrl.toString(), token: "do-not-forward" }]); });
   const result = await service.repositories("1");
   assert.deepEqual(result, { repositories: [{ ...repository, url: "https://github.com/sample-owner/sample" }], page: 1, nextPage: null });
   assert.equal(calls.length, 1);
