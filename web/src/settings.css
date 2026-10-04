@@ -32,3 +32,13 @@
 .native-skills-panel__form button { justify-self: start; }
 @media (max-width: 700px) { .native-skills-panel__form { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .preset-manager__intro, .preset-manager__item { align-items: stretch; flex-direction: column; } .preset-manager__fields { grid-template-columns: 1fr; } }
+.echo-rule-panel { display: grid; gap: 16px; }
+.echo-rule-panel p { margin: 0; line-height: 1.6; }
+.echo-rule-panel__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.echo-rule-panel__metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+.echo-rule-panel__metadata dd { margin: 0; overflow-wrap: anywhere; }
+.echo-rule-panel__toggle { display: flex; align-items: center; gap: 8px; }
+.echo-rule-panel__source-check { padding: 12px; background: var(--surface-alt, #f3f4f6); border-radius: 8px; overflow-wrap: anywhere; }
+.echo-rule-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; padding: 16px; background: var(--surface-alt, #f3f4f6); }
+.echo-rule-panel summary { cursor: pointer; }
+.echo-rule-panel [role="alert"] { color: var(--danger, #b42318); }

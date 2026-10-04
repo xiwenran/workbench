@@ -23,6 +23,8 @@ import { resolveBundledCodexRuntime } from "../../packages/core/src/codex-runtim
 import { CodexNativeWorkflow } from "../../packages/core/src/codex-native-workflow.js";
 import { createCodexAccountRouter } from "./routes/codex-account.js";
 import { localSessionGuard } from "./local-session.js";
+import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-package.js";
+import { createEchoRouter } from "./routes/echo.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -42,6 +44,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   let nativeWorkflow: CodexNativeWorkflow | undefined;
   let conversations!: ConversationService;
   let runtimeAvailable = false;
+  const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
   if (options.managedCodex) {
     try {
       if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
@@ -86,11 +89,11 @@ export async function startLocalService(options: LocalServiceOptions) {
     }
   });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, getExecutionConfig: async () => {
+    ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, getExecutionConfig: async () => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig();
     }
-  } : {});
+  } : { echoRulePackages });
 
   // ── Hono App ──────────────────────────────────────────────────────────
   const app = new Hono();
@@ -124,6 +127,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSystemRouter(svc));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
+  api.route("/", createEchoRouter(echoRulePackages, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
 
   app.route("/api", api);

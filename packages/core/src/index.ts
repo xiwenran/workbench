@@ -29,5 +29,6 @@ export * from "./types.js";
 export * from "./visual-workflow.js";
 export * from "./visual-skill-runner.js";
 export * from "./workbench-service.js";
+export * from "./echo-rule-package.js";
 export { buildVisualPrompt as buildCatalogVisualPrompt } from "./visual-prompt-builder.js";
 export type { BuildVisualPromptInput, VisualPromptResult } from "./visual-prompt-builder.js";

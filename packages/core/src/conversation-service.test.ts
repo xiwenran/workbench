@@ -9,6 +9,7 @@ import { ConversationService } from "./conversation-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import { SourceCodexSessionStore } from "./source-codex-session-store.js";
+import { EchoRulePackageManager } from "./echo-rule-package.js";
 
 async function sourceImportFixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-source-import-")));
@@ -178,6 +179,46 @@ class FakeClient extends EventEmitter {
   respond(_threadId: string, requestId: string, result: Record<string, unknown>) { this.responses.push({ requestId, result }); }
   dispose() {}
 }
+
+async function conversationEchoFixture(root: string) {
+  const home = path.join(root, "echo-home"); const source = path.join(home, "Echo", "config", "AGENTS.md");
+  await fs.mkdir(path.dirname(source), { recursive: true });
+  await fs.writeFile(source, "# 一、通用核（双端共用）\n第一版规则\n# 二、Codex 端机制层\n桌面规则\n");
+  const manager = new EchoRulePackageManager(path.join(root, "appData"), home);
+  await manager.readSource(); return { manager, source };
+}
+
+test("Echo 新会话仅启用时传developerInstructions，重启续接固定旧版本且turn不重复注入", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-thread-"));
+  const { manager, source } = await conversationEchoFixture(root); const client = new FakeClient();
+  const disabled = new ConversationService(path.join(root, "disabled"), client as unknown as CodexConversationClient, undefined, { echoRulePackages: manager });
+  assert.equal((await disabled.start({ cwd: root })).link.echo, undefined); assert.equal(client.calls.at(-1)!.params.developerInstructions, undefined);
+  await manager.setEnabled(true);
+  const service = new ConversationService(path.join(root, "appData"), client as unknown as CodexConversationClient, undefined, { echoRulePackages: manager });
+  const result = await service.start({ cwd: root }); assert.ok(result.link.echo);
+  const instruction = client.calls.at(-1)!.params.developerInstructions; assert.match(String(instruction), /第一版规则/); assert.doesNotMatch(String(instruction), /\n桌面规则/);
+  await fs.writeFile(source, "# 一、通用核（双端共用）\n第二版规则\n# 二、Codex 端机制层\n桌面规则\n"); await manager.readSource(); await manager.setEnabled(false);
+  client.cwd = root;
+  const resumed = new ConversationService(path.join(root, "appData"), client as unknown as CodexConversationClient, undefined, { echoRulePackages: manager });
+  await resumed.startTurn("thread-1", { text: "继续" });
+  assert.equal(client.calls.findLast((call) => call.method === "thread/resume")!.params.developerInstructions, instruction);
+  assert.equal(client.calls.findLast((call) => call.method === "turn/start")!.params.developerInstructions, undefined);
+  const old = new ConversationService(path.join(root, "unbound"), client as unknown as CodexConversationClient, undefined, { echoRulePackages: manager });
+  await old.startTurn("old-unbound", { text: "旧会话" }); assert.deepEqual(client.calls.findLast((call) => call.method === "thread/resume")!.params, { threadId: "old-unbound" });
+});
+
+test("Echo 来源导入fork绑定当前版本，版本损坏拒绝start与resume，不发送turn", async () => {
+  const f = await sourceImportFixture(); const { manager } = await conversationEchoFixture(f.root); await manager.setEnabled(true);
+  const service = new ConversationService(path.join(f.root, "appData"), f.fake as unknown as CodexConversationClient, undefined, { ...f.service.options, echoRulePackages: manager });
+  const [source] = (await service.listSources()).sources;
+  const result = await service.importSource(source!.sourceKey, { revision: source!.revision, cwd: f.targetCwd }); assert.ok(result.link.echo);
+  assert.match(String(f.fake.calls.find((call) => call.method === "thread/fork")!.params.developerInstructions), /第一版规则/);
+  await fs.writeFile(path.join(f.root, "appData", "echo-rule-packages", `${result.link.echo.sha256}.json`), "{}");
+  const count = f.fake.calls.length; await assert.rejects(service.start({ cwd: f.targetCwd }), /损坏/); assert.equal(f.fake.calls.length, count);
+  const restart = new ConversationService(path.join(f.root, "appData"), f.fake as unknown as CodexConversationClient, undefined, { ...f.service.options, echoRulePackages: manager });
+  await assert.rejects(restart.startTurn(result.thread.id, { text: "继续" }), /损坏/);
+  assert.equal(f.fake.calls.slice(count).some((call) => call.method === "thread/resume" || call.method === "turn/start"), false);
+});
 
 test("会话列表默认快速分页，显式扫描旧索引时仍只取一页", async () => {
   const fake = new FakeClient();

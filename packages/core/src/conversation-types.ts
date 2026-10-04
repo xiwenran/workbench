@@ -1,5 +1,6 @@
 /** 图言只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  echo?: import("./echo-rule-package.js").EchoBinding;
   threadId: string;
   cwd: string;
   projectId?: string;

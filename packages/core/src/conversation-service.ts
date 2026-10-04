@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
+import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
@@ -192,6 +193,7 @@ type ToolWorkbench = Pick<WorkbenchService,
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  echoRulePackages?: EchoRulePackageManager;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
   ownsClient?: boolean;
@@ -396,7 +398,9 @@ export class ConversationService {
         const existing = [...this.#links.values()].find((link) => link.source?.threadId === snapshot.source.threadId &&
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
         if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从图言会话列表继续", 409);
+        const echo = await this.options.echoRulePackages?.instructionsForNew();
         const response = await this.client.request<{ thread: CodexThread }>("thread/fork", {
+          ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
           threadId: snapshot.source.threadId, path: snapshot.path, cwd,
           runtimeWorkspaceRoots: [cwd], model: execution.model, modelProvider: "openai",
           approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write",
@@ -414,6 +418,7 @@ export class ConversationService {
         }
         const importedAt = new Date().toISOString();
         const link: ConversationLink = { threadId: thread.id, cwd, createdAt: importedAt,
+          ...(echo ? { echo: echo.binding } : {}),
           ...(input.projectId ? { projectId: input.projectId } : {}),
           source: { threadId: snapshot.source.threadId, sha256: snapshot.sha256, cwd: snapshot.source.cwd, importedAt,
             originalHistoryMode: snapshot.originalHistoryMode } };
@@ -522,7 +527,9 @@ export class ConversationService {
     await requireDirectory(input.cwd);
     const execution = await this.options.getExecutionConfig?.();
     if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
+    const echo = await this.options.echoRulePackages?.instructionsForNew();
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
+      ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
       historyMode: "paginated",
@@ -532,6 +539,7 @@ export class ConversationService {
       ...(input.projectId ? { dynamicTools: TOOL_SPECS } : {})
     });
     const link: ConversationLink = {
+      ...(echo ? { echo: echo.binding } : {}),
       threadId: response.thread.id,
       cwd: input.cwd,
       ...(input.projectId ? { projectId: input.projectId } : {}),
@@ -760,7 +768,11 @@ export class ConversationService {
         }
       }
       if (!this.#loadedThreads.has(threadId)) {
-        await this.client.request("thread/resume", { threadId });
+        await this.#loadLinks();
+        const binding = this.#links.get(threadId)?.echo;
+        if (binding && !this.options.echoRulePackages) throw new Error("会话绑定 Echo 版本但版本服务不可用，拒绝无规则续接");
+        const echo = binding ? await this.options.echoRulePackages!.instructionsForBinding(binding) : undefined;
+        await this.client.request("thread/resume", { threadId, ...(echo ? { developerInstructions: echo.developerInstructions } : {}) });
         this.#loadedThreads.add(threadId);
       }
       this.#newThreads.delete(threadId);
