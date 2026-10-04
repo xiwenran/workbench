@@ -697,6 +697,8 @@ export function App() {
     bootstrap?.settings.imageProviders.some((provider) => provider.kind === "codex-cli"));
   const remoteTextReady = managedCodex ? codexAccount.status?.state === "ready" && !codexAccount.disconnected && validPreference(codexAccount.status) : Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
   const remoteImageReady = managedCodex ? codexAccount.status?.imageGeneration === "available" && codexAccount.status.state === "ready" && !codexAccount.disconnected : Boolean(bootstrap?.environment.imageProviders.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
+  const accountPending = managedCodex && codexAccount.status === null && !codexAccount.disconnected;
+  const accountNeedsLogin = codexAccount.status?.state === "signed-out" || codexAccount.status?.state === "logging-in";
 
   // splash screen
   if (loading) {
@@ -831,14 +833,14 @@ export function App() {
           >
             <span
               className={`nav-rail__dot${remoteTextReady ? " is-on" : ""}`}
-              title={`文字服务${remoteTextReady ? "已配置" : managedCodex ? "请登录并检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
+              title={`文字服务${remoteTextReady ? "已配置" : accountPending ? "正在确认 AI 连接" : managedCodex ? "请检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
             />
             <span
               className={`nav-rail__dot${remoteImageReady ? " is-on" : ""}`}
-              title={`出图服务${remoteImageReady ? "已配置" : managedCodex ? "请登录并检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
+              title={`出图服务${remoteImageReady ? "已配置" : accountPending ? "正在确认 AI 连接" : managedCodex ? "请检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
             />
             <span className="nav-rail__dot-label">
-              {remoteTextReady || remoteImageReady ? "服务已配置" : managedCodex ? "内置账号待连接" : usesLocalCodex ? "使用本机 Codex" : "服务未配置"}
+              {remoteTextReady || remoteImageReady ? "服务已配置" : accountPending ? "正在确认 AI 连接" : managedCodex ? "内置账号待连接" : usesLocalCodex ? "使用本机 Codex" : "服务未配置"}
             </span>
           </div>
           <button
@@ -864,10 +866,10 @@ export function App() {
           </div>
         )}
 
-          {managedCodex && ["conversation", "content-creation", "ai-image", "text-tools"].includes(activeModule) &&
+          {managedCodex && !accountPending && ["conversation", "content-creation", "ai-image", "text-tools"].includes(activeModule) &&
             (codexAccount.disconnected || codexAccount.status?.state !== "ready" || !validPreference(codexAccount.status)) && (
               <div role="status" className="studio-settings-status">
-                <span>{codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。"}</span>
+                <span>{codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
                 <button className="ghost-button" onClick={() => { setActiveModule("settings"); setActiveSettingsSection("llm"); }}>设置账号</button>
               </div>
             )}
