@@ -29,6 +29,8 @@ import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
 import { createGitHubRouter } from "./routes/github.js";
+import { LarkConnectionService } from "../../packages/core/src/lark-connection-service.js";
+import { createLarkRouter } from "./routes/lark.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -50,6 +52,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   let runtimeAvailable = false;
   const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
+  const larkConnection = new LarkConnectionService(options.appDataDir);
   if (options.managedCodex) {
     try {
       if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
@@ -93,12 +96,6 @@ export async function startLocalService(options: LocalServiceOptions) {
       "codex-cli": codexCliProvider
     }
   });
-  conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    knowledgeLibrary, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, getExecutionConfig: async () => {
-      if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
-      return account.getExecutionConfig();
-    }
-  } : { echoRulePackages, knowledgeLibrary });
   const githubRepositories = new GitHubRepositoryService(options.appDataDir, { listLocalProjects: async () => {
     const [projects, directories] = await Promise.all([svc.listProjects(), conversations.listDirectories()]);
     return [
@@ -106,6 +103,13 @@ export async function startLocalService(options: LocalServiceOptions) {
       ...directories.filter((directory) => directory.status === "available").map((directory) => ({ id: `directory:${directory.cwd}`, name: directory.name, path: directory.cwd, kind: "directory" as const }))
     ];
   } });
+  conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
+    knowledgeLibrary, githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, getExecutionConfig: async () => {
+      if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
+      return account.getExecutionConfig();
+    }
+  } : { echoRulePackages, knowledgeLibrary, githubRepositories, larkConnection });
+
 
   // ── Hono App ──────────────────────────────────────────────────────────
   const app = new Hono();
@@ -142,6 +146,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createEchoRouter(echoRulePackages, authorization));
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
+  api.route("/", createLarkRouter(larkConnection, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
 
   app.route("/api", api);
@@ -203,6 +208,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     });
   } catch (error) {
     await githubRepositories.dispose();
+    await larkConnection.dispose();
     await nativeWorkflow?.dispose();
     account?.dispose();
     await conversations.dispose();
@@ -227,6 +233,7 @@ export async function startLocalService(options: LocalServiceOptions) {
         });
         await nativeWorkflow?.dispose();
         await githubRepositories.dispose();
+        await larkConnection.dispose();
         account?.dispose();
         await conversations.dispose();
         await client?.dispose();

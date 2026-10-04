@@ -60,3 +60,12 @@
 .github-repository-panel__form > button, .github-repository-panel__list > button { justify-self: start; }
 .github-repository-panel select { width: 100%; min-width: 0; }
 .github-repository-panel [role="alert"] { color: var(--danger, #b42318); overflow-wrap: anywhere; }
+.lark-connection-panel, .lark-connection-panel__form, .lark-connection-panel__list, .lark-connection-panel__help { display: grid; gap: 12px; }
+.lark-connection-panel p, .lark-connection-panel h4 { margin: 0; line-height: 1.6; }
+.lark-connection-panel > button, .lark-connection-panel__form > button { justify-self: start; }
+.lark-connection-panel__card { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--studio-border-subtle); border-radius: var(--studio-radius-md); background: rgba(255,255,255,.86); overflow-wrap: anywhere; }
+.lark-connection-panel input { width: 100%; min-width: 0; box-sizing: border-box; }
+.lark-connection-panel summary { cursor: pointer; }
+.lark-connection-panel__help[open] > p { margin-top: 12px; }
+.lark-connection-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: var(--studio-radius-md); background: var(--surface-alt, #f3f4f6); }
+.lark-connection-panel [role="alert"] { color: var(--danger, #b42318); overflow-wrap: anywhere; }
