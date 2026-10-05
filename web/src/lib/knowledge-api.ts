@@ -1,4 +1,6 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
+import type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
+export type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
 import type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId } from "@core/knowledge-workflow-rules.js";
 export type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId } from "@core/knowledge-workflow-rules.js";
 import type { KnowledgeInitializerInput, KnowledgeInitializerCreateInput, KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
@@ -37,6 +39,7 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
   return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
+  lint: () => request<KnowledgeLintResult>("POST", "lint", {}),
   planInitialization: (input: KnowledgeInitializerInput) => request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),
   createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
   workflowRules: () => request<{ rules: KnowledgeWorkflowRule[] }>("GET", "workflow-rules"),

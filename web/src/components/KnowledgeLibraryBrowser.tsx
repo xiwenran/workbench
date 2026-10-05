@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { knowledgeApi, type KnowledgeDocument, type KnowledgeList, type KnowledgeSearch, type KnowledgeStatus } from "../lib/knowledge-api.js";
+import { knowledgeApi, type KnowledgeDocument, type KnowledgeList, type KnowledgeSearch, type KnowledgeStatus, type KnowledgeLintResult } from "../lib/knowledge-api.js";
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
@@ -11,6 +11,7 @@ export function KnowledgeLibraryBrowser({ onOpenSettings }: { onOpenSettings?: (
   const [listing, setListing] = useState<KnowledgeList | null>(null);
   const [search, setSearch] = useState<KnowledgeSearch | null>(null);
   const [document, setDocument] = useState<KnowledgeDocument | null>(null);
+  const [lint, setLint] = useState<KnowledgeLintResult | null>(null);
   const mounted = useRef(true);
   const lock = useRef(false);
   async function run(operation: () => Promise<void>) {
@@ -21,7 +22,7 @@ export function KnowledgeLibraryBrowser({ onOpenSettings }: { onOpenSettings?: (
     finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
   const refresh = async () => {
-    setStatus(null); setListing(null); setSearch(null); setDocument(null);
+    setStatus(null); setListing(null); setSearch(null); setDocument(null); setLint(null);
     const next = await knowledgeApi.status();
     if (mounted.current) setStatus(next);
   };
@@ -44,6 +45,23 @@ export function KnowledgeLibraryBrowser({ onOpenSettings }: { onOpenSettings?: (
     {error && <p role="alert">读取失败：{error}</p>}
     {readable && <div className="knowledge-library-panel__browser">
       <p className="muted">来源：{status?.connection?.root} · 只读 · 允许目录：{status?.connection?.allowedDirectories.join("、")}</p>
+      <button className="ghost-button" disabled={busy} onClick={() => {
+        setLint(null);
+        void run(async () => { const result = await knowledgeApi.lint(); if (mounted.current) setLint(result); });
+      }}>只读巡检</button>
+      <p className="muted">仅检查当前允许目录，最多 100 篇、4 MiB；补链与关联分组只代表本次子图。需要本机 Python 3.10+ 与已核验的原检查来源。</p>
+      {lint && <article aria-label="只读巡检结果" className="knowledge-library-panel__preview">
+        <h4>只读巡检结果</h4>
+        <p>范围：{lint.scope.join("、")} · 实际读取 {lint.documentsRead} 篇 · {lint.bytesRead} 字节 · {lint.truncated ? "部分范围（已截断或存在读取失败）" : "本次范围读取完成"}</p>
+        <p className="muted">检查版本：{lint.sourceVersion.slice(0, 12)} · 本次子图中的无反链页面与关联分组，不能代表整库；不包含完整断链检查。</p>
+        {lint.notices.map((notice, index) => <p key={index}>{notice}</p>)}
+        <h5>补链建议</h5>{lint.summary.suggestions.map((suggestion, index) => <p key={index}>{suggestion.page_a} ↔ {suggestion.page_b}：{suggestion.reasons.join("、")}</p>)}
+        <h5>无反链页面（仅本次子图）</h5>{lint.summary.zero_backlinks.map((page) => <p key={page.path}>{page.path}</p>)}
+        <h5>关联分组</h5><p>{lint.summary.community_count} 组；{lint.summary.loose_communities.length} 组连接较松散。</p>
+        {lint.summary.loose_communities.map((group, index) => <p key={index}>连接较松散的分组：{group.members.join("、")}</p>)}
+        <h5>基础问题</h5>{lint.summary.health_issues.map((issue, index) => <p key={index}>{issue.path} · {issue.type}：{issue.detail}</p>)}
+        <details><summary>查看原检查报告（纯文本）</summary><pre><code>{lint.markdown}</code></pre></details>
+      </article>}
       <form className="knowledge-library-panel__search" onSubmit={(event) => {
         event.preventDefault(); if (!query.trim()) return;
         setSearch(null); setListing(null); setDocument(null);

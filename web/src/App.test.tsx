@@ -25,7 +25,7 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     list: conversationApi.list, preferences: conversationApi.preferences,
     savePreferences: conversationApi.savePreferences,
     status: codexAccountApi.status, subscribe: codexAccountApi.subscribe,
-    skills: conversationApi.skills, registrations: conversationApi.skillRegistrations,
+    skills: conversationApi.skills, registrations: conversationApi.skillRegistrations, toggle: conversationApi.setSkillEnabled, send: conversationApi.send,
     workflowRules: knowledgeApi.workflowRules
   };
   const { window } = parseHTML("<html><body></body></html>");
@@ -37,6 +37,7 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     localStorage: { getItem: () => null, setItem() {} }
   });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  window.document.oninput = null;
   workbenchApi.bootstrap = async () => ({
     managedCodex: true,
     settings: { ...EMPTY_SETTINGS, projectRoot: "/workspace/project" },
@@ -48,7 +49,31 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (input) => input;
   const skillReads: string[] = [];
-  conversationApi.skills = async (cwd) => { skillReads.push(cwd); return { cwd, skills: [], errors: [] }; };
+  let enabled = true;
+  let missing = false;
+  const nativeResult = (cwd: string) => ({ cwd, configWritable: true, errors: [], skills: [
+    { name: "封面", description: "封面", path: "/skills/cover/SKILL.md", enabled },
+    { name: "正文", description: "正文", path: "/skills/text/SKILL.md", enabled: true },
+    ...(!missing ? [{ name: "临时", description: "临时", path: "/skills/temporary/SKILL.md", enabled: true }] : [])
+  ] });
+  const forceReads: Array<boolean | undefined> = [];
+  let deferRead = false;
+  let failRead = false;
+  let failWrite = false;
+  let finishRead!: () => void;
+  let sends = 0;
+  conversationApi.send = async () => { sends++; return { turnId: "unexpected" }; };
+  conversationApi.skills = async (cwd, forceReload) => {
+    skillReads.push(cwd); forceReads.push(forceReload);
+    if (failRead) throw new Error("配置回读中断");
+    if (deferRead) await new Promise<void>((resolve) => { finishRead = resolve; });
+    return nativeResult(cwd);
+  };
+  conversationApi.setSkillEnabled = async (input) => {
+    enabled = input.enabled;
+    if (failWrite) throw new Error("写入后回读失败");
+    return nativeResult(input.cwd);
+  };
   conversationApi.skillRegistrations = async () => ({ registrations: [] });
   knowledgeApi.workflowRules = async () => ({ rules: [] });
   let resolveStatus!: (status: CodexAccountStatus) => void;
@@ -99,6 +124,58 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     assert.ok(skillsPage.querySelector(".studio-settings-main__body .native-skills-panel"));
     assert.equal((host.querySelector('[aria-label="技能工作目录"]') as HTMLSelectElement).value, "/workspace/project");
     assert.deepEqual(skillReads, ["/workspace/project"]);
+    // 尚未使用斜杠菜单的隐藏会话，不因管理页启停额外扫描。
+    await act(async () => (skillsPage.querySelector('[aria-label="停用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
+    assert.deepEqual(skillReads, ["/workspace/project"]);
+    await act(async () => (skillsPage.querySelector('[aria-label="启用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
+    const textarea = host.querySelector('.conversation textarea') as HTMLTextAreaElement;
+    assert.ok(textarea);
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const input = async (value: string) => act(async () => { setter.call(textarea, value); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    for (const path of ["cover", "text", "temporary"]) {
+      await input("保留草稿 /");
+      await act(async () => (host.querySelector(`.conversation__skill-menu button[title="/skills/${path}/SKILL.md"]`) as HTMLButtonElement).click());
+    }
+    assert.equal(host.querySelectorAll('.conversation__skill-chip').length, 3);
+    assert.equal(textarea.value, "保留草稿 ");
+    const readsBeforeToggle = skillReads.length;
+    deferRead = true;
+    missing = true;
+    await act(async () => (skillsPage.querySelector('[aria-label="停用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
+    assert.equal(skillReads.length, readsBeforeToggle + 1);
+    assert.equal(forceReads.at(-1), true);
+    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, true);
+    await act(async () => {
+      const event = new window.Event("keydown", { bubbles: true });
+      Object.defineProperty(event, "key", { value: "Enter" });
+      textarea.dispatchEvent(event);
+    });
+    assert.equal(sends, 0);
+    assert.equal(host.querySelectorAll('.conversation__skill-chip').length, 3);
+    deferRead = false;
+    await act(async () => finishRead());
+    assert.equal(host.querySelector('.conversation__skill-chip[title="/skills/cover/SKILL.md"]'), null);
+    assert.equal(host.querySelector('.conversation__skill-chip[title="/skills/temporary/SKILL.md"]'), null);
+    assert.ok(host.querySelector('.conversation__skill-chip[title="/skills/text/SKILL.md"]'));
+    assert.equal(textarea.value, "保留草稿 ");
+    await input("保留草稿 /");
+    const disabledChoice = host.querySelector('.conversation__skill-menu button[title="/skills/cover/SKILL.md"]') as HTMLButtonElement;
+    assert.equal(disabledChoice.disabled, true);
+    assert.match(disabledChoice.textContent ?? "", /已停用/);
+    await input("保留草稿");
+    failRead = true;
+    failWrite = true;
+    const readsBeforeFailure = skillReads.length;
+    await act(async () => (skillsPage.querySelector('[aria-label="启用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
+    assert.equal(skillReads.length, readsBeforeFailure + 2);
+    assert.match(skillsPage.textContent ?? "", /写入后回读失败/);
+    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, true);
+    assert.ok(host.querySelector('.conversation__skill-chip[title="/skills/text/SKILL.md"]'));
+    assert.equal(textarea.value, "保留草稿");
+    await input("保留草稿 /");
+    assert.match(host.querySelector('.conversation__skill-menu')?.textContent ?? "", /技能读取失败：配置回读中断/);
+    assert.equal((host.querySelector('.conversation__skill-menu button[title="/skills/text/SKILL.md"]') as HTMLButtonElement).disabled, true);
+    assert.equal(sends, 0);
     const knowledgeNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes("知识管理"));
     assert.ok(knowledgeNav);
     await act(async () => (knowledgeNav as HTMLButtonElement).click());
@@ -115,6 +192,8 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     codexAccountApi.subscribe = original.subscribe;
     conversationApi.skills = original.skills;
     conversationApi.skillRegistrations = original.registrations;
+    conversationApi.setSkillEnabled = original.toggle;
+    conversationApi.send = original.send;
     knowledgeApi.workflowRules = original.workflowRules;
     cssHook.deregister();
   }

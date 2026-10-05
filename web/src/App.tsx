@@ -78,6 +78,7 @@ export function App() {
   const [visualNavOpen, setVisualNavOpen] = useState(false);
   const [textNavOpen, setTextNavOpen] = useState(false);
   const [conversationSourcePath, setConversationSourcePath] = useState("");
+  const [skillConfigurationRevision, setSkillConfigurationRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
@@ -894,14 +895,14 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
+          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
           {activeModule === "skills" && (
             <section aria-label="技能管理" className="studio-settings-main" style={{ flex: 1, minHeight: 0 }}>
               <header className="studio-settings-main__header"><h3>技能管理</h3></header>
               <div className="studio-settings-main__body">
-                <NativeSkillsPanel bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} />
+                <NativeSkillsPanel bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />
               </div>
             </section>
           )}

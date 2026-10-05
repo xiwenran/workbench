@@ -44,7 +44,7 @@ export function KnowledgeModule({ onOpenSettings }: { onOpenSettings?: () => voi
       </div>
       {tab === "rules" ? <section aria-label="知识规则与流程">
         <p>复用本机原规则，查看用途、来源与当前版本。读取规则仅展示内容，未执行其中的脚本。</p>
-        <p className="muted">可预览并创建新的基础知识库，在授权目录内搜索与阅读。资料入库、沉淀、巡检执行和主动发现仍待接入。</p>
+        <p className="muted">可预览并创建新的基础知识库，在授权目录内搜索、阅读与执行基础只读巡检。资料入库、沉淀和主动发现仍待接入。</p>
         <KnowledgeInitializePanel />
         <button className="ghost-button" disabled={busy} onClick={() => void load(list)}>刷新规则来源</button>
         {busy && <p role="status">正在读取规则…</p>}
@@ -52,7 +52,7 @@ export function KnowledgeModule({ onOpenSettings }: { onOpenSettings?: () => voi
         {rules?.map((rule) => <article className="native-skills-panel__card" key={rule.id}>
           <h4>{rule.name}</h4><p>{rule.purpose}</p>
           <p className="native-skills-panel__path">来源：{rule.sourcePath}</p>
-          <p className="muted">{rule.readable ? `原规则可读取 · 版本摘要 ${rule.sha256?.slice(0, 12)} · ${rule.bytes} 字节` : `原规则不可读取：${rule.error}`} · 流程执行待接入</p>
+          <p className="muted">{rule.readable ? `原规则可读取 · 版本摘要 ${rule.sha256?.slice(0, 12)} · ${rule.bytes} 字节` : `原规则不可读取：${rule.error}`} · {rule.id === "obsidian-lint" ? "基础只读巡检已接入，可在搜索与阅读中运行" : "流程执行待接入"}</p>
           <button className="ghost-button" disabled={busy || !rule.readable} onClick={() => void load(() => read(rule.id))} aria-label={`查看原规则 ${rule.name}`}>查看原规则</button>
         </article>)}
         {document && <article className="knowledge-library-panel__preview" aria-label="原规则只读预览"><h4>{document.name}</h4><p className="muted">{document.sourcePath} · SHA-256：{document.sha256} · 只读</p><pre><code>{document.content}</code></pre></article>}

@@ -83,11 +83,12 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", onActivate, onSelectProject }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, onActivate, onSelectProject }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
   initialSourcePath?: string;
+  skillConfigurationRevision?: number;
   onActivate?: () => void;
   onSelectProject?: (projectId: string) => void;
 }) {
@@ -118,6 +119,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [skillReadErrors, setSkillReadErrors] = useState<Array<{ path: string; message: string }>>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [skillReloadKey, setSkillReloadKey] = useState(0);
+  const [loadedSkillRevision, setLoadedSkillRevision] = useState<number | null>(null);
+  const skillsPending = skillsLoading || loadedSkillRevision !== skillConfigurationRevision;
   const [threadId, setThreadId] = useState("");
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
@@ -268,7 +271,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   function chooseSkill(selected: NativeSkill) {
-    if (skillsLoading || skillsError || selected.enabled === false || !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)) return;
+    if (skillsPending || skillsError || selected.enabled === false || !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)) return;
     if (slashStart !== null) setDraft((current) => current.slice(0, slashStart).trimEnd() + (current.slice(0, slashStart).trimEnd() ? " " : ""));
     setSelectedSkills((current) => current.some((skill) => skill.name === selected.name && skill.path === selected.path) ? current : [...current, { name: selected.name, path: selected.path }]);
     setSkillMenuOpen(false);
@@ -281,16 +284,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setError("");
     setSkillsError("");
     setSkillsLoading(true);
-    setSelectedSkills([]);
-    void conversationApi.skills(cwd, skillReloadKey > 0).then((available) => {
+    void conversationApi.skills(cwd, skillReloadKey > 0 || skillConfigurationRevision > 0).then((available) => {
       if (seq !== listSeq.current) return;
       setSkills(available.skills);
       setSkillReadErrors(available.errors);
+      setSelectedSkills((current) => current.filter((selected) => available.skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)));
+      setLoadedSkillRevision(skillConfigurationRevision);
     }).catch((cause: unknown) => {
       if (seq === listSeq.current) setSkillsError(conversationError(cause));
     }).finally(() => { if (seq === listSeq.current) setSkillsLoading(false); });
     return () => { ++listSeq.current; };
-  }, [cwd, skillReloadKey, skillsRequested]);
+  }, [cwd, skillReloadKey, skillsRequested, skillConfigurationRevision]);
 
   async function refresh(id = threadId, replace = false): Promise<boolean> {
     if (!id) return false;
@@ -437,7 +441,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function send() {
     const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ");
     if (!text || sendLock.current || working || running || activeTurnRef.current?.threadId === threadId) return;
-    if (selectedSkills.length && (skillsLoading || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
+    if (selectedSkills.length && (skillsPending || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     if (!isAbsoluteDirectory(cwd)) { setError("工作目录请输入绝对路径。"); return; }
@@ -710,7 +714,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           {skillReadErrors.map((entry, index) => <p role="alert" key={`${entry.path}:${index}`}>技能读取失败：{entry.path} — {entry.message}</p>)}
           {skillGroups.map((group) => <div role="group" aria-label={group.name} key={group.key}>
             <p>{group.name}{group.note ? ` · ${group.note}` : ""}</p>
-            {group.sources.map((skill, index) => <button key={`${skill.name}:${skill.path}:${index}`} role="option" disabled={skill.enabled === false || skillsLoading || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus] === skill} className={selectableSkillChoices[skillFocus] === skill ? "is-focused" : ""} title={skill.path} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill)}><span>{skill.name}{skill.enabled === false ? " · 已停用" : skill.enabled !== true ? " · 启用状态未知" : ""}</span><small>{skillSource(skill)} · {skill.path}</small></button>)}
+            {group.sources.map((skill, index) => <button key={`${skill.name}:${skill.path}:${index}`} role="option" disabled={skill.enabled === false || skillsPending || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus] === skill} className={selectableSkillChoices[skillFocus] === skill ? "is-focused" : ""} title={skill.path} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill)}><span>{skill.name}{skill.enabled === false ? " · 已停用" : skill.enabled !== true ? " · 启用状态未知" : ""}</span><small>{skillSource(skill)} · {skill.path}</small></button>)}
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
@@ -723,7 +727,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
         }} placeholder="描述要做什么…输入 / 选择技能" rows={3} />
-        <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
+        <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
       {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
     </section>}

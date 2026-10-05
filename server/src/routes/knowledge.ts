@@ -3,8 +3,9 @@ import { KnowledgeLibraryError, type KnowledgeLibrary } from "../../../packages/
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
 import { KnowledgeWorkflowRules, KnowledgeWorkflowRuleError } from "../../../packages/core/src/knowledge-workflow-rules.js";
 import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
+import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer()) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library)) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
@@ -41,6 +42,11 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     return c.json(await rules.read(c.req.param("id")));
   }));
   app.get("/knowledge/status", checked(async (c) => c.json(await library.status())));
+  app.post("/knowledge/lint", checked(async (c) => {
+    const body: unknown = await c.req.json().catch(() => { throw new KnowledgeLibraryError("巡检请求必须为 JSON 对象", "INVALID_LINT_REQUEST"); });
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length || Object.keys(c.req.query()).length) throw new KnowledgeLibraryError("巡检仅使用当前已授权目录，不接受自定义路径", "INVALID_LINT_REQUEST");
+    return c.json(await lint.run());
+  }));
   app.put("/knowledge/register", checked(async (c) => {
     let body: unknown;
     try { body = await c.req.json(); } catch { throw new KnowledgeLibraryError("连接参数必须为 JSON 对象", "INVALID_CONNECTION"); }

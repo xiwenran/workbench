@@ -7,9 +7,10 @@ import { groupSkills } from "../lib/skill-groups.js";
 const scopeLabel = { user: "用户", repo: "项目", system: "系统", admin: "管理员" };
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
+export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigurationChanged }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories: WorkspaceDirectory[];
+  onConfigurationChanged?: () => void;
 }) {
   const directories = [...new Map([
     ...(bootstrap?.settings.projectRoot ? [{ cwd: bootstrap.settings.projectRoot, name: "项目保存位置", unavailable: false }] : []),
@@ -87,7 +88,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
     setToggleError("");
     try { setResult(await conversationApi.setSkillEnabled({ cwd, path, enabled })); }
     catch (cause) { setToggleError(errorText(cause)); setReload((value) => value + 1); }
-    finally { toggleLock.current = false; setToggleBusy(""); }
+    finally { toggleLock.current = false; setToggleBusy(""); onConfigurationChanged?.(); }
   }
   const filteredSkills = groupSkills(result?.skills ?? [], query);
   const nativeSection = <section aria-label="原生技能清单">

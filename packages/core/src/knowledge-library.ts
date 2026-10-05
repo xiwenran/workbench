@@ -87,6 +87,11 @@ export class KnowledgeLibrary {
     if (!connection.enabled) return fail("知识库未启用", "NOT_ENABLED", 403);
     await this.validate(connection); return connection;
   }
+  async assertConnection(expected: KnowledgeConnection) {
+    const current = await this.load();
+    if (!current?.enabled || JSON.stringify(current) !== JSON.stringify(expected)) return fail("巡检期间知识库连接已切换或授权已撤销，请重新运行", "CONNECTION_CHANGED", 403);
+    await this.validate(expected);
+  }
   private allowed(connection: KnowledgeConnection, value: unknown) {
     const rel = relative(value);
     if (!connection.allowedDirectories.some((dir) => dir === "." || rel === dir || rel.startsWith(dir + "/"))) return fail("路径不在已授权目录内", "PATH_FORBIDDEN", 403);
@@ -96,8 +101,9 @@ export class KnowledgeLibrary {
     const { target } = await this.resolve(connection, directory, "directory");
     try { return await fs.opendir(target); } catch { return fail("目录不可读取", "PATH_UNREADABLE", 403); }
   }
-  async list(directory: unknown) {
-    const connection = await this.authorized();
+  async list(directory: unknown, expected?: KnowledgeConnection) {
+    if (expected) await this.assertConnection(expected);
+    const connection = expected ?? await this.authorized();
     const rel = this.allowed(connection, directory);
     const entries: KnowledgeEntry[] = []; let scanned = 0; let truncated = false;
     for await (const item of await this.entries(connection, rel)) {
@@ -128,7 +134,11 @@ export class KnowledgeLibrary {
       return { path: rel, name: path.basename(rel), content: buffer.subarray(0, total).toString("utf8"), size: total, modifiedAt: stat.mtime.toISOString() };
     } finally { await handle.close(); }
   }
-  async read(value: unknown) { const connection = await this.authorized(); return this.readWith(connection, this.allowed(connection, value)); }
+  async read(value: unknown, expected?: KnowledgeConnection) {
+    if (expected) await this.assertConnection(expected);
+    const connection = expected ?? await this.authorized();
+    return this.readWith(connection, this.allowed(connection, value));
+  }
   async search(query: unknown) {
     if (typeof query !== "string" || !query.trim() || query.length > KNOWLEDGE_LIMITS.queryLength) return fail("搜索词需为 1—200 个字符", "INVALID_QUERY");
     const connection = await this.authorized(); const needle = query.trim().toLowerCase();

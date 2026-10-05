@@ -24,6 +24,13 @@ test("未配置不扫描，授权样例搜索阅读闭环保留来源且不写�
   knowledgeApi.read = (relative) => { calls.push(`read:${relative}`); const value = library.read(relative); pending = value; return value; };
   knowledgeApi.register = async () => { throw new Error("浏览器不能登记"); };
   knowledgeApi.remove = async () => { throw new Error("浏览器不能移出连接"); };
+  let lintCalls = 0;
+  knowledgeApi.lint = () => {
+    lintCalls++;
+    const value = Promise.resolve({ scope: ["项目/xhsbj"], documentsRead: 1, bytesRead: 30, truncated: true, notices: ["目录列表截断"], sourceVersion: "a".repeat(64),
+      summary: { file_count: 1, link_count: 0, community_count: 1, suggestions: [], zero_backlinks: [{ path: "项目/xhsbj/样例.md", title: "样例" }], loose_communities: [], health_issues: [{ path: "项目/xhsbj/样例.md", type: "缺少 date 字段", detail: "需要补充日期" }] }, markdown: "# 报告<script>不可执行</script>" });
+    pending = value; return value;
+  };
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   window.document.oninput = null;
@@ -39,11 +46,20 @@ test("未配置不扫描，授权样例搜索阅读闭环保留来源且不写�
     await act(async () => { await pending; });
     assert.match(host.textContent!, /尚未连接知识库.*允许读取的目录/); assert.deepEqual(calls, []);
     assert.equal(host.querySelector('[aria-label="搜索知识库内容"]'), null);
+    assert.equal(button("只读巡检"), undefined); assert.equal(lintCalls, 0);
     await act(async () => button("打开设置").click()); assert.equal(opened, 1);
     await library.register({ root: vault, allowedDirectories: ["项目/xhsbj"], enabled: true, readonly: true });
     await act(async () => { button("刷新连接状态").click(); await pending; });
     assert.match(host.textContent!, /来源：.*只读.*项目\/xhsbj/);
     assert.deepEqual(calls, []);
+    assert.equal(lintCalls, 0);
+    await act(async () => { button("只读巡检").click(); await pending; });
+    assert.equal(lintCalls, 1); assert.match(host.textContent!, /实际读取 1 篇.*部分范围/);
+    assert.match(host.textContent!, /无反链页面（仅本次子图）.*关联分组.*基础问题/);
+    assert.equal(host.querySelector('[aria-label="只读巡检结果"] code')?.textContent, "# 报告<script>不可执行</script>");
+    assert.equal(host.querySelector("script"), null);
+    await act(async () => { button("刷新连接状态").click(); await pending; });
+    assert.equal(host.querySelector('[aria-label="只读巡检结果"]'), null);
     const input = host.querySelector('[aria-label="搜索知识库内容"]') as HTMLInputElement;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "关键词"); input.dispatchEvent(new window.Event("input", { bubbles: true })); });
     const submit = () => act(async () => { host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); await pending.catch(() => undefined); });

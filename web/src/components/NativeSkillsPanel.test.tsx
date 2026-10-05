@@ -14,6 +14,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
   let enabled = false;
   let toggleFailure = false;
   let releaseToggle!: () => void;
+  let configurationChanges = 0;
   const writes: Array<Parameters<typeof conversationApi.setSkillEnabled>[0]> = [];
   const longDescription = "详细说明。".repeat(40);
   conversationApi.skills = async (cwd, forceReload) => {
@@ -56,7 +57,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<NativeSkillsPanel bootstrap={{ settings: { projectRoot: "/project" }, projects: [] } as unknown as BootstrapState} workspaceDirectories={[]} />));
+    await act(async () => root.render(<NativeSkillsPanel bootstrap={{ settings: { projectRoot: "/project" }, projects: [] } as unknown as BootstrapState} workspaceDirectories={[]} onConfigurationChanged={() => { configurationChanges++; }} />));
     const native = host.querySelector('[aria-label="原生技能清单"]')!;
     const metadata = host.querySelector('[aria-label="用户登记技能"]')!;
     assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, metadata);
@@ -109,12 +110,14 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await act(async () => toggleButton().click());
     assert.equal(writes.length, 1);
     await act(async () => releaseToggle());
+    assert.equal(configurationChanges, 1);
     assert.ok(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'));
     assert.equal((native.querySelector('[aria-label="启用技能 /skills/repo/SKILL.md"]') as HTMLButtonElement).disabled, true);
     toggleFailure = true;
     await act(async () => (native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]') as HTMLButtonElement).click());
     await act(async () => releaseToggle());
     assert.match(native.textContent ?? "", /技能启停失败：原生策略覆盖/);
+    assert.equal(configurationChanges, 2);
     assert.ok(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'));
     fail = true;
     const refresh = [...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!;

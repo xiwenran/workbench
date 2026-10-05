@@ -8,6 +8,7 @@ import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.j
 import { createKnowledgeRouter } from "./knowledge.js";
 import { KnowledgeWorkflowRules } from "../../../packages/core/src/knowledge-workflow-rules.js";
 import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
+import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
 
 test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/读取/取消", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-router-")));
@@ -30,6 +31,24 @@ test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/
   assert.equal((await req("list")).status, 400);
   const remove = await req("remove", "DELETE"); assert.equal(remove.status, 200); assert.equal((await remove.json()).configured, false);
   assert.equal((await req("status")).status, 200);
+});
+
+test("只读巡检仅显式 POST、继承本地鉴权，拒绝自定义范围，错误码如实返回", async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-lint-router-"));
+  const library = new KnowledgeLibrary(path.join(temp, "app")); let calls = 0; let failure: Error | undefined;
+  const lint = { run: async () => { calls++; if (failure) throw failure; return { scope: ["允许"], documentsRead: 2, truncated: true }; } } as unknown as KnowledgeLintService;
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, lint);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const req = (body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/lint${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+  assert.equal((await app.request("http://localhost/knowledge/lint", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await req({}, { origin: "https://other.example" })).status, 403);
+  assert.equal((await app.request("http://localhost/knowledge/lint", { headers })).status, 404);
+  for (const body of [null, [], { root: "/vault" }, { directory: "allowed" }]) assert.equal((await req(body)).status, 400);
+  assert.equal((await req({}, {}, "?directory=extra")).status, 400); assert.equal(calls, 0);
+  const response = await req({}); assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { scope: ["允许"], documentsRead: 2, truncated: true }); assert.equal(calls, 1);
+  failure = new (await import("../../../packages/core/src/knowledge-library.js")).KnowledgeLibraryError("未找到 Python 3.10+", "PYTHON_MISSING", 500);
+  assert.deepEqual(await (await req({})).json(), { error: "未找到 Python 3.10+", code: "PYTHON_MISSING" });
 });
 
 test("新库接口分开预览和创建、严格字段与鉴权、冲突和部分创建返回实际清单", async () => {
