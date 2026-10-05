@@ -32,5 +32,6 @@ export * from "./workbench-service.js";
 export * from "./echo-rule-package.js";
 export * from "./knowledge-library.js";
 export * from "./github-repository-service.js";
+export * from "./lark-connection-service.js";
 export { buildVisualPrompt as buildCatalogVisualPrompt } from "./visual-prompt-builder.js";
 export type { BuildVisualPromptInput, VisualPromptResult } from "./visual-prompt-builder.js";

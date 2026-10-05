@@ -8,6 +8,8 @@ import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
+import type { GitHubRepositoryService } from "./github-repository-service.js";
+import type { LarkConnectionService } from "./lark-connection-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
@@ -195,6 +197,8 @@ type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown }
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
   knowledgeLibrary?: KnowledgeLibrary;
+  githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
+  larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
   echoRulePackages?: EchoRulePackageManager;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
@@ -217,6 +221,16 @@ const KNOWLEDGE_TOOL_SPECS: DynamicToolSpec[] = [
   } }
 ];
 const EMPTY_ARGS = { type: "object", properties: {}, additionalProperties: false };
+const GITHUB_TOOL_SPECS: DynamicToolSpec[] = [
+  { type: "function", name: "github_list_repositories", description: "仅在用户要求查看 GitHub 仓库时读取仓库元数据，不会上传或备份内容。", inputSchema: {
+    type: "object", additionalProperties: false, properties: { page: { type: "integer", minimum: 1, maximum: 100, default: 1 } }
+  } },
+  { type: "function", name: "github_project_mappings", description: "读取本机保存的项目与 GitHub 仓库关联及本地项目列表，不发起外部请求。", inputSchema: EMPTY_ARGS }
+];
+const LARK_TOOL_SPECS: DynamicToolSpec[] = [
+  { type: "function", name: "lark_connection_status", description: "检查本机飞书工具版本与本地认证状态，不联网、不刷新认证。", inputSchema: EMPTY_ARGS },
+  { type: "function", name: "lark_common_targets", description: "读取本机保存的飞书常用目标引用，不读取云端正文、不发起外部请求。", inputSchema: EMPTY_ARGS }
+];
 const TOOL_SPECS: DynamicToolSpec[] = [
   { type: "function", name: "tuyan_list_contents", description: "列出当前图言项目中的正文与已生成内容。", inputSchema: EMPTY_ARGS },
   { type: "function", name: "tuyan_project_artifacts", description: "列出当前图言项目的图片、幻灯片和文字工具产物。", inputSchema: EMPTY_ARGS },
@@ -544,7 +558,9 @@ export class ConversationService {
     const echo = await this.options.echoRulePackages?.instructionsForNew();
     const knowledge = await this.options.knowledgeLibrary?.status();
     const dynamicTools = [...(input.projectId ? TOOL_SPECS : []),
-      ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : [])];
+      ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
+      ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
+      ...(this.options.larkConnection ? LARK_TOOL_SPECS : [])];
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
       ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
       cwd: input.cwd,
@@ -940,6 +956,22 @@ export class ConversationService {
   }
 
   async runTool(threadId: string, tool: string, rawArgs: unknown): Promise<ConversationToolResult> {
+    if (tool === "github_list_repositories" || tool === "github_project_mappings") {
+      const args = objectArgs(rawArgs, tool === "github_list_repositories" ? ["page"] : []);
+      const service = this.options.githubRepositories;
+      if (!service) throw new Error("GitHub 仓库服务不可用");
+      const page = args.page === undefined ? 1 : args.page;
+      if (tool === "github_list_repositories" && (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1 || page > 100)) throw new Error("仓库页码须为 1 到 100 的整数");
+      const result = tool === "github_list_repositories" ? await service.repositories(String(page)) : await service.getMappings();
+      return { summary: "GitHub 仓库元数据", artifactPaths: [], ...result };
+    }
+    if (tool === "lark_connection_status" || tool === "lark_common_targets") {
+      objectArgs(rawArgs, []);
+      const service = this.options.larkConnection;
+      if (!service) throw new Error("飞书连接服务不可用");
+      const result = tool === "lark_connection_status" ? await service.status() : await service.getTargets();
+      return { summary: "飞书本地连接信息", artifactPaths: [], ...result };
+    }
     if ((KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) {
       const library = this.options.knowledgeLibrary;
       if (!library) throw new Error("知识库服务不可用");

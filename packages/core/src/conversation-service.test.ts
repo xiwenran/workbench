@@ -11,6 +11,8 @@ import type { WorkbenchService } from "./workbench-service.js";
 import { SourceCodexSessionStore } from "./source-codex-session-store.js";
 import { EchoRulePackageManager } from "./echo-rule-package.js";
 import { KnowledgeLibrary } from "./knowledge-library.js";
+import { GitHubRepositoryService } from "./github-repository-service.js";
+import { LarkConnectionService } from "./lark-connection-service.js";
 
 async function sourceImportFixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-source-import-")));
@@ -818,4 +820,79 @@ test("内部工作流关联只保存managed元数据，核验原生归属并拒�
   const legacy = new ConversationService(root, fake as unknown as CodexConversationClient);
   await assert.rejects(legacy.registerWorkflowThread({ threadId: "thread-1", taskId: "task-1", kind: "text" }), /独立引擎/);
   assert.equal((await service.read("thread-1")).link?.taskId, "task-1");
+});
+
+async function connectionToolsFixture() {
+  const f = await knowledgeConversationFixture();
+  const fake = new FakeClient();
+  const githubCalls: string[][] = [];
+  const larkCalls: string[][] = [];
+  const registry = { mappings: [{ localProjectId: "directory:example", fullName: "example/repo" }], localProjects: [{ id: "directory:example" }] };
+  const github = new GitHubRepositoryService(path.join(f.root, "github"), {
+    executable: "fake-gh", listLocalProjects: async () => [],
+    execute: async (input) => {
+      githubCalls.push(input.args ?? []);
+      return { status: 1, stdout: "", stderr: "HTTP 401 PRIVATE_DIAGNOSTIC gh auth login" };
+    }
+  });
+  const lark = new LarkConnectionService(path.join(f.root, "lark"), {
+    executable: "fake-lark", execute: async (input) => {
+      larkCalls.push(input.args ?? []);
+      return { status: 0, stderr: "", stdout: input.args?.[0] === "--version" ? "lark-cli 1.0.0" : JSON.stringify({ identity: "app", note: "Please auth login" }) };
+    }
+  });
+  const pages: unknown[] = [];
+  const service = new ConversationService(path.join(f.root, "connections"), fake as unknown as CodexConversationClient, undefined, {
+    knowledgeLibrary: f.library, larkConnection: lark,
+    githubRepositories: { repositories: async (page) => { pages.push(page); return github.repositories(page); }, getMappings: async () => registry as unknown as Awaited<ReturnType<GitHubRepositoryService["getMappings"]>> }
+  });
+  return { ...f, fake, service, githubCalls, larkCalls, registry, pages };
+}
+
+test("工作区连接新会话注入四个严格只读工具，初始化零认证检查且保留知识和内容工具", async () => {
+  const f = await connectionToolsFixture();
+  const specs = () => f.fake.calls.filter((call) => call.method === "thread/start").at(-1)!.params.dynamicTools as Array<{ name: string; inputSchema: Record<string, unknown> }>;
+  const names = ["github_list_repositories", "github_project_mappings", "lark_connection_status", "lark_common_targets"];
+  await f.service.start({ cwd: f.root });
+  assert.deepEqual(specs().map((tool) => tool.name), names);
+  for (const tool of specs()) assert.equal(tool.inputSchema.additionalProperties, false);
+  assert.deepEqual(specs()[0]!.inputSchema.properties, { page: { type: "integer", minimum: 1, maximum: 100, default: 1 } });
+  assert.deepEqual(f.githubCalls, []); assert.deepEqual(f.larkCalls, []);
+  await f.library.register(f.connection);
+  await f.service.start({ cwd: f.root, projectId: "content" });
+  assert.deepEqual(specs().map((tool) => tool.name), ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image", "knowledge_list", "knowledge_search", "knowledge_read", ...names]);
+  assert.deepEqual(f.githubCalls, []); assert.deepEqual(f.larkCalls, []);
+});
+
+test("工作区连接工具在普通会话返回注册信息和needsAuthorization，严格参数与GitHub失败安全回传", async () => {
+  const f = await connectionToolsFixture();
+  await f.service.start({ cwd: f.root });
+  const result = await f.service.runTool("thread-1", "github_project_mappings", {});
+  assert.deepEqual(result.mappings, f.registry.mappings); assert.deepEqual(result.localProjects, f.registry.localProjects);
+  const targets = await f.service.runTool("thread-1", "lark_common_targets", {});
+  assert.deepEqual(targets.targets, []); assert.deepEqual(f.githubCalls, []); assert.deepEqual(f.larkCalls, []);
+  const status = await f.service.runTool("thread-1", "lark_connection_status", {});
+  assert.equal(status.userAuthState, "needsAuthorization");
+  assert.deepEqual(f.larkCalls, [["--version"], ["auth", "status"]]);
+  await f.service.startTurn("thread-1", { text: "继续普通聊天" });
+  assert.equal(f.fake.calls.at(-1)!.method, "turn/start");
+  for (const call of f.fake.calls.filter((call) => call.method === "thread/resume" || call.method === "turn/start")) assert.equal(call.params.dynamicTools, undefined);
+  for (const args of [null, [], { page: "1" }, { page: 0 }, { page: 101 }, { page: 1.5 }, { page: null }, { url: "https://example.com" }, { command: "auth login" }, { root: "/tmp" }, { auth: true }, { scope: "all" }]) {
+    await assert.rejects(f.service.runTool("thread-1", "github_list_repositories", args));
+  }
+  assert.deepEqual(f.githubCalls, []);
+  for (const name of ["github_project_mappings", "lark_connection_status", "lark_common_targets"]) {
+    for (const args of [null, [], { page: 1 }, { url: "https://example.com" }, { root: "/tmp" }, { auth: true }, { command: "auth login" }, { scope: "all" }]) await assert.rejects(f.service.runTool("thread-1", name, args));
+  }
+  await assert.rejects(f.service.runTool("thread-1", "github_list_repositories", {}), /尚未登录/);
+  await assert.rejects(f.service.runTool("thread-1", "github_list_repositories", { page: 100 }), /尚未登录/);
+  assert.deepEqual(f.pages, ["1", "100"]);
+  assert.equal(f.githubCalls[0]?.[0], "api"); assert.ok(Array.from<string>(f.githubCalls[1] ?? []).includes("user/repos?per_page=30&page=100&sort=updated"));
+  f.fake.emit("event", { method: "item/tool/call", requestId: "github-failure", params: {
+    threadId: "thread-1", tool: "github_list_repositories", arguments: {}
+  } });
+  for (let n = 0; n < 100 && !f.fake.responses.length; n++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(f.fake.responses[0]?.result.success, false);
+  assert.match(JSON.stringify(f.fake.responses[0]?.result), /尚未登录/);
+  assert.doesNotMatch(JSON.stringify(f.fake.responses[0]?.result), /PRIVATE_DIAGNOSTIC/);
 });
