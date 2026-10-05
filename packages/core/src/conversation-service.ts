@@ -3,6 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
+import { identifyNativeSkills } from "./skill-identity.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
@@ -870,7 +871,7 @@ export class ConversationService {
     await this.client.request("turn/interrupt", { threadId, turnId: last.id });
   }
 
-  async skillInventory(cwd: string, forceReload = false): Promise<NativeSkillsResult> {
+  async #skillInventory(cwd: string, forceReload: boolean, includeIdentity: boolean): Promise<NativeSkillsResult> {
     if (!path.isAbsolute(cwd)) throw new Error("cwd 必须是绝对路径");
     await requireDirectory(cwd);
     const response = await this.client.request<{ data: unknown[] }>("skills/list", { cwds: [cwd], ...(forceReload ? { forceReload: true } : {}) });
@@ -878,6 +879,7 @@ export class ConversationService {
     const entry = response.data.find((item) => item && typeof item === "object" && (item as Record<string, unknown>).cwd === cwd) as Record<string, unknown> | undefined;
     if (!entry) throw new Error("原生技能清单未返回当前工作目录");
     if (!Array.isArray(entry.skills) || !Array.isArray(entry.errors)) throw new Error("原生技能清单格式错误");
+    // 延续原有同路径首项语义；只在展示层归组不同路径的来源。
     const seen = new Set<string>();
     const skills = entry.skills.map(nativeSkill).filter((skill) => {
       if (seen.has(skill.path)) return false;
@@ -890,10 +892,15 @@ export class ConversationService {
       const { path, message } = error as { path: string; message: string };
       return { path, message };
     });
-    return { cwd, skills, errors };
+    return { cwd, skills: includeIdentity ? await identifyNativeSkills(skills) : skills, errors };
   }
 
-  async skills(cwd: string): Promise<NativeSkill[]> { return (await this.skillInventory(cwd)).skills; }
+  async skillInventory(cwd: string, forceReload = false): Promise<NativeSkillsResult> {
+    return this.#skillInventory(cwd, forceReload, true);
+  }
+
+  // 回合授权只核对原生清单，不为发送重复读取全部技能正文。
+  async skills(cwd: string): Promise<NativeSkill[]> { return (await this.#skillInventory(cwd, false, false)).skills; }
 
   async #readSkillRegistrations(): Promise<RegisteredSkill[]> {
     let data: string;

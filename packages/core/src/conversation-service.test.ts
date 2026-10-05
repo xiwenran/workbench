@@ -591,21 +591,50 @@ test("拒绝未经当前 cwd skills/list 返回的裸 Skill 路径", async () =>
   assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "skills/list"]);
 });
 
-test("原生技能清单保留范围、启用状态、插件、依赖和错误，按路径去重并显式刷新", async () => {
+test("说明相同的第二来源以原始名称和路径发送 turn/start，身份元数据不替代授权", async () => {
+  const base = path.resolve(".tmp/skills-source-dedup-20261005");
+  await fs.mkdir(base, { recursive: true });
+  const root = await fs.mkdtemp(path.join(base, "send-"));
+  const first = path.join(root, "first", "SKILL.md");
+  const second = path.join(root, "second", "SKILL.md");
+  for (const file of [first, second]) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "相同说明");
+  }
+  const fake = new FakeClient();
+  fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [
+    { name: "第一原始名称", path: first, description: "说明", enabled: true },
+    { name: "第二原始名称", path: second, description: "说明", enabled: true }
+  ], errors: [] }] };
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient);
+  const inventory = await service.skillInventory("/tmp");
+  assert.equal(inventory.skills.length, 2);
+  assert.ok(inventory.skills.every((skill) => skill.identity?.status === "checked"));
+  await service.startTurn("thread-1", { text: "执行", skillPaths: [{ name: "第二原始名称", path: second }] });
+  assert.deepEqual(fake.calls.find((call) => call.method === "turn/start")?.params.input,
+    [{ type: "text", text: "执行" }, { type: "skill", name: "第二原始名称", path: second }]);
+  await assert.rejects(service.startTurn("thread-1", { text: "执行", skillPaths: [{ name: "第一原始名称", path: second }] }), /不属于此会话/);
+});
+
+test("原生技能清单保留来源、状态与错误，同路径首项保持原授权语义，附检查并显式刷新", async () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   const skill = { name: "demo", description: "说明", path: "/tmp/demo/SKILL.md", scope: "repo", enabled: false, pluginId: "plugin-a",
     dependencies: { tools: [{ type: "mcp", value: "docs", description: "文档", transport: "stdio", command: "tool", url: "https://example.invalid" }] } };
   const other = { name: "demo", description: "同名另一路径", path: "/tmp/other/SKILL.md", pluginId: null };
   const errors = [{ path: "/tmp/broken/SKILL.md", message: "格式错误" }];
-  fake.skillsResponse = { data: [{ cwd: "/other", skills: [], errors: [] }, { cwd: "/tmp", skills: [skill, skill, other], errors }] };
-  assert.deepEqual(await service.skillInventory("/tmp", true), { cwd: "/tmp", skills: [skill, other], errors });
+  fake.skillsResponse = { data: [{ cwd: "/other", skills: [], errors: [] }, { cwd: "/tmp", skills: [skill, { ...skill, enabled: true }, other], errors }] };
+  const inventory = await service.skillInventory("/tmp", true);
+  assert.deepEqual({ ...inventory, skills: inventory.skills.map(({ identity, ...entry }) => entry) }, { cwd: "/tmp", skills: [skill, other], errors });
+  assert.ok(inventory.skills.every((entry) => entry.identity));
   assert.deepEqual(fake.calls[0], { method: "skills/list", params: { cwds: ["/tmp"], forceReload: true } });
   const listed = await service.skills("/tmp");
-  assert.deepEqual(listed, [skill, other]);
+  assert.ok(listed.every((entry) => entry.identity === undefined));
+  assert.deepEqual(listed.map(({ identity, ...entry }) => entry), [skill, other]);
   assert.equal(listed[1]?.enabled, undefined);
   assert.equal(listed[1]?.scope, undefined);
   assert.deepEqual(fake.calls[1]?.params, { cwds: ["/tmp"] });
+  await assert.rejects(service.startTurn("thread-1", { text: "用技能", skillPaths: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] }), /不属于此会话/);
   for (const response of [
     {}, { data: [] }, { data: [{ cwd: "/other", skills: [], errors: [] }] },
     { data: [{ cwd: "/tmp", skills: [skill] }] },

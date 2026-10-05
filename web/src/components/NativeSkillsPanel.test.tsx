@@ -15,8 +15,9 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     reads.push([cwd, forceReload]);
     if (fail) throw new Error("连接中断");
     return { cwd, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
-      { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled: false },
-      { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
+      { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled: false, identity: { status: "checked", sourceKey: "user", contentHash: "same" } },
+      { name: "同名", description: "一个技能", path: "/skills/alias/SKILL.md", scope: "user", enabled: true, identity: { status: "checked", sourceKey: "alias", contentHash: "same" } },
+      { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", identity: { status: "checked", sourceKey: "repo", contentHash: "different" }, dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
     ] };
   };
   conversationApi.skillRegistrations = async () => ({ registrations: [{ name: "仅登记", path: "/skills/not-found/SKILL.md", source: "用户提供", version: "v1" }] });
@@ -49,6 +50,8 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, metadata);
     assert.deepEqual(reads, [["/project", false]]);
     assert.equal(native.querySelectorAll("article").length, 2);
+    assert.match(native.textContent ?? "", /说明相同，多个来源/);
+    assert.match(native.textContent ?? "", /\/skills\/alias\/SKILL.md/);
     assert.match(native.textContent ?? "", /已停用/);
     assert.match(native.textContent ?? "", /启用状态未知/);
     assert.match(native.textContent ?? "", /插件：plugin-example/);
@@ -68,13 +71,13 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     const searchFor = async (query: string) => act(async () => { searchSetter.call(search, query); search.dispatchEvent(new window.Event("input", { bubbles: true })); });
     await searchFor("repo");
     assert.equal(native.querySelectorAll("article").length, 1);
-    assert.match(native.textContent ?? "", /共 2 项，显示 1 项/);
+    assert.match(native.textContent ?? "", /共 3 项，显示 1 项/);
     assert.match(native.textContent ?? "", /解析失败/);
     await searchFor("同名");
     assert.equal(native.querySelectorAll("article").length, 2);
     await searchFor("无匹配");
     assert.equal(native.querySelectorAll("article").length, 0);
-    assert.match(native.textContent ?? "", /共 2 项，显示 0 项/);
+    assert.match(native.textContent ?? "", /共 3 项，显示 0 项/);
     await searchFor("");
     assert.equal(reads.length, 1);
     fail = true;

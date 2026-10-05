@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, NativeSkill, SourceCodexSession } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
+import { groupSkills } from "../../lib/skill-groups.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
@@ -139,7 +140,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [saveBusy, setSaveBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [skills, setSkills] = useState<NativeSkill[]>([]);
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState<Array<{ name: string; path: string }>>([]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [selectedArtifact, setSelectedArtifact] = useState("");
@@ -266,10 +267,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setSkillsRequested(true);
   }
 
-  function chooseSkill(path: string) {
-    if (skillsLoading || skillsError || !skills.some((skill) => skill.path === path && skill.enabled !== false)) return;
+  function chooseSkill(selected: NativeSkill) {
+    if (skillsLoading || skillsError || selected.enabled === false || !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)) return;
     if (slashStart !== null) setDraft((current) => current.slice(0, slashStart).trimEnd() + (current.slice(0, slashStart).trimEnd() ? " " : ""));
-    setSelectedSkills((current) => current.includes(path) ? current : [...current, path]);
+    setSelectedSkills((current) => current.some((skill) => skill.name === selected.name && skill.path === selected.path) ? current : [...current, { name: selected.name, path: selected.path }]);
     setSkillMenuOpen(false);
     setSlashStart(null);
   }
@@ -434,9 +435,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function send() {
-    const text = draft.trim() || selectedSkills.map((path) => `$${skills.find((skill) => skill.path === path)?.name ?? path.split("/").at(-1)}`).join(" ");
+    const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ");
     if (!text || sendLock.current || working || running || activeTurnRef.current?.threadId === threadId) return;
-    if (selectedSkills.length && (skillsLoading || skillsError || selectedSkills.some((path) => !skills.some((skill) => skill.path === path && skill.enabled !== false)))) {
+    if (selectedSkills.length && (skillsLoading || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     if (!isAbsoluteDirectory(cwd)) { setError("工作目录请输入绝对路径。"); return; }
@@ -462,8 +463,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const sourceHint = selectedSource ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const started = await conversationApi.send(id, {
         text: text + sourceHint,
-        skillPaths: skills.filter((skill) => skill.path && selectedSkills.includes(skill.path))
-          .map((skill) => ({ name: skill.name, path: skill.path! }))
+        skillPaths: selectedSkills.map(({ name, path }) => ({ name, path }))
       });
       if (activeTurnRef.current === pending) {
         activeTurnRef.current = { ...pending, turnId: started.turnId };
@@ -587,8 +587,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       ? `${name} · ${directory.split("/").filter(Boolean).at(-2) ?? "/"}` : name;
   };
   const skillQuery = slashStart === null ? "" : draft.slice(slashStart + 1).toLocaleLowerCase();
-  const skillChoices = skills.filter((skill) => skill.path &&
-    (skill.name.toLocaleLowerCase().includes(skillQuery) || skill.path.toLocaleLowerCase().includes(skillQuery)));
+  const skillGroups = groupSkills(skills.filter((skill) => skill.path), skillQuery);
+  const skillChoices = skillGroups.flatMap((group) => group.sources);
   const selectableSkillChoices = skillChoices.filter((skill) => skill.enabled !== false);
   const skillSource = (skill: NativeSkill) => `${skill.scope ? ({ user: "用户", repo: "项目", system: "系统", admin: "管理员" })[skill.scope] : "来源未知"}${skill.pluginId ? ` · ${skill.pluginId}` : ""}`;
   const nav = <aside className="conversation__nav" aria-label="项目与会话">
@@ -703,12 +703,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>}
       </div>
       <div className="conversation__composer">
-        {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((path) => <span className="conversation__skill-chip" key={path}>{skills.find((skill) => skill.path === path)?.name ?? path.split("/").at(-1)}<button aria-label={`移除技能${skills.find((skill) => skill.path === path)?.name ?? ""}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item !== path))}>×</button></span>)}</div>}
+        {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
         {skillMenuOpen && <div className="conversation__skill-menu" role="listbox" aria-label="选择技能">
           {skillsLoading && <p role="status">正在读取技能…</p>}
           {skillsError && <p role="alert">技能读取失败：{skillsError}<button onClick={() => setSkillReloadKey((value) => value + 1)}>重试</button></p>}
           {skillReadErrors.map((entry, index) => <p role="alert" key={`${entry.path}:${index}`}>技能读取失败：{entry.path} — {entry.message}</p>)}
-          {skillChoices.map((skill) => <button key={skill.path} role="option" disabled={skill.enabled === false || skillsLoading || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus]?.path === skill.path} className={selectableSkillChoices[skillFocus]?.path === skill.path ? "is-focused" : ""} title={skill.path} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill.path)}><span>{skill.name}{skill.enabled === false ? " · 已停用" : skill.enabled !== true ? " · 启用状态未知" : ""}</span><small>{skillSource(skill)} · {skill.path}</small></button>)}
+          {skillGroups.map((group) => <div role="group" aria-label={group.name} key={group.key}>
+            <p>{group.name}{group.note ? ` · ${group.note}` : ""}</p>
+            {group.sources.map((skill, index) => <button key={`${skill.name}:${skill.path}:${index}`} role="option" disabled={skill.enabled === false || skillsLoading || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus] === skill} className={selectableSkillChoices[skillFocus] === skill ? "is-focused" : ""} title={skill.path} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill)}><span>{skill.name}{skill.enabled === false ? " · 已停用" : skill.enabled !== true ? " · 启用状态未知" : ""}</span><small>{skillSource(skill)} · {skill.path}</small></button>)}
+          </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
         <textarea value={draft} onChange={(event) => updateDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
@@ -716,7 +719,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           if (skillMenuOpen) {
             if (event.key === "Escape") { event.preventDefault(); setSkillMenuOpen(false); return; }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSkillFocus((current) => Math.max(0, Math.min(selectableSkillChoices.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))); return; }
-            if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (selectableSkillChoices[skillFocus]?.path) chooseSkill(selectableSkillChoices[skillFocus].path); return; }
+            if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (selectableSkillChoices[skillFocus]?.path) chooseSkill(selectableSkillChoices[skillFocus]); return; }
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
         }} placeholder="描述要做什么…输入 / 选择技能" rows={3} />

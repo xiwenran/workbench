@@ -85,7 +85,7 @@ export function ImportModule(props: ImportModuleProps) {
     setResult(null);
     props.onBusyChange("正在导入内容...");
     try {
-      const input =
+      const input: Parameters<ReturnType<typeof getWorkbenchApi>["ingestSource"]>[0] =
         sourceKind === "text"
           ? { projectId: props.selectedProjectId, type: "text" as const, content: text }
           : sourceKind === "markdown"

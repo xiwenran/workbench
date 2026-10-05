@@ -106,6 +106,8 @@ export interface NativeSkill {
   scope?: "user" | "repo" | "system" | "admin";
   enabled?: boolean;
   pluginId?: string | null;
+  /** 只用于展示归组，调用仍使用原始 name/path。 */
+  identity?: { status: "checked"; sourceKey: string; contentHash: string } | { status: "unchecked"; reason: string };
   dependencies?: { tools: Array<{
     type: string;
     value: string;
