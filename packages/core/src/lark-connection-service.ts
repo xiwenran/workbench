@@ -20,6 +20,7 @@ export function parseLarkAuthStatus(raw: string): Pick<LarkConnectionStatus, "us
   const scopes = typeof value.scope === "string" ? value.scope.trim().split(/\s+/).filter(Boolean) : [];
   if (!Array.isArray(scopes) || scopes.length > 500 || scopes.some((scope) => typeof scope !== "string" || !/^[a-zA-Z0-9_:.\/-]{1,150}$/.test(scope))) throw invalidStatus();
   const tokenStatus = value.tokenStatus;
+  if (tokenStatus === "valid" && value.identity === "user") return { userAuthState: "ready", scopes };
   if (tokenStatus === "needs_refresh") return { userAuthState: "needsRefresh", scopes };
   if (tokenStatus !== undefined) return { userAuthState: "unknown", scopes, error: "飞书用户认证状态尚未确认" };
   if (value.identity !== "user" && typeof value.note === "string" && /auth login|authoriz|not.*log|no.*token/i.test(value.note)) return { userAuthState: "needsAuthorization", scopes };

@@ -7,6 +7,9 @@ import { LarkConnectionService, parseLarkAuthStatus } from "./lark-connection-se
 
 test("本地认证状态投影保留已验证状态，未知值不误报 ready，不暴露身份", () => {
   assert.deepEqual(parseLarkAuthStatus(JSON.stringify({ tokenStatus: "needs_refresh", scope: "search:docs:read docx:document:readonly", userName: "private", appId: "private" })), { userAuthState: "needsRefresh", scopes: ["search:docs:read", "docx:document:readonly"] });
+  assert.deepEqual(parseLarkAuthStatus(JSON.stringify({ identity: "user", tokenStatus: "valid", scope: "search:docs:read docx:document:readonly", userName: "private", userOpenId: "private" })), { userAuthState: "ready", scopes: ["search:docs:read", "docx:document:readonly"] });
+  assert.equal(parseLarkAuthStatus('{"identity":"bot","tokenStatus":"valid"}').userAuthState, "unknown");
+  assert.equal(parseLarkAuthStatus('{"tokenStatus":"valid"}').userAuthState, "unknown");
   assert.equal(parseLarkAuthStatus(JSON.stringify({ identity: "bot", note: "Run auth login to authorize user" })).userAuthState, "needsAuthorization");
   assert.equal(parseLarkAuthStatus('{"tokenStatus":"invented"}').userAuthState, "unknown");
   assert.deepEqual(parseLarkAuthStatus('{"identity":"bot","tokenStatus":"invented","note":"Run auth login"}'), { userAuthState: "unknown", scopes: [], error: "飞书用户认证状态尚未确认" });
