@@ -1,19 +1,26 @@
 # CLAUDE.md
 
-This file is the primary collaboration context for future Claude/Codex sessions working on `Content Workbench`.
+本文件提供图言项目的现行协作入口；通用规则以全局 CLAUDE.md 为准。
 
-Updated: 2026-06-22 (V5 P3 — 网页版收尾)
+Updated: 2026-10-05
 
-## Product Direction
+## 项目方向
 
-- Product is a `macOS-only` personal content workbench inspired by `baoyu-skills`.
-- **V5 形态**：本地网页 + 轻量 Node 后端（Hono，端口 3722）。放弃 Electron 桌面 App，浏览器打开 `http://localhost:3722` 即可使用。
-- Core workflow: `import -> normalize -> translate -> visual generate -> export`
+图言是长期个人使用的内容工作台，保留可见项目目录和持久化产物，通过稳定接口扩展能力。当前采用 Electron 桌面入口，目标覆盖 macOS 与 Windows；旧浏览器模式仍保留。
 
-**本地路径**：`~/xhsbj/`（GitHub 仓库名（需人工补录），本地文件中未见 github.com 链接确认）
-**主要流程入口**：`import -> normalize -> translate -> visual generate -> export`（见上方 Core workflow）
+内容流程：`import -> normalize -> translate -> visual generate -> export`。本地路径为 `~/xhsbj/`。
 
----
+## 产品边界
+
+- 保持模块化内容工作流，不做不相关工具的一屏工具箱。
+- V1 不建设完整内容发布平台，发布能力按已确认安排后置。
+- 通过稳定接口复用上游能力，不做上游脚本的脆弱 GUI 壳。
+
+## 获批界面布局
+
+- 左侧为模块导航。
+- 创作会话中间为独立项目／置顶会话列表，右侧为聊天输入和执行内容，预览按需展开。
+- 内容做图与文字工具维持参数和成品预览工作流。
 
 ## 项目坐标（AI 找本项目信息的固定入口）
 
@@ -28,46 +35,61 @@ Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项�
 
 > 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。每次开始新任务前建议先读一遍踩坑记录了解历史上下文。
 
-## Product Boundaries
+## 当前架构与启动
 
-The app should optimize for:
-
-- long-term personal use
-- visible project folders and durable artifacts
-- modular workflow execution
-- future extensibility through stable interfaces
-
-The app should avoid becoming:
-
-- a one-screen toolbox of unrelated utilities
-- a full content publishing platform in V1
-- a fragile dependency on Electron packaging/signing
-
-## Current Architecture（V5）
-
-- **后端**：`server/`（Hono + @hono/node-server，TypeScript，`node --import tsx` 运行，端口 3722）
-  - 托管前端静态文件（`web/dist`）
-  - API 路由：`/api/bootstrap`、`/api/projects`、`/api/skills`、`/api/system`
-  - 预注入 `claude-cli` chat provider（无需 API key，复用 Claude 订阅）
-- **前端**：`web/`（Vite + React + TypeScript，build 产物在 `web/dist`）
-- **核心业务逻辑**：`packages/core/`（零 Electron 依赖，完整复用）
-- **存储**：SQLite 索引（`~/.config/content-workbench/`）+ 实际项目文件夹（`~/Documents/内容工作台/`）
-
-## How to Start（V5）
+- 桌面入口为 `apps/desktop/`（Electron），界面为 `web/`（React + TypeScript）。
+- 本地 Node.js／Hono 服务位于 `server/`；业务逻辑与会话服务位于 `packages/core/`。
+- 桌面内置官方 Codex，使用独立 `CODEX_HOME` 与 ChatGPT／Codex 原生认证；内容做图、文字工具和创作会话共用内置引擎，手动工作流通过 `nativeWorkflow` 接入。
+- SQLite 索引与真实项目目录继续保留。旧浏览器入口仍在，所用本机 CLI 路径与桌面内置引擎分开。
 
 ```bash
-# 方式一：命令行（推荐）
-npm start          # 自动检查前端 build，启动后端，打开浏览器
+# 源码桌面开发入口
+npm run build:desktop
+npm run dev:desktop
 
-# 方式二：双击启动
-双击根目录的 “启动工作台.command”
-
-# 方式三：开发模式（前后端分离）
-npm run dev:server  # 后端，端口 3722
-npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
+# 保留的旧浏览器入口
+npm start
 ```
 
-## Current Implementation Status（V5 P0-P3）
+源码开发需要 Node.js 与项目依赖；桌面内置引擎资源由 `prepare:codex:mac`／`prepare:codex:win` 准备。正式桌面使用应用内登录，不要求本机 Claude CLI 已登录。
+
+## 当前实现与验收边界
+
+当前主线为 V7 个人工作台，具体阶段和证据以 `docs/roadmap.md` 在役事项为准。
+
+- macOS、Windows 构建已有验证；macOS 原生登录、文字与图片任务已有实测，Windows 实机测试按已确认安排后置。
+- 内容做图、文字工具与成品历史保留。创作会话已有原生分页、流式回复与执行详情折叠。
+- Skills 已有原生清单、来源信息与用户登记；完整管理、来源去重、启停与实际依赖检查仍在施工。
+- Echo 已有固定版本规则包与新会话通用核加载；现有工作流程与必要操作检查的迁移仍在施工。
+- 知识库已有只读接入切片；知识管理业务入口、基础流程与授权写入仍在施工。
+- GitHub 当前提供只读仓库读取与项目映射，关联不代表已上传或备份。完整备份、融景与知发后置。
+
+上述阶段证据不代表全部能力已可用；本轮界面纠偏的实施与验收由对应施工任务记录。
+
+## 现行读取入口
+
+- `README.md`：当前介绍与使用方式。
+- `docs/roadmap.md`：在役事项、阻塞与验证依据。
+- `docs/status/current-progress.md`：已有阶段记录。
+- `apps/desktop/src/main.ts`：桌面启动与本地服务托管。
+- `server/src/local-service.ts`：内置引擎与业务服务接线。
+- `packages/core/src/codex-runtime.ts`：官方引擎资源与独立运行目录。
+- `packages/core/src/workbench-service.ts`：内容工作流。
+- `packages/core/src/conversation-service.ts`：原生会话与技能调用。
+- `web/src/App.tsx`：界面入口。
+
+## Important Constraints
+
+- Project-folder-first model must stay（项目文件夹优先）
+- Chinese-first UX, English field names and filesystem naming
+- `packages/core` is the source of workflow truth — never put business logic in server routes
+- `vendor/baoyu-skills` is a focused vendored subset of baoyu-skills
+
+## 历史阶段记录
+
+以下保留当时的实现与验证记录，不作为当前架构、启动要求或完成状态；现行事项见 `docs/roadmap.md`。
+
+### V5 P0-P3 阶段记录（2026-06-22）
 
 - ✅ P0：后端骨架（Hono，/health，serveStatic web/dist，自动打开浏览器）
 - ✅ P1：前端网页（Vite + React，workbench-api.ts 改 fetch，6 模块迁入 web/）
@@ -84,34 +106,6 @@ npm run dev:web     # 前端 dev server，端口 5274（/api 代理到 3722）
 **文字任务全链路验证（2026-06-22）**：创建项目 → 导入文字 → 翻译（claude-cli）→ 导出 HTML，全部通过。
 
 **出图环节**：需用户配置中转站 key（`OPENAI_API_KEY` + `OPENAI_BASE_URL`），设置页配置后可用。
-
-## Important Constraints
-
-- Project-folder-first model must stay（项目文件夹优先）
-- Chinese-first UX, English field names and filesystem naming
-- `packages/core` is the source of workflow truth — never put business logic in server routes
-- `vendor/baoyu-skills` is a focused vendored subset of baoyu-skills
-
-## Known Gaps
-
-- 整理（enhance/normalize）依赖 `baoyu-format-markdown`，后者需要 `unified` 包（vendored 环境缺依赖，暂不可用）
-- 出图需用户在设置页配置中转站 key；`baoyu-imagine` CLI 已就位但全链路未用真实 key 验证
-
-## Files Worth Reading First（V5）
-
-- [server/src/index.ts](server/src/index.ts)
-- [web/src/App.tsx](web/src/App.tsx)
-- [packages/core/src/workbench-service.ts](packages/core/src/workbench-service.ts)
-- [packages/core/src/claude-cli-provider.ts](packages/core/src/claude-cli-provider.ts)
-- [docs/roadmap.md](docs/roadmap.md)
-- [docs/status/current-progress.md](docs/status/current-progress.md)
-
-## Notes For Future AI Sessions
-
-- 新会话开始前读 `docs/roadmap.md` 了解 V5 全貌
-- 文字任务（翻译/改写）直接用 `providerId: "claude-cli"`，无需额外配置
-- 出图任务需用户先在设置页配置中转站（OPENAI_BASE_URL + OPENAI_API_KEY）
-- `apps/desktop/` 已于 P3-1 删除（git rm，可从历史找回），不再引用
 
 ---
 

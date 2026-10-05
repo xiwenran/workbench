@@ -2,11 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
-import { artifactPaths, conversationError, toolResult } from "./ConversationModule.js";
+import { artifactPaths, conversationError, toolResult, threadTitle } from "./ConversationModule.js";
 import { ConversationModule } from "./ConversationModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { projectContentApi } from "../../lib/project-content-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
+
+test("会话标题保留命名，长预览只取首行短文本且不改原文", () => {
+  const preview = "请按已经确认的制作方向继续完成这份长提示词对应的课堂内容与展示。".repeat(20) + "\n第二行原文";
+  const thread = { id: "long-preview", preview };
+  assert.equal(threadTitle(thread), Array.from(preview.split("\n")[0]).slice(0, 28).join("") + "…");
+  assert.equal(thread.preview, preview);
+  assert.equal(threadTitle({ ...thread, name: "已命名会话" }), "已命名会话");
+  assert.equal(threadTitle({ id: "short", preview: "简短首行\n更多原文" }), "简短首行");
+});
 
 test("原记录显式查看才读正文，只读分页不开放输入，导入后选择新的工作台会话", async () => {
   const original = {
@@ -159,7 +168,17 @@ test("侧栏先加载全局最近会话，展开目录时才加载该目录", as
     assert.deepEqual(calls, [undefined]);
     assert.equal(skillCalls, 0);
     assert.match(nav.textContent ?? "", /正在读取最近会话/);
-    await act(async () => resolveList({ threads: [{ id: "recent", cwd: "/workspace/project", name: "最近会话" }], nextCursor: null }));
+    const longPreview = "本批需要执行的完整提示词与资料说明。".repeat(20) + "\n第二行原文保留";
+    await act(async () => resolveList({ threads: [{ id: "recent", cwd: "/workspace/project", preview: longPreview }], nextCursor: null }));
+    const recentTitle = nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement;
+    assert.equal(recentTitle.title, longPreview);
+    assert.equal(recentTitle.textContent, threadTitle({ id: "recent", preview: longPreview }));
+    await act(async () => (nav.querySelector('button[title="置顶"]') as HTMLButtonElement).click());
+    const pinnedTitle = nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement;
+    assert.equal(pinnedTitle.textContent, threadTitle({ id: "recent", preview: longPreview }));
+    assert.equal(pinnedTitle.title, longPreview);
+    assert.equal(savedPreferences.at(-1)?.pinnedThreads[0]?.title, longPreview.slice(0, 160));
+    await act(async () => (nav.querySelector('button[title="取消置顶"]') as HTMLButtonElement).click());
     assert.match(nav.textContent ?? "", /项目/);
     const load = Array.from(nav.querySelectorAll("button")).find((button) => button.textContent === "加载此目录会话");
     assert.ok(load);

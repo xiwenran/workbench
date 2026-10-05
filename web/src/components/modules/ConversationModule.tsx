@@ -30,10 +30,17 @@ function contentText(value: unknown): string {
   return "";
 }
 
-function threadTitle(thread: CodexThread): string {
+function originalThreadTitle(thread: CodexThread): string {
   return typeof thread.name === "string" && thread.name.trim() ? thread.name
     : typeof thread.preview === "string" && thread.preview.trim() ? thread.preview
     : `会话 ${thread.id.slice(0, 8)}`;
+}
+
+export function threadTitle(thread: CodexThread): string {
+  if (typeof thread.name === "string" && thread.name.trim()) return thread.name;
+  const firstLine = originalThreadTitle(thread).trim().split(/\r?\n/, 1)[0];
+  const characters = Array.from(firstLine);
+  return characters.length > 28 ? `${characters.slice(0, 28).join("")}…` : firstLine;
 }
 
 function itemText(item: Item): string {
@@ -587,10 +594,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const nav = <aside className="conversation__nav" aria-label="项目与会话">
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
     <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { ++readSeq.current; ++threadEpoch.current; eventEpochRef.current = ""; eventAfterRef.current = ""; readAbort.current?.abort(); olderAbort.current?.abort(); setThreadId(""); setTurns([]); setLiveTimeline(emptyLiveTimeline()); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setSavingItem(""); setSavingItemData(null); onActivate?.(); }}>＋</button></div>
-    {Object.entries(pinnedThreads).map(([id, pinned]) => <div className="conversation__nav-thread" key={id}>
-      <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={pinned.title} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{pinned.title}</button>
-      <button className="conversation__pin is-pinned" disabled={!preferencesLoaded} aria-label={`取消置顶${pinned.title}`} title="取消置顶" onClick={() => setPinnedThreads((current) => { const next = { ...current }; delete next[id]; return next; })}>◆</button>
-    </div>)}
+    {Object.entries(pinnedThreads).map(([id, pinned]) => {
+      const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
+      const displayTitle = threadTitle(entry);
+      return <div className="conversation__nav-thread" key={id}>
+        <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{displayTitle}</button>
+        <button className="conversation__pin is-pinned" disabled={!preferencesLoaded} aria-label={`取消置顶${displayTitle}`} title="取消置顶" onClick={() => setPinnedThreads((current) => { const next = { ...current }; delete next[id]; return next; })}>◆</button>
+      </div>;
+    })}
     <div className="conversation__nav-heading"><span>项目</span></div>
     {threadsLoading && <p className="conversation__load-state" role="status">正在读取最近会话…</p>}
     {threadsError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试</button></p>}
@@ -609,10 +620,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           {visible.map((entry) => {
             const title = threadTitle(entry);
             return <div className="conversation__nav-thread" key={entry.id}>
-              <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={title} onClick={() => selectDirectoryThread(directory, entry.id)}>{title}</button>
+              <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(directory, entry.id)}>{title}</button>
               <button className={`conversation__pin${pinnedThreads[entry.id] ? " is-pinned" : ""}`} disabled={!preferencesLoaded} aria-label={`${pinnedThreads[entry.id] ? "取消置顶" : "置顶"}${title}`} title={pinnedThreads[entry.id] ? "取消置顶" : "置顶"} onClick={() => setPinnedThreads((current) => {
                 const next = { ...current };
-                if (next[entry.id]) delete next[entry.id]; else next[entry.id] = { cwd: directory, title };
+                if (next[entry.id]) delete next[entry.id]; else next[entry.id] = { cwd: directory, title: originalThreadTitle(entry) };
                 return next;
               })}>◇</button>
             </div>;
@@ -641,10 +652,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     }} />
   </aside>;
 
+  const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
   return <div className="conversation">
     {nav}
     {sourceView ? <SourceConversationViewer key={`${sourceView.sourceKey}:${sourceView.revision}`} source={sourceView} onClose={() => setSourceView(null)} /> : <section className={`conversation__main${previewOpen ? " conversation__main--preview" : ""}`}>
-      <header className="conversation__header"><div className="conversation__header-title"><strong>{threadId ? threadTitle(allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId }) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
+      <header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div className="conversation__messages" aria-live="polite">

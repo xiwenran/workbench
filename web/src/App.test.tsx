@@ -22,7 +22,8 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     bootstrap: workbenchApi.bootstrap, directories: workbenchApi.listWorkspaceDirectories,
     list: conversationApi.list, preferences: conversationApi.preferences,
     savePreferences: conversationApi.savePreferences,
-    status: codexAccountApi.status, subscribe: codexAccountApi.subscribe
+    status: codexAccountApi.status, subscribe: codexAccountApi.subscribe,
+    skills: conversationApi.skills, registrations: conversationApi.skillRegistrations
   };
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
@@ -43,6 +44,9 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   conversationApi.list = async () => ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (input) => input;
+  const skillReads: string[] = [];
+  conversationApi.skills = async (cwd) => { skillReads.push(cwd); return { cwd, skills: [], errors: [] }; };
+  conversationApi.skillRegistrations = async () => ({ registrations: [] });
   let resolveStatus!: (status: CodexAccountStatus) => void;
   let rejectStatus!: (cause: Error) => void;
   let emitStatus!: (status: CodexAccountStatus) => void;
@@ -79,6 +83,12 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     await act(async () => rejectStatus(new Error("读取失败")));
     assert.match(host.textContent ?? "", /账号连接中断，请刷新状态/);
     assert.doesNotMatch(host.textContent ?? "", /请先登录 ChatGPT|正在确认 AI 连接/);
+    const skillsNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes("技能管理"));
+    assert.ok(skillsNav);
+    await act(async () => (skillsNav as HTMLButtonElement).click());
+    assert.ok(host.querySelector('[aria-label="技能管理"] [aria-label="原生技能清单"]'));
+    assert.equal((host.querySelector('[aria-label="技能工作目录"]') as HTMLSelectElement).value, "/workspace/project");
+    assert.deepEqual(skillReads, ["/workspace/project"]);
   } finally {
     await act(async () => root.unmount());
     workbenchApi.bootstrap = original.bootstrap;
@@ -88,6 +98,8 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     conversationApi.savePreferences = original.savePreferences;
     codexAccountApi.status = original.status;
     codexAccountApi.subscribe = original.subscribe;
+    conversationApi.skills = original.skills;
+    conversationApi.skillRegistrations = original.registrations;
     cssHook.deregister();
   }
 });

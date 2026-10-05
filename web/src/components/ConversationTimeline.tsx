@@ -22,7 +22,11 @@ function label(item: TimelineItem): string {
 }
 function title(item: TimelineItem): string {
   switch (item.type) {
-    case "commandExecution": return text(item.command) || text(item.cmd) || "执行命令";
+    case "commandExecution": {
+      const firstPart = (text(item.command) || text(item.cmd)).trim().split(/[\r\n]/, 1)[0];
+      const characters = Array.from(firstPart);
+      return characters.length > 64 ? `${characters.slice(0, 64).join("")}…` : firstPart || "执行命令";
+    }
     case "fileChange": {
       const paths = Array.isArray(item.changes) ? item.changes.map((change) => {
         const value = change && typeof change === "object" ? change as Record<string, unknown> : {};
@@ -127,7 +131,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail }: {
         {status(item) && <small>{status(item)}</small>}
       </button>
       {open && <div className="conversation__timeline-detail">
-        {item.type === "commandExecution" && text(item.command) && <TruncatedText value={text(item.command)} output />}
+        {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output />}
         {detail || fullItem ? <TruncatedText value={fullItem ? timelineItemText(fullItem) : detail} output partial={Number(item.outputOmittedChars) > 0 && !fullItem} /> : <p className="conversation__timeline-muted">暂无公开结果。</p>}
         {Number(item.outputOmittedChars) > 0 && <small>实时输出较早的 {Number(item.outputOmittedChars).toLocaleString()} 字符已从页面内存省略；回合结束后可读取完整详情。</small>}
         {(item.type === "mcpToolCall" || item.type === "dynamicToolCall") && item.arguments !== undefined && <><small>调用参数</small><TruncatedText value={typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments, null, 2)} output /></>}

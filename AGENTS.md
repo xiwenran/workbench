@@ -1,19 +1,26 @@
-# Content Workbench — Codex 项目说明
+# 图言 — Codex 项目说明
 
-> **适用环境**：Codex Mac 桌面端 / CLI
+本文件提供图言项目的现行协作入口；通用规则以全局 AGENTS.md 为准。
 
-Updated: 2026-04-10 (session 3)
+Updated: 2026-10-05
 
-## Product Direction
+## 项目方向
 
-- macOS-only 个人内容工作台，灵感来自 baoyu-skills
-- 定位是 project workbench，不是松散工具合集，也不是上游仓库的简单 GUI 包装
-- 核心流程：`import -> normalize -> translate -> visual generate -> export`
+图言是长期个人使用的内容工作台，保留可见项目目录和持久化产物，通过稳定接口扩展能力。当前采用 Electron 桌面入口，目标覆盖 macOS 与 Windows；旧浏览器模式仍保留。
 
-**本地路径**：`~/xhsbj/`（GitHub 仓库名（需人工补录），本地文件中未见 github.com 链接确认）
-**主要流程入口**：`import -> normalize -> translate -> visual generate -> export`（见上方核心流程）
+内容流程：`import -> normalize -> translate -> visual generate -> export`。本地路径为 `~/xhsbj/`。
 
----
+## 产品边界
+
+- 保持模块化内容工作流，不做不相关工具的一屏工具箱。
+- V1 不建设完整内容发布平台，发布能力按已确认安排后置。
+- 通过稳定接口复用上游能力，不做上游脚本的脆弱 GUI 壳。
+
+## 获批界面布局
+
+- 左侧为模块导航。
+- 创作会话中间为独立项目／置顶会话列表，右侧为聊天输入和执行内容，预览按需展开。
+- 内容做图与文字工具维持参数和成品预览工作流。
 
 ## 项目坐标（AI 找本项目信息的固定入口）
 
@@ -28,45 +35,72 @@ Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项�
 
 > 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。每次开始新任务前建议先读一遍踩坑记录了解历史上下文。
 
-## Product Boundaries
+## 当前架构与启动
 
-**应该做的**：
-- 长期个人使用
-- 可见的项目文件夹和持久化产物
-- 模块化工作流执行
-- 通过稳定接口实现未来可扩展性
+- 桌面入口为 `apps/desktop/`（Electron），界面为 `web/`（React + TypeScript）。
+- 本地 Node.js／Hono 服务位于 `server/`；业务逻辑与会话服务位于 `packages/core/`。
+- 桌面内置官方 Codex，使用独立 `CODEX_HOME` 与 ChatGPT／Codex 原生认证；内容做图、文字工具和创作会话共用内置引擎，手动工作流通过 `nativeWorkflow` 接入。
+- SQLite 索引与真实项目目录继续保留。旧浏览器入口仍在，所用本机 CLI 路径与桌面内置引擎分开。
 
-**不应该变成的**：
-- 不相关工具的一屏工具箱
-- V1 阶段的完整内容发布平台
-- 上游脚本的脆弱 GUI 壳
+```bash
+# 源码桌面开发入口
+npm run build:desktop
+npm run dev:desktop
 
-## Current Architecture
+# 保留的旧浏览器入口
+npm start
+```
 
-- 桌面技术栈：Electron + React + TypeScript
-- 核心业务逻辑在 `packages/core`
-- Renderer 保持薄，只做 IPC 编排
-- Main process 负责原生文件对话框和 OS 交互
-- 项目存储混合模型：SQLite 索引 + 真实项目文件夹落盘
+源码开发需要 Node.js 与项目依赖；桌面内置引擎资源由 `prepare:codex:mac`／`prepare:codex:win` 准备。正式桌面使用应用内登录，不要求本机 Claude CLI 已登录。
 
-## Current Implementation Status
+## 当前实现与验收边界
 
-- 已完成：项目创建、索引、导入、翻译、视觉 prompt 生成、HTML 导出
-- 视觉生成支持两条路径：
-  - 直接 image provider 路径
-  - baoyu imagine runner 路径
-- Runner 抽象支持 baoyu-image-gen 风格 CLI 契约
-- 真实上游 baoyu-image-gen 和 baoyu-imagine 文件已导入 `vendor/baoyu-skills`
-- vendored import 现在复制完整 `scripts/` 树，包括 provider modules 和 `types.ts`
-- 本地 CLI smoke test 成功：`node --import tsx vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.ts --help`
-- 桌面默认 runner preset 使用 `node --import tsx`（本机无 bun）
-- Imagine Runner smoke-test 路径已通：`packages/core` → Electron IPC → settings UI
-- Image providers 支持 `openai-images` 和 `google-images`
-- Runner mode 将 image provider 设置映射为上游兼容环境变量：
-  - `google-images` → `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_BASE_URL`, `GOOGLE_IMAGE_MODEL`
-  - `openai-images` → `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_IMAGE_MODEL`
-- Setup wizard 接受 Node 作为充足的 runner runtime（即使无 bun）
-- Settings UI 支持 Imagine Runner smoke test 和直接 test image generation
+当前主线为 V7 个人工作台，具体阶段和证据以 `docs/roadmap.md` 在役事项为准。
+
+- macOS、Windows 构建已有验证；macOS 原生登录、文字与图片任务已有实测，Windows 实机测试按已确认安排后置。
+- 内容做图、文字工具与成品历史保留。创作会话已有原生分页、流式回复与执行详情折叠。
+- Skills 已有原生清单、来源信息与用户登记；完整管理、来源去重、启停与实际依赖检查仍在施工。
+- Echo 已有固定版本规则包与新会话通用核加载；现有工作流程与必要操作检查的迁移仍在施工。
+- 知识库已有只读接入切片；知识管理业务入口、基础流程与授权写入仍在施工。
+- GitHub 当前提供只读仓库读取与项目映射，关联不代表已上传或备份。完整备份、融景与知发后置。
+
+上述阶段证据不代表全部能力已可用；本轮界面纠偏的实施与验收由对应施工任务记录。
+
+## 现行读取入口
+
+- `README.md`：当前介绍与使用方式。
+- `docs/roadmap.md`：在役事项、阻塞与验证依据。
+- `docs/status/current-progress.md`：已有阶段记录。
+- `apps/desktop/src/main.ts`：桌面启动与本地服务托管。
+- `server/src/local-service.ts`：内置引擎与业务服务接线。
+- `packages/core/src/codex-runtime.ts`：官方引擎资源与独立运行目录。
+- `packages/core/src/workbench-service.ts`：内容工作流。
+- `packages/core/src/conversation-service.ts`：原生会话与技能调用。
+- `web/src/App.tsx`：界面入口。
+
+## Important Constraints
+
+- 不要回退 project-folder-first 模型
+- 保持中文优先 UX，但保留英文字段名和文件系统命名
+- `packages/core` 是工作流真相源
+- 不要把 UI 逻辑直接硬连到上游脚本细节
+- 保持 `apply_patch` 编辑纪律和 TDD 习惯
+- 不要声称完整上游集成，除非 vendored 文件和运行时契约都已验证
+- 优先直接执行和验证，不要过度解释架构
+
+## UX 设计原则
+
+- 不要重新引入之前的宽顶部 hero/header 方向
+- 非技术化产品体验：隐藏 Runner/Provider/Node/Bun/extensions 等术语
+- 用户友好标签：「连接 AI」「连接出图服务」
+- 自动检测本地运行时依赖，而不是要求用户配置
+- 导航使用日常语言：「生成图片」非「视觉生成」；「查看结果」非「导出产物」
+- 去除技术术语：「通用 AI 接口」「通用出图接口」「网页结果」「本地文稿文件」
+- 工作流自动推进：完成一步后直接引导到下一步
+
+## 历史阶段记录
+
+以下保留当时的实现与验证记录，不作为当前架构、启动要求或完成状态；现行事项见 `docs/roadmap.md`。
 
 ### V1 UI 架构（2026-04-10 完全重构）
 
@@ -96,70 +130,6 @@ Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项�
 - `npm run check` passes
 - `npm run build` passes
 - `npm run package:mac` → `dist/release/内容工作台-1.0.0-arm64.dmg`（214MB, arm64）
-
-## Important Constraints
-
-- 不要回退 project-folder-first 模型
-- 保持中文优先 UX，但保留英文字段名和文件系统命名
-- `packages/core` 是工作流真相源
-- 不要把 UI 逻辑直接硬连到上游脚本细节
-- 保持 `apply_patch` 编辑纪律和 TDD 习惯
-- 不要声称完整上游集成，除非 vendored 文件和运行时契约都已验证
-- 优先直接执行和验证，不要过度解释架构
-
-## UX 设计原则（已确立）
-
-- 三列工作台布局：left rail = 品牌/导航/项目库 | center = 当前工作流步骤 | right rail = 预览和状态
-- 不要重新引入之前的宽顶部 hero/header 方向
-- 非技术化产品体验：隐藏 Runner/Provider/Node/Bun/extensions 等术语
-- 用户友好标签：「连接 AI」「连接出图服务」
-- 自动检测本地运行时依赖，而不是要求用户配置
-- 导航使用日常语言：「生成图片」非「视觉生成」；「查看结果」非「导出产物」
-- 去除技术术语：「通用 AI 接口」「通用出图接口」「网页结果」「本地文稿文件」
-- 工作流自动推进：完成一步后直接引导到下一步
-
-## Known Gaps
-
-- `vendor/baoyu-skills` 是聚焦的 vendored 子集，不是完整上游镜像
-- baoyu-imagine 本地存在，但完整的端到端真实图片生成（用真实 credentials 通过 UI）尚未验证
-- API keys 通过 Electron safeStorage 加密（enc: 前缀）；macOS Keychain 条目不可在 Keychain Access 中直接查看
-- 平台发布为「复制 + 打开浏览器」方案，非直接 API 发布（X API 需付费，微信/微博 OAuth 复杂）
-- DMG 未签名（ad-hoc），首次打开需右键 → 打开以绕过 Gatekeeper
-- 漫画/文章插图多图生成会连续调用图片 API N 次（最多 6 次），费用按 API 定价计算
-
-## Vendored Skills 状态
-
-- `vendor/baoyu-skills/skills/baoyu-image-gen/scripts/main.ts` — 真实上游文件
-- `vendor/baoyu-skills/skills/baoyu-imagine/scripts/main.ts` — 真实上游文件
-- 两个 vendored skill 状态检查均报告 `isStub = false`
-
-## Recommended Next Steps
-
-1. **端到端出图验证**：用真实 API Key 跑一次内容做图 → 封面图全流程
-2. **PPT 逐字稿**：新会话中请求「给已导出的 PPT 补充 speaker notes」
-3. **平台直发 API**：如需真正的 X/微信 API 发布，需用户提供开发者账号凭证
-
-> 注：Electron 桌面形态相关步骤（应用图标、electron-builder 签名公证）已随 V5 形态切换和 P3-1 清理（2026-07-11 删除 `apps/desktop/`）废弃。
-
-## Files Worth Reading First
-
-- `README.md`
-- `apps/desktop/src/renderer/App.tsx`
-- `packages/core/src/workbench-service.ts`
-- `packages/core/src/baoyu-imagine-runner.ts`
-- `packages/core/src/image-provider-factory.ts`
-- `packages/core/src/baoyu-skill-importer.ts`
-- `packages/core/src/baoyu-skill-vendor.ts`
-- `docs/specs/2026-04-02-content-workbench-state.md`
-- `docs/plans/2026-04-02-baoyu-imagine-integration.md`
-- `docs/status/current-progress.md`
-
-## Notes For Future Sessions
-
-- 用户希望这先成为实用的个人桌面工作台，后续再考虑扩展
-- 用户明确重视可扩展性和未来与其他软件的集成
-- 规划、状态和记忆型上下文需保持更新，便于未来 AI 协作
-- 继续实现时，优先真实执行和验证，不要过度解释架构
 
 ---
 

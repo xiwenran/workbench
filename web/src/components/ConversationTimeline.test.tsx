@@ -39,5 +39,21 @@ test("truncated agent message can be saved only after complete validated detail"
     assert.ok(save);
     await act(async () => (save as HTMLButtonElement).click());
     assert.equal(saved[0].item.text, "完整正文".repeat(3_000));
+    const command = "node scripts/检查课堂资料.ts " + "--课堂内容=原始参数 ".repeat(30) + "\nprintf '下一条命令原文'";
+    await act(async () => root.render(<ConversationTimeline entries={[{
+      key: "command-long", item: { id: "command-long", type: "commandExecution", command, aggregatedOutput: "执行结果", status: "completed" }
+    }]} onArtifact={() => undefined} />));
+    const toggle = host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement;
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.ok((toggle.querySelector(".conversation__timeline-name > span")!.textContent ?? "").length <= 65);
+    assert.doesNotMatch(toggle.textContent ?? "", /下一条命令原文/);
+    assert.equal(host.querySelector("pre"), null);
+    await act(async () => toggle.click());
+    assert.equal(host.querySelector("pre")!.textContent, command);
+    await act(async () => root.render(<ConversationTimeline entries={[{
+      key: "cmd-fallback", item: { id: "cmd-fallback", type: "commandExecution", cmd: "printf 'cmd 字段保留原文'", status: "completed" }
+    }]} onArtifact={() => undefined} />));
+    await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
+    assert.equal(host.querySelector("pre")!.textContent, "printf 'cmd 字段保留原文'");
   } finally { await act(async () => root.unmount()); }
 });

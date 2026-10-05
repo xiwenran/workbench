@@ -34,6 +34,7 @@ import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/mod
 import { PublishToolsModule, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { AiImageModule } from "./components/modules/AiImageModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
+import { NativeSkillsPanel } from "./components/NativeSkillsPanel.js";
 import "./conversation.css";
 import "./history.css";
 import "./settings.css";
@@ -49,6 +50,7 @@ import {
 type AppModule =
   | "settings"
   | "conversation"
+  | "skills"
   | "ingest"             // 内容导入（补齐 P4-5 误删的入口）
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
@@ -755,6 +757,14 @@ export function App() {
             <span className="nav-rail__group-label">创作会话</span>
           </button>
 
+          <button
+            className={`nav-rail__group-btn${activeModule === "skills" ? " is-active" : ""}`}
+            onClick={() => setActiveModule("skills")}
+          >
+            <span className="nav-rail__group-icon">🧩</span>
+            <span className="nav-rail__group-label">技能管理</span>
+          </button>
+
           {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
           <div className="cc-sidebar__section">
             <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}>🎨 内容做图 <span>{visualNavOpen ? "⌄" : "›"}</span></button>
@@ -879,6 +889,12 @@ export function App() {
           <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
+          {activeModule === "skills" && (
+            <section aria-label="技能管理">
+              <h2>技能管理</h2>
+              <NativeSkillsPanel bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} />
+            </section>
+          )}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
           {activeModule === "ingest" && (
