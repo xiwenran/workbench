@@ -40,6 +40,8 @@ export function LarkConnectionPanel() {
       <pre><code>{'lark-cli auth login --scope "search:docs:read docs:document.content:read docx:document:readonly"'}</code></pre>
       <p className="muted">登录权限会累积，这条命令不会撤回已有权限。</p>
     </details>
-    {status && <p className="muted">本机已记录的权限：{status.scopes.length ? status.scopes.join("、") : "暂无记录"}。权限记录不代表具体文档已验证可读。</p>}
+    {status && <details className="lark-connection-panel__help"><summary>权限详情（{status.scopes.length} 项）</summary>
+      <p className="muted">本机已记录的权限：{status.scopes.length ? status.scopes.join("、") : "暂无记录"}。权限记录不代表具体文档已验证可读。</p>
+    </details>}
   </section>;
 }

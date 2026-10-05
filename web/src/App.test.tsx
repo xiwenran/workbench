@@ -87,6 +87,12 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     assert.ok(skillsNav);
     await act(async () => (skillsNav as HTMLButtonElement).click());
     assert.ok(host.querySelector('[aria-label="技能管理"] [aria-label="原生技能清单"]'));
+    const skillsPage = host.querySelector('[aria-label="技能管理"]') as HTMLElement;
+    assert.ok(skillsPage.classList.contains("studio-settings-main"));
+    assert.equal(skillsPage.style.flex, "1");
+    assert.equal(skillsPage.style.minHeight, "0");
+    assert.equal(skillsPage.querySelector(".studio-settings-main__header h3")?.textContent, "技能管理");
+    assert.ok(skillsPage.querySelector(".studio-settings-main__body .native-skills-panel"));
     assert.equal((host.querySelector('[aria-label="技能工作目录"]') as HTMLSelectElement).value, "/workspace/project");
     assert.deepEqual(skillReads, ["/workspace/project"]);
   } finally {

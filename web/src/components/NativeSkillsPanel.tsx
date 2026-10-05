@@ -95,7 +95,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
         {group.description && (group.description.length > 120 ? <details className="native-skills-panel__description"><summary>{group.description.slice(0, 120)}… <span>查看完整说明</span></summary><p>{group.description}</p></details> : <p>{group.description}</p>)}
         {group.note && <p className="muted">{group.note}</p>}
         {group.sources.map((skill, index) => <div key={`${skill.name}:${skill.path}:${index}`}>
-        <div className="native-skills-panel__heading"><strong>{skill.name}</strong><span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span></div>
+        <div className="native-skills-panel__heading">{group.sources.length > 1 && <strong>{skill.name}</strong>}<span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span></div>
         <p className="native-skills-panel__path">{skill.path}</p>
         <p className="muted">来源：{skill.scope ? scopeLabel[skill.scope] : "未知"}{skill.pluginId ? ` · 插件：${skill.pluginId}` : ""}</p>
         {!!skill.dependencies?.tools.length && <div><p className="muted">依赖声明，尚未核验</p><ul>{skill.dependencies.tools.map((dependency, index) => <li key={index}>{dependency.type}：{dependency.value}{dependency.description ? ` · ${dependency.description}` : ""}{dependency.transport ? ` · ${dependency.transport}` : ""}{dependency.command ? ` · ${dependency.command}` : ""}{dependency.url ? ` · ${dependency.url}` : ""}</li>)}</ul></div>}

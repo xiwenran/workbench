@@ -34,6 +34,10 @@ test("四种认证状态与权限保留，连接页不依赖目标登记，读�
     assert.equal(host.querySelector('[aria-label="飞书常用入口"]'), null);
     assert.doesNotMatch(host.textContent!, /保存常用入口|先登记/);
     assert.equal(host.querySelector("details")!.hasAttribute("open"), false);
+    assert.equal(host.querySelectorAll("details")[0].querySelector("summary")!.textContent, "重新授权步骤");
+    assert.equal(host.querySelectorAll("details")[1].querySelector("summary")!.textContent, "权限详情（0 项）");
+    assert.equal(host.querySelectorAll("details")[1].hasAttribute("open"), false);
+    assert.match(host.querySelectorAll("details")[1].textContent!, /暂无记录/);
     assert.equal([...host.querySelectorAll("button")].some((entry) => /登录|授权|上传/.test(entry.textContent!)), false);
     for (const [userAuthState, text] of [["needsAuthorization", /需重新授权/], ["needsRefresh", /登录需刷新/], ["unknown", /登录状态尚未确认/], ["ready", /本机登录可用，具体文档访问与操作尚未验证/]] as const) {
       status = { toolAvailable: true, version: "1.0", userAuthState, scopes: ["docx:document:readonly"] };
@@ -41,6 +45,8 @@ test("四种认证状态与权限保留，连接页不依赖目标登记，读�
       assert.match(host.textContent!, text); assert.match(host.textContent!, /版本 1.0/);
       assert.match(host.textContent!, /本机已记录的权限：docx:document:readonly/);
       assert.match(host.querySelector("details")!.textContent!, /lark-cli auth login/);
+      assert.equal(host.querySelectorAll("details")[1].querySelector("summary")!.textContent, "权限详情（1 项）");
+      assert.equal(host.querySelectorAll("details")[1].hasAttribute("open"), false);
     }
     fail = true; await act(async () => button("刷新本地状态").click());
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /本地图言连接已失效/);

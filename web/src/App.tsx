@@ -890,9 +890,11 @@ export function App() {
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
           {activeModule === "skills" && (
-            <section aria-label="技能管理">
-              <h2>技能管理</h2>
-              <NativeSkillsPanel bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} />
+            <section aria-label="技能管理" className="studio-settings-main" style={{ flex: 1, minHeight: 0 }}>
+              <header className="studio-settings-main__header"><h3>技能管理</h3></header>
+              <div className="studio-settings-main__body">
+                <NativeSkillsPanel bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} />
+              </div>
             </section>
           )}
 

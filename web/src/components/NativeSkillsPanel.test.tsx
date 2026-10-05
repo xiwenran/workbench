@@ -50,6 +50,9 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, metadata);
     assert.deepEqual(reads, [["/project", false]]);
     assert.equal(native.querySelectorAll("article").length, 2);
+    const cards = [...native.querySelectorAll("article")];
+    assert.equal(cards[0].querySelectorAll("strong").length, 3);
+    assert.equal(cards[1].querySelectorAll("strong").length, 1);
     assert.match(native.textContent ?? "", /说明相同，多个来源/);
     assert.match(native.textContent ?? "", /\/skills\/alias\/SKILL.md/);
     assert.match(native.textContent ?? "", /已停用/);
