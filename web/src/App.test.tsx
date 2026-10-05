@@ -9,6 +9,7 @@ import { codexAccountApi } from "./lib/codex-account-api.js";
 import { conversationApi } from "./lib/conversation-api.js";
 import { workbenchApi } from "./lib/workbench-api.js";
 import { EMPTY_SETTINGS } from "./lib/presets.js";
+import { knowledgeApi } from "./lib/knowledge-api.js";
 
 test("首次确认账号不误报未登录，真实结果到达后更新连接提示", async () => {
   const cssHook = registerHooks({
@@ -23,7 +24,8 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     list: conversationApi.list, preferences: conversationApi.preferences,
     savePreferences: conversationApi.savePreferences,
     status: codexAccountApi.status, subscribe: codexAccountApi.subscribe,
-    skills: conversationApi.skills, registrations: conversationApi.skillRegistrations
+    skills: conversationApi.skills, registrations: conversationApi.skillRegistrations,
+    workflowRules: knowledgeApi.workflowRules
   };
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
@@ -47,6 +49,7 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   const skillReads: string[] = [];
   conversationApi.skills = async (cwd) => { skillReads.push(cwd); return { cwd, skills: [], errors: [] }; };
   conversationApi.skillRegistrations = async () => ({ registrations: [] });
+  knowledgeApi.workflowRules = async () => ({ rules: [] });
   let resolveStatus!: (status: CodexAccountStatus) => void;
   let rejectStatus!: (cause: Error) => void;
   let emitStatus!: (status: CodexAccountStatus) => void;
@@ -95,6 +98,11 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     assert.ok(skillsPage.querySelector(".studio-settings-main__body .native-skills-panel"));
     assert.equal((host.querySelector('[aria-label="技能工作目录"]') as HTMLSelectElement).value, "/workspace/project");
     assert.deepEqual(skillReads, ["/workspace/project"]);
+    const knowledgeNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes("知识管理"));
+    assert.ok(knowledgeNav);
+    await act(async () => (knowledgeNav as HTMLButtonElement).click());
+    assert.ok(host.querySelector('[aria-label="知识管理"] .studio-settings-main__body [aria-label="知识规则与流程"]'));
+    assert.equal(host.querySelector('[aria-label="知识管理"] h3')?.textContent, "知识管理");
   } finally {
     await act(async () => root.unmount());
     workbenchApi.bootstrap = original.bootstrap;
@@ -106,6 +114,7 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     codexAccountApi.subscribe = original.subscribe;
     conversationApi.skills = original.skills;
     conversationApi.skillRegistrations = original.registrations;
+    knowledgeApi.workflowRules = original.workflowRules;
     cssHook.deregister();
   }
 });

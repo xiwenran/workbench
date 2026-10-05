@@ -1,8 +1,9 @@
 import { Hono, type Context } from "hono";
 import { EchoRulePackageError, type EchoRulePackageManager } from "../../../packages/core/src/echo-rule-package.js";
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
+import { EchoRuntimeStatusError, EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
 
-export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions) {
+export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService()) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => {
@@ -18,6 +19,16 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
     if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) throw new EchoRulePackageError("请求应提供空对象");
   };
   app.get("/echo/status", checked(async (c) => c.json(await manager.status())));
+  app.post("/echo/runtime-status", async (c) => {
+    try {
+      const body: unknown = await c.req.json();
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("cwd" in body)) throw new EchoRuntimeStatusError("请求必须仅包含工程目录 cwd", "INVALID_CWD");
+      return c.json(await runtime.inspect((body as { cwd: unknown }).cwd));
+    } catch (error) {
+      if (error instanceof EchoRuntimeStatusError) return c.json({ error: error.message, code: error.code }, error.status);
+      return c.json({ error: "执行检查请求无效", code: "INVALID_REQUEST" }, 400);
+    }
+  });
   app.get("/echo/package/:sha256", checked(async (c) => c.json(await manager.readPackage(c.req.param("sha256")))));
   app.post("/echo/read-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.readSource()); }));
   app.post("/echo/check-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSource()); }));

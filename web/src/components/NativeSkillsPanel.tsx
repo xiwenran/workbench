@@ -22,6 +22,9 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
   const [readError, setReadError] = useState("");
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState("");
+  const [toggleBusy, setToggleBusy] = useState("");
+  const toggleLock = useRef(false);
+  const [toggleError, setToggleError] = useState("");
   const readSequence = useRef(0);
   const [registrations, setRegistrations] = useState<RegisteredSkill[] | null>(null);
   const [registrationError, setRegistrationError] = useState("");
@@ -77,10 +80,19 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
   }
 
   const query = search.trim().toLocaleLowerCase();
+  async function toggle(path: string, enabled: boolean) {
+    if (toggleLock.current || loading || readError || !result?.configWritable) return;
+    toggleLock.current = true;
+    setToggleBusy(path);
+    setToggleError("");
+    try { setResult(await conversationApi.setSkillEnabled({ cwd, path, enabled })); }
+    catch (cause) { setToggleError(errorText(cause)); setReload((value) => value + 1); }
+    finally { toggleLock.current = false; setToggleBusy(""); }
+  }
   const filteredSkills = groupSkills(result?.skills ?? [], query);
   const nativeSection = <section aria-label="原生技能清单">
-      <div className="native-skills-panel__heading"><h4>当前目录的原生技能</h4><button className="ghost-button" disabled={!cwd || loading} onClick={() => setReload((value) => value + 1)}>刷新技能</button></div>
-      <label className="field-label">工作目录<select aria-label="技能工作目录" value={cwd} onChange={(event) => { setCwd(event.target.value); setResult(null); }}>
+      <div className="native-skills-panel__heading"><h4>当前目录的原生技能</h4><button className="ghost-button" disabled={!cwd || loading || !!toggleBusy} onClick={() => setReload((value) => value + 1)}>刷新技能</button></div>
+      <label className="field-label">工作目录<select aria-label="技能工作目录" disabled={!!toggleBusy} value={cwd} onChange={(event) => { setCwd(event.target.value); setResult(null); setToggleError(""); }}>
         {!cwd && <option value="">请先添加或选择项目目录</option>}
         {directories.map((entry) => <option key={entry.cwd} value={entry.cwd} disabled={entry.unavailable}>{entry.name} · {entry.cwd}{entry.unavailable ? " · 目录不可用" : ""}</option>)}
       </select></label>
@@ -88,6 +100,8 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
       <label className="field-label">搜索技能<input type="search" aria-label="按名称或路径搜索技能" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="输入名称或路径" /></label>
       {result && <p className="muted">共 {result.skills.length} 项，显示 {filteredSkills.length} 项（按说明归组）。</p>}
       {loading && <p role="status">正在读取技能…</p>}
+      {result && !result.configWritable && <p className="muted">当前连接只读；启停需要图言内置引擎。</p>}
+      {toggleError && <p className="native-skills-panel__error" role="alert">技能启停失败：{toggleError}</p>}
       {readError && <p className="native-skills-panel__error" role="alert">技能读取失败：{readError}{result && "。下方为上次读取结果。"}</p>}
       {result?.errors.map((entry, index) => <p className="native-skills-panel__error" role="alert" key={`${entry.path}:${index}`}>读取失败：{entry.path} — {entry.message}</p>)}
       {result && <div className="native-skills-panel__list">{filteredSkills.map((group) => <article className="native-skills-panel__card" key={group.key}>
@@ -95,7 +109,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories }: {
         {group.description && (group.description.length > 120 ? <details className="native-skills-panel__description"><summary>{group.description.slice(0, 120)}… <span>查看完整说明</span></summary><p>{group.description}</p></details> : <p>{group.description}</p>)}
         {group.note && <p className="muted">{group.note}</p>}
         {group.sources.map((skill, index) => <div key={`${skill.name}:${skill.path}:${index}`}>
-        <div className="native-skills-panel__heading">{group.sources.length > 1 && <strong>{skill.name}</strong>}<span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span></div>
+        <div className="native-skills-panel__heading">{group.sources.length > 1 && <strong>{skill.name}</strong>}<span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span><button className="ghost-button" disabled={!result.configWritable || !!toggleBusy || loading || !!readError || typeof skill.enabled !== "boolean"} aria-label={`${skill.enabled ? "停用" : "启用"}技能 ${skill.path}`} onClick={() => void toggle(skill.path, !skill.enabled)}>{toggleBusy === skill.path ? "正在更新…" : skill.enabled === false ? "启用" : "停用"}</button></div>
         <p className="native-skills-panel__path">{skill.path}</p>
         <p className="muted">来源：{skill.scope ? scopeLabel[skill.scope] : "未知"}{skill.pluginId ? ` · 插件：${skill.pluginId}` : ""}</p>
         {!!skill.dependencies?.tools.length && <div><p className="muted">依赖声明，尚未核验</p><ul>{skill.dependencies.tools.map((dependency, index) => <li key={index}>{dependency.type}：{dependency.value}{dependency.description ? ` · ${dependency.description}` : ""}{dependency.transport ? ` · ${dependency.transport}` : ""}{dependency.command ? ` · ${dependency.command}` : ""}{dependency.url ? ` · ${dependency.url}` : ""}</li>)}</ul></div>}

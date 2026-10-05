@@ -34,6 +34,7 @@ import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/mod
 import { PublishToolsModule, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { AiImageModule } from "./components/modules/AiImageModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
+import { KnowledgeModule } from "./components/modules/KnowledgeModule.js";
 import { NativeSkillsPanel } from "./components/NativeSkillsPanel.js";
 import "./conversation.css";
 import "./history.css";
@@ -51,6 +52,7 @@ type AppModule =
   | "settings"
   | "conversation"
   | "skills"
+  | "knowledge"
   | "ingest"             // 内容导入（补齐 P4-5 误删的入口）
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
@@ -766,6 +768,10 @@ export function App() {
           </button>
 
           {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
+          <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
+            <span className="nav-rail__group-icon">📚</span>
+            <span className="nav-rail__group-label">知识管理</span>
+          </button>
           <div className="cc-sidebar__section">
             <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}>🎨 内容做图 <span>{visualNavOpen ? "⌄" : "›"}</span></button>
             {visualNavOpen && <div className="cc-sidebar__tools">
@@ -899,6 +905,7 @@ export function App() {
           )}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
+          {activeModule === "knowledge" && <KnowledgeModule onOpenSettings={() => setActiveModule("settings")} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}

@@ -1,8 +1,10 @@
 import { Hono, type Context } from "hono";
 import { KnowledgeLibraryError, type KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
+import { KnowledgeWorkflowRules, KnowledgeWorkflowRuleError } from "../../../packages/core/src/knowledge-workflow-rules.js";
+import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer()) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
@@ -10,9 +12,34 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     try { return await handler(c); }
     catch (error) {
       if (error instanceof KnowledgeLibraryError) return c.json({ error: error.message, code: error.code }, error.status);
+      if (error instanceof KnowledgeWorkflowRuleError) return c.json({ error: error.message, code: error.code }, error.status);
+      if (error instanceof KnowledgeInitializerError) return c.json({ error: error.message, code: error.code, partialCreatedPaths: error.partialCreatedPaths, ...(error.target ? { target: error.target } : {}) },
+        error.partialCreatedPaths.length ? 500 : error.code === "TARGET_EXISTS" || error.code === "PREVIEW_CHANGED" ? 409 :
+        error.code.startsWith("SOURCE_") || error.code === "CREATE_FAILED" ? 500 : 400);
       return c.json({ error: "知识库操作失败，请检查本机存储权限", code: "KNOWLEDGE_IO_ERROR" }, 500);
     }
   };
+  for (const operation of ["plan", "create"] as const) app.post(`/knowledge/initialize/${operation}`, checked(async (c) => {
+    let input: unknown;
+    try { input = await c.req.json(); } catch { throw new KnowledgeLibraryError("新库参数必须为 JSON 对象", "INVALID_INITIALIZATION"); }
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new KnowledgeLibraryError("新库参数必须为对象", "INVALID_INITIALIZATION");
+    const body = input as Record<string, unknown>;
+    const keys = operation === "plan" ? ["name", "parentDirectory"] : ["expectedPreviewHash", "name", "parentDirectory"];
+    if (Object.keys(body).sort().join(",") !== keys.join(",") || typeof body.parentDirectory !== "string" || typeof body.name !== "string" ||
+        (operation === "create" && (typeof body.expectedPreviewHash !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedPreviewHash)))) {
+      throw new KnowledgeLibraryError("新库参数需要父目录、名称，创建时需携带预览摘要", "INVALID_INITIALIZATION");
+    }
+    const target = { parentDirectory: body.parentDirectory, name: body.name };
+    return c.json(operation === "plan" ? await initializer.plan(target) : await initializer.create({ ...target, expectedPreviewHash: body.expectedPreviewHash as string }));
+  }));
+  app.get("/knowledge/workflow-rules", checked(async (c) => {
+    if (Object.keys(c.req.query()).length) throw new KnowledgeWorkflowRuleError("规则清单不接受自定义路径", "INVALID_RULE_REQUEST", 400);
+    return c.json(await rules.list());
+  }));
+  app.get("/knowledge/workflow-rules/:id", checked(async (c) => {
+    if (Object.keys(c.req.query()).length) throw new KnowledgeWorkflowRuleError("规则读取只接受固定流程标识", "INVALID_RULE_REQUEST", 400);
+    return c.json(await rules.read(c.req.param("id")));
+  }));
   app.get("/knowledge/status", checked(async (c) => c.json(await library.status())));
   app.put("/knowledge/register", checked(async (c) => {
     let body: unknown;

@@ -5,8 +5,27 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createConversationsRouter } from "./conversations.js";
-import { ConversationService } from "../../../packages/core/src/conversation-service.js";
+import { ConversationService, InvalidSkillConfigError, SkillConfigReadOnlyError, SkillConfigVerificationError } from "../../../packages/core/src/conversation-service.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+
+test("技能启停路由保留令牌与来源门禁并区分非法输入、只读和未生效", async () => {
+  let error: Error | undefined; const calls: unknown[] = [];
+  const service = { setSkillEnabled: async (input: unknown) => { calls.push(input); if (error) throw error; return { cwd: "/tmp", skills: [], errors: [], configWritable: true }; } } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  const url = "http://localhost:3722/conversations/skills/config";
+  const headers = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
+  const input = { cwd: "/tmp", path: "/tmp/SKILL.md", enabled: false }; const body = JSON.stringify(input);
+  assert.equal((await app.request(url, { method: "POST", body })).status, 401);
+  assert.equal((await app.request(url, { method: "POST", body, headers: { ...headers, Origin: "https://evil.example" } })).status, 403);
+  assert.equal(calls.length, 0);
+  assert.equal((await app.request(url, { method: "POST", body: "{", headers })).status, 400);
+  assert.equal((await app.request(url, { method: "POST", body, headers })).status, 200);
+  assert.deepEqual(calls, [input]);
+  for (const [cause, status] of [[new InvalidSkillConfigError("非法路径"), 400], [new SkillConfigReadOnlyError("只读"), 403], [new SkillConfigVerificationError("策略覆盖"), 409], [new Error("原生错误"), 500]] as const) {
+    error = cause; const response = await app.request(url, { method: "POST", body, headers });
+    assert.equal(response.status, status); assert.equal((await response.json()).error, cause.message);
+  }
+});
 
 test("原记录来源路由沿用令牌与Origin保护，只有公开读取和显式导入，无path和来源写回入口", async () => {
   const calls: Array<unknown[]> = [];

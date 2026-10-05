@@ -239,6 +239,112 @@ class FakeClient extends EventEmitter {
   dispose() {}
 }
 
+test("技能启停仅写原生发现的精确来源，强制读回、禁用发送与原生覆盖均有证据", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-toggle-"));
+  const skillPath = path.join(root, "SKILL.md");
+  await fs.writeFile(skillPath, "fixture");
+  class ToggleClient extends FakeClient {
+    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch,
+      executablePath: path.join(root, "fixture-codex"), codexHome: path.join(root, "managed"), version: "0.160.0" };
+    enabled = true; overrideState = false; wrongResponse = false; missing = false;
+    sourcePath = skillPath;
+    writeGate?: Promise<void>;
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method === "skills/list") {
+        this.calls.push({ method, params });
+        return { data: [{ cwd: root, skills: this.missing ? [] : [{ name: "fixture", description: "fixture", path: this.sourcePath, enabled: this.enabled }], errors: [] }] } as T;
+      }
+      if (method === "skills/config/write") {
+        this.calls.push({ method, params }); await this.writeGate;
+        if (!this.overrideState) this.enabled = params.enabled as boolean;
+        return { effectiveEnabled: this.wrongResponse ? !params.enabled : this.enabled } as T;
+      }
+      return super.request<T>(method, params);
+    }
+  }
+  const fake = new ToggleClient(); fake.cwd = root;
+  const service = new ConversationService(path.join(root, "app"), fake as unknown as CodexConversationClient, undefined,
+    { namespace: "codex-managed", managedCodexHome: path.join(root, "managed") });
+  assert.equal((await service.skillInventory(root)).configWritable, true);
+  fake.calls = [];
+  const result = await service.setSkillEnabled({ cwd: root, path: skillPath, enabled: false });
+  assert.equal(result.skills[0]?.enabled, false);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["skills/list", "skills/config/write", "skills/list"]);
+  assert.deepEqual(fake.calls[1]?.params, { path: skillPath, enabled: false });
+  assert.ok(fake.calls.filter((call) => call.method === "skills/list").every((call) => call.params.forceReload === true));
+  await assert.rejects(service.startTurn("thread-1", { text: "测试", skillPaths: [{ name: "fixture", path: skillPath }] }), /不属于此会话/);
+  assert.equal(fake.calls.some((call) => call.method === "turn/start"), false);
+  assert.equal((await service.setSkillEnabled({ cwd: root, path: skillPath, enabled: true })).skills[0]?.enabled, true);
+  assert.equal(await fs.readFile(skillPath, "utf8"), "fixture");
+  fake.overrideState = true;
+  await assert.rejects(service.setSkillEnabled({ cwd: root, path: skillPath, enabled: false }), /未按请求生效/);
+  fake.overrideState = false; fake.wrongResponse = true;
+  await assert.rejects(service.setSkillEnabled({ cwd: root, path: skillPath, enabled: false }), /未按请求生效/);
+  fake.wrongResponse = false;
+  let release!: () => void;
+  fake.writeGate = new Promise<void>((resolve) => { release = resolve; });
+  const pending = service.setSkillEnabled({ cwd: root, path: skillPath, enabled: true });
+  await assert.rejects(service.setSkillEnabled({ cwd: root, path: skillPath, enabled: false }), /正在更新/);
+  release(); await pending; fake.writeGate = undefined;
+  for (const input of [{ cwd: "relative", path: skillPath, enabled: true }, { cwd: root, path: "relative", enabled: true },
+    { cwd: root, path: skillPath, enabled: "false" }, { cwd: root, path: skillPath, enabled: true, name: "fixture" },
+    { cwd: root, path: path.join(root, "other.md"), enabled: true }]) {
+    const writes = fake.calls.filter((call) => call.method === "skills/config/write").length;
+    await assert.rejects(service.setSkillEnabled(input), /绝对工作目录|不属于/);
+    assert.equal(fake.calls.filter((call) => call.method === "skills/config/write").length, writes);
+  }
+  const readOnly = new ConversationService(path.join(root, "readonly"), fake as unknown as CodexConversationClient);
+  await assert.rejects(readOnly.setSkillEnabled({ cwd: root, path: skillPath, enabled: true }), /仅支持读取/);
+  await assert.rejects(service.setSkillEnabled({ cwd: path.join(root, "absent"), path: skillPath, enabled: true }), /不存在/);
+  fake.skillsResponse = undefined; fake.missing = true;
+  await assert.rejects(service.setSkillEnabled({ cwd: root, path: skillPath, enabled: true }), /不属于/);
+  fake.missing = false; fake.sourcePath = path.join(root, "source-missing.md");
+  const writes = fake.calls.filter((call) => call.method === "skills/config/write").length;
+  await assert.rejects(service.setSkillEnabled({ cwd: root, path: fake.sourcePath, enabled: true }), /不存在或不可访问/);
+  assert.equal(fake.calls.filter((call) => call.method === "skills/config/write").length, writes);
+  fake.sourcePath = root;
+  await assert.rejects(service.setSkillEnabled({ cwd: root, path: root, enabled: true }), /必须是文件/);
+});
+
+test("技能写入须为实际内置引擎且独立目录一致，伪managed选项不能授权外部客户端", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-toggle-boundary-"));
+  const managedCodexHome = path.join(root, "managed");
+  const options = { namespace: "codex-managed" as const, managedCodexHome };
+  const runtime = { source: "bundled", platform: process.platform, arch: process.arch,
+    executablePath: path.join(root, "fixture-codex"), codexHome: managedCodexHome, version: "0.160.0" };
+  for (const actual of [undefined, { ...runtime, source: "external" }, { ...runtime, codexHome: path.join(root, "other-home") },
+    { ...runtime, codexHome: "relative-home" }]) {
+    const fake = Object.assign(new FakeClient(), { runtime: actual });
+    const service = new ConversationService(path.join(root, randomUUID()), fake as unknown as CodexConversationClient, undefined, options);
+    assert.equal((await service.skillInventory(root)).configWritable, false);
+    fake.calls = [];
+    await assert.rejects(service.setSkillEnabled({ cwd: root, path: path.join(root, "SKILL.md"), enabled: false }), /仅支持读取/);
+    assert.equal(fake.calls.length, 0);
+  }
+  const fake = Object.assign(new FakeClient(), { runtime: { ...runtime, codexHome: path.join(root, "managed", "child", "..") } });
+  const service = new ConversationService(path.join(root, "normalized"), fake as unknown as CodexConversationClient, undefined, options);
+  assert.equal((await service.skillInventory(root)).configWritable, true);
+});
+
+test("发送技能强制刷新授权清单，陈旧缓存启用而刷新禁用时不启动回合", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-stale-cache-"));
+  const skill = { name: "fixture", description: "fixture", path: path.join(root, "SKILL.md") };
+  class CachedClient extends FakeClient {
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method !== "skills/list") return super.request<T>(method, params);
+      this.calls.push({ method, params });
+      return { data: [{ cwd: root, skills: [{ ...skill, enabled: params.forceReload !== true }], errors: [] }] } as T;
+    }
+  }
+  const fake = new CachedClient(); fake.cwd = root;
+  const service = new ConversationService(path.join(root, "app"), fake as unknown as CodexConversationClient);
+  assert.equal((await service.skills(root))[0]?.enabled, true);
+  fake.calls = [];
+  await assert.rejects(service.startTurn("thread-1", { text: "测试", skillPaths: [{ name: skill.name, path: skill.path }] }), /不属于此会话/);
+  assert.deepEqual(fake.calls.find((call) => call.method === "skills/list")?.params, { cwds: [root], forceReload: true });
+  assert.equal(fake.calls.some((call) => call.method === "turn/start" || call.method === "thread/resume"), false);
+});
+
 async function conversationEchoFixture(root: string) {
   const home = path.join(root, "echo-home"); const source = path.join(home, "Echo", "config", "AGENTS.md");
   await fs.mkdir(path.dirname(source), { recursive: true });
@@ -625,7 +731,7 @@ test("原生技能清单保留来源、状态与错误，同路径首项保持�
   const errors = [{ path: "/tmp/broken/SKILL.md", message: "格式错误" }];
   fake.skillsResponse = { data: [{ cwd: "/other", skills: [], errors: [] }, { cwd: "/tmp", skills: [skill, { ...skill, enabled: true }, other], errors }] };
   const inventory = await service.skillInventory("/tmp", true);
-  assert.deepEqual({ ...inventory, skills: inventory.skills.map(({ identity, ...entry }) => entry) }, { cwd: "/tmp", skills: [skill, other], errors });
+  assert.deepEqual({ ...inventory, skills: inventory.skills.map(({ identity, ...entry }) => entry) }, { cwd: "/tmp", skills: [skill, other], errors, configWritable: false });
   assert.ok(inventory.skills.every((entry) => entry.identity));
   assert.deepEqual(fake.calls[0], { method: "skills/list", params: { cwds: ["/tmp"], forceReload: true } });
   const listed = await service.skills("/tmp");

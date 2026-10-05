@@ -25,6 +25,7 @@ import { createCodexAccountRouter } from "./routes/codex-account.js";
 import { localSessionGuard } from "./local-session.js";
 import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-package.js";
 import { createEchoRouter } from "./routes/echo.js";
+import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
@@ -143,7 +144,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSystemRouter(svc));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
-  api.route("/", createEchoRouter(echoRulePackages, authorization));
+  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined)));
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));

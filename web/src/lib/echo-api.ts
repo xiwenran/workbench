@@ -1,5 +1,7 @@
 import type { EchoRulePackage, EchoRuleStatus, EchoRuleSourceCheck } from "@core/echo-rule-package.js";
 export type { EchoRuleSourceCheck } from "@core/echo-rule-package.js";
+import type { EchoRuntimeStatus } from "@core/echo-runtime-status.js";
+export type { EchoRuntimeStatus } from "@core/echo-runtime-status.js";
 
 async function request<T>(method: string, action: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/echo/${action}`, {
@@ -15,6 +17,7 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
 }
 
 export const echoApi = {
+  runtimeStatus: (cwd: string) => request<EchoRuntimeStatus>("POST", "runtime-status", { cwd }),
   status: () => request<EchoRuleStatus>("GET", "status"),
   readSource: () => request<EchoRuleStatus>("POST", "read-source", {}),
   checkSource: () => request<EchoRuleSourceCheck>("POST", "check-source", {}),

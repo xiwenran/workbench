@@ -6,17 +6,16 @@ import { knowledgeApi, type KnowledgeConnection, type KnowledgeStatus } from "..
 import { workbenchApi } from "../lib/workbench-api.js";
 import { KnowledgeLibraryPanel } from "./KnowledgeLibraryPanel.js";
 
-test("知识库设置显式选库、范围与开启，检索和预览只读，显示失败和截断，移出不改原库", async () => {
+test("知识库设置仅配置连接与授权，业务浏览转至知识管理，移出不改原库", async () => {
   const original = { ...knowledgeApi };
   const originalPick = workbenchApi.pickProjectDirectory;
   const calls: string[] = [];
   const saved: KnowledgeConnection[] = [];
   let status: KnowledgeStatus = { configured: false, connection: null, health: { ok: false } };
-  let fail = false;
   knowledgeApi.status = async () => { calls.push("status"); return status; };
   knowledgeApi.register = async (connection) => { saved.push(connection); status = { configured: true, connection, health: { ok: true } }; return status; };
   knowledgeApi.remove = async () => { calls.push("remove"); return { configured: false, connection: null, health: { ok: false } }; };
-  knowledgeApi.search = async (query) => { calls.push(`search:${query}`); if (fail) throw new Error("搜索目录不可读"); return { results: [{ path: "项目/图言/说明.md", name: "说明.md", snippet: "匹配正文" }], scanned: 50, truncated: true }; };
+  knowledgeApi.search = async () => { throw new Error("设置不应触发搜索"); };
   knowledgeApi.list = async (directory) => { calls.push(`list:${directory}`); return { entries: [{ path: "项目/图言/说明.md", name: "说明.md", type: "file" }], scanned: 1, truncated: false }; };
   knowledgeApi.read = async (path) => { calls.push(`read:${path}`); return { path, name: "说明.md", content: "# 原文\n<script>不可执行</script>", size: 42, modifiedAt: "2026-10-04T01:00:00Z" }; };
   workbenchApi.pickProjectDirectory = async () => { calls.push("pick"); return { path: "/fixture/vault" }; };
@@ -52,14 +51,9 @@ test("知识库设置显式选库、范围与开启，检索和预览只读，�
     const toggle = field("开启只读连接");
     await act(async () => { toggle.checked = true; toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
     assert.equal(saved.length, 1); await submit(0); assert.equal(saved[1]?.enabled, true);
-    await input("搜索知识库内容", "匹配"); await submit(1);
-    assert.ok(calls.includes("search:匹配")); assert.match(host.textContent!, /结果不完整/);
-    await act(async () => (host.querySelector(".knowledge-library-panel__entry") as HTMLButtonElement).click());
-    assert.equal(host.querySelector("code")?.textContent, "# 原文\n<script>不可执行</script>"); assert.equal(host.querySelector("script"), null);
-    assert.equal(host.querySelector('[aria-label="知识库只读预览"] textarea'), null);
-    fail = true; await submit(1); assert.match(host.querySelector('[role="alert"]')!.textContent!, /搜索目录不可读/);
-    assert.equal(host.querySelector('[aria-label="知识库只读预览"]'), null);
-    await act(async () => button("浏览 项目/图言").click()); assert.ok(calls.includes("list:项目/图言"));
+    assert.equal(host.querySelector('[aria-label="搜索知识库内容"]'), null);
+    assert.match(host.textContent!, /搜索与阅读请使用左侧「知识管理」/);
+    assert.equal(calls.some((call) => /^(?:list|read|search):/.test(call)), false);
     await act(async () => button("移出连接").click()); assert.ok(calls.includes("remove"));
     assert.match(host.textContent!, /原库文件保持原样/); assert.equal(field("允许读取的相对目录").value, "");
     assert.equal(field("开启只读连接").checked, false);

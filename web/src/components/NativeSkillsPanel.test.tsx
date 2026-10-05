@@ -7,18 +7,30 @@ import { NativeSkillsPanel } from "./NativeSkillsPanel.js";
 import type { BootstrapState } from "../shared/contracts.js";
 
 test("技能管理保留状态、读取错误与依赖声明，刷新失败不假空，登记不进入原生清单", async () => {
-  const original = { skills: conversationApi.skills, registrations: conversationApi.skillRegistrations, register: conversationApi.registerSkill, remove: conversationApi.removeSkillRegistration };
+  const original = { skills: conversationApi.skills, registrations: conversationApi.skillRegistrations, register: conversationApi.registerSkill, remove: conversationApi.removeSkillRegistration, toggle: conversationApi.setSkillEnabled };
   const reads: Array<[string, boolean | undefined]> = [];
   let fail = false;
+  let writable = false;
+  let enabled = false;
+  let toggleFailure = false;
+  let releaseToggle!: () => void;
+  const writes: Array<Parameters<typeof conversationApi.setSkillEnabled>[0]> = [];
   const longDescription = "详细说明。".repeat(40);
   conversationApi.skills = async (cwd, forceReload) => {
     reads.push([cwd, forceReload]);
     if (fail) throw new Error("连接中断");
-    return { cwd, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
-      { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled: false, identity: { status: "checked", sourceKey: "user", contentHash: "same" } },
+    return { cwd, configWritable: writable, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
+      { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled, identity: { status: "checked", sourceKey: "user", contentHash: "same" } },
       { name: "同名", description: "一个技能", path: "/skills/alias/SKILL.md", scope: "user", enabled: true, identity: { status: "checked", sourceKey: "alias", contentHash: "same" } },
       { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", identity: { status: "checked", sourceKey: "repo", contentHash: "different" }, dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
     ] };
+  };
+  conversationApi.setSkillEnabled = async (input) => {
+    writes.push(input);
+    await new Promise<void>((resolve) => { releaseToggle = resolve; });
+    if (toggleFailure) throw new Error("原生策略覆盖");
+    enabled = input.enabled;
+    return conversationApi.skills(input.cwd, true);
   };
   conversationApi.skillRegistrations = async () => ({ registrations: [{ name: "仅登记", path: "/skills/not-found/SKILL.md", source: "用户提供", version: "v1" }] });
   const removed: string[] = [];
@@ -83,6 +95,27 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.match(native.textContent ?? "", /共 3 项，显示 0 项/);
     await searchFor("");
     assert.equal(reads.length, 1);
+    const toggleButton = () => native.querySelector('[aria-label="启用技能 /skills/user/SKILL.md"]') as HTMLButtonElement;
+    assert.equal(toggleButton().disabled, true);
+    assert.match(native.textContent ?? "", /当前连接只读/);
+    writable = true;
+    await act(async () => ([...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!).click());
+    await act(async () => toggleButton().click());
+    assert.deepEqual(writes, [{ cwd: "/project", path: "/skills/user/SKILL.md", enabled: true }]);
+    assert.ok([...native.querySelectorAll("button")].every((button) => button.disabled));
+    assert.equal((native.querySelector("select") as HTMLSelectElement).disabled, true);
+    assert.match(native.textContent ?? "", /正在更新/);
+    assert.equal(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'), null);
+    await act(async () => toggleButton().click());
+    assert.equal(writes.length, 1);
+    await act(async () => releaseToggle());
+    assert.ok(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'));
+    assert.equal((native.querySelector('[aria-label="启用技能 /skills/repo/SKILL.md"]') as HTMLButtonElement).disabled, true);
+    toggleFailure = true;
+    await act(async () => (native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]') as HTMLButtonElement).click());
+    await act(async () => releaseToggle());
+    assert.match(native.textContent ?? "", /技能启停失败：原生策略覆盖/);
+    assert.ok(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'));
     fail = true;
     const refresh = [...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!;
     await act(async () => refresh.click());
@@ -108,5 +141,6 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     conversationApi.skillRegistrations = original.registrations;
     conversationApi.registerSkill = original.register;
     conversationApi.removeSkillRegistration = original.remove;
+    conversationApi.setSkillEnabled = original.toggle;
   }
 });

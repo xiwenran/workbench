@@ -1,0 +1,84 @@
+import fs from "node:fs/promises";
+import { constants } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+export const KNOWLEDGE_WORKFLOW_RULES = [
+  { id: "obsidian-capture", name: "目录、模板与记录", purpose: "了解知识库结构、记录模板与确认写入流程。" },
+  { id: "obsidian-intake", name: "资料分流与草稿", purpose: "判断资料去向，准备草稿、去重与关联建议。" },
+  { id: "obsidian-wiki", name: "收件箱沉淀", purpose: "按新建、追加、链接或舍弃整理已选资料。" },
+  { id: "obsidian-lint", name: "知识库巡检", purpose: "检查链接、孤立页与基础内容质量。" },
+  { id: "obsidian-radar", name: "主动发现", purpose: "按信源与画像发现资料，了解分层能力与依赖。" }
+] as const;
+export type KnowledgeWorkflowId = typeof KNOWLEDGE_WORKFLOW_RULES[number]["id"];
+export interface KnowledgeWorkflowRule {
+  id: KnowledgeWorkflowId;
+  name: string;
+  purpose: string;
+  sourcePath: string;
+  readable: boolean;
+  execution: "pending";
+  sha256?: string;
+  bytes?: number;
+  error?: string;
+}
+export interface KnowledgeWorkflowDocument extends KnowledgeWorkflowRule { content: string }
+export const KNOWLEDGE_RULE_MAX_BYTES = 256 * 1024;
+export class KnowledgeWorkflowRuleError extends Error {
+  constructor(message: string, readonly code: string, readonly status: 400 | 403 | 404 | 413 | 500) { super(message); }
+}
+const forbidden = (part: string) => /^(?:\.?hooks?(?:[._-].*)?|\.ssh|\.git|\.env(?:\..*)?)$/i.test(part) ||
+  /credentials|secrets/i.test(part) || /^(?:token|auth)(?:[.-]|$)/i.test(part) || /\.(?:key|pem)$/i.test(part);
+
+/** 固定五个流程来源，仅读取原规则；不执行脚本或连接私人知识库。 */
+export class KnowledgeWorkflowRules {
+  constructor(private readonly skillRoot = path.join(os.homedir(), ".codex", "skills")) {}
+  private definition(id: unknown) {
+    const rule = KNOWLEDGE_WORKFLOW_RULES.find((rule) => rule.id === id);
+    if (!rule) throw new KnowledgeWorkflowRuleError("未知知识流程，只支持已登记的五个规则来源", "UNKNOWN_WORKFLOW", 400);
+    return rule;
+  }
+  private async source(id: unknown): Promise<KnowledgeWorkflowDocument> {
+    const rule = this.definition(id);
+    const sourcePath = path.join(this.skillRoot, rule.id, "SKILL.md");
+    try {
+      const resolved = await fs.realpath(sourcePath);
+      if (path.basename(resolved) !== "SKILL.md" || resolved.split(path.sep).some(forbidden)) {
+        throw new KnowledgeWorkflowRuleError("规则来源指向敏感或操作钩子目录，已拒绝读取", "RULE_PATH_FORBIDDEN", 403);
+      }
+      const file = await fs.open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile()) throw new KnowledgeWorkflowRuleError("规则来源必须是普通文件", "RULE_FILE_INVALID", 400);
+        if (stat.size > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("规则文件超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
+        const buffer = Buffer.alloc(KNOWLEDGE_RULE_MAX_BYTES + 1);
+        let bytes = 0;
+        while (bytes < buffer.length) {
+          const read = await file.read(buffer, bytes, buffer.length - bytes, null);
+          if (!read.bytesRead) break;
+          bytes += read.bytesRead;
+        }
+        if (bytes > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("规则文件超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
+        const raw = buffer.subarray(0, bytes);
+        let content: string;
+        try { content = new TextDecoder("utf-8", { fatal: true }).decode(raw); }
+        catch { throw new KnowledgeWorkflowRuleError("规则文件不是有效 UTF-8 文本", "RULE_CONTENT_INVALID", 400); }
+        if (!/^---\r?\n[\s\S]+?\r?\n---(?:\r?\n|$)/.test(content)) throw new KnowledgeWorkflowRuleError("规则文件缺少有效的技能说明头", "RULE_CONTENT_INVALID", 400);
+        return { ...rule, sourcePath, readable: true, execution: "pending", bytes, sha256: createHash("sha256").update(raw).digest("hex"), content };
+      } finally { await file.close(); }
+    } catch (error) {
+      if (error instanceof KnowledgeWorkflowRuleError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new KnowledgeWorkflowRuleError("原规则文件不存在", "RULE_MISSING", 404);
+      throw new KnowledgeWorkflowRuleError("原规则文件无法读取，请检查来源与本机权限", "RULE_UNREADABLE", 500);
+    }
+  }
+  async list(): Promise<{ rules: KnowledgeWorkflowRule[] }> {
+    const rules = await Promise.all(KNOWLEDGE_WORKFLOW_RULES.map(async (rule) => {
+      try { const { content: _, ...metadata } = await this.source(rule.id); return metadata; }
+      catch (error) { return { ...rule, sourcePath: path.join(this.skillRoot, rule.id, "SKILL.md"), readable: false, execution: "pending" as const, error: error instanceof Error ? error.message : "规则读取失败" }; }
+    }));
+    return { rules };
+  }
+  read(id: unknown): Promise<KnowledgeWorkflowDocument> { return this.source(id); }
+}

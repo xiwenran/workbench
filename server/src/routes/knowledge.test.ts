@@ -6,6 +6,8 @@ import path from "node:path";
 import { Hono } from "hono";
 import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
 import { createKnowledgeRouter } from "./knowledge.js";
+import { KnowledgeWorkflowRules } from "../../../packages/core/src/knowledge-workflow-rules.js";
+import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
 
 test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/读取/取消", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-router-")));
@@ -28,4 +30,81 @@ test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/
   assert.equal((await req("list")).status, 400);
   const remove = await req("remove", "DELETE"); assert.equal(remove.status, 200); assert.equal((await remove.json()).configured, false);
   assert.equal((await req("status")).status, 200);
+});
+
+test("新库接口分开预览和创建、严格字段与鉴权、冲突和部分创建返回实际清单", async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-init-router-"));
+  const calls: unknown[] = []; let failure: Error | undefined;
+  const initializer = {
+    plan: async (input: unknown) => { calls.push(["plan", input]); return { target: "/fixture/new", directories: [], files: [], previewHash: "a".repeat(64), sourceHash: "b".repeat(64) }; },
+    create: async (input: unknown) => { calls.push(["create", input]); if (failure) throw failure; return { target: "/fixture/new", createdDirectories: [], createdFiles: ["README.md"] }; }
+  } as unknown as KnowledgeInitializer;
+  const app = createKnowledgeRouter(new KnowledgeLibrary(path.join(temp, "app")), { port: 1234, sessionToken: "fixture" }, new KnowledgeWorkflowRules(path.join(temp, "skills")), initializer);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const req = (operation: string, body: unknown, extra = {}) => app.request(`http://localhost/knowledge/initialize/${operation}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+  const planInput = { parentDirectory: "/fixture", name: "new" }; const createInput = { ...planInput, expectedPreviewHash: "a".repeat(64) };
+  assert.equal((await app.request("http://localhost/knowledge/initialize/create", { method: "POST", body: JSON.stringify(createInput) })).status, 401);
+  assert.equal((await req("create", createInput, { origin: "https://other.example" })).status, 403); assert.equal(calls.length, 0);
+  for (const body of [null, [], { ...planInput, path: "/arbitrary" }, { ...planInput, name: false }, { ...planInput, expectedPreviewHash: "a".repeat(64) }]) assert.equal((await req("plan", body)).status, 400);
+  for (const body of [planInput, { ...createInput, expectedPreviewHash: "wrong" }, { ...createInput, arbitrary: true }]) assert.equal((await req("create", body)).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await req("plan", planInput)).status, 200); assert.deepEqual(calls, [["plan", planInput]]);
+  assert.equal((await req("create", createInput)).status, 200); assert.deepEqual(calls.at(-1), ["create", createInput]);
+  failure = new KnowledgeInitializerError("预览已变化", "PREVIEW_CHANGED"); assert.equal((await req("create", createInput)).status, 409);
+  failure = new KnowledgeInitializerError("目标已存在", "TARGET_EXISTS"); assert.equal((await req("create", createInput)).status, 409);
+  failure = new KnowledgeInitializerError("部分创建", "CREATE_FAILED", ["/fixture/new/README.md"], "/fixture/new");
+  const partial = await req("create", createInput); assert.equal(partial.status, 500);
+  assert.deepEqual(await partial.json(), { error: "部分创建", code: "CREATE_FAILED", partialCreatedPaths: ["/fixture/new/README.md"], target: "/fixture/new" });
+  assert.equal((await app.request("http://localhost/knowledge/initialize/create", { headers })).status, 404);
+});
+
+test("真实新库API在隔离目录先零写入预览再创建，清单匹配且不自动登记连接", async () => {
+  const parentDirectory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-init-api-roundtrip-")));
+  const sourcePath = path.join(parentDirectory, "SKILL.md");
+  const source = ["## 目录结构", "", "```", ...["想法库", "选题库", "来源资料", "关于我", "项目/{项目名}", "方案", "复盘", "分享", "认知", "决策", "操作", "_templates"].map((directory) => `${directory}/ → 基础目录`), "```", "",
+    "## Step 1：识别记录类型", "| standard-doc | 文档 | plan | `规范` |", "", "### 2a — Frontmatter", "```yaml", "---", "title: <标题>", "date: <日期>", "type: <类型>", "project: <项目>", "tags: []", "status: draft", "---", "```", "",
+    "### 2b — 正文（按类型）", "**project-update**：", "```markdown", "## 本次更新内容", "<内容>", "## 技术决策", "<决策>", "## 下一步计划", "<计划>", "```", "", "**project-pitfall**（追加格式）：", "未授权正文样例"].join("\n");
+  await fs.writeFile(sourcePath, source);
+  const library = new KnowledgeLibrary(path.join(parentDirectory, "app"));
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, new KnowledgeWorkflowRules(path.join(parentDirectory, "skills")), new KnowledgeInitializer(sourcePath));
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const input = { parentDirectory, name: "隔离基础库" };
+  const req = (operation: string, body: unknown) => app.request(`http://localhost/knowledge/initialize/${operation}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const before = await fs.readdir(parentDirectory);
+  const previewResponse = await req("plan", input); assert.equal(previewResponse.status, 200);
+  const plan = await previewResponse.json(); assert.deepEqual(await fs.readdir(parentDirectory), before);
+  assert.equal(plan.target, path.join(parentDirectory, input.name)); assert.ok(plan.files.length > 0);
+  const resultResponse = await req("create", { ...input, expectedPreviewHash: plan.previewHash }); assert.equal(resultResponse.status, 200);
+  const result = await resultResponse.json();
+  assert.deepEqual(result.createdFiles, plan.files.map((file: { path: string }) => file.path));
+  assert.deepEqual(result.createdDirectories, plan.directories);
+  for (const file of plan.files) {
+    const actual = await fs.readFile(path.join(plan.target, file.path), "utf8"); assert.equal(actual, file.content);
+    assert.doesNotMatch(actual, /未授权正文样例|\/Users\//);
+  }
+  assert.equal((await library.status()).configured, false);
+  assert.equal((await req("create", { ...input, expectedPreviewHash: plan.previewHash })).status, 409);
+  assert.equal(await fs.readFile(sourcePath, "utf8"), source);
+});
+
+test("规则来源接口鉴权、固定id懒读、缺失逐项展示，知识库未连接仍可查看规则", async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rule-router-"));
+  const skillRoot = path.join(temp, "skills"); const source = path.join(skillRoot, "obsidian-capture", "SKILL.md");
+  await fs.mkdir(path.dirname(source), { recursive: true }); await fs.writeFile(source, "---\nname: fixture\n---\n仅隔离规则正文");
+  const app = createKnowledgeRouter(new KnowledgeLibrary(path.join(temp, "appData")), { port: 1234, sessionToken: "fixture" }, new KnowledgeWorkflowRules(skillRoot));
+  const headers = { cookie: "tuyan_session_1234=fixture" };
+  const req = (route: string, extra = {}) => app.request(`http://localhost/knowledge/${route}`, { headers: { ...headers, ...extra } });
+  assert.equal((await app.request("http://localhost/knowledge/workflow-rules")).status, 401);
+  assert.equal((await req("workflow-rules", { origin: "https://other.example" })).status, 403);
+  assert.equal((await req("status").then((response) => response.json())).configured, false);
+  const listing = await req("workflow-rules"); assert.equal(listing.headers.get("cache-control"), "no-store");
+  const metadata = await listing.json(); assert.equal(metadata.rules.length, 5); assert.equal(metadata.rules[0].readable, true);
+  assert.equal(JSON.stringify(metadata).includes("仅隔离规则正文"), false);
+  assert.equal((await req("workflow-rules/obsidian-capture").then((response) => response.json())).content, "---\nname: fixture\n---\n仅隔离规则正文");
+  assert.equal((await req("workflow-rules/unknown")).status, 400);
+  assert.equal((await req("workflow-rules/obsidian-capture?path=/arbitrary/SKILL.md")).status, 400);
+  assert.equal((await req("workflow-rules?path=/arbitrary/SKILL.md")).status, 400);
+  assert.equal((await req("workflow-rules/obsidian-wiki")).status, 404);
+  assert.equal((await app.request("http://localhost/knowledge/workflow-rules/obsidian-capture", { method: "PUT", headers })).status, 404);
+  assert.equal(await fs.readFile(source, "utf8"), "---\nname: fixture\n---\n仅隔离规则正文");
 });

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import path from "node:path";
 import { streamSSE } from "hono/streaming";
 import { localSessionGuard } from "../local-session.js";
-import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, InvalidSkillRegistrationError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
+import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, InvalidSkillRegistrationError, InvalidSkillConfigError, SkillConfigReadOnlyError, SkillConfigVerificationError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
 import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 import { SourceCodexSessionError } from "../../../packages/core/src/source-codex-session-store.js";
@@ -75,6 +75,17 @@ export function createConversationsRouter(
   app.get("/conversations/skill-registrations", async (c) => {
     try { return c.json({ registrations: await service.listSkillRegistrations() }); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "技能登记读取失败" }, 500); }
+  });
+
+  app.post("/conversations/skills/config", async (c) => {
+    let body: unknown;
+    try { body = await c.req.json(); } catch { return c.json({ error: "技能启停请求必须是有效 JSON" }, 400); }
+    try { return c.json(await service.setSkillEnabled(body)); }
+    catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : "技能启停失败" },
+        error instanceof InvalidSkillConfigError || error instanceof InvalidWorkspaceDirectoryError ? 400 :
+        error instanceof SkillConfigReadOnlyError ? 403 : error instanceof SkillConfigVerificationError ? 409 : 500);
+    }
   });
 
   for (const method of ["post", "delete"] as const) {

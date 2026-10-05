@@ -66,6 +66,9 @@ function imageType(bytes: Buffer): string | undefined {
 export class InvalidConversationPreferencesError extends Error {}
 export class InvalidWorkspaceDirectoryError extends Error {}
 export class InvalidSkillRegistrationError extends Error {}
+export class InvalidSkillConfigError extends Error {}
+export class SkillConfigReadOnlyError extends Error {}
+export class SkillConfigVerificationError extends Error {}
 
 function skillRegistration(value: unknown): RegisteredSkill {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidSkillRegistrationError("技能登记必须是对象");
@@ -815,7 +818,7 @@ export class ConversationService {
       if (skills.length) {
         const cwd = current.thread.cwd;
         if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("无法确认会话工作目录，拒绝附加 Skill");
-        const available = await this.skills(cwd);
+        const available = (await this.#skillInventory(cwd, true, false)).skills;
         const selected = new Set<string>();
         for (const skill of skills) {
           if (!skill || typeof skill.name !== "string" || typeof skill.path !== "string" ||
@@ -896,7 +899,44 @@ export class ConversationService {
   }
 
   async skillInventory(cwd: string, forceReload = false): Promise<NativeSkillsResult> {
-    return this.#skillInventory(cwd, forceReload, true);
+    return { ...await this.#skillInventory(cwd, forceReload, true), configWritable: this.#canWriteSkillConfig() };
+  }
+
+  #canWriteSkillConfig(): boolean {
+    const runtime = this.client.runtime;
+    return this.options.namespace === "codex-managed" &&
+      !!this.options.managedCodexHome && path.isAbsolute(this.options.managedCodexHome) &&
+      runtime?.source === "bundled" && path.isAbsolute(runtime.codexHome) &&
+      path.normalize(runtime.codexHome) === path.normalize(this.options.managedCodexHome);
+  }
+
+  #skillConfigBusy = false;
+  async setSkillEnabled(value: unknown): Promise<NativeSkillsResult> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidSkillConfigError("技能启停必须是对象");
+    const input = value as Record<string, unknown>;
+    if (Object.keys(input).some((key) => !["cwd", "path", "enabled"].includes(key)) ||
+        typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) ||
+        typeof input.path !== "string" || !path.isAbsolute(input.path) || typeof input.enabled !== "boolean") {
+      throw new InvalidSkillConfigError("技能启停需要绝对工作目录、原生技能绝对路径与布尔启用状态");
+    }
+    if (!this.#canWriteSkillConfig()) throw new SkillConfigReadOnlyError("当前连接仅支持读取技能；启停需要图言内置引擎");
+    if (this.#skillConfigBusy) throw new SkillConfigVerificationError("正在更新技能状态，请稍后重试");
+    this.#skillConfigBusy = true;
+    try {
+      const before = await this.#skillInventory(input.cwd, true, false);
+      if (!before.skills.some((skill) => skill.path === input.path)) throw new InvalidSkillConfigError("技能路径不属于当前工作目录的原生清单");
+      let source;
+      try { source = await fs.stat(input.path); }
+      catch { throw new InvalidSkillConfigError("技能源文件不存在或不可访问，请刷新清单"); }
+      if (!source.isFile()) throw new InvalidSkillConfigError("技能源路径必须是文件");
+      const written = await this.client.request<{ effectiveEnabled: boolean }>("skills/config/write", { path: input.path, enabled: input.enabled });
+      const after = await this.skillInventory(input.cwd, true);
+      const effective = after.skills.find((skill) => skill.path === input.path)?.enabled;
+      if (written?.effectiveEnabled !== input.enabled || effective !== input.enabled) {
+        throw new SkillConfigVerificationError("技能状态未按请求生效，可能受原生策略覆盖或来源变化影响；请刷新查看有效状态");
+      }
+      return after;
+    } finally { this.#skillConfigBusy = false; }
   }
 
   // 回合授权只核对原生清单，不为发送重复读取全部技能正文。

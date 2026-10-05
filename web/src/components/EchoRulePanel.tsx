@@ -1,14 +1,37 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EchoRulePackage, EchoRuleStatus } from "@core/echo-rule-package.js";
-import { echoApi, type EchoRuleSourceCheck } from "../lib/echo-api.js";
+import { echoApi, type EchoRuleSourceCheck, type EchoRuntimeStatus } from "../lib/echo-api.js";
 
-export function EchoRulePanel() {
+const trustLabels = { managed: "托管信任", trusted: "已信任", untrusted: "未信任", modified: "内容已变化", unknown: "未知" };
+const eventLabels: Record<string, string> = { preToolUse: "使用工具前", permissionRequest: "请求权限时", postToolUse: "使用工具后", preCompact: "压缩上下文前", postCompact: "压缩上下文后", sessionStart: "会话开始", sessionEnd: "会话结束", userPromptSubmit: "提交消息时", subagentStart: "子任务开始", subagentStop: "子任务结束", stop: "回复结束", interrupt: "任务中断" };
+export function EchoRulePanel({ directories = [] }: { directories?: { cwd: string; name: string }[] }) {
   const [status, setStatus] = useState<EchoRuleStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<EchoRuleSourceCheck | null>(null);
   const [pack, setPack] = useState<EchoRulePackage | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [cwd, setCwd] = useState(directories[0]?.cwd ?? "");
+  const [runtime, setRuntime] = useState<EchoRuntimeStatus | null>(null);
+  const [runtimeBusy, setRuntimeBusy] = useState(false);
+  const [runtimeError, setRuntimeError] = useState("");
+  const runtimeSequence = useRef(0);
+  const availableCwd = directories.some((directory) => directory.cwd === cwd) ? cwd : "";
+  useEffect(() => {
+    ++runtimeSequence.current; setRuntime(null); setRuntimeError(""); setRuntimeBusy(false);
+    return () => { ++runtimeSequence.current; };
+  }, [availableCwd]);
+  async function inspectRuntime() {
+    if (!availableCwd || runtimeBusy) return;
+    const sequence = ++runtimeSequence.current;
+    setRuntimeBusy(true); setRuntimeError(""); setRuntime(null);
+    try {
+      const result = await echoApi.runtimeStatus(availableCwd);
+      if (sequence === runtimeSequence.current) setRuntime(result);
+    } catch (reason) {
+      if (sequence === runtimeSequence.current) setRuntimeError(reason instanceof Error ? reason.message : String(reason));
+    } finally { if (sequence === runtimeSequence.current) setRuntimeBusy(false); }
+  }
 
   useEffect(() => {
     let active = true;
@@ -54,7 +77,7 @@ export function EchoRulePanel() {
       在新创作会话使用通用规则
     </label>
     {!snapshot && <p className="muted">成功读取有效版本后才能开启。关闭时继续使用原有 Codex 行为。</p>}
-    <p className="muted">当前仅将通用核用于新创作会话；已有会话保留绑定的版本。内容做图与文字工作流继续使用各自合同，未载入此包。桌面 Hook、接单和派发机制尚未接线，此开关不代表规则全部生效或形成机械防线。</p>
+    <p className="muted">当前仅将通用核用于新创作会话；已有会话保留绑定的版本。内容做图与文字工作流继续使用各自合同，未载入此包。接单和派发机制尚未接线，此开关不代表规则全部生效或形成机械防线。</p>
     {snapshot && <details open={expanded} onToggle={(event) => {
       const open = event.currentTarget.open; setExpanded(open);
       if (open && !displayedPack && !busy) void run(async () => setPack(await echoApi.package(snapshot.sha256)));
@@ -63,5 +86,29 @@ export function EchoRulePanel() {
       <p>运行时载入通用核字节范围：{snapshot.sections.commonKernel.startByte}–{snapshot.sections.commonKernel.endByte}（结束位置不含）。桌面机制字节范围：{snapshot.sections.desktopMechanism.startByte}–{snapshot.sections.desktopMechanism.endByte}，仅供查看。</p>
       {displayedPack ? <pre aria-label="Echo 版本全文"><code>{displayedPack.content}</code></pre> : <p className="muted">{busy ? "正在读取版本正文…" : "展开时读取已保存版本正文。"}</p>}
     </details>}
+    <section aria-label="执行检查（Hooks）">
+      <h3>执行检查（Hooks）</h3>
+      <p className="muted">原生发现与信任不等于已触发；完整 Echo 迁移仍在进行。此处只检查状态，不执行检查脚本或修改信任配置。</p>
+      <label className="field-label">工程／项目目录<select aria-label="执行检查目录" value={availableCwd} onChange={(event) => setCwd(event.target.value)}>
+        <option value="">选择工程或项目目录</option>
+        {directories.map((directory) => <option key={directory.cwd} value={directory.cwd}>{directory.name} · {directory.cwd}</option>)}
+      </select></label>
+      <button type="button" className="ghost-button" disabled={!availableCwd || runtimeBusy} onClick={() => void inspectRuntime()}>检查运行状态</button>
+      {!directories.length && <p className="muted">请先登记工程目录或创建项目。</p>}
+      {runtimeBusy && <p role="status">正在检查运行状态…</p>}
+      {runtimeError && <p role="alert">{runtimeError}</p>}
+      {runtime && <div aria-label="执行检查结果">
+        <p>检查目录：{runtime.cwd}</p>
+        {!runtime.hooks.length && <p>未发现原生执行检查。</p>}
+        {runtime.errors.map((entry, index) => <p role="alert" key={`error-${index}`}>错误：{entry.message} · {entry.path}</p>)}
+        {runtime.warnings.map((warning, index) => <p key={`warning-${index}`}>警告：{warning}</p>)}
+        {runtime.hooks.map((hook, index) => <article key={`${hook.sourcePath}-${hook.eventName}-${index}`}>
+          <h4>{eventLabels[hook.eventName] ?? hook.eventName}</h4>
+          <p>来源：{hook.sourcePath}（{hook.source}）</p>
+          <p>{hook.enabled ? "已启用" : "未启用"} · {hook.isManaged ? "托管检查" : "本地检查"} · 信任：{trustLabels[hook.trustStatus]}</p>
+          <details><summary>查看内容摘要</summary><code>{hook.currentHash}</code></details>
+        </article>)}
+      </div>}
+    </section>
   </section>;
 }

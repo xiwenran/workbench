@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import React, { act } from "react";
+import { parseHTML } from "linkedom";
+import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
+import { knowledgeApi } from "../lib/knowledge-api.js";
+import { KnowledgeLibraryBrowser } from "./KnowledgeLibraryBrowser.js";
+
+test("未配置不扫描，授权样例搜索阅读闭环保留来源且不写原库，错误不假空", async () => {
+  const original = { ...knowledgeApi };
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-browser-")));
+  const vault = path.join(temp, "vault"); const allowed = path.join(vault, "项目", "xhsbj");
+  await fs.mkdir(allowed, { recursive: true }); await fs.mkdir(path.join(vault, "private"));
+  const source = path.join(allowed, "样例.md"); const content = "# 样例\n关键词<script>不可执行</script>";
+  await fs.writeFile(source, content); await fs.writeFile(path.join(vault, "private", "隔离.md"), "关键词私人样例");
+  const library = new KnowledgeLibrary(path.join(temp, "app")); const calls: string[] = []; let fail = false;
+  let pending: Promise<unknown> = Promise.resolve();
+  knowledgeApi.status = () => { const value = library.status(); pending = value; return value; };
+  knowledgeApi.search = (query) => { calls.push(`search:${query}`); const value = fail ? Promise.reject(new Error("样例搜索失败")) : library.search(query); pending = value; return value; };
+  knowledgeApi.list = (directory) => { calls.push(`list:${directory}`); const value = library.list(directory); pending = value; return value; };
+  knowledgeApi.read = (relative) => { calls.push(`read:${relative}`); const value = library.read(relative); pending = value; return value; };
+  knowledgeApi.register = async () => { throw new Error("浏览器不能登记"); };
+  knowledgeApi.remove = async () => { throw new Error("浏览器不能移出连接"); };
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  let opened = 0;
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  try {
+    await act(async () => root.render(<KnowledgeLibraryBrowser onOpenSettings={() => { opened++; }} />));
+    await act(async () => { await pending; });
+    assert.match(host.textContent!, /尚未连接知识库.*允许读取的目录/); assert.deepEqual(calls, []);
+    assert.equal(host.querySelector('[aria-label="搜索知识库内容"]'), null);
+    await act(async () => button("打开设置").click()); assert.equal(opened, 1);
+    await library.register({ root: vault, allowedDirectories: ["项目/xhsbj"], enabled: true, readonly: true });
+    await act(async () => { button("刷新连接状态").click(); await pending; });
+    assert.match(host.textContent!, /来源：.*只读.*项目\/xhsbj/);
+    assert.deepEqual(calls, []);
+    const input = host.querySelector('[aria-label="搜索知识库内容"]') as HTMLInputElement;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "关键词"); input.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    const submit = () => act(async () => { host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); await pending.catch(() => undefined); });
+    await submit(); assert.deepEqual(calls, ["search:关键词"]);
+    assert.match(host.textContent!, /项目\/xhsbj\/样例.md/); assert.doesNotMatch(host.textContent!, /私人样例/);
+    await act(async () => { (host.querySelector(".knowledge-library-panel__entry") as HTMLButtonElement).click(); await pending; });
+    assert.equal(host.querySelector("code")?.textContent, content); assert.equal(host.querySelector("script"), null);
+    assert.equal(host.querySelector('[aria-label="知识库只读预览"] textarea'), null);
+    assert.ok(calls.includes("read:项目/xhsbj/样例.md"));
+    fail = true; await submit(); assert.match(host.querySelector('[role="alert"]')!.textContent!, /样例搜索失败/);
+    assert.equal(host.querySelector('[aria-label="知识库只读预览"]'), null);
+    await act(async () => { button("浏览 项目/xhsbj").click(); await pending; }); assert.ok(calls.includes("list:项目/xhsbj"));
+    await assert.rejects(library.read("private/隔离.md"), /已授权目录/);
+    assert.equal(await fs.readFile(source, "utf8"), content);
+    knowledgeApi.status = async () => { throw new Error("状态读取中断"); };
+    await act(async () => button("刷新连接状态").click());
+    assert.match(host.textContent!, /读取失败：状态读取中断/); assert.doesNotMatch(host.textContent!, /尚未连接知识库/);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); }
+});

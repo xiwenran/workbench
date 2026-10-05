@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { knowledgeApi, type KnowledgeDocument, type KnowledgeList, type KnowledgeSearch, type KnowledgeStatus } from "../lib/knowledge-api.js";
+import { knowledgeApi, type KnowledgeStatus } from "../lib/knowledge-api.js";
 import { workbenchApi } from "../lib/workbench-api.js";
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -10,16 +10,11 @@ export function KnowledgeLibraryPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [query, setQuery] = useState("");
-  const [listing, setListing] = useState<KnowledgeList | null>(null);
-  const [search, setSearch] = useState<KnowledgeSearch | null>(null);
-  const [document, setDocument] = useState<KnowledgeDocument | null>(null);
   const sequence = useRef(0);
 
   function applyStatus(next: KnowledgeStatus) {
     setStatus(next);
     setDraft({ root: next.connection?.root ?? "", directories: next.connection?.allowedDirectories.join("\n") ?? "", enabled: next.connection?.enabled ?? false });
-    setListing(null); setSearch(null); setDocument(null); setQuery("");
   }
   useEffect(() => {
     const id = ++sequence.current;
@@ -37,12 +32,10 @@ export function KnowledgeLibraryPanel() {
     finally { if (id === sequence.current) setBusy(false); }
   }
   const allowedDirectories = [...new Set(draft.directories.split(/\r?\n/).map((value) => value.trim()).filter(Boolean))];
-  const readable = Boolean(status?.connection?.enabled && status.health.ok);
-  const results = search?.results ?? listing?.entries ?? [];
-  const scan = search ?? listing;
 
   return <section className="knowledge-library-panel" aria-label="知识库设置">
     <p>连接本地 Obsidian 知识库，知识库工具仅读取允许目录中的 Markdown。原库保持只读，不复制正文，不自动上传或同步。</p>
+    <p className="muted">搜索与阅读请使用左侧「知识管理」入口。</p>
     <p className="muted">启用后，新建的创作会话可搜索、读取知识库。已有会话与导入会话暂不自动获得这些工具，需新建会话。</p>
     <p className="muted">目录范围仅约束知识库工具，无法限制 Codex 原生命令工具读取本地文件。</p>
     <p role="status">{status ? !status.configured ? "尚未连接知识库" : status.connection?.enabled ? "已开启只读连接" : "连接已保存，尚未开启" : error ? "连接状态未读取" : "正在读取连接状态…"}</p>
@@ -66,21 +59,5 @@ export function KnowledgeLibraryPanel() {
     </form>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
-    {readable && <section aria-label="知识库检索" className="knowledge-library-panel__browser">
-      <form className="knowledge-library-panel__search" onSubmit={(event) => { event.preventDefault(); if (!query.trim()) return; setSearch(null); setListing(null); setDocument(null); void run(async () => setSearch(await knowledgeApi.search(query.trim()))); }}>
-        <label className="field-label">搜索 Markdown 内容<input type="search" aria-label="搜索知识库内容" disabled={busy} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <button className="ghost-button" type="submit" disabled={busy || !query.trim()}>搜索</button>
-      </form>
-      <div className="knowledge-library-panel__actions">{status?.connection?.allowedDirectories.map((directory) => <button key={directory} className="ghost-button" disabled={busy} onClick={() => { setListing(null); setSearch(null); setDocument(null); void run(async () => setListing(await knowledgeApi.list(directory))); }}>浏览 {directory}</button>)}</div>
-      {busy && <p role="status">正在读取…</p>}
-      {scan && <p className="muted">扫描 {scan.scanned} 项，显示 {results.length} 项。{scan.truncated ? "已达到扫描或结果上限，结果不完整；请缩小允许目录或使用更具体的搜索词。" : ""}</p>}
-      <div className="knowledge-library-panel__results">{results.map((entry) => <button type="button" className="knowledge-library-panel__entry" key={entry.path} disabled={busy} onClick={() => {
-        setDocument(null);
-        if ("type" in entry && entry.type === "directory") { setListing(null); setSearch(null); void run(async () => setListing(await knowledgeApi.list(entry.path))); }
-        else void run(async () => setDocument(await knowledgeApi.read(entry.path)));
-      }}><strong>{entry.name}{"type" in entry && entry.type === "directory" ? " /" : ""}</strong><span>{entry.path}</span>{"snippet" in entry && <span>{entry.snippet}</span>}</button>)}</div>
-      {scan && !results.length && <p className="muted">未找到可读取的 Markdown。</p>}
-      {document && <article className="knowledge-library-panel__preview" aria-label="知识库只读预览"><h4>{document.name}</h4><p className="muted">{document.path} · {document.size} 字节 · {document.modifiedAt}</p><pre><code>{document.content}</code></pre></article>}
-    </section>}
   </section>;
 }

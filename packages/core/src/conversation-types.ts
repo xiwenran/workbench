@@ -120,6 +120,7 @@ export interface NativeSkill {
 
 export interface NativeSkillsResult {
   cwd: string;
+  configWritable?: boolean;
   skills: NativeSkill[];
   errors: Array<{ path: string; message: string }>;
 }

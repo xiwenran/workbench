@@ -6,6 +6,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { EchoRulePackageManager } from "../../../packages/core/src/echo-rule-package.js";
 import { createEchoRouter } from "./echo.js";
+import { EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
 
 test("Echo API沿session和origin gate，只显式读取固定来源，错误不静默成功", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-router-"));
@@ -25,4 +26,23 @@ test("Echo API沿session和origin gate，只显式读取固定来源，错误不
   const pack = await req(`package/${selected.snapshot.sha256}`); assert.equal(pack.status, 200); assert.match((await pack.json()).content, /桌面/);
   const check = await req("check-source", "POST", {}); assert.equal(check.status, 200); assert.equal((await check.json()).changed, false);
   assert.equal((await req("package/not-a-sha")).status, 400);
+});
+
+test("执行检查路由沿用 session/origin，仅 cwd 输入，空结果与不支持明确返回", async () => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "echo-hooks-router-"));
+  const manager = new EchoRulePackageManager(path.join(cwd, "appData"), path.join(cwd, "home"));
+  let calls = 0;
+  const runtime = new EchoRuntimeStatusService({ async request<T>() { ++calls; return { data: [{ cwd, hooks: [], errors: [], warnings: ["尚未配置"] }] } as T; } });
+  const app = new Hono(); app.route("/api", createEchoRouter(manager, { port: 1234, sessionToken: "session" }, runtime));
+  const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
+  const url = "http://localhost/api/echo/runtime-status";
+  assert.equal((await app.request(url, { method: "POST", body: JSON.stringify({ cwd }) })).status, 401);
+  assert.equal((await app.request(url, { method: "POST", headers: { ...headers, origin: "https://other.example" }, body: JSON.stringify({ cwd }) })).status, 403);
+  assert.equal(calls, 0);
+  assert.equal((await app.request(url, { method: "POST", headers, body: JSON.stringify({ cwd, command: "forbidden" }) })).status, 400);
+  const response = await app.request(url, { method: "POST", headers, body: JSON.stringify({ cwd }) });
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { cwd, hooks: [], errors: [], warnings: ["尚未配置"] }); assert.equal(calls, 1);
+  const old = new Hono(); old.route("/api", createEchoRouter(manager, { port: 1234, sessionToken: "session" }));
+  const unsupported = await old.request(url, { method: "POST", headers, body: JSON.stringify({ cwd }) });
+  assert.equal(unsupported.status, 503); assert.equal((await unsupported.json()).code, "MANAGED_CODEX_REQUIRED");
 });

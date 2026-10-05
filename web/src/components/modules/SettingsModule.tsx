@@ -22,7 +22,7 @@ type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
   { id: "echo", icon: "📖", name: "Echo 规则", desc: "读取来源、查看固定版本与使用范围" },
-  { id: "knowledge", icon: "📚", name: "知识库", desc: "连接本地知识库，检索与只读预览" },
+  { id: "knowledge", icon: "📚", name: "知识库", desc: "连接本地知识库，管理只读范围" },
   { id: "github", icon: "🔗", name: "GitHub 仓库", desc: "查看仓库，关联已登记的本地项目" },
   { id: "lark", icon: "☁️", name: "飞书连接", desc: "查看认证状态、权限与授权步骤" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
@@ -190,7 +190,10 @@ export function SettingsModule(props: {
             </section>
             </>
           ) : navSection === "echo" ? (
-            <EchoRulePanel />
+            <EchoRulePanel directories={Array.from(new Map([
+              ...props.workspaceDirectories.filter((directory) => directory.status === "available").map((directory) => [directory.cwd, { cwd: directory.cwd, name: directory.name }] as const),
+              ...(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => [project.path, { cwd: project.path, name: project.name }] as const)
+            ]).values())} />
           ) : navSection === "knowledge" ? (
             <KnowledgeLibraryPanel />
           ) : navSection === "github" ? (

@@ -59,7 +59,7 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     await act(async () => button("读取来源").click());
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /来源不可读.*上次成功读取/);
     assert.match(host.textContent!, new RegExp(hash));
-    assert.match(host.textContent!, /桌面 Hook、接单和派发机制尚未接线/);
+    assert.match(host.textContent!, /接单和派发机制尚未接线/);
     assert.match(host.textContent!, /内容做图与文字工作流/);
     status = { enabled: false, sourcePath: pack.sourcePath, snapshot: null, error: "版本包损坏" };
     await act(async () => root.render(<EchoRulePanel key="damaged" />));
@@ -71,5 +71,47 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     await act(async () => root.render(<EchoRulePanel key="disconnected" />));
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /状态连接中断/);
     assert.deepEqual(calls.slice(lastCallCount), ["failed-status"]);
+    echoApi.status = async () => ({ enabled: false, sourcePath: pack.sourcePath, snapshot: null });
+    let inspected = 0;
+    let hooksFailure = false;
+    echoApi.runtimeStatus = async (cwd) => {
+      ++inspected;
+      if (hooksFailure) throw new Error("当前入口没有内置引擎");
+      return { cwd, hooks: cwd === "/fixture/first" ? [{ eventName: "preToolUse", source: "project", sourcePath: "/fixture/first/hooks.json", enabled: true, isManaged: false, trustStatus: "unknown", currentHash: "hook-hash" }] : [], errors: [{ path: "hooks.json", message: "样例解析错误" }], warnings: ["样例警告"] };
+    };
+    const directories = [{ cwd: "/fixture/first", name: "工程一" }, { cwd: "/fixture/second", name: "项目二" }];
+    await act(async () => root.render(<EchoRulePanel key="hooks" directories={directories} />));
+    assert.equal(inspected, 0);
+    await act(async () => button("检查运行状态").click());
+    assert.equal(inspected, 1);
+    assert.match(host.textContent!, /使用工具前/);
+    assert.match(host.textContent!, /信任：未知/);
+    assert.match(host.textContent!, /样例解析错误/);
+    assert.match(host.textContent!, /样例警告/);
+    assert.match(host.textContent!, /原生发现与信任不等于已触发/);
+    const select = host.querySelector('select[aria-label="执行检查目录"]') as HTMLSelectElement;
+    // linkedom 的 select.value 没有 setter，使用 DOM 替身值触发真实 React change。
+    Object.defineProperty(select, "value", { configurable: true, writable: true, value: "/fixture/second" });
+    await act(async () => select.dispatchEvent(new window.Event("change", { bubbles: true })));
+    assert.equal(host.querySelector('[aria-label="执行检查结果"]'), null);
+    assert.equal(inspected, 1);
+    await act(async () => button("检查运行状态").click());
+    assert.match(host.textContent!, /未发现原生执行检查/);
+    assert.match(host.textContent!, /检查目录：\/fixture\/second/);
+    hooksFailure = true;
+    await act(async () => button("检查运行状态").click());
+    assert.match(host.textContent!, /当前入口没有内置引擎/);
+    assert.equal(host.querySelector('[aria-label="执行检查结果"]'), null);
+    let resolvePending!: (result: Awaited<ReturnType<typeof echoApi.runtimeStatus>>) => void;
+    echoApi.runtimeStatus = async () => new Promise((resolve) => { resolvePending = resolve; });
+    await act(async () => button("检查运行状态").click());
+    assert.match(host.textContent!, /正在检查运行状态/);
+    select.value = "/fixture/first";
+    await act(async () => select.dispatchEvent(new window.Event("change", { bubbles: true })));
+    await act(async () => resolvePending({ cwd: "/fixture/second", hooks: [], errors: [], warnings: ["过期结果"] }));
+    assert.equal(host.querySelector('[aria-label="执行检查结果"]'), null);
+    assert.doesNotMatch(host.textContent!, /过期结果/);
+    await act(async () => root.render(<EchoRulePanel key="no-directories" />));
+    assert.equal(button("检查运行状态").disabled, true);
   } finally { await act(async () => root.unmount()); Object.assign(echoApi, original); }
 });

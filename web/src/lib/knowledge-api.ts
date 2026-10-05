@@ -1,4 +1,8 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
+import type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId } from "@core/knowledge-workflow-rules.js";
+export type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId } from "@core/knowledge-workflow-rules.js";
+import type { KnowledgeInitializerInput, KnowledgeInitializerCreateInput, KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
+export type { KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
 export type { KnowledgeConnection } from "@core/knowledge-library.js";
 export interface KnowledgeStatus {
   configured: boolean;
@@ -18,7 +22,7 @@ export interface KnowledgeSearch {
 export interface KnowledgeDocument { path: string; name: string; content: string; size: number; modifiedAt: string }
 
 export class KnowledgeApiError extends Error {
-  constructor(message: string, public readonly code?: string) { super(message); }
+  constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string) { super(message); }
 }
 async function request<T>(method: string, action: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/knowledge/${action}`, {
@@ -27,12 +31,16 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   if (!response.ok) {
-    const result = await response.json().catch(() => null) as { error?: string; code?: string } | null;
-    throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code);
+    const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string } | null;
+    throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target);
   }
   return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
+  planInitialization: (input: KnowledgeInitializerInput) => request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),
+  createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
+  workflowRules: () => request<{ rules: KnowledgeWorkflowRule[] }>("GET", "workflow-rules"),
+  workflowRule: (id: KnowledgeWorkflowId) => request<KnowledgeWorkflowDocument>("GET", `workflow-rules/${encodeURIComponent(id)}`),
   status: () => request<KnowledgeStatus>("GET", "status"),
   register: (connection: KnowledgeConnection) => request<KnowledgeStatus>("PUT", "register", connection),
   remove: () => request<KnowledgeStatus>("DELETE", "remove"),

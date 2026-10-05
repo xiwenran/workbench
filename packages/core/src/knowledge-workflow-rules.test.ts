@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { KNOWLEDGE_WORKFLOW_RULES, KnowledgeWorkflowRules, KNOWLEDGE_RULE_MAX_BYTES } from "./knowledge-workflow-rules.js";
+
+const content = "---\nname: fixture\ndescription: Isolated fixture\n---\n# 流程原规则\n";
+test("固定五个规则只返回元数据，懒读原文、实时版本与未知标识边界", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rule-source-"));
+  const source = path.join(root, "obsidian-capture", "SKILL.md");
+  await fs.mkdir(path.dirname(source), { recursive: true }); await fs.writeFile(source, content);
+  const rules = new KnowledgeWorkflowRules(root);
+  const listed = await rules.list(); assert.equal(listed.rules.length, 5);
+  assert.deepEqual(listed.rules.map((rule) => rule.id), KNOWLEDGE_WORKFLOW_RULES.map((rule) => rule.id));
+  assert.equal(listed.rules[0]?.readable, true); assert.equal(listed.rules[0]?.bytes, Buffer.byteLength(content));
+  assert.equal(listed.rules[0]?.sha256, createHash("sha256").update(content).digest("hex"));
+  assert.ok(listed.rules.every((rule) => !("content" in rule) && rule.execution === "pending"));
+  assert.ok(listed.rules.slice(1).every((rule) => !rule.readable && /不存在/.test(rule.error!)));
+  assert.equal((await rules.read("obsidian-capture")).content, content);
+  await fs.writeFile(source, content + "新版本\n");
+  assert.equal((await rules.read("obsidian-capture")).content, content + "新版本\n");
+  assert.notEqual((await rules.list()).rules[0]?.sha256, listed.rules[0]?.sha256);
+  for (const id of ["unknown", "../obsidian-capture", source, null]) await assert.rejects(rules.read(id), /未知知识流程/);
+});
+
+test("普通SKILL链接可读，敏感与Hook链接、目录、损坏和超限明确不可用", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rule-boundary-"));
+  const skillRoot = path.join(root, "skills");
+  const target = path.join(root, "normal", "SKILL.md");
+  await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, content);
+  for (const rule of KNOWLEDGE_WORKFLOW_RULES) await fs.mkdir(path.join(skillRoot, rule.id), { recursive: true });
+  await fs.symlink(target, path.join(skillRoot, "obsidian-capture", "SKILL.md"));
+  const hook = path.join(root, "hooks", "SKILL.md"); await fs.mkdir(path.dirname(hook)); await fs.writeFile(hook, content);
+  await fs.symlink(hook, path.join(skillRoot, "obsidian-intake", "SKILL.md"));
+  await fs.writeFile(path.join(skillRoot, "obsidian-wiki", "SKILL.md"), Buffer.from([0xff]));
+  await fs.mkdir(path.join(skillRoot, "obsidian-lint", "SKILL.md"));
+  await fs.writeFile(path.join(skillRoot, "obsidian-radar", "SKILL.md"), "x".repeat(KNOWLEDGE_RULE_MAX_BYTES + 1));
+  const rules = new KnowledgeWorkflowRules(skillRoot);
+  assert.equal((await rules.read("obsidian-capture")).content, content);
+  await assert.rejects(rules.read("obsidian-intake"), /敏感或操作钩子/);
+  await assert.rejects(rules.read("obsidian-wiki"), /UTF-8/);
+  await assert.rejects(rules.read("obsidian-lint"), /普通文件/);
+  await assert.rejects(rules.read("obsidian-radar"), /256 KiB/);
+  const metadata = await rules.list(); assert.equal(metadata.rules.filter((rule) => rule.readable).length, 1);
+  assert.ok(metadata.rules.slice(1).every((rule) => !!rule.error));
+  await fs.writeFile(path.join(skillRoot, "obsidian-wiki", "SKILL.md"), "broken header");
+  await assert.rejects(rules.read("obsidian-wiki"), /技能说明头/);
+  const sensitiveRoot = path.join(root, "credentials", "obsidian-capture"); await fs.mkdir(sensitiveRoot, { recursive: true }); await fs.writeFile(path.join(sensitiveRoot, "SKILL.md"), content);
+  await assert.rejects(new KnowledgeWorkflowRules(path.join(root, "credentials")).read("obsidian-capture"), /敏感或操作钩子/);
+  assert.equal(await fs.readFile(target, "utf8"), content);
+});
