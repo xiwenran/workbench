@@ -10,6 +10,7 @@ import { conversationApi } from "./lib/conversation-api.js";
 import { workbenchApi } from "./lib/workbench-api.js";
 import { EMPTY_SETTINGS } from "./lib/presets.js";
 import { knowledgeApi } from "./lib/knowledge-api.js";
+import { projectContentApi } from "./lib/project-content-api.js";
 
 test("首次确认账号不误报未登录，真实结果到达后更新连接提示", async () => {
   const cssHook = registerHooks({
@@ -115,6 +116,86 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     conversationApi.skills = original.skills;
     conversationApi.skillRegistrations = original.registrations;
     knowledgeApi.workflowRules = original.workflowRules;
+    cssHook.deregister();
+  }
+});
+
+test("旧项目预览不结束时会话正常启动，内容做图才读取且离开后不继续预读", async () => {
+  const cssHook = registerHooks({
+    load(url, context, nextLoad) {
+      return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : nextLoad(url, context);
+    }
+  });
+  const original = {
+    bootstrap: workbenchApi.bootstrap, directories: workbenchApi.listWorkspaceDirectories,
+    read: workbenchApi.readTextFile, artifacts: workbenchApi.listProjectArtifacts,
+    catalogs: workbenchApi.listSkillCatalogs, list: conversationApi.list,
+    preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
+    workflowRules: knowledgeApi.workflowRules, contentList: projectContentApi.list
+  };
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement,
+    HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement,
+    Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+    localStorage: { getItem: () => null, setItem() {} } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const project = { id: "p1", name: "旧项目", path: "/fixture/old-project", status: "active" };
+  workbenchApi.bootstrap = async () => ({ managedCodex: false,
+    settings: { ...EMPTY_SETTINGS, projectRoot: "/fixture" }, projects: [project], groups: [], extensions: [], tasks: [],
+    environment: { providers: { items: [] }, imageProviders: { items: [] } }
+  } as unknown as BootstrapState);
+  workbenchApi.listWorkspaceDirectories = async () => [];
+  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async (input) => input;
+  knowledgeApi.workflowRules = async () => ({ rules: [] });
+  workbenchApi.listSkillCatalogs = async () => [];
+  projectContentApi.list = async () => ({ items: [] });
+  let artifactReads = 0;
+  workbenchApi.listProjectArtifacts = async () => { artifactReads++; return []; };
+  const reads: string[] = [];
+  let resolveRead!: (text: string) => void;
+  workbenchApi.readTextFile = (path) => {
+    reads.push(path);
+    return new Promise<string>((resolve) => { resolveRead = resolve; });
+  };
+  const { App } = await import("./App.js");
+  const { createRoot } = await import("react-dom/client");
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const root = createRoot(host);
+  const click = async (selector: string, text: string) => {
+    const button = [...host.querySelectorAll(selector)].find((entry) => entry.textContent?.includes(text));
+    assert.ok(button, text);
+    await act(async () => (button as HTMLButtonElement).click());
+  };
+  try {
+    await act(async () => root.render(<App />));
+    assert.ok(host.querySelector(".app-shell-v2"));
+    assert.equal(host.querySelector(".splash-loader"), null);
+    assert.deepEqual(reads, []);
+    assert.equal(artifactReads, 0);
+    await click(".nav-rail__group-btn", "知识管理");
+    assert.ok(host.querySelector('[aria-label="知识管理"]'));
+    assert.deepEqual(reads, []);
+    await click(".nav-rail__group-title", "内容做图");
+    await click(".cc-tool-card", "封面图");
+    assert.ok(host.querySelector(".cc-shell"));
+    assert.deepEqual(reads, ["/fixture/old-project/content/normalized.md"]);
+    assert.equal(artifactReads, 0);
+    await click(".nav-rail__group-btn", "知识管理");
+    assert.ok(host.querySelector('[aria-label="知识管理"]'));
+    assert.equal(host.querySelector(".splash-loader"), null);
+    await act(async () => resolveRead("延迟到达的旧文稿"));
+    assert.deepEqual(reads, ["/fixture/old-project/content/normalized.md"]);
+    assert.equal(artifactReads, 0);
+  } finally {
+    await act(async () => root.unmount());
+    workbenchApi.bootstrap = original.bootstrap; workbenchApi.listWorkspaceDirectories = original.directories;
+    workbenchApi.readTextFile = original.read; workbenchApi.listProjectArtifacts = original.artifacts;
+    workbenchApi.listSkillCatalogs = original.catalogs; conversationApi.list = original.list;
+    conversationApi.preferences = original.preferences; conversationApi.savePreferences = original.savePreferences;
+    knowledgeApi.workflowRules = original.workflowRules; projectContentApi.list = original.contentList;
     cssHook.deregister();
   }
 });

@@ -319,6 +319,7 @@ export function App() {
     };
 
     const normalized = await readIfExists(`${project.path}/content/normalized.md`);
+    if (requestId !== previewRequestId.current) return;
     const prompt = await readIfExists(`${project.path}/visual/${visualKind}/prompt.txt`);
     if (requestId !== previewRequestId.current) return;
     setNormalizedPreview(normalized);
@@ -377,7 +378,6 @@ export function App() {
         if (!next.settings.projectRoot) {
           setActiveModule("settings");
         }
-        await hydrateProjectPreview(next.projects[0]?.id ?? "", next);
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         setError(humanizeErrorMessage(message));
@@ -389,8 +389,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (activeModule !== "content-creation") return;
     void hydrateProjectPreview(selectedProjectId, bootstrap);
-  }, [selectedProjectId, visualKind]);
+    return () => { ++previewRequestId.current; };
+  }, [activeModule, selectedProjectId, visualKind, bootstrap]);
 
   async function withBusy<T>(label: string, action: () => Promise<T>) {
     try {
