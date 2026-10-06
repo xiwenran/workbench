@@ -109,6 +109,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
         <div className="native-skills-panel__heading"><strong>{group.name}</strong></div>
         {group.description && (group.description.length > 120 ? <details className="native-skills-panel__description"><summary>{group.description.slice(0, 120)}… <span>查看完整说明</span></summary><p>{group.description}</p></details> : <p>{group.description}</p>)}
         {group.note && <p className="muted">{group.note}</p>}
+        {group.conflictNames.length > 0 && <p>同名来源冲突：{group.conflictNames.join("、")}。每回合请选择一个来源。</p>}
         {group.sources.map((skill, index) => <div key={`${skill.name}:${skill.path}:${index}`}>
         <div className="native-skills-panel__heading">{group.sources.length > 1 && <strong>{skill.name}</strong>}<span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span><button className="ghost-button" disabled={!result.configWritable || !!toggleBusy || loading || !!readError || typeof skill.enabled !== "boolean"} aria-label={`${skill.enabled ? "停用" : "启用"}技能 ${skill.path}`} onClick={() => void toggle(skill.path, !skill.enabled)}>{toggleBusy === skill.path ? "正在更新…" : skill.enabled === false ? "启用" : "停用"}</button></div>
         <p className="native-skills-panel__path">{skill.path}</p>

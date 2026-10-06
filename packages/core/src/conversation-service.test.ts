@@ -722,6 +722,26 @@ test("说明相同的第二来源以原始名称和路径发送 turn/start，身
   await assert.rejects(service.startTurn("thread-1", { text: "执行", skillPaths: [{ name: "第一原始名称", path: second }] }), /不属于此会话/);
 });
 
+test("同名来源每回合只允许一项，发送前刷新且原样传递第二来源", async () => {
+  const fake = new FakeClient();
+  const first = { name: "同名", path: "/tmp/first/SKILL.md", description: "第一说明", enabled: true };
+  const second = { name: "同名", path: "/tmp/second/SKILL.md", description: "第二说明", enabled: true };
+  fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [first, second], errors: [] }] };
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await assert.rejects(service.startTurn("thread-1", { text: "执行", skillPaths: [first, second] }), /同名来源冲突.*每回合请选择一个来源/);
+  assert.equal(fake.calls.some((call) => call.method === "turn/start"), false);
+  assert.deepEqual(fake.calls.at(-1), { method: "skills/list", params: { cwds: ["/tmp"], forceReload: true } });
+  await assert.rejects(service.startTurn("thread-1", { text: "执行", skillPaths: [second, second] }), /不可重复选择/);
+  await service.startTurn("thread-1", { text: "执行", skillPaths: [second] });
+  assert.deepEqual(fake.calls.find((call) => call.method === "turn/start")?.params.input,
+    [{ type: "text", text: "执行" }, { type: "skill", name: second.name, path: second.path }]);
+  const sentCount = fake.calls.filter((call) => call.method === "turn/start").length;
+  fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [first, { ...second, enabled: false }], errors: [] }] };
+  await assert.rejects(service.startTurn("thread-1", { text: "执行", skillPaths: [second] }), /不属于此会话/);
+  assert.equal(fake.calls.filter((call) => call.method === "turn/start").length, sentCount);
+  assert.deepEqual(fake.calls.at(-1), { method: "skills/list", params: { cwds: ["/tmp"], forceReload: true } });
+});
+
 test("原生技能清单保留来源、状态与错误，同路径首项保持原授权语义，附检查并显式刷新", async () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
@@ -751,6 +771,32 @@ test("原生技能清单保留来源、状态与错误，同路径首项保持�
     fake.skillsResponse = response;
     await assert.rejects(service.skillInventory("/tmp"), /格式错误|未返回当前工作目录/);
   }
+});
+
+test("固定原生依赖契约允许可选null，标准化缺省但仍拒绝无效必填字段", async () => {
+  const fake = new FakeClient();
+  const skill = { name: "demo", description: "说明", path: "/tmp/demo/SKILL.md", enabled: true, scope: "repo" };
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const inventoryFor = async (dependencies: unknown) => {
+    fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [{ ...skill, dependencies }], errors: [] }] };
+    return (await service.skills("/tmp"))[0];
+  };
+  assert.deepEqual(await inventoryFor(null), skill);
+  assert.deepEqual(await inventoryFor(undefined), skill);
+  const optionalNulls = { description: null, transport: null, command: null, url: null };
+  assert.deepEqual(await inventoryFor({ tools: [{ type: "mcp", value: "draw", ...optionalNulls }] }),
+    { ...skill, dependencies: { tools: [{ type: "mcp", value: "draw" }] } });
+  for (const key of ["description", "transport", "command", "url"] as const) {
+    const entry = { type: "future-type", value: "draw", ...optionalNulls, [key]: "声明值" };
+    assert.deepEqual((await inventoryFor({ tools: [entry] })).dependencies,
+      { tools: [{ type: "future-type", value: "draw", [key]: "声明值" }] });
+    await assert.rejects(inventoryFor({ tools: [{ ...entry, [key]: 1 }] }), /格式错误/);
+  }
+  assert.deepEqual((await inventoryFor({ tools: [] })).dependencies, { tools: [] });
+  for (const invalid of [{ tools: null }, { tools: [null] }, { tools: [{ type: null, value: "x" }] }, { tools: [{ type: "mcp", value: null }] }]) {
+    await assert.rejects(inventoryFor(invalid), /格式错误/);
+  }
+  assert.ok(fake.calls.every((call) => call.method === "skills/list"));
 });
 
 test("原生禁用技能与仅登记未发现的技能均不能附加到发送白名单", async () => {

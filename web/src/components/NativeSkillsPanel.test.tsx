@@ -67,6 +67,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.equal(cards[0].querySelectorAll("strong").length, 3);
     assert.equal(cards[1].querySelectorAll("strong").length, 1);
     assert.match(native.textContent ?? "", /说明相同，多个来源/);
+    assert.ok(cards.every((card) => /同名来源冲突：同名。每回合请选择一个来源/.test(card.textContent ?? "")));
     assert.match(native.textContent ?? "", /\/skills\/alias\/SKILL.md/);
     assert.match(native.textContent ?? "", /已停用/);
     assert.match(native.textContent ?? "", /启用状态未知/);
@@ -87,6 +88,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     const searchFor = async (query: string) => act(async () => { searchSetter.call(search, query); search.dispatchEvent(new window.Event("input", { bubbles: true })); });
     await searchFor("repo");
     assert.equal(native.querySelectorAll("article").length, 1);
+    assert.match(native.textContent ?? "", /同名来源冲突：同名/);
     assert.match(native.textContent ?? "", /共 3 项，显示 1 项/);
     assert.match(native.textContent ?? "", /解析失败/);
     await searchFor("同名");

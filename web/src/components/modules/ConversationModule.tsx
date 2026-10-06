@@ -116,6 +116,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsRequested, setSkillsRequested] = useState(false);
   const [skillsError, setSkillsError] = useState("");
+  const [skillSelectionNotice, setSkillSelectionNotice] = useState("");
   const [skillReadErrors, setSkillReadErrors] = useState<Array<{ path: string; message: string }>>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [skillReloadKey, setSkillReloadKey] = useState(0);
@@ -253,6 +254,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setSavingItemData(null);
     setSkillsRequested(false);
     setSelectedSkills([]);
+    setSkillSelectionNotice("");
     setSkills([]);
     setSkillsError("");
     setSkillReadErrors([]);
@@ -273,7 +275,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   function chooseSkill(selected: NativeSkill) {
     if (skillsPending || skillsError || selected.enabled === false || !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)) return;
     if (slashStart !== null) setDraft((current) => current.slice(0, slashStart).trimEnd() + (current.slice(0, slashStart).trimEnd() ? " " : ""));
-    setSelectedSkills((current) => current.some((skill) => skill.name === selected.name && skill.path === selected.path) ? current : [...current, { name: selected.name, path: selected.path }]);
+    const previous = selectedSkills.find((skill) => skill.name === selected.name);
+    setSkillSelectionNotice(previous && previous.path !== selected.path ? `已替换「${selected.name}」来源：${previous.path} → ${selected.path}。本回合只使用新来源。` : "");
+    setSelectedSkills((current) => current.some((skill) => skill.name === selected.name && skill.path === selected.path) ? current : [...current.filter((skill) => skill.name !== selected.name), { name: selected.name, path: selected.path }]);
     setSkillMenuOpen(false);
     setSlashStart(null);
   }
@@ -474,6 +478,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         setActiveTurn(activeTurnRef.current);
       }
       setDraft("");
+      setSkillSelectionNotice("");
       setSelectedSource("");
       if (activeTurnRef.current?.threadId === id) setStatus("正在处理");
     } catch (cause) {
@@ -707,6 +712,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>}
       </div>
       <div className="conversation__composer">
+        {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
         {skillMenuOpen && <div className="conversation__skill-menu" role="listbox" aria-label="选择技能">
           {skillsLoading && <p role="status">正在读取技能…</p>}
@@ -714,6 +720,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           {skillReadErrors.map((entry, index) => <p role="alert" key={`${entry.path}:${index}`}>技能读取失败：{entry.path} — {entry.message}</p>)}
           {skillGroups.map((group) => <div role="group" aria-label={group.name} key={group.key}>
             <p>{group.name}{group.note ? ` · ${group.note}` : ""}</p>
+            {group.conflictNames.length > 0 && <p>同名来源冲突：{group.conflictNames.join("、")}。每回合请选择一个来源；选择其他来源会替换当前选择。</p>}
             {group.sources.map((skill, index) => <button key={`${skill.name}:${skill.path}:${index}`} role="option" disabled={skill.enabled === false || skillsPending || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus] === skill} className={selectableSkillChoices[skillFocus] === skill ? "is-focused" : ""} title={skill.path} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill)}><span>{skill.name}{skill.enabled === false ? " · 已停用" : skill.enabled !== true ? " · 启用状态未知" : ""}</span><small>{skillSource(skill)} · {skill.path}</small></button>)}
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}

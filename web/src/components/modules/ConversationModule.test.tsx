@@ -330,7 +330,8 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
       ? [
         { name: "画封面", description: "已停用", path: "/workspace/second/skills/disabled", enabled: false },
         { name: "画封面", description: "封面", path: "/workspace/second/skills/cover", enabled: true, scope: "repo" as const, identity: { status: "checked" as const, sourceKey: "first", contentHash: "same" } },
-        { name: "画封面", description: "未知", path: "/workspace/second/skills/unknown", scope: "user" as const, identity: { status: "checked" as const, sourceKey: "second", contentHash: "same" } }
+        { name: "画封面", description: "未知", path: "/workspace/second/skills/unknown", scope: "user" as const, identity: { status: "checked" as const, sourceKey: "second", contentHash: "same" } },
+        { name: "其他技能", description: "其他", path: "/workspace/second/skills/other", enabled: true }
       ] : [] };
   };
   conversationApi.start = async (input) => { starts.push(input); return { thread: { id: "selected-skill-thread", cwd: input.cwd } }; };
@@ -388,14 +389,25 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     assert.equal(starts.length, 0);
     assert.equal(host.querySelector(".conversation__skill-chip"), null);
     assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /说明相同，多个来源/);
+    assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /同名来源冲突：画封面/);
+    await act(async () => (host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/cover"]') as HTMLButtonElement).click());
+    await act(async () => { setter.call(textarea, "/其他"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await act(async () => (host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/other"]') as HTMLButtonElement).click());
+    await act(async () => { setter.call(textarea, "保留草稿 /"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     await keydown(textarea, "ArrowDown");
     await keydown(textarea, "Enter");
     assert.equal(starts.length, 0);
-    assert.match(host.querySelector(".conversation__skill-chip")?.textContent ?? "", /画封面/);
+    assert.match(host.querySelector('.conversation__skill-chip[title="/workspace/second/skills/unknown"]')?.textContent ?? "", /画封面/);
+    assert.equal(host.querySelectorAll(".conversation__skill-chip").length, 2);
+    assert.ok(host.querySelector('.conversation__skill-chip[title="/workspace/second/skills/other"]'));
+    assert.ok(host.querySelector('.conversation__skill-chip[title="/workspace/second/skills/unknown"]'));
+    assert.equal(host.querySelector('.conversation__skill-chip[title="/workspace/second/skills/cover"]'), null);
+    assert.equal(textarea.value, "保留草稿 ");
+    assert.match(host.querySelector(".conversation__composer")?.textContent ?? "", /已替换「画封面」来源：.*cover → .*unknown/);
     assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, false);
     await keydown(textarea, "Enter");
     assert.deepEqual(starts, [{ cwd: "/workspace/second" }]);
-    assert.deepEqual(sends, [{ text: "$画封面", skillPaths: [{ name: "画封面", path: "/workspace/second/skills/unknown" }] }]);
+    assert.deepEqual(sends, [{ text: "保留草稿", skillPaths: [{ name: "其他技能", path: "/workspace/second/skills/other" }, { name: "画封面", path: "/workspace/second/skills/unknown" }] }]);
     await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
     const directoryInput = host.querySelector('input[aria-label="本机目录绝对路径"]') as HTMLInputElement;
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;

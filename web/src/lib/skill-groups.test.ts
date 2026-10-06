@@ -13,9 +13,13 @@ test("说明归组保留同源入口、多来源与同名不同说明，失败�
   assert.match(groupSkills([first, alias])[0].note, /同一来源/);
   const groups = groupSkills([first, alias, second, different, failed, { ...failed, path: "/other-failed/SKILL.md" }]);
   assert.equal(groups.length, 4);
+  assert.ok(groups.every((group) => group.conflictNames.includes("同名")));
   assert.match(groups[0].note, /说明相同，多个来源/);
   assert.deepEqual(groups[0].sources, [first, alias, second]);
   assert.equal(groups[0].sources[2].enabled, false);
   assert.match(groups[2].note, /未完成重复检查：读取失败/);
   assert.deepEqual(groupSkills([first, second, different], "second")[0].sources, [first, second]);
+  assert.deepEqual(groupSkills([first, different], "different")[0].conflictNames, ["同名"]);
+  assert.deepEqual(groupSkills([first, { ...different, name: "其他名称" }])[0].conflictNames, []);
+  assert.deepEqual(groupSkills([first, { ...first }])[0].conflictNames, []);
 });

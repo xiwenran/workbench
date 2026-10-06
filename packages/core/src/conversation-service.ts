@@ -108,7 +108,7 @@ function nativeSkill(value: unknown): NativeSkill {
     if (input.pluginId !== null && typeof input.pluginId !== "string") return invalid();
     skill.pluginId = input.pluginId as string | null;
   }
-  if (input.dependencies !== undefined) {
+  if (input.dependencies !== undefined && input.dependencies !== null) {
     if (!input.dependencies || typeof input.dependencies !== "object" || Array.isArray(input.dependencies)) return invalid();
     const tools = (input.dependencies as Record<string, unknown>).tools;
     if (!Array.isArray(tools)) return invalid();
@@ -118,7 +118,7 @@ function nativeSkill(value: unknown): NativeSkill {
       if (typeof entry.type !== "string" || typeof entry.value !== "string") return invalid();
       const result: NonNullable<NativeSkill["dependencies"]>["tools"][number] = { type: entry.type, value: entry.value };
       for (const key of ["description", "transport", "command", "url"] as const) {
-        if (entry[key] !== undefined) {
+        if (entry[key] !== undefined && entry[key] !== null) {
           if (typeof entry[key] !== "string") return invalid();
           result[key] = entry[key];
         }
@@ -820,6 +820,7 @@ export class ConversationService {
         if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("无法确认会话工作目录，拒绝附加 Skill");
         const available = (await this.#skillInventory(cwd, true, false)).skills;
         const selected = new Set<string>();
+        const selectedNames = new Set<string>();
         for (const skill of skills) {
           if (!skill || typeof skill.name !== "string" || typeof skill.path !== "string" ||
               !available.some((item) => item.name === skill.name && item.path === skill.path && item.enabled !== false)) {
@@ -827,7 +828,9 @@ export class ConversationService {
           }
           const key = `${skill.name}\0${skill.path}`;
           if (selected.has(key)) throw new Error("Skill 不可重复选择");
+          if (selectedNames.has(skill.name)) throw new Error(`Skill「${skill.name}」存在同名来源冲突，每回合请选择一个来源`);
           selected.add(key);
+          selectedNames.add(skill.name);
         }
       }
       if (!this.#loadedThreads.has(threadId)) {
