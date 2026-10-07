@@ -349,7 +349,9 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
         { name: "画封面", description: "已停用", path: "/workspace/second/skills/disabled", enabled: false },
         { name: "画封面", description: "封面", path: "/workspace/second/skills/cover", enabled: true, scope: "repo" as const, identity: { status: "checked" as const, sourceKey: "first", contentHash: "same" } },
         { name: "画封面", description: "未知", path: "/workspace/second/skills/unknown", scope: "user" as const, identity: { status: "checked" as const, sourceKey: "second", contentHash: "same" } },
-        { name: "其他技能", description: "其他", path: "/workspace/second/skills/other", enabled: true }
+        { name: "其他技能", description: "其他", path: "/workspace/second/skills/other", enabled: true,
+          dependencies: { tools: [{ type: "mcp", value: "缺失服务", transport: "stdio", command: "missing-program" }] },
+          dependencyChecks: [{ status: "missing" as const, evidence: "none" as const, reason: "前置程序缺失：未找到 missing-program；尚未验证连接。" }] }
       ] : [] };
   };
   conversationApi.start = async (input) => { starts.push(input); return { thread: { id: "selected-skill-thread", cwd: input.cwd } }; };
@@ -423,6 +425,8 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     assert.equal(textarea.value, "保留草稿 ");
     assert.match(host.querySelector(".conversation__composer")?.textContent ?? "", /已替换「画封面」来源：.*cover → .*unknown/);
     assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, false);
+    assert.match(host.querySelector('[aria-label="所选技能运行条件"]')?.textContent ?? "", /未找到 missing-program.*尚未验证连接/);
+    assert.match(host.querySelector('[aria-label="所选技能运行条件"]')?.textContent ?? "", /未声明运行依赖.*技能整体可用性尚未核验/);
     await keydown(textarea, "Enter");
     assert.deepEqual(starts, [{ cwd: "/workspace/second" }]);
     assert.deepEqual(sends, [{ text: "保留草稿", skillPaths: [{ name: "其他技能", path: "/workspace/second/skills/other" }, { name: "画封面", path: "/workspace/second/skills/unknown" }] }]);

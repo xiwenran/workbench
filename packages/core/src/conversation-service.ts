@@ -4,6 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { identifyNativeSkills } from "./skill-identity.js";
+import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
@@ -935,7 +936,8 @@ export class ConversationService {
   }
 
   async skillInventory(cwd: string, forceReload = false): Promise<NativeSkillsResult> {
-    return { ...await this.#skillInventory(cwd, forceReload, true), configWritable: this.#canWriteSkillConfig() };
+    const inventory = await this.#skillInventory(cwd, forceReload, true);
+    return { ...inventory, skills: await checkSkillDependencies(inventory.skills, this.client.runtime), configWritable: this.#canWriteSkillConfig() };
   }
 
   #canWriteSkillConfig(): boolean {

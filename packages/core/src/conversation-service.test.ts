@@ -834,7 +834,9 @@ test("原生技能清单保留来源、状态与错误，同路径首项保持�
   const errors = [{ path: "/tmp/broken/SKILL.md", message: "格式错误" }];
   fake.skillsResponse = { data: [{ cwd: "/other", skills: [], errors: [] }, { cwd: "/tmp", skills: [skill, { ...skill, enabled: true }, other], errors }] };
   const inventory = await service.skillInventory("/tmp", true);
-  assert.deepEqual({ ...inventory, skills: inventory.skills.map(({ identity, ...entry }) => entry) }, { cwd: "/tmp", skills: [skill, other], errors, configWritable: false });
+  assert.deepEqual({ ...inventory, skills: inventory.skills.map(({ identity, dependencyChecks, ...entry }) => entry) }, { cwd: "/tmp", skills: [skill, other], errors, configWritable: false });
+  assert.equal(inventory.skills[0]?.dependencyChecks?.[0]?.status, "unverified");
+  assert.match(inventory.skills[0]?.dependencyChecks?.[0]?.reason ?? "", /环境无法确认/);
   assert.ok(inventory.skills.every((entry) => entry.identity));
   assert.deepEqual(fake.calls[0], { method: "skills/list", params: { cwds: ["/tmp"], forceReload: true } });
   const listed = await service.skills("/tmp");
@@ -854,6 +856,27 @@ test("原生技能清单保留来源、状态与错误，同路径首项保持�
     fake.skillsResponse = response;
     await assert.rejects(service.skillInventory("/tmp"), /格式错误|未返回当前工作目录/);
   }
+});
+
+test("管理清单真实触发前置检查并刷新结果，只请求原生skills/list，不主动连接MCP", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "skill-inventory-dependency-"));
+  const fake = Object.assign(new FakeClient(), { runtime: { source: "bundled" as const, platform: process.platform,
+    arch: process.arch, executablePath: process.execPath, codexHome: path.join(root, "home"), version: "fixture" } });
+  const missing = path.join(root, "missing-program");
+  fake.skillsResponse = { data: [{ cwd: root, errors: [], skills: [{ name: "fixture", description: "", path: path.join(root, "SKILL.md"), dependencies: {
+    tools: [{ type: "mcp", value: "present", transport: "stdio", command: process.execPath },
+      { type: "mcp", value: "missing", transport: "stdio", command: missing },
+      { type: "mcp", value: "remote", transport: "http", url: "https://example.invalid" }]
+  } }] }] };
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient);
+  const first = await service.skillInventory(root);
+  assert.deepEqual(first.skills[0]!.dependencyChecks!.map((entry) => entry.status), ["program_found", "missing", "unverified"]);
+  assert.match(first.skills[0]!.dependencyChecks![1]!.reason, /未找到.*missing-program/);
+  await fs.writeFile(missing, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const refreshed = await service.skillInventory(root, true);
+  assert.equal(refreshed.skills[0]!.dependencyChecks![1]!.status, "program_found");
+  assert.ok(fake.calls.every((entry) => entry.method === "skills/list"));
+  assert.deepEqual(fake.calls.at(-1)?.params, { cwds: [root], forceReload: true });
 });
 
 test("固定原生依赖契约允许可选null，标准化缺省但仍拒绝无效必填字段", async () => {

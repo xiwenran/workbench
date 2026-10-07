@@ -11,6 +11,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
   const reads: Array<[string, boolean | undefined]> = [];
   let fail = false;
   let writable = false;
+  let dependencyStatus: "missing" | "program_found" | undefined;
   let enabled = false;
   let toggleFailure = false;
   let releaseToggle!: () => void;
@@ -23,7 +24,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     return { cwd, configWritable: writable, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
       { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled, identity: { status: "checked", sourceKey: "user", contentHash: "same" } },
       { name: "同名", description: "一个技能", path: "/skills/alias/SKILL.md", scope: "user", enabled: true, identity: { status: "checked", sourceKey: "alias", contentHash: "same" } },
-      { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", identity: { status: "checked", sourceKey: "repo", contentHash: "different" }, dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] } }
+      { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", identity: { status: "checked", sourceKey: "repo", contentHash: "different" }, dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] }, dependencyChecks: dependencyStatus ? [{ status: dependencyStatus, evidence: dependencyStatus === "program_found" ? "local_executable" : "none", reason: dependencyStatus === "program_found" ? "本机程序已找到；尚未验证连接。" : "前置程序缺失：未找到 draw-server；尚未验证连接。" }] : undefined }
     ] };
   };
   conversationApi.setSkillEnabled = async (input) => {
@@ -102,7 +103,13 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.equal(toggleButton().disabled, true);
     assert.match(native.textContent ?? "", /当前连接只读/);
     writable = true;
+    dependencyStatus = "missing";
     await act(async () => ([...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!).click());
+    assert.match(native.textContent ?? "", /前置程序缺失：未找到 draw-server；尚未验证连接/);
+    dependencyStatus = "program_found";
+    await act(async () => ([...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!).click());
+    assert.match(native.textContent ?? "", /本机程序已找到；尚未验证连接/);
+    assert.doesNotMatch(native.textContent ?? "", /前置程序缺失/);
     await act(async () => toggleButton().click());
     assert.deepEqual(writes, [{ cwd: "/project", path: "/skills/user/SKILL.md", enabled: true }]);
     assert.ok([...native.querySelectorAll("button")].every((button) => button.disabled));

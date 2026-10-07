@@ -102,6 +102,13 @@ export interface WorkspaceDirectory {
   error?: string;
 }
 
+export interface SkillDependencyCheck {
+  status: "program_found" | "missing" | "unverified";
+  evidence: "local_executable" | "none";
+  reason: string;
+  executablePath?: string;
+}
+
 export interface NativeSkill {
   name: string;
   description: string;
@@ -111,6 +118,8 @@ export interface NativeSkill {
   pluginId?: string | null;
   /** 只用于展示归组，调用仍使用原始 name/path。 */
   identity?: { status: "checked"; sourceKey: string; contentHash: string } | { status: "unchecked"; reason: string };
+  /** 与原生 tools 声明按索引对应，只证明明确的本机前置条件。 */
+  dependencyChecks?: SkillDependencyCheck[];
   dependencies?: { tools: Array<{
     type: string;
     value: string;

@@ -715,6 +715,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       <div className="conversation__composer">
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
+        {selectedSkills.length > 0 && <div aria-label="所选技能运行条件">{selectedSkills.map((selected) => {
+          const skill = skills.find((item) => item.name === selected.name && item.path === selected.path);
+          return <div key={`${selected.name}:${selected.path}`}><strong>{selected.name}</strong>{skillsError
+            ? <p>技能清单读取失败，运行条件未确认。请重新打开技能列表并重试。</p>
+            : skillsPending ? <p>运行条件尚未确认，请等待本次清单读取。</p>
+            : skill?.dependencies?.tools.length ? skill.dependencies.tools.map((dependency, index) => <p key={index}>{dependency.value}：{skill.dependencyChecks?.[index]?.reason ?? "依赖声明，尚未核验"}</p>)
+            : <p>未声明运行依赖；技能整体可用性尚未核验。</p>}</div>;
+        })}</div>}
         {skillMenuOpen && <div className="conversation__skill-menu" role="listbox" aria-label="选择技能">
           {skillsLoading && <p role="status">正在读取技能…</p>}
           {skillsError && <p role="alert">技能读取失败：{skillsError}<button onClick={() => setSkillReloadKey((value) => value + 1)}>重试</button></p>}
