@@ -212,7 +212,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   let sends = 0;
   let interrupts = 0;
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
-  let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string }) => void) | null = null;
+  let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string; eventId?: string; sequence?: number }) => void) | null = null;
   conversationApi.list = async () => ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
@@ -293,9 +293,22 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.equal(interrupts, 1);
     assert.equal(reads, 0);
     assert.match(host.textContent ?? "", /正在停止/);
+    const hook = { id: "actual-run", eventName: "preToolUse", scope: "thread", startedAt: 123, status: "running", statusMessage: null, entries: [] };
+    await act(async () => onEvent?.({ method: "hook/started", params: { threadId: "other-thread", turnId: null, run: hook } }));
+    assert.doesNotMatch(host.textContent ?? "", /执行检查/);
+    await act(async () => onEvent?.({ method: "hook/started", params: { threadId: thread.id, turnId: null, run: hook } }));
+    assert.match(host.textContent ?? "", /会话级检查/);
+    assert.match(host.textContent ?? "", /进行中/);
+    const hookDone = { method: "hook/completed", eventId: "test:1", sequence: 1, params: { threadId: thread.id, turnId: null,
+      run: { ...hook, status: "blocked", entries: [{ kind: "feedback", text: "真实检查原因" }] } } };
+    await act(async () => { onEvent?.(hookDone); onEvent?.(hookDone); });
+    assert.equal(host.querySelectorAll(".conversation__timeline-toggle").length, 1);
     await act(async () => onEvent?.({ method: "turn/completed", params: { threadId: thread.id, turnId: "turn-1" } }));
     assert.equal(reads, 1);
     assert.match(host.textContent ?? "", /验证通过/);
+    assert.match(host.textContent ?? "", /已阻止/);
+    await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
+    assert.match(host.textContent ?? "", /真实检查原因/);
     const nextTextarea = host.querySelector("textarea") as HTMLTextAreaElement;
     await act(async () => { setter.call(nextTextarea, "保留草稿"); nextTextarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     const nextSend = host.querySelector('button[aria-label="发送"]') as HTMLButtonElement;
@@ -305,6 +318,11 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "保留草稿");
     assert.match(host.textContent ?? "", /发送失败/);
     assert.equal(host.querySelector(".conversation__running"), null);
+    const oldCallback = onEvent;
+    await act(async () => (host.querySelector('button[aria-label="新建会话"]') as HTMLButtonElement).click());
+    assert.doesNotMatch(host.textContent ?? "", /真实检查原因|已阻止/);
+    await act(async () => oldCallback?.(hookDone));
+    assert.doesNotMatch(host.textContent ?? "", /真实检查原因|已阻止/);
   } finally {
     await act(async () => root.unmount());
     Object.assign(conversationApi, originals);

@@ -55,5 +55,39 @@ test("truncated agent message can be saved only after complete validated detail"
     }]} onArtifact={() => undefined} />));
     await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
     assert.equal(host.querySelector("pre")!.textContent, "printf 'cmd 字段保留原文'");
+    const rawReason = '<script>window.bad = true</script><img src=x onerror="bad()">原始原因';
+    const hooks: TimelineEntry[] = [
+      { key: "hook-blocked", turnId: "", live: true, item: { type: "hookRun", turnId: null, eventName: "preToolUse",
+        status: "blocked", statusMessage: null, entries: [{ kind: "feedback", text: rawReason }], source: "project", sourcePath: "/workspace/hooks.json" } },
+      { key: "hook-failed", turnId: "turn-1", item: { type: "hookRun", status: "failed" } },
+      { key: "hook-running", turnId: "turn-1", item: { type: "hookRun", status: "running" } },
+      { key: "hook-completed", turnId: "turn-1", item: { type: "hookRun", status: "completed" } },
+      { key: "hook-stopped", turnId: "turn-1", item: { type: "hookRun", status: "stopped" } },
+      { key: "prompt", turnId: "turn-1", item: { type: "hookPrompt", fragments: [{ hookRunId: "actual-run-id", text: "原生提示原文" }] } }
+    ];
+    await act(async () => root.render(<ConversationTimeline entries={hooks} onArtifact={() => undefined} />));
+    const toggles = [...host.querySelectorAll<HTMLButtonElement>(".conversation__timeline-toggle")];
+    assert.equal(toggles.length, 6);
+    assert.ok(toggles.every((button) => button.getAttribute("aria-expanded") === "false"));
+    assert.match(toggles[0].textContent ?? "", /已阻止/);
+    assert.match(toggles[0].textContent ?? "", /会话级检查/);
+    assert.match(toggles[1].textContent ?? "", /失败/);
+    assert.doesNotMatch(toggles[1].textContent ?? "", /已阻止|已拦截/);
+    assert.match(toggles[2].textContent ?? "", /进行中/);
+    assert.match(toggles[3].textContent ?? "", /已完成/);
+    assert.match(toggles[4].textContent ?? "", /已停止/);
+    assert.match(toggles[5].textContent ?? "", /执行检查提示/);
+    assert.doesNotMatch(toggles[5].textContent ?? "", /已完成|已阻止|你/);
+    assert.equal(host.querySelectorAll(".conversation__load-state").length, 1);
+    assert.equal(host.querySelector("pre"), null);
+    await act(async () => { toggles[0].click(); toggles[5].click(); });
+    assert.match(host.textContent ?? "", /原生提示原文\n检查来源：actual-run-id/);
+    assert.match(host.textContent ?? "", /原始原因/);
+    assert.equal(host.querySelector("script"), null);
+    assert.equal(host.querySelector("img"), null);
+    assert.equal((window as unknown as { bad?: boolean }).bad, undefined);
+    assert.ok(host.querySelector("pre")!.textContent?.includes(rawReason));
+    await act(async () => toggles[0].click());
+    assert.equal(toggles[0].getAttribute("aria-expanded"), "false");
   } finally { await act(async () => root.unmount()); }
 });

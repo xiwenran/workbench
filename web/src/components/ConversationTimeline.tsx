@@ -7,7 +7,12 @@ const OUTPUT_PREVIEW = 800;
 
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
 function status(item: TimelineItem): string {
+  if (item.type === "hookPrompt") return "";
   const value = text(item.status);
+  if (item.type === "hookRun") {
+    const state = ({ running: "进行中", completed: "已完成", blocked: "已阻止", failed: "失败", stopped: "已停止" } as Record<string, string>)[value] ?? value;
+    return [state, item.hookAssociation === "unmatchedStart" || item.hookAssociation === "unmatchedCompletion" ? "未关联" : ""].filter(Boolean).join(" · ");
+  }
   return ({ inProgress: "进行中", completed: "已结束", failed: "失败", declined: "已拒绝", interrupted: "已中断" } as Record<string, string>)[value] ?? value;
 }
 function label(item: TimelineItem): string {
@@ -16,12 +21,17 @@ function label(item: TimelineItem): string {
     mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "子任务",
     collabToolCall: "协作", subAgentActivity: "子任务进度", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
-    reasoning: "思考摘要", reasoningSummary: "思考摘要"
+    reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "执行检查", hookPrompt: "执行检查提示"
   };
   return labels[item.type] ?? item.type;
 }
 function title(item: TimelineItem): string {
   switch (item.type) {
+    case "hookRun": {
+      const eventName = text(item.eventName);
+      const name = ({ preToolUse: "操作前检查", postToolUse: "操作后检查", userPromptSubmit: "输入检查", stop: "结束检查", sessionStart: "会话开始检查", sessionEnd: "会话结束检查" } as Record<string, string>)[eventName] ?? eventName;
+      return [name, item.turnId === null ? "会话级检查" : ""].filter(Boolean).join(" · ") || "执行检查";
+    }
     case "commandExecution": {
       const firstPart = (text(item.command) || text(item.cmd)).trim().split(/[\r\n]/, 1)[0];
       const characters = Array.from(firstPart);
@@ -156,6 +166,7 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
   const [visibleCount, setVisibleCount] = useState(initialCount);
   const hidden = Math.max(0, entries.length - visibleCount);
   return <>
+    {entries.some((entry) => entry.item.type === "hookRun") && <p className="conversation__load-state">检查详情为本次连接记录，保留最近 100 次检查；重新打开后，以原生日志可回读的内容为准。</p>}
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
     {entries.slice(-visibleCount).map((entry) => <TimelineRow key={entry.key} entry={entry} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} />)}
   </>;

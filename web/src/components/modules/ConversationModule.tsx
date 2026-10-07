@@ -8,7 +8,7 @@ import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
 import { SourceConversationsPanel, SourceConversationViewer } from "../SourceConversationsPanel.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
-import { applyTimelineEvent, emptyLiveTimeline, timelineEntries, timelineItemText } from "../../lib/conversation-timeline.js";
+import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "../../lib/conversation-timeline.js";
 import type { TimelineItem } from "../../lib/conversation-timeline.js";
 
 type Item = { id?: string; type: string; [key: string]: unknown };
@@ -320,7 +320,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       eventEpochRef.current = result.eventEpoch;
       eventAfterRef.current = `${result.eventEpoch}:${result.eventCursor}`;
       if (replace) setLiveTimeline((current) => current.epoch === result.eventEpoch && current.lastSequence > result.eventCursor
-        ? current : { ...emptyLiveTimeline(), lastSequence: result.eventCursor, epoch: result.eventEpoch });
+        ? current : retainLiveChecks(current, result.eventEpoch, result.eventCursor));
       setLinkedProjectId(result.link?.projectId ?? null);
       setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
       return true;
@@ -362,6 +362,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     let close: () => void = () => undefined;
     const onEvent = (event: ConversationEvent) => {
       const params = event.params;
+      if (disposed || (typeof params.threadId === "string" && params.threadId !== threadId)) return;
       const incomingEpoch = event.epoch ?? event.eventId?.split(":")[0] ?? "";
       if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) void refresh(threadId);
       if (incomingEpoch) eventEpochRef.current = incomingEpoch;

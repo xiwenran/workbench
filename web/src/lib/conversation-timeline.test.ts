@@ -1,6 +1,86 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyTimelineEvent, emptyLiveTimeline, timelineEntries, timelineItemText } from "./conversation-timeline.js";
+import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "./conversation-timeline.js";
+
+test("native hook run frames merge terminal results, replay, thread identity and null turns", () => {
+  // Native 0.160.0 synthetic notification shape; only fixture paths and ids normalized.
+  const run = { id: "pre-tool-use:fixture:exec", eventName: "preToolUse", handlerType: "command", executionMode: "sync",
+    scope: "turn", sourcePath: "/workspace/fixture/.codex/hooks.json", source: "project", displayOrder: 0,
+    status: "running", statusMessage: null, startedAt: 1791338923, completedAt: null, durationMs: null, entries: [] };
+  const started = { method: "hook/started", params: { threadId: "thread-a", turnId: "turn-a", run }, eventId: "service:1", sequence: 1 };
+  const completed = { method: "hook/completed", params: { ...started.params, run: { ...run, status: "blocked",
+    completedAt: 1791338923, durationMs: 258, entries: [{ kind: "feedback", text: "原始原因：脱敏扫描未通过" }] } }, eventId: "service:2", sequence: 2 };
+  let state = applyTimelineEvent(emptyLiveTimeline(), started);
+  assert.equal(state.items[state.order[0]].status, "running");
+  state = applyTimelineEvent(state, completed);
+  assert.equal(state.items[state.order[0]].status, "blocked");
+  assert.match(timelineItemText(state.items[state.order[0]]), /原始原因：脱敏扫描未通过/);
+  assert.match(timelineItemText(state.items[state.order[0]]), /反馈\n原始原因：脱敏扫描未通过/);
+  assert.match(timelineItemText(state.items[state.order[0]]), /来源：项目/);
+  assert.match(timelineItemText(state.items[state.order[0]]), /范围：本轮/);
+  assert.equal(timelineItemText({ type: "hookRun", source: "unknownSource", scope: "unknownScope", entries: [{ kind: "unknownKind", text: "原文feedback project turn" }] }),
+    "unknownKind\n原文feedback project turn\n\n来源：unknownSource\n\n范围：unknownScope");
+  assert.equal(applyTimelineEvent(state, completed), state);
+  state = applyTimelineEvent(state, { ...started, eventId: "service:3", sequence: 3 });
+  assert.equal(state.items[state.order[0]].status, "blocked");
+  assert.equal(state.order.length, 2);
+  assert.equal(state.items[state.order[1]].hookAssociation, "unmatchedStart");
+  state = applyTimelineEvent(state, { ...completed, eventId: "service:4", sequence: 4,
+    params: { threadId: "thread-b", turnId: null, run: { ...completed.params.run, scope: "thread", status: "failed" } } });
+  assert.equal(state.order.length, 3);
+  const threadCheck = timelineEntries([], state, "historical-turn")[2];
+  assert.equal(threadCheck.turnId, "");
+  assert.equal(threadCheck.item.turnId, null);
+  assert.equal(threadCheck.item.status, "failed");
+  const retained = retainLiveChecks(state, "service", 4);
+  assert.deepEqual(retained.order, state.order);
+  assert.equal(applyTimelineEvent(retained, completed), retained);
+  const outOfOrder = applyTimelineEvent(applyTimelineEvent(emptyLiveTimeline(), completed), { ...started, eventId: "service:3", sequence: 3 });
+  assert.equal(outOfOrder.items[outOfOrder.order[0]].status, "blocked");
+  const safe = applyTimelineEvent(emptyLiveTimeline(), { ...completed, params: { ...started.params,
+    run: { ...run, status: "completed", entries: [], completedAt: 1791338923, durationMs: 171 } } });
+  assert.equal(safe.items[safe.order[0]].status, "completed");
+  const newEpoch = applyTimelineEvent(state, { ...started, eventId: "restart:1", sequence: 1 });
+  assert.equal(newEpoch.items[newEpoch.order[0]].status, "blocked");
+  assert.equal(newEpoch.order.length, 4);
+  assert.match(timelineItemText({ type: "hookPrompt", fragments: [{ hookRunId: "source-run", text: "原生历史提示" }] }), /原生历史提示\n检查来源：source-run/);
+});
+
+test("reused handler ids preserve every sequential same-second instance and different turns", () => {
+  let state = emptyLiveTimeline();
+  let sequence = 0;
+  const run = { id: "handler", startedAt: 123, status: "running", entries: [] };
+  for (const turnId of ["turn-1", "turn-2"]) {
+    for (let instance = 0; instance < 3; instance += 1) {
+      for (const method of ["hook/started", "hook/completed"]) {
+        sequence += 1;
+        state = applyTimelineEvent(state, { method, eventId: `service:${sequence}`, sequence,
+          params: { threadId: "thread", turnId, run: { ...run, status: method === "hook/completed" ? "completed" : "running" } } });
+      }
+    }
+  }
+  assert.equal(state.order.length, 6);
+  assert.ok(state.order.every((id) => state.completed[id] && state.items[id].hookAssociation === "matched"));
+  assert.equal(state.order.filter((id) => state.items[id].turnId === "turn-1").length, 3);
+  const oldId = state.order[0];
+  const late = applyTimelineEvent(state, { method: "hook/started", params: { threadId: "thread", turnId: "turn-1", run } });
+  assert.equal(late.items[oldId].status, "completed");
+  assert.equal(late.order.length, 7);
+  assert.match(timelineItemText(late.items[late.order[6]]), /未关联/);
+});
+
+test("ambiguous concurrent starts and missing starts retain standalone terminal frames", () => {
+  const params = { threadId: "thread", turnId: null, run: { id: "handler", startedAt: 123, status: "running" } };
+  let state = applyTimelineEvent(emptyLiveTimeline(), { method: "hook/started", params });
+  state = applyTimelineEvent(state, { method: "hook/started", params });
+  const done = { method: "hook/completed", params: { ...params, run: { ...params.run, status: "blocked", entries: [{ text: "原始阻断" }] } } };
+  state = applyTimelineEvent(state, done);
+  assert.equal(state.order.length, 3);
+  assert.ok(state.order.slice(0, 2).every((id) => !state.completed[id]));
+  assert.match(timelineItemText(state.items[state.order[2]]), /未关联[\s\S]*原始阻断/);
+  const missing = applyTimelineEvent(emptyLiveTimeline(), done);
+  assert.equal(missing.items[missing.order[0]].hookAssociation, "unmatchedCompletion");
+});
 
 test("replayed deltas are ignored and a completed item cannot be overwritten", () => {
   const started = { method: "item/started", params: { item: { id: "a", type: "agentMessage" } }, eventId: "1", sequence: 1 };
@@ -14,6 +94,20 @@ test("replayed deltas are ignored and a completed item cannot be overwritten", (
   state = applyTimelineEvent(state, { method: "item/agentMessage/delta", params: { itemId: "a", delta: "旧片段" }, eventId: "4", sequence: 4 } as Parameters<typeof applyTimelineEvent>[1]);
   assert.equal(state.items.a.text, "你好，完成");
   assert.equal(state.order.length, 1);
+});
+
+test("retained hook window stays bounded without evicting normal timeline items", () => {
+  let state = applyTimelineEvent(emptyLiveTimeline(), { method: "item/started", params: { item: { id: "message", type: "agentMessage", text: "保留正文" } } });
+  for (let i = 0; i < 102; i += 1) state = applyTimelineEvent(state, { method: "hook/completed",
+    params: { threadId: "thread", turnId: null, run: { id: `run-${i}`, status: "completed", scope: "thread" } } });
+  assert.equal(state.order.length, 101);
+  assert.equal(state.items.message.text, "保留正文");
+  assert.equal(state.order.some((id) => state.items[id].hookRunId === "run-0"), false);
+  assert.equal(state.order.some((id) => state.items[id].hookRunId === "run-101"), true);
+  assert.equal(Object.keys(state.completed).length, 100);
+  const retained = retainLiveChecks(state, "service", 102);
+  assert.equal(retained.order.length, 100);
+  assert.equal(retained.items.message, undefined);
 });
 
 test("stored item replaces its live copy in timeline", () => {

@@ -9,9 +9,28 @@ export type LiveTimeline = {
   seenEvents: Record<string, boolean>;
   lastSequence: number;
   epoch: string;
+  nextHookInstance: number;
 };
 
-export const emptyLiveTimeline = (): LiveTimeline => ({ order: [], items: {}, completed: {}, seenEvents: {}, lastSequence: -1, epoch: "" });
+export const emptyLiveTimeline = (): LiveTimeline => ({ order: [], items: {}, completed: {}, seenEvents: {}, lastSequence: -1, epoch: "", nextHookInstance: 0 });
+const LIVE_CHECK_LIMIT = 100;
+
+/** Native history has no hook runs; retain only actually received checks when replacing live snapshots. */
+export function retainLiveChecks(state: LiveTimeline, epoch: string, cursor = -1): LiveTimeline {
+  const order = state.order.filter((id) => state.items[id]?.type === "hookRun").slice(-LIVE_CHECK_LIMIT);
+  return { ...emptyLiveTimeline(), order, items: Object.fromEntries(order.map((id) => [id, state.items[id]])),
+    completed: Object.fromEntries(order.filter((id) => state.completed[id]).map((id) => [id, true])), epoch, lastSequence: cursor,
+    nextHookInstance: state.nextHookInstance };
+}
+
+function boundLiveChecks(state: LiveTimeline): LiveTimeline {
+  const checks = state.order.filter((id) => state.items[id]?.type === "hookRun");
+  if (checks.length <= LIVE_CHECK_LIMIT) return state;
+  const omitted = new Set(checks.slice(0, -LIVE_CHECK_LIMIT));
+  const order = state.order.filter((id) => !omitted.has(id));
+  return { ...state, order, items: Object.fromEntries(order.map((id) => [id, state.items[id]])),
+    completed: Object.fromEntries(Object.entries(state.completed).filter(([id]) => !omitted.has(id))) };
+}
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -38,8 +57,25 @@ function eventSequence(event: ConversationEvent): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function itemIdentity(event: ConversationEvent): string {
+function hookBasis(event: ConversationEvent): string {
+  const run = record(event.params.run);
+  return string(run.id) && string(event.params.threadId)
+    ? JSON.stringify([event.params.threadId, event.params.turnId ?? null, run.id, run.startedAt ?? null]) : "";
+}
+
+function itemIdentity(event: ConversationEvent, state: LiveTimeline): string {
   const params = event.params;
+  if (event.method === "hook/started" || event.method === "hook/completed") {
+    const basis = hookBasis(event);
+    if (!basis) return "";
+    // Handler ids repeat, even within a second. Only a single outstanding matching
+    // start can be associated; missing/ambiguous starts keep an independent frame.
+    if (event.method === "hook/completed" && record(params.run).startedAt != null) {
+      const pending = state.order.filter((id) => state.items[id]?.hookBasis === basis && !state.completed[id]);
+      if (pending.length === 1) return pending[0];
+    }
+    return `hook:${basis}:${state.nextHookInstance}`;
+  }
   const item = record(params.item);
   return string(params.itemId) || string(item.id);
 }
@@ -55,12 +91,12 @@ function deltaField(method: string): string | null {
 export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent): LiveTimeline {
   const key = eventKey(event);
   const epoch = key.includes(":") ? key.slice(0, key.lastIndexOf(":")) : "";
-  const base = epoch && state.epoch && epoch !== state.epoch ? emptyLiveTimeline() : state;
+  const base = epoch && state.epoch && epoch !== state.epoch ? retainLiveChecks(state, epoch) : state;
   const sequence = eventSequence(event);
   if (key && base.seenEvents[key]) return base;
   if (sequence !== null && sequence <= base.lastSequence) return base;
   const turnUpdate = event.method === "turn/plan/updated" || event.method === "turn/diff/updated";
-  const id = itemIdentity(event) || (turnUpdate && string(event.params.turnId) ? `${event.params.turnId}:${event.method}` : "");
+  const id = itemIdentity(event, base) || (turnUpdate && string(event.params.turnId) ? `${event.params.turnId}:${event.method}` : "");
   const seenEvents = key ? { ...base.seenEvents, [key]: true } : base.seenEvents;
   const lastSequence = sequence ?? base.lastSequence;
   if (!id) return key || sequence !== null ? { ...base, seenEvents, lastSequence, epoch: epoch || base.epoch } : base;
@@ -68,7 +104,14 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   const incoming = record(event.params.item) as TimelineItem;
   let next: TimelineItem | undefined;
   let completed = base.completed;
-  if (turnUpdate) {
+  if (event.method === "hook/started" || event.method === "hook/completed") {
+    const run = record(event.params.run);
+    const basis = hookBasis(event);
+    const lateOrNewStart = event.method === "hook/started" && base.order.some((key) => base.items[key]?.hookBasis === basis && base.completed[key]);
+    next = { ...run, id, hookRunId: run.id, hookBasis: basis, type: "hookRun", threadId: event.params.threadId, turnId: event.params.turnId ?? null,
+      hookAssociation: event.method === "hook/completed" ? previous ? "matched" : "unmatchedCompletion" : lateOrNewStart ? "unmatchedStart" : "pending" };
+    if (event.method === "hook/completed") completed = { ...base.completed, [id]: true };
+  } else if (turnUpdate) {
     next = event.method === "turn/plan/updated"
       ? { id, type: "turnPlan", turnId: event.params.turnId, plan: event.params.plan, explanation: event.params.explanation }
       : { id, type: "turnDiff", turnId: event.params.turnId, diff: event.params.diff };
@@ -86,10 +129,12 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
     }
   }
   if (!next) return key || sequence !== null ? { ...base, seenEvents, lastSequence, completed, epoch: epoch || base.epoch } : base;
-  return {
+  const updated = {
     order: previous ? base.order : [...base.order, id],
-    items: { ...base.items, [id]: next }, completed, seenEvents, lastSequence, epoch: epoch || base.epoch
+    items: { ...base.items, [id]: next }, completed, seenEvents, lastSequence, epoch: epoch || base.epoch,
+    nextHookInstance: base.nextHookInstance + (next.type === "hookRun" && !previous ? 1 : 0)
   };
+  return next.type === "hookRun" ? boundLiveChecks(updated) : updated;
 }
 
 export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurnId = "live"): TimelineEntry[] {
@@ -113,12 +158,32 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
     }
   }
   for (const id of live.order) {
-    if (!storedIds.has(id)) entries.push({ key: `live:${id}`, turnId: string(live.items[id]?.turnId) || liveTurnId, item: live.items[id], live: true });
+    if (!storedIds.has(id)) entries.push({ key: `live:${id}`, turnId: live.items[id]?.type === "hookRun"
+      ? string(live.items[id]?.turnId) : string(live.items[id]?.turnId) || liveTurnId, item: live.items[id], live: true });
   }
   return entries;
 }
 
 export function timelineItemText(item: TimelineItem): string {
+  if (item.type === "hookRun") {
+    const entries = Array.isArray(item.entries) ? item.entries : [];
+    const association = item.hookAssociation === "unmatchedCompletion" ? "未关联：未收到唯一对应的开始记录，保留本次结束原文。"
+      : item.hookAssociation === "unmatchedStart" ? "未关联：可能是新执行或迟到的开始记录，保留原文，等待对应结束记录。" : "";
+    return [association, string(item.statusMessage), ...entries.map((raw) => {
+      const entry = record(raw);
+      const kind = string(entry.kind);
+      return [kind === "feedback" ? "反馈" : kind, string(entry.text)].filter(Boolean).join("\n");
+    }), string(item.source) && `来源：${string(item.source) === "project" ? "项目" : string(item.source)}`, string(item.sourcePath),
+    string(item.scope) && `范围：${({ turn: "本轮", thread: "本会话" } as Record<string, string>)[string(item.scope)] ?? string(item.scope)}`,
+    typeof item.durationMs === "number" && `耗时：${item.durationMs} ms`].filter(Boolean).join("\n\n");
+  }
+  if (item.type === "hookPrompt") {
+    const fragments = Array.isArray(item.fragments) ? item.fragments : [];
+    return fragments.map((raw) => {
+      const fragment = record(raw);
+      return [string(fragment.text), string(fragment.hookRunId) && `检查来源：${string(fragment.hookRunId)}`].filter(Boolean).join("\n");
+    }).join("\n\n");
+  }
   if (item.type === "reasoning" || item.type === "reasoningSummary") {
     const summary = item.summaryText ?? item.summary;
     return typeof summary === "string" ? summary : Array.isArray(summary)
