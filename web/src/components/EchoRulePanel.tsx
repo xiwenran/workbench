@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { EchoRulePackage, EchoRuleStatus } from "@core/echo-rule-package.js";
-import { echoApi, type EchoRuleSourceCheck, type EchoRuntimeStatus } from "../lib/echo-api.js";
+import { echoApi, type EchoRuleSourceCheck, type EchoRuntimeStatus, type EchoHookPackageStatus } from "../lib/echo-api.js";
 
 const trustLabels = { managed: "托管信任", trusted: "已信任", untrusted: "未信任", modified: "内容已变化", unknown: "未知" };
 const eventLabels: Record<string, string> = { preToolUse: "使用工具前", permissionRequest: "请求权限时", postToolUse: "使用工具后", preCompact: "压缩上下文前", postCompact: "压缩上下文后", sessionStart: "会话开始", sessionEnd: "会话结束", userPromptSubmit: "提交消息时", subagentStart: "子任务开始", subagentStop: "子任务结束", stop: "回复结束", interrupt: "任务中断" };
@@ -15,7 +15,11 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
   const [runtime, setRuntime] = useState<EchoRuntimeStatus | null>(null);
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [runtimeError, setRuntimeError] = useState("");
+  const [hookStatus, setHookStatus] = useState<EchoHookPackageStatus | null>(null);
+  const [hookBusy, setHookBusy] = useState(false);
+  const [hookError, setHookError] = useState("");
   const runtimeSequence = useRef(0);
+  const hookSequence = useRef(0);
   const availableCwd = directories.some((directory) => directory.cwd === cwd) ? cwd : "";
   useEffect(() => {
     ++runtimeSequence.current; setRuntime(null); setRuntimeError(""); setRuntimeBusy(false);
@@ -37,7 +41,10 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     let active = true;
     echoApi.status().then((next) => { if (active) setStatus(next); })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); });
-    return () => { active = false; };
+    const sequence = ++hookSequence.current;
+    echoApi.hookStatus().then((next) => { if (active && sequence === hookSequence.current) setHookStatus(next); })
+      .catch((reason: unknown) => { if (active && sequence === hookSequence.current) setHookError(reason instanceof Error ? reason.message : String(reason)); });
+    return () => { active = false; ++hookSequence.current; };
   }, []);
 
   async function run(operation: () => Promise<void>) {
@@ -45,6 +52,13 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     try { await operation(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
+  }
+  async function runHooks(operation: () => Promise<EchoHookPackageStatus>) {
+    const sequence = ++hookSequence.current;
+    setHookBusy(true); setHookError("");
+    try { const next = await operation(); if (sequence === hookSequence.current) setHookStatus(next); }
+    catch (reason) { if (sequence === hookSequence.current) setHookError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (sequence === hookSequence.current) setHookBusy(false); }
   }
   const snapshot = status?.snapshot;
   const currentError = error || status?.error;
@@ -74,10 +88,10 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     <label className="echo-rule-panel__toggle">
       <input type="checkbox" checked={status?.enabled ?? false} disabled={busy || !status || (!status.enabled && !validPackage)}
         onChange={(event) => { const enabled = event.target.checked; void run(async () => setStatus(await echoApi.setEnabled(enabled))); }} />
-      在新创作会话使用通用规则
+      在新会话使用通用规则
     </label>
     {!snapshot && <p className="muted">成功读取有效版本后才能开启。关闭时继续使用原有 Codex 行为。</p>}
-    <p className="muted">当前仅将通用核用于新创作会话；已有会话保留绑定的版本。内容做图与文字工作流继续使用各自合同，未载入此包。接单和派发机制尚未接线，此开关不代表规则全部生效或形成机械防线。</p>
+    <p className="muted">通用核用于新创作会话、内容做图与文字工作流；已有会话保留绑定的版本。接单和派发机制尚未接线，此开关只控制通用规则。</p>
     {snapshot && <details open={expanded} onToggle={(event) => {
       const open = event.currentTarget.open; setExpanded(open);
       if (open && !displayedPack && !busy) void run(async () => setPack(await echoApi.package(snapshot.sha256)));
@@ -88,7 +102,34 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     </details>}
     <section aria-label="执行检查（Hooks）">
       <h3>执行检查（Hooks）</h3>
-      <p className="muted">原生发现与信任不等于已触发；完整 Echo 迁移仍在进行。此处只检查状态，不执行检查脚本或修改信任配置。</p>
+      <p>从本机 Echo 导入已审版本，用于新创作会话、内容做图与文字任务。</p>
+      <button type="button" className="ghost-button" disabled={hookBusy} onClick={() => void runHooks(echoApi.importHooks)}>从本机 Echo 导入已审执行检查</button>
+      <button type="button" className="ghost-button" disabled={hookBusy} onClick={() => void runHooks(echoApi.hookStatus)}>刷新执行检查状态</button>
+      {hookBusy && <p role="status">正在更新执行检查…</p>}
+      {hookError && <p role="alert">{hookError}。本次状态未确认，请重新导入或检查状态。</p>}
+      <dl className="echo-rule-panel__metadata">
+        <dt>执行检查版本</dt><dd>{hookStatus?.selectedSha256 ? hookStatus.selectedSha256.slice(0, 12) : "尚未导入"}</dd>
+        <dt>准备状态</dt><dd>{hookError ? "状态未确认" : hookStatus ? (hookStatus.available ? "已准备" : hookStatus.unavailableReason || "尚未准备") : "正在读取"}</dd>
+        <dt>用于新会话</dt><dd>{hookError ? "状态未确认" : hookStatus?.enabled ? "已开启" : "已关闭"}</dd>
+      </dl>
+      <label className="echo-rule-panel__toggle">
+        <input aria-label="在新会话使用执行检查" type="checkbox" checked={!hookError && (hookStatus?.enabled ?? false)} disabled={hookBusy || !!hookError || !hookStatus || (!hookStatus.enabled && !hookStatus.available)}
+          onChange={(event) => { const enabled = event.target.checked; void runHooks(() => echoApi.setHooksEnabled(enabled)); }} />
+        在新会话使用执行检查
+      </label>
+      <p className="muted">导入、更新与启停仅影响新会话，旧会话保留原绑定。首批覆盖 Bash 工具调用、消息输入与回复结束检查；未适配项保持关闭。当前仅在 macOS 启用，Windows 适配与实机验证后开放。</p>
+      {hookStatus && <p className="muted">{hookStatus.limitation}</p>}
+      {hookStatus && <div aria-label="执行检查范围">
+        {(["current", "pending", "closed"] as const).map((state) => {
+          const entries = hookStatus.checks.filter((check) => check.state === state);
+          return <section key={state} aria-label={{ current: "当前检查", pending: "待处理检查", closed: "已关闭检查" }[state]}>
+            <h4>{{ current: "当前检查", pending: "待处理", closed: "已关闭" }[state]}</h4>
+            {entries.length ? <ul>{entries.map((check) => <li key={check.id}>{check.label}{check.reason ? `：${check.reason}` : ""}</li>)}</ul> : <p className="muted">暂无</p>}
+          </section>;
+        })}
+      </div>}
+      <h4>查看工程发现状态</h4>
+      <p className="muted">原生发现与信任不等于已触发。此处显示全局发现状态；「未信任」不代表新会话的执行检查失败，会话在创建时绑定启用版本。</p>
       <label className="field-label">工程／项目目录<select aria-label="执行检查目录" value={availableCwd} onChange={(event) => setCwd(event.target.value)}>
         <option value="">选择工程或项目目录</option>
         {directories.map((directory) => <option key={directory.cwd} value={directory.cwd}>{directory.name} · {directory.cwd}</option>)}

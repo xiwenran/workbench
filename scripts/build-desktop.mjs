@@ -23,6 +23,10 @@ await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.t
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
 await build({ ...options, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const resourceRoot = path.join(runtime, "resources");
+// 仅随应用发布静态适配器；本机 Echo 私有来源由用户在设置中显式导入。
+const echoResourceRoot = path.join(resourceRoot, "echo");
+await fs.mkdir(echoResourceRoot, { recursive: true });
+await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
 await fs.cp(path.join(root, "web/dist"), path.join(resourceRoot, "web/dist"), { recursive: true });
 const codexDestination = path.join(resourceRoot, "vendor/codex", `${codexPlatform}-${codexArch}`);
 await fs.cp(codexSource, codexDestination, { recursive: true });

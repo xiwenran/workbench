@@ -4,6 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Server } from "node:http";
 
 import { WorkbenchService } from "../../packages/core/src/workbench-service.js";
@@ -24,6 +25,7 @@ import { CodexNativeWorkflow } from "../../packages/core/src/codex-native-workfl
 import { createCodexAccountRouter } from "./routes/codex-account.js";
 import { localSessionGuard } from "./local-session.js";
 import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-package.js";
+import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-package.js";
 import { createEchoRouter } from "./routes/echo.js";
 import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
@@ -43,6 +45,12 @@ export interface LocalServiceOptions {
   managedCodex?: { resourceRoot: string; codexHome: string };
 }
 
+/** 源码测试采用模块固定路径；桌面开发与安装版均采用构建后的资源目录。 */
+export function echoAdapterSourcePath(resourceRoot?: string): string {
+  return resourceRoot ? path.join(resourceRoot, "echo/echo-hook-runner.py")
+    : fileURLToPath(new URL("../../packages/core/src/echo-hook-runner.py", import.meta.url));
+}
+
 /** 创建独立本地服务；导入本模块不会启动监听或打开浏览器。 */
 export async function startLocalService(options: LocalServiceOptions) {
   const authorization = { port: options.port ?? 3722, sessionToken: options.sessionToken ?? randomBytes(32).toString("hex") };
@@ -52,6 +60,14 @@ export async function startLocalService(options: LocalServiceOptions) {
   let conversations!: ConversationService;
   let runtimeAvailable = false;
   const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
+  const echoHooks = options.managedCodex ? new EchoHookPackageManager({
+    appDataDir: options.appDataDir,
+    adapterSourcePath: echoAdapterSourcePath(options.managedCodex.resourceRoot),
+    getClient: () => {
+      if (!runtimeAvailable || !client) throw new Error("内置 Codex 引擎不可用");
+      return client;
+    }
+  }) : undefined;
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
   const larkConnection = new LarkConnectionService(options.appDataDir);
   if (options.managedCodex) {
@@ -73,6 +89,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     const cwd = path.join(options.appDataDir, "codex-workflows");
     await fs.mkdir(cwd, { recursive: true });
     nativeWorkflow = new CodexNativeWorkflow({ client, cwd, generatedRoots: [cwd],
+      echoRules: echoRulePackages, echoHooks,
       onImageCapabilityChanged: () => account?.notifyImageCapabilityChanged(),
       onThreadStarted: async (link) => { await conversations.registerWorkflowThread(link); },
       getExecutionConfig: async () => {
@@ -105,7 +122,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    knowledgeLibrary, githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, getExecutionConfig: async () => {
+    knowledgeLibrary, githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig();
     }
@@ -144,7 +161,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSystemRouter(svc));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
-  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined)));
+  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks));
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));

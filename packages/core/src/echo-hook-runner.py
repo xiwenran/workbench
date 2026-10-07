@@ -1,0 +1,128 @@
+"""Bound Echo adapter. No arbitrary command or environment entry point."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def checked_file(file):
+    file = Path(file)
+    if not file.is_absolute() or file.resolve() != file or not file.is_file():
+        raise ValueError("non-regular or redirected file")
+    for part in (file, *file.parents):
+        if part.is_symlink():
+            raise ValueError("symlink rejected")
+    return file.read_bytes()
+
+
+def main():
+    if len(sys.argv) != 4:
+        raise ValueError("fixed bundle, SHA and check ID required")
+    root, sha, check_id = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+    raw = checked_file(root / "manifest.json")
+    if digest(raw) != sha or root.name != sha:
+        raise ValueError("bundle manifest mismatch")
+    manifest = json.loads(raw)
+    for relative, expected in manifest["files"].items():
+        if relative.startswith("/") or ".." in Path(relative).parts:
+            raise ValueError("invalid manifest path")
+        if digest(checked_file(root / relative)) != expected:
+            raise ValueError("bundle code hash mismatch: " + relative)
+    check = next((c for c in manifest["checks"] if c["id"] == check_id), None)
+    if not check:
+        raise ValueError("unknown check ID")
+    raw_input = sys.stdin.buffer.read(3_000_001)
+    if len(raw_input) > 3_000_000:
+        raise ValueError("hook input size exceeded")
+    event = json.loads(raw_input)
+    sid = event.get("session_id", "")
+    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", sid):
+        raise ValueError("missing or unsafe session_id")
+    cwd = Path(event.get("cwd", ""))
+    if not cwd.is_absolute() or not cwd.is_dir():
+        raise ValueError("existing absolute cwd required")
+    if event.get("hook_event_name") != check["event"]:
+        raise ValueError("native event mismatch")
+    if check["event"] == "PreToolUse":
+        if event.get("tool_name") != "Bash" or not isinstance(event.get("tool_input"), dict) or not isinstance(event["tool_input"].get("command"), str):
+            raise ValueError("native Bash command required")
+    if check["event"] == "UserPromptSubmit" and not isinstance(event.get("prompt"), str):
+        raise ValueError("native prompt required")
+    if check["event"] != "UserPromptSubmit":
+        transcript = Path(event.get("transcript_path", ""))
+        sessions = root.parent.parent / "codex" / "sessions"
+        if not transcript.is_absolute() or not transcript.is_relative_to(sessions) or sid not in transcript.name:
+            raise ValueError("managed transcript identity/path invalid")
+        body = checked_file(transcript)
+        if len(body) > 30_000_000:
+            raise ValueError("transcript size exceeded")
+        rows = [json.loads(line) for line in body.splitlines() if line.strip()]
+        if not any(row.get("type") == "session_meta" and row.get("payload", {}).get("id") == sid for row in rows):
+            raise ValueError("transcript session_meta mismatch")
+        if check["event"] == "Stop" and not event.get("turn_id"):
+            # A native turn_context record is evidence, unlike fixture active.turnId.
+            turns = [r.get("payload", {}).get("turn_id") for r in rows if r.get("type") == "turn_context"]
+            turn = next((t for t in reversed(turns) if isinstance(t, str) and t), None)
+            if not turn:
+                raise ValueError("real native turn identity required")
+            event["turn_id"] = turn
+    state = root.parent.parent / "echo-hook-state" / sha / sid
+    for relative in ("tmp", "auth", "audit", "correction-log", "source-dedupe", "closeout-dedupe"):
+        target = state / relative
+        for part in (target, *target.parents):
+            if part.is_symlink():
+                raise ValueError("state symlink rejected")
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "PRETOOL_", "STOP_", "CROSS_PROJECT_", "LANG_DRIFT_", "BASH_FUNC_", "PYTHON")) and k not in ("BASH_ENV", "ENV", "CDPATH", "SHELLOPTS", "BASHOPTS")}
+    env.update(CODEX="1", PWD=str(cwd), TMPDIR=str(state / "tmp"), ECHO_RUNTIME_STATE_ROOT=str(state), ECHO_WRITE_AUTH_DIR=str(state / "auth"), ECHO_CORRECTION_STATE_DIR=str(state / "correction-log"), ECHO_SOURCE_DEDUPE_DIR=str(state / "source-dedupe"), STOP_CLOSEOUT_DEDUPE_DIR=str(state / "closeout-dedupe"), ECHO_AUDIT_ROOT=str(state / "audit"), ECHO_ACTIVE_CHECK=check_id)
+    env["PATH"] = str(root / "bin") + os.pathsep + env.get("PATH", "")
+    bash = shutil.which("bash")
+    if not bash or not shutil.which("python3"):
+        raise ValueError("Bash/Python dependency unavailable")
+    result = subprocess.run([bash, str(root / "adapted" / check["script"])], input=json.dumps(event, ensure_ascii=False), text=True, capture_output=True, cwd=cwd, env=env, timeout=25)
+    if len(result.stdout) + len(result.stderr) > 1_000_000:
+        raise ValueError("hook output size exceeded")
+    if check["event"] == "Stop":
+        audit = {"check": check_id, "exitCode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+        with (state / "audit" / (check_id + ".jsonl")).open("a") as file:
+            file.write(json.dumps(audit, ensure_ascii=False) + "\n")
+        sys.stderr.write(result.stderr)
+        sys.stdout.write('{"continue":true}\n')
+        return 0
+    if check_id == "push" and (result.returncode != 0 or '"block"' in result.stdout):
+        sys.stderr.write("发现疑似敏感内容或扫描失败，已阻止推送，请检查本地待推送改动。\n")
+        if result.returncode == 0:
+            sys.stdout.write('{"decision":"block","reason":"推送检查未通过，请检查本地待推送改动。"}\n')
+        return result.returncode
+    sys.stdout.write(result.stdout)
+    stderr = result.stderr
+    if result.returncode == 2 and not stderr.strip():
+        try:
+            output = json.loads(result.stdout)
+            stderr = output.get("reason") or output.get("hookSpecificOutput", {}).get("permissionDecisionReason") or "Echo check rejected this operation"
+        except json.JSONDecodeError:
+            stderr = "Echo check rejected this operation without a structured reason"
+    sys.stderr.write(stderr)
+    return result.returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:
+        if len(sys.argv) == 4 and sys.argv[3] == "push":
+            sys.stderr.write("推送检查不可用，已阻止推送，请检查本地待推送改动。\n")
+        else:
+            sys.stderr.write("Echo runtime unavailable: " + str(error) + "\n")
+        if len(sys.argv) == 4 and sys.argv[3] in ("closeout", "source", "language"):
+            sys.stdout.write('{"continue":true}\n')
+            sys.exit(0)
+        sys.exit(2)

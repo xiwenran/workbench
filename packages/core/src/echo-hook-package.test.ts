@@ -1,0 +1,214 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import test from "node:test";
+import { EchoHookPackageManager, type EchoHookBinding } from "./echo-hook-package.js";
+
+const adapterSourcePath = fileURLToPath(new URL("./echo-hook-runner.py", import.meta.url));
+// These are the already audited read-only source snapshots, never real user config.
+const sourceRoot = process.env.ECHO_HOOK_TEST_SOURCE_ROOT;
+const frozen = { skip: !sourceRoot ? "需要显式注入已审只读源快照，不读取真实 Echo" : false };
+async function fixture() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-hook-")));
+  const appData = path.join(root, "app"), cwd = path.join(root, "project"), managedHome = path.join(appData, "codex");
+  await fs.mkdir(managedHome, { recursive: true }); await fs.mkdir(cwd);
+  const target = path.join(managedHome, "hooks.json");
+  const untouched = { matcher: "Other", hooks: [{ type: "command", command: "owned-by-user", timeout: 1 }] };
+  await fs.writeFile(target, JSON.stringify({ extra: { keep: true }, hooks: { PreToolUse: [untouched], Custom: [{ opaque: 1 }] } }));
+  const calls: string[] = [];
+  const client = {
+    runtime: { source: "bundled", version: "0.160.0", codexHome: managedHome },
+    async request<T>(method: string): Promise<T> {
+      calls.push(method);
+      const tree = JSON.parse(await fs.readFile(target, "utf8"));
+      const hooks = Object.entries(tree.hooks).flatMap(([event, groups]) => (groups as any[]).flatMap((group, index) => (group.hooks ?? []).map((handler: any) => ({
+        key: `${target}:${({ PreToolUse: "pre_tool_use", UserPromptSubmit: "user_prompt_submit", Stop: "stop" } as any)[event]}:${index}:0`,
+        sourcePath: target, command: handler.command, currentHash: "sha256:" + "a".repeat(64)
+      }))));
+      return { data: [{ cwd, hooks, warnings: [], errors: [] }] } as T;
+    }
+  };
+  const manager = new EchoHookPackageManager({ appDataDir: appData, adapterSourcePath, sourceRoot, getClient: () => client });
+  return { root, appData, cwd, target, manager, client, untouched, calls };
+}
+
+test("固定包重复导入不重排非图言项，会话只绑定当前包并关闭旧无绑定", frozen, async () => {
+  const f = await fixture();
+  assert.deepEqual(await f.manager.configForNew(f.cwd), { config: {} }); assert.equal(f.calls.length, 0);
+  const imported = await f.manager.importFixedBundle();
+  assert.equal(imported.registeredChecks, 8);
+  const first = await fs.readFile(f.target, "utf8");
+  await f.manager.importFixedBundle(); assert.equal(await fs.readFile(f.target, "utf8"), first);
+  const tree = JSON.parse(first); assert.deepEqual(tree.extra, { keep: true }); assert.deepEqual(tree.hooks.PreToolUse[0], f.untouched); assert.deepEqual(tree.hooks.Custom, [{ opaque: 1 }]);
+  await f.manager.setEnabled(true);
+  const current = await f.manager.configForNew(f.cwd); assert.equal(current.binding?.sha256, imported.selectedSha256);
+  const states = current.config["hooks.state"] as Record<string, any>;
+  assert.equal(Object.keys(states).length, 8); assert.ok(Object.values(states).every(s => s.enabled && s.trusted_hash)); assert.ok(!Object.keys(states).some(k => k.endsWith("pre_tool_use:0:0")));
+  await f.manager.setEnabled(false);
+  const oldBound = await f.manager.configForBinding(current.binding, f.cwd); assert.deepEqual(oldBound.binding, current.binding); assert.ok(Object.values(oldBound.config["hooks.state"] as any).every((s: any) => s.enabled));
+  const unbound = await f.manager.configForBinding(undefined, f.cwd); assert.equal(unbound.binding, undefined); assert.ok(Object.values(unbound.config["hooks.state"] as any).every((s: any) => s.enabled === false));
+  assert.ok(!("features.hooks" in unbound.config));
+  const disabledNew = await f.manager.configForNew(f.cwd); assert.equal(disabledNew.binding, undefined); assert.ok(!("features.hooks" in disabledNew.config));
+});
+
+test("绑定包损坏、缺失、旧版本与外部改动明确拒绝", frozen, async () => {
+  const f = await fixture(); const status = await f.manager.importFixedBundle();
+  const binding: EchoHookBinding = { sha256: status.selectedSha256!, adapterVersion: 1, engineVersion: "0.160.0" };
+  await assert.rejects(f.manager.configForBinding({ ...binding, sha256: "f".repeat(64) }, f.cwd), /ENOENT/);
+  await assert.rejects(f.manager.configForBinding({ ...binding, engineVersion: "old" } as any, f.cwd), /版本不支持/);
+  const tree = JSON.parse(await fs.readFile(f.target, "utf8")); tree.hooks.PreToolUse[1].hooks[0].command = "foreign"; await fs.writeFile(f.target, JSON.stringify(tree));
+  await assert.rejects(f.manager.configForBinding(binding, f.cwd), /外部修改/);
+  await assert.rejects(f.manager.validateBinding(binding, f.cwd), /外部修改/);
+  await assert.rejects(f.manager.status(), /外部修改/);
+  const runner = path.join(f.appData, "echo-hook-packages", binding.sha256, "runner.py"); await fs.chmod(runner, 0o600); await fs.writeFile(runner, "tampered");
+  await assert.rejects(f.manager.status(), /损坏/);
+});
+
+test("同目录两个manager串行追加，目标hooks符号链接拒绝", frozen, async () => {
+  const f = await fixture();
+  const second = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot, getClient: () => f.client });
+  await Promise.all([f.manager.importFixedBundle(), second.importFixedBundle()]);
+  assert.equal(JSON.parse(await fs.readFile(f.target, "utf8")).hooks.PreToolUse.length, 5);
+  const redirected = path.join(f.root, "redirected.json"); await fs.writeFile(redirected, "{}");
+  const other = await fixture(); await fs.rename(other.target, path.join(other.root, "saved.json")); await fs.symlink(redirected, other.target);
+  await assert.rejects(other.manager.importFixedBundle(), /符号链接/);
+});
+
+test("settings提交失败后恢复精确8项注册，残缺重复与变更拒绝认领", frozen, async () => {
+  async function interruptedFixture() {
+    const f = await fixture(), rename = fs.rename;
+    fs.rename = async (from, to) => {
+      if (String(to) === path.join(f.appData, "echo-hook-settings.json")) throw Object.assign(new Error("injected settings commit failure"), { code: "EIO" });
+      return rename(from, to);
+    };
+    try { await assert.rejects(f.manager.importFixedBundle(), /injected settings commit failure/); }
+    finally { fs.rename = rename; }
+    await assert.rejects(fs.stat(path.join(f.appData, "echo-hook-settings.json")), /ENOENT/);
+    return f;
+  }
+  const f = await interruptedFixture(), before = await fs.readFile(f.target, "utf8");
+  const recovered = await f.manager.importFixedBundle();
+  assert.equal(recovered.registeredChecks, 8); assert.equal(await fs.readFile(f.target, "utf8"), before);
+  const tree = JSON.parse(before), settings = JSON.parse(await fs.readFile(path.join(f.appData, "echo-hook-settings.json"), "utf8"));
+  assert.deepEqual(tree.hooks.PreToolUse[0], f.untouched); assert.deepEqual(tree.hooks.Custom, [{ opaque: 1 }]); assert.deepEqual(tree.extra, { keep: true });
+  assert.equal(settings.owned.length, 8);
+  for (const owned of settings.owned) assert.equal(tree.hooks[owned.event][owned.index].hooks[0].command, owned.command);
+  await f.manager.setEnabled(true); const selected = await f.manager.configForNew(f.cwd);
+  assert.equal(Object.keys(selected.config["hooks.state"] as object).length, 8);
+  for (const variant of ["partial", "duplicate", "modified"]) {
+    const interrupted = await interruptedFixture(), existing = JSON.parse(await fs.readFile(interrupted.target, "utf8"));
+    if (variant === "partial") existing.hooks.Stop.pop();
+    if (variant === "duplicate") existing.hooks.Stop.push(existing.hooks.Stop[0]);
+    if (variant === "modified") existing.hooks.Stop[0].hooks[0].timeout = 31;
+    await fs.writeFile(interrupted.target, JSON.stringify(existing));
+    await assert.rejects(interrupted.manager.importFixedBundle(), /遗留运行包注册/);
+  }
+});
+
+test("拒绝来源漂移、符号链接和非内置引擎", frozen, async () => {
+  const f = await fixture(); f.client.runtime.source = "external";
+  await assert.rejects(f.manager.importFixedBundle(), /内置引擎/); f.client.runtime.source = "bundled";
+  const linked = path.join(f.root, "linked"); await fs.symlink(sourceRoot!, linked);
+  const redirected = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot: linked, getClient: () => f.client });
+  await assert.rejects(redirected.importFixedBundle(), /符号链接/);
+  const altered = path.join(f.root, "altered"); await fs.cp(sourceRoot!, altered, { recursive: true }); await fs.chmod(path.join(altered, "scripts/codex/pretool-git-push-sanitize.sh"), 0o600); await fs.writeFile(path.join(altered, "scripts/codex/pretool-git-push-sanitize.sh"), "changed");
+  const drift = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot: altered, getClient: () => f.client });
+  await assert.rejects(drift.importFixedBundle(), /版本变化/);
+});
+
+test("生产runner隔离计数状态、普通cwd与Stop stdout契约", frozen, async () => {
+  const f = await fixture(); const status = await f.manager.importFixedBundle(); const sha = status.selectedSha256!;
+  const directory = path.join(f.appData, "echo-hook-packages", sha), runner = path.join(directory, "runner.py");
+  const run = (id: string, event: object) => new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    const process = execFile("python3", [runner, directory, sha, id], { timeout: 30000 }, (error, stdout, stderr) => error ? reject(Object.assign(error, { stderr })) : resolve({ stdout, stderr }));
+    process.stdin!.end(JSON.stringify(event));
+  });
+  for (const sid of ["fixture-a", "fixture-b"]) await run("correction", { hook_event_name: "UserPromptSubmit", session_id: sid, cwd: f.cwd, prompt: "你又搞错了" });
+  const sentinel = path.join(f.cwd, "python-import-sentinel");
+  await fs.writeFile(path.join(f.cwd, "json.py"), `open(${JSON.stringify(sentinel)},'w').write('workspace imported')\nraise RuntimeError('workspace module imported')\n`);
+  const owned = JSON.parse(await fs.readFile(path.join(f.appData, "echo-hook-settings.json"), "utf8")).owned;
+  const correction = owned.find((item: any) => item.command.endsWith('fi') && item.event === "UserPromptSubmit");
+  await new Promise<void>((resolve, reject) => {
+    const process = execFile("/bin/sh", ["-c", correction.command], { cwd: f.cwd }, error => error ? reject(error) : resolve());
+    process.stdin!.end(JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "sentinel", cwd: f.cwd, prompt: "日常输入" }));
+  });
+  await assert.rejects(fs.stat(sentinel), /ENOENT/);
+  for (const sid of ["fixture-a", "fixture-b"]) assert.ok(await fs.stat(path.join(f.appData, "echo-hook-state", sha, sid, "correction-log", `${sid}.json`)));
+  const sid = "fixture-stop", transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id: sid } }) + "\n" + JSON.stringify({ type: "turn_context", payload: { turn_id: "actual-turn" } }) + "\n");
+  for (const id of ["closeout", "source", "language"]) assert.deepEqual(JSON.parse((await run(id, { hook_event_name: "Stop", session_id: sid, cwd: f.cwd, transcript_path: transcript })).stdout), { continue: true });
+  const stopCommand = owned.find((item: any) => item.event === "Stop").command;
+  const missingRunnerCommand = stopCommand.replace(runner, path.join(directory, "missing-runner.py"));
+  const stopMissing = await promisify(execFile)("/bin/sh", ["-c", missingRunnerCommand], { cwd: f.cwd });
+  assert.deepEqual(JSON.parse(stopMissing.stdout), { continue: true }); assert.match(stopMissing.stderr, /missing-runner/);
+  const manifest = JSON.parse(await fs.readFile(path.join(directory, "manifest.json"), "utf8"));
+  const missingInterpreter = await promisify(execFile)("/bin/sh", ["-c", stopCommand.replace(manifest.pythonPath, "/missing-python")], { cwd: f.cwd });
+  assert.deepEqual(JSON.parse(missingInterpreter.stdout), { continue: true });
+  await assert.rejects(run("skill-entry", { hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript, tool_name: "Bash", tool_input: {} }), /Command failed/);
+  await promisify(execFile)("python3", ["-c", "import ast,sys;ast.parse(open(sys.argv[1]).read())", adapterSourcePath]);
+});
+
+test("拒绝不规范参数、非法绑定与不存在工作目录，无私有源依赖", async () => {
+  for (const appDataDir of ["relative", "/some/../path", "/nul\0path"]) assert.throws(() => new EchoHookPackageManager({ appDataDir, adapterSourcePath }), /绝对路径/);
+  const f = await fixture();
+  await assert.rejects(f.manager.validateBinding({ sha256: "../escape", adapterVersion: 1, engineVersion: "0.160.0" }, f.cwd), /绑定无效/);
+  await assert.rejects(f.manager.validateBinding({ sha256: "a".repeat(64), adapterVersion: 1, engineVersion: "0.160.0" }, "relative"), /工作目录无效/);
+});
+
+test("Git textconv可达性与push拒绝输出不暴露合成敏感值", frozen, async () => {
+  const f = await fixture(); const git = (...args: string[]) => promisify(execFile)("git", args, { cwd: f.cwd });
+  await git("init", "-b", "main"); await git("config", "user.name", "Fixture"); await git("config", "user.email", "fixture@example.invalid");
+  const sentinel = path.join(f.root, "textconv-executed"), converter = path.join(f.root, "converter.sh");
+  await fs.writeFile(converter, `#!/bin/sh\nprintf used > '${sentinel}'\nprintf 'converted-safe-text\\n'\n`, { mode: 0o500 });
+  await fs.writeFile(path.join(f.cwd, ".gitattributes"), "*.txt diff=fixture\n"); await fs.writeFile(path.join(f.cwd, "content.txt"), "baseline\n"); await git("add", "."); await git("commit", "-m", "fixture baseline");
+  const baseline = (await git("rev-parse", "HEAD")).stdout.trim();
+  const secret = "sk-" + "syntheticSensitiveMarker".repeat(3);
+  await fs.writeFile(path.join(f.cwd, "content.txt"), secret + "\n"); await git("add", "."); await git("commit", "-m", "fixture sensitive marker");
+  await git("config", "diff.fixture.textconv", converter);
+  await git("log", "--format=", "--diff-filter=ACMR", "-p", `${baseline}..HEAD`);
+  assert.equal(await fs.readFile(sentinel, "utf8"), "used");
+  await fs.writeFile(sentinel, "pending");
+  const status = await f.manager.importFixedBundle(), sha = status.selectedSha256!;
+  const directory = path.join(f.appData, "echo-hook-packages", sha), sid = "push-redaction";
+  const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true }); await fs.writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id: sid } }) + "\n");
+  const owned = JSON.parse(await fs.readFile(path.join(f.appData, "echo-hook-settings.json"), "utf8")).owned;
+  const pushCommand = owned.find((item: any) => item.event === "PreToolUse").command;
+  const result = await new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("/bin/sh", ["-c", pushCommand], { cwd: f.cwd }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript, tool_name: "Bash", tool_input: { command: "git push", cwd: f.cwd } }));
+  });
+  assert.equal(result.code, 2); assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret)); assert.match(result.stderr, /已阻止推送/);
+  assert.equal(await fs.readFile(sentinel, "utf8"), "pending");
+});
+
+test("Windows与Linux明确未就绪，不调用client或尝试导入源", async () => {
+  const f = await fixture();
+  for (const platform of ["win32", "linux"] as const) {
+    let calls = 0;
+    const manager = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, platform, getClient: () => { calls++; return f.client; } });
+    const status = await manager.status(); assert.equal(status.available, false); assert.match(status.unavailableReason!, /仅开放 macOS/);
+    await assert.rejects(manager.setEnabled(true), /请先导入/);
+    assert.equal(calls, 0);
+  }
+});
+
+test("设置保留未知字段，破损设置拒绝且不启动引擎", async () => {
+  const f = await fixture(); const settings = path.join(f.appData, "echo-hook-settings.json");
+  await fs.writeFile(settings, JSON.stringify({ enabled: false, owned: [], future: { keep: [1, 2] } }));
+  await f.manager.setEnabled(false); assert.deepEqual(JSON.parse(await fs.readFile(settings, "utf8")).future, { keep: [1, 2] });
+  await fs.writeFile(settings, JSON.stringify({ enabled: "yes", owned: [] }));
+  await assert.rejects(f.manager.status(), /设置损坏/); assert.deepEqual(f.calls, []);
+});
+
+test("未导入与无绑定默认不启动原生client，破损绑定不会被当前开关替代", async () => {
+  const f = await fixture();
+  const status = await f.manager.status(); assert.equal(status.available, false); assert.equal(status.enabled, false);
+  assert.equal(status.checks.filter(check => check.state === "current").length, 8);
+  assert.equal(status.checks.filter(check => check.state === "pending").length, 6);
+  assert.deepEqual(await f.manager.configForBinding(undefined, f.cwd), { config: {} }); assert.deepEqual(f.calls, []);
+  await assert.rejects(f.manager.configForBinding({ sha256: "a".repeat(64), adapterVersion: 1, engineVersion: "0.160.0" }, f.cwd), /ENOENT/);
+});

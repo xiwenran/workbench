@@ -8,6 +8,7 @@ import { CodexNativeWorkflow, type CodexNativeWorkflowOptions } from "./codex-na
 import { createChatProvider } from "./provider-factory.js";
 import { createImageProvider } from "./image-provider-factory.js";
 import { WorkbenchService } from "./workbench-service.js";
+import type { NativeWorkflowThreadLink } from "./codex-native-workflow.js";
 
 type Turn = { id: string; status: string; items: object[] };
 class FakeRpc extends EventEmitter {
@@ -37,6 +38,36 @@ class FakeRpc extends EventEmitter {
 }
 const opts = (client: FakeRpc, cwd = os.tmpdir()): CodexNativeWorkflowOptions => ({ client, cwd, generatedRoots: [cwd], getExecutionConfig: async () => ({ model: "account-model", effort: "medium" }), timeoutMs: 1000 });
 const ready = async () => { await new Promise<void>((resolve) => setImmediate(resolve)); };
+
+test("文字和图片工作流创建前加载通用核与Hook，后置登记绑定与配置相同", async () => {
+  const rpc = new FakeRpc(); const registered: NativeWorkflowThreadLink[] = [];
+  const binding = { sha256: "a".repeat(64), adapterVersion: 1 as const, engineVersion: "0.160.0" as const };
+  const echo = { sha256: "b".repeat(64), adapterVersion: 1 as const, scope: "common-kernel" as const };
+  const workflow = new CodexNativeWorkflow({ ...opts(rpc),
+    echoHooks: { configForNew: async (cwd) => { assert.equal(cwd, os.tmpdir()); assert.equal(rpc.calls.filter((call) => call.method === "thread/start").length, registered.length); return { binding, config: { "hooks.state": { owned: { enabled: true, trusted_hash: "native" } } } }; } },
+    echoRules: { instructionsForNew: async () => ({ binding: echo, developerInstructions: "规则" }) },
+    onThreadStarted: (link) => { assert.equal(rpc.calls.at(-1)!.method, "thread/start"); registered.push(link); }
+  });
+  assert.equal(await workflow.text("text", { taskId: "text-task", projectId: "project" }), "final");
+  rpc.items = [{ type: "imageGeneration", status: "completed", result: png.toString("base64") }];
+  assert.equal((await workflow.image("image", { taskId: "image-task" })).mimeType, "image/png");
+  assert.deepEqual(registered.map((link) => [link.kind, link.echoHooks, link.echo]), [["text", binding, echo], ["image", binding, echo]]);
+  for (const call of rpc.calls.filter((entry) => entry.method === "thread/start")) {
+    assert.equal(call.params.developerInstructions, "规则");
+    assert.deepEqual(call.params.config, { model_reasoning_effort: "medium", "hooks.state": { owned: { enabled: true, trusted_hash: "native" } } });
+    assert.equal(call.params.historyMode, undefined);
+    assert.equal(call.params.model, "account-model"); assert.equal(call.params.sandbox, "read-only");
+  }
+});
+
+test("工作流Hook加载失败或关联失败不发送turn", async () => {
+  const rpc = new FakeRpc();
+  const bad = new CodexNativeWorkflow({ ...opts(rpc), echoHooks: { configForNew: async () => { throw new Error("包损坏"); } } });
+  await assert.rejects(bad.text("text"), /包损坏/); assert.equal(rpc.calls.length, 0);
+  const badRegistration = new CodexNativeWorkflow({ ...opts(rpc), onThreadStarted: () => { throw new Error("关联失败"); } });
+  await assert.rejects(badRegistration.text("text"), /关联失败/);
+  assert.deepEqual(rpc.calls.map((call) => call.method), ["thread/start"]);
+});
 
 test("原生并发任务按thread和turn隔离，正文只取完成快照", async () => {
   const rpc = new FakeRpc(); rpc.auto = false;

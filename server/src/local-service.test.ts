@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import test from "node:test";
-import { startLocalService } from "./local-service.js";
+import { echoAdapterSourcePath, startLocalService } from "./local-service.js";
 import { defaultAppDataDir, localServiceOptionsFromEnvironment } from "./service-options.js";
 import { stopOwnedProcess } from "../../packages/core/src/owned-process.js";
 
@@ -24,6 +24,7 @@ test("本地服务随机端口、nonce、持久化与重启停止均在独立临
     assert.equal((await fetch(`${first.origin}/health`)).status, 200);
     assert.match(await (await fetch(first.origin)).text(), /隔离资源/);
     assert.equal((await fetch(`${first.origin}/api/conversations/preferences`)).status, 401);
+    assert.equal((await fetch(`${first.origin}/api/echo/hooks/status`, { headers: { "x-tuyan-session": first.sessionToken } })).status, 503);
     assert.equal((await fetch(`${first.origin}/api/conversations/preferences`, { headers: { "x-tuyan-session": "wrong" } })).status, 401);
     assert.equal((await fetch(`${first.origin}/api/conversations/preferences`, {
       headers: { cookie: `tuyan_session_${first.port}=${first.sessionToken}` }
@@ -50,6 +51,15 @@ test("本地服务随机端口、nonce、持久化与重启停止均在独立临
     await first.stop();
     await second?.stop();
   }
+});
+
+test("Echo适配器使用模块或桌面固定绝对路径，与工作目录无关", async () => {
+  const development = echoAdapterSourcePath();
+  assert.equal(path.isAbsolute(development), true);
+  assert.equal(path.basename(development), "echo-hook-runner.py");
+  assert.equal((await fs.stat(development)).isFile(), true);
+  assert.equal(echoAdapterSourcePath("/fixture/app/resources"), "/fixture/app/resources/echo/echo-hook-runner.py");
+  assert.doesNotMatch(development, /\.tmp/);
 });
 
 test("桌面模式资源缺项时报错，Mac 原目录与 Windows 标准目录只做纯路径计算", () => {

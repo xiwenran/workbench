@@ -10,6 +10,7 @@ import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import { SourceCodexSessionStore } from "./source-codex-session-store.js";
 import { EchoRulePackageManager } from "./echo-rule-package.js";
+import type { EchoHookBinding } from "./echo-hook-package.js";
 import { KnowledgeLibrary } from "./knowledge-library.js";
 import { GitHubRepositoryService } from "./github-repository-service.js";
 import { LarkConnectionService } from "./lark-connection-service.js";
@@ -352,6 +353,88 @@ async function conversationEchoFixture(root: string) {
   const manager = new EchoRulePackageManager(path.join(root, "appData"), home);
   await manager.readSource(); return { manager, source };
 }
+
+function hookBinding(sha = "a"): EchoHookBinding { return { sha256: sha.repeat(64), adapterVersion: 1, engineVersion: "0.160.0" }; }
+function hookFixture() {
+  const calls: Array<{ binding?: EchoHookBinding; cwd: string; kind: string }> = [];
+  let selected: EchoHookBinding | undefined = hookBinding();
+  let broken = false;
+  const configForBinding = async (binding: EchoHookBinding | undefined, cwd: string) => {
+    calls.push({ binding, cwd, kind: "binding" });
+    if (broken && binding) throw new Error("绑定包缺失或损坏");
+    return { ...(binding ? { binding } : {}), config: { "hooks.state": { owned: { enabled: Boolean(binding), ...(binding ? { trusted_hash: binding.sha256 } : {}) } } } };
+  };
+  return { calls, select: (binding: EchoHookBinding | undefined) => { selected = binding; }, break: () => { broken = true; },
+    manager: { configForBinding,
+      validateBinding: async (binding: EchoHookBinding, cwd: string) => { calls.push({ binding, cwd, kind: "validate" }); if (broken) throw new Error("绑定包缺失或损坏"); },
+      configForNew: async (cwd: string) => { calls.push({ binding: selected, cwd, kind: "new" }); return configForBinding(selected, cwd); } } };
+}
+
+test("Hook 新会话保存创建前绑定并保留paginated；已加载会话不热换，冷续接恢复旧绑定", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "hook-session-"));
+  const fake = new FakeClient(); fake.cwd = root;
+  const hooks = hookFixture();
+  const options = { namespace: "codex-managed" as const, echoHooks: hooks.manager, getExecutionConfig: async () => ({ model: "model", effort: "low" }) };
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, options);
+  const result = await service.start({ cwd: root });
+  assert.deepEqual(result.link.echoHooks, hookBinding());
+  const start = fake.calls.find((entry) => entry.method === "thread/start")!.params;
+  assert.equal(start.historyMode, "paginated");
+  assert.deepEqual(start.config, { model_reasoning_effort: "low", "hooks.state": { owned: { enabled: true, trusted_hash: "a".repeat(64) } } });
+  hooks.select(hookBinding("b"));
+  const count = hooks.calls.length;
+  await service.startTurn("thread-1", { text: "loaded" });
+  assert.deepEqual(hooks.calls.slice(count), [{ kind: "validate", binding: hookBinding(), cwd: "/tmp" }]);
+  assert.equal(fake.calls.some((entry) => entry.method === "thread/resume"), false);
+  hooks.break();
+  const before = fake.calls.length;
+  await assert.rejects(service.startTurn("thread-1", { text: "damaged" }), /绑定包缺失或损坏/);
+  assert.equal(fake.calls.slice(before).some((entry) => entry.method === "turn/start" || entry.method === "thread/resume"), false);
+  assert.deepEqual(hooks.calls.at(-1), { kind: "validate", binding: hookBinding(), cwd: root });
+  const resumedHooks = hookFixture(); resumedHooks.select(undefined);
+  const resumed = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, { ...options, echoHooks: resumedHooks.manager });
+  await resumed.startTurn("thread-1", { text: "cold" });
+  assert.deepEqual(resumedHooks.calls, [{ kind: "binding", binding: hookBinding(), cwd: root }]);
+  assert.deepEqual(fake.calls.findLast((entry) => entry.method === "thread/resume")!.params.config, { "hooks.state": { owned: { enabled: true, trusted_hash: "a".repeat(64) } } });
+});
+
+test("Hook 旧无绑定冷续接显式禁用；损坏绑定、缺包或缺服务不发送resume与turn", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "hook-old-")); const fake = new FakeClient(); fake.cwd = root;
+  const hooks = hookFixture();
+  const oldLink = { threadId: "thread-1", cwd: root, createdAt: "old", futureMetadata: { keep: true } };
+  const linksPath = path.join(root, "codex-managed-conversation-links.json");
+  await fs.writeFile(linksPath, JSON.stringify([oldLink]));
+  const options = { namespace: "codex-managed" as const, echoHooks: hooks.manager };
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, options);
+  await service.startTurn("thread-1", { text: "old" });
+  assert.deepEqual(hooks.calls, [{ kind: "binding", binding: undefined, cwd: root }]);
+  assert.deepEqual(fake.calls.find((entry) => entry.method === "thread/resume")!.params.config, { "hooks.state": { owned: { enabled: false } } });
+  assert.deepEqual((await service.read("thread-1")).link, oldLink);
+  for (const mode of ["bad", "missing", "no-service"]) {
+    await fs.writeFile(linksPath, JSON.stringify([{ ...oldLink, echoHooks: mode === "bad" ? { ...hookBinding(), adapterVersion: 2 } : hookBinding() }]));
+    const brokenHooks = hookFixture(); brokenHooks.break(); const client = new FakeClient(); client.cwd = root;
+    const broken = new ConversationService(root, client as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", ...(mode !== "no-service" ? { echoHooks: brokenHooks.manager } : {}) });
+    await assert.rejects(broken.startTurn("thread-1", { text: "refuse" }), /绑定格式|缺失或损坏|版本服务不可用/);
+    assert.equal(client.calls.some((entry) => entry.method === "thread/resume" || entry.method === "turn/start"), false);
+  }
+});
+
+test("Hook 来源fork选择当前包且来源不变；注册工作流只持久化创建时绑定", async () => {
+  const f = await sourceImportFixture(); const hooks = hookFixture(); hooks.select(hookBinding("b"));
+  const service = new ConversationService(path.join(f.root, "appData"), f.fake as unknown as CodexConversationClient, undefined, { ...f.service.options, echoHooks: hooks.manager });
+  const [source] = (await service.listSources()).sources;
+  const result = await service.importSource(source!.sourceKey, { revision: source!.revision, cwd: f.targetCwd });
+  assert.deepEqual(result.link.echoHooks, hookBinding("b")); assert.equal(await fs.readFile(f.sourcePath, "utf8"), f.content);
+  assert.deepEqual(f.fake.calls.find((entry) => entry.method === "thread/fork")!.params.config, { model_reasoning_effort: "medium", "hooks.state": { owned: { enabled: true, trusted_hash: "b".repeat(64) } } });
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "hook-workflow-registration-")); const fake = new FakeClient();
+  const registration = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", echoHooks: hooks.manager });
+  const input = { threadId: "thread-1", taskId: "task", kind: "text" as const, cwd: "/tmp", echoHooks: hookBinding() };
+  assert.deepEqual((await registration.registerWorkflowThread(input)).echoHooks, hookBinding());
+  await assert.rejects(registration.registerWorkflowThread({ ...input, echoHooks: hookBinding("b") }), /其他关联/);
+  const count = hooks.calls.length; await registration.startTurn("thread-1", { text: "already loaded" });
+  assert.deepEqual(hooks.calls.slice(count), [{ kind: "validate", binding: hookBinding(), cwd: "/tmp" }]);
+  assert.equal(fake.calls.some((entry) => entry.method === "thread/resume"), false);
+});
 
 test("Echo 新会话仅启用时传developerInstructions，重启续接固定旧版本且turn不重复注入", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-thread-"));

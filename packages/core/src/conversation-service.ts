@@ -7,6 +7,7 @@ import { identifyNativeSkills } from "./skill-identity.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
+import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
@@ -69,6 +70,14 @@ export class InvalidSkillRegistrationError extends Error {}
 export class InvalidSkillConfigError extends Error {}
 export class SkillConfigReadOnlyError extends Error {}
 export class SkillConfigVerificationError extends Error {}
+
+function requireEchoHookBinding(value: unknown): asserts value is EchoHookBinding | undefined {
+  if (value === undefined) return;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("会话 Hook 绑定格式错误");
+  const binding = value as Record<string, unknown>;
+  if (typeof binding.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(binding.sha256) ||
+      binding.adapterVersion !== 1 || binding.engineVersion !== "0.160.0") throw new Error("会话 Hook 绑定格式错误");
+}
 
 function skillRegistration(value: unknown): RegisteredSkill {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidSkillRegistrationError("技能登记必须是对象");
@@ -204,6 +213,7 @@ export interface ConversationServiceOptions {
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
   echoRulePackages?: EchoRulePackageManager;
+  echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding">;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
   ownsClient?: boolean;
@@ -366,6 +376,7 @@ export class ConversationService {
       try {
         const links = JSON.parse(await fs.readFile(this.#linksPath, "utf8")) as ConversationLink[];
         if (!Array.isArray(links)) throw new Error("会话关联索引格式错误");
+        for (const link of links) requireEchoHookBinding(link.echoHooks);
         this.#links = new Map(links.map((link) => [link.threadId, link]));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -431,12 +442,13 @@ export class ConversationService {
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
         if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从图言会话列表继续", 409);
         const echo = await this.options.echoRulePackages?.instructionsForNew();
+        const hooks = await this.options.echoHooks?.configForNew(cwd);
         const response = await this.client.request<{ thread: CodexThread }>("thread/fork", {
           ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
           threadId: snapshot.source.threadId, path: snapshot.path, cwd,
           runtimeWorkspaceRoots: [cwd], model: execution.model, modelProvider: "openai",
           approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write",
-          config: { model_reasoning_effort: execution.effort }, excludeTurns: true,
+          config: { model_reasoning_effort: execution.effort, ...hooks?.config }, excludeTurns: true,
           deferGoalContinuation: true, ephemeral: false
         });
         const thread = response.thread;
@@ -451,6 +463,7 @@ export class ConversationService {
         const importedAt = new Date().toISOString();
         const link: ConversationLink = { threadId: thread.id, cwd, createdAt: importedAt,
           ...(echo ? { echo: echo.binding } : {}),
+          ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
           ...(input.projectId ? { projectId: input.projectId } : {}),
           source: { threadId: snapshot.source.threadId, sha256: snapshot.sha256, cwd: snapshot.source.cwd, importedAt,
             originalHistoryMode: snapshot.originalHistoryMode } };
@@ -560,6 +573,7 @@ export class ConversationService {
     const execution = await this.options.getExecutionConfig?.();
     if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
     const echo = await this.options.echoRulePackages?.instructionsForNew();
+    const hooks = await this.options.echoHooks?.configForNew(input.cwd);
     const knowledge = await this.options.knowledgeLibrary?.status();
     const dynamicTools = [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
@@ -572,11 +586,12 @@ export class ConversationService {
       historyMode: "paginated",
       sandbox: "workspace-write",
       approvalPolicy: "on-request",
-      config: { model_reasoning_effort: execution?.effort ?? "medium" },
+      config: { model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config },
       ...(dynamicTools.length ? { dynamicTools } : {})
     });
     const link: ConversationLink = {
       ...(echo ? { echo: echo.binding } : {}),
+      ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
       threadId: response.thread.id,
       cwd: input.cwd,
       ...(input.projectId ? { projectId: input.projectId } : {}),
@@ -594,6 +609,7 @@ export class ConversationService {
   /** 只由共享原生工作流的内部回调注册；原生日志仍是正文真相源。 */
   async registerWorkflowThread(input: WorkflowThreadRegistration): Promise<ConversationLink> {
     if (this.#disposed || this.options.namespace !== "codex-managed") throw new Error("原生工作流关联仅供当前独立引擎使用");
+    requireEchoHookBinding(input.echoHooks);
     if (typeof input.threadId !== "string" || !input.threadId.trim() || input.threadId.length > 256 ||
         typeof input.taskId !== "string" || !input.taskId.trim() || input.taskId.length > 256 ||
         !["text", "image"].includes(input.kind) ||
@@ -607,13 +623,16 @@ export class ConversationService {
     }
     await this.#loadLinks();
     const existing = this.#links.get(input.threadId);
-    if (existing && (existing.taskId !== input.taskId || existing.workflowKind !== input.kind || existing.projectId !== input.projectId || existing.cwd !== thread.cwd)) {
+    if (existing && (existing.taskId !== input.taskId || existing.workflowKind !== input.kind || existing.projectId !== input.projectId || existing.cwd !== thread.cwd ||
+        JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo))) {
       throw new Error("此原生会话已属于其他关联，拒绝覆盖");
     }
     const link: ConversationLink = existing ?? { threadId: thread.id, cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
+      ...(input.echo ? { echo: input.echo } : {}), ...(input.echoHooks ? { echoHooks: input.echoHooks } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}), createdAt: new Date().toISOString() };
     this.#links.set(link.threadId, link);
     this.#threadCwds.set(link.threadId, link.cwd);
+    this.#loadedThreads.add(link.threadId);
     await this.#saveLinks();
     return { ...link };
   }
@@ -838,8 +857,22 @@ export class ConversationService {
         const binding = this.#links.get(threadId)?.echo;
         if (binding && !this.options.echoRulePackages) throw new Error("会话绑定 Echo 版本但版本服务不可用，拒绝无规则续接");
         const echo = binding ? await this.options.echoRulePackages!.instructionsForBinding(binding) : undefined;
-        await this.client.request("thread/resume", { threadId, ...(echo ? { developerInstructions: echo.developerInstructions } : {}) });
+        const hookBinding = this.#links.get(threadId)?.echoHooks;
+        if (hookBinding && !this.options.echoHooks) throw new Error("会话绑定 Hook 版本但版本服务不可用，拒绝无检查续接");
+        const cwd = current.thread.cwd;
+        if (this.options.echoHooks && (typeof cwd !== "string" || !path.isAbsolute(cwd))) throw new Error("无法确认会话工作目录，拒绝加载 Hook 配置");
+        const hooks = await this.options.echoHooks?.configForBinding(hookBinding, cwd as string);
+        await this.client.request("thread/resume", { threadId, ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
+          ...(hooks ? { config: hooks.config } : {}) });
         this.#loadedThreads.add(threadId);
+      } else {
+        const hookBinding = this.#links.get(threadId)?.echoHooks;
+        if (hookBinding) {
+          if (!this.options.echoHooks) throw new Error("会话绑定 Hook 版本但版本服务不可用，拒绝无检查发送");
+          const cwd = current.thread.cwd;
+          if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("无法确认会话工作目录，拒绝校验 Hook 绑定");
+          await this.options.echoHooks.validateBinding(hookBinding, cwd);
+        }
       }
       this.#newThreads.delete(threadId);
       this.#startingTurns.add(threadId);

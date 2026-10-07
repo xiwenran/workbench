@@ -2,8 +2,9 @@ import { Hono, type Context } from "hono";
 import { EchoRulePackageError, type EchoRulePackageManager } from "../../../packages/core/src/echo-rule-package.js";
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
 import { EchoRuntimeStatusError, EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
+import { EchoHookPackageError, type EchoHookPackageManager } from "../../../packages/core/src/echo-hook-package.js";
 
-export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService()) {
+export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled">) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => {
@@ -18,6 +19,20 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
     let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("请求应提供空对象"); }
     if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) throw new EchoRulePackageError("请求应提供空对象");
   };
+  const hookOperation = (handler: (manager: NonNullable<typeof hooks>, c: Context) => Promise<Response>) => async (c: Context) => {
+    if (!hooks) return c.json({ error: "当前入口没有内置执行检查", code: "ECHO_HOOK_PACKAGE_UNAVAILABLE" }, 503);
+    try { return await handler(hooks, c); }
+    catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : "执行检查操作失败", code: error instanceof EchoHookPackageError ? error.code : "ECHO_HOOK_PACKAGE_ERROR" }, error instanceof EchoHookPackageError ? error.status : 400);
+    }
+  };
+  app.get("/echo/hooks/status", hookOperation(async (manager, c) => c.json(await manager.status())));
+  app.post("/echo/hooks/import", hookOperation(async (manager, c) => { await emptyBody(c); return c.json(await manager.importFixedBundle()); }));
+  app.put("/echo/hooks/enabled", hookOperation(async (manager, c) => {
+    let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("启用参数无效"); }
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || typeof (body as { enabled?: unknown }).enabled !== "boolean") throw new EchoRulePackageError("启用参数必须仅包含 enabled 布尔值");
+    return c.json(await manager.setEnabled((body as { enabled: boolean }).enabled));
+  }));
   app.get("/echo/status", checked(async (c) => c.json(await manager.status())));
   app.post("/echo/runtime-status", async (c) => {
     try {

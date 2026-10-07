@@ -2,7 +2,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { constants as fsConstants } from "node:fs";
 import { randomUUID } from "node:crypto";
-import type { ConversationEvent } from "./conversation-types.js";
+import type { ConversationEvent, WorkflowThreadRegistration } from "./conversation-types.js";
+import type { EchoRulePackageManager } from "./echo-rule-package.js";
+import type { EchoHookPackageManager } from "./echo-hook-package.js";
 import type { ChatProvider, ImageProvider, ImageGenerateResult } from "./types.js";
 
 export interface NativeWorkflowClient {
@@ -12,7 +14,7 @@ export interface NativeWorkflowClient {
   respondApproval?(threadId: string, requestId: string, result: object, connectionNonce?: string): void;
 }
 export interface NativeWorkflowScope { taskId?: string; projectId?: string }
-export interface NativeWorkflowThreadLink { threadId: string; taskId: string; kind: "text" | "image"; projectId?: string; cwd: string }
+export interface NativeWorkflowThreadLink extends WorkflowThreadRegistration { cwd: string }
 export type NativeWorkflowScopeReader = () => NativeWorkflowScope;
 export interface CodexNativeWorkflowOptions {
   client: NativeWorkflowClient;
@@ -20,6 +22,8 @@ export interface CodexNativeWorkflowOptions {
   cwd: string;
   generatedRoots: string[];
   timeoutMs?: number;
+  echoHooks?: Pick<EchoHookPackageManager, "configForNew">;
+  echoRules?: Pick<EchoRulePackageManager, "instructionsForNew">;
   onThreadStarted?(link: NativeWorkflowThreadLink): Promise<void> | void;
   onImageCapabilityChanged?(): void;
 }
@@ -51,12 +55,17 @@ export class CodexNativeWorkflow {
   async #run(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
     if (this.#disposed) throw new Error("原生工作流已关闭");
     const config = await this.options.getExecutionConfig();
+    const echo = await this.options.echoRules?.instructionsForNew();
+    const hooks = await this.options.echoHooks?.configForNew(this.options.cwd);
     const { thread } = await this.options.client.request<{ thread: { id: string } }>("thread/start", {
+      ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
+      config: { model_reasoning_effort: config.effort, ...hooks?.config },
       model: config.model, cwd: this.options.cwd, approvalPolicy: "never", sandbox: "read-only"
     });
     if (!thread?.id) throw new Error("Codex 未返回工作流线程");
     const threadId = thread.id;
     await this.options.onThreadStarted?.({ threadId, taskId: scope.taskId ?? randomUUID(), kind,
+      ...(echo ? { echo: echo.binding } : {}), ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
       ...(scope.projectId ? { projectId: scope.projectId } : {}), cwd: this.options.cwd });
     const timeoutMs = this.options.timeoutMs ?? 180_000;
     let turnId: string | undefined;

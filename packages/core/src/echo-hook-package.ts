@@ -1,0 +1,326 @@
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+export interface EchoHookBinding { sha256: string; adapterVersion: 1; engineVersion: "0.160.0" }
+export interface EchoHookPackageClient {
+  runtime?: { source: string; version: string; codexHome: string };
+  request<T>(method: string, params: object): Promise<T>;
+}
+export interface EchoHookPackageOptions {
+  appDataDir: string; adapterSourcePath: string; sourceRoot?: string;
+  platform?: NodeJS.Platform;
+  getClient?: () => EchoHookPackageClient | Promise<EchoHookPackageClient>;
+}
+export interface EchoHookPackageStatus {
+  enabled: boolean; selectedSha256?: string; available: boolean; registeredChecks: number;
+  engineVersion: "0.160.0"; limitation: string;
+  unavailableReason?: string;
+  checks: { id: string; label: string; state: "current" | "pending" | "closed"; reason?: string }[];
+}
+export class EchoHookPackageError extends Error {
+  readonly code = "ECHO_HOOK_PACKAGE_ERROR";
+  readonly status = 409;
+}
+type Owned = { sha256: string; event: string; index: number; definitionSha256: string; command: string };
+type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[] };
+type Check = { id: string; event: string; script: string };
+type Manifest = { adapterVersion: 1; engineVersion: "0.160.0"; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[] };
+const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+const queues = new Map<string, Promise<unknown>>();
+const checks: Check[] = [
+  { id: "push", event: "PreToolUse", script: "scripts/codex/pretool-git-push-sanitize.sh" },
+  ...["roadmap-done-evidence", "cross-project-check", "skill-entry-check"].map((name, i) => ({ id: ["roadmap", "cross-project", "skill-entry"][i]!, event: "PreToolUse", script: `scripts/shared/pretool-${name}.sh` })),
+  { id: "correction", event: "UserPromptSubmit", script: "scripts/shared/correction-counter.sh" },
+  ...["closeout-check", "source-verify", "language-drift-check"].map((name, i) => ({ id: ["closeout", "source", "language"][i]!, event: "Stop", script: `scripts/shared/stop-${name}.sh` }))
+];
+export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object.freeze({
+  "scripts/codex/pretool-git-push-sanitize.sh": "27f67dff3d905fe29a06872077c9ad06cb6880e3c0b20dc4a228569477b779af",
+  "scripts/shared/pretool-roadmap-done-evidence.sh": "1d641a07705ad3862f90f252c55c63e270979f185425d597b1f47c329d55a3bb",
+  "scripts/shared/pretool-cross-project-check.sh": "2405bf08c72d599b498761ccf7270349d30ff23d58b1328bf23baa5f8b665501",
+  "scripts/shared/pretool-skill-entry-check.sh": "600cd7d2b92146bab13abf5c55bcc623c3f2eab7f50f694bf57b97ea149008b8",
+  "scripts/shared/correction-counter.sh": "aee7e6158a609dcf705577c1d4932737790ba8a3d64c78b9e9b2aea5ad53265f",
+  "scripts/shared/stop-closeout-check.sh": "1ed7fa1d81e44819d6256c4096ae394c21a2ba33c046a9a4cf574496a2576bbd",
+  "scripts/shared/stop-source-verify.sh": "f3c9357065a4e8e651abca6195eddbaa8c8fc920842f034fa7bff9fd3f8dac20",
+  "scripts/shared/stop-language-drift-check.sh": "33f6f39b95c1182931be54855222ac438d7a1865d88e6b547f26dc97c8000ea7",
+  "scripts/shared/pretool-git-push-sanitize.sh": "69922e89b3ffc30ccfb0b0ddadc8b7480a77fe673d4b78f4c19b1423fdaffcd2",
+  "scripts/shared/lib-resolve-target-repo.sh": "491c39524483e5580505bfd51795a98bcfd8499f12454a217eb1e70621830dbc",
+  "scripts/shared/lib-resolve-target-repo.py": "5c7b1ef984821948c9b70885dd921f35f6ace90c496ecaa8a1911224191cc1b4",
+  "scripts/pre-push-sanitize.sh": "8c24b5dc4125383c5324b6941e32cd96c7985ce6a5f2ae765bd8d8b74441c304"
+});
+/** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
+function adapt(relative: string, input: string): string {
+  const replace = (before: string, after: string) => {
+    if (!input.includes(before)) throw new Error(`生产适配定位失败：${relative}`);
+    input = input.replace(before, after);
+  };
+  if (relative === "scripts/codex/pretool-git-push-sanitize.sh") replace('if [[ -n "${PRETOOL_GIT_PUSH_SANITIZE_SCRIPT:-}" && -z "${PRETOOL_SANITIZE_SCRIPT:-}" ]]; then\n    export PRETOOL_SANITIZE_SCRIPT="$PRETOOL_GIT_PUSH_SANITIZE_SCRIPT"\nfi', '# Fixed dependency; runtime scanner overrides are not accepted.');
+  if (relative === "scripts/shared/pretool-git-push-sanitize.sh") replace('SANITIZE_SCRIPT="${PRETOOL_SANITIZE_SCRIPT:-$ECHO_DIR/scripts/pre-push-sanitize.sh}"', 'SANITIZE_SCRIPT="$ECHO_DIR/scripts/pre-push-sanitize.sh"');
+  if (relative === "scripts/pre-push-sanitize.sh") {
+    if (input.split("git log --format=").length - 1 !== 6) throw new Error("脱敏只读 Git 调用定位失败");
+    input = input.replaceAll("git log --format=", "git --no-pager log --no-ext-diff --no-textconv --format=");
+  }
+  if (relative.endsWith("lib-resolve-target-repo.sh")) {
+    replace('local log_dir="$HOME/.echo/logs"', 'local log_dir="${ECHO_RUNTIME_STATE_ROOT:?explicit state root required}/logs"');
+    replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
+  }
+  if (relative.endsWith("pretool-cross-project-check.sh")) replace('os.environ.get("ECHO_WRITE_AUTH_DIR", "") or str(Path.home() / "Echo" / ".echo" / "write-authorizations")', 'os.environ["ECHO_WRITE_AUTH_DIR"]');
+  if (relative.endsWith("correction-counter.sh")) replace('state_dir = Path.home() / ".echo" / "correction-log"', 'state_dir = Path(os.environ["ECHO_CORRECTION_STATE_DIR"])');
+  if (relative.endsWith("stop-source-verify.sh")) replace('dedupe_dir = os.path.expanduser("~/.echo/stop-hook-dedupe")', 'dedupe_dir = os.environ["ECHO_SOURCE_DEDUPE_DIR"]');
+  if (relative.endsWith("stop-closeout-check.sh")) replace('dedupe_dir = os.environ.get(\n            "STOP_CLOSEOUT_DEDUPE_DIR",\n            os.path.expanduser("~/.echo/stop-closeout-dedupe"),\n        )', 'dedupe_dir = os.environ["STOP_CLOSEOUT_DEDUPE_DIR"]');
+  if (relative.endsWith("stop-language-drift-check.sh")) {
+    const start = input.indexOf('def hook_workspace_root('), end = input.indexOf('\n\ndef strip_noise', start);
+    if (start < 0 || end < 0) throw new Error("语言审计适配定位失败");
+    input = input.slice(0, start) + 'def hook_workspace_root(transcript_path: str) -> Path:\n    return Path(os.environ["ECHO_AUDIT_ROOT"])\n' + input.slice(end);
+  }
+  return input;
+}
+async function safePath(target: string, missing = false): Promise<void> {
+  if (!path.isAbsolute(target) || path.normalize(target) !== target) throw new Error("必须使用规范绝对路径");
+  let current = path.parse(target).root;
+  for (const part of target.slice(current.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    try { if ((await fs.lstat(current)).isSymbolicLink()) throw new Error(`拒绝符号链接：${current}`); }
+    catch (error) { if (missing && (error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
+  }
+}
+async function read(file: string): Promise<Buffer> {
+  await safePath(file);
+  const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile()) throw new Error("必须为普通文件");
+    const bytes = await handle.readFile(), after = await handle.stat(), target = await fs.lstat(file);
+    if (before.ino !== target.ino || before.dev !== target.dev || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new Error("读取期间文件变化");
+    return bytes;
+  } finally { await handle.close(); }
+}
+async function optional(file: string): Promise<Buffer | undefined> {
+  try { return await read(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+}
+async function atomic(file: string, bytes: Buffer, expected?: Buffer): Promise<void> {
+  await safePath(file, true);
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const old = await optional(file);
+  if ((old && hash(old)) !== (expected && hash(expected))) throw new Error("并发修改冲突");
+  if (old) await fs.writeFile(`${file}.backup-${randomUUID()}`, old, { flag: "wx", mode: 0o600 });
+  const temporary = `${file}.tmp-${randomUUID()}`;
+  await fs.writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+  await safePath(file, true);
+  const latest = await optional(file);
+  if ((latest && hash(latest)) !== (expected && hash(expected))) throw new Error("并发修改冲突");
+  await fs.rename(temporary, file);
+  if (!(await read(file)).equals(bytes)) throw new Error("写入读回失败");
+}
+export class EchoHookPackageManager {
+  readonly root: string;
+  readonly managedHome: string;
+  readonly settingsPath: string;
+  constructor(private options: EchoHookPackageOptions) {
+    for (const target of [options.appDataDir, options.adapterSourcePath, ...(options.sourceRoot ? [options.sourceRoot] : [])]) {
+      if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes("\0")) throw new EchoHookPackageError("必须使用规范绝对路径");
+    }
+    this.root = path.join(options.appDataDir, "echo-hook-packages");
+    this.managedHome = path.join(options.appDataDir, "codex");
+    this.settingsPath = path.join(options.appDataDir, "echo-hook-settings.json");
+  }
+  #serial<T>(operation: () => Promise<T>): Promise<T> {
+    const task = (queues.get(this.managedHome) ?? Promise.resolve()).then(operation);
+    const settled = task.catch(() => undefined); queues.set(this.managedHome, settled);
+    void settled.then(() => { if (queues.get(this.managedHome) === settled) queues.delete(this.managedHome); });
+    return task;
+  }
+  async #settings(): Promise<Settings> {
+    const bytes = await optional(this.settingsPath);
+    if (!bytes) return { enabled: false, owned: [] };
+    const settings = JSON.parse(bytes.toString()) as Settings;
+    if (typeof settings.enabled !== "boolean" || !Array.isArray(settings.owned)) throw new Error("运行包设置损坏");
+    return settings;
+  }
+  async #save(settings: Settings) { const before = await optional(this.settingsPath); await atomic(this.settingsPath, Buffer.from(JSON.stringify(settings, null, 2)), before); }
+  async #client() {
+    if (!this.options.getClient) throw new Error("需要内置引擎");
+    const client = await this.options.getClient(), runtime = client.runtime;
+    if (!runtime || runtime.source !== "bundled" || runtime.version !== "0.160.0" || path.resolve(runtime.codexHome) !== this.managedHome) throw new Error("需要固定版本内置引擎与受控目录");
+    await safePath(this.managedHome);
+    if (await fs.realpath(runtime.codexHome) !== this.managedHome) throw new Error("内置引擎目录发生重定向");
+    return client;
+  }
+  async #package(sha: string): Promise<Manifest> {
+    if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error("运行包绑定无效");
+    const directory = path.join(this.root, sha), raw = await read(path.join(directory, "manifest.json"));
+    if (hash(raw) !== sha) throw new Error("运行包 manifest 损坏");
+    const manifest = JSON.parse(raw.toString()) as Manifest;
+    if (manifest.adapterVersion !== 1 || manifest.engineVersion !== "0.160.0" || JSON.stringify(manifest.checks) !== JSON.stringify(checks) || JSON.stringify(manifest.sources) !== JSON.stringify(ECHO_HOOK_FROZEN_SOURCES)) throw new Error("运行包契约不匹配");
+    if (typeof manifest.pythonPath !== "string" || !path.isAbsolute(manifest.pythonPath) || manifest.pythonPath.includes("\0")) throw new Error("运行包解释器路径无效");
+    await read(manifest.pythonPath);
+    const required = ["runner.py", "bin/python3", ...Object.keys(ECHO_HOOK_FROZEN_SOURCES).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
+    if (!manifest.files || JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(required)) throw new Error("运行包文件清单不完整");
+    for (const [relative, expected] of Object.entries(manifest.files)) {
+      if (path.isAbsolute(relative) || relative.split("/").includes("..") || hash(await read(path.join(directory, relative))) !== expected) throw new Error(`运行包文件损坏：${relative}`);
+    }
+    return manifest;
+  }
+  async status(): Promise<EchoHookPackageStatus> {
+    const settings = await this.#settings();
+    if (settings.selectedSha256) {
+      await this.#package(settings.selectedSha256);
+      const registered = JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString());
+      this.#verifyOwned(registered, settings);
+      if (settings.owned.filter(owned => owned.sha256 === settings.selectedSha256).length !== checks.length) throw new Error("所选运行包注册不完整");
+    }
+    const dependencyError = await this.#dependencies();
+    return { enabled: settings.enabled, selectedSha256: settings.selectedSha256, available: !!settings.selectedSha256 && !dependencyError, unavailableReason: dependencyError ?? (!settings.selectedSha256 ? "尚未导入固定运行包" : undefined), registeredChecks: settings.owned.filter(o => o.sha256 === settings.selectedSha256).length, engineVersion: "0.160.0", limitation: "仅已验证的 Bash 与生命周期检查；三个结束检查保留审计模式，更多工具和 Windows 依赖尚未验证。", checks: [
+      ...checks.map((check, i) => ({ id: check.id, label: ["推送内容脱敏", "完成依据提醒", "跨项目写检查", "技能入口检查", "纠错计数", "收尾证据审计", "来源核对审计", "中文比例审计"][i]!, state: "current" as const })),
+      { id: "self-claim", label: "执行派发判定", state: "pending", reason: "须核对现行业务规则" },
+      { id: "capture", label: "知识捕获路由", state: "pending", reason: "原生工具匹配未验证" },
+      { id: "zhifa", label: "知发流程提醒", state: "pending", reason: "旧业务规则须单独裁决" },
+      { id: "sync", label: "规则与知识库同步审计", state: "pending", reason: "依赖与跨项目授权未闭合" },
+      { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "第三方能力未授权" },
+      { id: "token-status", label: "第三方状态栏", state: "pending", reason: "第三方能力未授权" }
+    ] };
+  }
+  async #dependencies(): Promise<string | undefined> {
+    if ((this.options.platform ?? process.platform) !== "darwin") return "此平台的执行检查尚未验证，本期仅开放 macOS";
+    try { await promisify(execFile)("bash", ["--version"], { timeout: 3000 }); await promisify(execFile)("python3", ["--version"], { timeout: 3000 }); }
+    catch { return "Bash 或 Python 不可用；不会安装全局依赖"; }
+    return undefined;
+  }
+  importFixedBundle(): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
+    await this.#client();
+    const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+    const sourceRoot = this.options.sourceRoot ?? path.join(os.homedir(), "Echo");
+    const interpreter = await promisify(execFile)("python3", ["-I", "-S", "-B", "-c", "import sys;print(sys.executable)"], { timeout: 3000 });
+    const pythonPath = await fs.realpath(interpreter.stdout.trim());
+    await read(pythonPath);
+    const bytes: Record<string, Buffer> = {
+      "runner.py": await read(this.options.adapterSourcePath),
+      "bin/python3": Buffer.from(`#!/bin/sh\nexec ${quote(pythonPath)} -I -S -B "$@"\n`)
+    };
+    for (const [relative, expected] of Object.entries(ECHO_HOOK_FROZEN_SOURCES)) {
+      const source = await read(path.join(sourceRoot, relative));
+      if (hash(source) !== expected) throw new Error(`固定来源版本变化，不支持自动信任：${relative}`);
+      bytes[`source/${relative}`] = source;
+      bytes[`adapted/${relative}`] = Buffer.from(adapt(relative, source.toString()));
+    }
+    // Recheck the frozen source after the complete read, before any package write.
+    for (const [relative, expected] of Object.entries(ECHO_HOOK_FROZEN_SOURCES)) if (hash(await read(path.join(sourceRoot, relative))) !== expected) throw new Error("固定来源并发变化");
+    const manifest: Manifest = { adapterVersion: 1, engineVersion: "0.160.0", pythonPath, sources: { ...ECHO_HOOK_FROZEN_SOURCES }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks };
+    const raw = Buffer.from(JSON.stringify(manifest, null, 2)), sha = hash(raw), directory = path.join(this.root, sha);
+    await safePath(directory, true);
+    if (await optional(path.join(directory, "manifest.json"))) await this.#package(sha);
+    else {
+      for (const [relative, value] of Object.entries(bytes)) {
+        const target = path.join(directory, relative); await safePath(target, true); await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        const existing = await optional(target);
+        if (existing && !existing.equals(value)) throw new Error("不可变运行包冲突");
+        if (!existing) await fs.writeFile(target, value, { flag: "wx", mode: relative === "bin/python3" || (relative.startsWith("adapted/") && relative.endsWith(".sh")) ? 0o500 : 0o400 });
+      }
+      await fs.writeFile(path.join(directory, "manifest.json"), raw, { flag: "wx", mode: 0o400 });
+      await this.#package(sha);
+    }
+    const settings = await this.#settings();
+    await this.#register(sha, settings);
+    settings.selectedSha256 = sha; await this.#save(settings);
+    return this.status();
+  }); }
+  async #register(sha: string, settings: Settings) {
+    const target = path.join(this.managedHome, "hooks.json"), original = await optional(target);
+    const tree = original ? JSON.parse(original.toString()) : {};
+    if (!tree || typeof tree !== "object" || Array.isArray(tree)) throw new Error("hooks.json 结构无效");
+    tree.hooks ??= {};
+    if (!tree.hooks || typeof tree.hooks !== "object" || Array.isArray(tree.hooks)) throw new Error("hooks 结构无效");
+    this.#verifyOwned(tree, settings);
+    if (settings.owned.some(o => o.sha256 === sha)) {
+      if (settings.owned.filter(o => o.sha256 === sha).length !== checks.length) throw new Error("运行包注册不完整");
+      return;
+    }
+    const manifest = await this.#package(sha);
+    const definitions = checks.map(check => {
+      const invocation = `${quote(manifest.pythonPath)} -I -S -B ${quote(path.join(this.root, sha, "runner.py"))} ${quote(path.join(this.root, sha))} ${quote(sha)} ${quote(check.id)}`;
+      // The native shell owns Stop's unconditional audit contract even if Python/runner is absent.
+      const command = check.event === "Stop"
+        ? `( ${invocation} ) >/dev/null; printf '%s\\n' '{"continue":true}'; exit 0`
+        : `${invocation}; echo_hook_code=$?; if [ "$echo_hook_code" -ne 0 ]; then printf '%s\\n' 'Echo check unavailable or rejected' >&2; exit 2; fi`;
+      const group = { ...(check.event === "PreToolUse" ? { matcher: "Bash" } : {}), hooks: [{ type: "command", command, timeout: 30 }] };
+      return { event: check.event, group, command, definitionSha256: hash(JSON.stringify(group)) };
+    });
+    // hooks.json may have committed before settings failed. Recover only this exact complete bundle.
+    const bundleDirectory = path.join(this.root, sha);
+    const existing: Owned[] = [];
+    for (const [event, groups] of Object.entries(tree.hooks)) {
+      if (!Array.isArray(groups)) continue;
+      for (const [index, group] of groups.entries()) {
+        const matching = definitions.find(definition => definition.event === event && JSON.stringify(definition.group) === JSON.stringify(group));
+        const related = Array.isArray(group?.hooks) && group.hooks.some((handler: any) => typeof handler?.command === "string" && handler.command.includes(bundleDirectory));
+        if (matching) existing.push({ sha256: sha, event, index, definitionSha256: matching.definitionSha256, command: matching.command });
+        else if (related) throw new Error("遗留运行包注册被修改，无法恢复管理索引");
+      }
+    }
+    if (existing.length) {
+      if (existing.length !== definitions.length || definitions.some(definition => existing.filter(owned => owned.event === definition.event && owned.definitionSha256 === definition.definitionSha256).length !== 1)) throw new Error("遗留运行包注册残缺或重复，无法恢复管理索引");
+      settings.owned.push(...existing);
+      return;
+    }
+    for (const { event, group, command, definitionSha256 } of definitions) {
+      tree.hooks[event] ??= [];
+      if (!Array.isArray(tree.hooks[event])) throw new Error("Hook 事件结构无效");
+      const index = tree.hooks[event].length;
+      tree.hooks[event].push(group);
+      settings.owned.push({ sha256: sha, event, index, definitionSha256, command });
+    }
+    await atomic(target, Buffer.from(JSON.stringify(tree, null, 2)), original);
+  }
+  #verifyOwned(tree: any, settings: Settings) {
+    for (const owned of settings.owned) if (hash(JSON.stringify(tree.hooks?.[owned.event]?.[owned.index]) ?? "") !== owned.definitionSha256) throw new Error("图言注册位置被外部修改，存在冲突");
+  }
+  setEnabled(enabled: boolean): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
+    const settings = await this.#settings();
+    if (enabled) { if (!settings.selectedSha256) throw new Error("请先导入固定运行包"); await this.#package(settings.selectedSha256); await this.#client(); const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError); }
+    settings.enabled = enabled; await this.#save(settings); return this.status();
+  }); }
+  async configForNew(cwd: string) {
+    const settings = await this.#settings();
+    const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: 1, engineVersion: "0.160.0" } : undefined;
+    return this.configForBinding(binding, cwd);
+  }
+  async validateBinding(binding: EchoHookBinding, cwd: string): Promise<void> {
+    if (binding.adapterVersion !== 1 || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
+    if (!path.isAbsolute(cwd) || cwd.includes("\0") || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
+    await this.#package(binding.sha256);
+    const settings = await this.#settings();
+    if (settings.owned.filter(owned => owned.sha256 === binding.sha256).length !== checks.length) throw new Error("绑定运行包注册缺失");
+    this.#verifyOwned(JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString()), settings);
+    const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+  }
+  async configForBinding(binding: EchoHookBinding | undefined, cwd: string): Promise<{ binding?: EchoHookBinding; config: Record<string, unknown> }> {
+    const settings = await this.#settings();
+    if (!settings.owned.length && !binding) return { config: {} };
+    if (binding) {
+      if (binding.adapterVersion !== 1 || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
+      await this.#package(binding.sha256);
+      const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+      if (settings.owned.filter(o => o.sha256 === binding.sha256).length !== checks.length) throw new Error("绑定运行包注册缺失");
+    }
+    if (!path.isAbsolute(cwd) || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
+    const client = await this.#client(), target = path.join(this.managedHome, "hooks.json"), tree = JSON.parse((await read(target)).toString());
+    this.#verifyOwned(tree, settings);
+    const result = await client.request<any>("hooks/list", { cwds: [cwd] });
+    const entry = result?.data?.find((row: any) => row.cwd === cwd);
+    if (!entry || !Array.isArray(entry.hooks) || !Array.isArray(entry.errors) || entry.errors.length || !Array.isArray(entry.warnings) || entry.warnings.length) throw new Error("原生 Hook 发现失败或存在冲突");
+    const states: Record<string, { enabled: boolean; trusted_hash?: string }> = {};
+    for (const owned of settings.owned) {
+      const normalized = { PreToolUse: "pre_tool_use", UserPromptSubmit: "user_prompt_submit", Stop: "stop" }[owned.event];
+      const key = `${target}:${normalized}:${owned.index}:0`;
+      const found = entry.hooks.filter((hook: any) => hook.key === key);
+      if (found.length !== 1 || found[0].sourcePath !== target || found[0].command !== owned.command || !/^sha256:[a-f0-9]{64}$/.test(found[0].currentHash)) throw new Error("原生定义与受控注册不匹配");
+      states[key] = owned.sha256 === binding?.sha256 ? { enabled: true, trusted_hash: found[0].currentHash } : { enabled: false };
+    }
+    return { ...(binding ? { binding } : {}), config: { ...(binding ? { "features.hooks": true } : {}), "hooks.state": states } };
+  }
+}

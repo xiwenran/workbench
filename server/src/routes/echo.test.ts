@@ -7,6 +7,35 @@ import { Hono } from "hono";
 import { EchoRulePackageManager } from "../../../packages/core/src/echo-rule-package.js";
 import { createEchoRouter } from "./echo.js";
 import { EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
+import { EchoHookPackageError, type EchoHookPackageStatus } from "../../../packages/core/src/echo-hook-package.js";
+
+test("正式检查导入与启停只接受固定请求，沿用授权且真实错误不返回成功", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "echo-managed-router-"));
+  const rules = new EchoRulePackageManager(path.join(root, "data"), path.join(root, "home"));
+  let calls = 0, fail = false;
+  let state: EchoHookPackageStatus = { enabled: false, available: false, registeredChecks: 0, engineVersion: "0.160.0", limitation: "仅新会话", checks: [] };
+  const hooks = {
+    status: async () => { if (fail) throw new EchoHookPackageError("运行包被外部改动"); return state; },
+    importFixedBundle: async () => { ++calls; return state = { ...state, available: true, selectedSha256: "a".repeat(64), registeredChecks: 8 }; },
+    setEnabled: async (enabled: boolean) => { ++calls; return state = { ...state, enabled }; }
+  };
+  const app = new Hono(); app.route("/api", createEchoRouter(rules, { port: 1234, sessionToken: "session" }, undefined, hooks));
+  const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
+  const req = (action: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/echo/hooks/${action}`, { method, headers: { ...headers, ...extra }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  assert.equal((await app.request("http://localhost/api/echo/hooks/status")).status, 401);
+  assert.equal((await req("import", "POST", {}, { origin: "https://other.example" })).status, 403);
+  for (const body of [{ path: "/arbitrary" }, { cwd: root }, { command: "exec" }, [], null]) assert.equal((await req("import", "POST", body)).status, 400);
+  for (const body of [{ enabled: true, path: root }, { enabled: "true" }, {}]) assert.equal((await req("enabled", "PUT", body)).status, 400);
+  assert.equal(calls, 0);
+  const imported = await req("import", "POST", {}); assert.equal(imported.status, 200); assert.equal(imported.headers.get("cache-control"), "no-store");
+  assert.equal((await imported.json()).enabled, false);
+  assert.equal((await req("enabled", "PUT", { enabled: true })).status, 200);
+  assert.equal((await (await req("status")).json()).enabled, true);
+  fail = true;
+  const broken = await req("status"); assert.equal(broken.status, 409); assert.match((await broken.json()).error, /外部改动/);
+  const legacy = new Hono(); legacy.route("/api", createEchoRouter(rules, { port: 1234, sessionToken: "session" }));
+  assert.equal((await legacy.request("http://localhost/api/echo/hooks/import", { method: "POST", headers, body: "{}" })).status, 503);
+});
 
 test("Echo API沿session和origin gate，只显式读取固定来源，错误不静默成功", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-router-"));
