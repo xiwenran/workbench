@@ -11,6 +11,8 @@ import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
+import type { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
+import { preparationConfig, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
 import type { LarkConnectionService } from "./lark-connection-service.js";
 import type {
@@ -206,10 +208,11 @@ function preferences(value: unknown): ConversationPreferences {
   return { pinnedThreads, collapsedCwds };
 }
 type ToolWorkbench = Pick<WorkbenchService,
-  "getProject" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
+  "getProject" | "listProjects" | "loadSettings" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  knowledgeWorkflowRules?: KnowledgeWorkflowRules;
   knowledgeLibrary?: KnowledgeLibrary;
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
@@ -364,6 +367,7 @@ export class ConversationService {
     };
     this.client.on("event", this.#eventHandler);
     this.#disconnectHandler = () => {
+      this.#preparationSupplemented.clear();
       this.#loadedThreads.clear();
       this.#newThreads.clear();
       this.#ownTurns.clear();
@@ -439,6 +443,7 @@ export class ConversationService {
       if (!execution) throw new SourceCodexSessionError("当前账户执行设置不可用", 503);
       await this.#loadLinks();
       return await this.#sourceStore.withSnapshot(sourceKey, input.revision, this.#sourceTemporaryRoot, async (snapshot) => {
+        if (this.#links.get(snapshot.source.threadId)?.preparation) throw new SourceCodexSessionError("只读准备会话不能通过来源导入丢弃限制", 409);
         const existing = [...this.#links.values()].find((link) => link.source?.threadId === snapshot.source.threadId &&
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
         if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从图言会话列表继续", 409);
@@ -568,15 +573,110 @@ export class ConversationService {
   }
 
   async start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
+    if (input.mode !== undefined && input.mode !== "knowledgePreparation") throw new Error("未知会话模式");
+    if (!input.mode && input.preparation) throw new Error("准备绑定需指定只读准备模式");
+    if (input.mode) {
+      const id = input.preparation?.requestId;
+      if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{8,160}$/.test(id)) throw new Error("准备请求编号无效");
+      const existing = this.#preparationStarts.get(id);
+      if (existing) { await existing; return this.start(input); }
+      const promise = this.#start(input);
+      this.#preparationStarts.set(id, promise);
+      try { return await promise; } finally { this.#preparationStarts.delete(id); }
+    }
+    return this.#start(input);
+  }
+
+  #preparationStarts = new Map<string, Promise<{ thread: CodexThread; link: ConversationLink }>>();
+  #preparationSupplemented = new Set<string>();
+
+  async #assertPreparationCwd(cwd: string): Promise<void> {
+    const canonical = await fs.realpath(cwd);
+    const registered = await this.listDirectories();
+    const candidates = registered.filter(entry => entry.status === "available").map(entry => entry.cwd);
+    if (this.#workbench) {
+      const [settings, projects] = await Promise.all([this.#workbench.loadSettings(), this.#workbench.listProjects()]);
+      if (settings.projectRoot) candidates.push(settings.projectRoot);
+      candidates.push(...projects.map(project => project.path));
+    }
+    for (const candidate of new Set(candidates)) {
+      if ((await directoryStatus(candidate)).status === "available" && await fs.realpath(candidate) === canonical) return;
+    }
+    throw new Error("只读准备目录未在工作台登记，请先选择或登记工作目录");
+  }
+
+  async #preparationConfig(cwd: string) {
+    if (this.client.runtime?.version !== "0.160.0" || this.options.namespace !== "codex-managed") throw new Error("只读准备仅支持固定版本内置 Codex 0.160.0");
+    const result = await this.client.request<{ config: Record<string, unknown> }>("config/read", { cwd, includeLayers: true });
+    if (!result.config || typeof result.config !== "object" || Array.isArray(result.config)) throw new Error("准备模式无法确认工具边界：配置不可读取");
+    return preparationConfig(result.config);
+  }
+
+  async #validatePreparation(binding: NonNullable<ConversationLink["preparation"]>, cwd: string, checkSkill = false) {
+    if (binding.mode !== "knowledgePreparation" || binding.contractVersion !== 1 || binding.engineVersion !== "0.160.0" ||
+        !["obsidian-capture", "obsidian-intake", "obsidian-wiki"].includes(binding.workflowId) ||
+        typeof binding.requestId !== "string" || !binding.requestId || !binding.rule ||
+        typeof binding.rule.name !== "string" || typeof binding.rule.path !== "string" || !path.isAbsolute(binding.rule.path) ||
+        typeof binding.rule.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(binding.rule.sha256) ||
+        !binding.connection || typeof binding.connection.root !== "string" || !Array.isArray(binding.connection.allowedDirectories) ||
+        binding.connection.readonly !== true || binding.connection.enabled !== true) throw new Error("准备会话绑定结构或版本无效，无法恢复业务约束");
+    if (!this.options.knowledgeLibrary || !this.options.knowledgeWorkflowRules) throw new Error("知识准备服务不可用");
+    await this.options.knowledgeLibrary.assertConnection(binding.connection);
+    const doc = await this.options.knowledgeWorkflowRules.read(binding.workflowId);
+    if (doc.sha256 !== binding.rule.sha256 || await fs.realpath(doc.sourcePath) !== await fs.realpath(binding.rule.path)) throw new Error("原流程规则来源已变化，请重新创建准备会话");
+    if (checkSkill) {
+      const inventory = await this.#skillInventory(cwd, true, false);
+      const skill = inventory.skills.find((skill) => skill.name === binding.rule.name && skill.path === binding.rule.path && skill.enabled === true);
+      if (!skill) throw new Error("原流程 Skill 未加载、已停用或启用状态未确认，拒绝准备会话");
+    }
+    await this.options.knowledgeLibrary.assertConnection(binding.connection);
+    const after = await this.options.knowledgeWorkflowRules.read(binding.workflowId);
+    if (after.sha256 !== doc.sha256) throw new Error("读取期间原流程规则已变化");
+    return doc;
+  }
+
+  async #start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
     if (this.#disposed) throw new Error("会话服务已关闭");
     if (!path.isAbsolute(input.cwd)) throw new Error("cwd 必须是绝对路径");
     await requireDirectory(input.cwd);
+    let preparation: ConversationLink["preparation"];
+    let constraints: Record<string, unknown> | undefined;
+    if (input.mode === "knowledgePreparation") {
+      await this.#assertPreparationCwd(input.cwd);
+      const candidate = input.preparation;
+      if (!candidate || !["obsidian-capture", "obsidian-intake", "obsidian-wiki"].includes(candidate.workflowId) || input.projectId ||
+          typeof candidate.rule?.sourcePath !== "string" || !/^[a-f0-9]{64}$/.test(candidate.rule?.sha256 ?? "")) throw new Error("知识准备参数无效");
+      await this.#loadLinks();
+      const old = [...this.#links.values()].find((link) => link.preparation?.requestId === candidate.requestId);
+      if (old) {
+        const bound = old.preparation!;
+        if (old.cwd !== input.cwd || bound.workflowId !== candidate.workflowId || bound.rule.sha256 !== candidate.rule.sha256 ||
+            JSON.stringify(bound.connection) !== JSON.stringify(candidate.connection) ||
+            await fs.realpath(bound.rule.path) !== await fs.realpath(candidate.rule.sourcePath)) throw new Error("准备请求编号已绑定其他来源");
+        await this.#validatePreparation(bound, old.cwd, true);
+        const existing = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: old.threadId, includeTurns: false });
+        if (existing.thread.id !== old.threadId || existing.thread.cwd !== old.cwd) throw new Error("准备会话原生元信息与绑定不一致");
+        return { thread: publicValue(existing.thread) as CodexThread, link: old };
+      }
+      const doc = await this.options.knowledgeWorkflowRules?.read(candidate.workflowId);
+      if (!doc || doc.sourcePath !== candidate.rule.sourcePath || doc.sha256 !== candidate.rule.sha256) throw new Error("原流程规则来源或摘要已变化");
+      const name = /^name:\s*["']?([^\r\n"']+)["']?\s*$/m.exec(doc.content)?.[1]?.trim();
+      const available = (await this.#skillInventory(input.cwd, true, false)).skills;
+      const canonical = await fs.realpath(doc.sourcePath);
+      const matches = [];
+      for (const skill of available) if (skill.name === name && skill.enabled === true && await fs.realpath(skill.path) === canonical) matches.push(skill);
+      if (matches.length !== 1) throw new Error("原流程 Skill 精确来源未加载、停用或存在重复来源");
+      preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: candidate.requestId,
+        workflowId: candidate.workflowId, connection: structuredClone(candidate.connection), rule: { name: matches[0]!.name, path: matches[0]!.path, sha256: doc.sha256! } };
+      await this.#validatePreparation(preparation, input.cwd);
+      constraints = await this.#preparationConfig(input.cwd);
+    }
     const execution = await this.options.getExecutionConfig?.();
     if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
     const echo = await this.options.echoRulePackages?.instructionsForNew();
     const hooks = await this.options.echoHooks?.configForNew(input.cwd);
     const knowledge = await this.options.knowledgeLibrary?.status();
-    const dynamicTools = [...(input.projectId ? TOOL_SPECS : []),
+    const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : [])];
@@ -585,12 +685,13 @@ export class ConversationService {
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
       historyMode: "paginated",
-      sandbox: "workspace-write",
-      approvalPolicy: "on-request",
-      config: { model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config },
+      ...(preparation ? { ...PREPARATION_POLICY, environments: [] } : { sandbox: "workspace-write", approvalPolicy: "on-request" }),
+      config: { model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config, ...constraints },
       ...(dynamicTools.length ? { dynamicTools } : {})
     });
+    if (preparation) assertEmptyEnvironments(response.thread);
     const link: ConversationLink = {
+      ...(preparation ? { preparation } : {}),
       ...(echo ? { echo: echo.binding } : {}),
       ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
       threadId: response.thread.id,
@@ -675,6 +776,17 @@ export class ConversationService {
     const eventCursor = this.#sequence;
     const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
     if (typeof response.thread.cwd === "string" && path.isAbsolute(response.thread.cwd)) this.#threadCwds.set(threadId, response.thread.cwd);
+    await this.#loadLinks();
+    const newThread = this.#newThreads.get(threadId);
+    if (this.#links.get(threadId)?.preparation && newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0) {
+      if (cursor) throw new Error("尚未首发的准备会话没有历史分页游标");
+      assertEmptyEnvironments(response.thread);
+      // thread/start 已真实返回空历史；首轮前 pending metadata 尚未物化，官方分页列表会拒绝。
+      // startTurn 在真正发送前移除该缓存，后续分页失败正常传播。
+      const { turns: _turns, ...metadata } = response.thread;
+      return { thread: publicValue(metadata) as CodexThread, turns: [], link: this.#links.get(threadId),
+        nextCursor: null, historyMode: "native", eventCursor, eventEpoch: this.#epoch };
+    }
     const page = await this.client.request<{ data: CodexTurn[]; nextCursor?: string | null }>("thread/turns/list", {
       threadId, ...(cursor ? { cursor } : {}), limit: PAGE_TURNS, sortDirection: "desc", itemsView: "full"
     });
@@ -817,6 +929,12 @@ export class ConversationService {
     this.#turnLocks.set(threadId, currentLock);
     await previous;
     try {
+      await this.#loadLinks();
+      const preparationLink = this.#links.get(threadId);
+      const preparation = preparationLink?.preparation;
+      const preparationDocument = preparation ? await this.#validatePreparation(preparation, preparationLink.cwd, true) : undefined;
+      const supplementPreparation = preparation && !this.#preparationSupplemented.has(threadId);
+      const constraints = preparation ? await this.#preparationConfig(preparationLink!.cwd) : undefined;
       const newThread = this.#newThreads.get(threadId);
       const newStatus = newThread?.status;
       const isNewIdleThread = newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0 && newStatus &&
@@ -824,6 +942,10 @@ export class ConversationService {
       const current: ConversationReadResult = isNewIdleThread
         ? { thread: newThread, turns: [] }
         : await this.read(threadId);
+      if (!preparation && Array.isArray(current.thread.environments) && current.thread.environments.length === 0) {
+        throw new Error("空执行环境会话缺少有效的只读准备绑定，无法恢复业务约束，已拒绝发送");
+      }
+      if (preparation && current.thread.cwd !== preparationLink!.cwd) throw new Error("准备会话原生目录与绑定不一致");
       const last = current.turns.at(-1);
       const status = current.thread.status;
       if (last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
@@ -833,9 +955,12 @@ export class ConversationService {
           (status.type !== "idle" && status.type !== "notLoaded")) {
         throw new Error("无法确认此 Codex 会话已空闲，请在原入口处理后再续接");
       }
-      const skills = input.skillPaths ?? [];
+      if (preparation && input.skillPaths?.some((skill) => skill.name !== preparation.rule.name || skill.path !== preparation.rule.path)) {
+        throw new Error("只读准备会话不能切换原流程 Skill");
+      }
+      const skills = preparation ? [{ name: preparation.rule.name, path: preparation.rule.path }] : input.skillPaths ?? [];
       if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
-      if (skills.length) {
+      if (skills.length && !preparation) {
         const cwd = current.thread.cwd;
         if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("无法确认会话工作目录，拒绝附加 Skill");
         const available = (await this.#skillInventory(cwd, true, false)).skills;
@@ -853,7 +978,7 @@ export class ConversationService {
           selectedNames.add(skill.name);
         }
       }
-      if (!this.#loadedThreads.has(threadId)) {
+      if (!this.#loadedThreads.has(threadId) || (preparation && !isNewIdleThread)) {
         await this.#loadLinks();
         const binding = this.#links.get(threadId)?.echo;
         if (binding && !this.options.echoRulePackages) throw new Error("会话绑定 Echo 版本但版本服务不可用，拒绝无规则续接");
@@ -863,8 +988,17 @@ export class ConversationService {
         const cwd = current.thread.cwd;
         if (this.options.echoHooks && (typeof cwd !== "string" || !path.isAbsolute(cwd))) throw new Error("无法确认会话工作目录，拒绝加载 Hook 配置");
         const hooks = await this.options.echoHooks?.configForBinding(hookBinding, cwd as string);
-        await this.client.request("thread/resume", { threadId, ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
-          ...(hooks ? { config: hooks.config } : {}) });
+        const knownWorkflow = this.options.namespace === "codex-managed" && preparationLink &&
+          ["text", "image"].includes(preparationLink.workflowKind ?? "") && typeof preparationLink.taskId === "string" &&
+          !!preparationLink.taskId.trim() && preparationLink.cwd === current.thread.cwd;
+        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
+          ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),
+          ...(!preparation && !knownWorkflow ? { excludeTurns: true } : {}),
+          ...(hooks || constraints ? { config: { ...hooks?.config, ...constraints } } : {}) });
+        if (preparation) assertPreparationPolicy(resumed);
+        if (!preparation && !knownWorkflow && resumed.sandbox?.type === "readOnly" && resumed.approvalPolicy === "never") {
+          throw new Error("原生只读会话缺少有效的准备绑定或已登记工作流，无法恢复业务约束，已拒绝发送");
+        }
         this.#loadedThreads.add(threadId);
       } else {
         const hookBinding = this.#links.get(threadId)?.echoHooks;
@@ -879,11 +1013,15 @@ export class ConversationService {
       this.#startingTurns.add(threadId);
       try {
         const execution = await this.options.getExecutionConfig?.();
+        if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
           threadId,
+          ...(preparation ? { environments: [], approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } } : {}),
           ...(execution ? { model: execution.model, effort: execution.effort } : {}),
-          input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
+          input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
+            ...(supplementPreparation && preparationDocument ? [{ type: "text", text: `只读准备模式：本轮只能使用三个授权知识读取工具。原生 Skill 已精确选择，其主文件可能受原生 8000 字节截断。以下为同一 SHA 的完整受控来源补充（${preparation!.rule.path}，SHA-256 ${preparation!.rule.sha256}）。依据用户输入与授权文档完成概念确认、去向建议、关联与草稿。原 Skill 的依赖声明仅作提示，不代表依赖完整可用。需要原 Skill 脚本、辅助材料、网络或写入的步骤尚未接入，须明确说明；不得宣称已执行、已入库或已完成全流程。\n\n${preparationDocument.content}` }] : [])]
         });
+        if (supplementPreparation) this.#preparationSupplemented.add(threadId);
         const turnId = response.turn.id;
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
         return { turnId };
@@ -1041,6 +1179,13 @@ export class ConversationService {
   }
 
   async runTool(threadId: string, tool: string, rawArgs: unknown): Promise<ConversationToolResult> {
+    await this.#loadLinks();
+    const preparationLink = this.#links.get(threadId);
+    const preparation = preparationLink?.preparation;
+    if (preparation) {
+      if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
+      await this.#validatePreparation(preparation, preparationLink!.cwd);
+    }
     if (tool === "github_list_repositories" || tool === "github_project_mappings") {
       const args = objectArgs(rawArgs, tool === "github_list_repositories" ? ["page"] : []);
       const service = this.options.githubRepositories;
@@ -1063,8 +1208,9 @@ export class ConversationService {
       const key = tool === "knowledge_list" ? "directory" : tool === "knowledge_search" ? "query" : "path";
       const args = objectArgs(rawArgs, [key]);
       // 保留原始值交给核心检查，路径不会被 trim 或改写；每次调用重新读取授权状态。
-      const result = tool === "knowledge_list" ? await library.list(args.directory)
-        : tool === "knowledge_search" ? await library.search(args.query) : await library.read(args.path);
+      const result = tool === "knowledge_list" ? await library.list(args.directory, preparation?.connection)
+        : tool === "knowledge_search" ? await library.search(args.query, preparation?.connection) : await library.read(args.path, preparation?.connection);
+      if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
       return { summary: "知识库读取结果", artifactPaths: [], ...result };
     }
     if (!(PROJECT_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error(`图言工具不存在：${tool}`);
@@ -1168,7 +1314,10 @@ export class ConversationService {
     }
   }
 
-  approve(threadId: string, requestId: string, input: ConversationApprovalInput): void {
+  async approve(threadId: string, requestId: string, input: ConversationApprovalInput): Promise<void> {
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.preparation && !input.answers) throw new Error("只读准备会话不能通过审批提升文件、网络或工具权限");
+    if (this.#links.get(threadId)?.preparation && (input.action || input.permissions || input.decision || input.scope)) throw new Error("只读准备仅接受概念确认的文本答案");
     const result = input.action ? { action: input.action, ...(input.action === "accept" ? { content: input.content } : {}) }
       : input.answers ? { answers: input.answers }
       : input.permissions ? { permissions: input.permissions, scope: input.scope ?? "turn" }

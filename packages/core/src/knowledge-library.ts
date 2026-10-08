@@ -115,6 +115,7 @@ export class KnowledgeLibrary {
       if (entries.length >= KNOWLEDGE_LIMITS.results) { truncated = true; break; }
       entries.push({ path: file, name: item.name, type: stat.isDirectory() ? "directory" : "file", ...(stat.isFile() ? { size: stat.size, modifiedAt: stat.mtime.toISOString() } : {}) });
     }
+    if (expected) await this.assertConnection(expected);
     return { entries, scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated };
   }
   private async readWith(connection: KnowledgeConnection, rel: string) {
@@ -137,16 +138,20 @@ export class KnowledgeLibrary {
   async read(value: unknown, expected?: KnowledgeConnection) {
     if (expected) await this.assertConnection(expected);
     const connection = expected ?? await this.authorized();
-    return this.readWith(connection, this.allowed(connection, value));
+    const result = await this.readWith(connection, this.allowed(connection, value));
+    if (expected) await this.assertConnection(expected);
+    return result;
   }
-  async search(query: unknown) {
+  async search(query: unknown, expected?: KnowledgeConnection) {
     if (typeof query !== "string" || !query.trim() || query.length > KNOWLEDGE_LIMITS.queryLength) return fail("搜索词需为 1—200 个字符", "INVALID_QUERY");
-    const connection = await this.authorized(); const needle = query.trim().toLowerCase();
+    if (expected) await this.assertConnection(expected);
+    const connection = expected ?? await this.authorized(); const needle = query.trim().toLowerCase();
     const queue = connection.allowedDirectories.filter((dir, index, all) => !all.some((other, n) => n !== index && (other === "." || dir.startsWith(other + "/"))));
     const results: { path: string; name: string; snippet: string }[] = []; let scanned = 0; let truncated = false;
     outer: while (queue.length) {
       const directory = queue.shift()!;
       for await (const item of await this.entries(connection, directory)) {
+        if (expected) await this.assertConnection(expected);
         if (++scanned > KNOWLEDGE_LIMITS.scanned) { truncated = true; break outer; }
         if (sensitive(item.name)) continue;
         const rel = directory === "." ? item.name : `${directory}/${item.name}`;
@@ -160,6 +165,7 @@ export class KnowledgeLibrary {
         if (results.length >= KNOWLEDGE_LIMITS.results) { truncated = true; break outer; }
       }
     }
+    if (expected) await this.assertConnection(expected);
     return { results, scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated };
   }
 }

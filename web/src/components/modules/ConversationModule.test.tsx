@@ -7,6 +7,48 @@ import { ConversationModule } from "./ConversationModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { projectContentApi } from "../../lib/project-content-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
+import type { KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
+
+test("准备会话只消费一次交接，预填后由用户发送，草稿只读预览且不执行 HTML", async () => {
+  const original = { ...conversationApi }; const originalContent = projectContentApi.list;
+  const handoff: KnowledgePreparationHandoff = { requestId: "request-1", intent: "确认资料去向", thread: { id: "prepared", cwd: "/workspace" }, link: { threadId: "prepared", cwd: "/workspace", createdAt: "now", preparation: {
+    mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "request-1", workflowId: "obsidian-intake", connection: { root: "/wiki", allowedDirectories: ["收件箱"], enabled: true, readonly: true }, rule: { name: "obsidian-intake", path: "/skills/intake/SKILL.md", sha256: "a".repeat(64) }
+  } } };
+  let consumes = 0; const sends: string[] = []; let starts = 0;
+  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async (value) => value;
+  conversationApi.events = () => () => undefined;
+  conversationApi.start = async () => { starts++; throw new Error("不应创建普通会话"); };
+  conversationApi.send = async (id, input) => { assert.equal(id, "prepared"); sends.push(input.text); return { turnId: "sent" }; };
+  conversationApi.readPage = async () => ({ thread: handoff.thread, link: handoff.link, turns: [{ id: "draft-turn", status: "completed", items: [{ id: "draft", type: "agentMessage", text: "# 草稿\n<script>不执行</script>" }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "test" });
+  projectContentApi.list = async () => [];
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const consumed = () => { consumes++; };
+  const element = () => <React.StrictMode><ConversationModule bootstrap={{ settings: { projectRoot: "/workspace" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" preparationHandoff={handoff} onPreparationConsumed={consumed} /></React.StrictMode>;
+  try {
+    await act(async () => root.render(element()));
+    await act(async () => root.render(element()));
+    assert.equal(consumes, 1); assert.equal(starts, 0); assert.deepEqual(sends, []);
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "确认资料去向");
+    assert.match(host.querySelector('[aria-label="只读准备"]')!.textContent!, /草稿尚未入库.*obsidian-intake/);
+    assert.equal(host.querySelector('[aria-label="引用内容"]'), null);
+    await act(async () => (host.querySelector('[aria-label="打开预览"]') as HTMLButtonElement).click());
+    assert.match(host.querySelector(".conversation__preview")!.textContent!, /草稿预览.*# 草稿.*<script>不执行<\/script>/s);
+    assert.equal(host.querySelector("script"), null);
+    await act(async () => { const button = host.querySelector('[aria-label="发送"]') as HTMLButtonElement; button.click(); button.click(); });
+    assert.deepEqual(sends, ["确认资料去向"]); assert.equal(starts, 0);
+    await act(async () => root.render(element()));
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "");
+    assert.equal(consumes, 1);
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); projectContentApi.list = originalContent; }
+});
 
 test("会话标题保留命名，长预览只取首行短文本且不改原文", () => {
   const preview = "请按已经确认的制作方向继续完成这份长提示词对应的课堂内容与展示。".repeat(20) + "\n第二行原文";

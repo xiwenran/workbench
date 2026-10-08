@@ -29,6 +29,7 @@ import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-packag
 import { createEchoRouter } from "./routes/echo.js";
 import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
+import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
 import { createGitHubRouter } from "./routes/github.js";
@@ -69,6 +70,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     }
   }) : undefined;
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
+  const knowledgeWorkflowRules = new KnowledgeWorkflowRules();
   const larkConnection = new LarkConnectionService(options.appDataDir);
   if (options.managedCodex) {
     try {
@@ -122,11 +124,11 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    knowledgeLibrary, githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
+    knowledgeLibrary, knowledgeWorkflowRules, githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig();
     }
-  } : { echoRulePackages, knowledgeLibrary, githubRepositories, larkConnection });
+  } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, githubRepositories, larkConnection });
 
 
   // ── Hono App ──────────────────────────────────────────────────────────
@@ -162,7 +164,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));

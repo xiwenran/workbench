@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { KnowledgeLibrary, KnowledgeLibraryError, KNOWLEDGE_LIMITS } from "./knowledge-library.js";
+import type { KnowledgeConnection } from "./knowledge-library.js";
 
 async function fixture() {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-")));
@@ -15,6 +16,25 @@ async function fixture() {
   return { temp, root, appData, library: new KnowledgeLibrary(appData), connection: { root, allowedDirectories: ["方案"], enabled: true, readonly: true } };
 }
 const code = (expected: string) => (error: unknown) => error instanceof KnowledgeLibraryError && error.code === expected;
+
+test("绑定快照覆盖list/read/search；扫描或返回期间撤销连接均拒绝结果", async () => {
+  for (const method of ["list", "read", "search"] as const) {
+    const f = await fixture(); await f.library.register(f.connection);
+    const expected = (await f.library.status()).connection!;
+    class ChangingLibrary extends KnowledgeLibrary {
+      checks = 0;
+      override async assertConnection(connection: KnowledgeConnection) {
+        if (++this.checks === 2) await this.remove();
+        return super.assertConnection(connection);
+      }
+    }
+    const changing = new ChangingLibrary(f.appData);
+    await assert.rejects(changing[method](method === "list" ? "方案" : method === "read" ? "方案/样本.md" : "知识库", expected), code("CONNECTION_CHANGED"));
+    assert.equal(changing.checks, 2);
+    await f.library.register(f.connection);
+    await assert.rejects(f.library.search("知识库", { ...expected, allowedDirectories: ["其他"] }), code("CONNECTION_CHANGED"));
+  }
+});
 
 test("默认未授权；显式登记持久化；原库只读，取消连接持久化", async () => {
   const f = await fixture();

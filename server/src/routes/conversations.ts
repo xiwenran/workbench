@@ -130,6 +130,7 @@ export function createConversationsRouter(
     try { return c.json(await service.start(body), 201); }
     catch (error) {
       if (error instanceof InvalidWorkspaceDirectoryError) return c.json({ error: error.message }, 400);
+      if (body.mode !== undefined || body.preparation !== undefined) return c.json({ error: error instanceof Error ? error.message : "只读准备创建失败" }, 400);
       throw error;
     }
   });
@@ -185,7 +186,7 @@ export function createConversationsRouter(
   app.post("/conversations/:id/approvals/:requestId", async (c) => {
     const input = await c.req.json<ConversationApprovalInput>();
     try {
-      service.approve(c.req.param("id"), c.req.param("requestId"), input);
+      await service.approve(c.req.param("id"), c.req.param("requestId"), input);
       return c.json({ ok: true });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, NativeSkill, SourceCodexSession } from "@core/conversation-types.js";
+import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, NativeSkill, SourceCodexSession } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
-import { conversationApi, type ConversationPreferences } from "../../lib/conversation-api.js";
+import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
 import { groupSkills } from "../../lib/skill-groups.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
@@ -83,12 +83,14 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, onActivate, onSelectProject }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
   initialSourcePath?: string;
   skillConfigurationRevision?: number;
+  preparationHandoff?: KnowledgePreparationHandoff | null;
+  onPreparationConsumed?: (requestId: string) => void;
   onActivate?: () => void;
   onSelectProject?: (projectId: string) => void;
 }) {
@@ -123,6 +125,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [loadedSkillRevision, setLoadedSkillRevision] = useState<number | null>(null);
   const skillsPending = skillsLoading || loadedSkillRevision !== skillConfigurationRevision;
   const [threadId, setThreadId] = useState("");
+  const [threadLink, setThreadLink] = useState<ConversationLink | null>(null);
+  const preparation = threadLink?.threadId === threadId ? threadLink.preparation : undefined;
+  const consumedPreparations = useRef(new Set<string>());
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState("");
@@ -168,6 +173,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   const lastTurn = turns.at(-1);
   const running = !!lastTurn && !ended.has(lastTurn.status);
+
+  useEffect(() => {
+    if (!preparationHandoff || consumedPreparations.current.has(preparationHandoff.requestId)) return;
+    consumedPreparations.current.add(preparationHandoff.requestId);
+    const { thread, link, intent, requestId } = preparationHandoff;
+    void chooseThread(thread.id);
+    setCwd(link.cwd);
+    setThreadLink(link);
+    setDraft(intent);
+    setSelectedSource("");
+    setSelectedSkills([]);
+    setSkillMenuOpen(false);
+    setSlashStart(null);
+    setThreads((current) => [thread, ...current.filter((entry) => entry.id !== thread.id)]);
+    onPreparationConsumed?.(requestId);
+  }, [preparationHandoff, onPreparationConsumed]);
 
   useEffect(() => {
     if (bootstrap?.settings.projectRoot && !cwd) {
@@ -264,6 +285,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   function updateDraft(value: string) {
     setDraft(value);
+    if (preparation) return;
     const match = /(?:^|\s)\/([^\s/]*)$/.exec(value);
     if (!match) { setSkillMenuOpen(false); setSlashStart(null); return; }
     setSlashStart(value.length - match[1].length - 1);
@@ -322,6 +344,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (replace) setLiveTimeline((current) => current.epoch === result.eventEpoch && current.lastSequence > result.eventCursor
         ? current : retainLiveChecks(current, result.eventEpoch, result.eventCursor));
       setLinkedProjectId(result.link?.projectId ?? null);
+      setThreadLink(result.link ?? null);
       setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
       return true;
     } catch (cause) {
@@ -469,7 +492,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const pending = { threadId: id, text };
       activeTurnRef.current = pending;
       setActiveTurn(pending);
-      const sourceHint = selectedSource ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
+      const sourceHint = selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const started = await conversationApi.send(id, {
         text: text + sourceHint,
         skillPaths: selectedSkills.map(({ name, path }) => ({ name, path }))
@@ -577,6 +600,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   const items = timelineEntries(turns, liveTimeline, activeTurn?.turnId ?? "live");
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
+  const preparationDraft = preparation ? items.filter(({ item }) => item.type === "agentMessage").map(({ item }) => timelineItemText(item)).filter(Boolean).at(-1) : undefined;
   const existingPaths = projectContents.map((item) => item.path);
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
   const allKnownThreads = [...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)];
@@ -669,6 +693,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       <header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
+      {preparation && <div className="conversation__notice" aria-label="只读准备"><span title={preparation.rule.path}>只读准备 · 草稿尚未入库 · 流程来源：{preparation.rule.name}</span></div>}
       <div className="conversation__messages" aria-live="polite">
         {threadLoading && <p className="conversation__load-state" role="status">正在读取会话…</p>}
         {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}
@@ -679,7 +704,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         <ConversationTimeline key={threadId} entries={items} onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
-        }} onSaveAgent={project ? ({ item, turnId, key }) => {
+        }} onSaveAgent={project && !preparation ? ({ item, turnId, key }) => {
           if (projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id)) return;
           setSavingItem(key);
           setSavingItemData(item);
@@ -703,7 +728,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3V7Z"/><path d="m9 14 3 3 3-3"/></svg>
           <span>{cwd ? baseName(cwd) : "选择目录"}</span><span aria-hidden="true">⌄</span>
         </button>
+        {!preparation && <>
         <select className="conversation__source-select" value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} aria-label="引用内容" title="引用内容"><option value="">引用内容</option>{project && <option value={`${project.path}/content/normalized.md`}>当前项目内容</option>}{project && initialSourcePath.startsWith(`${project.path}/`) && !existingPaths.includes(initialSourcePath) && <option value={initialSourcePath}>历史记录：{initialSourcePath.split("/").at(-1)}</option>}{[...new Set([...existingPaths, ...previewPaths])].map((path) => <option key={path} value={path}>成品：{path.split("/").at(-1)}</option>)}</select>
+        </>}
         {directoryMenuOpen && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
           {directories.map((directory) => {
             const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
@@ -742,10 +769,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (selectableSkillChoices[skillFocus]?.path) chooseSkill(selectableSkillChoices[skillFocus]); return; }
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
-        }} placeholder="描述要做什么…输入 / 选择技能" rows={3} />
+        }} placeholder={preparation ? "继续补充资料或确认整理方向…" : "描述要做什么…输入 / 选择技能"} rows={3} />
         <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
-      {previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
+      {previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>}
   </div>;
 }

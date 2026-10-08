@@ -1,5 +1,6 @@
 /** 图言只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  preparation?: KnowledgePreparationBinding;
   echo?: import("./echo-rule-package.js").EchoBinding;
   echoHooks?: import("./echo-hook-package.js").EchoHookBinding;
   threadId: string;
@@ -159,9 +160,26 @@ export interface ConversationPageResult extends ConversationReadResult {
 }
 
 export interface ConversationStartInput {
+  mode?: "knowledgePreparation";
+  preparation?: {
+    requestId: string;
+    workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
+    connection: import("./knowledge-library.js").KnowledgeConnection;
+    rule: { sourcePath: string; sha256: string };
+  };
   cwd: string;
   projectId?: string;
   model?: string;
+}
+
+export interface KnowledgePreparationBinding {
+  mode: "knowledgePreparation";
+  contractVersion: 1;
+  engineVersion: "0.160.0";
+  requestId: string;
+  workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
+  connection: import("./knowledge-library.js").KnowledgeConnection;
+  rule: { name: string; path: string; sha256: string };
 }
 
 export interface ConversationTurnInput {

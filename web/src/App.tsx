@@ -35,6 +35,7 @@ import { PublishToolsModule, type PublishPlatform } from "./components/modules/P
 import { AiImageModule } from "./components/modules/AiImageModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
 import { KnowledgeModule } from "./components/modules/KnowledgeModule.js";
+import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
 import { NativeSkillsPanel } from "./components/NativeSkillsPanel.js";
 import "./conversation.css";
 import "./history.css";
@@ -78,6 +79,7 @@ export function App() {
   const [visualNavOpen, setVisualNavOpen] = useState(false);
   const [textNavOpen, setTextNavOpen] = useState(false);
   const [conversationSourcePath, setConversationSourcePath] = useState("");
+  const [knowledgePreparation, setKnowledgePreparation] = useState<KnowledgePreparationHandoff | null>(null);
   const [skillConfigurationRevision, setSkillConfigurationRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
@@ -895,7 +897,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
+          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
           {activeModule === "skills" && (
@@ -908,7 +910,7 @@ export function App() {
           )}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeModule onOpenSettings={() => setActiveModule("settings")} />}
+          {activeModule === "knowledge" && <KnowledgeModule cwd={bootstrap?.settings.projectRoot ?? ""} onPreparation={(value) => { setKnowledgePreparation(value); setActiveModule("conversation"); }} onOpenSettings={() => setActiveModule("settings")} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}

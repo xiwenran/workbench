@@ -4,6 +4,13 @@ import type {
   NativeSkillsResult, RegisteredSkill, SourceCodexSession, SourceCodexListResult, SourceCodexPageResult, ConversationLink
 } from "@core/conversation-types.js";
 
+export type KnowledgePreparationHandoff = {
+  requestId: string;
+  thread: CodexThread;
+  link: ConversationLink;
+  intent: string;
+};
+
 const base = "/api/conversations";
 export type ConversationPreferences = {
   pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
@@ -45,7 +52,7 @@ export const conversationApi = {
     return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
   },
   start(input: ConversationStartInput) {
-    return request<{ thread: CodexThread }>(base, "POST", input);
+    return request<{ thread: CodexThread; link?: ConversationLink }>(base, "POST", input);
   },
   read(id: string) {
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
