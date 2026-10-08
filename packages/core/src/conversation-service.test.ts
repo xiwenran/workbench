@@ -281,12 +281,18 @@ async function preparationFixture() {
   }
   const fake = new PreparationClient(); fake.cwd = cwd; fake.pageTurns = [];
   fake.skillsResponse = { data: [{ cwd, skills: [{ name: "obsidian-capture", path: skillPath, description: "fixture", enabled: true }], errors: [] }] };
-  const options = { namespace: "codex-managed" as const, knowledgeLibrary: library, knowledgeWorkflowRules: rules };
+  const echoInstructions = "ECHO_BEGIN\n通用核原文\nECHO_END";
+  const echoBinding = { sha256: "e".repeat(64), adapterVersion: 1 as const, scope: "common-kernel" as const };
+  const echoRulePackages = {
+    instructionsForNew: async () => ({ binding: echoBinding, developerInstructions: echoInstructions }),
+    instructionsForBinding: async () => ({ binding: echoBinding, developerInstructions: echoInstructions })
+  } as unknown as EchoRulePackageManager;
+  const options = { namespace: "codex-managed" as const, knowledgeLibrary: library, knowledgeWorkflowRules: rules, echoRulePackages };
   const service = new ConversationService(appData, fake as unknown as CodexConversationClient, undefined, options);
   await service.registerDirectory({ cwd, name: "独占准备测试目录" });
   const input: ConversationStartInput = { cwd, mode: "knowledgePreparation", preparation: { requestId: "fixture-request-1", workflowId: "obsidian-capture", connection,
     rule: { sourcePath: rule.sourcePath, sha256: rule.sha256! } } };
-  return { root, cwd, appData, skillPath, content, rule, library, rules, fake, service, input, options };
+  return { root, cwd, appData, skillPath, content, rule, library, rules, fake, service, input, options, echoInstructions };
 }
 
 test("只读准备绑定持久化、精确原生来源与完整规则；同ID并发仅创建一次，普通工具与审批提升拒绝", async () => {
@@ -300,19 +306,22 @@ test("只读准备绑定持久化、精确原生来源与完整规则；同ID并
   const config = starts[0].params.config as Record<string, unknown>;
   assert.equal(config["features.image_generation"], false); assert.equal(config['mcp_servers."fixture".enabled'], false);
   assert.equal(config['plugins."example@market".enabled'], false);
+  const developer = starts[0].params.developerInstructions as string;
+  assert.ok(developer.startsWith(f.echoInstructions)); assert.ok(developer.endsWith(f.content));
+  assert.ok(developer.includes(f.rule.sha256!)); assert.match(developer, /只读准备模式/);
   await f.service.startTurn(first.thread.id, { text: "准备草稿" });
   const turn = f.fake.calls.find(call => call.method === "turn/start")!;
   assert.deepEqual(turn.params.environments, []); assert.equal(turn.params.approvalPolicy, "never");
   const items = turn.params.input as { type: string; text?: string; path?: string }[];
   assert.equal(items.find(item => item.type === "skill")?.path, f.skillPath);
-  assert.ok(items.some(item => item.text?.endsWith(f.content)));
-  assert.ok(items.some(item => item.text?.includes(f.rule.sha256!)));
+  assert.deepEqual(items.filter(item => item.type === "text"), [{ type: "text", text: "准备草稿" }]);
   const inventoriesBeforeTool = f.fake.calls.filter(call => call.method === "skills/list").length;
   assert.match((await f.service.runTool(first.thread.id, "knowledge_read", { path: "allowed/sample.md" })).content as string, /授权样本/);
   assert.equal(f.fake.calls.filter(call => call.method === "skills/list").length, inventoriesBeforeTool);
   await f.service.startTurn(first.thread.id, { text: "追加需求" });
   const secondTurn = f.fake.calls.filter(call => call.method === "turn/start")[1];
   assert.equal((secondTurn.params.input as { text?: string }[]).some(item => item.text?.includes("END_RULE")), false);
+  assert.equal(f.fake.calls.filter(call => call.method === "thread/resume").at(-1)!.params.developerInstructions, undefined);
   await assert.rejects(f.service.runTool(first.thread.id, "knowledge_read", { path: "excluded/sample.md" }), /授权目录/);
   await assert.rejects(f.service.runTool(first.thread.id, "github_list_repositories", {}), /仅允许/);
   await assert.rejects(f.service.approve(first.thread.id, "permission", { permissions: { network: true } }), /不能通过审批/);
@@ -325,9 +334,14 @@ test("只读准备冷续接重新施加配置与空环境；撤销授权、规�
   const f = await preparationFixture(); const first = await f.service.start(f.input);
   const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options);
   await cold.startTurn(first.thread.id, { text: "继续准备" });
-  assert.ok((f.fake.calls.filter(call => call.method === "turn/start").at(-1)!.params.input as { text?: string }[]).some(item => item.text?.includes("END_RULE")));
+  assert.deepEqual((f.fake.calls.filter(call => call.method === "turn/start").at(-1)!.params.input as { type: string; text?: string }[]).filter(item => item.type === "text"), [{ type: "text", text: "继续准备" }]);
   const resume = f.fake.calls.find(call => call.method === "thread/resume")!;
   assert.equal(resume.params.sandbox, "read-only"); assert.equal(resume.params.approvalPolicy, "never");
+  const developer = resume.params.developerInstructions as string;
+  assert.ok(developer.startsWith(f.echoInstructions)); assert.ok(developer.endsWith(f.content));
+  assert.ok(developer.includes(f.rule.sha256!)); assert.match(developer, /只读准备模式/);
+  await cold.startTurn(first.thread.id, { text: "再次继续" });
+  assert.equal(f.fake.calls.filter(call => call.method === "thread/resume").at(-1)!.params.developerInstructions, undefined);
   f.fake.policy.sandbox.networkAccess = true;
   await assert.rejects(cold.startTurn(first.thread.id, { text: "再准备" }), /未恢复只读/);
   f.fake.policy.sandbox.networkAccess = false;

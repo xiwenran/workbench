@@ -12,7 +12,7 @@ import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-packag
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
 import type { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
-import { preparationConfig, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
+import { preparationConfig, preparationInstructions, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
 import type { LarkConnectionService } from "./lark-connection-service.js";
 import type {
@@ -640,6 +640,7 @@ export class ConversationService {
     if (!path.isAbsolute(input.cwd)) throw new Error("cwd 必须是绝对路径");
     await requireDirectory(input.cwd);
     let preparation: ConversationLink["preparation"];
+    let preparationDocument: Awaited<ReturnType<KnowledgeWorkflowRules["read"]>> | undefined;
     let constraints: Record<string, unknown> | undefined;
     if (input.mode === "knowledgePreparation") {
       await this.#assertPreparationCwd(input.cwd);
@@ -668,7 +669,7 @@ export class ConversationService {
       if (matches.length !== 1) throw new Error("原流程 Skill 精确来源未加载、停用或存在重复来源");
       preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: candidate.requestId,
         workflowId: candidate.workflowId, connection: structuredClone(candidate.connection), rule: { name: matches[0]!.name, path: matches[0]!.path, sha256: doc.sha256! } };
-      await this.#validatePreparation(preparation, input.cwd);
+      preparationDocument = await this.#validatePreparation(preparation, input.cwd);
       constraints = await this.#preparationConfig(input.cwd);
     }
     const execution = await this.options.getExecutionConfig?.();
@@ -676,12 +677,14 @@ export class ConversationService {
     const echo = await this.options.echoRulePackages?.instructionsForNew();
     const hooks = await this.options.echoHooks?.configForNew(input.cwd);
     const knowledge = await this.options.knowledgeLibrary?.status();
+    const developerInstructions = preparation && preparationDocument
+      ? preparationInstructions(preparation, preparationDocument.content, echo?.developerInstructions) : echo?.developerInstructions;
     const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : [])];
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
-      ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
+      ...(developerInstructions ? { developerInstructions } : {}),
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
       historyMode: "paginated",
@@ -702,6 +705,7 @@ export class ConversationService {
     await this.#loadLinks();
     this.#links.set(link.threadId, link);
     await this.#saveLinks();
+    if (preparation) this.#preparationSupplemented.add(link.threadId);
     this.#loadedThreads.add(link.threadId);
     this.#threadCwds.set(link.threadId, input.cwd);
     this.#newThreads.set(link.threadId, response.thread);
@@ -991,11 +995,15 @@ export class ConversationService {
         const knownWorkflow = this.options.namespace === "codex-managed" && preparationLink &&
           ["text", "image"].includes(preparationLink.workflowKind ?? "") && typeof preparationLink.taskId === "string" &&
           !!preparationLink.taskId.trim() && preparationLink.cwd === current.thread.cwd;
-        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
+        const developerInstructions = preparation
+          ? supplementPreparation && preparationDocument ? preparationInstructions(preparation, preparationDocument.content, echo?.developerInstructions) : undefined
+          : echo?.developerInstructions;
+        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),
           ...(!preparation && !knownWorkflow ? { excludeTurns: true } : {}),
           ...(hooks || constraints ? { config: { ...hooks?.config, ...constraints } } : {}) });
         if (preparation) assertPreparationPolicy(resumed);
+        if (preparation && supplementPreparation) this.#preparationSupplemented.add(threadId);
         if (!preparation && !knownWorkflow && resumed.sandbox?.type === "readOnly" && resumed.approvalPolicy === "never") {
           throw new Error("原生只读会话缺少有效的准备绑定或已登记工作流，无法恢复业务约束，已拒绝发送");
         }
@@ -1018,10 +1026,8 @@ export class ConversationService {
           threadId,
           ...(preparation ? { environments: [], approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } } : {}),
           ...(execution ? { model: execution.model, effort: execution.effort } : {}),
-          input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
-            ...(supplementPreparation && preparationDocument ? [{ type: "text", text: `只读准备模式：本轮只能使用三个授权知识读取工具。原生 Skill 已精确选择，其主文件可能受原生 8000 字节截断。以下为同一 SHA 的完整受控来源补充（${preparation!.rule.path}，SHA-256 ${preparation!.rule.sha256}）。依据用户输入与授权文档完成概念确认、去向建议、关联与草稿。原 Skill 的依赖声明仅作提示，不代表依赖完整可用。需要原 Skill 脚本、辅助材料、网络或写入的步骤尚未接入，须明确说明；不得宣称已执行、已入库或已完成全流程。\n\n${preparationDocument.content}` }] : [])]
+          input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
         });
-        if (supplementPreparation) this.#preparationSupplemented.add(threadId);
         const turnId = response.turn.id;
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
         return { turnId };
