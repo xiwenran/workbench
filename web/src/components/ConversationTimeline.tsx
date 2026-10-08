@@ -1,19 +1,33 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import MarkdownIt from "markdown-it";
 import type { TimelineEntry, TimelineItem } from "../lib/conversation-timeline.js";
 import { timelineItemText } from "../lib/conversation-timeline.js";
 
 const TEXT_PREVIEW = 2400;
 const OUTPUT_PREVIEW = 800;
+// Raw HTML stays text. Images keep using the authenticated media/preview path.
+const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true }).disable("image");
+const validateMarkdownLink = markdown.validateLink.bind(markdown);
+// External links reuse the desktop document handler; local paths stay text.
+markdown.validateLink = (url) => /^https?:\/\//i.test(url) && validateMarkdownLink(url);
+markdown.renderer.rules.link_open = (tokens, index, options, _env, self) => {
+  tokens[index].attrSet("target", "_blank");
+  tokens[index].attrSet("rel", "noopener noreferrer");
+  return self.renderToken(tokens, index, options);
+};
 
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
+function routineCheck(entry: TimelineEntry): boolean {
+  return entry.item.type === "hookRun" && !["failed", "blocked", "error", "declined"].includes(text(entry.item.status)) && !entry.item.error && !entry.item.failure;
+}
 function status(item: TimelineItem): string {
   if (item.type === "hookPrompt") return "";
-  const value = text(item.status);
+  const value = text(item.status) || (item.failure || item.error ? "failed" : "");
   if (item.type === "hookRun") {
-    const state = ({ running: "进行中", completed: "已完成", blocked: "已阻止", failed: "失败", stopped: "已停止" } as Record<string, string>)[value] ?? value;
+    const state = ({ running: "进行中", completed: "已完成", blocked: "已阻止", failed: "失败", error: "失败", stopped: "已停止" } as Record<string, string>)[value] ?? value;
     return [state, item.hookAssociation === "unmatchedStart" || item.hookAssociation === "unmatchedCompletion" ? "未关联" : ""].filter(Boolean).join(" · ");
   }
-  return ({ inProgress: "进行中", completed: "已结束", failed: "失败", declined: "已拒绝", interrupted: "已中断" } as Record<string, string>)[value] ?? value;
+  return ({ inProgress: "进行中", running: "进行中", completed: "已结束", failed: "失败", error: "失败", declined: "已拒绝", interrupted: "已中断" } as Record<string, string>)[value] ?? value;
 }
 function label(item: TimelineItem): string {
   const labels: Record<string, string> = {
@@ -56,12 +70,15 @@ function title(item: TimelineItem): string {
   }
 }
 
-function TruncatedText({ value, output = false, partial = false }: { value: string; output?: boolean; partial?: boolean }) {
+function TruncatedText({ value, output = false, partial = false, prose = false }: { value: string; output?: boolean; partial?: boolean; prose?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const limit = output ? OUTPUT_PREVIEW : TEXT_PREVIEW;
   const long = value.length > limit;
+  const shown = long && !expanded ? value.slice(0, limit) : value;
+  const html = useMemo(() => prose ? markdown.render(shown) : "", [prose, shown]);
   return <div className="conversation__timeline-text">
-    <pre>{long && !expanded ? value.slice(0, limit) : value}</pre>
+    {prose ? <div className="conversation__prose" dangerouslySetInnerHTML={{ __html: html }} />
+      : <pre>{shown}</pre>}
     {long && <button type="button" onClick={() => setExpanded((current) => !current)}>{expanded ? "收起内容" : `${partial ? "展开本页保留的内容" : "展开完整内容"}（共 ${value.length.toLocaleString()} 字符）`}</button>}
     {long && !expanded && <small>仅显示前 {limit.toLocaleString()} 字符；点击展开查看本页已加载的完整内容。</small>}
   </div>;
@@ -75,6 +92,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail }: {
 }) {
   const item = entry.item;
   const isMessage = item.type === "userMessage" || item.type === "agentMessage";
+  const attention = ["failed", "blocked", "declined", "error"].includes(text(item.status)) || Boolean(item.failure || item.error);
   const [open, setOpen] = useState(false);
   const [detailText, setDetailText] = useState("");
   const [detailLoaded, setDetailLoaded] = useState(false);
@@ -126,19 +144,26 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail }: {
     {canLoadDetail && onLoadDetail && detailOffset !== null && <button type="button" disabled={detailBusy} onClick={() => void loadDetail()}>{detailBusy ? "正在读取详情…" : detailLoaded ? "继续读取详情" : "读取完整详情"}</button>}
     {detailError && <small role="alert">详情读取失败：{detailError}</small>}
   </div>;
-  return <article className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}`}>
+  return <article className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}${attention ? " conversation__timeline-row--attention" : ""}`} data-entry-key={entry.key}>
     {isMessage ? <>
-      <div className="conversation__item-label">{label(item)}{entry.live ? " · 正在回复" : ""}</div>
-      {body || fullItem ? <TruncatedText value={fullItem ? timelineItemText(fullItem) : body} /> : <p className="conversation__timeline-muted">处理中…</p>}
+      {item.type === "userMessage" && <div className="conversation__item-label">{label(item)}</div>}
+      {item.type === "agentMessage" && item.phase === "final_answer" && <div className="conversation__result-label">结果</div>}
+      {body || fullItem ? <TruncatedText value={fullItem ? timelineItemText(fullItem) : body} prose={item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
       {detailControl}
       {item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && onSaveAgent &&
         (serverTruncated && !fullItem ? <small>读取完整正文后才能保存。</small>
           : <button className="conversation__artifact" onClick={() => onSaveAgent(fullItem ? { ...entry, item: fullItem } : entry)}>保存这段文字</button>)}
     </> : <>
       <button className="conversation__timeline-toggle" type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
-        <span className="conversation__timeline-mark" aria-hidden="true">{open ? "⌄" : "›"}</span>
-        <span className="conversation__timeline-name"><strong>{label(item)}</strong><span>{title(item)}</span></span>
+        <span className="conversation__timeline-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          {item.type === "commandExecution" ? <><path d="m4 6 4 4-4 4M11 14h5" /></>
+            : item.type.includes("collab") || item.type === "subAgentActivity" ? <><circle cx="6" cy="5" r="2"/><circle cx="14" cy="15" r="2"/><path d="M6 7v6a2 2 0 0 0 2 2h4M8 5h6v8"/></>
+            : item.type === "fileChange" ? <><path d="M5 2h7l3 3v13H5zM12 2v4h3M8 10h4M8 13h4"/></>
+            : <><rect x="4" y="4" width="12" height="12" rx="3"/><path d="m7 10 2 2 4-4"/></>}
+        </svg></span>
+        <span className="conversation__timeline-name"><strong>{label(item)}</strong><span>{title(item) === label(item) ? "" : title(item)}</span></span>
         {status(item) && <small>{status(item)}</small>}
+        <span className="conversation__timeline-mark" aria-hidden="true">{open ? "⌄" : "›"}</span>
       </button>
       {open && <div className="conversation__timeline-detail">
         {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output />}
@@ -165,9 +190,18 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
 }) {
   const [visibleCount, setVisibleCount] = useState(initialCount);
   const hidden = Math.max(0, entries.length - visibleCount);
+  const groups: TimelineEntry[][] = [];
+  for (const entry of entries.slice(-visibleCount)) {
+    const previous = groups[groups.length - 1];
+    if (routineCheck(entry) && previous?.every(routineCheck)) previous.push(entry);
+    else groups.push([entry]);
+  }
+  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} />;
   return <>
-    {entries.some((entry) => entry.item.type === "hookRun") && <p className="conversation__load-state">检查详情为本次连接记录，保留最近 100 次检查；重新打开后，以原生日志可回读的内容为准。</p>}
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
-    {entries.slice(-visibleCount).map((entry) => <TimelineRow key={entry.key} entry={entry} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} />)}
+    {groups.map((group) => routineCheck(group[0])
+      ? <details className="conversation__checks" key={group[0].key}><summary>执行详情 · {group.length} 项检查{group.some((entry) => entry.item.status === "running") ? " · 进行中" : ""}</summary>
+        <p className="conversation__load-state">保留本次连接最近 100 次检查；重新打开后，以可读取的原生日志为准。</p>{group.map(row)}</details>
+      : row(group[0]))}
   </>;
 }

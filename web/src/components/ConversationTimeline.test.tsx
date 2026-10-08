@@ -4,6 +4,36 @@ import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
+import { renderToStaticMarkup } from "react-dom/server";
+
+test("conversation keeps public prose and activity order, folds routine checks, and renders safe Markdown", () => {
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const entry = (id: string, type: string, extra = {}): TimelineEntry => ({ key: id, turnId: "turn", item: { id, type, ...extra } });
+  const html = renderToStaticMarkup(<ConversationTimeline entries={[
+    entry("a", "agentMessage", { text: "先读取 **资料**。" }),
+    entry("h", "hookRun", { status: "completed" }),
+    entry("c", "commandExecution", { command: "pwd", status: "completed" }),
+    entry("b", "agentMessage", { text: "## 结果\n\n<script>bad()</script>\n\n[危险](javascript:bad())\n\n![远程图片](https://example.invalid/test.png)\n\n[来源](https://example.invalid/source)\n\n[本地](/api/bootstrap)\n\n[邮件](mailto:example@example.invalid)" }),
+    entry("f", "hookRun", { status: "failed", entries: [{ text: "检查超时" }] })
+  ]} onArtifact={() => undefined} />);
+  assert.doesNotMatch(html, /Codex|正在回复/);
+  assert.match(html, /<strong>资料<\/strong>/);
+  assert.match(html, /<h2>结果<\/h2>/);
+  assert.doesNotMatch(html, /<script>|<img|href="javascript:/);
+  assert.match(html, /href="https:\/\/example.invalid\/source" target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(html, /href="\/api\/bootstrap"|href="mailto:/);
+  assert.ok(html.indexOf("先读取") < html.indexOf("执行详情"));
+  assert.ok(html.indexOf("执行详情") < html.indexOf("pwd"));
+  assert.ok(html.indexOf("pwd") < html.indexOf("<h2>结果"));
+  assert.match(html, /conversation__timeline-row--attention/);
+  assert.match(html, /失败/);
+  assert.match(html, /<details class="conversation__checks">/);
+  const failure = renderToStaticMarkup(<ConversationTimeline entries={[
+    entry("error-only", "hookRun", { error: { message: "失败原文" } }),
+    entry("normal", "hookRun", { status: "completed" })
+  ]} onArtifact={() => undefined} />);
+  assert.ok(failure.indexOf("失败") < failure.indexOf("执行详情"));
+});
 
 test("truncated agent message can be saved only after complete validated detail", async () => {
   const { window } = parseHTML("<html><body></body></html>");
@@ -89,5 +119,33 @@ test("truncated agent message can be saved only after complete validated detail"
     assert.ok(host.querySelector("pre")!.textContent?.includes(rawReason));
     await act(async () => toggles[0].click());
     assert.equal(toggles[0].getAttribute("aria-expanded"), "false");
+
+    const message: TimelineEntry = { key: "live:message", turnId: "turn-2", live: true,
+      item: { id: "message", type: "agentMessage", text: "正在读取" } };
+    const commandEntry: TimelineEntry = { key: "live:command", turnId: "turn-2", live: true,
+      item: { id: "command", type: "commandExecution", command: "pwd", status: "inProgress", aggregatedOutput: "开始" } };
+    await act(async () => root.render(<ConversationTimeline entries={[message, commandEntry]} onArtifact={() => undefined} />));
+    const agentRow = host.querySelector('[data-entry-key="live:message"]');
+    const commandToggle = host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement;
+    await act(async () => commandToggle.click());
+    await act(async () => root.render(<ConversationTimeline entries={[
+      { ...message, item: { ...message.item, text: "正在读取 **资料**。" } },
+      { ...commandEntry, item: { ...commandEntry.item, status: "completed", aggregatedOutput: "当前目录" } },
+      { key: "live:result", turnId: "turn-2", live: true, item: { id: "result", type: "agentMessage", text: "## 完成\n\n已读取。" } }
+    ]} onArtifact={() => undefined} />));
+    assert.equal(host.querySelector('[data-entry-key="live:message"]'), agentRow);
+    assert.equal(host.querySelectorAll('[data-entry-key="live:command"]').length, 1);
+    assert.equal(commandToggle.getAttribute("aria-expanded"), "true");
+    assert.match(host.textContent ?? "", /当前目录/);
+    assert.deepEqual([...host.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["live:message", "live:command", "live:result"]);
+    assert.equal(host.querySelector(".conversation__prose strong")?.textContent, "资料");
+    assert.doesNotMatch(host.textContent ?? "", /Codex|正在回复/);
+    await act(async () => root.render(<ConversationTimeline entries={[
+      { key: "history", turnId: "old-turn", turnStatus: "completed", item: { id: "history", type: "agentMessage", text: "旧记录".repeat(1000) } }
+    ]} onArtifact={() => undefined} />));
+    assert.equal(host.querySelector(".conversation__prose")!.textContent!.trim().length, 2400);
+    assert.match(host.textContent ?? "", /展开完整内容/);
+    await act(async () => (host.querySelector(".conversation__timeline-text button") as HTMLButtonElement).click());
+    assert.equal(host.querySelector(".conversation__prose")!.textContent!.trim().length, 3000);
   } finally { await act(async () => root.unmount()); }
 });
