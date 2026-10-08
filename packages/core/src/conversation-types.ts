@@ -180,6 +180,7 @@ export interface KnowledgePreparationBinding {
   workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
   connection: import("./knowledge-library.js").KnowledgeConnection;
   rule: { name: string; path: string; sha256: string };
+  companion: { id: "writing-methodology"; path: string; sha256: string; bytes: number };
 }
 
 export interface ConversationTurnInput {

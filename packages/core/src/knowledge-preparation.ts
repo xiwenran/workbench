@@ -29,8 +29,9 @@ export function preparationConfig(effective: Record<string, unknown>): Record<st
 
 export const PREPARATION_POLICY = { sandbox: "read-only", approvalPolicy: "never", approvalsReviewer: "user" } as const;
 
-export function preparationInstructions(binding: import("./conversation-types.js").KnowledgePreparationBinding, content: string, echo?: string): string {
-  return [echo, `只读准备模式：本轮只能使用三个授权知识读取工具。原生 Skill 按精确名称与路径选择，其主文件可能受原生 8000 字节截断。以下为同一 SHA 的完整受控来源补充（${binding.rule.path}，SHA-256 ${binding.rule.sha256}），执行范围以本段准备限制为准。依据用户输入与授权文档完成概念确认、去向建议、关联与草稿。原 Skill 的依赖声明仅作提示，不代表依赖完整可用。需要原 Skill 脚本、辅助材料、网络或写入的步骤尚未接入，须明确说明；不得宣称已执行、已入库或已完成全流程。\n\n${content}`].filter(Boolean).join("\n\n");
+export function preparationInstructions(binding: import("./conversation-types.js").KnowledgePreparationBinding, content: string, writingContent: string, echo?: string): string {
+  return [echo, `只读准备模式：本轮只能使用三个授权知识读取工具。原生 Skill 按精确名称与路径选择，其主文件可能受原生 8000 字节截断。以下为同一 SHA 的完整受控来源补充（${binding.rule.path}，SHA-256 ${binding.rule.sha256}），执行范围以本段准备限制为准。依据用户输入与授权文档完成概念确认、去向建议、关联与草稿。原 Skill 的依赖声明仅作提示，不代表依赖完整可用。需要原 Skill 脚本、辅助材料、网络或写入的步骤尚未接入，须明确说明；不得宣称已执行、已入库或已完成全流程。\n\n${content}`,
+    `固定配套写作规范已由宿主受控读取并核对来源（${binding.companion.path}，SHA-256 ${binding.companion.sha256}，${binding.companion.bytes} 字节）。直接依据以下完整规范打磨聊天草稿，此固定规则引用独立于知识库授权目录，无需再通过 knowledge_read 读取该文件。知识库工具仍只访问用户授权目录。\n\n${writingContent}`].filter(Boolean).join("\n\n");
 }
 export function assertEmptyEnvironments(thread: Record<string, unknown>): void {
   if (!Array.isArray(thread.environments) || thread.environments.length) throw new Error("准备模式无法确认空执行环境，已拒绝续聊");

@@ -69,6 +69,8 @@ export function codexChildEnv(runtime: CodexRuntimeDescription, inherited: NodeJ
     env[key] = value;
   }
   env.CODEX_HOME = runtime.codexHome;
+  // 无环境的原生 Hook 会以 SHELL -lc 启动；macOS GUI 下用户 zsh 登录初始化可能阻塞。
+  if (runtime.source === "bundled" && runtime.platform === "darwin") env.SHELL = "/bin/sh";
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
   const delimiter = runtime.platform === "win32" ? ";" : ":";
   env[pathKey] = path.join(path.dirname(path.dirname(runtime.executablePath)), "codex-path") +

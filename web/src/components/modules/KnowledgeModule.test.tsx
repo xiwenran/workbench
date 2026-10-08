@@ -5,11 +5,12 @@ import { parseHTML } from "linkedom";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { KnowledgeModule } from "./KnowledgeModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
+const companion = { id: "writing-methodology" as const, name: "写作规范", sourcePath: "/fixture/home/Obsidian/PersonalWiki/规范/写作方法论.md", readable: true, sha256: "c".repeat(64), bytes: 120 };
 
 test("知识模块展示规则用途与来源，点击才读原文，未接入流程不伪造执行", async () => {
   const original = { ...knowledgeApi }; const reads: string[] = []; let fail = false;
   const rule = { id: "obsidian-capture" as const, name: "目录、模板与记录", purpose: "说明目录与记录流程", sourcePath: "/fixture/skills/obsidian-capture/SKILL.md", readable: true, execution: "pending" as const, sha256: "a".repeat(64), bytes: 100 };
-  knowledgeApi.workflowRules = async () => ({ rules: [rule, { ...rule, id: "obsidian-lint", name: "巡检", readable: false, error: "原规则不存在" }] });
+  knowledgeApi.workflowRules = async () => ({ rules: [rule, { ...rule, id: "obsidian-lint", name: "巡检", readable: false, error: "原规则不存在" }], companion });
   knowledgeApi.workflowRule = async (id) => { reads.push(id); if (fail) throw new Error("规则已移走"); return { ...rule, sha256: "b".repeat(64), content: "# 只读原规则<script>不执行</script>" }; };
   knowledgeApi.status = async () => ({ configured: false, connection: null, health: { ok: false } });
   const { window } = parseHTML("<html><body></body></html>");
@@ -27,6 +28,7 @@ test("知识模块展示规则用途与来源，点击才读原文，未接入�
     assert.deepEqual(reads, []); assert.match(host.textContent!, /说明目录与记录.*来源：\/fixture/);
     assert.match(host.textContent!, /版本摘要 aaaaaaaaaaaa.*只读准备/);
     assert.match(host.textContent!, /未执行其中的脚本/);
+    assert.match(host.querySelector('[aria-label="写作规范来源"]')?.textContent!, /写作规范可用.*写作方法论.md.*SHA-256/);
     assert.match(host.textContent!, /基础只读巡检已接入/);
     assert.match(host.textContent!, /资料入库、沉淀和主动发现仍待接入/);
     assert.equal((host.querySelector('[aria-label="查看原规则 巡检"]') as HTMLButtonElement).disabled, true);
@@ -45,15 +47,15 @@ test("整理入口重复点击只创建一次，失败保留意图并用同一�
   const original = { ...knowledgeApi }; const start = conversationApi.start;
   const rule = { id: "obsidian-intake" as const, name: "资料整理", purpose: "确认去向", sourcePath: "/fixture/intake/SKILL.md", readable: true, execution: "pending" as const, sha256: "a".repeat(64), bytes: 100 };
   const connection = { root: "/fixture/wiki", allowedDirectories: ["收件箱"], enabled: true, readonly: true as const };
-  let connected = true; let fail = true; const requests: string[] = []; const handoffs: string[] = [];
-  knowledgeApi.workflowRules = async () => ({ rules: [rule] });
+  let connected = true; let fail = true; let companionReadable = true; const requests: string[] = []; const handoffs: string[] = [];
+  knowledgeApi.workflowRules = async () => ({ rules: [rule], companion: { ...companion, readable: companionReadable, ...(companionReadable ? {} : { error: "写作规范文件不存在" }) } });
   knowledgeApi.status = async () => ({ configured: connected, connection: connected ? connection : null, health: { ok: connected } });
   conversationApi.start = async (input) => {
     assert.equal(input.mode, "knowledgePreparation"); assert.ok(input.preparation);
     requests.push(input.preparation.requestId);
     if (fail) throw new Error("原技能已停用");
     return { thread: { id: "prepared", cwd: input.cwd }, link: { threadId: "prepared", cwd: input.cwd, createdAt: "now", preparation: {
-      mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: input.preparation.requestId, workflowId: rule.id, connection, rule: { name: "obsidian-intake", path: rule.sourcePath, sha256: rule.sha256 }
+      mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: input.preparation.requestId, workflowId: rule.id, connection, rule: { name: "obsidian-intake", path: rule.sourcePath, sha256: rule.sha256 }, companion: { id: companion.id, path: companion.sourcePath, sha256: companion.sha256, bytes: companion.bytes }
     } } };
   };
   const { window } = parseHTML("<html><body></body></html>");
@@ -75,5 +77,9 @@ test("整理入口重复点击只创建一次，失败保留意图并用同一�
     assert.equal(requests[0], requests[1]); assert.deepEqual(handoffs, ["确认这段资料的去向"]);
     connected = false; await act(async () => button.click());
     assert.equal(requests.length, 2); assert.match(host.textContent!, /尚未连接知识库/);
+    companionReadable = false;
+    const refresh = [...host.querySelectorAll("button")].find((entry) => entry.textContent === "刷新规则来源")!;
+    await act(async () => refresh.click());
+    assert.equal(button.disabled, true); assert.match(host.textContent!, /写作规范缺失或不可读取.*写作规范文件不存在/);
   } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); conversationApi.start = start; }
 });

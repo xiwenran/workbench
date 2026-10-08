@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
 import { codexAppServerArgs, codexChildEnv, CodexRuntimeUnavailableError, resolveBundledCodexRuntime } from "./codex-runtime.js";
 
@@ -15,11 +17,30 @@ test("子进程仅继承系统环境，清除旧身份、路由和服务 token",
     CODEX_MANAGED_PACKAGE_ROOT: "/old-package", CODEX_API_KEY: "old", CHATGPT_ACCESS_TOKEN: "old",
     TUYAN_SESSION_TOKEN: "old", CONTENT_WORKBENCH_SESSION_TOKEN: "old", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--import custom-loader" };
   assert.deepEqual(codexChildEnv(runtime, parent), { PATH: "/fixed/codex-path:/usr/bin", HOME: "/home/user", HTTPS_PROXY: "http://proxy:1234",
-    SYSTEMROOT: "C:\\Windows", CODEX_HOME: "/app-data/codex" });
+    SYSTEMROOT: "C:\\Windows", CODEX_HOME: "/app-data/codex", SHELL: "/bin/sh" });
   assert.equal(parent.CODEX_HOME, "/old");
   assert.ok(codexAppServerArgs.includes('forced_login_method="chatgpt"'));
   assert.ok(codexAppServerArgs.includes('model_provider="openai"'));
   assert.deepEqual(codexAppServerArgs.slice(-3), ["app-server", "--listen", "stdio://"]);
+});
+
+test("仅macOS内置引擎固定系统shell，父环境及Windows保持原值", () => {
+  const inherited = { SHELL: "/bin/zsh", PATH: "/usr/bin", HOME: "/home/user", TERM: "dumb", CODEX_HOME: "/old" };
+  const mac = codexChildEnv(runtime, inherited);
+  assert.equal(mac.SHELL, "/bin/sh"); assert.equal(mac.HOME, inherited.HOME); assert.equal(mac.TERM, inherited.TERM);
+  assert.equal(mac.PATH, "/fixed/codex-path:/usr/bin"); assert.equal(mac.CODEX_HOME, runtime.codexHome);
+  assert.deepEqual(inherited, { SHELL: "/bin/zsh", PATH: "/usr/bin", HOME: "/home/user", TERM: "dumb", CODEX_HOME: "/old" });
+  const windows = codexChildEnv({ ...runtime, platform: "win32", arch: "x64" }, inherited);
+  assert.equal(windows.SHELL, "/bin/zsh"); assert.equal(windows.HOME, inherited.HOME); assert.equal(windows.TERM, inherited.TERM);
+  assert.equal(windows.PATH, "/fixed/codex-path;/usr/bin"); assert.equal(windows.CODEX_HOME, runtime.codexHome);
+});
+
+test("macOS固定系统shell实际执行无写标记命令", { skip: process.platform !== "darwin" }, async () => {
+  const env = codexChildEnv(runtime, { SHELL: "/bin/zsh", PATH: "/usr/bin:/bin", HOME: os.homedir() });
+  const { stdout, stderr } = await promisify(execFile)(env.SHELL!, ["-lc", "printf '%s' 'TUYAN_RUNTIME_SYSTEM_SHELL_OK'"], {
+    cwd: os.tmpdir(), env, timeout: 3000
+  });
+  assert.equal(stdout, "TUYAN_RUNTIME_SYSTEM_SHELL_OK"); assert.equal(stderr, "");
 });
 
 test("固定发布清单含两平台官方完整资源与所有Windows辅助程序", () => {

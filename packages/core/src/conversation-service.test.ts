@@ -253,7 +253,10 @@ async function preparationFixture() {
   const skillPath = path.join(skillRoot, "obsidian-capture", "SKILL.md");
   const content = `---\nname: obsidian-capture\ndescription: fixture\n---\nBEGIN_RULE\n${"完整规则\n".repeat(2000)}END_RULE`;
   await fs.writeFile(skillPath, content);
-  const rules = new KnowledgeWorkflowRules(skillRoot); const rule = await rules.read("obsidian-capture");
+  const writingPath = path.join(root, "Obsidian", "PersonalWiki", "规范", "写作方法论.md");
+  const writingContent = "# 写作方法论\nWRITING_BEGIN\n草稿遵守这份固定规则。\nWRITING_END";
+  await fs.mkdir(path.dirname(writingPath), { recursive: true }); await fs.writeFile(writingPath, writingContent);
+  const rules = new KnowledgeWorkflowRules(skillRoot, root); const rule = await rules.read("obsidian-capture");
   const appData = path.join(root, "appData"); const library = new KnowledgeLibrary(appData);
   await library.register({ root: vault, allowedDirectories: ["allowed"], enabled: true, readonly: true });
   const connection = (await library.status()).connection!;
@@ -292,7 +295,7 @@ async function preparationFixture() {
   await service.registerDirectory({ cwd, name: "独占准备测试目录" });
   const input: ConversationStartInput = { cwd, mode: "knowledgePreparation", preparation: { requestId: "fixture-request-1", workflowId: "obsidian-capture", connection,
     rule: { sourcePath: rule.sourcePath, sha256: rule.sha256! } } };
-  return { root, cwd, appData, skillPath, content, rule, library, rules, fake, service, input, options, echoInstructions };
+  return { root, cwd, appData, skillPath, content, rule, library, rules, fake, service, input, options, echoInstructions, writingPath, writingContent };
 }
 
 test("只读准备绑定持久化、精确原生来源与完整规则；同ID并发仅创建一次，普通工具与审批提升拒绝", async () => {
@@ -307,8 +310,10 @@ test("只读准备绑定持久化、精确原生来源与完整规则；同ID并
   assert.equal(config["features.image_generation"], false); assert.equal(config['mcp_servers."fixture".enabled'], false);
   assert.equal(config['plugins."example@market".enabled'], false);
   const developer = starts[0].params.developerInstructions as string;
-  assert.ok(developer.startsWith(f.echoInstructions)); assert.ok(developer.endsWith(f.content));
+  assert.ok(developer.startsWith(f.echoInstructions)); assert.ok(developer.includes(f.content)); assert.ok(developer.endsWith(f.writingContent));
   assert.ok(developer.includes(f.rule.sha256!)); assert.match(developer, /只读准备模式/);
+  assert.ok(developer.includes(first.link.preparation!.companion.sha256));
+  assert.match(developer, /无需再通过 knowledge_read/);
   await f.service.startTurn(first.thread.id, { text: "准备草稿" });
   const turn = f.fake.calls.find(call => call.method === "turn/start")!;
   assert.deepEqual(turn.params.environments, []); assert.equal(turn.params.approvalPolicy, "never");
@@ -338,7 +343,7 @@ test("只读准备冷续接重新施加配置与空环境；撤销授权、规�
   const resume = f.fake.calls.find(call => call.method === "thread/resume")!;
   assert.equal(resume.params.sandbox, "read-only"); assert.equal(resume.params.approvalPolicy, "never");
   const developer = resume.params.developerInstructions as string;
-  assert.ok(developer.startsWith(f.echoInstructions)); assert.ok(developer.endsWith(f.content));
+  assert.ok(developer.startsWith(f.echoInstructions)); assert.ok(developer.includes(f.content)); assert.ok(developer.endsWith(f.writingContent));
   assert.ok(developer.includes(f.rule.sha256!)); assert.match(developer, /只读准备模式/);
   await cold.startTurn(first.thread.id, { text: "再次继续" });
   assert.equal(f.fake.calls.filter(call => call.method === "thread/resume").at(-1)!.params.developerInstructions, undefined);
@@ -355,6 +360,24 @@ test("只读准备冷续接重新施加配置与空环境；撤销授权、规�
   await fs.writeFile(f.skillPath, f.content);
   f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [{ name: "obsidian-capture", path: f.skillPath, description: "fixture", enabled: false }], errors: [] }] };
   await assert.rejects(cold.startTurn(first.thread.id, { text: "停用" }), /停用/);
+});
+
+test("固定配套写作规范由服务端绑定完整来源，变化或旧绑定缺失时拒绝且不扩大知识目录", async () => {
+  const f = await preparationFixture(); const created = await f.service.start(f.input);
+  const source = await f.rules.readCompanion();
+  assert.deepEqual(created.link.preparation!.companion, { id: "writing-methodology", path: f.writingPath, sha256: source.sha256, bytes: source.bytes });
+  assert.deepEqual(created.link.preparation!.connection.allowedDirectories, ["allowed"]);
+  await assert.rejects(f.service.runTool(created.thread.id, "knowledge_read", { path: f.writingPath }), /相对路径|库外|绝对/);
+  await fs.appendFile(f.writingPath, "\nSOURCE_CHANGED");
+  await assert.rejects(f.service.startTurn(created.thread.id, { text: "草稿" }), /配套写作规范来源已变化/);
+  await assert.rejects(f.service.runTool(created.thread.id, "knowledge_read", { path: "allowed/sample.md" }), /配套写作规范来源已变化/);
+  await fs.writeFile(f.writingPath, f.writingContent);
+  const file = path.join(f.appData, "codex-managed-conversation-links.json");
+  const saved = JSON.parse(await fs.readFile(file, "utf8")); delete saved[0].preparation.companion;
+  await fs.writeFile(file, JSON.stringify(saved));
+  const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options);
+  await assert.rejects(cold.startTurn(created.thread.id, { text: "旧绑定" }), /缺少固定配套.*新建/);
+  assert.equal(f.fake.calls.some(call => call.method === "turn/start"), false);
 });
 
 test("准备模式无法判明工具声明或环境时不开关联，不回落写模式", async () => {
@@ -1236,6 +1259,15 @@ test("知识工具调用复用核心相对路径授权，无需内容项目；�
   for (let n = 0; n < 100 && !f.fake.responses.length; n++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(f.fake.responses[0]?.result.success, true);
   assert.match(JSON.stringify(f.fake.responses[0]?.result), /临时知识正文/);
+  const observed: { method: string; requestId?: string }[] = [];
+  const unsubscribe = f.service.onEvent("thread-1", event => observed.push(event));
+  assert.equal(observed.some(event => event.method === "item/tool/call"), false);
+  f.fake.emit("event", { method: "item/started", params: { threadId: "thread-1", item: { id: "knowledge-item", type: "dynamicToolCall" } } });
+  f.fake.emit("event", { method: "item/completed", params: { threadId: "thread-1", item: { id: "knowledge-item", type: "dynamicToolCall", status: "completed" } } });
+  f.fake.emit("event", { method: "item/tool/requestUserInput", requestId: "actual-user-input", params: { threadId: "thread-1" } });
+  assert.equal(observed.some(event => event.method === "item/started"), true);
+  assert.equal(observed.some(event => event.method === "item/completed"), true);
+  assert.equal(observed.some(event => event.requestId === "actual-user-input"), true);
   for (const args of [null, [], {}, { path: 1 }, { path: "/etc/passwd" }, { path: "../sample.md" }, { path: "unapproved/sample.md" },
     { path: "notes/sample.md", root: f.root }, { path: "notes/sample.md", auth: true }]) {
     await assert.rejects(f.service.runTool("thread-1", "knowledge_read", args));
@@ -1252,6 +1284,8 @@ test("知识工具调用复用核心相对路径授权，无需内容项目；�
   for (let n = 0; n < 100 && f.fake.responses.length < 2; n++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(f.fake.responses[1]?.result.success, false);
   assert.match(JSON.stringify(f.fake.responses[1]?.result), /未启用/);
+  assert.equal(observed.some(event => event.method === "item/tool/call"), false);
+  unsubscribe();
 });
 
 test("图言工具只使用关联项目，拒绝超量和非法技能，产物返回原生可读 JSON", async () => {

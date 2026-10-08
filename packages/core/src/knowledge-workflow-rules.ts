@@ -24,6 +24,16 @@ export interface KnowledgeWorkflowRule {
   error?: string;
 }
 export interface KnowledgeWorkflowDocument extends KnowledgeWorkflowRule { content: string }
+export interface KnowledgeRuleCompanion {
+  id: "writing-methodology";
+  name: string;
+  sourcePath: string;
+  readable: boolean;
+  sha256?: string;
+  bytes?: number;
+  error?: string;
+}
+export interface KnowledgeRuleCompanionDocument extends KnowledgeRuleCompanion { content: string }
 export const KNOWLEDGE_RULE_MAX_BYTES = 256 * 1024;
 export class KnowledgeWorkflowRuleError extends Error {
   constructor(message: string, readonly code: string, readonly status: 400 | 403 | 404 | 413 | 500) { super(message); }
@@ -33,7 +43,49 @@ const forbidden = (part: string) => /^(?:\.?hooks?(?:[._-].*)?|\.ssh|\.git|\.env
 
 /** 固定五个流程来源，仅读取原规则；不执行脚本或连接私人知识库。 */
 export class KnowledgeWorkflowRules {
-  constructor(private readonly skillRoot = path.join(os.homedir(), ".codex", "skills")) {}
+  constructor(private readonly skillRoot = path.join(os.homedir(), ".codex", "skills"), private readonly home = os.homedir()) {}
+  private companionMetadata(): KnowledgeRuleCompanion {
+    return { id: "writing-methodology", name: "写作规范", sourcePath: path.join(this.home, "Obsidian", "PersonalWiki", "规范", "写作方法论.md"), readable: false };
+  }
+  async readCompanion(): Promise<KnowledgeRuleCompanionDocument> {
+    const metadata = this.companionMetadata();
+    try {
+      const home = await fs.realpath(this.home);
+      const resolved = await fs.realpath(metadata.sourcePath);
+      if (resolved !== path.join(home, "Obsidian", "PersonalWiki", "规范", "写作方法论.md")) {
+        throw new KnowledgeWorkflowRuleError("写作规范来源越过固定路径边界", "RULE_PATH_FORBIDDEN", 403);
+      }
+      const file = await fs.open(metadata.sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const before = await file.stat();
+        if (!before.isFile()) throw new KnowledgeWorkflowRuleError("写作规范必须是普通文件", "RULE_FILE_INVALID", 400);
+        if (before.size > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("写作规范超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
+        const buffer = Buffer.alloc(KNOWLEDGE_RULE_MAX_BYTES + 1);
+        let bytes = 0;
+        while (bytes < buffer.length) {
+          const read = await file.read(buffer, bytes, buffer.length - bytes, null);
+          if (!read.bytesRead) break;
+          bytes += read.bytesRead;
+        }
+        if (bytes > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("写作规范超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
+        const after = await file.stat();
+        const current = await fs.lstat(metadata.sourcePath);
+        if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || current.dev !== after.dev || current.ino !== after.ino || !current.isFile() || await fs.realpath(metadata.sourcePath) !== resolved) {
+          throw new KnowledgeWorkflowRuleError("写作规范读取期间发生变化，请重新读取", "RULE_CHANGED", 400);
+        }
+        const raw = buffer.subarray(0, bytes);
+        let content: string;
+        try { content = new TextDecoder("utf-8", { fatal: true }).decode(raw); }
+        catch { throw new KnowledgeWorkflowRuleError("写作规范不是有效 UTF-8 文本", "RULE_CONTENT_INVALID", 400); }
+        if (!content.trim()) throw new KnowledgeWorkflowRuleError("写作规范内容为空", "RULE_CONTENT_INVALID", 400);
+        return { ...metadata, readable: true, bytes, sha256: createHash("sha256").update(raw).digest("hex"), content };
+      } finally { await file.close(); }
+    } catch (error) {
+      if (error instanceof KnowledgeWorkflowRuleError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new KnowledgeWorkflowRuleError("写作规范文件不存在", "RULE_MISSING", 404);
+      throw new KnowledgeWorkflowRuleError("写作规范无法读取，请检查固定来源与本机权限", "RULE_UNREADABLE", 500);
+    }
+  }
   private definition(id: unknown) {
     const rule = KNOWLEDGE_WORKFLOW_RULES.find((rule) => rule.id === id);
     if (!rule) throw new KnowledgeWorkflowRuleError("未知知识流程，只支持已登记的五个规则来源", "UNKNOWN_WORKFLOW", 400);
@@ -73,12 +125,15 @@ export class KnowledgeWorkflowRules {
       throw new KnowledgeWorkflowRuleError("原规则文件无法读取，请检查来源与本机权限", "RULE_UNREADABLE", 500);
     }
   }
-  async list(): Promise<{ rules: KnowledgeWorkflowRule[] }> {
+  async list(): Promise<{ rules: KnowledgeWorkflowRule[]; companion: KnowledgeRuleCompanion }> {
     const rules = await Promise.all(KNOWLEDGE_WORKFLOW_RULES.map(async (rule) => {
       try { const { content: _, ...metadata } = await this.source(rule.id); return metadata; }
       catch (error) { return { ...rule, sourcePath: path.join(this.skillRoot, rule.id, "SKILL.md"), readable: false, execution: "pending" as const, error: error instanceof Error ? error.message : "规则读取失败" }; }
     }));
-    return { rules };
+    let companion: KnowledgeRuleCompanion;
+    try { const { content: _, ...metadata } = await this.readCompanion(); companion = metadata; }
+    catch (error) { companion = { ...this.companionMetadata(), error: error instanceof Error ? error.message : "写作规范读取失败" }; }
+    return { rules, companion };
   }
   read(id: unknown): Promise<KnowledgeWorkflowDocument> { return this.source(id); }
 }

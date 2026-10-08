@@ -1,8 +1,8 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
 import type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
 export type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
-import type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId } from "@core/knowledge-workflow-rules.js";
-export type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId } from "@core/knowledge-workflow-rules.js";
+import type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId, KnowledgeRuleCompanion } from "@core/knowledge-workflow-rules.js";
+export type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId, KnowledgeRuleCompanion } from "@core/knowledge-workflow-rules.js";
 import type { KnowledgeInitializerInput, KnowledgeInitializerCreateInput, KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
 export type { KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
 export type { KnowledgeConnection } from "@core/knowledge-library.js";
@@ -42,7 +42,7 @@ export const knowledgeApi = {
   lint: () => request<KnowledgeLintResult>("POST", "lint", {}),
   planInitialization: (input: KnowledgeInitializerInput) => request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),
   createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
-  workflowRules: () => request<{ rules: KnowledgeWorkflowRule[] }>("GET", "workflow-rules"),
+  workflowRules: () => request<{ rules: KnowledgeWorkflowRule[]; companion: KnowledgeRuleCompanion }>("GET", "workflow-rules"),
   workflowRule: (id: KnowledgeWorkflowId) => request<KnowledgeWorkflowDocument>("GET", `workflow-rules/${encodeURIComponent(id)}`),
   status: () => request<KnowledgeStatus>("GET", "status"),
   register: (connection: KnowledgeConnection) => request<KnowledgeStatus>("PUT", "register", connection),

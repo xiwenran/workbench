@@ -11,7 +11,7 @@ import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
-import type { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
+import type { KnowledgeWorkflowRules, KnowledgeRuleCompanionDocument } from "./knowledge-workflow-rules.js";
 import { preparationConfig, preparationInstructions, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
 import type { LarkConnectionService } from "./lark-connection-service.js";
@@ -332,6 +332,11 @@ export class ConversationService {
       if (event.method === "item/reasoning/textDelta") return;
       const threadId = event.params.threadId as string | undefined;
       if (!threadId) return;
+      if (event.method === "item/tool/call" && event.requestId) {
+        // dynamicTools 由宿主内部执行；原生 started/completed 事件负责执行详情，RPC 请求不是用户审批。
+        void this.#handleToolCall(event.requestId, event.connectionNonce, event.params as DynamicToolRequest);
+        return;
+      }
       const sequence = ++this.#sequence;
       const safe: ConversationEvent = { method: event.method, params: publicValue(event.params) as Record<string, unknown>,
         ...(event.requestId ? { requestId: event.requestId } : {}),
@@ -360,9 +365,6 @@ export class ConversationService {
           if (this.#ownTurns.get(threadId) === turnId) this.#ownTurns.delete(threadId);
           if (this.#startingTurns.has(threadId)) this.#completedBeforeStart.set(threadId, turnId);
         }
-      }
-      if (event.method === "item/tool/call" && event.requestId) {
-        void this.#handleToolCall(event.requestId, event.connectionNonce, event.params as DynamicToolRequest);
       }
     };
     this.client.on("event", this.#eventHandler);
@@ -620,9 +622,16 @@ export class ConversationService {
         typeof binding.rule.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(binding.rule.sha256) ||
         !binding.connection || typeof binding.connection.root !== "string" || !Array.isArray(binding.connection.allowedDirectories) ||
         binding.connection.readonly !== true || binding.connection.enabled !== true) throw new Error("准备会话绑定结构或版本无效，无法恢复业务约束");
+    if (!binding.companion) throw new Error("旧准备会话绑定缺少固定配套写作规范，请新建准备会话");
+    if (binding.companion.id !== "writing-methodology" || typeof binding.companion.path !== "string" ||
+        typeof binding.companion.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(binding.companion.sha256) ||
+        !Number.isSafeInteger(binding.companion.bytes) || binding.companion.bytes < 1) throw new Error("固定配套规范绑定无效，请新建准备会话");
     if (!this.options.knowledgeLibrary || !this.options.knowledgeWorkflowRules) throw new Error("知识准备服务不可用");
     await this.options.knowledgeLibrary.assertConnection(binding.connection);
     const doc = await this.options.knowledgeWorkflowRules.read(binding.workflowId);
+    const companion = await this.options.knowledgeWorkflowRules.readCompanion();
+    if (!companion.readable || !companion.sha256 || !companion.bytes || companion.sourcePath !== binding.companion.path ||
+        companion.sha256 !== binding.companion.sha256 || companion.bytes !== binding.companion.bytes) throw new Error("固定配套写作规范来源已变化，请新建准备会话");
     if (doc.sha256 !== binding.rule.sha256 || await fs.realpath(doc.sourcePath) !== await fs.realpath(binding.rule.path)) throw new Error("原流程规则来源已变化，请重新创建准备会话");
     if (checkSkill) {
       const inventory = await this.#skillInventory(cwd, true, false);
@@ -632,7 +641,9 @@ export class ConversationService {
     await this.options.knowledgeLibrary.assertConnection(binding.connection);
     const after = await this.options.knowledgeWorkflowRules.read(binding.workflowId);
     if (after.sha256 !== doc.sha256) throw new Error("读取期间原流程规则已变化");
-    return doc;
+    const companionAfter = await this.options.knowledgeWorkflowRules.readCompanion();
+    if (!companionAfter.readable || companionAfter.sha256 !== companion.sha256 || companionAfter.bytes !== companion.bytes) throw new Error("读取期间固定配套写作规范已变化");
+    return { ...doc, companion };
   }
 
   async #start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
@@ -640,7 +651,7 @@ export class ConversationService {
     if (!path.isAbsolute(input.cwd)) throw new Error("cwd 必须是绝对路径");
     await requireDirectory(input.cwd);
     let preparation: ConversationLink["preparation"];
-    let preparationDocument: Awaited<ReturnType<KnowledgeWorkflowRules["read"]>> | undefined;
+    let preparationDocument: (Awaited<ReturnType<KnowledgeWorkflowRules["read"]>> & { companion: KnowledgeRuleCompanionDocument }) | undefined;
     let constraints: Record<string, unknown> | undefined;
     if (input.mode === "knowledgePreparation") {
       await this.#assertPreparationCwd(input.cwd);
@@ -667,8 +678,12 @@ export class ConversationService {
       const matches = [];
       for (const skill of available) if (skill.name === name && skill.enabled === true && await fs.realpath(skill.path) === canonical) matches.push(skill);
       if (matches.length !== 1) throw new Error("原流程 Skill 精确来源未加载、停用或存在重复来源");
+      const companion = await this.options.knowledgeWorkflowRules!.readCompanion();
+      if (!companion.readable || typeof companion.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(companion.sha256) ||
+          !Number.isSafeInteger(companion.bytes) || !companion.bytes || companion.bytes < 1 || !path.isAbsolute(companion.sourcePath)) throw new Error("固定配套写作规范不可读取，请检查固定来源");
       preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: candidate.requestId,
-        workflowId: candidate.workflowId, connection: structuredClone(candidate.connection), rule: { name: matches[0]!.name, path: matches[0]!.path, sha256: doc.sha256! } };
+        workflowId: candidate.workflowId, connection: structuredClone(candidate.connection), rule: { name: matches[0]!.name, path: matches[0]!.path, sha256: doc.sha256! },
+        companion: { id: "writing-methodology", path: companion.sourcePath, sha256: companion.sha256, bytes: companion.bytes } };
       preparationDocument = await this.#validatePreparation(preparation, input.cwd);
       constraints = await this.#preparationConfig(input.cwd);
     }
@@ -678,7 +693,7 @@ export class ConversationService {
     const hooks = await this.options.echoHooks?.configForNew(input.cwd);
     const knowledge = await this.options.knowledgeLibrary?.status();
     const developerInstructions = preparation && preparationDocument
-      ? preparationInstructions(preparation, preparationDocument.content, echo?.developerInstructions) : echo?.developerInstructions;
+      ? preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions) : echo?.developerInstructions;
     const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
@@ -996,7 +1011,7 @@ export class ConversationService {
           ["text", "image"].includes(preparationLink.workflowKind ?? "") && typeof preparationLink.taskId === "string" &&
           !!preparationLink.taskId.trim() && preparationLink.cwd === current.thread.cwd;
         const developerInstructions = preparation
-          ? supplementPreparation && preparationDocument ? preparationInstructions(preparation, preparationDocument.content, echo?.developerInstructions) : undefined
+          ? supplementPreparation && preparationDocument ? preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions) : undefined
           : echo?.developerInstructions;
         const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),

@@ -11,7 +11,7 @@ test("固定五个规则只返回元数据，懒读原文、实时版本与未�
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rule-source-"));
   const source = path.join(root, "obsidian-capture", "SKILL.md");
   await fs.mkdir(path.dirname(source), { recursive: true }); await fs.writeFile(source, content);
-  const rules = new KnowledgeWorkflowRules(root);
+  const rules = new KnowledgeWorkflowRules(root, root);
   const listed = await rules.list(); assert.equal(listed.rules.length, 5);
   assert.deepEqual(listed.rules.map((rule) => rule.id), KNOWLEDGE_WORKFLOW_RULES.map((rule) => rule.id));
   assert.equal(listed.rules[0]?.readable, true); assert.equal(listed.rules[0]?.bytes, Buffer.byteLength(content));
@@ -37,7 +37,7 @@ test("普通SKILL链接可读，敏感与Hook链接、目录、损坏和超限�
   await fs.writeFile(path.join(skillRoot, "obsidian-wiki", "SKILL.md"), Buffer.from([0xff]));
   await fs.mkdir(path.join(skillRoot, "obsidian-lint", "SKILL.md"));
   await fs.writeFile(path.join(skillRoot, "obsidian-radar", "SKILL.md"), "x".repeat(KNOWLEDGE_RULE_MAX_BYTES + 1));
-  const rules = new KnowledgeWorkflowRules(skillRoot);
+  const rules = new KnowledgeWorkflowRules(skillRoot, root);
   assert.equal((await rules.read("obsidian-capture")).content, content);
   await assert.rejects(rules.read("obsidian-intake"), /敏感或操作钩子/);
   await assert.rejects(rules.read("obsidian-wiki"), /UTF-8/);
@@ -50,4 +50,33 @@ test("普通SKILL链接可读，敏感与Hook链接、目录、损坏和超限�
   const sensitiveRoot = path.join(root, "credentials", "obsidian-capture"); await fs.mkdir(sensitiveRoot, { recursive: true }); await fs.writeFile(path.join(sensitiveRoot, "SKILL.md"), content);
   await assert.rejects(new KnowledgeWorkflowRules(path.join(root, "credentials")).read("obsidian-capture"), /敏感或操作钩子/);
   assert.equal(await fs.readFile(target, "utf8"), content);
+});
+
+test("写作规范只读固定来源，元信息不带正文，变化、缺失和越界明确拒绝", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rule-companion-"));
+  const rules = new KnowledgeWorkflowRules(path.join(home, "skills"), home);
+  const source = path.join(home, "Obsidian", "PersonalWiki", "规范", "写作方法论.md");
+  assert.equal((await rules.list()).companion.readable, false);
+  await assert.rejects(rules.readCompanion(), /不存在/);
+  await fs.mkdir(path.dirname(source), { recursive: true });
+  const original = "# 合成写作规范\n依据证据写作。\n";
+  await fs.writeFile(source, original);
+  const document = await rules.readCompanion();
+  assert.equal(document.content, original);
+  assert.equal(document.sourcePath, source);
+  assert.equal(document.sha256, createHash("sha256").update(original).digest("hex"));
+  assert.equal(document.bytes, Buffer.byteLength(original));
+  const metadata = (await rules.list()).companion;
+  assert.equal(metadata.readable, true); assert.equal("content" in metadata, false);
+  await fs.writeFile(source, original + "更新\n");
+  assert.notEqual((await rules.readCompanion()).sha256, document.sha256);
+  await fs.writeFile(source, Buffer.from([0xff]));
+  await assert.rejects(rules.readCompanion(), /UTF-8/);
+  await fs.writeFile(source, "  \n");
+  await assert.rejects(rules.readCompanion(), /内容为空/);
+  await fs.writeFile(source, "x".repeat(KNOWLEDGE_RULE_MAX_BYTES + 1));
+  await assert.rejects(rules.readCompanion(), /256 KiB/);
+  const linkedHome = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-companion-link-"));
+  await fs.symlink(path.join(home, "Obsidian"), path.join(linkedHome, "Obsidian"));
+  await assert.rejects(new KnowledgeWorkflowRules(path.join(linkedHome, "skills"), linkedHome).readCompanion(), /固定路径边界/);
 });
