@@ -42,19 +42,21 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     <select aria-label="会话模式" value={value.mode ?? ""} disabled={locked || !modes.length} onChange={(event) => onChange({ ...value, mode: event.target.value as ConversationControls["mode"] || undefined })}>
       <option value="">模式：原生默认</option>{modes.filter((entry) => entry.mode === "plan" || entry.mode === "default").map((entry, i) => <option key={i} value={entry.mode!}>{entry.mode === "plan" ? "计划模式" : "执行模式"}</option>)}
     </select>
-    {!!model?.serviceTiers?.length && <select aria-label="运行速度" value={value.serviceTier ?? ""} onChange={(event) => onChange({ ...value, serviceTier: event.target.value || undefined })}><option value="">速度：原生默认</option>{model.serviceTiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select>}
-    {!!profiles.length && <select aria-label="会话权限" value={value.permissions ?? ""} disabled={locked} onChange={(event) => {
-      const id = event.target.value, profile = profiles.find((entry) => entry.id === id);
-      if (!id || profile?.allowed && window.confirm(`下轮使用权限配置「${profile.id}」：${profile.description ?? "按该原生配置执行。"}`)) onChange({ ...value, permissions: id || undefined });
-    }}><option value="">权限：原生默认</option>{profiles.map((profile) => <option key={profile.id} value={profile.id} disabled={!profile.allowed}>{profile.id}{profile.allowed ? "" : " · 不允许"}</option>)}</select>}
     <details className="conversation__context"><summary>{contextLabel(runtime.usage)}</summary>
       <p>{runtime.compaction === "running" || runtime.compaction === "requested" ? "正在压缩上下文…" : runtime.compaction === "completed" ? "压缩已完成，等待新用量更新。" : runtime.compaction === "failed" ? "压缩未完成，可在空闲后重试。" : "压缩整理后续工作所需上下文，聊天记录仍由原生日志保存。"}</p>
       <button disabled={!runtime.threadId || busy || runtime.compaction === "requested" || runtime.compaction === "running"} onClick={onCompact}>压缩上下文</button>
       {runtime.usage?.total && <small>累计用量：{runtime.usage.total.totalTokens.toLocaleString()} tokens</small>}
     </details>
     <button onClick={onManage} title="会话管理与连接">会话管理</button>
+    <details className="conversation__advanced-controls"><summary>更多</summary><div>
+    {!!model?.serviceTiers?.length && <select aria-label="运行速度" value={value.serviceTier ?? ""} onChange={(event) => onChange({ ...value, serviceTier: event.target.value || undefined })}><option value="">速度：原生默认</option>{model.serviceTiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select>}
+    {!!profiles.length && <select aria-label="会话权限" value={value.permissions ?? ""} disabled={locked} onChange={(event) => {
+      const id = event.target.value, profile = profiles.find((entry) => entry.id === id);
+      if (!id || profile?.allowed && window.confirm(`下轮使用权限配置「${profile.id}」：${profile.description ?? "按该原生配置执行。"}`)) onChange({ ...value, permissions: id || undefined });
+    }}><option value="">权限：原生默认</option>{profiles.map((profile) => <option key={profile.id} value={profile.id} disabled={!profile.allowed}>{profile.id}{profile.allowed ? "" : " · 不允许"}</option>)}</select>}
     <select aria-label="公开思考摘要" value={value.summary ?? "auto"} onChange={(event) => onChange({ ...value, summary: event.target.value as ConversationControls["summary"] })}><option value="auto">摘要：自动</option><option value="concise">摘要：简洁</option><option value="detailed">摘要：详细</option><option value="none">不请求摘要</option></select>
     <ConversationVoice threadId={runtime.threadId} disabled={locked} />
+    </div></details>
     {busy && <small>模型、等级与模式选择用于下一轮</small>}
     {runtime.rerouted && <small role="status">本轮已重路由到 {runtime.rerouted.to}</small>}
     {(error || modeError) && <small role="alert">{[error, modeError].filter(Boolean).join("；")}<button onClick={() => setRevision((n) => n + 1)}>刷新目录</button></small>}

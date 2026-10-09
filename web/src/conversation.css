@@ -184,3 +184,10 @@
 .conversation__search { display: flex; padding: 8px 12px 0; gap: 5px; }
 .conversation__search input { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 7px; padding: 7px; background: var(--card); color: var(--text); }
 .conversation__archive-toggle { font-size: 11px; color: var(--muted); margin: 6px 12px; background: none; border: 0; }
+.conversation .conversation__composer .conversation__controls { display: flex; gap: 7px; align-items: center; padding: 0 0 8px; }
+.conversation .conversation__composer .conversation__controls select { width: auto; max-width: 170px; min-width: 0; padding: 4px 22px 4px 7px; font-size: 12px; border: 1px solid var(--border, #e6e3df); border-radius: 7px; background: var(--panel, #fff); }
+.conversation .conversation__composer .conversation__controls button { width: auto; padding: 4px 7px; font-size: 12px; }
+.conversation__advanced-controls { position: relative; font-size: 12px; }
+.conversation__advanced-controls > div { position: absolute; bottom: 25px; right: 0; width: 230px; padding: 12px; background: var(--panel, #fff); border: 1px solid var(--border, #e6e3df); border-radius: 10px; box-shadow: 0 8px 28px #0002; z-index: 40; display: grid; gap: 8px; }
+.conversation .conversation__composer .conversation__advanced-controls select { width: 100%; max-width: none; }
+.conversation__search button { border: 1px solid var(--border, #e6e3df); border-radius: 7px; background: none; padding: 4px 8px; }
