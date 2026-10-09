@@ -12,6 +12,7 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
   const [preview, setPreview] = useState<KnowledgeSavePreview | null>(null);
   const [result, setResult] = useState<KnowledgeSaveResult | null>(null);
   const [error, setError] = useState("");
+  const [connectionNotice, setConnectionNotice] = useState("");
   const [partial, setPartial] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true); const lock = useRef(false); const revision = useRef(0);
@@ -31,9 +32,13 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
     setDirectory(target); setChildren(listed.entries.filter((entry) => entry.type === "directory").map((entry) => entry.path));
   }
   async function refresh(id: number) {
-    setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setContentId("");
+    setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setContentId(""); setConnectionNotice("");
     const [items, status] = await Promise.all([projectContentApi.list(projectId), knowledgeApi.status()]);
     if (!current(id)) return;
+    if ((!status.configured && status.connection === null) || (status.connection && !status.connection.enabled)) {
+      setConnectionNotice("请先在设置中连接并启用知识库，再选择保存目录。");
+      return;
+    }
     if (!status.connection?.enabled || !status.health.ok) throw new Error(status.health.error || "请先在设置中连接知识库并选择允许目录。");
     setContents(items.filter((item) => item.kind === "text" && item.tool === "创作会话"));
     setDirectories(status.connection.allowedDirectories);
@@ -58,12 +63,13 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
     <h4>把项目草稿存为知识页</h4>
     <p>先在创作会话手动保存草稿，再选择现存目录，预览完整正文后确认新建这一篇。</p>
     <p className="muted">本次新建这一篇，不改变知识库只读连接。已有页面、目录和索引保持原样；完整沉淀流程仍待接入。</p>
+    {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个图言项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
       <label className="field-label">项目草稿<select aria-label="入库项目草稿" value={contentId} disabled={busy} onChange={(event) => { clear(); setContentId(event.target.value); }}>
         <option value="">选择已保存的文字草稿</option>{contents.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>
-      {!busy && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
+      {!busy && !connectionNotice && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
       <label className="field-label">授权目录<select aria-label="新页授权目录" value={authorizedRoot} disabled={busy} onChange={(event) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(event.target.value, id)); }}>
         <option value="" disabled>选择授权目录</option>{directories.map((entry) => <option key={entry} value={entry}>{entry === "." ? "知识库根目录" : entry}</option>)}
       </select></label>

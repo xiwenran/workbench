@@ -12,6 +12,42 @@ import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.j
 import { KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent, listProjectContents } from "../../../packages/core/src/project-content-store.js";
 
+test("初始未登记与刷新未启用仅显示前置提示；不可预览确认，其他连接错误仍明确报错", async () => {
+  const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
+  let status: Awaited<ReturnType<typeof knowledgeApi.status>> = { configured: false, connection: null, health: { ok: false, code: "NOT_CONFIGURED", error: "尚未登记知识库" } };
+  let previews = 0; let confirms = 0; let directoryReads = 0;
+  knowledgeApi.status = async () => status;
+  knowledgeApi.list = async () => { directoryReads++; throw new Error("未连接时不读取目录"); };
+  knowledgeApi.previewSave = async () => { previews++; throw new Error("未连接时不预览"); };
+  knowledgeApi.confirmSave = async () => { confirms++; throw new Error("未连接时不确认"); };
+  projectContentApi.list = async () => [];
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  function assertPrerequisite() {
+    assert.match(host.textContent!, /请先在设置中连接并启用知识库，再选择保存目录/);
+    assert.equal(host.querySelector('[role="alert"]'), null);
+    assert.doesNotMatch(host.textContent!, /知识页保存未完成/);
+    assert.equal(button("预览这篇知识页").disabled, true);
+    assert.equal(button("确认新建这一篇知识页"), undefined);
+  }
+  try {
+    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture" />)); assertPrerequisite();
+    status = { configured: true, connection: { root: "/fixture", allowedDirectories: ["项目/样本"], enabled: false, readonly: true }, health: { ok: true } };
+    await act(async () => button("刷新项目草稿与目录").click()); assertPrerequisite();
+    assert.equal(previews, 0); assert.equal(confirms, 0); assert.equal(directoryReads, 0);
+    status = { ...status, connection: { ...status.connection!, enabled: true }, health: { ok: false, code: "PATH_MISSING", error: "已登记的知识库目录不存在" } };
+    await act(async () => button("刷新项目草稿与目录").click());
+    assert.match(host.querySelector('[role="alert"]')!.textContent!, /已登记的知识库目录不存在/);
+    assert.doesNotMatch(host.textContent!, /请先在设置中连接并启用知识库/);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
 test("组件完整预览、取消、明确确认及重复点击；真实隔离新页读回，失败不冒充saved", async () => {
   const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-save-component-")));
