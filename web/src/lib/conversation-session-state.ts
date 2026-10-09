@@ -69,12 +69,19 @@ export function useConversationSession() {
 }
 
 /** UI projection only: never writes synthetic placeholders into native turns. */
-export function sessionMessages(threadId: string, turns: CodexTurn[], live: LiveTimeline, pending: PendingTurn | null): TimelineEntry[] {
+export function sessionMessages(threadId: string, turns: CodexTurn[], live: LiveTimeline, pending: PendingTurn | null, snapshotCursor = -1): TimelineEntry[] {
   const stored = timelineEntries(turns, emptyLiveTimeline());
   const identity = (entry: TimelineEntry) => `${entry.turnId}:${entry.item.id ?? (entry.item.type === "turnPlan"
     ? `${entry.turnId}:turn/plan/updated` : entry.item.type === "turnDiff" ? `${entry.turnId}:turn/diff/updated` : entry.key)}`;
+  const streamed = timelineEntries([], live, pending?.turnId ?? "live");
+  const latest = new Map(streamed.map((entry) => [identity(entry), entry]));
+  const projection = stored.map((entry) => {
+    const update = latest.get(identity(entry));
+    return entry.turnStatus === "inProgress" && update && Number(update.item.uiEventSequence ?? -1) > snapshotCursor
+      ? { ...entry, item: { ...entry.item, ...update.item }, live: true } : entry;
+  });
   const ids = new Set(stored.map(identity));
-  const messages = [...stored, ...timelineEntries([], live, pending?.turnId ?? "live").filter((entry) =>
+  const messages = [...projection, ...streamed.filter((entry) =>
     !ids.has(identity(entry))).map((entry) => ({ ...entry, key: identity(entry) }))];
   if (pending?.threadId === threadId && (!pending.turnId || !messages.some((entry) =>
     entry.turnId === pending.turnId && entry.item.type === "userMessage"))) {

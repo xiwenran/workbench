@@ -7,6 +7,7 @@ import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
+import { nativeActions, nativeParams, publicNativeResult } from "./conversation-native-actions.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
@@ -20,7 +21,7 @@ import type { LarkConnectionService } from "./lark-connection-service.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
-  ConversationToolResult, ConversationTurnInput, WorkflowThreadRegistration, WorkspaceDirectory,
+  ConversationToolResult, ConversationTurnInput, ConversationTurnResult, ConversationSteerInput, WorkflowThreadRegistration, WorkspaceDirectory,
   NativeSkill, NativeSkillsResult, RegisteredSkill, SourceCodexImportInput
 } from "./conversation-types.js";
 
@@ -30,6 +31,9 @@ const PAGE_TURNS = 8;
 const MAX_ITEM_TEXT = 16_384;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const EVENT_BUFFER_SIZE = 100;
+function nativeStatus(thread: CodexThread): string | undefined {
+  return typeof thread.status === "string" ? thread.status : thread.status?.type;
+}
 
 function publicValue(value: unknown, depth = 0): unknown {
   if (typeof value === "string") {
@@ -226,7 +230,7 @@ export interface ConversationServiceOptions {
   managedCodexHome?: string;
   ownsClient?: boolean;
   namespace?: "codex-managed";
-  getExecutionConfig?: () => Promise<{ model: string; effort: string }>;
+  getExecutionConfig?: (override?: { model: string; effort: string }) => Promise<{ model: string; effort: string }>;
 }
 
 const PROJECT_TOOL_NAMES = ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image"] as const;
@@ -303,9 +307,17 @@ export class ConversationService {
   #links = new Map<string, ConversationLink>();
   #loadedThreads = new Set<string>();
   #newThreads = new Map<string, CodexThread>();
+  #turnMetadata = new Map<string, CodexThread>();
   #turnLocks = new Map<string, Promise<void>>();
   #ownTurns = new Map<string, string>();
   #startingTurns = new Set<string>();
+  #pendingCompact = new Set<string>();
+  #queuedTurns = new Map<string, { expectedTurnId: string; input: ConversationTurnInput; nonce: string | undefined }>();
+  #drainingQueues = new Set<string>();
+  #goalThreads = new Set<string>();
+  #realtimeThreads = new Set<string>();
+  #clientStatePath: string;
+  #clientStateSaving: Promise<void> = Promise.resolve();
   #completedBeforeStart = new Map<string, string>();
   #events = new Map<string, ConversationEvent[]>();
   #eventListeners = new Map<string, Set<(event: ConversationEvent) => void>>();
@@ -325,6 +337,7 @@ export class ConversationService {
 
   constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench, readonly options: ConversationServiceOptions = {}) {
     this.client = client;
+    this.#clientStatePath = path.join(appDataDir, `${options.namespace ?? "browser"}-conversation-client-state.json`);
     this.#sourceStore = options.sourceStore ?? new SourceCodexSessionStore();
     this.#sourceTemporaryRoot = path.join(appDataDir, "source-imports");
     this.#linksPath = path.join(appDataDir, options.namespace ? `${options.namespace}-conversation-links.json` : "conversation-links.json");
@@ -334,8 +347,14 @@ export class ConversationService {
     this.#workbench = workbench;
     this.#eventHandler = (event: ConversationEvent) => {
       if (event.method === "item/reasoning/textDelta") return;
+      const threadMetadata = event.params.thread as CodexThread | undefined;
+      if (event.method === "thread/started" && !event.params.threadId && typeof threadMetadata?.id === "string") event = { ...event, params: { ...event.params, threadId: threadMetadata.id } };
       const threadId = event.params.threadId as string | undefined;
       if (!threadId) return;
+      if (event.method === "turn/started" && (this.#startingTurns.has(threadId) || this.#pendingCompact.has(threadId) || this.#goalThreads.has(threadId) || this.#realtimeThreads.has(threadId))) {
+        const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
+        if (typeof turnId === "string") { this.#ownTurns.set(threadId, turnId); this.#pendingCompact.delete(threadId); }
+      }
       if (event.method === "item/tool/call" && event.requestId) {
         // dynamicTools 由宿主内部执行；原生 started/completed 事件负责执行详情，RPC 请求不是用户审批。
         void this.#handleToolCall(event.requestId, event.connectionNonce, event.params as DynamicToolRequest);
@@ -368,15 +387,25 @@ export class ConversationService {
         if (typeof turnId === "string") {
           if (this.#ownTurns.get(threadId) === turnId) this.#ownTurns.delete(threadId);
           if (this.#startingTurns.has(threadId)) this.#completedBeforeStart.set(threadId, turnId);
+          const queued = this.#queuedTurns.get(threadId);
+          if (queued?.expectedTurnId === turnId) {
+            void this.#drainQueue(threadId);
+          }
         }
       }
+      if (event.method === "thread/status/changed" && (event.params.status as { type?: string } | undefined)?.type === "idle") void this.#drainQueue(threadId);
     };
     this.client.on("event", this.#eventHandler);
     this.#disconnectHandler = () => {
       this.#preparationSupplemented.clear();
       this.#loadedThreads.clear();
       this.#newThreads.clear();
+      this.#turnMetadata.clear();
       this.#ownTurns.clear();
+      this.#pendingCompact.clear();
+      this.#queuedTurns.clear();
+      this.#goalThreads.clear();
+      this.#realtimeThreads.clear();
     };
     this.client.on("disconnect", this.#disconnectHandler);
   }
@@ -408,13 +437,15 @@ export class ConversationService {
     await this.#saving;
   }
 
-  async list(cwd?: string, cursor?: string, scan = false): Promise<ConversationListResult> {
-    const key = JSON.stringify([cwd ?? null, cursor ?? null, scan]);
+  async list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean } = {}): Promise<ConversationListResult> {
+    const key = JSON.stringify([cwd ?? null, cursor ?? null, scan, filter]);
     const existing = this.#listRequests.get(key);
     if (existing) return existing;
     const request = this.client.request<{ data: CodexThread[]; nextCursor?: string | null }>("thread/list", {
       ...(cwd ? { cwd } : {}),
       ...(cursor ? { cursor } : {}),
+      ...(filter.searchTerm ? { searchTerm: filter.searchTerm } : {}),
+      ...(filter.archived !== undefined ? { archived: filter.archived } : {}),
       limit: 30,
       sortKey: "recency_at",
       sourceKinds: ["cli", "vscode", "appServer"],
@@ -426,6 +457,145 @@ export class ConversationService {
   }
 
   listSources(cursor?: string) { return this.#sourceStore.list(cursor); }
+  async clientState(): Promise<Record<string, { draft: string; controls?: Record<string, unknown>; attachments?: Array<{ path: string; name: string; type: string }> }>> {
+    try {
+      const state = JSON.parse(await fs.readFile(this.#clientStatePath, "utf8"));
+      if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("会话草稿文件格式错误");
+      if (Object.values(state).some((value) => !value || typeof value !== "object" || typeof (value as { draft?: unknown }).draft !== "string")) throw new Error("会话草稿条目格式错误");
+      return state;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw error; }
+  }
+  async saveClientState(key: string, value: { draft: string; controls?: Record<string, unknown>; attachments?: Array<{ path: string; name: string; type: string }> }) {
+    if (typeof key !== "string" || !key || key.length > 4096 || !value || typeof value.draft !== "string" || value.draft.length > 250_000) throw new Error("会话草稿或选择无效");
+    if (value.controls && Object.keys(value.controls).some((field) => !["model", "effort", "mode", "serviceTier", "permissions", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
+    const write = this.#clientStateSaving.catch(() => {}).then(async () => {
+      const state = await this.clientState();
+      if (!Object.hasOwn(state, key) && Object.keys(state).length >= MAX_PREFERENCES) throw new Error("已保存草稿达到上限，请整理后再保存");
+      const next = { ...state, [key]: value };
+      const temp = `${this.#clientStatePath}.${randomUUID()}.tmp`;
+      await fs.mkdir(path.dirname(temp), { recursive: true });
+      await fs.writeFile(temp, JSON.stringify(next), { encoding: "utf8", mode: 0o600 });
+      await fs.rename(temp, this.#clientStatePath);
+    });
+    this.#clientStateSaving = write;
+    await write;
+    return { saved: true };
+  }
+  nativeCapabilities() { return nativeActions.map(({ method: _method, ...action }) => action); }
+  async modes() {
+    return this.client.request<{ data: Array<{ name: string; mode?: "default" | "plan" | null }> }>("collaborationMode/list", {});
+  }
+  async realtime(threadId: string, action: "start" | "stop", sdp?: string) {
+    await this.#loadLinks();
+    if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation) throw new Error("语音会话只供图言普通会话使用");
+    const page = await this.readPage(threadId);
+    const home = await fs.realpath(this.options.managedCodexHome);
+    const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
+    if (!file.startsWith(home + path.sep)) throw new Error("语音会话归属不匹配");
+    if (action === "stop") { if (!this.#realtimeThreads.has(threadId)) return { notOwned: true }; const result = await this.client.request("thread/realtime/stop", { threadId }); this.#realtimeThreads.delete(threadId); return result; }
+    if (this.#realtimeThreads.has(threadId)) throw new Error("这个会话已有语音连接，请先结束再重开");
+    if (typeof sdp !== "string" || !sdp.startsWith("v=0") || sdp.length > 100_000) throw new Error("语音连接描述无效");
+    if (!this.#loadedThreads.has(threadId)) {
+      const link = this.#links.get(threadId);
+      if (link?.echo && !this.options.echoRulePackages) throw new Error("Echo 绑定服务不可用");
+      const rules = link?.echo ? await this.options.echoRulePackages!.instructionsForBinding(link.echo) : undefined;
+      const hooks = await this.options.echoHooks?.configForBinding(link?.echoHooks, page.thread.cwd!);
+      await this.client.request("thread/resume", { threadId, excludeTurns: true, deferGoalContinuation: true, ...(rules ? { developerInstructions: rules.developerInstructions } : {}), ...(hooks ? { config: hooks.config } : {}) });
+      this.#loadedThreads.add(threadId);
+    }
+    this.#realtimeThreads.add(threadId);
+    try { return await this.client.request("thread/realtime/start", { threadId, outputModality: "audio", transport: { type: "webrtc", sdp }, includeStartupContext: true }); }
+    catch (error) { this.#realtimeThreads.delete(threadId); throw error; }
+  }
+  async nativeAction(threadId: string, actionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const action = nativeActions.find((entry) => entry.id === actionId);
+    if (!action) throw new Error("此原生会话操作尚未登记");
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("会话操作参数无效");
+    const params = nativeParams(action, input, threadId);
+    const mutates = !/\/(?:list|get|read|installed)$/.test(action.method);
+    if (mutates && !this.options.managedCodexHome) throw new Error("此管理操作仅供图言独立引擎使用，不修改本机其他 Codex 数据");
+    if (actionId === "apps-read") params.includeTools = true;
+    if (actionId === "plugins") params.marketplaceKinds = ["local"];
+    if (actionId === "plugins-refresh") params.forceRefetch = true;
+    if (actionId === "goal-pause") params.status = "paused";
+    if (actionId === "goal-resume") params.status = "active";
+    if (actionId === "mcp-configure" || actionId === "mcp-disable") {
+      const home = await fs.realpath(this.options.managedCodexHome!);
+      const filePath = path.join(home, "config.toml");
+      try { if ((await fs.lstat(filePath)).isSymbolicLink()) throw new Error("配置文件为符号链接，拒绝写入外部配置"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      const name = String(params.name);
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(name)) throw new Error("服务名称只能包含字母、数字、下划线与短横线");
+      if (actionId === "mcp-configure" && Boolean(params.url) === Boolean(params.command)) throw new Error("远端地址与本机程序必须选一项");
+      if (params.url && !/^https?:\/\//.test(String(params.url))) throw new Error("MCP 地址必须是 HTTP 或 HTTPS");
+      const value = actionId === "mcp-disable" ? false : { enabled: true, ...(params.url ? { url: params.url } : { command: params.command, args: params.args ?? [] }) };
+      await this.client.request("config/value/write", { filePath, keyPath: `mcp_servers.${name}${actionId === "mcp-disable" ? ".enabled" : ""}`, mergeStrategy: "replace", value });
+      await this.client.request("config/mcpServer/reload", null);
+      return { configured: true, name };
+    }
+    let current: ConversationPageResult | undefined;
+    if (action.thread) {
+      if (!threadId) throw new Error("请先选择一个会话");
+      current = await this.readPage(threadId);
+      await this.#loadLinks();
+      if (mutates && this.#links.get(threadId)?.preparation && !["rename", "archive", "restore", "attachment-remove"].includes(actionId)) throw new Error("只读准备会话保持原流程限制，请在普通会话中使用此操作");
+      if (action.idle && (current.turns.at(-1)?.status === "inProgress" || nativeStatus(current.thread) === "active")) throw new Error("请先停止或等待本轮完成");
+      if (mutates && this.options.managedCodexHome) {
+        const home = await fs.realpath(this.options.managedCodexHome);
+        const file = typeof current.thread.path === "string" ? await fs.realpath(current.thread.path) : "";
+        if (!file.startsWith(home + path.sep)) throw new Error("只能管理图言独立引擎中的原生记录");
+      }
+    }
+    if (actionId === "fork") {
+      const response = await this.client.request<{ thread: CodexThread }>(action.method, { ...params, excludeTurns: true, deferGoalContinuation: true });
+      if (!response.thread?.id || response.thread.id === threadId || response.thread.forkedFromId !== threadId) throw new Error("分支返回身份不匹配，请核对列表，不自动重试");
+      const link = this.#links.get(threadId);
+      if (link) { this.#links.set(response.thread.id, { ...link, ...(link.source ? { source: { ...link.source, forkParentId: threadId } } : {}), threadId: response.thread.id, createdAt: new Date().toISOString() }); await this.#saveLinks(); }
+      this.#loadedThreads.add(response.thread.id);
+      if (response.thread.cwd) this.#threadCwds.set(response.thread.id, response.thread.cwd);
+      return publicNativeResult(response) as Record<string, unknown>;
+    }
+    if (actionId === "goal-set" || actionId === "goal-resume") this.#goalThreads.add(threadId);
+    try {
+      const result = await this.client.request(action.method, params);
+      if (actionId === "goal-set" || actionId === "goal-resume") {
+        const link = this.#links.get(threadId);
+        if (link) { this.#links.set(threadId, { ...link, goalOwned: true }); await this.#saveLinks(); }
+      }
+      if (actionId === "goal-pause" || actionId === "goal-clear") this.#goalThreads.delete(threadId);
+      return publicNativeResult(result) as Record<string, unknown>;
+    } catch (error) { if (actionId === "goal-set" || actionId === "goal-resume") this.#goalThreads.delete(threadId); throw error; }
+  }
+  async review(threadId: string, target: Record<string, unknown>) {
+    if (!target || !["uncommittedChanges", "baseBranch", "commit", "custom"].includes(String(target.type))) throw new Error("审查范围无效");
+    if (target.type !== "uncommittedChanges" && typeof target[target.type === "baseBranch" ? "branch" : target.type === "commit" ? "sha" : "instructions"] !== "string") throw new Error("请填写审查范围");
+    const page = await this.readPage(threadId);
+    if (page.turns.at(-1)?.status === "inProgress" || nativeStatus(page.thread) === "active") throw new Error("请先等待本轮完成");
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.preparation) throw new Error("只读知识准备会话不用于代码审查");
+    if (this.options.managedCodexHome) {
+      const home = await fs.realpath(this.options.managedCodexHome);
+      const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
+      if (!file.startsWith(home + path.sep)) throw new Error("只能审查图言原生会话");
+    }
+    if (!this.#loadedThreads.has(threadId)) {
+      const link = this.#links.get(threadId);
+      if (link?.echo && !this.options.echoRulePackages) throw new Error("Echo 绑定服务不可用，无法恢复审查规则");
+      if (link?.echoHooks && !this.options.echoHooks) throw new Error("Hook 绑定服务不可用，无法恢复审查检查");
+      if (typeof page.thread.cwd !== "string" || !path.isAbsolute(page.thread.cwd)) throw new Error("审查会话工作目录不可用");
+      const rules = link?.echo ? await this.options.echoRulePackages?.instructionsForBinding(link.echo) : undefined;
+      const hooks = await this.options.echoHooks?.configForBinding(link?.echoHooks, page.thread.cwd!);
+      await this.client.request("thread/resume", { threadId, excludeTurns: true, ...(rules ? { developerInstructions: rules.developerInstructions } : {}), ...(hooks ? { config: hooks.config } : {}) });
+      this.#loadedThreads.add(threadId);
+    }
+    this.#startingTurns.add(threadId);
+    try {
+      const result = await this.client.request<{ turn: { id: string }; reviewThreadId: string }>("review/start", { threadId, delivery: "inline", target });
+      if (result.reviewThreadId !== threadId) throw new Error("审查回合身份不匹配");
+      if (this.#completedBeforeStart.get(threadId) !== result.turn.id) this.#ownTurns.set(threadId, result.turn.id);
+      return result;
+    } finally { this.#startingTurns.delete(threadId); this.#completedBeforeStart.delete(threadId); }
+  }
   readSourcePage(sourceKey: string, revision: string, cursor?: string) {
     return this.#sourceStore.readPage(sourceKey, revision, cursor);
   }
@@ -819,7 +989,7 @@ export class ConversationService {
     if (this.options.namespace !== "codex-managed" || !this.options.managedCodexHome || link?.source?.originalHistoryMode !== "paginated") return turns;
     const missing = turns.filter((turn) => turn.status === "completed" && Array.isArray(turn.items) && turn.items.length === 0);
     if (!missing.length) return turns;
-    if (thread.cwd !== link.cwd || thread.forkedFromId !== link.source.threadId || typeof thread.path !== "string") {
+    if (thread.cwd !== link.cwd || thread.forkedFromId !== (link.source.forkParentId ?? link.source.threadId) || typeof thread.path !== "string") {
       throw new SourceCodexSessionError("导入历史的原生会话归属不匹配", 409);
     }
     const reader = new SourceCodexSessionStore(this.options.managedCodexHome);
@@ -1022,9 +1192,57 @@ export class ConversationService {
     return { text, nextOffset, detailMode: "fullThreadRead" };
   }
 
-  async startTurn(threadId: string, input: ConversationTurnInput): Promise<{ turnId: string }> {
+  async startTurn(threadId: string, input: ConversationTurnInput): Promise<ConversationTurnResult> {
+    return this.#controlTurn(threadId, "start", input) as Promise<ConversationTurnResult>;
+  }
+  async #drainQueue(threadId: string): Promise<void> {
+    const queued = this.#queuedTurns.get(threadId);
+    if (!queued || this.#drainingQueues.has(threadId)) return;
+    this.#drainingQueues.add(threadId);
+    try {
+      if (this.#disposed || queued.nonce !== this.client.connectionNonce) throw new Error("连接已变化，待发送消息未自动重试");
+      const page = await this.readPage(threadId);
+      if (this.#queuedTurns.get(threadId) !== queued) return;
+      if (nativeStatus(page.thread) === "active") return;
+      if (page.turns.at(-1)?.id !== queued.expectedTurnId || !["completed", "interrupted", "failed", "cancelled"].includes(page.turns.at(-1)?.status ?? "")) throw new Error("原生回合已变化，待发送消息未自动执行");
+      this.#queuedTurns.delete(threadId);
+      const result = await this.#controlTurn(threadId, "start", queued.input, undefined, queued.expectedTurnId) as ConversationTurnResult;
+      this.#eventHandler({ method: "conversation/queueStarted", params: { threadId, turnId: result.turnId, execution: result.execution } });
+    } catch (error) {
+      if (this.#queuedTurns.get(threadId) === queued) this.#queuedTurns.delete(threadId);
+      this.#eventHandler({ method: "conversation/queueFailed", params: { threadId, message: error instanceof Error ? error.message : String(error), input: queued.input } });
+    } finally { this.#drainingQueues.delete(threadId); }
+  }
+
+  async steer(threadId: string, input: ConversationSteerInput): Promise<{ turnId: string }> {
+    if (typeof input?.expectedTurnId !== "string" || !input.expectedTurnId.trim()) throw new Error("追加要求必须提供当前回合 ID");
+    return this.#controlTurn(threadId, "steer", input, input.expectedTurnId) as Promise<{ turnId: string }>;
+  }
+
+  async compact(threadId: string): Promise<{ ok: true }> {
+    return this.#controlTurn(threadId, "compact", { text: "" }) as Promise<{ ok: true }>;
+  }
+  async queue(threadId: string, expectedTurnId: string, input: ConversationTurnInput) {
+    if (!expectedTurnId || typeof input?.text !== "string" || !input.text.trim()) throw new Error("请填写下一轮消息并确认当前回合");
+    if (this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("当前回合已变化或不属于图言，请重新确认后发送");
+    if (!this.#turnMetadata.has(threadId)) {
+      const page = await this.readPage(threadId);
+      if (page.turns.at(-1)?.id !== expectedTurnId || page.turns.at(-1)?.status !== "inProgress") throw new Error("当前回合已变化，请重新确认后发送");
+    }
+    if (this.#queuedTurns.has(threadId)) throw new Error("已有一条待发送消息，请先取消或等待它发送");
+    this.#queuedTurns.set(threadId, { expectedTurnId, input: structuredClone(input), nonce: this.client.connectionNonce });
+    return { queued: true };
+  }
+  queued(threadId: string) { const item = this.#queuedTurns.get(threadId); return item ? { expectedTurnId: item.expectedTurnId, input: item.input } : null; }
+  cancelQueue(threadId: string) { const queued = this.queued(threadId); this.#queuedTurns.delete(threadId); return { cancelled: true, queued }; }
+
+  async #controlTurn(threadId: string, action: "start" | "steer" | "compact", input: ConversationTurnInput, expectedTurnId?: string, expectedPreviousTurnId?: string): Promise<ConversationTurnResult | { ok: true }> {
     if (this.#disposed) throw new Error("会话服务已关闭");
-    if (!input.text?.trim()) throw new Error("请输入消息");
+    if (action !== "compact" && (typeof input?.text !== "string" || !input.text.trim())) throw new Error("请输入消息");
+      const hasOverride = input.model !== undefined || input.effort !== undefined;
+    if (hasOverride && (action !== "start" || typeof input.model !== "string" || !input.model.trim() ||
+        typeof input.effort !== "string" || !input.effort.trim())) throw new Error("本轮模型与推理等级必须同时提供，且仅可用于新回合");
+    if (hasOverride && !this.options.getExecutionConfig) throw new Error("会话模型目录服务不可用，无法校验本轮选择");
     const previous = this.#turnLocks.get(threadId) ?? Promise.resolve();
     let unlock!: () => void;
     const currentLock = new Promise<void>((resolve) => { unlock = resolve; });
@@ -1034,33 +1252,57 @@ export class ConversationService {
       await this.#loadLinks();
       const preparationLink = this.#links.get(threadId);
       const preparation = preparationLink?.preparation;
+      if (preparation && input.mode !== undefined) throw new Error("只读准备会话保持原流程模式");
+      if (preparation && input.permissions !== undefined) throw new Error("只读准备会话不可更改权限配置");
       const preparationDocument = preparation ? await this.#validatePreparation(preparation, preparationLink.cwd, true) : undefined;
       const supplementPreparation = preparation && !this.#preparationSupplemented.has(threadId);
       const constraints = preparation ? await this.#preparationConfig(preparationLink!.cwd) : undefined;
       const newThread = this.#newThreads.get(threadId);
+      const liveMetadata = action === "steer" && this.#ownTurns.get(threadId) === expectedTurnId ? this.#turnMetadata.get(threadId) : undefined;
       const newStatus = newThread?.status;
       const isNewIdleThread = newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0 && newStatus &&
         typeof newStatus === "object" && (newStatus.type === "idle" || newStatus.type === "notLoaded");
-      const current: ConversationReadResult = isNewIdleThread
+      const current: ConversationReadResult = liveMetadata ? { thread: liveMetadata, turns: [] } : isNewIdleThread
         ? { thread: newThread, turns: [] }
-        : await this.read(threadId);
+        : await this.readPage(threadId);
       if (!preparation && Array.isArray(current.thread.environments) && current.thread.environments.length === 0) {
         throw new Error("空执行环境会话缺少有效的只读准备绑定，无法恢复业务约束，已拒绝发送");
       }
       if (preparation && current.thread.cwd !== preparationLink!.cwd) throw new Error("准备会话原生目录与绑定不一致");
       const last = current.turns.at(-1);
+      if (expectedPreviousTurnId && last?.id !== expectedPreviousTurnId) throw new Error("前轮记录已变化，排队消息未发送");
       const status = current.thread.status;
-      if (last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
+      if (action === "steer") {
+        // A fresh accepted turn may not have a materialized rollout yet. Native steer
+        // validates expectedTurnId; local ownership is only permission to attempt it.
+        if (!liveMetadata && (!last || last.status !== "inProgress" || last.id !== expectedTurnId ||
+            typeof status !== "object" || !status || status.type !== "active")) throw new Error("当前活跃回合与追加要求的回合 ID 不匹配");
+        if (this.options.ownsClient === false && this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("此服务没有正在运行的所属回合");
+      } else if (last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
         throw new Error("此 Codex 会话仍有进行中的回合，请等待完成后再发送");
       }
-      if (typeof status !== "object" || !status || status.type === "active" || status.type === "systemError" ||
-          (status.type !== "idle" && status.type !== "notLoaded")) {
+      if (action !== "steer" && (typeof status !== "object" || !status || status.type === "active" || status.type === "systemError" ||
+          (status.type !== "idle" && status.type !== "notLoaded"))) {
         throw new Error("无法确认此 Codex 会话已空闲，请在原入口处理后再续接");
       }
       if (preparation && input.skillPaths?.some((skill) => skill.name !== preparation.rule.name || skill.path !== preparation.rule.path)) {
         throw new Error("只读准备会话不能切换原流程 Skill");
       }
       const skills = preparation ? [{ name: preparation.rule.name, path: preparation.rule.path }] : input.skillPaths ?? [];
+      const attachments = input.attachments ?? [];
+      if (!Array.isArray(attachments) || attachments.length > 16) throw new Error("附件列表格式无效或超过 16 项");
+      if (preparation && attachments.length) throw new Error("只读准备会话请通过原资料入口选择内容");
+      for (const attachment of attachments) {
+        if (!attachment || !["localImage", "mention"].includes(attachment.type) || typeof attachment.name !== "string" || !attachment.name.trim() ||
+            typeof attachment.path !== "string" || !path.isAbsolute(attachment.path) ||
+            /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(attachment.path)) throw new Error("附件路径或类型不可用");
+        const resolved = await fs.realpath(attachment.path);
+        if (/(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(resolved)) throw new Error("附件目标属于受保护路径");
+        if (!(await fs.stat(resolved)).isFile()) throw new Error("附件必须是已有文件");
+        if (attachment.type === "localImage" && !/\.(?:png|jpe?g|webp|gif)$/i.test(resolved)) throw new Error("图片附件格式不支持");
+      }
+      const nativeInput = [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
+        ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
       if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
       if (skills.length && !preparation) {
         const cwd = current.thread.cwd;
@@ -1118,19 +1360,56 @@ export class ConversationService {
         }
       }
       this.#newThreads.delete(threadId);
+      const { turns: _cachedTurns, ...metadata } = current.thread;
+      this.#turnMetadata.set(threadId, metadata);
+      if (action === "compact") {
+        if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
+        this.#pendingCompact.add(threadId);
+        try { await this.client.request("thread/compact/start", { threadId }); }
+        catch (error) { this.#pendingCompact.delete(threadId); throw error; }
+        return { ok: true };
+      }
+      if (action === "steer") {
+        if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
+        const response = await this.client.request<{ turnId: string }>("turn/steer", {
+          threadId, expectedTurnId,
+          input: nativeInput
+        });
+        if (response.turnId !== expectedTurnId) throw new Error("原生追加要求返回的回合 ID 不匹配");
+        return response;
+      }
       this.#startingTurns.add(threadId);
       try {
-        const execution = await this.options.getExecutionConfig?.();
+        const execution = await this.options.getExecutionConfig?.(hasOverride ? { model: input.model!, effort: input.effort! } : undefined);
+        if (input.mode && !["default", "plan"].includes(input.mode)) throw new Error("会话模式不可用");
+        if (input.summary && !["auto", "concise", "detailed", "none"].includes(input.summary)) throw new Error("公开摘要设置无效");
+        if (input.mode && !execution) throw new Error("无法确认模式所用模型");
+        if (input.serviceTier !== undefined && (typeof input.serviceTier !== "string" || !input.serviceTier.trim())) throw new Error("速度档位无效");
+        const modeBinding = input.mode ? this.#links.get(threadId)?.echo : undefined;
+        if (modeBinding && !this.options.echoRulePackages) throw new Error("Echo 绑定服务不可用，无法切换模式");
+        const modeRules = modeBinding ? await this.options.echoRulePackages!.instructionsForBinding(modeBinding) : undefined;
+        if (input.permissions !== undefined) {
+          if (typeof input.permissions !== "string" || !input.permissions.trim()) throw new Error("权限配置无效");
+          const profiles = await this.client.request<{ data: Array<{ id: string; allowed: boolean }> }>("permissionProfile/list", {});
+          if (!profiles.data.some((profile) => profile.id === input.permissions && profile.allowed === true)) throw new Error("当前运行要求不允许选择此权限配置");
+        }
         if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
           threadId,
           ...(preparation ? { environments: [], approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } } : {}),
           ...(execution ? { model: execution.model, effort: execution.effort } : {}),
-          input: [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path }))]
+          ...(input.mode && execution ? { collaborationMode: { mode: input.mode, settings: {
+            model: execution.model, reasoning_effort: execution.effort, developer_instructions: null
+          } } } : {}),
+          ...(input.serviceTier ? { serviceTierForTurn: input.serviceTier } : {}),
+          ...(input.permissions ? { permissions: input.permissions } : {}),
+          ...(modeRules ? { additionalContext: { "tuyan.echo": { kind: "application", value: modeRules.developerInstructions } } } : {}),
+          summary: input.summary ?? "auto",
+          input: nativeInput
         });
         const turnId = response.turn.id;
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
-        return { turnId };
+        return { turnId, ...(execution ? { execution } : {}) };
       } finally {
         this.#startingTurns.delete(threadId);
         this.#completedBeforeStart.delete(threadId);
@@ -1141,10 +1420,10 @@ export class ConversationService {
     }
   }
 
-  async interrupt(threadId: string): Promise<void> {
+  async interrupt(threadId: string, expectedTurnId?: string): Promise<void> {
     const ownTurnId = this.#ownTurns.get(threadId);
+    if (expectedTurnId && ownTurnId !== expectedTurnId) throw new Error("当前回合已变化，未中断其他回合");
     if (ownTurnId) {
-      this.#ownTurns.delete(threadId);
       await this.client.request("turn/interrupt", { threadId, turnId: ownTurnId });
       return;
     }
@@ -1459,9 +1738,12 @@ export class ConversationService {
   async dispose(): Promise<void> {
     this.#disposed = true;
     await Promise.all(this.#turnLocks.values());
+    for (const threadId of [...this.#ownTurns.keys()]) {
+      try { await this.interrupt(threadId); }
+      catch (error) { if (!/no active turn to interrupt/i.test(error instanceof Error ? error.message : String(error))) throw error; this.#ownTurns.delete(threadId); }
+    }
     this.client.off("event", this.#eventHandler);
     this.client.off("disconnect", this.#disconnectHandler);
-    for (const threadId of this.#ownTurns.keys()) await this.interrupt(threadId);
     this.#eventListeners.clear();
     this.#events.clear();
     if (this.options.ownsClient !== false) await this.client.dispose();

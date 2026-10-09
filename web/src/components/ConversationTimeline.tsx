@@ -34,7 +34,7 @@ function reportedFailure(item: TimelineItem): boolean {
   return item.success === false || item.isError === true || result.isError === true || result.success === false;
 }
 function routineCheck(entry: TimelineEntry): boolean {
-  return entry.item.type === "hookRun" && entry.item.status === "completed" && !needsAttention(entry.item);
+  return entry.item.type === "hookRun" && ["completed", "running", "inProgress"].includes(text(entry.item.status)) && !needsAttention(entry.item);
 }
 function needsAttention(item: TimelineItem): boolean {
   return ["failed", "blocked", "declined", "error", "waitingForApproval", "waitingForUserInput"].includes(text(item.status)) || Boolean(item.failure || item.error) || reportedFailure(item) || typeof item.exitCode === "number" && item.exitCode !== 0;
@@ -56,7 +56,7 @@ function label(item: TimelineItem): string {
     mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "协作动作",
     collabToolCall: "协作", subAgentActivity: "子任务进度", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
-    reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "执行检查", hookPrompt: "执行检查提示"
+    reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "执行检查", hookPrompt: "执行检查提示", contextCompaction: "压缩上下文"
   };
   return labels[item.type] ?? item.type;
 }
@@ -209,7 +209,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
         {status(item) && <small>{status(item)}</small>}
         <span className="conversation__timeline-mark" aria-hidden="true">{open ? "⌄" : "›"}</span>
       </button>
-      {!open && activity(entry) && (result || text(item.aggregatedOutput) || text(item.output)) && <p className="conversation__activity-result">{activitySummary(result || text(item.aggregatedOutput) || text(item.output))}</p>}
+      {!open && (activity(entry) || item.type === "reasoning" || item.type === "reasoningSummary") && (result || text(item.aggregatedOutput) || text(item.output) || body) && <p className="conversation__activity-result">{activitySummary(result || text(item.aggregatedOutput) || text(item.output) || body)}</p>}
       {!open && attention && item.type === "hookRun" && <div role="alert"><TruncatedText value={detail} output /></div>}
       {open && <div className="conversation__timeline-detail">
         {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output />}
@@ -267,9 +267,11 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
     const index = entries.findIndex((entry) => entry.key === focusedEntryKey);
     if (index >= 0) setVisibleCount((count) => Math.max(count, entries.length - index));
   }, [focusedEntryKey, entries]);
-  const hidden = Math.max(0, entries.length - visibleCount);
+  const mainEntries = entries.filter((entry) => !routineCheck(entry));
+  const hidden = Math.max(0, mainEntries.length - visibleCount);
+  const checks = entries.filter(routineCheck);
   const groups: TimelineEntry[][] = [];
-  for (const entry of entries.slice(-visibleCount)) {
+  for (const entry of mainEntries.slice(-visibleCount)) {
     const previous = groups[groups.length - 1];
     if (routineCheck(entry) && previous?.every(routineCheck) && previous[0]?.turnId === entry.turnId) previous.push(entry);
     else if (activity(entry) && previous?.every(activity) && previous[0]?.turnId === entry.turnId) previous.push(entry);
@@ -281,13 +283,12 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
     {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].key}>
       {index === summaryIndex && taskSummary}
-      {routineCheck(group[0])
-      ? <details className="conversation__checks"><summary>执行详情 · {group.length} 项检查</summary>
-        <p className="conversation__load-state">保留本次连接最近 100 次检查；重新打开后，以可读取的原生日志为准。</p>{group.map(row)}</details>
-      : activity(group[0]) ? <ActivityGroup entries={group} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.map(row)}</ActivityGroup>
+      {activity(group[0]) ? <ActivityGroup entries={group} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.map(row)}</ActivityGroup>
         : taskTurnId && group[0].turnId === taskTurnId && ["plan", "turnPlan"].includes(group[0].item.type)
         ? <details className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(group[0])}</details> : row(group[0])}
     </div>)}
     {summaryIndex < 0 && taskSummary}
+    {checks.length > 0 && <details className="conversation__checks conversation__checks--quiet"><summary>检查记录</summary>
+      <p className="conversation__load-state">显示本次连接可读取的检查记录，异常会单独提示。</p>{checks.map(row)}</details>}
   </>;
 }

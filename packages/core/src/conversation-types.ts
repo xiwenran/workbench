@@ -10,7 +10,8 @@ export interface ConversationLink {
   createdAt: string;
   taskId?: string;
   workflowKind?: "text" | "image";
-  source?: { threadId: string; sha256: string; cwd: string; importedAt: string; originalHistoryMode?: "legacy" | "paginated" };
+  source?: { threadId: string; sha256: string; cwd: string; importedAt: string; originalHistoryMode?: "legacy" | "paginated"; forkParentId?: string };
+  goalOwned?: boolean;
 }
 
 export interface SourceCodexSession {
@@ -190,6 +191,25 @@ export interface KnowledgePreparationBinding {
 export interface ConversationTurnInput {
   text: string;
   skillPaths?: Array<{ name: string; path: string }>;
+  model?: string;
+  effort?: string;
+  mode?: "default" | "plan";
+  serviceTier?: string;
+  permissions?: string;
+  summary?: "auto" | "concise" | "detailed" | "none";
+  attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }>;
+}
+
+export interface ConversationTurnResult {
+  turnId: string;
+  execution?: { model: string; effort: string };
+}
+
+export interface ConversationSteerInput {
+  expectedTurnId: string;
+  text: string;
+  skillPaths?: Array<{ name: string; path: string }>;
+  attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }>;
 }
 
 export interface ConversationApprovalInput {

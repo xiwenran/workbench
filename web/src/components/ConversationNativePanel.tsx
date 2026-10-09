@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from "react";
+import type { NativeAction } from "@core/conversation-native-actions.js";
+import { conversationApi } from "../lib/conversation-api.js";
+
+function rows(value: Record<string, unknown>): Array<Record<string, unknown>> {
+  const result: Array<Record<string, unknown>> = [];
+  function collect(input: unknown, parent: Record<string, unknown> = {}, depth = 0) {
+    if (depth > 5) return;
+    if (Array.isArray(input)) { for (const item of input) collect(item, parent, depth + 1); return; }
+    if (!input || typeof input !== "object") return;
+    const row = input as Record<string, unknown>;
+    if (["id", "name", "processId", "identityKey"].some((key) => typeof row[key] === "string")) result.push({ ...parent, ...row });
+    for (const key of ["data", "terminals", "attachments", "plugins", "apps", "sections", "marketplaces", "tools", "resources"])
+      if (row[key]) collect(row[key], typeof row.path === "string" ? { marketplacePath: row.path } : parent, depth + 1);
+  }
+  collect(value);
+  return result;
+}
+export function ConversationNativePanel({ threadId, onClose, onThread, onRefresh, onReview }: {
+  threadId: string; onClose: () => void; onThread: (id: string) => void; onRefresh: (action: string) => void;
+  onReview: (target: Record<string, unknown>) => Promise<void>;
+}) {
+  const [actions, setActions] = useState<NativeAction[]>([]);
+  const [selected, setSelected] = useState("rename");
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reviewType, setReviewType] = useState("uncommittedChanges");
+  const [reviewScope, setReviewScope] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    let active = true;
+    void conversationApi.nativeCapabilities().then((value) => { if (active) setActions(value.actions); }).catch((cause) => { if (active) setError(String(cause)); });
+    return () => { active = false; };
+  }, []);
+  const action = actions.find((entry) => entry.id === selected);
+  async function run(values = fields) {
+    if (!action || busy) return;
+    if (action.confirm && !window.confirm(action.confirm)) return;
+    setBusy(true); setError(""); setResult(null);
+    try {
+      const input: Record<string, unknown> = action.confirm ? { confirmed: true } : {};
+      for (const field of action.fields ?? []) if (values[field.key]?.trim()) input[field.key] = field.type === "number" ? Number(values[field.key]) : field.type === "list" ? values[field.key].split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : values[field.key];
+      const response = await conversationApi.native(threadId || "global", action.id, input);
+      if (!mounted.current) return;
+      setResult(response);
+      const thread = response.thread as { id?: string } | undefined;
+      if (action.id === "fork" && thread?.id) onThread(thread.id);
+      if (["rename", "archive", "restore", "delete", "revert"].includes(action.id)) onRefresh(action.id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  }
+  return <aside className="conversation__preview conversation__native-panel" aria-label="原生会话管理">
+    <header><strong>会话管理与连接</strong><button onClick={onClose}>关闭</button></header>
+    <section><label>操作<select value={selected} onChange={(event) => { setSelected(event.target.value); setResult(null); setError(""); }}>
+      {[...new Set(actions.map((entry) => entry.group))].map((group) => <optgroup key={group} label={group}>{actions.filter((entry) => entry.group === group).map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</optgroup>)}
+    </select></label>
+    {action?.fields?.map((field) => <label key={field.key}>{field.label}{field.type === "list" ? <textarea value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} /> : <input type={field.type === "number" ? "number" : "text"} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} />}</label>)}
+    <button className="conversation__artifact" disabled={busy || !action || (action.thread && !threadId)} onClick={() => void run()}>{busy ? "正在处理…" : action?.label ?? "正在读取操作目录…"}</button>
+    {!threadId && action?.thread && <small>先选择一个会话，再管理该会话的记录或连接。</small>}
+    {error && <p role="alert">{error}</p>}
+    {result && <div role="status"><p>收到操作结果。</p>
+      {rows(result).map((row, i) => <article key={i} className="conversation__native-row"><strong>{String(row.displayName ?? row.name ?? row.title ?? row.id ?? row.processId ?? `项目 ${i + 1}`)}</strong>
+        {typeof row.description === "string" && <p>{row.description}</p>}
+        <button onClick={() => setFields((old) => ({ ...old, ...Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string")), ...(typeof row.name === "string" ? { pluginName: row.name } : {}), ...(typeof row.id === "string" ? { sectionId: row.id, pluginId: row.id, appIds: row.id } : {}) }))}>选用此项</button>
+        {typeof row.installUrl === "string" && /^https:\/\//.test(row.installUrl) && <a href={row.installUrl} target="_blank" rel="noreferrer">连接此应用</a>}
+      </article>)}
+      {typeof result.authorizationUrl === "string" && /^https?:\/\//.test(result.authorizationUrl) && <a href={result.authorizationUrl} target="_blank" rel="noreferrer">打开官方授权页面</a>}
+      <details><summary>查看原生返回详情</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>
+      {typeof result.nextCursor === "string" && <button onClick={() => void run({ ...fields, cursor: String(result.nextCursor) })}>读取下一页</button>}
+    </div>}
+    </section>
+    <section><h3>代码审查</h3><select aria-label="审查范围" value={reviewType} onChange={(event) => setReviewType(event.target.value)}><option value="uncommittedChanges">未提交改动</option><option value="baseBranch">相对分支</option><option value="commit">指定提交</option><option value="custom">自定义审查要求</option></select>
+      {reviewType !== "uncommittedChanges" && <input aria-label="审查对象" placeholder={reviewType === "baseBranch" ? "分支名称" : reviewType === "commit" ? "提交编号" : "审查要求"} value={reviewScope} onChange={(event) => setReviewScope(event.target.value)} />}
+      <button disabled={!threadId || busy} onClick={() => { setBusy(true); setError(""); void onReview({ type: reviewType, ...(reviewType === "uncommittedChanges" ? {} : { [reviewType === "baseBranch" ? "branch" : reviewType === "commit" ? "sha" : "instructions"]: reviewScope }) }).then(onClose).catch((cause) => setError(String(cause))).finally(() => setBusy(false)); }}>开始审查</button>
+    </section>
+  </aside>;
+}

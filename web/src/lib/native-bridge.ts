@@ -1,6 +1,8 @@
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
   selectDirectory(): Promise<string | null>;
+  selectConversationFiles?(): Promise<string[]>;
+  requestMicrophone?(): Promise<boolean>;
   openExternal(url: string): Promise<void>;
   revealPath(filePath: string): Promise<void>;
 }

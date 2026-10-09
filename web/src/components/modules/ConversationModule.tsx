@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, NativeSkill, SourceCodexSession } from "@core/conversation-types.js";
+import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill, SourceCodexSession } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
 import { groupSkills } from "../../lib/skill-groups.js";
@@ -10,11 +10,16 @@ import { ConversationSubtaskViewer } from "../ConversationSubtaskViewer.js";
 import { ConversationTaskSummary, conversationMediaUrl, currentTaskTurnId, newestTaskPlan, taskPlanView } from "../ConversationTaskSummary.js";
 import { SourceConversationsPanel, SourceConversationViewer } from "../SourceConversationsPanel.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
+import { ConversationControlBar } from "../ConversationControlBar.js";
+import { ConversationNativePanel } from "../ConversationNativePanel.js";
+import { emptyRuntime, runtimeEvent, type ConversationControls } from "../../lib/conversation-controls.js";
+import { getNativeBridge } from "../../lib/native-bridge.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
 import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
 import type { TimelineItem } from "../../lib/conversation-timeline.js";
 
 type Item = { id?: string; type: string; [key: string]: unknown };
+const EMPTY_CONTROLS: ConversationControls = {};
 
 export function conversationError(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -104,6 +109,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [threads, setThreads] = useState<CodexThread[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const queryIdentity = useRef("");
+  queryIdentity.current = `${searchTerm}:${showArchived}`;
   const [recentThreads, setRecentThreads] = useState<CodexThread[]>([]);
   const [recentCursor, setRecentCursor] = useState<string | null>(null);
   const [scanMode, setScanMode] = useState(false);
@@ -142,6 +152,19 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [liveTaskPlan, setLiveTaskPlan] = useState<ConversationEvent | null>(null);
   const taskTurnRef = useRef("");
   const [draft, setDraft] = useState("");
+  const [controlsByThread, setControlsByThread] = useState<Record<string, ConversationControls>>({});
+  const [attachments, setAttachments] = useState<NonNullable<ConversationTurnInput["attachments"]>>([]);
+  const [runtime, setRuntime] = useState(() => emptyRuntime());
+  const [manageOpen, setManageOpen] = useState(false);
+  const [inputAction, setInputAction] = useState<"steer" | "queue" | "switch">("steer");
+  const [queuedMessage, setQueuedMessage] = useState<ConversationTurnInput | null>(null);
+  const [lastExecution, setLastExecution] = useState<{ model: string; effort: string } | null>(null);
+  const [clientStateLoaded, setClientStateLoaded] = useState(false);
+  const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
+  const draftKey = threadId || `new:${cwd}`;
+  const currentDraftKey = useRef(draftKey);
+  currentDraftKey.current = draftKey;
+  const controls = controlsByThread[draftKey] ?? EMPTY_CONTROLS;
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [slashStart, setSlashStart] = useState<number | null>(null);
@@ -178,7 +201,33 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const cwdInputRef = useRef<HTMLInputElement | null>(null);
 
   const lastTurn = turns.at(-1);
-  const running = !!lastTurn && !turnIsTerminal(lastTurn);
+  const running = (!!lastTurn && !turnIsTerminal(lastTurn)) || (runtime.threadId === threadId && runtime.busy);
+
+  useEffect(() => {
+    let active = true;
+    void conversationApi.clientState().then((state) => {
+      if (!active) return;
+      draftCache.current = state;
+      setControlsByThread(Object.fromEntries(Object.entries(state).filter(([, value]) => value.controls).map(([id, value]) => [id, value.controls!])));
+      const initial = state[currentDraftKey.current];
+      if (initial) { setDraft((current) => current || initial.draft); setAttachments(initial.attachments ?? []); }
+      setClientStateLoaded(true);
+    }).catch((cause) => { if (active) setError(`草稿恢复失败：${conversationError(cause)}`); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!clientStateLoaded) return;
+    const value = { draft, controls, attachments };
+    draftCache.current[draftKey] = value;
+    const timer = setTimeout(() => { void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`)); }, 400);
+    return () => clearTimeout(timer);
+  }, [draftKey, draft, controls, attachments, clientStateLoaded]);
+  useEffect(() => {
+    setRuntime(emptyRuntime(threadId)); setLastExecution(null); setQueuedMessage(null);
+    let active = true;
+    if (threadId) void conversationApi.queued(threadId).then((result) => { if (active) setQueuedMessage(result.queued?.input ?? null); }).catch((cause) => { if (active) setError(`待发送消息读取失败：${conversationError(cause)}`); });
+    return () => { active = false; };
+  }, [threadId]);
 
   useEffect(() => {
     if (!preparationHandoff || consumedPreparations.current.has(preparationHandoff.requestId)) return;
@@ -240,12 +289,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     let active = true;
     setThreadsLoading(true);
     setScanMode(false);
-    void conversationApi.list().then((result) => {
+    void conversationApi.list(undefined, undefined, false, { searchTerm, archived: showArchived }).then((result) => {
       if (active) { setRecentThreads(result.threads); setRecentCursor(result.nextCursor); setThreadsError(""); }
     }).catch((cause: unknown) => { if (active) setThreadsError(conversationError(cause)); })
       .finally(() => { if (active) setThreadsLoading(false); });
     return () => { active = false; };
-  }, [reloadKey]);
+  }, [reloadKey, searchTerm, showArchived]);
 
   function applyCwd(next: string) {
     if (!isAbsoluteDirectory(next)) { setError("工作目录请输入绝对路径。"); return; }
@@ -355,6 +404,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...current.filter((entry) => entry.id !== id)];
       });
       session.dispatch({ type: "read", threadId: id, turns: result.turns });
+      if (result.turns.at(-1) && turnIsTerminal(result.turns.at(-1)!)) setRuntime((state) => state.turnId === result.turns.at(-1)!.id ? { ...state, busy: false } : state);
+      if (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string") setControlsByThread((current) => current[id] ? current : { ...current, [id]: { model: result.thread.model as string, effort: result.thread.reasoningEffort as string } });
       taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
       if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
       return true;
@@ -397,6 +448,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const onEvent = (event: ConversationEvent) => {
       const params = event.params;
       if (disposed || (typeof params.threadId === "string" && params.threadId !== threadId)) return;
+      setRuntime((state) => runtimeEvent(state, event));
+      if (event.method === "conversation/queueStarted") { setQueuedMessage(null); if (params.execution) setLastExecution(params.execution as { model: string; effort: string }); void refresh(threadId); }
+      if (event.method === "conversation/queueFailed") { setQueuedMessage(params.input as ConversationTurnInput); setError(`待发送消息未执行：${String(params.message)}`); }
       const incomingEpoch = event.epoch ?? event.eventId?.split(":")[0] ?? "";
       if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) void refresh(threadId);
       if (incomingEpoch) eventEpochRef.current = incomingEpoch;
@@ -445,6 +499,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function chooseThread(id: string) {
     setSourceView(null);
     if (id !== threadId) {
+      setDraft(draftCache.current[id]?.draft ?? ""); setAttachments(draftCache.current[id]?.attachments ?? []);
+      setManageOpen(false);
       ++readSeq.current;
       ++threadEpoch.current;
       eventEpochRef.current = "";
@@ -472,8 +528,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setLiveTimeline(emptyLiveTimeline());
   }
 
-  async function send() {
-    const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ");
+  async function send(override?: ConversationTurnInput) {
+    const draftSnapshot = draft;
+    const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : ""));
     if (!text || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
     if (selectedSkills.length && (skillsPending || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
@@ -494,6 +551,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (epoch !== threadEpoch.current) return;
         setLinkedProjectId(associatedProject?.id ?? null);
         id = result.thread.id;
+        setControlsByThread((current) => ({ ...current, [id]: { ...controls } }));
         freshThreadIds.current.add(id);
         setThreadId(id);
         setThreads((current) => [result.thread, ...current]);
@@ -502,13 +560,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       session.dispatch({ type: "begin", pending });
       const sourceHint = selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const started = await conversationApi.send(id, {
+        ...controls,
         text: text + sourceHint,
-        skillPaths: selectedSkills.map(({ name, path }) => ({ name, path }))
+        skillPaths: selectedSkills.map(({ name, path }) => ({ name, path })), attachments,
+        ...override
       });
       if (epoch !== threadEpoch.current) return;
       session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
       if (!session.ref.current.activeTurn) freshThreadIds.current.delete(id);
-      setDraft("");
+      if (started.execution) setLastExecution(started.execution);
+      setDraft((current) => current === draftSnapshot ? "" : current);
+      setAttachments([]);
       setSkillSelectionNotice("");
       setSelectedSource("");
     } catch (cause) {
@@ -528,10 +590,53 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     } catch (cause) { throw new Error(conversationError(cause)); }
   }
 
+  async function submitInput() {
+    if (!running && session.ref.current.activeTurn?.threadId !== threadId) { await send(); return; }
+    const id = threadId;
+    const turnId = session.ref.current.activeTurn?.turnId || runtime.turnId || lastTurn?.id;
+    const text = draft.trim() || (attachments.length ? "请查看所附文件。" : "");
+    if (!id || !turnId || !text || working || sendLock.current || stopPending) return;
+    const snapshot = draft, epoch = threadEpoch.current;
+    const input: ConversationTurnInput = { ...controls, text: text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : ""), skillPaths: selectedSkills, attachments };
+    setWorking(true); setError("");
+    try {
+      if (inputAction === "steer") await conversationApi.steer(id, { expectedTurnId: turnId, text: input.text, skillPaths: input.skillPaths, attachments: input.attachments });
+      else {
+        await conversationApi.queue(id, turnId, input);
+        if (epoch === threadEpoch.current) setQueuedMessage(input);
+        if (inputAction === "switch") {
+          try { await conversationApi.interrupt(id, turnId); }
+          catch (cause) { await conversationApi.cancelQueue(id); throw cause; }
+        }
+      }
+      if (epoch !== threadEpoch.current) return;
+      setDraft((current) => current === snapshot ? "" : current); setAttachments([]);
+      setNotice(inputAction === "steer" ? "要求已追加到当前回合。" : "消息已排队，原生前轮结束后执行。");
+    } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
+    finally { setWorking(false); }
+  }
+  async function chooseAttachments() {
+    const epoch = threadEpoch.current;
+    try {
+      const bridge = getNativeBridge();
+      if (!bridge?.selectConversationFiles) throw new Error("当前入口没有本机文件选择能力，可在消息中明确引用文件路径。");
+      const files = await bridge.selectConversationFiles();
+      if (epoch !== threadEpoch.current) return;
+      setAttachments((old) => [...old, ...files.filter((file) => !old.some((entry) => entry.path === file)).map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const }))]);
+    } catch (cause) { setError(conversationError(cause)); }
+  }
+  async function compactContext() {
+    if (!threadId || running || working) return;
+    const id = threadId, epoch = threadEpoch.current;
+    setRuntime((state) => ({ ...state, compaction: "requested", busy: true }));
+    try { await conversationApi.compact(id); }
+    catch (cause) { if (epoch === threadEpoch.current) { setRuntime((state) => ({ ...state, compaction: "failed", busy: false })); setError(conversationError(cause)); } }
+  }
+
   async function loadMore() {
     if (!recentCursor) return;
     try {
-      const result = await conversationApi.list(undefined, recentCursor, scanMode);
+      const result = await conversationApi.list(undefined, recentCursor, scanMode, { searchTerm, archived: showArchived });
       setRecentThreads((current) => [...current, ...result.threads.filter((entry) => !current.some((old) => old.id === entry.id))]);
       setRecentCursor(result.nextCursor);
     } catch (cause) { setError(conversationError(cause)); }
@@ -541,7 +646,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (scanBusy) return;
     setScanBusy(true);
     try {
-      const result = await conversationApi.list(undefined, undefined, true);
+      const result = await conversationApi.list(undefined, undefined, true, { searchTerm, archived: showArchived });
       setRecentThreads(result.threads);
       setRecentCursor(result.nextCursor);
       setScanMode(true);
@@ -551,9 +656,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function loadDirectory(directory: string, cursor?: string) {
+    const query = queryIdentity.current;
     setDirectoryPages((current) => ({ ...current, [directory]: { ...(current[directory] ?? emptyDirectoryPage()), loading: true, error: "" } }));
     try {
-      const result = await conversationApi.list(directory, cursor);
+      const result = await conversationApi.list(directory, cursor, false, { searchTerm, archived: showArchived });
+      if (query !== queryIdentity.current) return;
       setDirectoryPages((current) => {
         const previous = cursor ? (current[directory]?.threads ?? []) : [];
         return { ...current, [directory]: {
@@ -607,7 +714,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     finally { saveLock.current = false; setSaveBusy(false); }
   }
 
-  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn);
+  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(eventAfterRef.current.split(":").at(-1) ?? -1));
   const taskTurnId = currentTaskTurnId(activeTurn, lastTurn?.id ?? "");
   taskTurnRef.current = taskTurnId;
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
@@ -637,6 +744,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const selectableSkillChoices = skillChoices.filter((skill) => skill.enabled !== false);
   const skillSource = (skill: NativeSkill) => `${skill.scope ? ({ user: "用户", repo: "项目", system: "系统", admin: "管理员" })[skill.scope] : "来源未知"}${skill.pluginId ? ` · ${skill.pluginId}` : ""}`;
   const nav = <aside className="conversation__nav" aria-label="项目与会话">
+    <form className="conversation__search" onSubmit={(event) => { event.preventDefault(); setDirectoryPages({}); setSearchTerm(searchInput.trim()); }}><input aria-label="搜索会话" placeholder="搜索会话…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /><button type="submit" aria-label="搜索">⌕</button></form>
+    <button className="conversation__archive-toggle" onClick={() => { setDirectoryPages({}); setShowArchived((value) => !value); }}>{showArchived ? "返回当前会话" : "查看归档记录"}</button>
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
     <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { ++readSeq.current; ++threadEpoch.current; eventEpochRef.current = ""; eventAfterRef.current = ""; readAbort.current?.abort(); olderAbort.current?.abort(); setThreadId(""); session.dispatch({ type: "select", threadId: "" }); setTurns([]); setLiveTimeline(emptyLiveTimeline()); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setSavingItem(""); setSavingItemData(null); onActivate?.(); }}>＋</button></div>
     {Object.entries(pinnedThreads).map(([id, pinned]) => {
@@ -655,8 +764,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const page = directoryPages[directory];
       const baseThreads = page?.threads ?? recentThreads.filter((entry) => entry.cwd === directory);
       const visible = [
-        ...threads.filter((entry) => entry.cwd === directory),
-        ...baseThreads.filter((entry) => !threads.some((newer) => newer.id === entry.id))
+        ...(!searchTerm && !showArchived ? threads.filter((entry) => entry.cwd === directory) : []),
+        ...baseThreads.filter((entry) => searchTerm || showArchived || !threads.some((newer) => newer.id === entry.id))
       ];
       return <div className="conversation__nav-project" key={directory}>
         <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => { applyCwd(directory); toggleDirectory(directory); }}><span className="conversation__chevron">{openDirectories[directory] !== false ? "⌄" : "›"}</span><span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span></button>
@@ -698,12 +807,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   </aside>;
 
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
-  const rightPanelOpen = previewOpen || subtaskView?.parentId === threadId;
-  const showArtifact = (path: string) => { setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
+  const rightPanelOpen = previewOpen || subtaskView?.parentId === threadId || manageOpen;
+  const showArtifact = (path: string) => { setManageOpen(false); setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
   return <div className="conversation">
     {nav}
     {sourceView ? <SourceConversationViewer key={`${sourceView.sourceKey}:${sourceView.revision}`} source={sourceView} onClose={() => setSourceView(null)} /> : <section className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}`}>
-      <header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
+<header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setManageOpen(false); setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span title={preparation.rule.path}>只读准备 · 草稿尚未入库 · 流程来源：{preparation.rule.name}</span></div>}
@@ -723,7 +832,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {!items.length && !threadId && <div className="conversation__empty"><span>✦</span><h2>从一句话开始</h2><p>选择工作目录，描述你要创作或处理的事。会话记录由 Codex 保存。</p></div>}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
         <ConversationTimeline key={threadId} entries={items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request}
-          onSubtask={(childId) => { setSubtaskView({ parentId: threadId, childId }); setPreviewOpen(false); }}
+          onSubtask={(childId) => { setManageOpen(false); setSubtaskView({ parentId: threadId, childId }); setPreviewOpen(false); }}
           taskSummary={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths}
             onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))}
             onArtifact={showArtifact} /> : null}
@@ -771,6 +880,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>}
       </div>
       <div className="conversation__composer">
+        <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} />
+        {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}</small>}
+        {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => setAttachments((old) => old.filter((entry) => entry.path !== file.path))}>×</button></span>)}</div>}
+        {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
         {selectedSkills.length > 0 && <div aria-label="所选技能运行条件">{selectedSkills.map((selected) => {
@@ -799,11 +912,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSkillFocus((current) => Math.max(0, Math.min(selectableSkillChoices.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))); return; }
             if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (selectableSkillChoices[skillFocus]?.path) chooseSkill(selectableSkillChoices[skillFocus]); return; }
           }
-          if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
+          if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
         }} placeholder={preparation ? "继续补充资料或确认整理方向…" : "描述要做什么…输入 / 选择技能"} rows={3} />
-        <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
+<div className="conversation__composer-footer"><button className="conversation__attach" disabled={!!preparation} onClick={() => void chooseAttachments()}>＋ 附件</button>{(running || !!activeTurn) && <select aria-label="运行中输入方式" value={inputAction} onChange={(event) => setInputAction(event.target.value as typeof inputAction)}><option value="steer">追加当前要求</option><option value="queue">排队下一轮</option><option value="switch">停止后换模型继续</option></select>}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
-      {subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+{manageOpen ? <ConversationNativePanel key={threadId} threadId={threadId} onClose={() => setManageOpen(false)} onThread={(id) => void chooseThread(id)} onRefresh={(action) => { if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== threadId)); setRecentThreads((old) => old.filter((entry) => entry.id !== threadId)); setDirectoryPages({}); void chooseThread(""); } else void refresh(threadId, action === "revert"); setReloadKey((value) => value + 1); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /> : subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>}
   </div>;
 }

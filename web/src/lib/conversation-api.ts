@@ -44,11 +44,13 @@ export const conversationApi = {
   },
   preferences() { return request<ConversationPreferences>(`${base}/preferences`); },
   savePreferences(input: ConversationPreferences) { return request<ConversationPreferences>(`${base}/preferences`, "PUT", input); },
-  list(cwd?: string, cursor?: string, scan = false) {
+  list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean } = {}) {
     const query = new URLSearchParams();
     if (cwd) query.set("cwd", cwd);
     if (cursor) query.set("cursor", cursor);
     if (scan) query.set("scan", "1");
+    if (filter.searchTerm) query.set("search", filter.searchTerm);
+    if (filter.archived !== undefined) query.set("archived", filter.archived ? "1" : "0");
     return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
   },
   start(input: ConversationStartInput) {
@@ -66,10 +68,26 @@ export const conversationApi = {
     return request<{ text: string; nextOffset: number | null; detailMode: "fullThreadRead" }>(url);
   },
   send(id: string, input: ConversationTurnInput) {
-    return request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", input);
+    return request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", input);
   },
-  interrupt(id: string) {
-    return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/interrupt`, "POST");
+  steer(id: string, input: ConversationTurnInput & { expectedTurnId: string }) {
+    return request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/steer`, "POST", input);
+  },
+  compact(id: string) { return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST"); },
+  realtime(id: string, action: "start" | "stop", sdp?: string) { return request(`${base}/${encodeURIComponent(id)}/realtime/${action}`, "POST", { sdp }); },
+  native(id: string, action: string, input: Record<string, unknown> = {}) {
+    return request<Record<string, unknown>>(`${base}/${encodeURIComponent(id)}/native/${encodeURIComponent(action)}`, "POST", input);
+  },
+  modes() { return request<{ data: Array<{ name: string; mode?: "default" | "plan" | null }> }>(`${base}/modes`); },
+  nativeCapabilities() { return request<{ actions: import("@core/conversation-native-actions.js").NativeAction[] }>(`${base}/native-capabilities`); },
+  clientState() { return request<Record<string, { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }>>(`${base}/client-state`); },
+  saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return request(`${base}/client-state`, "PUT", { key, value }); },
+  queue(id: string, expectedTurnId: string, input: ConversationTurnInput) { return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input }); },
+  queued(id: string) { return request<{ queued: { expectedTurnId: string; input: ConversationTurnInput } | null }>(`${base}/${encodeURIComponent(id)}/queue`); },
+  cancelQueue(id: string) { return request(`${base}/${encodeURIComponent(id)}/queue`, "DELETE"); },
+  review(id: string, target: Record<string, unknown>) { return request<{ turn: { id: string }; reviewThreadId: string }>(`${base}/${encodeURIComponent(id)}/review`, "POST", target); },
+  interrupt(id: string, expectedTurnId?: string) {
+    return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/interrupt`, "POST", expectedTurnId ? { expectedTurnId } : undefined);
   },
   skills(cwd: string, forceReload = false) {
     return request<NativeSkillsResult>(

@@ -167,3 +167,20 @@
 .conversation__subtask-card > button { justify-self: start; }
 .conversation__subtask-viewer { overflow-y: auto; }
 .conversation__subtask-viewer .conversation__timeline-segment { margin: 10px 0; }
+.conversation__controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.conversation__controls select, .conversation__controls button, .conversation__composer-footer select, .conversation__attach { border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--text); padding: 5px 7px; font-size: 12px; max-width: 190px; }
+.conversation__controls small, .conversation__execution-config { color: var(--muted); font-size: 11px; }
+.conversation__context { position: relative; font-size: 11px; color: var(--muted); }
+.conversation__context[open] { flex-basis: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.conversation__context button { margin-right: 10px; }
+.conversation__queued { display: flex; align-items: center; gap: 8px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.conversation__checks--quiet { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.conversation__native-panel { overflow-y: auto; }
+.conversation__native-panel section { padding: 12px; border-bottom: 1px solid var(--border); }
+.conversation__native-panel label { display: grid; gap: 6px; margin-bottom: 10px; font-size: 12px; }
+.conversation__native-panel input, .conversation__native-panel select, .conversation__native-panel textarea { min-width: 0; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--text); box-sizing: border-box; }
+.conversation__native-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.conversation__native-row { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.conversation__search { display: flex; padding: 8px 12px 0; gap: 5px; }
+.conversation__search input { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 7px; padding: 7px; background: var(--card); color: var(--text); }
+.conversation__archive-toggle { font-size: 11px; color: var(--muted); margin: 6px 12px; background: none; border: 0; }

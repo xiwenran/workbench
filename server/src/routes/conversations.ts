@@ -3,7 +3,7 @@ import path from "node:path";
 import { streamSSE } from "hono/streaming";
 import { localSessionGuard } from "../local-session.js";
 import { InvalidConversationPreferencesError, InvalidWorkspaceDirectoryError, InvalidSkillRegistrationError, InvalidSkillConfigError, SkillConfigReadOnlyError, SkillConfigVerificationError, type ConversationService } from "../../../packages/core/src/conversation-service.js";
-import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput } from "../../../packages/core/src/conversation-types.js";
+import type { ConversationApprovalInput, ConversationStartInput, ConversationTurnInput, ConversationSteerInput } from "../../../packages/core/src/conversation-types.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 import { SourceCodexSessionError } from "../../../packages/core/src/source-codex-session-store.js";
 import type { SourceCodexImportInput } from "../../../packages/core/src/conversation-types.js";
@@ -42,8 +42,40 @@ export function createConversationsRouter(
   });
 
   app.get("/conversations", async (c) => {
-    const result = await service.list(c.req.query("cwd"), c.req.query("cursor"), c.req.query("scan") === "1");
+    const result = await service.list(c.req.query("cwd"), c.req.query("cursor"), c.req.query("scan") === "1", {
+      ...(c.req.query("search") ? { searchTerm: c.req.query("search") } : {}),
+      ...(c.req.query("archived") !== undefined ? { archived: c.req.query("archived") === "1" } : {})
+    });
     return c.json(result);
+  });
+  app.get("/conversations/modes", async (c) => {
+    try { return c.json(await service.modes()); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "模式目录不可用" }, 503); }
+  });
+  app.get("/conversations/native-capabilities", (c) => c.json({ actions: service.nativeCapabilities() }));
+  app.get("/conversations/client-state", async (c) => {
+    try { return c.json(await service.clientState()); } catch (error) { return c.json({ error: error instanceof Error ? error.message : "草稿读取失败" }, 500); }
+  });
+  app.put("/conversations/client-state", async (c) => {
+    try { const body = await c.req.json(); return c.json(await service.saveClientState(body.key, body.value)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "草稿保存失败" }, 400); }
+  });
+  app.post("/conversations/:id/native/:action", async (c) => {
+    try { return c.json(await service.nativeAction(c.req.param("id"), c.req.param("action"), await c.req.json())); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "原生会话操作失败" }, 400); }
+  });
+  app.post("/conversations/:id/review", async (c) => {
+    try { return c.json(await service.review(c.req.param("id"), await c.req.json())); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "原生审查失败" }, 400); }
+  });
+  app.post("/conversations/:id/realtime/:action", async (c) => {
+    try {
+      const action = c.req.param("action");
+      if (action !== "start" && action !== "stop") return c.json({ error: "语音操作无效" }, 400);
+      const body = await c.req.json();
+      await service.realtime(c.req.param("id"), action, body.sdp);
+      return c.json({ accepted: true });
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "当前账号或引擎未启用语音会话" }, 400); }
   });
 
   app.get("/conversations/preferences", async (c) => {
@@ -160,8 +192,33 @@ export function createConversationsRouter(
     return c.json(await service.startTurn(c.req.param("id"), input), 201);
   });
 
+  app.post("/conversations/:id/steer", async (c) => {
+    let input: ConversationSteerInput;
+    try { input = await c.req.json<ConversationSteerInput>(); }
+    catch { return c.json({ error: "追加要求必须是有效 JSON" }, 400); }
+    try { return c.json(await service.steer(c.req.param("id"), input)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "追加要求失败" }, 400); }
+  });
+
+  app.post("/conversations/:id/compact", async (c) => {
+    try { return c.json(await service.compact(c.req.param("id"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "压缩请求失败" }, 400); }
+  });
+  app.get("/conversations/:id/queue", (c) => c.json({ queued: service.queued(c.req.param("id")) }));
+  app.post("/conversations/:id/queue", async (c) => {
+    try { const body = await c.req.json(); return c.json(await service.queue(c.req.param("id"), body.expectedTurnId, body.input)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "下一轮排队失败" }, 400); }
+  });
+  app.delete("/conversations/:id/queue", (c) => c.json(service.cancelQueue(c.req.param("id"))));
+
   app.post("/conversations/:id/interrupt", async (c) => {
-    await service.interrupt(c.req.param("id"));
+    const body = await c.req.text();
+    let expectedTurnId: string | undefined;
+    if (body) {
+      try { const parsed = JSON.parse(body); if (typeof parsed.expectedTurnId !== "string") return c.json({ error: "回合标识无效" }, 400); expectedTurnId = parsed.expectedTurnId; }
+      catch { return c.json({ error: "中断参数无效" }, 400); }
+    }
+    await service.interrupt(c.req.param("id"), expectedTurnId);
     return c.json({ ok: true });
   });
 

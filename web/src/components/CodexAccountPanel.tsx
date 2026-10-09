@@ -17,6 +17,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const locked = useRef(false);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  const [apiKey, setApiKey] = useState("");
   const actualPreference = accountPreference(status);
   useEffect(() => {
     setModel(actualPreference?.model ?? ""); setEffort(actualPreference?.effort ?? "");
@@ -52,6 +53,10 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     </div>
     {waiting && !loginId.current && <p className="muted">这次登录由此前窗口发起，无法在此取消。请完成浏览器登录，或等待请求结束后刷新。</p>}
     {error && <p role="alert">{error}</p>}
+    <details><summary>使用自己的 OpenAI API key</summary><p className="muted">此方式使用 API 账户计费，与 ChatGPT／Codex 套餐额度分开。认证由内置引擎保存在图言独立目录。</p>
+      <input type="password" autoComplete="off" aria-label="OpenAI API key" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
+      <button disabled={!apiKey.trim() || Boolean(pending)} onClick={() => void act("API 登录", async () => { try { await codexAccountApi.loginApiKey(apiKey); } finally { setApiKey(""); } })}>连接 API 账户</button>
+    </details>
     {connected && <>
       <div className="provider-form-grid">
         <label className="field-label">模型<select value={selected ? model : ""} disabled={Boolean(pending)} onChange={(event) => { setModel(event.target.value); setEffort(""); }}>
@@ -64,7 +69,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       {!validPreference(status) && <p role="alert">当前没有有效模型选择，请选择模型和支持的思考强度。</p>}
       <button className="ghost-button" disabled={Boolean(pending) || !validPreference(status, { model, effort })} onClick={() => void act("保存模型", () => codexAccountApi.preferences({ model, effort }))}>保存模型选择</button>
       <h4>账号额度</h4>
-      {status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="provider-card">
+      {status.account?.type === "apiKey" ? <p className="muted">API 用量与费用请查看 OpenAI 账户账单。</p> : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="provider-card">
         <strong>{bucket.limitName ?? bucket.limitId}</strong><span className="muted"> · {bucket.limitId}</span>
         {([bucket.primary, bucket.secondary] as const).map((window, index) => <p key={index}>{window
           ? `${window.windowDurationMins === null ? "时间窗未知" : `${window.windowDurationMins} 分钟`} · 剩余 ${remainingPercent(window)} · ${resetTime(window)}`

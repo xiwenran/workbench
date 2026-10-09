@@ -3,6 +3,9 @@ export interface CodexAccountIdentity { type: string; email: string | null; plan
 export interface CodexModelOption {
   id: string; model: string; displayName: string; isDefault: boolean;
   defaultReasoningEffort: string | null; supportedReasoningEfforts: string[];
+  inputModalities?: string[];
+  serviceTiers?: Array<{ id: string; name: string; description?: string }>;
+  defaultServiceTier?: string | null;
 }
 export interface CodexRateLimitWindow { usedPercent: number | null; windowDurationMins: number | null; resetsAt: number | null }
 export interface CodexRateLimitBucket { limitId: string; limitName: string | null; primary: CodexRateLimitWindow | null; secondary: CodexRateLimitWindow | null }

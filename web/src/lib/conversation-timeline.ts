@@ -77,6 +77,9 @@ function itemIdentity(event: ConversationEvent, state: LiveTimeline): string {
     return `hook:${basis}:${state.nextHookInstance}`;
   }
   const item = record(params.item);
+  if (event.method.startsWith("item/reasoning/") || item.type === "reasoning") {
+    return JSON.stringify([params.threadId ?? "", params.turnId ?? "", params.itemId ?? item.id ?? ""]);
+  }
   return string(params.itemId) || string(item.id);
 }
 
@@ -99,6 +102,15 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   const id = itemIdentity(event, base) || (turnUpdate && string(event.params.turnId) ? `${event.params.turnId}:${event.method}` : "");
   const seenEvents = key ? { ...base.seenEvents, [key]: true } : base.seenEvents;
   const lastSequence = sequence ?? base.lastSequence;
+  if (event.method === "turn/completed") {
+    const turn = record(event.params.turn);
+    const turnId = string(turn.id) || string(event.params.turnId);
+    const turnStatus = string(turn.status);
+    const items = Object.fromEntries(Object.entries(base.items).map(([id, item]) => [id,
+      item.type === "contextCompaction" && item.turnId === turnId && ["failed", "interrupted"].includes(turnStatus)
+        ? { ...item, status: turnStatus } : item]));
+    return { ...base, items, seenEvents, lastSequence, epoch: epoch || base.epoch };
+  }
   if (!id) return key || sequence !== null ? { ...base, seenEvents, lastSequence, epoch: epoch || base.epoch } : base;
   const previous = base.items[id];
   const incoming = record(event.params.item) as TimelineItem;
@@ -118,8 +130,20 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   } else if (event.method === "item/started" || event.method === "item/updated" || event.method === "item/completed") {
     if (base.completed[id] && event.method !== "item/completed") return { ...base, seenEvents, lastSequence, epoch: epoch || base.epoch };
     if (typeof incoming.type === "string") next = boundedCommand({ ...previous, ...incoming,
-      ...(typeof incoming.aggregatedOutput === "string" ? { outputOmittedChars: 0 } : {}), id, turnId: event.params.turnId });
+      ...(typeof incoming.aggregatedOutput === "string" ? { outputOmittedChars: 0 } : {}),
+      ...(incoming.type === "contextCompaction" || incoming.type === "reasoning" ? { status: event.method === "item/completed" ? "completed" : "inProgress" } : {}),
+      ...(incoming.type === "reasoning" && event.method === "item/completed" ? { summaryText: undefined, summary: incoming.summary ?? [] } : {}),
+      id: string(incoming.id) || id, threadId: event.params.threadId, turnId: event.params.turnId });
     if (event.method === "item/completed") completed = { ...base.completed, [id]: true };
+  } else if (["item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded"].includes(event.method)) {
+    const index = event.params.summaryIndex;
+    if (!base.completed[id] && typeof index === "number" && Number.isInteger(index) && index >= 0 && index < 1000) {
+      const summary = Array.isArray(previous?.summary) ? [...previous.summary] : [];
+      if (typeof summary[index] !== "string") summary[index] = "";
+      if (event.method.endsWith("summaryTextDelta") && typeof event.params.delta === "string") summary[index] += event.params.delta;
+      next = { ...previous, id: string(event.params.itemId), type: "reasoning", status: "inProgress",
+        threadId: event.params.threadId, turnId: event.params.turnId, summary };
+    }
   } else {
     const field = deltaField(event.method);
     const delta = event.params.delta;
@@ -131,7 +155,7 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   if (!next) return key || sequence !== null ? { ...base, seenEvents, lastSequence, completed, epoch: epoch || base.epoch } : base;
   const updated = {
     order: previous ? base.order : [...base.order, id],
-    items: { ...base.items, [id]: next }, completed, seenEvents, lastSequence, epoch: epoch || base.epoch,
+    items: { ...base.items, [id]: { ...next, uiEventSequence: lastSequence } }, completed, seenEvents, lastSequence, epoch: epoch || base.epoch,
     nextHookInstance: base.nextHookInstance + (next.type === "hookRun" && !previous ? 1 : 0)
   };
   return next.type === "hookRun" ? boundLiveChecks(updated) : updated;
@@ -144,8 +168,14 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
     (turn.items ?? []).forEach((raw, index) => {
       const item = raw as TimelineItem;
       const key = `${turn.id}:${item.id ?? index}`;
-      if (item.id) storedIds.add(item.id);
-      entries.push({ key, turnId: turn.id, turnStatus: turn.status, item });
+      if (item.id) {
+        storedIds.add(item.id);
+        if (item.type === "reasoning") {
+          for (const id of live.order) if (live.items[id]?.type === "reasoning" && live.items[id]?.id === item.id && live.items[id]?.turnId === turn.id) storedIds.add(id);
+        }
+      }
+      entries.push({ key, turnId: turn.id, turnStatus: turn.status, item: item.type === "contextCompaction"
+        ? { ...item, status: ["failed", "interrupted"].includes(turn.status ?? "") ? turn.status : turn.status === "completed" ? "completed" : "inProgress" } : item });
     });
     if (Array.isArray(turn.plan)) {
       storedIds.add(`${turn.id}:turn/plan/updated`);
@@ -181,7 +211,7 @@ export function timelineItemText(item: TimelineItem): string {
     const fragments = Array.isArray(item.fragments) ? item.fragments : [];
     return fragments.map((raw) => {
       const fragment = record(raw);
-      return [string(fragment.text), string(fragment.hookRunId) && `检查来源：${string(fragment.hookRunId)}`].filter(Boolean).join("\n");
+      return string(fragment.text);
     }).join("\n\n");
   }
   if (item.type === "reasoning" || item.type === "reasoningSummary") {

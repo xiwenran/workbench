@@ -13,6 +13,7 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
 export const codexAccountApi = {
   status: () => request<CodexAccountStatus>("GET", "status"),
   login: () => request<{ loginId: string; authUrl: string }>("POST", "login"),
+  loginApiKey: (apiKey: string) => request<CodexAccountStatus>("POST", "api-key", { apiKey }),
   cancel: (loginId: string) => request("POST", "cancel", { loginId }),
   logout: () => request("POST", "logout"),
   preferences: (value: CodexModelPreference) => request<CodexModelPreference>("PUT", "preferences", value),

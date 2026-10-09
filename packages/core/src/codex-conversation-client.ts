@@ -149,7 +149,7 @@ export class CodexConversationClient extends EventEmitter {
     this.#child.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
-  #requestRaw<T>(method: string, params: object, timeoutMs: number): Promise<T> {
+  #requestRaw<T>(method: string, params: object | null, timeoutMs: number): Promise<T> {
     const id = this.#nextId++;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`Codex ${method} 超时`)); }, timeoutMs);
@@ -159,7 +159,7 @@ export class CodexConversationClient extends EventEmitter {
     });
   }
 
-  async request<T>(method: string, params: object = {}, timeoutMs = 120_000): Promise<T> {
+  async request<T>(method: string, params: object | null = {}, timeoutMs = 120_000): Promise<T> {
     await this.connect();
     return this.#requestRaw<T>(method, params, timeoutMs);
   }

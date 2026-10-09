@@ -13,6 +13,7 @@ let origin: string | undefined;
 let nonce = "";
 let quitting = false;
 let startupTimer: NodeJS.Timeout | undefined;
+let microphoneAllowedUntil = 0;
 
 app.setName("图言");
 function errorPage(message: string): void {
@@ -32,6 +33,17 @@ ipcMain.handle("tuyan:select-directory", async (event) => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
+ipcMain.handle("tuyan:select-conversation-files", async (event) => {
+  assertSender(event);
+  const result = await dialog.showOpenDialog(window!, { title: "选择会话参考文件或图片", properties: ["openFile", "multiSelections"] });
+  return result.canceled ? [] : result.filePaths;
+});
+ipcMain.handle("tuyan:request-microphone", async (event) => {
+  assertSender(event);
+  const result = await dialog.showMessageBox(window!, { type: "question", title: "语音会话", message: "允许图言使用麦克风进行语音会话？", detail: "语音通过内置官方引擎发送到当前账户服务。结束会话后停止采集。", buttons: ["允许本次使用", "取消"], defaultId: 1, cancelId: 1 });
+  microphoneAllowedUntil = result.response === 0 ? Date.now() + 60_000 : 0;
+  return result.response === 0;
+});
 ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender(event); shell.showItemInFolder(absoluteFilePath(filePath)); });
 
 async function start(): Promise<void> {
@@ -41,7 +53,11 @@ async function start(): Promise<void> {
     icon: path.join(resourceRoot, "web/dist/branding/tuyan-icon.png"),
     webPreferences: { preload: path.join(dist, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, partition: "tuyan-workbench" },
   });
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
+    contents === window?.webContents && permission === "media" && Date.now() < microphoneAllowedUntil &&
+    "mediaTypes" in details && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio" &&
+    Boolean(origin && (details.requestingUrl === origin || details.requestingUrl.startsWith(origin + "/")))
+  ));
   window.webContents.session.setPermissionCheckHandler(() => false);
   // Cookie 的隔离单位是主机而非端口，仅向本服务精确 origin 发送。
   window.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {

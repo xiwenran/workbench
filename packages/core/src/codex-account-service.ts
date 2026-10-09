@@ -65,9 +65,9 @@ export class CodexAccountService {
       const a = r.account;
       this.#status.account = a ? { type: String(a.type), email: typeof a.email === 'string' ? a.email : null, planType: typeof a.planType === 'string' ? a.planType : null } : null;
       this.#status.requiresOpenaiAuth = typeof r.requiresOpenaiAuth === 'boolean' ? r.requiresOpenaiAuth : null;
-      this.#status.state = this.#pending ? 'logging-in' : !a ? 'signed-out' : a.type === 'chatgpt' ? 'ready' : 'unsupported-account';
+      this.#status.state = this.#pending ? 'logging-in' : !a ? 'signed-out' : ['chatgpt', 'apiKey'].includes(String(a.type)) ? 'ready' : 'unsupported-account';
       this.#status.error = undefined;
-      if (this.#status.state === 'ready') { await this.listModels(); await this.readRateLimits(); }
+      if (this.#status.state === 'ready') { await this.listModels(); if (a?.type === 'chatgpt') await this.readRateLimits(); else this.#status.rateLimits = []; }
       else { this.#status.models = []; this.#status.rateLimits = []; }
     } catch (error) {
       if (generation !== this.#generation) return this.readStatus();
@@ -82,6 +82,15 @@ export class CodexAccountService {
     this.#loginQueue = result.catch(() => undefined); return result;
   }
   startLogin(): Promise<{ loginId: string; authUrl: string }> { return this.#serialize(() => this.#startLogin()); }
+  loginApiKey(apiKey: string): Promise<CodexAccountStatus> {
+    return this.#serialize(async () => {
+      if (typeof apiKey !== 'string' || !apiKey.trim() || apiKey.length > 8192) throw new Error('API key 无效');
+      if (this.#pending) await this.#cancelLogin(this.#pending.loginId);
+      ++this.#generation;
+      await this.client.request('account/login/start', { type: 'apiKey', apiKey: apiKey.trim() });
+      return this.refresh();
+    });
+  }
   async #startLogin(): Promise<{ loginId: string; authUrl: string }> {
     if (this.#pending) await this.#cancelLogin(this.#pending.loginId);
     const generation = ++this.#generation;
@@ -125,7 +134,10 @@ export class CodexAccountService {
         if (typeof m.id !== 'string' || typeof m.model !== 'string') continue;
         models.push({ id: m.id, model: m.model, displayName: typeof m.displayName === 'string' ? m.displayName : m.model, isDefault: m.isDefault === true,
           defaultReasoningEffort: typeof m.defaultReasoningEffort === 'string' ? m.defaultReasoningEffort : null,
-          supportedReasoningEfforts: Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.flatMap((e) => e && typeof e === 'object' && typeof e.reasoningEffort === 'string' ? [e.reasoningEffort] : []) : [] });
+          supportedReasoningEfforts: Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.flatMap((e) => e && typeof e === 'object' && typeof e.reasoningEffort === 'string' ? [e.reasoningEffort] : []) : [],
+          inputModalities: Array.isArray(m.inputModalities) ? m.inputModalities.filter((v): v is string => typeof v === 'string') : ['text', 'image'],
+          serviceTiers: Array.isArray(m.serviceTiers) ? m.serviceTiers.flatMap((v) => v && typeof v === 'object' && typeof v.id === 'string' && typeof v.name === 'string' ? [{ id: v.id, name: v.name, ...(typeof v.description === 'string' ? { description: v.description } : {}) }] : []) : [],
+          defaultServiceTier: typeof m.defaultServiceTier === 'string' ? m.defaultServiceTier : null });
       }
       cursor = r.nextCursor ?? undefined;
       if (cursor && cursors.has(cursor)) throw new Error('模型分页游标重复');
@@ -148,7 +160,7 @@ export class CodexAccountService {
     const p = override ?? this.#status.preference;
     const m = p ? this.#status.models.find((m) => m.model === p.model) : this.#status.models.find((m) => m.isDefault);
     const effort = p?.effort ?? m?.defaultReasoningEffort;
-    if (!m || !effort || !m.supportedReasoningEfforts.includes(effort)) throw new Error('当前账户不支持已保存的模型或思考强度，请重新选择');
+    if (!m || !effort || !(m.supportedReasoningEfforts.includes(effort) || !m.supportedReasoningEfforts.length && m.defaultReasoningEffort === effort)) throw new Error('当前账户不支持已保存的模型或思考强度，请重新选择');
     return { model: m.model, effort };
   }
   async readRateLimits(): Promise<CodexRateLimitBucket[]> {

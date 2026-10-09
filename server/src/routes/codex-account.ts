@@ -25,6 +25,11 @@ export function createCodexAccountRouter(service: CodexAccountService | undefine
     await next();
   });
   app.post("/codex/account/login", async (c) => c.json(await service!.startLogin()));
+  app.post("/codex/account/api-key", async (c) => {
+    const body = await c.req.json();
+    if (typeof body.apiKey !== "string") return c.json({ error: "请输入 API key" }, 400);
+    return c.json(await service!.loginApiKey(body.apiKey));
+  });
   app.post("/codex/account/cancel", async (c) => {
     let body: unknown;
     try { body = await c.req.json(); } catch { return c.json({ error: "登录请求必须是有效 JSON" }, 400); }
