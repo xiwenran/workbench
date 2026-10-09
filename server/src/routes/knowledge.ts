@@ -28,6 +28,12 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     const input: unknown = await c.req.json().catch(() => { throw new KnowledgeSaveError("保存请求必须为 JSON 对象", "INVALID_SAVE_REQUEST"); });
     return c.json(operation === "preview" ? await saver.preview(input) : await saver.confirm(input));
   }));
+  for (const operation of ["preview", "confirm"] as const) app.post(`/knowledge/moc/${operation}`, checked(async (c) => {
+    if (!saver) throw new KnowledgeSaveError("知识页保存服务不可用", "SAVE_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("导航页操作不接受额外范围参数", "INVALID_MOC_REQUEST");
+    const input: unknown = await c.req.json().catch(() => { throw new KnowledgeSaveError("请求必须为 JSON 对象", "INVALID_MOC_REQUEST"); });
+    return c.json(operation === "preview" ? await saver.previewMoc(input) : await saver.confirmMoc(input));
+  }));
   for (const operation of ["plan", "create"] as const) app.post(`/knowledge/initialize/${operation}`, checked(async (c) => {
     let input: unknown;
     try { input = await c.req.json(); } catch { throw new KnowledgeLibraryError("新库参数必须为 JSON 对象", "INVALID_INITIALIZATION"); }

@@ -11,6 +11,29 @@ import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packag
 import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
 import { KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent } from "../../../packages/core/src/project-content-store.js";
+import { createHash } from "node:crypto";
+
+test("MOC API 本机会话防护、真实源校验及独立预览确认", async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-moc-api-"))); const root = path.join(temp, "vault");
+  await fs.mkdir(path.join(root, "项目", "样本"), { recursive: true });
+  const library = new KnowledgeLibrary(path.join(temp, "app")); await library.register({ root, allowedDirectories: ["项目/样本"], enabled: true, readonly: true });
+  const source = "# 已有真实知识页\n"; await fs.writeFile(path.join(root, "项目/样本/页.md"), source); await fs.writeFile(path.join(root, "项目/样本/MOC.md"), "# 导航\n");
+  const saver = new KnowledgeSaveService(library, async () => { throw new Error("MOC 不读会话草稿"); });
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const input = { sourcePath: "项目/样本/页.md", expectedSourceSha: createHash("sha256").update(source).digest("hex"), mocPath: "项目/样本/MOC.md" };
+  const req = (operation: string, body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/moc/${operation}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+  assert.equal((await app.request("http://localhost/knowledge/moc/preview", { method: "POST", body: JSON.stringify(input) })).status, 401);
+  assert.equal((await req("preview", input, { origin: "https://other.example" })).status, 403);
+  assert.equal((await req("preview", input, {}, "?root=/other")).status, 400);
+  assert.equal((await req("preview", { ...input, text: "任意正文" })).status, 400);
+  const response = await req("preview", input); assert.equal(response.status, 200); const preview = await response.json();
+  assert.equal(preview.sourcePath, input.sourcePath); assert.equal(await fs.readFile(path.join(root, input.mocPath), "utf8"), "# 导航\n");
+  const confirmation = { previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true };
+  assert.equal((await req("confirm", { ...confirmation, confirmed: false })).status, 400);
+  assert.equal((await req("confirm", confirmation)).status, 200); assert.equal((await req("confirm", confirmation)).status, 409);
+  assert.equal((await (await req("preview", input)).json()).status, "already_linked");
+});
 
 test("新页保存API鉴权、来源与字段限制；预览零目标写入、单次确认只创建隔离页", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-save-api-")));

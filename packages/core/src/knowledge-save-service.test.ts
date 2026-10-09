@@ -23,6 +23,63 @@ async function fixture() {
 const confirmation = (preview: Awaited<ReturnType<KnowledgeSaveService["preview"]>>) => ({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true as const });
 const code = (expected: string) => (error: unknown) => !!error && typeof error === "object" && (error as { code: string }).code === expected;
 
+async function mocFixture(content = "# 项目\n\n## 延伸阅读\n") {
+  const f = await fixture(); const saved = await f.service.confirm(confirmation(await f.service.preview(f.input)));
+  const mocPath = "项目/样本/MOC.md"; const mocFile = path.join(f.root, mocPath);
+  await fs.writeFile(mocFile, content);
+  return { ...f, saved, mocFile, content, request: { sourcePath: saved.path, expectedSourceSha: saved.sha256, mocPath } };
+}
+test("MOC 预览零写入、完整路径补链真实末尾追加，原字节保留和一次确认", async () => {
+  for (const content of ["\uFEFF# 项目\r\n\r\n## 延伸阅读\r\n", "# 项目\n已有原文", "---\ntitle: 示例\n---\n# 项目\n\n```md\n## 延伸阅读\n[[项目/样本/知识页]]\n```\n"]) {
+    const f = await mocFixture(content); const original = await fs.readFile(f.mocFile);
+    const p = await f.service.previewMoc(f.request); assert.equal(p.status, "preview"); if (p.status !== "preview") throw new Error("未生成预览");
+    assert.deepEqual(await fs.readFile(f.mocFile), original); assert.match(p.addedContent, /- \[\[项目\/样本\/知识页\]\]/);
+    if (!content.includes("\r\n")) assert.match(p.addedContent, /## 延伸阅读/);
+    const result = await f.service.confirmMoc(confirmation(p)); assert.equal(result.status, "saved");
+    const raw = await fs.readFile(f.mocFile); assert.deepEqual(raw.subarray(0, original.length), original);
+    assert.equal(raw.toString("utf8"), p.content); assert.equal(createHash("sha256").update(raw).digest("hex"), result.sha256);
+    await assert.rejects(f.service.confirmMoc(confirmation(p)), code("PREVIEW_UNAVAILABLE"));
+    assert.equal((await f.service.previewMoc(f.request)).status, "already_linked");
+  }
+});
+test("MOC alias 去重忽略文档头和代码；非末尾/重复/未闭合结构拒绝", async () => {
+  const duplicate = await mocFixture("# 项目\n## 延伸阅读\n- [[项目/样本/知识页|示例别名]]\n");
+  assert.equal((await duplicate.service.previewMoc(duplicate.request)).status, "already_linked");
+  for (const content of ["## 延伸阅读\n## 其他\n", "## 延伸阅读\n# 新主题\n", "## 延伸阅读\n## 延伸阅读\n", "```md\n示例", "---\ntitle: 未闭合", "## 延伸阅读\n标题\n===\n"]) {
+    const f = await mocFixture(content); await assert.rejects(f.service.previewMoc(f.request), code("MOC_STRUCTURE_UNSUPPORTED")); assert.equal(await fs.readFile(f.mocFile, "utf8"), content);
+  }
+  const f = await mocFixture("---\nrelated: '[[项目/样本/知识页]]'\n---\n## 延伸阅读\n`[[项目/样本/知识页]]`\n");
+  assert.equal((await f.service.previewMoc(f.request)).status, "preview");
+  for (const content of ["## 延伸阅读\n``示例 ` [[项目/样本/知识页]] 内容``\n", "## 延伸阅读\n`示例\n[[项目/样本/知识页]]\n代码`\n"]) {
+    const sample = await mocFixture(content); assert.equal((await sample.service.previewMoc(sample.request)).status, "preview");
+  }
+  const extension = await mocFixture("## 延伸阅读\n[[项目/样本/知识页.md|别名]]\n");
+  assert.equal((await extension.service.previewMoc(extension.request)).status, "already_linked");
+  const comment = await mocFixture("# 项目\n<!--\n## 延伸阅读\n[[项目/样本/知识页]]\n-->\n");
+  const commentPreview = await comment.service.previewMoc(comment.request); assert.equal(commentPreview.status, "preview");
+  if (commentPreview.status === "preview") assert.match(commentPreview.addedContent, /## 延伸阅读/);
+});
+test("MOC 注入/跨项目/越界/缺页拒绝，源或导航页变化/撤销/过期拒绝旧确认", async () => {
+  const f = await mocFixture();
+  for (const sourcePath of ["项目/别的/页.md", "项目/样本/../页.md", "项目/样本/页]]\n注入.md", "项目/样本/页|别名.md", "项目/样本/页#节.md", "项目/样本/页[名].md"]) await assert.rejects(f.service.previewMoc({ ...f.request, sourcePath }));
+  for (const mocPath of ["MOC.md", "项目/其他/MOC.md", "项目/样本/README.md", "项目/样本/子目录/MOC.md"]) await assert.rejects(f.service.previewMoc({ ...f.request, mocPath }));
+  await assert.rejects(f.service.previewMoc({ ...f.request, expectedSourceSha: "a".repeat(64) }), code("SOURCE_CHANGED"));
+  await assert.rejects(f.service.previewMoc({ ...f.request, content: "客户端正文" }), code("INVALID_SAVE_REQUEST"));
+  for (const change of ["source", "moc", "connection", "expired"] as const) {
+    const x = await mocFixture(); let now = 100; const service = new KnowledgeSaveService(x.library, x.resolver, () => now);
+    const p = await service.previewMoc(x.request); if (p.status !== "preview") throw new Error("缺预览");
+    if (change === "source") await fs.writeFile(x.saved.target, "源已变化");
+    if (change === "moc") await fs.appendFile(x.mocFile, "其他程序写入");
+    if (change === "connection") await x.library.remove();
+    if (change === "expired") now += KNOWLEDGE_SAVE_TTL_MS;
+    await assert.rejects(service.confirmMoc(confirmation(p)), code(change === "source" ? "SOURCE_CHANGED" : change === "moc" ? "TARGET_CHANGED" : change === "connection" ? "CONNECTION_CHANGED" : "PREVIEW_CHANGED"));
+    await assert.rejects(service.confirmMoc(confirmation(p)), code("PREVIEW_UNAVAILABLE"));
+  }
+  const missing = await fixture(); const saved = await missing.service.confirm(confirmation(await missing.service.preview(missing.input)));
+  await assert.rejects(missing.service.previewMoc({ sourcePath: saved.path, expectedSourceSha: saved.sha256, mocPath: "项目/样本/MOC.md" }), code("PATH_MISSING"));
+  assert.equal(await fs.readFile(saved.target, "utf8"), saved.content);
+});
+
 test("预览目标零写入、正文完整；明确确认只新建一页并读回，连接仍只读", async () => {
   const f = await fixture(); const before = await fs.readdir(path.join(f.root, "项目", "样本"));
   const preview = await f.service.preview(f.input);

@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { KnowledgeLibrary, KnowledgeLibraryError, KNOWLEDGE_LIMITS, type KnowledgeConnection, type KnowledgeCreateTarget, type KnowledgeAppendTarget } from "./knowledge-library.js";
 import { getProjectContent } from "./project-content-store.js";
+import MarkdownIt from "markdown-it";
 
 // 参考 obsidian-capture 的 create_only 确认合同。图言自带单页执行器，不运行原 CLI，
 // 不接完整摄入、current 区、目录初始化或其他页面/索引更新。
@@ -11,6 +12,8 @@ export const KNOWLEDGE_SAVE_VERSION = "tuyan-single-page-v2";
 export const KNOWLEDGE_SAVE_TTL_MS = 10 * 60 * 1000;
 export interface KnowledgeSaveInput { projectId: string; contentId: string; targetPath: string; operation: "create_only" | "append" }
 export interface KnowledgeSaveConfirmInput { previewId: string; expectedPreviewHash: string; confirmed: true }
+export interface KnowledgeMocInput { sourcePath: string; expectedSourceSha: string; mocPath: string }
+export type KnowledgeMocPreview = { status: "already_linked"; sourcePath: string; targetPath: string } | (KnowledgeSavePreview & { status: "preview"; sourcePath: string });
 export interface KnowledgeSavePreview {
   previewId: string; previewHash: string; expiresAt: number; targetPath: string; target: string;
   title: string; content: string; diff: string; bytes: number; sha256: string; sourceSha256: string;
@@ -23,7 +26,7 @@ export class KnowledgeSaveError extends Error {
     readonly partialCreatedPaths: string[] = [], readonly target?: string, readonly stage?: "not_written" | "partial" | "created_unverified" | "append_partial" | "appended_unverified") { super(message); }
 }
 type ProjectResolver = (id: string) => Promise<{ path: string; status?: string }>;
-type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview };
+type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; mocSource?: KnowledgeAppendTarget };
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const fail = (message: string, code: string, status: 400 | 403 | 409 | 413 | 500 = 400): never => { throw new KnowledgeSaveError(message, code, status); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -32,6 +35,34 @@ function fields(input: unknown, keys: string[]): Record<string, unknown> {
   return input as Record<string, unknown>;
 }
 function sameIdentity(a: { dev: number; ino: number }, b: { dev: number; ino: number }) { return a.dev === b.dev && a.ino === b.ino; }
+
+// 只提取正文，忽略 frontmatter 和代码围栏中的示例。无法确认结构时拒绝追加。
+function mocBody(content: string): { text: string; headings: { level: number; title: string; index: number }[] } {
+  const lines = content.replace(/^\uFEFF/, "").split(/\r?\n/); const body: string[] = [];
+  let index = 0;
+  if (lines[0] === "---") { index = lines.findIndex((line, n) => n > 0 && /^(---|\.\.\.)$/.test(line)); if (index < 0) return fail("MOC 文档头未闭合，请手动处理", "MOC_STRUCTURE_UNSUPPORTED"); index++; }
+  let fence: { char: string; length: number } | undefined;
+  for (; index < lines.length; index++) {
+    const line = lines[index]!; const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) { if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = undefined; continue; }
+    if (marker) { fence = { char: marker[1]![0]!, length: marker[1]!.length }; continue; }
+    body.push(line);
+  }
+  if (fence) return fail("MOC 代码围栏未闭合，请手动处理", "MOC_STRUCTURE_UNSUPPORTED");
+  type Token = { type: string; tag: string; content: string; children?: Token[]; map?: [number, number] };
+  const markdown = body.join("\n");
+  if ([...markdown.matchAll(/<!--[\s\S]*?-->|<!--/g)].some((match) => match[0] === "<!--")) return fail("MOC 注释未闭合，请手动处理", "MOC_STRUCTURE_UNSUPPORTED");
+  const parser = new MarkdownIt({ html: true }) as unknown as { parse(value: string, env: object): Token[] };
+  const tokens = parser.parse(markdown, {});
+  const headings: { level: number; title: string; index: number }[] = [];
+  const visible: string[] = [];
+  for (let n = 0; n < tokens.length; n++) {
+    const token = tokens[n]!;
+    if (token.type === "heading_open") headings.push({ level: Number(token.tag.slice(1)), title: tokens[n + 1]?.content.trim() ?? "", index: token.map?.[0] ?? n });
+    if (token.type === "inline") visible.push((token.children ?? []).map((child) => child.type === "text" ? child.content : "\n").join(""));
+  }
+  return { text: visible.join("\n"), headings };
+}
 
 /** 只有宿主显式确认接口可调用；不作为模型工具注册。预览仅保留内存并一次消费。 */
 export class KnowledgeSaveService {
@@ -90,7 +121,41 @@ export class KnowledgeSaveService {
     return { ...preview };
   }
   protected async writeContent(handle: FileHandle, content: string) { await handle.writeFile(content, "utf8"); await handle.sync(); }
+  async previewMoc(value: unknown): Promise<KnowledgeMocPreview> {
+    const body = fields(value, ["sourcePath", "expectedSourceSha", "mocPath"]);
+    if (typeof body.sourcePath !== "string" || typeof body.mocPath !== "string" || body.sourcePath.length > 500 || body.mocPath.length > 500 || typeof body.expectedSourceSha !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedSourceSha)) return fail("请选择已保存知识页和已有项目导航页", "INVALID_MOC_REQUEST");
+    // 字段只作待核实引用，链接正文全部由服务端生成。
+    if ([body.sourcePath, body.mocPath].some((value) => /[\x00-\x1f\x7f-\x9f\[\]()#|`<>\\*{}_!]/.test(value))) return fail("路径包含不能安全写入链接的字符", "INVALID_MOC_PATH");
+    const project = body.mocPath.match(/^(项目\/[^/]+)\/MOC\.md$/);
+    if (!project || !body.sourcePath.startsWith(project[1]! + "/") || body.sourcePath === body.mocPath) return fail("请选择同项目目录中的知识页和项目 MOC.md；根目录导航页不在本次范围", "MOC_PROJECT_MISMATCH");
+    const status = await this.library.status();
+    if (!status.connection?.enabled || !status.health.ok) return fail(status.health.error || "知识库连接不可用", "KNOWLEDGE_UNAVAILABLE", 403);
+    const connection = status.connection;
+    const source = await this.library.snapshotAppendTarget(body.sourcePath, connection);
+    if (hash(source.bytes) !== body.expectedSourceSha) return fail("已保存知识页已变化，请重新核对来源", "SOURCE_CHANGED", 409);
+    const original = await this.library.snapshotAppendTarget(body.mocPath, connection);
+    const bodyContent = mocBody(original.content); const linkTarget = source.path.replace(/\.md$/i, "");
+    if ([...bodyContent.text.matchAll(/\[\[([^\]\n]+)\]\]/g)].some((match) => match[1]!.split("|")[0]!.replace(/\.md$/i, "") === linkTarget)) return { status: "already_linked", sourcePath: source.path, targetPath: original.path };
+    const reading = bodyContent.headings.filter((entry) => entry.level === 2 && entry.title === "延伸阅读");
+    if (reading.length > 1 || (reading.length === 1 && bodyContent.headings.some((entry) => entry.index > reading[0]!.index && entry.level <= 2))) return fail("延伸阅读不是可安全末尾追加的章节，请手动处理导航页", "MOC_STRUCTURE_UNSUPPORTED");
+    const separator = /\n\r?\n$/.test(original.content) ? "" : original.content.endsWith("\n") ? "\n" : "\n\n";
+    const addedContent = separator + (reading.length ? "" : "## 延伸阅读\n\n") + `- [[${linkTarget}]]\n`;
+    const content = original.content + addedContent; const bytes = Buffer.byteLength(content);
+    if (bytes > KNOWLEDGE_LIMITS.fileBytes) return fail("导航页追加后超过 1 MiB 上限", "TARGET_TOO_LARGE", 413);
+    const details: KnowledgeSavePreview = { previewId: randomUUID(), previewHash: "", expiresAt: this.now() + KNOWLEDGE_SAVE_TTL_MS, targetPath: original.path, target: original.target, title: "加入项目导航页", content, originalContent: original.content, addedContent, bytes, sha256: hash(content), sourceSha256: hash(source.bytes), originalSha256: hash(original.bytes), operation: "append", version: KNOWLEDGE_SAVE_VERSION, diff: `--- ${original.path}\n+++ ${original.path}\n仅末尾追加：\n${addedContent.split("\n").map((line) => "+" + line).join("\n")}\n` };
+    details.previewHash = hash(JSON.stringify({ ...details, connection, sourcePath: source.path, sourceIdentity: source.identity, targetIdentity: original.identity, rootIdentity: original.rootIdentity, parentIdentity: original.parentIdentity }));
+    for (const [id, saved] of this.previews) if (saved.preview.expiresAt <= this.now()) this.previews.delete(id);
+    if (this.previews.size >= 32) return fail("待确认预览过多，请稍后重试", "PREVIEW_LIMIT", 409);
+    this.previews.set(details.previewId, { input: { projectId: "", contentId: "", targetPath: original.path, operation: "append" }, connection, location: original, sourcePath: source.target, sourceIdentity: source.identity, sourceBytes: source.bytes, original, preview: details, mocSource: source });
+    return { ...details, status: "preview", sourcePath: source.path };
+  }
+  confirmMoc(value: unknown): Promise<KnowledgeSaveResult> { return this.confirm(value, true); }
   private async assertSource(binding: Binding) {
+    if (binding.mocSource) {
+      const source = await this.library.snapshotAppendTarget(binding.mocSource.path, binding.connection);
+      if (!sameIdentity(source.identity, binding.sourceIdentity) || !sameIdentity(source.rootIdentity, binding.mocSource.rootIdentity) || !sameIdentity(source.parentIdentity, binding.mocSource.parentIdentity) || !source.bytes.equals(binding.sourceBytes) || hash(source.bytes) !== binding.preview.sourceSha256) return fail("源知识页已变化，请重新预览", "SOURCE_CHANGED", 409);
+      return;
+    }
     const source = await this.source(binding.input);
     if (source.sha256 !== binding.preview.sourceSha256 || !source.bytes.equals(binding.sourceBytes) || source.sourcePath !== binding.sourcePath || !sameIdentity(source.identity, binding.sourceIdentity)) return fail("源草稿已变化，请重新预览", "SOURCE_CHANGED", 409);
   }
@@ -111,11 +176,12 @@ export class KnowledgeSaveService {
       if (!sameIdentity(fresh.parentIdentity, binding.location.parentIdentity) || !sameIdentity(fresh.rootIdentity, binding.location.rootIdentity)) return fail("新页父目录已变化，请重新预览", "TARGET_CHANGED", 409);
     }
   }
-  async confirm(value: unknown): Promise<KnowledgeSaveResult> {
+  async confirm(value: unknown, moc = false): Promise<KnowledgeSaveResult> {
     const body = fields(value, ["previewId", "expectedPreviewHash", "confirmed"]);
     if (typeof body.previewId !== "string" || !uuid.test(body.previewId) || typeof body.expectedPreviewHash !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedPreviewHash) || body.confirmed !== true) return fail("需要明确确认这次单篇保存", "CONFIRMATION_REQUIRED");
     const binding = this.previews.get(body.previewId);
     if (!binding) return fail("预览已消费或不存在，请重新预览", "PREVIEW_UNAVAILABLE", 409);
+    if (Boolean(binding.mocSource) !== moc) return fail("预览与确认操作不匹配", "INVALID_SAVE_REQUEST");
     // 在首个 await 前消费。成功、失败或重复提交都不能再次执行同一预览。
     this.previews.delete(body.previewId);
     const preview = binding.preview;

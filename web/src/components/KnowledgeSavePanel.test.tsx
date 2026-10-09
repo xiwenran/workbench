@@ -12,6 +12,84 @@ import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.j
 import { KnowledgeSaveService, KnowledgeSaveError } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent, listProjectContents } from "../../../packages/core/src/project-content-store.js";
 
+test("MOC 可选流程显式预览确认，重复/缺页/结构失败保留知识页成功，实际追加读回", async () => {
+  const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-moc-component-"))); const project = path.join(temp, "project"); const vault = path.join(temp, "vault");
+  await fs.mkdir(project); await fs.mkdir(path.join(vault, "项目/样本"), { recursive: true });
+  const item = await saveProjectTextContent(project, { title: "MOC 合成草稿", text: "# 知识页\n\n隔离组件确认样本。" });
+  const mocFile = path.join(vault, "项目/样本/MOC.md"); await fs.writeFile(mocFile, "# 样本项目\n\n## 延伸阅读\n");
+  const library = new KnowledgeLibrary(path.join(temp, "app")); await library.register({ root: vault, allowedDirectories: ["项目/样本"], enabled: true, readonly: true });
+  const service = new KnowledgeSaveService(library, async () => ({ path: project })); let previews = 0; let confirms = 0; let failConfirm = false; let hideMoc = false;
+  knowledgeApi.status = () => library.status(); knowledgeApi.list = async (directory) => { const value = await library.list(directory); return hideMoc ? { ...value, entries: value.entries.filter((entry) => entry.name !== "MOC.md") } : value; };
+  knowledgeApi.previewSave = (input) => service.preview(input); knowledgeApi.confirmSave = (input) => service.confirm(input);
+  knowledgeApi.previewMoc = async (input) => { previews++; try { return await service.previewMoc(input); } catch (cause) { if (cause instanceof KnowledgeSaveError) throw new KnowledgeApiError(cause.message, cause.code, [], cause.target, cause.stage); throw cause; } };
+  knowledgeApi.confirmMoc = async (input) => { confirms++; if (failConfirm) throw new KnowledgeApiError("追加已执行但尚未核实", "READBACK_FAILED", [], mocFile, "appended_unverified"); return service.confirmMoc(input); };
+  projectContentApi.list = () => listProjectContents(project);
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  async function ready(predicate: () => boolean) { for (let n = 0; n < 100; n++) { if (predicate()) return; await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); }); } assert.fail(host.textContent!); }
+  async function click(text: string) { await act(async () => button(text).click()); await ready(() => !button("刷新项目草稿与目录").disabled); }
+  async function select(label: string, value: string) { const field = host.querySelector(`[aria-label="${label}"]`)!; await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === value)!.selected = true; field.dispatchEvent(new window.Event("change", { bubbles: true })); }); }
+  async function snapshot(name: string) {
+    const folder = path.resolve(".tmp/knowledge-moc-20261009/component"); await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
+  }
+  const savedVisible = () => !!host.querySelector('[aria-label="单篇知识页读回结果"]');
+  try {
+    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture" />)); await ready(() => !button("刷新项目草稿与目录").disabled);
+    assert.equal(host.querySelector('[aria-label="可选项目导航补链"]'), null);
+    await select("入库项目草稿", item.id); const field = host.querySelector('[aria-label="新知识页文件名"]') as HTMLInputElement; field.type = "text";
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "知识页.md"); field.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await click("预览这篇知识页"); await click("确认新建这一篇知识页"); assert.ok(savedVisible()); assert.equal(previews, 0); assert.equal(confirms, 0);
+    await snapshot("saved-before-moc"); await click("查看同项目已有导航页"); await select("项目导航页", "项目/样本/MOC.md");
+    await click("预览导航页新增链接"); assert.equal(confirms, 0); assert.equal(await fs.readFile(mocFile, "utf8"), "# 样本项目\n\n## 延伸阅读\n"); await snapshot("moc-preview");
+    failConfirm = true; await click("确认只追加这一条导航链接"); assert.ok(savedVisible()); assert.match(host.textContent!, /最终结果尚未核实/); await snapshot("moc-unverified");
+    failConfirm = false; await click("预览导航页新增链接"); await click("确认只追加这一条导航链接"); assert.ok(savedVisible()); assert.ok(host.querySelector('[aria-label="导航页读回结果"]')); assert.match(await fs.readFile(mocFile, "utf8"), /\[\[项目\/样本\/知识页\]\]/); await snapshot("moc-saved");
+    // 保留知识页成功，用跳过重置可选流程入口。
+    await click("刷新项目草稿与目录"); await select("入库项目草稿", item.id); await select("知识页保存方式", "append"); await select("已有知识页", "项目/样本/知识页.md"); await click("预览这篇知识页"); await click("确认只追加这一篇知识页");
+    await click("查看同项目已有导航页"); await select("项目导航页", "项目/样本/MOC.md"); await click("预览导航页新增链接"); assert.ok(savedVisible()); assert.match(host.textContent!, /已包含这篇知识页/); assert.equal(host.querySelector('[aria-label="导航补链预览"]'), null); await snapshot("moc-duplicate");
+    await fs.writeFile(mocFile, "## 延伸阅读\n## 其他章节\n"); await click("预览导航页新增链接"); assert.ok(savedVisible()); assert.match(host.textContent!, /请手动处理/); await snapshot("moc-unsupported");
+    await click("跳过本次导航补链"); assert.ok(savedVisible()); assert.match(host.textContent!, /已跳过/);
+    hideMoc = true; await click("刷新项目草稿与目录"); await select("入库项目草稿", item.id); await select("已有知识页", "项目/样本/知识页.md"); await click("预览这篇知识页"); await click("确认只追加这一篇知识页"); await click("查看同项目已有导航页"); assert.ok(savedVisible()); assert.match(host.textContent!, /没有已存在的导航页/); await snapshot("moc-missing");
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
+test("草稿交接核对项目、有效期和真实清单，无连接与异步过期结果不误选或自动写库", async () => {
+  const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
+  const item = { id: "handoff-draft", title: "交接样本", kind: "text" as const, tool: "创作会话", status: "draft" as const, path: "/fixture/project/content/items/handoff-draft.md", timestamp: 1 };
+  let connected = true; let present = true; let previews = 0; let confirms = 0; let contentReads = 0; const consumed: string[] = [];
+  let release: (() => void) | undefined; let gate: Promise<void> | undefined;
+  knowledgeApi.status = async () => ({ configured: connected, connection: connected ? { root: "/fixture/wiki", allowedDirectories: ["项目/样本"], enabled: true, readonly: true } : null, health: { ok: connected } });
+  knowledgeApi.list = async () => ({ entries: [], truncated: false });
+  projectContentApi.list = async () => { contentReads++; await gate; return present ? [item] : []; };
+  knowledgeApi.previewSave = async () => { previews++; throw new Error("不能自动预览"); };
+  knowledgeApi.confirmSave = async () => { confirms++; throw new Error("不能自动写库"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const render = async (requestId: string, projectId = "project", createdAt = Date.now()) => {
+    await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId={projectId} handoff={{ requestId, projectId: "project", contentId: item.id, createdAt }} onHandoffConsumed={(id) => consumed.push(id)} /></React.StrictMode>));
+  };
+  const selection = () => (host.querySelector('[aria-label="入库项目草稿"]') as HTMLSelectElement)?.value || "";
+  try {
+    await render("valid"); assert.equal(selection(), item.id); assert.deepEqual(consumed, ["valid"]);
+    await render("changed", "other"); assert.equal(selection(), ""); assert.match(host.textContent!, /项目已切换/);
+    await render("expired", "project", Date.now() - 11 * 60 * 1000); assert.equal(selection(), ""); assert.match(host.textContent!, /交接已过期/);
+    present = false; await render("missing"); assert.equal(selection(), ""); assert.match(host.textContent!, /草稿已不存在/);
+    connected = false; const before = contentReads; await render("disconnected"); assert.equal(contentReads, before); assert.equal(selection(), ""); assert.match(host.textContent!, /请先在设置中连接并启用知识库/); assert.doesNotMatch(host.textContent!, /保存未完成/);
+    connected = true; present = true; gate = new Promise<void>((resolve) => { release = resolve; }); await render("slow");
+    await render("new-project", "other"); await act(async () => release!()); gate = undefined;
+    assert.equal(selection(), ""); assert.match(host.textContent!, /项目已切换/); assert.ok(!consumed.includes("slow"));
+    assert.equal(previews, 0); assert.equal(confirms, 0); assert.equal(host.querySelector('[aria-label="单篇知识页保存预览"]'), null);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
 test("初始未登记与刷新未启用仅显示前置提示；不可预览确认，其他连接错误仍明确报错", async () => {
   const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
   let status: Awaited<ReturnType<typeof knowledgeApi.status>> = { configured: false, connection: null, health: { ok: false, code: "NOT_CONFIGURED", error: "尚未登记知识库" } };

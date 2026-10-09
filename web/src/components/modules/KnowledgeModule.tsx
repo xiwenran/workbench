@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { knowledgeApi, type KnowledgeWorkflowDocument, type KnowledgeWorkflowId, type KnowledgeWorkflowRule, type KnowledgeRuleCompanion } from "../../lib/knowledge-api.js";
 import { KnowledgeLibraryBrowser } from "../KnowledgeLibraryBrowser.js";
 import { KnowledgeInitializePanel } from "../KnowledgeInitializePanel.js";
-import { KnowledgeSavePanel } from "../KnowledgeSavePanel.js";
+import { KnowledgeSavePanel, type KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 import { conversationApi, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
 
-export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPreparation }: { onOpenSettings?: () => void; cwd?: string; projectId?: string; onPreparation?: (value: KnowledgePreparationHandoff) => void }) {
+export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPreparation, saveHandoff, onSaveHandoffConsumed }: { onOpenSettings?: () => void; cwd?: string; projectId?: string; onPreparation?: (value: KnowledgePreparationHandoff) => void; saveHandoff?: KnowledgeSaveHandoff | null; onSaveHandoffConsumed?: (requestId: string) => void }) {
   const [tab, setTab] = useState<"rules" | "read">("rules");
   const [rules, setRules] = useState<KnowledgeWorkflowRule[] | null>(null);
   const [companion, setCompanion] = useState<KnowledgeRuleCompanion | null>(null);
@@ -68,7 +68,7 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
       {tab === "rules" ? <section aria-label="知识规则与流程">
         <p>复用本机原规则，查看用途、来源与当前版本。读取规则仅展示内容，未执行其中的脚本。</p>
         <p className="muted">在授权目录内阅读，进入会话准备草稿；手动保存到项目后，可在下方确认新建一篇知识页。完整资料入库、沉淀和主动发现仍待接入。</p>
-        <KnowledgeSavePanel key={projectId} projectId={projectId} />
+        <KnowledgeSavePanel key={projectId} projectId={projectId} handoff={saveHandoff} onHandoffConsumed={onSaveHandoffConsumed} />
         <KnowledgeInitializePanel />
         <button className="ghost-button" disabled={busy} onClick={() => void load(list)}>刷新规则来源</button>
         {busy && <p role="status">正在读取规则…</p>}

@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { knowledgeApi, KnowledgeApiError } from "./knowledge-api.js";
 
+test("MOC API 只发送待核实源路径摘要、具体导航页及一次确认", async () => {
+  const original = globalThis.fetch; const calls: { url: string; init?: RequestInit }[] = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); return new Response("{}", { status: 200 }); };
+  try {
+    const input = { sourcePath: "项目/样本/页.md", expectedSourceSha: "a".repeat(64), mocPath: "项目/样本/MOC.md" };
+    const confirm = { previewId: "id", expectedPreviewHash: "b".repeat(64), confirmed: true as const };
+    await knowledgeApi.previewMoc(input); await knowledgeApi.confirmMoc(confirm);
+    assert.deepEqual(calls.map((call) => [call.url, call.init?.method, call.init?.body]), [["/api/knowledge/moc/preview", "POST", JSON.stringify(input)], ["/api/knowledge/moc/confirm", "POST", JSON.stringify(confirm)]]);
+  } finally { globalThis.fetch = original; }
+});
+
 test("知识库 API 保留显式范围、只读标记、查询编码与错误码", async () => {
   const original = globalThis.fetch;
   const calls: Array<[string, RequestInit | undefined]> = [];

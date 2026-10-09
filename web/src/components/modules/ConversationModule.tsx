@@ -83,7 +83,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onContinueKnowledgeSave }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
@@ -93,8 +93,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onPreparationConsumed?: (requestId: string) => void;
   onActivate?: () => void;
   onSelectProject?: (projectId: string) => void;
+  onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
+  const [savedKnowledgeDraft, setSavedKnowledgeDraft] = useState<(import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff & { threadId: string }) | null>(null);
   const [cwd, setCwd] = useState(() => bootstrap?.settings.projectRoot || "");
   const [sourceView, setSourceView] = useState<SourceCodexSession | null>(null);
   const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null);
@@ -598,6 +600,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setSavingItemData(null);
       setSaveTitle("");
       setNotice(preparation ? "已手动保存到项目草稿，可到知识管理预览并确认入库；知识库尚未写入。" : "已保存到成品库");
+      setSavedKnowledgeDraft(preparation ? { requestId: crypto.randomUUID(), projectId: saveProject.id, contentId: confirmed.id, createdAt: Date.now(), threadId } : null);
     } catch (cause) { setError(conversationError(cause)); }
     finally { saveLock.current = false; setSaveBusy(false); }
   }
@@ -698,6 +701,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span title={preparation.rule.path}>只读准备 · 草稿尚未入库 · 流程来源：{preparation.rule.name}</span></div>}
+      {savedKnowledgeDraft && onContinueKnowledgeSave && preparation && savedKnowledgeDraft.threadId === threadId && <div className="conversation__notice">
+        {savedKnowledgeDraft.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目继续保存知识页。</span> : <button className="ghost-button" onClick={() => {
+          if (Date.now() - savedKnowledgeDraft.createdAt > 10 * 60 * 1000) { setNotice("草稿交接已过期，请到知识管理重新选择草稿。"); setSavedKnowledgeDraft(null); return; }
+          onContinueKnowledgeSave(savedKnowledgeDraft); setSavedKnowledgeDraft(null);
+        }}>继续保存到知识库</button>}
+      </div>}
       <div className="conversation__messages" aria-live="polite">
         {threadLoading && <p className="conversation__load-state" role="status">正在读取会话…</p>}
         {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}

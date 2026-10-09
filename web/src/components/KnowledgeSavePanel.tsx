@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { KnowledgeApiError, knowledgeApi, type KnowledgeSavePreview, type KnowledgeSaveResult } from "../lib/knowledge-api.js";
+import { KnowledgeApiError, knowledgeApi, type KnowledgeSavePreview, type KnowledgeSaveResult, type KnowledgeMocPreview } from "../lib/knowledge-api.js";
 import { projectContentApi, type ProjectContentItem } from "../lib/project-content-api.js";
 
-export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
+export interface KnowledgeSaveHandoff { requestId: string; projectId: string; contentId: string; createdAt: number }
+export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { projectId: string; handoff?: KnowledgeSaveHandoff | null; onHandoffConsumed?: (requestId: string) => void }) {
   const [contents, setContents] = useState<ProjectContentItem[]>([]);
   const [contentId, setContentId] = useState("");
   const [directories, setDirectories] = useState<string[]>([]);
@@ -14,13 +15,30 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<KnowledgeSavePreview | null>(null);
   const [result, setResult] = useState<KnowledgeSaveResult | null>(null);
+  const [mocPaths, setMocPaths] = useState<string[] | null>(null);
+  const [mocPath, setMocPath] = useState("");
+  const [mocPreview, setMocPreview] = useState<Extract<KnowledgeMocPreview, { status: "preview" }> | null>(null);
+  const [mocResult, setMocResult] = useState<KnowledgeSaveResult | null>(null);
+  const [mocNotice, setMocNotice] = useState("");
+  const [mocFailure, setMocFailure] = useState<KnowledgeApiError | null>(null);
   const [error, setError] = useState("");
   const [connectionNotice, setConnectionNotice] = useState("");
   const [partial, setPartial] = useState<string[]>([]);
   const [saveFailure, setSaveFailure] = useState<KnowledgeApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true); const lock = useRef(false); const revision = useRef(0);
-  function clear() { ++revision.current; setPreview(null); setResult(null); setError(""); setPartial([]); setSaveFailure(null); }
+  // 父组件消费交接后清空参数，保持请求身份，避免重新加载把已选草稿清空。
+  const lastHandoffId = useRef("");
+  if (handoff) lastHandoffId.current = handoff.requestId;
+  function clearMoc() { setMocPaths(null); setMocPath(""); setMocPreview(null); setMocResult(null); setMocNotice(""); setMocFailure(null); }
+  function clear() { ++revision.current; setPreview(null); setResult(null); setError(""); setPartial([]); setSaveFailure(null); clearMoc(); }
+  async function runMoc(action: (id: number) => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true; const id = ++revision.current; setBusy(true); setMocNotice(""); setMocFailure(null);
+    try { await action(id); }
+    catch (cause) { if (current(id)) { setMocPreview(null); setMocNotice(cause instanceof Error ? cause.message : String(cause)); setMocFailure(cause instanceof KnowledgeApiError ? cause : null); } }
+    finally { lock.current = false; if (mounted.current) setBusy(false); }
+  }
   async function run(action: (id: number) => Promise<void>) {
     if (lock.current) return;
     lock.current = true; const id = ++revision.current; setBusy(true); setError(""); setPartial([]); setSaveFailure(null);
@@ -36,8 +54,11 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
     setDirectory(target); setChildren(listed.entries.filter((entry) => entry.type === "directory").map((entry) => entry.path));
     setFiles(listed.entries.filter((entry) => entry.type === "file").map((entry) => entry.path)); setExistingPath("");
   }
-  async function refresh(id: number) {
+  async function refresh(id: number, incoming?: KnowledgeSaveHandoff | null) {
+    clearMoc();
     setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setExistingPath(""); setContentId(""); setConnectionNotice("");
+    if (incoming && incoming.projectId !== projectId) throw new Error("项目已切换，请回到原项目重新选择草稿。");
+    if (incoming && (Date.now() - incoming.createdAt > 10 * 60 * 1000 || incoming.createdAt > Date.now())) throw new Error("草稿交接已过期，请重新选择项目草稿。");
     const status = await knowledgeApi.status();
     if (!current(id)) return;
     if ((!status.configured && status.connection === null) || (status.connection && !status.connection.enabled)) {
@@ -48,19 +69,25 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
     const items = await projectContentApi.list(projectId);
     if (!current(id)) return;
     setContents(items.filter((item) => item.kind === "text" && item.tool === "创作会话"));
+    if (incoming && !items.some((item) => item.id === incoming.contentId && item.kind === "text" && item.tool === "创作会话")) throw new Error("交接草稿已不存在或不再是会话文字，请重新选择草稿。");
     setDirectories(status.connection.allowedDirectories);
     await folder(status.connection.allowedDirectories[0]!, id);
+    if (incoming && current(id)) {
+      if (Date.now() - incoming.createdAt > 10 * 60 * 1000) throw new Error("草稿交接已过期，请重新选择项目草稿。");
+      setContentId(incoming.contentId);
+    }
   }
   useEffect(() => {
     mounted.current = true;
+    const incoming = handoff;
     const id = ++revision.current;
     if (projectId) {
       setBusy(true); setError("");
-      void refresh(id).catch((cause) => { if (current(id)) setError(cause instanceof Error ? cause.message : String(cause)); })
-        .finally(() => { if (current(id)) setBusy(false); });
+      void refresh(id, incoming).catch((cause) => { if (current(id)) setError(cause instanceof Error ? cause.message : String(cause)); })
+        .finally(() => { if (current(id)) { setBusy(false); if (incoming) onHandoffConsumed?.(incoming.requestId); } });
     }
     return () => { mounted.current = false; ++revision.current; };
-  }, [projectId]);
+  }, [projectId, handoff?.requestId ?? lastHandoffId.current]);
   const targetPath = operation === "append" ? existingPath : directory === "." ? name : `${directory}/${name}`;
   const authorizedRoot = directories.filter((allowed) => allowed === "." || directory === allowed || directory.startsWith(allowed + "/"))
     .sort((a, b) => b.length - a.length)[0] ?? "";
@@ -69,7 +96,7 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
   return <section className="knowledge-library-panel" aria-label="草稿确认入库">
     <h4>把项目草稿存为知识页</h4>
     <p>先在创作会话手动保存草稿，再选择保存位置，预览完整正文后确认这一篇。</p>
-    <p className="muted">{operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 目录和索引保持原样；完整沉淀流程仍待接入。</p>
+    <p className="muted">{operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页；完整沉淀流程仍待接入。</p>
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个图言项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
@@ -87,6 +114,7 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
       </div>}
       {operation === "append" ? <label className="field-label">已有知识页<select aria-label="已有知识页" value={existingPath} disabled={busy} onChange={(event) => { clear(); setExistingPath(event.target.value); }}><option value="">选择当前目录中的知识页</option>{files.map((entry) => <option key={entry} value={entry}>{entry.split("/").at(-1)}</option>)}</select></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
       <button className="ghost-button" disabled={busy || !contentId || !directory || (operation === "append" ? !existingPath : !name.endsWith(".md") || /[/\\]/.test(name))} onClick={() => void run(async (id) => {
+        clearMoc();
         setPreview(null); setResult(null);
         const value = await knowledgeApi.previewSave({ projectId, contentId, targetPath, operation });
         if (current(id)) setPreview(value);
@@ -108,5 +136,40 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
       <button className="ghost-button" disabled={busy} onClick={clear}>取消本次入库</button>
     </section>}
     {result && <section className="knowledge-library-panel__preview" aria-label="单篇知识页读回结果"><p role="status">知识页已{result.operation === "append" ? "追加" : "新建"}并读回核对：{result.target}</p><pre><code>{result.content}</code></pre><p className="muted">{result.bytes} 字节 · SHA-256：{result.sha256}</p></section>}
+    {result && <section className="knowledge-library-panel__preview" aria-label="可选项目导航补链">
+      <h4>加入已有项目导航页（可跳过）</h4>
+      <p>知识页已保存。本步仅在同项目已有 MOC.md 的末尾补一条链接，预览后再确认。</p>
+      <p className="muted">来源：{result.path}</p>
+      {!mocPaths && !mocResult && <button className="ghost-button" disabled={busy} onClick={() => void runMoc(async (id) => {
+        const project = result.path.match(/^(项目\/[^/]+)\//);
+        if (!project) throw new Error("这篇知识页不在项目目录内，可跳过导航补链。");
+        const listed = await knowledgeApi.list(project[1]!);
+        if (!current(id)) return;
+        if (listed.truncated) throw new Error("项目目录清单已截断，请手动核对导航页。");
+        const paths = listed.entries.filter((entry) => entry.type === "file" && entry.path === `${project[1]}/MOC.md`).map((entry) => entry.path);
+        setMocPaths(paths); if (!paths.length) setMocNotice("该项目没有已存在的导航页，可跳过；本次不会创建 MOC.md。");
+      })}>查看同项目已有导航页</button>}
+      {!!mocPaths?.length && !mocResult && <>
+        <label className="field-label">项目导航页<select aria-label="项目导航页" value={mocPath} disabled={busy} onChange={(event) => { ++revision.current; setMocPath(event.target.value); setMocPreview(null); setMocNotice(""); setMocFailure(null); }}><option value="">选择已有项目 MOC.md</option>{mocPaths.map((entry) => <option key={entry} value={entry}>{entry}</option>)}</select></label>
+        <button className="ghost-button" disabled={busy || !mocPath} onClick={() => void runMoc(async (id) => {
+          setMocPreview(null);
+          const value = await knowledgeApi.previewMoc({ sourcePath: result.path, expectedSourceSha: result.sha256, mocPath });
+          if (!current(id)) return;
+          if (value.status === "already_linked") setMocNotice("导航页已包含这篇知识页的链接，本次没有写入。");
+          else setMocPreview(value);
+        })}>预览导航页新增链接</button>
+      </>}
+      {mocPreview && <div aria-label="导航补链预览"><p>来源：{mocPreview.sourcePath}</p><p>本次仅追加：{mocPreview.target}</p><pre><code>{mocPreview.addedContent}</code></pre><details><summary>查看完整导航页与差异</summary><pre><code>{mocPreview.content}</code></pre><pre><code>{mocPreview.diff}</code></pre></details>
+        <button className="ghost-button" disabled={busy} onClick={() => void runMoc(async (id) => {
+          const value = mocPreview; setMocPreview(null);
+          const saved = await knowledgeApi.confirmMoc({ previewId: value.previewId, expectedPreviewHash: value.previewHash, confirmed: true });
+          if (current(id)) setMocResult(saved);
+        })}>确认只追加这一条导航链接</button>
+      </div>}
+      {!mocResult && <button className="ghost-button" disabled={busy} onClick={() => { ++revision.current; clearMoc(); setMocPaths([]); setMocNotice("已跳过导航补链，知识页保存结果保留。"); }}>跳过本次导航补链</button>}
+      {mocNotice && <p role={mocFailure ? "alert" : "status"}>导航补链：{mocNotice} 知识页保存结果保留。</p>}
+      {mocFailure?.target && <p role="alert">导航页：{mocFailure.target}。{mocFailure.stage === "append_partial" ? "可能已追加部分内容，请核对文件。" : mocFailure.stage === "appended_unverified" ? "追加已执行，最终结果尚未核实，请核对文件。" : "本次未确认补链完成。"}</p>}
+      {mocResult && <div aria-label="导航页读回结果"><p role="status">项目导航页已追加并读回核对：{mocResult.target}</p><p className="muted">{mocResult.bytes} 字节 · SHA-256：{mocResult.sha256}</p><details><summary>查看导航页读回正文</summary><pre><code>{mocResult.content}</code></pre></details></div>}
+    </section>}
   </section>;
 }

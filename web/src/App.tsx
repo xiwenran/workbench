@@ -1,4 +1,5 @@
 import { startTransition, useEffect, useRef, useState } from "react";
+import type { KnowledgeSaveHandoff } from "./components/KnowledgeSavePanel.js";
 
 import type {
   AppSettings,
@@ -80,6 +81,7 @@ export function App() {
   const [textNavOpen, setTextNavOpen] = useState(false);
   const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [knowledgePreparation, setKnowledgePreparation] = useState<KnowledgePreparationHandoff | null>(null);
+  const [knowledgeSaveHandoff, setKnowledgeSaveHandoff] = useState<KnowledgeSaveHandoff | null>(null);
   const [skillConfigurationRevision, setSkillConfigurationRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
@@ -897,7 +899,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} />
+          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onContinueKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setActiveModule("knowledge"); }} />
         </div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
           {activeModule === "skills" && (
@@ -910,7 +912,7 @@ export function App() {
           )}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeModule projectId={selectedProjectId} cwd={bootstrap?.settings.projectRoot ?? ""} onPreparation={(value) => { setKnowledgePreparation(value); setActiveModule("conversation"); }} onOpenSettings={() => setActiveModule("settings")} />}
+          {activeModule === "knowledge" && <KnowledgeModule projectId={selectedProjectId} cwd={bootstrap?.settings.projectRoot ?? ""} saveHandoff={knowledgeSaveHandoff} onSaveHandoffConsumed={(requestId) => setKnowledgeSaveHandoff((current) => current?.requestId === requestId ? null : current)} onPreparation={(value) => { setKnowledgePreparation(value); setActiveModule("conversation"); }} onOpenSettings={() => setActiveModule("settings")} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}
