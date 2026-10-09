@@ -174,7 +174,8 @@ export function createConversationsRouter(
     const keepalive = setInterval(() => { void stream.writeSSE({ data: "{}", event: "keepalive" }); }, 15_000);
     try {
       await new Promise<void>((resolve) => {
-        if (c.req.raw.signal.aborted) resolve();
+        stream.onAbort(resolve);
+        if (stream.aborted || c.req.raw.signal.aborted) resolve();
         else c.req.raw.signal.addEventListener("abort", () => resolve(), { once: true });
       });
     } finally {

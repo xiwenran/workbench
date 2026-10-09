@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KnowledgeSaveHandoff } from "./components/KnowledgeSavePanel.js";
 import type { KnowledgeIngestHandoff } from "./components/KnowledgeIngestPanel.js";
 import type { KnowledgeIntakeHandoff } from "./components/KnowledgeIntakePanel.js";
@@ -265,19 +265,17 @@ export function App() {
   async function refreshBootstrap(preferredProjectId?: string) {
     const workbenchApi = await waitForWorkbenchApi();
     const [next, directories] = await Promise.all([workbenchApi.bootstrap(), workbenchApi.listWorkspaceDirectories()]);
-    startTransition(() => {
-      setBootstrap(next);
-      setWorkspaceDirectories(directories);
-      setGroups(next.groups ?? []);
-      setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
-      setTranslationProviderId((current) => current || initialProviderId(next.settings));
-      setVisualProviderId((current) => current || initialImageProviderId(next.settings));
-      setSelectedProjectId((current) => {
-        const valid = next.projects.filter((project) => project.status !== "missing");
-        return valid.find((project) => project.id === preferredProjectId)?.id
-          ?? valid.find((project) => project.id === current)?.id
-          ?? valid[0]?.id ?? "";
-      });
+    setBootstrap(next);
+    setWorkspaceDirectories(directories);
+    setGroups(next.groups ?? []);
+    setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
+    setTranslationProviderId((current) => current || initialProviderId(next.settings));
+    setVisualProviderId((current) => current || initialImageProviderId(next.settings));
+    setSelectedProjectId((current) => {
+      const valid = next.projects.filter((project) => project.status !== "missing");
+      return valid.find((project) => project.id === preferredProjectId)?.id
+        ?? valid.find((project) => project.id === current)?.id
+        ?? valid[0]?.id ?? "";
     });
     return next;
   }

@@ -24,6 +24,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
   const [connectionReady, setConnectionReady] = useState(false); const [notice, setNotice] = useState("");
   const [run, setRun] = useState<KnowledgeIntakeRun | null>(null); const [history, setHistory] = useState<KnowledgeIntakeRun[]>([]);
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const mounted = useRef(false); const epoch = useRef(0); const lock = useRef(false); const handoffKey = useRef("");
   if (handoff) handoffKey.current = `${handoff.projectId}:${handoff.runId}:${handoff.threadId}`;
   const current = (id: number) => mounted.current && id === epoch.current;
@@ -46,23 +47,39 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
     setFiles(listed.entries.filter((item) => item.type === "file" && item.path.endsWith(".md")).map((item) => item.path));
   }
   function changeInput() { setRun(null); setError(""); }
-  useEffect(() => {
-    mounted.current = true; const id = ++epoch.current; lock.current = false;
-    setBusy(false); setError(""); setNotice(""); setRun(null); setHistory([]); setConnectionReady(false); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setReferences([]);
-    setSourceText(""); setSourceUrl(""); setIntent(""); setRequestFeishuSuggestion(false);
-    if (projectId) void action(async () => {
+  async function readInitialState(id: number) {
+    setLoadError(""); setNotice(""); setConnectionReady(false);
+    let stage = "项目分流记录";
+    try {
       // 项目内历史报告只读，不以旧参考页仍存在作为读取前提。
-      const records = await knowledgeApi.intakeList(projectId); if (current(id)) setHistory(records.filter((item) => item.projectId === projectId));
-      const status = await knowledgeApi.status(); if (!current(id)) return;
+      const records = await knowledgeApi.intakeList(projectId);
+      if (!current(id)) return false;
+      setHistory(records.filter((item) => item.projectId === projectId));
+      stage = "知识库连接状态";
+      const status = await knowledgeApi.status(); if (!current(id)) return false;
       if (status.connection?.enabled && status.connection.readonly && status.health.ok) {
         setConnectionReady(true); setDirectories(status.connection.allowedDirectories);
       } else setNotice(status.health.error || "请先连接只读知识库并授权参考目录，再准备新的资料。已有报告仍可查看。");
+      stage = "资料分流报告";
       if (handoff) {
         if (handoff.projectId !== projectId) throw new Error("项目已切换，请回到原项目审阅资料分流。");
         const value = await knowledgeApi.intakeReview(handoff);
+        if (!current(id)) return false;
         if (value.threadId !== handoff.threadId) throw new Error("分流报告与准备会话不一致，请重新打开。");
-        accept(value, id, handoff.runId); if (current(id)) onHandoffConsumed?.();
+        accept(value, id, handoff.runId); onHandoffConsumed?.();
       }
+      return true;
+    } catch (cause) {
+      if (current(id)) setLoadError(`${stage}读取失败：${cause instanceof Error ? cause.message : String(cause)}`);
+      return false;
+    }
+  }
+  useEffect(() => {
+    mounted.current = true; const id = ++epoch.current; lock.current = false;
+    setBusy(false); setError(""); setLoadError(""); setNotice(""); setRun(null); setHistory([]); setConnectionReady(false); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setReferences([]);
+    setSourceText(""); setSourceUrl(""); setIntent(""); setRequestFeishuSuggestion(false);
+    if (projectId) void action(async () => {
+      await readInitialState(id);
     });
     return () => { mounted.current = false; ++epoch.current; };
   }, [projectId, handoffKey.current]);
@@ -93,6 +110,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
     <h4>本地资料分流</h4><p>提供资料正文，先在只读会话判断去向；审阅报告后，可明确保存为项目草稿。</p>
     <p className="muted">正文由用户提供，未自动访问网页。此处不写入知识库，也不向飞书同步。</p>
     {!projectId ? <p>请先选择一个图言项目。</p> : <>
+      {loadError && <div><p role="alert">{loadError}</p><button className="ghost-button" disabled={busy} onClick={() => void action(async (id) => { await readInitialState(id); })}>重新读取</button></div>}
       {notice && <p role="status">{notice}</p>}
       <label className="field-label">资料正文<textarea aria-label="资料正文" rows={6} disabled={busy} value={sourceText} placeholder="粘贴需要整理的原文…" onChange={(event) => { changeInput(); setSourceText(event.target.value); }} /></label>
       <label className="field-label">来源链接（可选）<input type="url" aria-label="资料来源链接" value={sourceUrl} disabled={busy} placeholder="仅记录来源，不自动打开网页" onChange={(event) => { changeInput(); setSourceUrl(event.target.value); }} /></label>

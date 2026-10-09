@@ -30,6 +30,65 @@ async function mount() {
   return { root: createRoot(host), host, window, button, input };
 }
 
+test("初始化记录或连接读取失败可重试，重复点击不重叠且失败保留表单", async () => {
+  for (const failing of ["records", "status"]) {
+    const original = { ...knowledgeApi }; const ui = await mount();
+    let attempts = 0; let finish: (() => void) | undefined; let snapshots = 0;
+    const read = async () => {
+      attempts++;
+      if (attempts === 1) throw new Error("首次连接中断");
+      if (attempts === 2) throw new Error("再次连接中断");
+      await new Promise<void>((resolve) => { finish = resolve; });
+    };
+    knowledgeApi.intakeList = async () => { if (failing === "records") await read(); return []; };
+    knowledgeApi.status = async () => { if (failing === "status") await read(); return { configured: true, connection, health: { ok: true } }; };
+    knowledgeApi.intakeSnapshot = async () => { snapshots++; return prepared; };
+    try {
+      await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="project" cwd="/fixture" />));
+      const stage = failing === "records" ? "项目分流记录" : "知识库连接状态";
+      assert.match(ui.host.textContent!, new RegExp(`${stage}读取失败：首次连接中断`));
+      assert.doesNotMatch(ui.host.textContent!, /请先连接只读知识库/);
+      assert.equal(ui.button("准备这份资料").disabled, true);
+      await ui.input("资料正文", "保留的正文"); await ui.input("资料整理要求", "保留的要求");
+      await act(async () => ui.button("重新读取").click());
+      assert.match(ui.host.textContent!, new RegExp(`${stage}读取失败：再次连接中断`));
+      assert.equal((ui.host.querySelector('[aria-label="资料正文"]') as HTMLTextAreaElement).value, "保留的正文");
+      assert.equal((ui.host.querySelector('[aria-label="资料整理要求"]') as HTMLTextAreaElement).value, "保留的要求");
+      const retry = ui.button("重新读取");
+      await act(async () => { retry.click(); retry.click(); });
+      assert.equal(attempts, 3); assert.equal(ui.button("准备这份资料").disabled, true);
+      await act(async () => finish!());
+      assert.equal(ui.host.querySelector('[role="alert"]'), null); assert.equal(ui.button("重新读取"), undefined);
+      assert.equal(ui.button("准备这份资料").disabled, false);
+      assert.equal((ui.host.querySelector('[aria-label="资料正文"]') as HTMLTextAreaElement).value, "保留的正文");
+      await act(async () => ui.button("准备这份资料").click()); assert.equal(snapshots, 1);
+    } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); }
+  }
+});
+
+test("旧项目重试响应及卸载后响应不污染新项目状态", async () => {
+  const original = { ...knowledgeApi }; const ui = await mount();
+  let reads = 0; let finish: ((records: KnowledgeIntakeRun[]) => void) | undefined; let statusReads = 0;
+  knowledgeApi.intakeList = async (projectId) => {
+    if (projectId === "other") return [];
+    if (++reads === 1) throw new Error("暂时失败");
+    return new Promise((resolve) => { finish = resolve; });
+  };
+  knowledgeApi.status = async () => { statusReads++; return { configured: true, connection, health: { ok: true } }; };
+  try {
+    await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="project" cwd="/fixture" />));
+    await act(async () => ui.button("重新读取").click());
+    await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="other" cwd="/fixture" />));
+    await ui.input("资料正文", "新项目正文");
+    await act(async () => finish!([reviewed]));
+    assert.equal(statusReads, 1); assert.doesNotMatch(ui.host.textContent!, /可复用的资料整理方法/);
+    assert.equal((ui.host.querySelector('[aria-label="资料正文"]') as HTMLTextAreaElement).value, "新项目正文");
+    await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="project" cwd="/fixture" />));
+    await act(async () => ui.root.unmount());
+    await act(async () => finish!([reviewed])); assert.equal(statusReads, 1); assert.equal(ui.host.textContent, "");
+  } finally { Object.assign(knowledgeApi, original); }
+});
+
 test("正文与链接冻结后只交接准备会话，审阅中文报告后明确保存，继续入库选择真实草稿", async () => {
   const original = { ...knowledgeApi }; const contentOriginal = { ...projectContentApi }; const ui = await mount();
   const calls: string[] = []; let run = structuredClone(prepared); let preparedHandoff: KnowledgePreparationHandoff | undefined; let received: KnowledgeSaveHandoff | null = null; let reviews = 0; let saves = 0; let knowledgeWrites = 0;

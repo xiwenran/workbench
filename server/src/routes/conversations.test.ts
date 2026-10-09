@@ -210,3 +210,39 @@ test("分页与媒体路由沿用同源认证，媒体不接受调用方文件�
   assert.equal(media.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(calls[1], ["t", "item"]);
 });
+
+for (const closeMode of ["body-cancel", "signal-abort", "already-aborted"] as const) {
+  test(`SSE ${closeMode} 后清除心跳并且只取消订阅一次`, async (t) => {
+    let unsubscribed = 0;
+    const service = { onEvent: () => () => { unsubscribed++; } } as unknown as ConversationService;
+    const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+    const intervals = t.mock.method(globalThis, "setInterval");
+    const clears = t.mock.method(globalThis, "clearInterval");
+    const controller = new AbortController();
+    if (closeMode === "already-aborted") controller.abort();
+    const response = await app.request("http://localhost:3722/conversations/t/events", {
+      headers: { "X-Tuyan-Session": "fixture-token" }, signal: controller.signal
+    });
+    try {
+      assert.equal(response.status, 200);
+      if (closeMode === "body-cancel") {
+        await response.body!.cancel();
+        assert.equal(controller.signal.aborted, false);
+      } else controller.abort();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(unsubscribed, 1);
+      const keepalive = intervals.mock.calls.find((call) => call.arguments[1] === 15_000)?.result;
+      assert.ok(keepalive);
+      assert.equal(clears.mock.calls.filter((call) => call.arguments[0] === keepalive).length, 1);
+      // A second close notification must not run the cleanup twice.
+      controller.abort();
+      if (closeMode !== "body-cancel") await response.body!.cancel();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(unsubscribed, 1);
+      assert.equal(clears.mock.calls.filter((call) => call.arguments[0] === keepalive).length, 1);
+    } finally {
+      controller.abort();
+      await response.body!.cancel();
+    }
+  });
+}
