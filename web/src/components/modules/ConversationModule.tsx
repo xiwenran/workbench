@@ -6,6 +6,7 @@ import { groupSkills } from "../../lib/skill-groups.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
+import { ConversationTaskSummary, conversationMediaUrl, currentTaskTurnId, newestTaskPlan, taskPlanView } from "../ConversationTaskSummary.js";
 import { SourceConversationsPanel, SourceConversationViewer } from "../SourceConversationsPanel.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
@@ -137,6 +138,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const session = useConversationSession();
   const { activeTurn, status, stopPending } = session.state;
   const [liveTimeline, setLiveTimeline] = useState(emptyLiveTimeline);
+  const [liveTaskPlan, setLiveTaskPlan] = useState<ConversationEvent | null>(null);
+  const taskTurnRef = useRef("");
   const [draft, setDraft] = useState("");
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -154,6 +157,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [selectedArtifact, setSelectedArtifact] = useState("");
+  const [taskDetailFocus, setTaskDetailFocus] = useState({ key: "", request: 0 });
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const sendLock = useRef(false);
@@ -348,6 +352,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...current.filter((entry) => entry.id !== id)];
       });
       session.dispatch({ type: "read", threadId: id, turns: result.turns });
+      taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
       if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
       return true;
     } catch (cause) {
@@ -416,6 +421,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             : [...sameConnection, { requestId: event.requestId!, connectionNonce: event.connectionNonce!, method: event.method, params }];
         });
         return;
+      }
+      if (event.method === "turn/plan/updated") {
+        setLiveTaskPlan((current) => newestTaskPlan(current, event, taskTurnRef.current));
       }
       setLiveTimeline((current) => applyTimelineEvent(current, event));
       session.dispatch({ type: "event", threadId, event });
@@ -597,6 +605,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   const items = sessionMessages(threadId, turns, liveTimeline, activeTurn);
+  const taskTurnId = currentTaskTurnId(activeTurn, lastTurn?.id ?? "");
+  taskTurnRef.current = taskTurnId;
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
   const preparationDraft = preparation ? items.filter(({ item }) => item.type === "agentMessage").map(({ item }) => timelineItemText(item)).filter(Boolean).at(-1) : undefined;
   const existingPaths = projectContents.map((item) => item.path);
@@ -707,7 +717,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
         {!items.length && !threadId && <div className="conversation__empty"><span>✦</span><h2>从一句话开始</h2><p>选择工作目录，描述你要创作或处理的事。会话记录由 Codex 保存。</p></div>}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
-        <ConversationTimeline key={threadId} entries={items} onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
+        <ConversationTimeline key={threadId} entries={items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request}
+          taskSummary={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths}
+            onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))}
+            onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} /> : null}
+          onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} onSaveAgent={saveProject && !preparation?.intake ? ({ item, turnId, key }) => {
@@ -783,7 +797,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={preparation ? "继续补充资料或确认整理方向…" : "描述要做什么…输入 / 选择技能"} rows={3} />
         <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
-      {previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+      {previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>}
   </div>;
 }

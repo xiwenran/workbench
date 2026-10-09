@@ -6,6 +6,29 @@ import { ConversationTimeline } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
+test("本轮连续工具分组保留正文顺序，失败详情可见且命令标题来自真实元信息", () => {
+  Object.assign(globalThis, { React });
+  const entry = (key: string, type: string, extra = {}): TimelineEntry => ({ key, turnId: "turn", item: { id: key, type, ...extra } });
+  const html = renderToStaticMarkup(<ConversationTimeline entries={[
+    entry("user", "userMessage", { text: "检查资料" }),
+    entry("before", "agentMessage", { text: "先读取资料。" }),
+    entry("read", "commandExecution", { command: "cat roadmap.md", parsedCmd: [{ type: "read", name: "roadmap.md" }], status: "completed", aggregatedOutput: "实际目录信息" }),
+    entry("compound", "commandExecution", { command: "cat roadmap.md && other-command", parsedCmd: [{ type: "read", name: "roadmap.md" }, { type: "unknown" }], status: "completed" }),
+    entry("failed", "mcpToolCall", { server: "本地", tool: "inspect", status: "failed", contentItems: [{ text: "真实读取失败" }] }),
+    entry("after", "agentMessage", { text: "已收到读取结果。" }),
+    entry("check", "hookRun", { status: "completed" })
+  ]} onArtifact={() => {}} />);
+  const doc = parseHTML(html).document;
+  assert.deepEqual([...doc.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["user", "before", "read", "compound", "failed", "after", "check"]);
+  assert.equal(doc.querySelectorAll(".conversation__activities").length, 1);
+  assert.equal(doc.querySelector(".conversation__activities")?.hasAttribute("open"), true);
+  assert.match(doc.querySelector('[data-entry-key="read"]')!.textContent!, /读取 · roadmap.md.*实际目录信息/s);
+  assert.match(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /cat roadmap.md && other-command/);
+  assert.doesNotMatch(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /读取 ·/);
+  assert.match(doc.querySelector('[data-entry-key="failed"] .conversation__timeline-detail')!.textContent!, /真实读取失败/);
+  assert.equal(doc.querySelector(".conversation__checks")?.hasAttribute("open"), false);
+});
+
 test("conversation keeps public prose and activity order, folds routine checks, and renders safe Markdown", () => {
   (globalThis as typeof globalThis & { React: typeof React }).React = React;
   const entry = (id: string, type: string, extra = {}): TimelineEntry => ({ key: id, turnId: "turn", item: { id, type, ...extra } });
