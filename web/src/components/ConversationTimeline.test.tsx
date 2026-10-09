@@ -9,17 +9,20 @@ import { renderToStaticMarkup } from "react-dom/server";
 test("本轮连续工具分组保留正文顺序，失败详情可见且命令标题来自真实元信息", () => {
   Object.assign(globalThis, { React });
   const entry = (key: string, type: string, extra = {}): TimelineEntry => ({ key, turnId: "turn", item: { id: key, type, ...extra } });
+  const originalResult = JSON.stringify({ summary: "GitHub 仓库元数据", artifactPaths: ["/workspace/result.json"], other: "完整工具正文" });
+  const summaryEntry = entry("summary", "dynamicToolCall", { tool: "github_list_repositories", status: "completed", contentItems: [{ text: originalResult }] });
   const html = renderToStaticMarkup(<ConversationTimeline entries={[
     entry("user", "userMessage", { text: "检查资料" }),
     entry("before", "agentMessage", { text: "先读取资料。" }),
     entry("read", "commandExecution", { command: "cat roadmap.md", parsedCmd: [{ type: "read", name: "roadmap.md" }], status: "completed", aggregatedOutput: "实际目录信息" }),
     entry("compound", "commandExecution", { command: "cat roadmap.md && other-command", parsedCmd: [{ type: "read", name: "roadmap.md" }, { type: "unknown" }], status: "completed" }),
+    summaryEntry,
     entry("failed", "mcpToolCall", { server: "本地", tool: "inspect", status: "failed", contentItems: [{ text: "真实读取失败" }] }),
     entry("after", "agentMessage", { text: "已收到读取结果。" }),
     entry("check", "hookRun", { status: "completed" })
   ]} onArtifact={() => {}} />);
   const doc = parseHTML(html).document;
-  assert.deepEqual([...doc.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["user", "before", "read", "compound", "failed", "after", "check"]);
+  assert.deepEqual([...doc.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["user", "before", "read", "compound", "summary", "failed", "after", "check"]);
   assert.equal(doc.querySelectorAll(".conversation__activities").length, 1);
   assert.equal(doc.querySelector(".conversation__activities")?.hasAttribute("open"), true);
   assert.match(doc.querySelector('[data-entry-key="read"]')!.textContent!, /读取 · roadmap.md.*实际目录信息/s);
@@ -27,6 +30,9 @@ test("本轮连续工具分组保留正文顺序，失败详情可见且命令�
   assert.doesNotMatch(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /读取 ·/);
   assert.match(doc.querySelector('[data-entry-key="failed"] .conversation__timeline-detail')!.textContent!, /真实读取失败/);
   assert.equal(doc.querySelector(".conversation__checks")?.hasAttribute("open"), false);
+  assert.equal(doc.querySelector('[data-entry-key="summary"] .conversation__activity-result')?.textContent, "GitHub 仓库元数据");
+  const expanded = parseHTML(renderToStaticMarkup(<ConversationTimeline entries={[summaryEntry]} focusedEntryKey="summary" onArtifact={() => {}} />)).document;
+  assert.equal(expanded.querySelector(".conversation__timeline-detail pre")?.textContent, originalResult, "展开后保留完整JSON工具正文");
 });
 
 test("conversation keeps public prose and activity order, folds routine checks, and renders safe Markdown", () => {

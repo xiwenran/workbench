@@ -17,6 +17,17 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, self) => {
 };
 
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
+function activitySummary(value: string): string {
+  let summary = value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const actual = text((parsed as Record<string, unknown>).summary);
+      if (actual.trim()) summary = actual;
+    }
+  } catch { /* 非 JSON 的工具正文继续按原文本展示。 */ }
+  return summary.trim().split(/\r?\n/, 1)[0].slice(0, 120);
+}
 function reportedFailure(item: TimelineItem): boolean {
   const result = item.result && typeof item.result === "object" ? item.result as Record<string, unknown> : {};
   return item.success === false || item.isError === true || result.isError === true || result.success === false;
@@ -191,7 +202,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
         {status(item) && <small>{status(item)}</small>}
         <span className="conversation__timeline-mark" aria-hidden="true">{open ? "⌄" : "›"}</span>
       </button>
-      {!open && activity(entry) && (result || text(item.aggregatedOutput) || text(item.output)) && <p className="conversation__activity-result">{(result || text(item.aggregatedOutput) || text(item.output)).trim().split(/\r?\n/, 1)[0].slice(0, 120)}</p>}
+      {!open && activity(entry) && (result || text(item.aggregatedOutput) || text(item.output)) && <p className="conversation__activity-result">{activitySummary(result || text(item.aggregatedOutput) || text(item.output))}</p>}
       {!open && attention && item.type === "hookRun" && <div role="alert"><TruncatedText value={detail} output /></div>}
       {open && <div className="conversation__timeline-detail">
         {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output />}
