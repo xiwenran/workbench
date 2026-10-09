@@ -12,7 +12,8 @@ import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-packag
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
 import type { KnowledgeWorkflowRules, KnowledgeRuleCompanionDocument } from "./knowledge-workflow-rules.js";
-import { preparationConfig, preparationInstructions, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
+import { preparationConfig, preparationInstructions, ingestInstructions, ingestReferenceTool, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
+import type { KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestFinalMessage } from "./knowledge-ingest-types.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
 import type { LarkConnectionService } from "./lark-connection-service.js";
 import type {
@@ -212,6 +213,7 @@ type ToolWorkbench = Pick<WorkbenchService,
 type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  knowledgeIngestContext?: (binding: KnowledgeIngestBinding) => Promise<KnowledgeIngestContext>;
   knowledgeWorkflowRules?: KnowledgeWorkflowRules;
   knowledgeLibrary?: KnowledgeLibrary;
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
@@ -643,7 +645,24 @@ export class ConversationService {
     if (after.sha256 !== doc.sha256) throw new Error("读取期间原流程规则已变化");
     const companionAfter = await this.options.knowledgeWorkflowRules.readCompanion();
     if (!companionAfter.readable || companionAfter.sha256 !== companion.sha256 || companionAfter.bytes !== companion.bytes) throw new Error("读取期间固定配套写作规范已变化");
-    return { ...doc, companion };
+    const ingest = binding.ingest !== undefined ? await this.#ingestContext(binding) : undefined;
+    return { ...doc, companion, ingest };
+  }
+
+  async #ingestContext(preparation: NonNullable<ConversationLink["preparation"]>): Promise<KnowledgeIngestContext> {
+    const binding = preparation.ingest;
+    if (!binding || preparation.workflowId !== "obsidian-wiki" || typeof binding.runId !== "string" || !binding.runId ||
+        typeof binding.projectId !== "string" || !binding.projectId || Object.keys(binding).some(key => !["runId", "projectId"].includes(key))) {
+      throw new Error("收件沉淀绑定无效");
+    }
+    if (!this.options.knowledgeIngestContext) throw new Error("收件沉淀上下文服务不可用");
+    const context = await this.options.knowledgeIngestContext(structuredClone(binding));
+    if (context.binding.runId !== binding.runId || context.binding.projectId !== binding.projectId ||
+        JSON.stringify(context.connection) !== JSON.stringify(preparation.connection) ||
+        context.references.some(reference => path.posix.normalize(reference.path) === path.posix.normalize(context.inboxPath))) {
+      throw new Error("收件沉淀上下文与原绑定不一致，或参考包含原收件箱");
+    }
+    return structuredClone(context);
   }
 
   async #start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
@@ -651,18 +670,20 @@ export class ConversationService {
     if (!path.isAbsolute(input.cwd)) throw new Error("cwd 必须是绝对路径");
     await requireDirectory(input.cwd);
     let preparation: ConversationLink["preparation"];
-    let preparationDocument: (Awaited<ReturnType<KnowledgeWorkflowRules["read"]>> & { companion: KnowledgeRuleCompanionDocument }) | undefined;
+    let preparationDocument: (Awaited<ReturnType<KnowledgeWorkflowRules["read"]>> & { companion: KnowledgeRuleCompanionDocument; ingest?: KnowledgeIngestContext }) | undefined;
     let constraints: Record<string, unknown> | undefined;
     if (input.mode === "knowledgePreparation") {
       await this.#assertPreparationCwd(input.cwd);
       const candidate = input.preparation;
       if (!candidate || !["obsidian-capture", "obsidian-intake", "obsidian-wiki"].includes(candidate.workflowId) || input.projectId ||
           typeof candidate.rule?.sourcePath !== "string" || !/^[a-f0-9]{64}$/.test(candidate.rule?.sha256 ?? "")) throw new Error("知识准备参数无效");
+      if (candidate.ingest !== undefined && (!candidate.ingest || candidate.workflowId !== "obsidian-wiki")) throw new Error("收件沉淀绑定须使用知识沉淀流程");
       await this.#loadLinks();
       const old = [...this.#links.values()].find((link) => link.preparation?.requestId === candidate.requestId);
       if (old) {
         const bound = old.preparation!;
         if (old.cwd !== input.cwd || bound.workflowId !== candidate.workflowId || bound.rule.sha256 !== candidate.rule.sha256 ||
+            JSON.stringify(bound.ingest) !== JSON.stringify(candidate.ingest) ||
             JSON.stringify(bound.connection) !== JSON.stringify(candidate.connection) ||
             await fs.realpath(bound.rule.path) !== await fs.realpath(candidate.rule.sourcePath)) throw new Error("准备请求编号已绑定其他来源");
         await this.#validatePreparation(bound, old.cwd, true);
@@ -682,6 +703,7 @@ export class ConversationService {
       if (!companion.readable || typeof companion.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(companion.sha256) ||
           !Number.isSafeInteger(companion.bytes) || !companion.bytes || companion.bytes < 1 || !path.isAbsolute(companion.sourcePath)) throw new Error("固定配套写作规范不可读取，请检查固定来源");
       preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: candidate.requestId,
+        ...(candidate.ingest ? { ingest: structuredClone(candidate.ingest) } : {}),
         workflowId: candidate.workflowId, connection: structuredClone(candidate.connection), rule: { name: matches[0]!.name, path: matches[0]!.path, sha256: doc.sha256! },
         companion: { id: "writing-methodology", path: companion.sourcePath, sha256: companion.sha256, bytes: companion.bytes } };
       preparationDocument = await this.#validatePreparation(preparation, input.cwd);
@@ -693,11 +715,13 @@ export class ConversationService {
     const hooks = await this.options.echoHooks?.configForNew(input.cwd);
     const knowledge = await this.options.knowledgeLibrary?.status();
     const developerInstructions = preparation && preparationDocument
-      ? preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions) : echo?.developerInstructions;
+      ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
+          ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : [])].join("\n\n") : echo?.developerInstructions;
     const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : [])];
+    if (preparation?.ingest) await this.#ingestContext(preparation);
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
       ...(developerInstructions ? { developerInstructions } : {}),
       cwd: input.cwd,
@@ -909,6 +933,32 @@ export class ConversationService {
     return this.#media.has(key) ? `/api/conversations/${encodeURIComponent(threadId)}/media/${encodeURIComponent(item.id)}` : undefined;
   }
 
+  /** 服务器内部收件审阅入口；保留原生公开 final_answer 完整正文，不经过 UI 截断。 */
+  async readIngestFinalMessage(input: KnowledgeIngestBinding & { threadId: string }): Promise<KnowledgeIngestFinalMessage> {
+    if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0") throw new Error("收件建议仅供当前独立内置引擎读取");
+    await this.#loadLinks();
+    const link = this.#links.get(input.threadId);
+    const binding = link?.preparation;
+    if (!binding?.ingest || binding.workflowId !== "obsidian-wiki" || binding.ingest.runId !== input.runId ||
+        binding.ingest.projectId !== input.projectId || link!.threadId !== input.threadId) throw new Error("会话不属于此收件沉淀绑定");
+    await this.#validatePreparation(binding, link!.cwd, true);
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: input.threadId, includeTurns: false });
+    if (thread.id !== input.threadId || thread.cwd !== link!.cwd) throw new Error("原生会话与收件绑定不一致");
+    // 历史读取不恢复执行环境：0.160.0 冷读返回 environments=null、notLoaded。
+    // 此路径只读 thread/read 与 full turns/list；发送回合另行施加空环境与只读策略。
+    if (!thread.status || typeof thread.status !== "object" || !["idle", "notLoaded"].includes(thread.status.type ?? "") ||
+        this.#startingTurns.has(input.threadId) || this.#ownTurns.has(input.threadId)) throw new Error("收件建议会话仍在执行或状态不可确认");
+    const page = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", {
+      threadId: input.threadId, limit: 1, sortDirection: "desc", itemsView: "full"
+    });
+    const turn = page.data[0];
+    if (!turn || turn.status !== "completed" || typeof turn.id !== "string") throw new Error("最新收件建议回合尚未成功完成");
+    const final = turn.items?.filter(item => item.type === "agentMessage" && item.phase === "final_answer").at(-1);
+    if (!final || typeof final.id !== "string" || typeof final.text !== "string" || !final.text.trim()) throw new Error("最新回合缺少公开最终建议正文");
+    await this.#validatePreparation(binding, link!.cwd);
+    return { threadId: input.threadId, turnId: turn.id, itemId: final.id, text: final.text };
+  }
+
   async readItemDetail(threadId: string, turnId: string, itemId: string, offset = 0): Promise<{
     text: string; nextOffset: number | null; detailMode: "fullThreadRead";
   }> {
@@ -1011,7 +1061,8 @@ export class ConversationService {
           ["text", "image"].includes(preparationLink.workflowKind ?? "") && typeof preparationLink.taskId === "string" &&
           !!preparationLink.taskId.trim() && preparationLink.cwd === current.thread.cwd;
         const developerInstructions = preparation
-          ? supplementPreparation && preparationDocument ? preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions) : undefined
+          ? supplementPreparation && preparationDocument ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
+              ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : [])].join("\n\n") : undefined
           : echo?.developerInstructions;
         const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),
@@ -1228,6 +1279,12 @@ export class ConversationService {
       if (!library) throw new Error("知识库服务不可用");
       const key = tool === "knowledge_list" ? "directory" : tool === "knowledge_search" ? "query" : "path";
       const args = objectArgs(rawArgs, [key]);
+      if (preparation?.ingest) {
+        const context = await this.#ingestContext(preparation);
+        const result = ingestReferenceTool(context, tool, args[key]);
+        await this.#validatePreparation(preparation, preparationLink!.cwd);
+        return { summary: "本轮参考快照读取结果", artifactPaths: [], ...result };
+      }
       // 保留原始值交给核心检查，路径不会被 trim 或改写；每次调用重新读取授权状态。
       const result = tool === "knowledge_list" ? await library.list(args.directory, preparation?.connection)
         : tool === "knowledge_search" ? await library.search(args.query, preparation?.connection) : await library.read(args.path, preparation?.connection);

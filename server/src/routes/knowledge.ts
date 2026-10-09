@@ -5,14 +5,16 @@ import { KnowledgeWorkflowRules, KnowledgeWorkflowRuleError } from "../../../pac
 import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
 import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
 import { KnowledgeSaveError, type KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
+import { KnowledgeIngestError, type KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   const checked = (handler: (c: Context) => Promise<Response>) => async (c: Context) => {
     try { return await handler(c); }
     catch (error) {
+      if (error instanceof KnowledgeIngestError) return c.json({ error: error.message, code: error.code, target: error.target }, error.status);
       if (error instanceof KnowledgeSaveError) return c.json({ error: error.message, code: error.code, partialCreatedPaths: error.partialCreatedPaths, target: error.target, stage: error.stage }, error.status);
       if (error instanceof KnowledgeLibraryError) return c.json({ error: error.message, code: error.code }, error.status);
       if (error instanceof KnowledgeWorkflowRuleError) return c.json({ error: error.message, code: error.code }, error.status);
@@ -22,6 +24,22 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
       return c.json({ error: "知识库操作失败，请检查本机存储权限", code: "KNOWLEDGE_IO_ERROR" }, 500);
     }
   };
+  for (const operation of ["snapshot", "start", "review", "preview", "confirm", "cancel", "moc-preview", "moc-confirm"] as const) app.post(`/knowledge/ingest/${operation}`, checked(async (c) => {
+    if (!ingest) throw new KnowledgeIngestError("沉淀服务不可用", "INGEST_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeIngestError("沉淀请求不接受额外路径或范围参数", "INVALID_INGEST_REQUEST");
+    const input: unknown = await c.req.json().catch(() => { throw new KnowledgeIngestError("沉淀请求必须为 JSON 对象", "INVALID_INGEST_REQUEST"); });
+    return c.json(await (operation === "moc-preview" ? ingest.previewMoc(input) : operation === "moc-confirm" ? ingest.confirmMoc(input) : ingest[operation](input)));
+  }));
+  app.get("/knowledge/ingest/list", checked(async (c) => {
+    if (!ingest) throw new KnowledgeIngestError("沉淀服务不可用", "INGEST_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).join(",") !== "projectId") throw new KnowledgeIngestError("结果列表只接受项目引用", "INVALID_INGEST_REQUEST");
+    return c.json(await ingest.list({ projectId: c.req.query("projectId") }));
+  }));
+  app.get("/knowledge/ingest/run", checked(async (c) => {
+    if (!ingest) throw new KnowledgeIngestError("沉淀服务不可用", "INGEST_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).sort().join(",") !== "projectId,runId") throw new KnowledgeIngestError("结果读取只接受项目与运行引用", "INVALID_INGEST_REQUEST");
+    return c.json(await ingest.get({ projectId: c.req.query("projectId"), runId: c.req.query("runId") }));
+  }));
   for (const operation of ["preview", "confirm"] as const) app.post(`/knowledge/save/${operation}`, checked(async (c) => {
     if (!saver) throw new KnowledgeSaveError("知识页保存服务不可用", "SAVE_UNAVAILABLE", 500);
     if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("保存不接受额外路径或范围参数", "INVALID_SAVE_REQUEST");

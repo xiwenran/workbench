@@ -13,6 +13,7 @@ export const KNOWLEDGE_SAVE_TTL_MS = 10 * 60 * 1000;
 export interface KnowledgeSaveInput { projectId: string; contentId: string; targetPath: string; operation: "create_only" | "append" }
 export interface KnowledgeSaveConfirmInput { previewId: string; expectedPreviewHash: string; confirmed: true }
 export interface KnowledgeMocInput { sourcePath: string; expectedSourceSha: string; mocPath: string }
+export interface KnowledgeBoundSaveOwner { authority: object; runId: string; entryId: string; action: "entry" | "moc" }
 export type KnowledgeMocPreview = { status: "already_linked"; sourcePath: string; targetPath: string } | (KnowledgeSavePreview & { status: "preview"; sourcePath: string });
 export interface KnowledgeSavePreview {
   previewId: string; previewHash: string; expiresAt: number; targetPath: string; target: string;
@@ -26,7 +27,7 @@ export class KnowledgeSaveError extends Error {
     readonly partialCreatedPaths: string[] = [], readonly target?: string, readonly stage?: "not_written" | "partial" | "created_unverified" | "append_partial" | "appended_unverified") { super(message); }
 }
 type ProjectResolver = (id: string) => Promise<{ path: string; status?: string }>;
-type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; mocSource?: KnowledgeAppendTarget };
+type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; mocSource?: KnowledgeAppendTarget; sourceGuard?: () => Promise<void>; boundOwner?: KnowledgeBoundSaveOwner };
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const fail = (message: string, code: string, status: 400 | 403 | 409 | 413 | 500 = 400): never => { throw new KnowledgeSaveError(message, code, status); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,6 +63,11 @@ function mocBody(content: string): { text: string; headings: { level: number; ti
     if (token.type === "inline") visible.push((token.children ?? []).map((child) => child.type === "text" ? child.content : "\n").join(""));
   }
   return { text: visible.join("\n"), headings };
+}
+
+export function knowledgeHasWikiLink(content: string, targetPath: string): boolean {
+  const target = targetPath.replace(/\.md$/i, "");
+  return [...mocBody(content).text.matchAll(/\[\[([^\]\n]+)\]\]/g)].some((match) => match[1]!.split("|")[0]!.replace(/\.md$/i, "") === target);
 }
 
 /** 只有宿主显式确认接口可调用；不作为模型工具注册。预览仅保留内存并一次消费。 */
@@ -121,6 +127,18 @@ export class KnowledgeSaveService {
     return { ...preview };
   }
   protected async writeContent(handle: FileHandle, content: string) { await handle.writeFile(content, "utf8"); await handle.sync(); }
+  /** 仅宿主服务传入冻结来源校验；HTTP 请求不能提供回调。 */
+  async previewBound(value: unknown, guard: () => Promise<void>, owner: KnowledgeBoundSaveOwner): Promise<KnowledgeSavePreview> {
+    await guard(); const preview = await this.preview(value);
+    this.previews.get(preview.previewId)!.sourceGuard = guard;
+    this.previews.get(preview.previewId)!.boundOwner = { ...owner };
+    await guard(); return preview;
+  }
+  async previewMocBound(value: unknown, guard: () => Promise<void>, owner: KnowledgeBoundSaveOwner): Promise<KnowledgeMocPreview> {
+    await guard(); const preview = await this.previewMoc(value);
+    if (preview.status === "preview") { this.previews.get(preview.previewId)!.sourceGuard = guard; this.previews.get(preview.previewId)!.boundOwner = { ...owner }; }
+    await guard(); return preview;
+  }
   async previewMoc(value: unknown): Promise<KnowledgeMocPreview> {
     const body = fields(value, ["sourcePath", "expectedSourceSha", "mocPath"]);
     if (typeof body.sourcePath !== "string" || typeof body.mocPath !== "string" || body.sourcePath.length > 500 || body.mocPath.length > 500 || typeof body.expectedSourceSha !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedSourceSha)) return fail("请选择已保存知识页和已有项目导航页", "INVALID_MOC_REQUEST");
@@ -150,7 +168,9 @@ export class KnowledgeSaveService {
     return { ...details, status: "preview", sourcePath: source.path };
   }
   confirmMoc(value: unknown): Promise<KnowledgeSaveResult> { return this.confirm(value, true); }
+  confirmBound(value: unknown, owner: KnowledgeBoundSaveOwner): Promise<KnowledgeSaveResult> { return this.confirmInternal(value, owner.action === "moc", owner); }
   private async assertSource(binding: Binding) {
+    await binding.sourceGuard?.();
     if (binding.mocSource) {
       const source = await this.library.snapshotAppendTarget(binding.mocSource.path, binding.connection);
       if (!sameIdentity(source.identity, binding.sourceIdentity) || !sameIdentity(source.rootIdentity, binding.mocSource.rootIdentity) || !sameIdentity(source.parentIdentity, binding.mocSource.parentIdentity) || !source.bytes.equals(binding.sourceBytes) || hash(source.bytes) !== binding.preview.sourceSha256) return fail("源知识页已变化，请重新预览", "SOURCE_CHANGED", 409);
@@ -177,10 +197,15 @@ export class KnowledgeSaveService {
     }
   }
   async confirm(value: unknown, moc = false): Promise<KnowledgeSaveResult> {
+    return this.confirmInternal(value, moc);
+  }
+  private async confirmInternal(value: unknown, moc: boolean, owner?: KnowledgeBoundSaveOwner): Promise<KnowledgeSaveResult> {
     const body = fields(value, ["previewId", "expectedPreviewHash", "confirmed"]);
     if (typeof body.previewId !== "string" || !uuid.test(body.previewId) || typeof body.expectedPreviewHash !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedPreviewHash) || body.confirmed !== true) return fail("需要明确确认这次单篇保存", "CONFIRMATION_REQUIRED");
     const binding = this.previews.get(body.previewId);
     if (!binding) return fail("预览已消费或不存在，请重新预览", "PREVIEW_UNAVAILABLE", 409);
+    const expected = binding.boundOwner;
+    if (expected ? !owner || expected.authority !== owner.authority || expected.runId !== owner.runId || expected.entryId !== owner.entryId || expected.action !== owner.action : !!owner) return fail("此预览仅能由所属沉淀条目确认，普通保存入口不可执行", "PREVIEW_OWNER_MISMATCH", 403);
     if (Boolean(binding.mocSource) !== moc) return fail("预览与确认操作不匹配", "INVALID_SAVE_REQUEST");
     // 在首个 await 前消费。成功、失败或重复提交都不能再次执行同一预览。
     this.previews.delete(body.previewId);

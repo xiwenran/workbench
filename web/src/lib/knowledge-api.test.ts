@@ -2,6 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { knowledgeApi, KnowledgeApiError } from "./knowledge-api.js";
 
+test("沉淀接口只传绑定、显式选择与冻结预览，不上传模型正文或任意写操作", async () => {
+  const original = globalThis.fetch; const calls: { url: string; input: unknown }[] = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), input: init?.body ? JSON.parse(String(init.body)) : undefined }); return new Response("{}", { status: 200 }); };
+  try {
+    const binding = { projectId: "p & 1", runId: "r/1" }; const entry = { ...binding, entryId: "e" };
+    const confirm = { ...entry, previewId: "preview", expectedPreviewHash: "hash", confirmed: true as const };
+    await knowledgeApi.ingestSnapshot({ projectId: binding.projectId, inboxPath: "收件箱/今日.md", referencePaths: ["主题/参考.md"] });
+    await knowledgeApi.ingestStart({ ...binding, cwd: "/fixture" }); await knowledgeApi.ingestReview({ ...binding, threadId: "thread" });
+    await knowledgeApi.ingestPreview(entry); await knowledgeApi.ingestConfirm(confirm); await knowledgeApi.ingestCancel(binding);
+    await knowledgeApi.ingestMocPreview(entry); await knowledgeApi.ingestMocConfirm(confirm); await knowledgeApi.ingestList(binding.projectId); await knowledgeApi.ingestRun(binding);
+    assert.deepEqual(calls.slice(2, 8).map((call) => call.input), [{ ...binding, threadId: "thread" }, entry, confirm, binding, entry, confirm]);
+    assert.deepEqual(calls.slice(0, 8).map((call) => call.url.split("/").at(-1)), ["snapshot", "start", "review", "preview", "confirm", "cancel", "moc-preview", "moc-confirm"]);
+    assert.equal(calls[8].url, `/api/knowledge/ingest/list?projectId=${encodeURIComponent(binding.projectId)}`);
+    assert.equal(calls[9].url, `/api/knowledge/ingest/run?projectId=${encodeURIComponent(binding.projectId)}&runId=${encodeURIComponent(binding.runId)}`);
+  } finally { globalThis.fetch = original; }
+});
+
 test("MOC API 只发送待核实源路径摘要、具体导航页及一次确认", async () => {
   const original = globalThis.fetch; const calls: { url: string; init?: RequestInit }[] = [];
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); return new Response("{}", { status: 200 }); };

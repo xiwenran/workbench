@@ -1,4 +1,7 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
+import type { KnowledgeIngestRun, KnowledgeIngestPreview, KnowledgeIngestSnapshotInput, KnowledgeIngestConfirmInput, KnowledgeIngestBinding } from "@core/knowledge-ingest-types.js";
+import type { KnowledgePreparationHandoff } from "./conversation-api.js";
+export type { KnowledgeIngestRun, KnowledgeIngestPreview } from "@core/knowledge-ingest-types.js";
 import type { KnowledgeSaveInput, KnowledgeSaveConfirmInput, KnowledgeSavePreview, KnowledgeSaveResult, KnowledgeSaveError, KnowledgeMocInput, KnowledgeMocPreview } from "@core/knowledge-save-service.js";
 export type { KnowledgeMocPreview } from "@core/knowledge-save-service.js";
 export type { KnowledgeSavePreview, KnowledgeSaveResult } from "@core/knowledge-save-service.js";
@@ -42,6 +45,16 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
   return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
+  ingestSnapshot: (input: KnowledgeIngestSnapshotInput) => request<KnowledgeIngestRun>("POST", "ingest/snapshot", input),
+  ingestStart: (input: KnowledgeIngestBinding & { cwd: string }) => request<KnowledgePreparationHandoff>("POST", "ingest/start", input),
+  ingestReview: (input: KnowledgeIngestBinding & { threadId: string }) => request<KnowledgeIngestRun>("POST", "ingest/review", input),
+  ingestPreview: (input: KnowledgeIngestBinding & { entryId: string }) => request<KnowledgeIngestPreview>("POST", "ingest/preview", input),
+  ingestConfirm: (input: KnowledgeIngestConfirmInput) => request<KnowledgeIngestRun>("POST", "ingest/confirm", input),
+  ingestCancel: (input: KnowledgeIngestBinding) => request<KnowledgeIngestRun>("POST", "ingest/cancel", input),
+  ingestMocPreview: (input: KnowledgeIngestBinding & { entryId: string }) => request<KnowledgeIngestPreview>("POST", "ingest/moc-preview", input),
+  ingestMocConfirm: (input: KnowledgeIngestConfirmInput) => request<KnowledgeIngestRun>("POST", "ingest/moc-confirm", input),
+  ingestList: (projectId: string) => request<KnowledgeIngestRun[]>("GET", `ingest/list?projectId=${encodeURIComponent(projectId)}`),
+  ingestRun: (input: KnowledgeIngestBinding) => request<KnowledgeIngestRun>("GET", `ingest/run?projectId=${encodeURIComponent(input.projectId)}&runId=${encodeURIComponent(input.runId)}`),
   previewMoc: (input: KnowledgeMocInput) => request<KnowledgeMocPreview>("POST", "moc/preview", input),
   confirmMoc: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "moc/confirm", input),
   previewSave: (input: KnowledgeSaveInput) => request<KnowledgeSavePreview>("POST", "save/preview", input),

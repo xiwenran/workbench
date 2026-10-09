@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { listProjectArtifacts, trashArtifactFiles, type ProjectArtifactEntry } from "./artifact-store.js";
+import type { KnowledgeIngestStoredRun } from "./knowledge-ingest-types.js";
 
 export type ProjectContentStatus = "draft" | "confirmed";
 export type ProjectContentKind = "text" | "image" | "pptx";
@@ -25,6 +26,7 @@ interface SavedMetadata {
   createdAt: number;
   status: ProjectContentStatus;
   source?: ProjectContentItem["source"];
+  knowledgeIngest?: KnowledgeIngestStoredRun;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -147,6 +149,7 @@ export async function saveProjectTextContent(projectPath: string, input: {
   if (typeof input.title !== "string" || !input.title.trim() || typeof input.text !== "string" || !input.text.trim()) {
     throw new Error("标题和正文不能为空");
   }
+  if (Object.keys(input).some((key) => !["title", "text", "source"].includes(key))) throw new Error("正文保存不接受业务状态或额外字段");
   if (input.source && (typeof input.source !== "object" || Object.values(input.source).some((value) => value !== undefined && typeof value !== "string"))) {
     throw new Error("来源信息无效");
   }
@@ -164,6 +167,47 @@ export async function saveProjectTextContent(projectPath: string, input: {
   await fs.writeFile(filePath, input.text, { encoding: "utf8", flag: "wx" });
   await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify(meta, null, 2), { encoding: "utf8", flag: "wx" });
   return { id, title, kind: "text", status: "draft", path: filePath, tool: "创作会话", timestamp: createdAt, source: input.source };
+}
+
+/** 宿主专用业务状态；普通正文接口不能写入。记录沿用 content/items 资产，不复制会话日志。 */
+export async function writeProjectKnowledgeIngest(projectPath: string, itemId: string, value: KnowledgeIngestStoredRun): Promise<void> {
+  if (!UUID_RE.test(itemId) || value.run.id !== itemId || value.context.binding.runId !== itemId) throw new Error("沉淀记录身份不匹配");
+  const root = await fs.realpath(projectPath);
+  const dir = path.join(root, "content", "items");
+  if (await fs.realpath(dir) !== dir) throw new Error("沉淀状态目录包含符号链接");
+  const target = path.join(dir, `${itemId}.json`);
+  if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target || (await fs.lstat(target)).isSymbolicLink()) throw new Error("沉淀状态文件不可写入");
+  const before = await fs.lstat(target);
+  if (before.nlink !== 1 || before.size > 2 * 1024 * 1024) throw new Error("沉淀状态文件类型或大小不支持");
+  const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+  if (meta.id !== itemId || typeof meta.title !== "string") throw new Error("沉淀状态元数据不匹配");
+  const text = JSON.stringify({ ...meta, knowledgeIngest: value }, null, 2);
+  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("沉淀结果记录超过 2 MiB 上限");
+  const temporary = path.join(dir, `${itemId}.${randomUUID()}.tmp`);
+  await fs.writeFile(temporary, text, { encoding: "utf8", flag: "wx" });
+  const current = await fs.lstat(target);
+  if (before.dev !== current.dev || before.ino !== current.ino || before.size !== current.size || before.mtimeMs !== current.mtimeMs || await fs.realpath(dir) !== dir) throw new Error("沉淀状态写入期间变化，结果尚未记录");
+  await fs.rename(temporary, target);
+}
+
+export async function readProjectKnowledgeIngest(projectPath: string, itemId: string): Promise<KnowledgeIngestStoredRun> {
+  if (!UUID_RE.test(itemId)) throw new Error("沉淀记录标识无效");
+  const root = await fs.realpath(projectPath); const target = path.join(root, "content", "items", `${itemId}.json`);
+  if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target || (await fs.lstat(target)).size > 2 * 1024 * 1024) throw new Error("沉淀记录不可读取");
+  const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+  if (meta.id !== itemId || !meta.knowledgeIngest || meta.knowledgeIngest.run?.id !== itemId) throw new Error("沉淀记录不存在或身份不匹配");
+  return meta.knowledgeIngest;
+}
+
+export async function listProjectKnowledgeIngest(projectPath: string): Promise<KnowledgeIngestStoredRun[]> {
+  const items = (await listProjectContents(projectPath)).filter((item) => UUID_RE.test(item.id) && item.tool === "创作会话");
+  const result: KnowledgeIngestStoredRun[] = [];
+  for (const item of items) {
+    const target = path.join(projectPath, "content", "items", `${item.id}.json`);
+    const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+    if (meta.knowledgeIngest !== undefined) result.push(await readProjectKnowledgeIngest(projectPath, item.id));
+  }
+  return result;
 }
 
 export async function confirmProjectContent(projectPath: string, contentId: string): Promise<ProjectContentItem> {

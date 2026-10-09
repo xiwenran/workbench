@@ -96,7 +96,7 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   return <section className="knowledge-library-panel" aria-label="草稿确认入库">
     <h4>把项目草稿存为知识页</h4>
     <p>先在创作会话手动保存草稿，再选择保存位置，预览完整正文后确认这一篇。</p>
-    <p className="muted">{operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页；完整沉淀流程仍待接入。</p>
+    <p className="muted">{operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。</p>
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个图言项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>

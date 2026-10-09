@@ -12,6 +12,26 @@ import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-
 import { KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent } from "../../../packages/core/src/project-content-store.js";
 import { createHash } from "node:crypto";
+import { KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
+import type { CodexThread, ConversationLink } from "../../../packages/core/src/conversation-types.js";
+
+test("沉淀API鉴权、字段限制与真实隔离逐条确认/结果重开", async () => {
+  const base=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"tuyan-ingest-api-")));const root=path.join(base,"vault");const project=path.join(base,"project");
+  await fs.mkdir(path.join(root,"notes"),{recursive:true});await fs.mkdir(project);await fs.writeFile(path.join(root,"notes/inbox.md"),"- [x] 实际条目\n测试资料\n- [ ] 不选\n不应注入\n");
+  const library=new KnowledgeLibrary(path.join(base,"app"));await library.register({root,allowedDirectories:["notes"],readonly:true,enabled:true});const resolver=async()=>({path:project});const saver=new KnowledgeSaveService(library,resolver);
+  let text="";const ingest=new KnowledgeIngestService(library,saver,resolver,{startPreparation:async()=>({thread:{id:"t"} as CodexThread,link:{threadId:"t",cwd:project,createdAt:"fixture"} as ConversationLink}),readFinalMessage:async()=>({threadId:"t",turnId:"turn",itemId:"final",text})});
+  const app=createKnowledgeRouter(library,{port:1234,sessionToken:"fixture"},undefined,undefined,undefined,saver,ingest);const headers={cookie:"tuyan_session_1234=fixture","content-type":"application/json"};
+  const request=(action:string,body:unknown,extra={},suffix="")=>app.request(`http://localhost/knowledge/ingest/${action}${suffix}`,{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)});
+  assert.equal((await app.request("http://localhost/knowledge/ingest/snapshot",{method:"POST",body:"{}"})).status,401);assert.equal((await request("snapshot",{}, {origin:"https://other.test"})).status,403);
+  const input={projectId:"p",inboxPath:"notes/inbox.md",referencePaths:[]};assert.equal((await request("snapshot",input,{},"?root=/other")).status,400);assert.equal((await request("snapshot",{...input,text:"伪造"})).status,400);
+  const r=await request("snapshot",input);assert.equal(r.status,200);const run=await r.json();await request("start",{projectId:"p",runId:run.id,cwd:project});
+  text=JSON.stringify({runId:run.id,inboxSha256:run.inboxSha256,decisions:[{entryId:run.entries[0].id,decision:"create",targetPath:"notes/new.md",newContent:"# 实际保存",linkToPath:"",mocPath:null,reason:"长期参考"}]});
+  assert.equal((await request("review",{projectId:"p",runId:run.id,threadId:"t",text})).status,400);assert.equal((await request("review",{projectId:"p",runId:run.id,threadId:"t"})).status,200);
+  const item={projectId:"p",runId:run.id,entryId:run.entries[0].id};const p=await(await request("preview",item)).json();assert.equal((await request("confirm",{...item,previewId:p.previewId,expectedPreviewHash:p.previewHash,confirmed:false})).status,400);
+  assert.equal((await app.request("http://localhost/knowledge/save/confirm",{method:"POST",headers,body:JSON.stringify({previewId:p.previewId,expectedPreviewHash:p.previewHash,confirmed:true})})).status,403);
+  const confirmation={...item,previewId:p.previewId,expectedPreviewHash:p.previewHash,confirmed:true};assert.equal((await request("confirm",confirmation)).status,200);assert.equal((await request("confirm",confirmation)).status,409);
+  const saved=await(await app.request(`http://localhost/knowledge/ingest/run?projectId=p&runId=${run.id}`,{headers})).json();assert.equal(saved.state,"completed");assert.equal((await(await app.request("http://localhost/knowledge/ingest/list?projectId=p",{headers})).json()).length,1);assert.match(await fs.readFile(path.join(root,"notes/new.md"),"utf8"),/实际保存/);
+});
 
 test("MOC API 本机会话防护、真实源校验及独立预览确认", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-moc-api-"))); const root = path.join(temp, "vault");

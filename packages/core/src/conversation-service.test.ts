@@ -298,6 +298,151 @@ async function preparationFixture() {
   return { root, cwd, appData, skillPath, content, rule, library, rules, fake, service, input, options, echoInstructions, writingPath, writingContent };
 }
 
+async function ingestConversationFixture() {
+  const f = await preparationFixture();
+  const skillPath = path.join(f.root, "skills", "obsidian-wiki", "SKILL.md");
+  await fs.mkdir(path.dirname(skillPath), { recursive: true });
+  await fs.writeFile(skillPath, "---\nname: obsidian-wiki\ndescription: fixture\n---\nWiki 流程");
+  const rule = await f.rules.read("obsidian-wiki");
+  f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [{ name: "obsidian-wiki", path: skillPath, description: "fixture", enabled: true }], errors: [] }] };
+  const binding = { runId: "ingest-run-1", projectId: "project-1" };
+  const context: import("./knowledge-ingest-types.js").KnowledgeIngestContext = {
+    binding, connection: f.input.preparation!.connection, inboxPath: "allowed/inbox.md", inboxSha256: "a".repeat(64),
+    entries: [{ id: "entry-checked", title: "已勾选", body: "CHECKED_ENTRY", url: null, startLine: 1, endLine: 2, sha256: "b".repeat(64) }],
+    references: [{ path: "allowed/reference.md", content: "REFERENCE_ONLY", sha256: "c".repeat(64) }]
+  };
+  await fs.writeFile(path.join(context.connection.root, "allowed", "inbox.md"), "CHECKED_ENTRY\nUNCHECKED_PRIVATE_ENTRY");
+  const state = { stale: false, calls: 0 };
+  const options = { ...f.options, knowledgeIngestContext: async (input: typeof binding) => {
+    state.calls++; assert.deepEqual(input, binding);
+    if (state.stale) throw new Error("原收件箱已变化");
+    return structuredClone(context);
+  } };
+  const service = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, options);
+  const input: ConversationStartInput = { ...f.input, preparation: { ...f.input.preparation!, workflowId: "obsidian-wiki", ingest: binding,
+    rule: { sourcePath: rule.sourcePath, sha256: rule.sha256! } } };
+  return { ...f, service, input, context, state, binding };
+}
+
+test("收件准备仅注入勾选与显式参考，原三工具不能读取或搜索未勾选收件箱", async () => {
+  const f = await ingestConversationFixture();
+  const created = await f.service.start(f.input);
+  assert.deepEqual(created.link.preparation!.ingest, f.binding);
+  const start = f.fake.calls.find(call => call.method === "thread/start")!;
+  const developer = String(start.params.developerInstructions);
+  assert.match(developer, /CHECKED_ENTRY/); assert.match(developer, /REFERENCE_ONLY/);
+  assert.match(developer, /"inboxSha256"/); assert.doesNotMatch(developer, /UNCHECKED_PRIVATE_ENTRY/);
+  assert.deepEqual((start.params.dynamicTools as Array<{ name: string }>).map(tool => tool.name), ["knowledge_list", "knowledge_search", "knowledge_read"]);
+  const read = await f.service.runTool(created.thread.id, "knowledge_read", { path: "allowed/reference.md" });
+  assert.equal(read.content, "REFERENCE_ONLY");
+  const listed = await f.service.runTool(created.thread.id, "knowledge_list", { directory: "allowed" });
+  assert.deepEqual(listed.entries, [{ path: "allowed/reference.md", name: "reference.md", type: "file" }]);
+  const search = await f.service.runTool(created.thread.id, "knowledge_search", { query: "UNCHECKED_PRIVATE_ENTRY" });
+  assert.deepEqual(search.results, []);
+  await assert.rejects(f.service.runTool(created.thread.id, "knowledge_read", { path: "allowed/inbox.md" }), /显式参考/);
+  await assert.rejects(f.service.runTool(created.thread.id, "knowledge_read", { path: "allowed/sample.md" }), /显式参考/);
+  await f.service.startTurn(created.thread.id, { text: "用户明确补充" });
+  assert.equal((f.fake.calls.find(call => call.method === "turn/start")!.params.input as Array<{ text: string }>)[0]!.text, "用户明确补充");
+  assert.doesNotMatch(JSON.stringify(f.fake.calls), /UNCHECKED_PRIVATE_ENTRY/);
+  f.state.stale = true;
+  await assert.rejects(f.service.runTool(created.thread.id, "knowledge_list", {}), /收件箱已变化/);
+  await assert.rejects(f.service.startTurn(created.thread.id, { text: "继续" }), /收件箱已变化/);
+  await assert.rejects(f.service.start(f.input), /收件箱已变化/);
+});
+
+test("收件绑定换run/connection拒绝，原收件箱不能被列为参考", async () => {
+  const f = await ingestConversationFixture(); await f.service.start(f.input);
+  await assert.rejects(f.service.start({ ...f.input, preparation: { ...f.input.preparation!, ingest: { ...f.binding, runId: "another-run" } } }), /绑定其他来源/);
+  f.context.binding = { ...f.binding, runId: "wrong-run" };
+  await assert.rejects(f.service.runTool("thread-1", "knowledge_read", { path: "allowed/reference.md" }), /上下文与原绑定/);
+  f.context.binding = f.binding;
+  f.context.connection = { ...f.context.connection, allowedDirectories: ["excluded"] };
+  await assert.rejects(f.service.runTool("thread-1", "knowledge_search", { query: "x" }), /上下文与原绑定/);
+  f.context.connection = f.input.preparation!.connection;
+  f.context.references.push({ path: "allowed/./inbox.md", content: "UNCHECKED_PRIVATE_ENTRY", sha256: "d".repeat(64) });
+  await assert.rejects(f.service.runTool("thread-1", "knowledge_list", {}), /参考包含原收件箱/);
+});
+
+test("收件final读取仅最新completed公开final_answer，保留完整text并检查本机绑定", async () => {
+  const f = await ingestConversationFixture(); await f.service.start(f.input);
+  const text = JSON.stringify({ runId: f.binding.runId, inboxSha256: f.context.inboxSha256, decisions: [], content: "完整正文".repeat(10000) });
+  f.fake.pageTurns = [{ id: "older", status: "completed", items: [] }, { id: "latest", status: "completed", items: [
+    { id: "comment", type: "agentMessage", phase: "commentary", text: "不是建议" },
+    { id: "final", type: "agentMessage", phase: "final_answer", text },
+    { id: "tool", type: "dynamicToolCall", text: "不是建议" }
+  ] }];
+  const input = { ...f.binding, threadId: "thread-1" };
+  assert.deepEqual(await f.service.readIngestFinalMessage(input), { threadId: "thread-1", turnId: "latest", itemId: "final", text });
+  const call = f.fake.calls.filter(call => call.method === "thread/turns/list").at(-1)!;
+  assert.deepEqual(call.params, { threadId: "thread-1", limit: 1, sortDirection: "desc", itemsView: "full" });
+  for (const status of ["inProgress", "failed", "interrupted", "cancelled"]) {
+    f.fake.pageTurns[1]!.status = status;
+    await assert.rejects(f.service.readIngestFinalMessage(input), /尚未成功完成/);
+  }
+  f.fake.pageTurns[1]!.status = "completed";
+  f.fake.pageTurns[1]!.items.push({ id: "last-final", type: "agentMessage", phase: "final_answer", text: "最后公开回复" });
+  assert.equal((await f.service.readIngestFinalMessage(input)).text, "最后公开回复");
+  f.fake.pageTurns[1]!.items.at(-1)!.text = "";
+  await assert.rejects(f.service.readIngestFinalMessage(input), /缺少公开最终/);
+  f.fake.pageTurns[1]!.items.pop();
+  f.fake.pageTurns[1]!.items[1]!.phase = "commentary";
+  await assert.rejects(f.service.readIngestFinalMessage(input), /缺少公开最终/);
+  f.fake.pageTurns[1]!.items[1]!.phase = "final_answer";
+  await assert.rejects(f.service.readIngestFinalMessage({ ...input, runId: "wrong" }), /不属于/);
+  await assert.rejects(f.service.readIngestFinalMessage({ ...input, threadId: "unknown" }), /不属于/);
+  f.fake.cwd = path.join(f.root, "another");
+  await assert.rejects(f.service.readIngestFinalMessage(input), /原生会话与收件绑定/);
+  f.fake.cwd = f.cwd; f.fake.runtimeStatus = "active";
+  await assert.rejects(f.service.readIngestFinalMessage(input), /仍在执行/);
+  f.fake.runtimeStatus = "idle"; f.state.stale = true;
+  await assert.rejects(f.service.readIngestFinalMessage(input), /收件箱已变化/);
+});
+
+test("收件准备冷续接复验源并只重注入原勾选快照，provider缺失拒绝发送", async () => {
+  const f = await ingestConversationFixture(); await f.service.start(f.input);
+  const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, { ...f.options,
+    knowledgeIngestContext: async () => structuredClone(f.context) });
+  await cold.startTurn("thread-1", { text: "调整建议" });
+  const resume = f.fake.calls.filter(call => call.method === "thread/resume").at(-1)!;
+  assert.match(String(resume.params.developerInstructions), /CHECKED_ENTRY/);
+  assert.doesNotMatch(String(resume.params.developerInstructions), /UNCHECKED_PRIVATE_ENTRY/);
+  assert.equal(resume.params.excludeTurns, true);
+  assert.equal(resume.params.approvalPolicy, "never");
+  const missing = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options);
+  await assert.rejects(missing.startTurn("thread-1", { text: "继续" }), /上下文服务不可用/);
+});
+
+test("收件建议冷读取接受null环境与notLoaded，只查完整历史；后续发送保留空环境与只读策略", async () => {
+  const f = await ingestConversationFixture(); await f.service.start(f.input);
+  f.fake.env = null;
+  f.fake.runtimeStatus = "notLoaded";
+  const text = JSON.stringify({ runId: f.binding.runId, inboxSha256: f.context.inboxSha256, decisions: [] });
+  f.fake.pageTurns = [{ id: "older", status: "completed", items: [] }, { id: "completed-turn", status: "completed", items: [
+    { id: "final-message", type: "agentMessage", phase: "final_answer", text }
+  ] }];
+  const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, { ...f.options,
+    knowledgeIngestContext: async () => structuredClone(f.context) });
+  f.fake.calls = [];
+  const input = { ...f.binding, threadId: "thread-1" };
+  assert.deepEqual(await cold.readIngestFinalMessage(input), { threadId: "thread-1", turnId: "completed-turn", itemId: "final-message", text });
+  assert.deepEqual(f.fake.calls.map(call => call.method), ["skills/list", "thread/read", "thread/turns/list"]);
+  for (const status of ["active", "systemError", "unknown"]) {
+    f.fake.runtimeStatus = status;
+    await assert.rejects(cold.readIngestFinalMessage(input), /仍在执行或状态不可确认/);
+  }
+  f.fake.runtimeStatus = "notLoaded";
+  f.fake.pageTurns[1]!.status = "inProgress";
+  await assert.rejects(cold.readIngestFinalMessage(input), /尚未成功完成/);
+  // 冷审阅接受的元数据不能解除发送回合显式施加的空环境与只读策略。
+  f.fake.pageTurns[1]!.status = "completed";
+  await cold.startTurn("thread-1", { text: "继续" });
+  const turn = f.fake.calls.find(call => call.method === "turn/start")!;
+  assert.deepEqual(turn.params.environments, []);
+  assert.deepEqual(turn.params.sandboxPolicy, { type: "readOnly", networkAccess: false });
+  assert.equal(turn.params.approvalPolicy, "never");
+  assert.equal(turn.params.approvalsReviewer, "user");
+});
+
 test("只读准备绑定持久化、精确原生来源与完整规则；同ID并发仅创建一次，普通工具与审批提升拒绝", async () => {
   const f = await preparationFixture();
   const [first, second] = await Promise.all([f.service.start(f.input), f.service.start(f.input)]);

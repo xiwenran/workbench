@@ -30,6 +30,7 @@ import { createEchoRouter } from "./routes/echo.js";
 import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-service.js";
+import { KnowledgeIngestService, KnowledgeIngestError } from "../../packages/core/src/knowledge-ingest-service.js";
 import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
@@ -60,6 +61,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   let account: CodexAccountService | undefined;
   let nativeWorkflow: CodexNativeWorkflow | undefined;
   let conversations!: ConversationService;
+  let knowledgeIngest!: KnowledgeIngestService;
   let runtimeAvailable = false;
   const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
   const echoHooks = options.managedCodex ? new EchoHookPackageManager({
@@ -71,6 +73,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     }
   }) : undefined;
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
+  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id));
   const knowledgeWorkflowRules = new KnowledgeWorkflowRules();
   const larkConnection = new LarkConnectionService(options.appDataDir);
   if (options.managedCodex) {
@@ -125,11 +128,25 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    knowledgeLibrary, knowledgeWorkflowRules, githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
+    knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig();
     }
-  } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, githubRepositories, larkConnection });
+  } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), githubRepositories, larkConnection });
+  knowledgeIngest = new KnowledgeIngestService(knowledgeLibrary, knowledgeSaver, (id) => svc.getProject(id), {
+    startPreparation: async ({ projectId, runId, cwd }) => {
+      if (!options.managedCodex || !runtimeAvailable) throw new KnowledgeIngestError("需要已连接的内置 Codex 引擎", "CODEX_RUNTIME_UNAVAILABLE", 500);
+      const binding = { projectId, runId };
+      const context = await knowledgeIngest.context(binding);
+      const rule = await knowledgeWorkflowRules.read("obsidian-wiki");
+      if (!rule.sha256) throw new KnowledgeIngestError("沉淀规则版本不可确认", "RULE_UNAVAILABLE", 500);
+      return conversations.start({ cwd, mode: "knowledgePreparation", preparation: {
+        requestId: runId, workflowId: "obsidian-wiki", connection: context.connection,
+        rule: { sourcePath: rule.sourcePath, sha256: rule.sha256 }, ingest: binding
+      } });
+    },
+    readFinalMessage: (input) => conversations.readIngestFinalMessage(input)
+  });
 
 
   // ── Hono App ──────────────────────────────────────────────────────────
@@ -165,7 +182,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id))));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));

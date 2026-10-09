@@ -166,6 +166,7 @@ export interface ConversationStartInput {
     workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
     connection: import("./knowledge-library.js").KnowledgeConnection;
     rule: { sourcePath: string; sha256: string };
+    ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
   };
   cwd: string;
   projectId?: string;
@@ -181,6 +182,7 @@ export interface KnowledgePreparationBinding {
   connection: import("./knowledge-library.js").KnowledgeConnection;
   rule: { name: string; path: string; sha256: string };
   companion: { id: "writing-methodology"; path: string; sha256: string; bytes: number };
+  ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
 }
 
 export interface ConversationTurnInput {
