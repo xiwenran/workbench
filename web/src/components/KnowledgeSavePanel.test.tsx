@@ -15,12 +15,13 @@ import { saveProjectTextContent, listProjectContents } from "../../../packages/c
 test("初始未登记与刷新未启用仅显示前置提示；不可预览确认，其他连接错误仍明确报错", async () => {
   const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
   let status: Awaited<ReturnType<typeof knowledgeApi.status>> = { configured: false, connection: null, health: { ok: false, code: "NOT_CONFIGURED", error: "尚未登记知识库" } };
-  let previews = 0; let confirms = 0; let directoryReads = 0;
+  let previews = 0; let confirms = 0; let directoryReads = 0; let contentReads = 0;
   knowledgeApi.status = async () => status;
   knowledgeApi.list = async () => { directoryReads++; throw new Error("未连接时不读取目录"); };
   knowledgeApi.previewSave = async () => { previews++; throw new Error("未连接时不预览"); };
   knowledgeApi.confirmSave = async () => { confirms++; throw new Error("未连接时不确认"); };
-  projectContentApi.list = async () => [];
+  // 未登记的前置提示不应等待无关草稿请求；模拟该请求永不返回。
+  projectContentApi.list = async () => { contentReads++; return new Promise(() => undefined); };
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement,
@@ -35,9 +36,11 @@ test("初始未登记与刷新未启用仅显示前置提示；不可预览确�
     assert.doesNotMatch(host.textContent!, /知识页保存未完成/);
     assert.equal(button("预览这篇知识页").disabled, true);
     assert.equal(button("确认新建这一篇知识页"), undefined);
+    assert.equal(button("刷新项目草稿与目录").disabled, false);
+    assert.equal(contentReads, 0);
   }
   try {
-    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture" />)); assertPrerequisite();
+    await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId="fixture" /></React.StrictMode>)); assertPrerequisite();
     status = { configured: true, connection: { root: "/fixture", allowedDirectories: ["项目/样本"], enabled: false, readonly: true }, health: { ok: true } };
     await act(async () => button("刷新项目草稿与目录").click()); assertPrerequisite();
     assert.equal(previews, 0); assert.equal(confirms, 0); assert.equal(directoryReads, 0);

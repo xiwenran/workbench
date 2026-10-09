@@ -33,13 +33,15 @@ export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
   }
   async function refresh(id: number) {
     setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setContentId(""); setConnectionNotice("");
-    const [items, status] = await Promise.all([projectContentApi.list(projectId), knowledgeApi.status()]);
+    const status = await knowledgeApi.status();
     if (!current(id)) return;
     if ((!status.configured && status.connection === null) || (status.connection && !status.connection.enabled)) {
       setConnectionNotice("请先在设置中连接并启用知识库，再选择保存目录。");
       return;
     }
     if (!status.connection?.enabled || !status.health.ok) throw new Error(status.health.error || "请先在设置中连接知识库并选择允许目录。");
+    const items = await projectContentApi.list(projectId);
+    if (!current(id)) return;
     setContents(items.filter((item) => item.kind === "text" && item.tool === "创作会话"));
     setDirectories(status.connection.allowedDirectories);
     await folder(status.connection.allowedDirectories[0]!, id);
