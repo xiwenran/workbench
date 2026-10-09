@@ -51,7 +51,9 @@ test("正文链接真实来源协议→审阅→显式项目草稿→重复确�
 });
 test("无正文和非法来源链接在模型启动前拒绝", async () => {
   const f = await fixture(); for (const sourceText of ["", "  "]) await assert.rejects(f.service.snapshot({ ...f.input, sourceText }), /粘贴资料正文/);
-  for (const sourceUrl of ["file:///secret", "https://user:pass@example.test", "bad", "https://example.test/ bad"]) await assert.rejects(f.service.snapshot({ ...f.input, sourceUrl }), /链接/);
+  const syntheticUserinfoUrl = new URL("https://example.test");
+  syntheticUserinfoUrl.username = "synthetic-user"; syntheticUserinfoUrl.password = "synthetic-pass";
+  for (const sourceUrl of ["file:///secret", syntheticUserinfoUrl.href, "bad", "https://example.test/ bad"]) await assert.rejects(f.service.snapshot({ ...f.input, sourceUrl }), /链接/);
   assert.equal(f.turns(), 0); assert.equal((await listProjectContents(f.project)).length, 0);
 });
 test("正常确认成品后重复保存保留同一ID、字节SHA和confirmed状态", async () => {
