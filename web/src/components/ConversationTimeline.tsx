@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import MarkdownIt from "markdown-it";
 import type { TimelineEntry, TimelineItem } from "../lib/conversation-timeline.js";
 import { timelineItemText } from "../lib/conversation-timeline.js";
+import { conversationSubtasks, subtaskIds, subtaskStatus, type ConversationSubtask } from "../lib/conversation-subtasks.js";
 
 const TEXT_PREVIEW = 2400;
 const OUTPUT_PREVIEW = 800;
@@ -52,7 +53,7 @@ function status(item: TimelineItem): string {
 function label(item: TimelineItem): string {
   const labels: Record<string, string> = {
     userMessage: "你", agentMessage: "Codex", commandExecution: "命令", fileChange: "文件变更",
-    mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "子任务",
+    mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "协作动作",
     collabToolCall: "协作", subAgentActivity: "子任务进度", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
     reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "执行检查", hookPrompt: "执行检查提示"
@@ -86,7 +87,7 @@ function title(item: TimelineItem): string {
     case "mcpToolCall": return [text(item.server), text(item.tool) || text(item.name)].filter(Boolean).join(" / ") || "调用工具";
     case "dynamicToolCall": return text(item.tool) || text(item.name) || "调用工具";
     case "collabAgentToolCall": case "collabToolCall": case "subAgentActivity":
-      return text(item.agentName) || text(item.taskName) || text(item.name) ||
+      return text(item.agentNickname) || text(item.name) ||
         text(item.agentPath).split("/").filter(Boolean).slice(-1)[0] ||
         text(item.agentThreadId).slice(0, 8) ||
         (Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map((id) => text(id).slice(0, 8)).filter(Boolean).join("、") : "") || "子任务";
@@ -109,13 +110,17 @@ function TruncatedText({ value, output = false, partial = false, prose = false }
   </div>;
 }
 
-function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0 }: {
+function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", subtasks, onSubtask }: {
   entry: TimelineEntry;
   onArtifact: (path: string) => void;
   onSaveAgent?: (entry: TimelineEntry) => void;
   onLoadDetail?: (entry: TimelineEntry, offset: number) => Promise<{ text: string; nextOffset: number | null }>;
   focused?: boolean;
   focusRequest?: number;
+  readOnly?: boolean;
+  mediaThreadId?: string;
+  subtasks?: Map<string, ConversationSubtask>;
+  onSubtask?: (id: string) => void;
 }) {
   const item = entry.item;
   const isMessage = item.type === "userMessage" || item.type === "agentMessage";
@@ -142,9 +147,11 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   const paths = [item.path, item.outputPath, item.filePath].filter((value): value is string => typeof value === "string" && value.startsWith("/"));
   const contentItems = Array.isArray(displayItem.contentItems) ? displayItem.contentItems : [];
   const mediaUrl = text(item.mediaUrl);
-  const safeMediaUrl = /^\/api\/conversations\/[^/]+\/media\/[^/?#]+(?:\?[^#]*)?$/.test(mediaUrl) ? mediaUrl : "";
+  const safeMediaUrl = /^\/api\/conversations\/[^/]+\/media\/[^/?#]+(?:\?[^#]*)?$/.test(mediaUrl) &&
+    (!readOnly || mediaUrl.startsWith(`/api/conversations/${encodeURIComponent(mediaThreadId)}/media/`)) ? mediaUrl : "";
   const result = contentItems.map((part) => part && typeof part === "object" ? text((part as Record<string, unknown>).text) : "").filter(Boolean).join("\n");
-  const detail = output && item.type === "commandExecution" ? text(displayItem.aggregatedOutput) || text(displayItem.output)
+  const detail = item.type === "collabAgentToolCall" ? [text(displayItem.prompt), timelineItemText(displayItem)].filter(Boolean).join("\n\n")
+    : output && item.type === "commandExecution" ? text(displayItem.aggregatedOutput) || text(displayItem.output)
     : output && item.type === "fileChange" ? (Array.isArray(displayItem.changes) ? displayItem.changes.map((change) => {
       const part = change && typeof change === "object" ? change as Record<string, unknown> : {};
       const kind = part.kind && typeof part.kind === "object" ? text((part.kind as Record<string, unknown>).type) : text(part.kind);
@@ -185,9 +192,9 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
     {isMessage ? <>
       {item.type === "userMessage" && <div className="conversation__item-label">{label(item)}</div>}
       {item.type === "agentMessage" && item.phase === "final_answer" && <div className="conversation__result-label">结果</div>}
-      {body || fullItem ? <TruncatedText value={fullItem ? timelineItemText(fullItem) : body} prose={item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
+      {body || fullItem ? <TruncatedText value={fullItem ? timelineItemText(fullItem) : body} prose={!readOnly && item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
       {detailControl}
-      {item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && onSaveAgent &&
+      {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && onSaveAgent &&
         (serverTruncated && !fullItem ? <small>读取完整正文后才能保存。</small>
           : <button className="conversation__artifact" onClick={() => onSaveAgent(fullItem ? { ...entry, item: fullItem } : entry)}>保存这段文字</button>)}
     </> : <>
@@ -216,7 +223,15 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
           : <small>图片预览暂不可用；当前显示公开状态与路径。</small>)}
       </div>}
     </>}
-    {paths.map((path) => <button key={path} className="conversation__artifact" onClick={() => onArtifact(path)}>{path.split("/").slice(-1)[0]}</button>)}
+    {subtasks && subtaskIds(item).map((id) => {
+      const task = subtasks.get(id);
+      return task?.entryKey === entry.key ? <div className="conversation__subtask-card" key={id} data-child-id={id}>
+        <div><strong>{task.name || `子任务 ${id.slice(0, 8)}`}</strong><small>最后已知状态：{subtaskStatus(task.status)}</small></div>
+        <small>线程：{id}</small>
+        {onSubtask && !readOnly && <button className="conversation__artifact" type="button" onClick={() => onSubtask(id)}>查看子任务</button>}
+      </div> : null;
+    })}
+    {!readOnly && paths.map((path) => <button key={path} className="conversation__artifact" onClick={() => onArtifact(path)}>{path.split("/").slice(-1)[0]}</button>)}
   </article>;
 }
 
@@ -231,7 +246,7 @@ function ActivityGroup({ entries, focusedEntryKey, focusRequest, children }: { e
   </details>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0 }: {
+export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "" }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
   onSaveAgent?: (entry: TimelineEntry) => void;
@@ -241,7 +256,11 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
   taskSummary?: ReactNode;
   focusedEntryKey?: string;
   focusRequest?: number;
+  onSubtask?: (id: string) => void;
+  readOnly?: boolean;
+  mediaThreadId?: string;
 }) {
+  const subtasks = useMemo(() => conversationSubtasks(entries), [entries]);
   const [visibleCount, setVisibleCount] = useState(initialCount);
   useEffect(() => {
     if (!focusedEntryKey) return;
@@ -256,7 +275,7 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
     else if (activity(entry) && previous?.every(activity) && previous[0]?.turnId === entry.turnId) previous.push(entry);
     else groups.push([entry]);
   }
-  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} />;
+  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
   return <>
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}

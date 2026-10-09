@@ -14,6 +14,56 @@ import { KnowledgeModule } from "./KnowledgeModule.js";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("查看子任务只按点击读取，不改变父线程输入或订阅", async () => {
+  const original = { ...conversationApi };
+  const reads: string[] = []; const subscriptions: string[] = [];
+  conversationApi.list = async () => ({ threads: [{ id: "parent", cwd: "/fixture", name: "父任务" }], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [{ id: "parent", cwd: "/fixture", title: "父任务" }], collapsedCwds: [] });
+  conversationApi.savePreferences = async (value) => value;
+  conversationApi.events = (id) => { subscriptions.push(id); return () => {}; };
+  conversationApi.readPage = async (id) => {
+    reads.push(id);
+    return { thread: { id, cwd: id === "parent" ? "/fixture" : "/other", ...(id !== "parent" ? { parentThreadId: "parent" } : {}) }, turns: [{ id: "turn", status: "completed", items: id === "parent" ? [
+      { id: "parent-body", type: "agentMessage", text: "父任务正文", path: "/fixture/parent-result.md" },
+      { id: "parent-result", type: "dynamicToolCall", status: "completed", tool: "fixture", path: "/fixture/parent-result.md" },
+      { id: "action", type: "collabAgentToolCall", status: "completed", receiverThreadIds: ["child"], agentsStates: { child: { status: "running" } } }
+    ] : [{ id: "child-body", type: "agentMessage", text: "子任务正文" }] }], nextCursor: null, eventCursor: 0, eventEpoch: "fixture", historyMode: "native" };
+  };
+  conversationApi.send = async () => { assert.fail("只读视图不得发送"); };
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } }); window.document.oninput = null;
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const click = async (label: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === label); assert.ok(button, label); await act(async () => button.click()); };
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/fixture" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
+    await click("父任务");
+    const input = host.querySelector("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => { setter.call(input, "父输入保留"); input.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    const before = [...subscriptions]; assert.deepEqual(reads, ["parent"]);
+    await click("查看子任务"); assert.deepEqual(reads, ["parent", "child"]);
+    assert.deepEqual(subscriptions, before); assert.equal(host.querySelector("textarea"), input); assert.equal(input.value, "父输入保留");
+    assert.match(host.textContent!, /父任务正文/); assert.match(host.querySelector(".conversation__subtask-viewer")!.textContent!, /子任务正文/);
+    const toggle = host.querySelector<HTMLButtonElement>(".conversation__preview-toggle")!;
+    assert.equal(toggle.getAttribute("aria-pressed"), "true"); assert.equal(toggle.getAttribute("aria-label"), "收起预览");
+    await act(async () => toggle.click()); assert.equal(host.querySelector(".conversation__preview"), null);
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    await click("查看子任务");
+    const timelineArtifact = host.querySelector<HTMLButtonElement>('[data-entry-key="turn:parent-body"] .conversation__artifact')!;
+    await act(async () => timelineArtifact.click());
+    assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.match(host.querySelector(".conversation__preview")!.textContent!, /\/fixture\/parent-result.md/);
+    await click("查看子任务");
+    const summaryArtifact = host.querySelector<HTMLButtonElement>('[aria-label="本轮成果入口"] button')!;
+    assert.ok(summaryArtifact); await act(async () => summaryArtifact.click());
+    assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.match(host.querySelector(".conversation__preview")!.textContent!, /\/fixture\/parent-result.md/);
+    await act(async () => toggle.click()); assert.equal(host.querySelector(".conversation__preview"), null);
+    await act(async () => toggle.click()); assert.ok(host.querySelector(".conversation__preview"));
+    await click("关闭"); assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.equal(input.value, "父输入保留");
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); }
+});
+
 test("资料分流会话只提供宿主审阅入口，机器报告不能直接普通保存，项目切换与双绑定不串线", async () => {
   const original = { ...conversationApi }; const originalContents = { ...projectContentApi };
   const handoff: KnowledgePreparationHandoff = { requestId: "intake-review", intent: "整理提供的正文", thread: { id: "intake-thread", cwd: "/fixture" }, link: { threadId: "intake-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "intake-review", workflowId: "obsidian-intake", connection: { root: "/fixture/wiki", allowedDirectories: ["项目/图言"], readonly: true, enabled: true }, rule: { name: "obsidian-intake", path: "/fixture/intake-skill", sha256: "hash" }, companion: { id: "writing-methodology", path: "/fixture/writing", sha256: "writing", bytes: 20 }, intake: { projectId: "intake-project", runId: "intake-run" } } } };

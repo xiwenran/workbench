@@ -6,6 +6,20 @@ import { ConversationTimeline } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
+test("子任务卡逐个真实线程展示，动作完成与最后已知状态分离", () => {
+  Object.assign(globalThis, { React });
+  const html = renderToStaticMarkup(<ConversationTimeline entries={[
+    { key: "spawn", turnId: "turn", item: { id: "action-only-id", type: "collabAgentToolCall", status: "completed", receiverThreadIds: ["child-a", "child-b"], agentsStates: { "child-a": { status: "running" } } } },
+    { key: "wait", turnId: "turn", item: { id: "wait-action", type: "collabAgentToolCall", status: "completed", agentsStates: { "child-a": { status: "completed" } } } },
+    { key: "no-target", turnId: "turn", item: { id: "missing-target-action", type: "collabAgentToolCall", status: "completed" } }
+  ]} onArtifact={() => {}} onSubtask={() => {}} />);
+  const document = parseHTML(html).document;
+  assert.deepEqual([...document.querySelectorAll(".conversation__subtask-card")].map((node) => node.getAttribute("data-child-id")), ["child-a", "child-b"]);
+  assert.match(document.querySelector('[data-child-id="child-a"]')!.textContent!, /最后已知状态：已完成/);
+  assert.match(document.querySelector('[data-child-id="child-b"]')!.textContent!, /状态未取得/);
+  assert.equal(document.querySelector('[data-entry-key="no-target"]')!.querySelector(".conversation__subtask-card"), null);
+});
+
 test("本轮连续工具分组保留正文顺序，失败详情可见且命令标题来自真实元信息", () => {
   Object.assign(globalThis, { React });
   const entry = (key: string, type: string, extra = {}): TimelineEntry => ({ key, turnId: "turn", item: { id: key, type, ...extra } });

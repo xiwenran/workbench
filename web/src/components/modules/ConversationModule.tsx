@@ -6,6 +6,7 @@ import { groupSkills } from "../../lib/skill-groups.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
+import { ConversationSubtaskViewer } from "../ConversationSubtaskViewer.js";
 import { ConversationTaskSummary, conversationMediaUrl, currentTaskTurnId, newestTaskPlan, taskPlanView } from "../ConversationTaskSummary.js";
 import { SourceConversationsPanel, SourceConversationViewer } from "../SourceConversationsPanel.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
@@ -156,6 +157,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [selectedSkills, setSelectedSkills] = useState<Array<{ name: string; path: string }>>([]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [subtaskView, setSubtaskView] = useState<{ parentId: string; childId: string } | null>(null);
+  useEffect(() => { setSubtaskView(null); }, [threadId, sourceView]);
   const [selectedArtifact, setSelectedArtifact] = useState("");
   const [taskDetailFocus, setTaskDetailFocus] = useState({ key: "", request: 0 });
   const [working, setWorking] = useState(false);
@@ -695,10 +698,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   </aside>;
 
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
+  const rightPanelOpen = previewOpen || subtaskView?.parentId === threadId;
+  const showArtifact = (path: string) => { setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
   return <div className="conversation">
     {nav}
-    {sourceView ? <SourceConversationViewer key={`${sourceView.sourceKey}:${sourceView.revision}`} source={sourceView} onClose={() => setSourceView(null)} /> : <section className={`conversation__main${previewOpen ? " conversation__main--preview" : ""}`}>
-      <header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
+    {sourceView ? <SourceConversationViewer key={`${sourceView.sourceKey}:${sourceView.revision}`} source={sourceView} onClose={() => setSourceView(null)} /> : <section className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}`}>
+      <header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span title={preparation.rule.path}>只读准备 · 草稿尚未入库 · 流程来源：{preparation.rule.name}</span></div>}
@@ -718,10 +723,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {!items.length && !threadId && <div className="conversation__empty"><span>✦</span><h2>从一句话开始</h2><p>选择工作目录，描述你要创作或处理的事。会话记录由 Codex 保存。</p></div>}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
         <ConversationTimeline key={threadId} entries={items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request}
+          onSubtask={(childId) => { setSubtaskView({ parentId: threadId, childId }); setPreviewOpen(false); }}
           taskSummary={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths}
             onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))}
-            onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} /> : null}
-          onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
+            onArtifact={showArtifact} /> : null}
+          onArtifact={showArtifact} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} onSaveAgent={saveProject && !preparation?.intake ? ({ item, turnId, key }) => {
@@ -797,7 +803,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={preparation ? "继续补充资料或确认整理方向…" : "描述要做什么…输入 / 选择技能"} rows={3} />
         <div className="conversation__composer-footer"><small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || running || activeTurn?.threadId === threadId} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
-      {previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+      {subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>}
   </div>;
 }

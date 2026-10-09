@@ -160,3 +160,10 @@
 @media (max-width: 900px) { .conversation { grid-template-columns: 210px minmax(0, 1fr); } }
 @media (max-width: 650px) { .conversation { grid-template-columns: 180px minmax(0, 1fr); } }
 @media (max-width: 650px) { .conversation__header { padding: 9px 12px; gap: 6px; } .conversation__header button { font-size: 11px; padding: 5px 6px; } .conversation__header-title strong { font-size: 12px; } .conversation__messages { padding: 18px; } .conversation__workspace { margin: 0 12px 6px; } .conversation__composer { margin: 0 12px 12px; } }
+/* 原生子任务只读入口，复用按需预览栏。 */
+.conversation__subtask-card { margin: 8px 12px; padding: 12px; border: 1px solid var(--border, #ddd); border-radius: 10px; display: grid; gap: 7px; }
+.conversation__subtask-card > div { display: flex; justify-content: space-between; gap: 12px; }
+.conversation__subtask-card > small { overflow-wrap: anywhere; }
+.conversation__subtask-card > button { justify-self: start; }
+.conversation__subtask-viewer { overflow-y: auto; }
+.conversation__subtask-viewer .conversation__timeline-segment { margin: 10px 0; }
