@@ -367,6 +367,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   };
   const thread = { id: "new-thread", cwd: "/workspace/project", status: { type: "idle" } };
   let reads = 0;
+  let failCompletionRead = true;
   let sends = 0;
   let interrupts = 0;
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
@@ -384,6 +385,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   };
   conversationApi.readPage = async () => {
     reads += 1;
+    if (failCompletionRead) { failCompletionRead = false; throw new Error("完成记录暂时读取失败"); }
     return { thread, turns: [{ id: "turn-1", status: "completed", items: [
       { id: "user-1", type: "userMessage", text: "验证首轮" },
       { id: "agent-1", type: "agentMessage", text: "验证通过" }
@@ -470,11 +472,16 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => { onEvent?.(hookDone); onEvent?.(hookDone); });
     assert.equal(host.querySelectorAll(".conversation__timeline-toggle").length, 1);
     await act(async () => onEvent?.({ method: "turn/completed", params: { threadId: thread.id, turnId: "turn-1" } }));
+    assert.match(host.textContent ?? "", /完成记录暂时读取失败/);
+    assert.ok(host.querySelector(".conversation__running"), "完成事件后的读取失败不能假装已经同步终态");
+    const retryRead = host.querySelector(".conversation__load-state--error button") as HTMLButtonElement;
+    await act(async () => retryRead.click());
+    assert.equal(host.querySelector(".conversation__running"), null, "重试真实completed应清除旧pending与停止状态");
     assert.deepEqual(userMessages(), ["验证首轮"], "历史回读也只呈现一份同回合用户消息");
     assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "查看 Roadmap 待办");
     await act(async () => onEvent?.({ method: "item/started", params: { threadId: thread.id, turnId: "turn-2", item: { id: "user-2", type: "userMessage", text: "验证首轮" } } }));
     assert.deepEqual(userMessages(), ["验证首轮", "验证首轮"], "不同回合同文案保留");
-    assert.equal(reads, 1);
+    assert.equal(reads, 2);
     assert.match(host.textContent ?? "", /验证通过/);
     assert.match(host.textContent ?? "", /已阻止/);
     await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());

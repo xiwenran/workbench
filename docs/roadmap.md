@@ -8,6 +8,8 @@
 
 ## 当前主线状态
 
+本轮会话基础集中管理已获批准，施工中 🚧：统一消息投影、标题选择与执行状态，原生记录继续作为依据；源码 owner `v7_next_path` 新增轻量会话层并接入现有 ConversationModule，不新增数据库、依赖、轮询或按超时猜测终态，保留计划、工具、diff、审批与媒体等既有内容。当前运行仍为 `b5e7f67`，尚未交付。CodePilot 任务显示的 6 项能力仅作讨论对照，证据 `.tmp/codepilot-comparison-20261009/task-display-evidence.md`；显示扩展方案尚未批准，不据此新增任务或启动完整子线程预览、Office／PDF 施工。
+
 资料收件与分流阶段已交付 ✅，V7 整体继续开发 🚧。当前安装 `v1.1.0 (b5e7f67)`，内置 Codex 0.160.0；资料正文／链接附正文→只读 AI 结构化报告→明确保存项目草稿→继续知识管理。本阶段不抓网页、不写真库、不云写，真实 PersonalWiki 的 `项目/xhsbj` 只读连接保留。正式窗口已拒绝无正文链接，首次加载长等待原因仍未定位。用户已同意按计划继续开发。 本轮冷启动成功误报已定位，源码修复 3 项检查通过；当前 source-fixed，待普通新增提交与最小构建安装，旧两笔历史不改。
 
 个人知识收件箱处理主流程已交付 ✅：安装版 `b74bc53`，核心/会话/API `a861f55`，文案修补仅web。冻结单份授权收件箱已勾选条目与明确参考页→内置0.160只读AI四类建议→服务器核原生最新完整JSON→逐条预览确认→真实结果独立保存/重开；新建、追加、只补链接、不写入并记录理由均由宿主执行用户明确确认，模型准备权限未扩大。源收件箱/原标记保持原样，不自动扫描全库、联网或运行原heuristic，不标完整V7完成。核心38初检/37返修+6接线、UI19、核心及前端源码类型检查通过；旧full会话suite仍有Echo断言不匹配，严格server tsconfig有既有错误，不称全量通过。独立权限三项修复/复核及冷读窄复核通过；隔离原生1模型回合完成JSON/审阅/显式确认/合成新页486字节SHA读回/结果重开，源SHA不变，零新模型冷恢复同finalSHA/已有saved/重复review不变；UI正常/部分结果渲染可读。正式窗仅验入口/文案/版本/授权目录加载，未选真实收件箱、发模型或写真库。本阶段测试真实连接未动；之后主会话按明确授权仅配置PersonalWiki/项目/xhsbj只读开启，重开范围与可读取状态保留，目录菜单唯一授权项，未读所选真实正文。最小资源安装strict/冻结身份/AppID通过，旧d3和a861完整保留；文案更新遇ENOSPC后保留部分树，clonefile恢复15旧预览并只覆盖index/JS/metadata，未复制静态预览/清理/ZIP/重编后端。Node外部编辑竞争/目录替换、旧输入Hook超时、Windows真机后置及原成功标记迁移/完整索引当前区未做均保留。证据 `.tmp/knowledge-ingest-20261009/{core/receipt.json,ui/tests.log,review/review.md,native/receipt.json,native/cold-service-recheck.json,release/install-b74bc53-receipt.json,release/web-recovery-receipt.json,release/gui-receipt.json}`。
