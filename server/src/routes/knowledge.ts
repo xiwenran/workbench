@@ -6,14 +6,16 @@ import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packag
 import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
 import { KnowledgeSaveError, type KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
 import { KnowledgeIngestError, type KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
+import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   const checked = (handler: (c: Context) => Promise<Response>) => async (c: Context) => {
     try { return await handler(c); }
     catch (error) {
+      if (error instanceof KnowledgeIntakeError) return c.json({ error: error.message, code: error.code }, error.status);
       if (error instanceof KnowledgeIngestError) return c.json({ error: error.message, code: error.code, target: error.target }, error.status);
       if (error instanceof KnowledgeSaveError) return c.json({ error: error.message, code: error.code, partialCreatedPaths: error.partialCreatedPaths, target: error.target, stage: error.stage }, error.status);
       if (error instanceof KnowledgeLibraryError) return c.json({ error: error.message, code: error.code }, error.status);
@@ -24,6 +26,30 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
       return c.json({ error: "知识库操作失败，请检查本机存储权限", code: "KNOWLEDGE_IO_ERROR" }, 500);
     }
   };
+  const intakeFields = {
+    snapshot: ["projectId", "sourceText", "sourceUrl", "intent", "requestFeishuSuggestion", "referencePaths"],
+    start: ["projectId", "runId", "cwd"], review: ["projectId", "runId", "threadId"],
+    save: ["projectId", "runId", "expectedReviewHash", "confirmed"]
+  } as const;
+  for (const operation of ["snapshot", "start", "review", "save"] as const) app.post(`/knowledge/intake/${operation}`, checked(async (c) => {
+    if (!intake) throw new KnowledgeIntakeError("资料收件服务不可用", "INTAKE_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeIntakeError("资料收件不接受额外路径或范围参数", "INVALID_INTAKE_REQUEST");
+    const input: unknown = await c.req.json().catch(() => { throw new KnowledgeIntakeError("资料收件请求必须为 JSON 对象", "INVALID_INTAKE_REQUEST"); });
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !(intakeFields[operation] as readonly string[]).includes(key))) {
+      throw new KnowledgeIntakeError("资料收件请求包含未知字段", "INVALID_INTAKE_REQUEST");
+    }
+    return c.json(await intake[operation](input));
+  }));
+  app.get("/knowledge/intake/list", checked(async (c) => {
+    if (!intake) throw new KnowledgeIntakeError("资料收件服务不可用", "INTAKE_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).join(",") !== "projectId") throw new KnowledgeIntakeError("结果列表只接受项目引用", "INVALID_INTAKE_REQUEST");
+    return c.json(await intake.list({ projectId: c.req.query("projectId") }));
+  }));
+  app.get("/knowledge/intake/run", checked(async (c) => {
+    if (!intake) throw new KnowledgeIntakeError("资料收件服务不可用", "INTAKE_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).sort().join(",") !== "projectId,runId") throw new KnowledgeIntakeError("结果读取只接受项目与运行引用", "INVALID_INTAKE_REQUEST");
+    return c.json(await intake.get({ projectId: c.req.query("projectId"), runId: c.req.query("runId") }));
+  }));
   for (const operation of ["snapshot", "start", "review", "preview", "confirm", "cancel", "moc-preview", "moc-confirm"] as const) app.post(`/knowledge/ingest/${operation}`, checked(async (c) => {
     if (!ingest) throw new KnowledgeIngestError("沉淀服务不可用", "INGEST_UNAVAILABLE", 500);
     if (Object.keys(c.req.query()).length) throw new KnowledgeIngestError("沉淀请求不接受额外路径或范围参数", "INVALID_INGEST_REQUEST");

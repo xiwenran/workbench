@@ -14,6 +14,27 @@ import { KnowledgeModule } from "./KnowledgeModule.js";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("资料分流会话只提供宿主审阅入口，机器报告不能直接普通保存，项目切换与双绑定不串线", async () => {
+  const original = { ...conversationApi }; const originalContents = { ...projectContentApi };
+  const handoff: KnowledgePreparationHandoff = { requestId: "intake-review", intent: "整理提供的正文", thread: { id: "intake-thread", cwd: "/fixture" }, link: { threadId: "intake-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "intake-review", workflowId: "obsidian-intake", connection: { root: "/fixture/wiki", allowedDirectories: ["项目/图言"], readonly: true, enabled: true }, rule: { name: "obsidian-intake", path: "/fixture/intake-skill", sha256: "hash" }, companion: { id: "writing-methodology", path: "/fixture/writing", sha256: "writing", bytes: 20 }, intake: { projectId: "intake-project", runId: "intake-run" } } } };
+  const reviews: unknown[] = []; let sends = 0; let saves = 0; let currentHandoff = handoff;
+  conversationApi.list = async () => ({ threads: [], nextCursor: null }); conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async (value) => value; conversationApi.events = () => () => undefined;
+  conversationApi.readPage = async () => ({ thread: currentHandoff.thread, link: currentHandoff.link, turns: [{ id: "final-turn", status: "completed", items: [{ id: "final-message", type: "agentMessage", text: '{"draftMarkdown":"草稿正文"}' }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "intake" });
+  conversationApi.send = async () => { sends++; return { turnId: "sent" }; }; projectContentApi.list = async () => []; projectContentApi.save = async () => { saves++; throw new Error("机器JSON不可直接存草稿"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const render = (projectId = "intake-project", key = "normal") => <ConversationModule key={key} bootstrap={{ settings: { projectRoot: "/fixture" }, projects: [{ id: "intake-project", name: "资料项目", path: "/fixture", status: "active" }] } as unknown as BootstrapState} selectedProjectId={projectId} preparationHandoff={currentHandoff} onReviewKnowledgeIntake={(value) => reviews.push(value)} onReviewKnowledgeIngest={() => assert.fail("不得走沉淀审阅")} />;
+  const button = (text: string) => [...host.querySelectorAll("button")].find((item) => item.textContent === text);
+  try {
+    await act(async () => root.render(render())); assert.equal(sends, 0); assert.equal(saves, 0); assert.equal(button("保存这段文字"), undefined); assert.equal(button("审阅沉淀建议"), undefined);
+    assert.equal(button("审阅资料分流")!.disabled, false); await act(async () => button("审阅资料分流")!.click()); assert.deepEqual(reviews, [{ projectId: "intake-project", runId: "intake-run", threadId: "intake-thread" }]);
+    await act(async () => root.render(render("other"))); assert.equal(button("审阅资料分流"), undefined); assert.match(host.textContent!, /回到原项目审阅资料分流/);
+    currentHandoff = structuredClone(handoff); currentHandoff.requestId = "mixed-binding"; currentHandoff.link.preparation!.ingest = { projectId: "intake-project", runId: "ingest-run" };
+    await act(async () => root.render(render("intake-project", "mixed"))); assert.equal(button("审阅资料分流"), undefined); assert.equal(button("审阅沉淀建议"), undefined); assert.equal(button("保存这段文字"), undefined); assert.equal(saves, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(projectContentApi, originalContents); }
+});
+
 test("绑定沉淀会话仅在完成回合提供审阅入口，项目与线程切换不交错且客户端不传正文", async () => {
   const original = { ...conversationApi }; const originalContents = projectContentApi.list;
   const handoff: KnowledgePreparationHandoff = { requestId: "ingest-review", intent: "审阅勾选资料", thread: { id: "ingest-thread", cwd: "/fixture" }, link: { threadId: "ingest-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "fixture", requestId: "ingest-review", workflowId: "obsidian-wiki", connection: { root: "/fixture/wiki", allowedDirectories: ["收件箱"], readonly: true, enabled: true }, rule: { name: "obsidian-wiki", path: "/fixture/wiki-skill", sha256: "hash" }, ingest: { projectId: "ingest-project", runId: "ingest-run" } } } };

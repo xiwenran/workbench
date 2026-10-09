@@ -31,6 +31,7 @@ import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-s
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-service.js";
 import { KnowledgeIngestService, KnowledgeIngestError } from "../../packages/core/src/knowledge-ingest-service.js";
+import { KnowledgeIntakeService, KnowledgeIntakeError } from "../../packages/core/src/knowledge-intake-service.js";
 import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
@@ -62,6 +63,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   let nativeWorkflow: CodexNativeWorkflow | undefined;
   let conversations!: ConversationService;
   let knowledgeIngest!: KnowledgeIngestService;
+  let knowledgeIntake!: KnowledgeIntakeService;
   let runtimeAvailable = false;
   const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
   const echoHooks = options.managedCodex ? new EchoHookPackageManager({
@@ -128,11 +130,11 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
+    knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async () => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig();
     }
-  } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), githubRepositories, larkConnection });
+  } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection });
   knowledgeIngest = new KnowledgeIngestService(knowledgeLibrary, knowledgeSaver, (id) => svc.getProject(id), {
     startPreparation: async ({ projectId, runId, cwd }) => {
       if (!options.managedCodex || !runtimeAvailable) throw new KnowledgeIngestError("需要已连接的内置 Codex 引擎", "CODEX_RUNTIME_UNAVAILABLE", 500);
@@ -146,6 +148,20 @@ export async function startLocalService(options: LocalServiceOptions) {
       } });
     },
     readFinalMessage: (input) => conversations.readIngestFinalMessage(input)
+  });
+  knowledgeIntake = new KnowledgeIntakeService(knowledgeLibrary, knowledgeWorkflowRules, (id) => svc.getProject(id), {
+    startPreparation: async ({ projectId, runId, cwd }) => {
+      if (!options.managedCodex || !runtimeAvailable) throw new KnowledgeIntakeError("需要已连接的内置 Codex 引擎", "CODEX_RUNTIME_UNAVAILABLE", 500);
+      const binding = { projectId, runId };
+      const context = await knowledgeIntake.context(binding);
+      const rule = await knowledgeWorkflowRules.read("obsidian-intake");
+      if (!rule.sha256) throw new KnowledgeIntakeError("资料收件规则版本不可确认", "RULE_UNAVAILABLE", 500);
+      return conversations.start({ cwd, mode: "knowledgePreparation", preparation: {
+        requestId: runId, workflowId: "obsidian-intake", connection: context.connection,
+        rule: { sourcePath: rule.sourcePath, sha256: rule.sha256 }, intake: binding
+      } });
+    },
+    readFinalMessage: (input) => conversations.readIntakeFinalMessage(input)
   });
 
 
@@ -182,7 +198,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest, knowledgeIntake));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));

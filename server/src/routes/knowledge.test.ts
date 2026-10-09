@@ -13,7 +13,40 @@ import { KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-
 import { saveProjectTextContent } from "../../../packages/core/src/project-content-store.js";
 import { createHash } from "node:crypto";
 import { KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
+import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
 import type { CodexThread, ConversationLink } from "../../../packages/core/src/conversation-types.js";
+
+test("资料收件路由沿本机会话鉴权、严格引用字段与显式保存确认，客户端不能传草稿正文", async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-intake-api-"));
+  const calls: Array<{ method: string; input: unknown }> = [];
+  const intake = Object.fromEntries(["snapshot", "start", "review", "save", "list", "get"].map(method => [method, async (input: unknown) => {
+    calls.push({ method, input });
+    if (method === "save" && (input as { confirmed?: unknown }).confirmed !== true) throw new KnowledgeIntakeError("保存需要明确确认", "CONFIRMATION_REQUIRED");
+    return { id: "run-1", method };
+  }])) as unknown as KnowledgeIntakeService;
+  const app = createKnowledgeRouter(new KnowledgeLibrary(path.join(base, "app")), { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, undefined, undefined, intake);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const request = (action: string, input: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/intake/${action}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(input) });
+  const snapshot = { projectId: "p", sourceText: "用户资料", sourceUrl: null, intent: "本地草稿", requestFeishuSuggestion: false, referencePaths: [] };
+  assert.equal((await app.request("http://localhost/knowledge/intake/snapshot", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await request("snapshot", snapshot, { origin: "https://other.test" })).status, 403);
+  assert.equal((await request("snapshot", { ...snapshot, root: "/other" })).status, 400);
+  assert.equal((await request("snapshot", snapshot, {}, "?path=/other")).status, 400);
+  const response = await request("snapshot", snapshot); assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(calls.at(-1), { method: "snapshot", input: snapshot });
+  assert.equal((await request("start", { projectId: "p", runId: "run-1", cwd: base })).status, 200);
+  assert.equal((await request("review", { projectId: "p", runId: "run-1", threadId: "t", text: "伪造AI报告" })).status, 400);
+  assert.equal((await request("review", { projectId: "p", runId: "run-1", threadId: "t" })).status, 200);
+  const save = { projectId: "p", runId: "run-1", expectedReviewHash: "a".repeat(64), confirmed: true };
+  assert.equal((await request("save", { ...save, draftMarkdown: "替换宿主草稿" })).status, 400);
+  assert.equal((await request("save", { ...save, confirmed: false })).status, 400);
+  assert.equal((await request("save", save)).status, 200);
+  assert.deepEqual(calls.at(-1), { method: "save", input: save });
+  assert.equal((await app.request("http://localhost/knowledge/intake/list?projectId=p&root=/other", { headers })).status, 400);
+  assert.equal((await app.request("http://localhost/knowledge/intake/list?projectId=p", { headers })).status, 200);
+  assert.equal((await app.request("http://localhost/knowledge/intake/run?projectId=p&runId=run-1", { headers })).status, 200);
+  assert.deepEqual(calls.at(-1), { method: "get", input: { projectId: "p", runId: "run-1" } });
+});
 
 test("沉淀API鉴权、字段限制与真实隔离逐条确认/结果重开", async () => {
   const base=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"tuyan-ingest-api-")));const root=path.join(base,"vault");const project=path.join(base,"project");

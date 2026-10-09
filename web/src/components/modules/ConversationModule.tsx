@@ -83,7 +83,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onContinueKnowledgeSave, onReviewKnowledgeIngest }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onContinueKnowledgeSave, onReviewKnowledgeIngest, onReviewKnowledgeIntake }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
@@ -95,6 +95,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onSelectProject?: (projectId: string) => void;
   onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
   onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
+  onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
   const [savedKnowledgeDraft, setSavedKnowledgeDraft] = useState<(import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff & { threadId: string }) | null>(null);
@@ -579,6 +580,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   async function saveResult(item: Item, turnId: string) {
     if (saveBusy || saveLock.current) return;
+    if (preparation?.intake) { setError("请先审阅资料分流报告，再明确保存报告中的草稿。"); return; }
     if (!saveProject) { setError("请先在图言选择一个项目，才能保存文字。"); return; }
     const text = timelineItemText(item).trim();
     if (!text || !saveTitle.trim()) { setError("请填写成品标题。"); return; }
@@ -702,8 +704,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span title={preparation.rule.path}>只读准备 · 草稿尚未入库 · 流程来源：{preparation.rule.name}</span></div>}
-      {preparation?.ingest && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
-      {savedKnowledgeDraft && onContinueKnowledgeSave && preparation && savedKnowledgeDraft.threadId === threadId && <div className="conversation__notice">
+      {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
+      {preparation?.intake && !preparation.ingest && onReviewKnowledgeIntake && <div className="conversation__notice">{preparation.intake.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅资料分流。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIntake({ ...preparation.intake!, threadId })}>审阅资料分流</button>}</div>}
+      {savedKnowledgeDraft && onContinueKnowledgeSave && preparation && !preparation.intake && savedKnowledgeDraft.threadId === threadId && <div className="conversation__notice">
         {savedKnowledgeDraft.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目继续保存知识页。</span> : <button className="ghost-button" onClick={() => {
           if (Date.now() - savedKnowledgeDraft.createdAt > 10 * 60 * 1000) { setNotice("草稿交接已过期，请到知识管理重新选择草稿。"); setSavedKnowledgeDraft(null); return; }
           onContinueKnowledgeSave(savedKnowledgeDraft); setSavedKnowledgeDraft(null);
@@ -719,13 +722,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         <ConversationTimeline key={threadId} entries={items} onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
-        }} onSaveAgent={saveProject ? ({ item, turnId, key }) => {
+        }} onSaveAgent={saveProject && !preparation?.intake ? ({ item, turnId, key }) => {
           if (projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id)) return;
           setSavingItem(key);
           setSavingItemData(item);
           setSaveTitle(timelineItemText(item).split("\n")[0]?.slice(0, 30) || "文字成品");
         } : undefined} />
-        {savingItem && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}>
+        {savingItem && !preparation?.intake && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}>
           {preparation && <section aria-label="项目草稿保存预览" style={{ flexBasis: "100%", minWidth: 0 }}><p>保存到项目「{saveProject?.name}」；知识库尚未写入。</p><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{timelineItemText(savingItemData ?? item).trim()}</pre></section>}
           <input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder={preparation ? "草稿标题" : "成品标题"} aria-label={preparation ? "草稿标题" : "成品标题"} />
           <button disabled={saveBusy} onClick={() => void saveResult(savingItemData ?? item, turnId)}>{saveBusy ? "保存中…" : preparation ? "确认保存为项目草稿" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => { setSavingItem(""); setSavingItemData(null); }}>取消</button>

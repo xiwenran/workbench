@@ -8,6 +8,8 @@
 
 ## 当前主线状态
 
+资料收件与分流本地闭环施工中 🚧：本轮仅用户正文／链接附正文和显式参考，内置只读 AI 给出结构化报告，用户审阅后明确保存项目草稿；不抓网页、不扫描全库、不云写或直接入知识库，正式项目/xhsbj只读配置保持。核心接口先冻结，会话与界面按同一合同接线；尚未验收。
+
 个人知识收件箱处理主流程已交付 ✅：安装版 `b74bc53`，核心/会话/API `a861f55`，文案修补仅web。冻结单份授权收件箱已勾选条目与明确参考页→内置0.160只读AI四类建议→服务器核原生最新完整JSON→逐条预览确认→真实结果独立保存/重开；新建、追加、只补链接、不写入并记录理由均由宿主执行用户明确确认，模型准备权限未扩大。源收件箱/原标记保持原样，不自动扫描全库、联网或运行原heuristic，不标完整V7完成。核心38初检/37返修+6接线、UI19、核心及前端源码类型检查通过；旧full会话suite仍有Echo断言不匹配，严格server tsconfig有既有错误，不称全量通过。独立权限三项修复/复核及冷读窄复核通过；隔离原生1模型回合完成JSON/审阅/显式确认/合成新页486字节SHA读回/结果重开，源SHA不变，零新模型冷恢复同finalSHA/已有saved/重复review不变；UI正常/部分结果渲染可读。正式窗仅验入口/文案/版本/授权目录加载，未选真实收件箱、发模型或写真库。本阶段测试真实连接未动；之后主会话按明确授权仅配置PersonalWiki/项目/xhsbj只读开启，重开范围与可读取状态保留，目录菜单唯一授权项，未读所选真实正文。最小资源安装strict/冻结身份/AppID通过，旧d3和a861完整保留；文案更新遇ENOSPC后保留部分树，clonefile恢复15旧预览并只覆盖index/JS/metadata，未复制静态预览/清理/ZIP/重编后端。Node外部编辑竞争/目录替换、旧输入Hook超时、Windows真机后置及原成功标记迁移/完整索引当前区未做均保留。证据 `.tmp/knowledge-ingest-20261009/{core/receipt.json,ui/tests.log,review/review.md,native/receipt.json,native/cold-service-recheck.json,release/install-b74bc53-receipt.json,release/web-recovery-receipt.json,release/gui-receipt.json}`。
 
 已有项目 MOC 可选补链切片已交付 ✅ `d3a1918`：知识页成功后用户选择同项目已有导航页，完整目标/链接预览后另行一次确认；服务核对真实源与目标身份/原字节/SHA，生成完整相对路径链接，.md/别名等价去重，排除代码/HTML非正文，只安全末尾补延伸阅读。重复、缺页、不支持结构、部分追加或未验证保留原知识页成功，不自动回滚/重试。31 项核心/路由/API/组件、核心/前端源码类型检查通过，原2 项P2修复复核通过、UI无阻断；7 张既有CSS隔离Electron图已核。正式窗口只见可选导航页新说明/未连接保护/版本，未写真库；MOC完整动作仍引用隔离fixture，不称正式全链路。旧f45完整保留，稳定AppID、最小资源APFS安装与strict通过，无ZIP/额外清理。Node外部编辑竞争/目录替换、旧Hook超时及Windows后置仍保留；不新建MOC、不改其他页/原规则，不做完整索引/沉淀。证据 `.tmp/knowledge-moc-20261009/{receipt.json,checks.log,review.md,component/electron-render-receipt.json,release/install-d3a1918-receipt.json,release/gui-receipt.json}`。
