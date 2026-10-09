@@ -34,7 +34,7 @@ function contentText(value: unknown): string {
 function originalThreadTitle(thread: CodexThread): string {
   return typeof thread.name === "string" && thread.name.trim() ? thread.name
     : typeof thread.preview === "string" && thread.preview.trim() ? thread.preview
-    : `会话 ${thread.id.slice(0, 8)}`;
+    : "新会话";
 }
 
 export function threadTitle(thread: CodexThread): string {
@@ -351,7 +351,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ? current : retainLiveChecks(current, result.eventEpoch, result.eventCursor));
       setLinkedProjectId(result.link?.projectId ?? null);
       setThreadLink(result.link ?? null);
-      setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
+      setThreads((current) => {
+        const previous = current.find((entry) => entry.id === id);
+        return [{ ...result.thread,
+          name: typeof result.thread.name === "string" && result.thread.name.trim() ? result.thread.name : previous?.name,
+          preview: typeof result.thread.preview === "string" && result.thread.preview.trim() ? result.thread.preview : previous?.preview },
+        ...current.filter((entry) => entry.id !== id)];
+      });
       return true;
     } catch (cause) {
       if (seq === readSeq.current && !controller.signal.aborted) setThreadError(conversationError(cause));
@@ -396,6 +402,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) void refresh(threadId);
       if (incomingEpoch) eventEpochRef.current = incomingEpoch;
       if (event.method === "conversation/eventsGap" || event.method === "history/gap") { void refresh(threadId); return; }
+      const metadata = params.thread as CodexThread | undefined;
+      if (metadata?.id === threadId && (typeof metadata.name === "string" || typeof metadata.preview === "string")) {
+        setThreads((current) => [{ ...current.find((thread) => thread.id === threadId), ...metadata }, ...current.filter((thread) => thread.id !== threadId)]);
+      }
       if (event.method === "serverRequest/resolved") {
         const resolvedId = typeof params.requestId === "string" || typeof params.requestId === "number" ? String(params.requestId) : "";
         if (resolvedId && event.connectionNonce) setApprovals((current) => current.filter((entry) =>
@@ -609,11 +619,23 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   const items = timelineEntries(turns, liveTimeline, activeTurn?.turnId ?? "live");
+  const optimisticUserVisible = activeTurn?.threadId === threadId && (!activeTurn.turnId || !items.some((entry) =>
+    entry.turnId === activeTurn.turnId && entry.item.type === "userMessage"));
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
   const preparationDraft = preparation ? items.filter(({ item }) => item.type === "agentMessage").map(({ item }) => timelineItemText(item)).filter(Boolean).at(-1) : undefined;
   const existingPaths = projectContents.map((item) => item.path);
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
-  const allKnownThreads = [...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)];
+  const knownThreads = new Map<string, CodexThread>();
+  for (const thread of [...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)]) {
+    const known = knownThreads.get(thread.id);
+    knownThreads.set(thread.id, known ? { ...thread, ...known,
+      name: typeof known.name === "string" && known.name.trim() ? known.name : thread.name,
+      preview: typeof known.preview === "string" && known.preview.trim() ? known.preview : thread.preview } : thread);
+  }
+  const firstUser = items.find((entry) => entry.item.type === "userMessage");
+  const firstIntent = firstUser ? timelineItemText(firstUser.item).trim() : activeTurn?.threadId === threadId ? activeTurn.text.trim() : "";
+  const allKnownThreads = [...knownThreads.values()].map((thread) => thread.id === threadId && firstIntent &&
+    !(typeof thread.preview === "string" && thread.preview.trim()) ? { ...thread, preview: firstIntent } : thread);
   const directories = [...new Set([
     ...recentThreads.map((entry) => entry.cwd).filter((value): value is string => typeof value === "string" && isAbsoluteDirectory(value)),
     ...projects.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
@@ -733,7 +755,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           <input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder={preparation ? "草稿标题" : "成品标题"} aria-label={preparation ? "草稿标题" : "成品标题"} />
           <button disabled={saveBusy} onClick={() => void saveResult(savingItemData ?? item, turnId)}>{saveBusy ? "保存中…" : preparation ? "确认保存为项目草稿" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => { setSavingItem(""); setSavingItemData(null); }}>取消</button>
         </div>)}
-        {activeTurn?.threadId === threadId && <article className="conversation__item conversation__item--user"><span className="conversation__item-label">你</span><div className="conversation__item-text">{activeTurn.text}</div></article>}
+        {optimisticUserVisible && activeTurn && <article className="conversation__item conversation__item--user"><span className="conversation__item-label">你</span><div className="conversation__item-text">{activeTurn.text}</div></article>}
         {approvals.map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}<button disabled={working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId)} onClick={() => {
           if (!threadId) return;

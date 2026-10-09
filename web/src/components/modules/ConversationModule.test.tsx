@@ -172,6 +172,7 @@ test("会话标题保留命名，长预览只取首行短文本且不改原文",
   assert.equal(thread.preview, preview);
   assert.equal(threadTitle({ ...thread, name: "已命名会话" }), "已命名会话");
   assert.equal(threadTitle({ id: "short", preview: "简短首行\n更多原文" }), "简短首行");
+  assert.equal(threadTitle({ id: "01a120de" }), "新会话");
 });
 
 test("原记录显式查看才读正文，只读分页不开放输入，导入后选择新的工作台会话", async () => {
@@ -370,7 +371,8 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   let interrupts = 0;
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
   let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string; eventId?: string; sequence?: number }) => void) | null = null;
-  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  let finishList!: (value: Awaited<ReturnType<typeof conversationApi.list>>) => void;
+  conversationApi.list = () => new Promise((resolve) => { finishList = resolve; });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
   conversationApi.skills = async (cwd) => ({ cwd, skills: [], errors: [] });
@@ -426,6 +428,13 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.equal(reads, 0);
     assert.equal(sends, 1);
     assert.match(host.textContent ?? "", /验证首轮/);
+    const userMessages = () => [...host.querySelectorAll(".conversation__item--user .conversation__item-text, .conversation__timeline-row--user .conversation__timeline-text")].map((item) => item.textContent);
+    assert.deepEqual(userMessages(), ["验证首轮"]);
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "验证首轮");
+    await act(async () => onEvent?.({ method: "item/started", params: { threadId: thread.id, turnId: "turn-1", item: { id: "user-1", type: "userMessage", text: "验证首轮" } } }));
+    assert.deepEqual(userMessages(), ["验证首轮"], "原生消息到达后同回合乐观副本隐藏");
+    await act(async () => finishList({ threads: [{ ...thread, name: "查看 Roadmap 待办" }], nextCursor: null }));
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "查看 Roadmap 待办", "空的thread/start缓存不能遮住列表名称");
     await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turnId: "turn-1" } }));
     await act(async () => onEvent?.({ method: "item/commandExecution/requestApproval", requestId: "7", connectionNonce: "old", params: { threadId: thread.id, command: "old" } }));
     assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 1);
@@ -461,11 +470,20 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => { onEvent?.(hookDone); onEvent?.(hookDone); });
     assert.equal(host.querySelectorAll(".conversation__timeline-toggle").length, 1);
     await act(async () => onEvent?.({ method: "turn/completed", params: { threadId: thread.id, turnId: "turn-1" } }));
+    assert.deepEqual(userMessages(), ["验证首轮"], "历史回读也只呈现一份同回合用户消息");
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "查看 Roadmap 待办");
+    await act(async () => onEvent?.({ method: "item/started", params: { threadId: thread.id, turnId: "turn-2", item: { id: "user-2", type: "userMessage", text: "验证首轮" } } }));
+    assert.deepEqual(userMessages(), ["验证首轮", "验证首轮"], "不同回合同文案保留");
     assert.equal(reads, 1);
     assert.match(host.textContent ?? "", /验证通过/);
     assert.match(host.textContent ?? "", /已阻止/);
     await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
     assert.match(host.textContent ?? "", /真实检查原因/);
+    await act(async () => onEvent?.({ method: "thread/started", params: { thread: { ...thread, name: "手动确认的标题" } } }));
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "手动确认的标题");
+    const reopen = [...host.querySelectorAll(".conversation__nav-thread-main")].find((button) => button.textContent === "手动确认的标题")!;
+    await act(async () => reopen.click());
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "手动确认的标题", "空元信息回读不抹掉已有有效名称");
     const nextTextarea = host.querySelector("textarea") as HTMLTextAreaElement;
     await act(async () => { setter.call(nextTextarea, "保留草稿"); nextTextarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     const nextSend = host.querySelector('button[aria-label="发送"]') as HTMLButtonElement;
