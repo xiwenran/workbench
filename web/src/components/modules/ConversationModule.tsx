@@ -127,6 +127,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [threadId, setThreadId] = useState("");
   const [threadLink, setThreadLink] = useState<ConversationLink | null>(null);
   const preparation = threadLink?.threadId === threadId ? threadLink.preparation : undefined;
+  const saveProject = preparation ? projects.find((entry) => entry.id === selectedProjectId && entry.status !== "missing") : project;
   const consumedPreparations = useRef(new Set<string>());
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
@@ -159,6 +160,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [status, setStatus] = useState("");
   const sendLock = useRef(false);
   const pendingSaves = useRef<Record<string, string>>({});
+  const saveLock = useRef(false);
   const readSeq = useRef(0);
   const threadEpoch = useRef(0);
   const readAbort = useRef<AbortController | null>(null);
@@ -573,29 +575,31 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function saveResult(item: Item, turnId: string) {
-    if (saveBusy) return;
-    if (!project) { setError("请先在图言选择一个项目，才能保存文字成品。"); return; }
+    if (saveBusy || saveLock.current) return;
+    if (!saveProject) { setError("请先在图言选择一个项目，才能保存文字。"); return; }
     const text = timelineItemText(item).trim();
     if (!text || !saveTitle.trim()) { setError("请填写成品标题。"); return; }
-    setSaveBusy(true);
+    saveLock.current = true; setSaveBusy(true);
     try {
-      const sourceKey = `${project.id}:${threadId}:${turnId}:${item.id ?? ""}`;
+      const sourceKey = `${saveProject.id}:${threadId}:${turnId}:${item.id ?? ""}`;
       if (!pendingSaves.current[sourceKey]) {
-        const saved = await projectContentApi.save(project.id, {
+        const saved = await projectContentApi.save(saveProject.id, {
           title: saveTitle.trim(), text,
           source: { threadId, turnId, ...(item.id ? { itemId: item.id } : {}) }
         });
         pendingSaves.current[sourceKey] = saved.id;
       }
-      const confirmed = await projectContentApi.confirm(project.id, pendingSaves.current[sourceKey]!);
+      const confirmed = preparation
+        ? (await projectContentApi.get(saveProject.id, pendingSaves.current[sourceKey]!)).item
+        : await projectContentApi.confirm(saveProject.id, pendingSaves.current[sourceKey]!);
       delete pendingSaves.current[sourceKey];
       setProjectContents((current) => [confirmed, ...current]);
       setSavingItem("");
       setSavingItemData(null);
       setSaveTitle("");
-      setNotice("已保存到成品库");
+      setNotice(preparation ? "已手动保存到项目草稿，可到知识管理预览并确认入库；知识库尚未写入。" : "已保存到成品库");
     } catch (cause) { setError(conversationError(cause)); }
-    finally { setSaveBusy(false); }
+    finally { saveLock.current = false; setSaveBusy(false); }
   }
 
   const items = timelineEntries(turns, liveTimeline, activeTurn?.turnId ?? "live");
@@ -704,13 +708,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         <ConversationTimeline key={threadId} entries={items} onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
-        }} onSaveAgent={project && !preparation ? ({ item, turnId, key }) => {
+        }} onSaveAgent={saveProject ? ({ item, turnId, key }) => {
           if (projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id)) return;
           setSavingItem(key);
           setSavingItemData(item);
           setSaveTitle(timelineItemText(item).split("\n")[0]?.slice(0, 30) || "文字成品");
         } : undefined} />
-        {savingItem && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}><input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder="成品标题" aria-label="成品标题" /><button disabled={saveBusy} onClick={() => void saveResult(savingItemData ?? item, turnId)}>{saveBusy ? "保存中…" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => { setSavingItem(""); setSavingItemData(null); }}>取消</button></div>)}
+        {savingItem && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}>
+          {preparation && <section aria-label="项目草稿保存预览" style={{ flexBasis: "100%", minWidth: 0 }}><p>保存到项目「{saveProject?.name}」；知识库尚未写入。</p><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{timelineItemText(savingItemData ?? item).trim()}</pre></section>}
+          <input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder={preparation ? "草稿标题" : "成品标题"} aria-label={preparation ? "草稿标题" : "成品标题"} />
+          <button disabled={saveBusy} onClick={() => void saveResult(savingItemData ?? item, turnId)}>{saveBusy ? "保存中…" : preparation ? "确认保存为项目草稿" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => { setSavingItem(""); setSavingItemData(null); }}>取消</button>
+        </div>)}
         {activeTurn?.threadId === threadId && <article className="conversation__item conversation__item--user"><span className="conversation__item-label">你</span><div className="conversation__item-text">{activeTurn.text}</div></article>}
         {approvals.map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}<button disabled={working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId)} onClick={() => {

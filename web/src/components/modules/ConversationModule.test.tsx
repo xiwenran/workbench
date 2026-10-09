@@ -8,6 +8,48 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { projectContentApi } from "../../lib/project-content-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import type { KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+test("准备会话完整正文经手动预览确认只存项目草稿，不自动确认成品或入库", async () => {
+  const original = { ...conversationApi }; const originalContent = { ...projectContentApi };
+  const complete = "# 合成准备草稿\n\n" + "完整知识正文。".repeat(800) + "\nPREPARATION_SAVED_END";
+  const handoff: KnowledgePreparationHandoff = { requestId: "save-request", intent: "整理草稿", thread: { id: "prepared-save", cwd: "/workspace" }, link: { threadId: "prepared-save", cwd: "/workspace", createdAt: "now", preparation: {
+    mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "save-request", workflowId: "obsidian-capture", connection: { root: "/wiki", allowedDirectories: ["项目/样本"], enabled: true, readonly: true },
+    rule: { name: "obsidian-capture", path: "/skills/capture/SKILL.md", sha256: "a".repeat(64) }, companion: { id: "writing-methodology", path: "/fixture/writing.md", sha256: "b".repeat(64), bytes: 30 }
+  } } };
+  conversationApi.list = async () => ({ threads: [], nextCursor: null }); conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async (value) => value; conversationApi.events = () => () => undefined;
+  conversationApi.readPage = async () => ({ thread: handoff.thread, link: handoff.link, turns: [{ id: "save-turn", status: "completed", items: [{ id: "save-agent", type: "agentMessage", text: "只读摘要", truncated: true }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "save" });
+  conversationApi.readItemDetail = async () => ({ text: JSON.stringify({ id: "save-agent", type: "agentMessage", text: complete }), nextOffset: null } as Awaited<ReturnType<typeof conversationApi.readItemDetail>>);
+  let saves = 0; let confirms = 0; let savedText = "";
+  const item = { id: "saved-draft", title: "合成准备草稿", kind: "text" as const, status: "draft" as const, path: "/workspace/project/content/items/saved-draft.md", tool: "创作会话", timestamp: 1 };
+  projectContentApi.list = async () => [];
+  projectContentApi.save = async (projectId, input) => { assert.equal(projectId, "chosen-project"); saves++; savedText = input.text; return item; };
+  projectContentApi.get = async () => ({ item, text: savedText });
+  projectContentApi.confirm = async () => { confirms++; throw new Error("准备草稿不能自动确认成品"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/workspace" }, projects: [{ id: "chosen-project", name: "合成项目", path: "/workspace/project", status: "active" }] } as unknown as BootstrapState} selectedProjectId="chosen-project" preparationHandoff={handoff} />));
+    assert.equal(saves, 0); assert.equal(confirms, 0); assert.equal(button("保存这段文字"), undefined);
+    await act(async () => button("读取完整详情").click());
+    await act(async () => button("保存这段文字").click());
+    assert.equal(saves, 0); assert.equal(host.querySelector('[aria-label="项目草稿保存预览"] pre')!.textContent, complete);
+    assert.match(host.querySelector('[aria-label="项目草稿保存预览"]')!.textContent!, /保存到项目「合成项目」；知识库尚未写入/);
+    const evidence = path.resolve(".tmp/knowledge-save-20261009/component"); await fs.mkdir(evidence, { recursive: true });
+    await fs.writeFile(path.join(evidence, "preparation-draft-preview.html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/conversation.css"></head><body><main style="max-width:1050px;margin:24px auto">${host.innerHTML}</main></body></html>`);
+    await act(async () => { const confirm = button("确认保存为项目草稿"); confirm.click(); confirm.click(); });
+    assert.equal(saves, 1); assert.equal(confirms, 0); assert.equal(savedText, complete);
+    assert.match(host.textContent!, /已手动保存到项目草稿.*知识库尚未写入/);
+    assert.equal(handoff.link.preparation!.connection.readonly, true);
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(projectContentApi, originalContent); }
+});
 
 test("准备会话只消费一次交接，预填后由用户发送，草稿只读预览且不执行 HTML", async () => {
   const original = { ...conversationApi }; const originalContent = projectContentApi.list;

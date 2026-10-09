@@ -23,3 +23,17 @@ test("知识库 API 保留显式范围、只读标记、查询编码与错误码
     await assert.rejects(knowledgeApi.status(), /知识库读取失败/);
   } finally { globalThis.fetch = original; }
 });
+
+test("保存预览使用项目内容ID；确认只提交冻结预览标识，部分创建回执如实保留", async () => {
+  const original = globalThis.fetch; const calls: { url: string; init?: RequestInit }[] = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); return new Response("{}", { status: 200 }); };
+  try {
+    const input = { projectId: "project", contentId: "draft", targetPath: "项目/样本/页.md" };
+    const confirm = { previewId: "preview", expectedPreviewHash: "a".repeat(64), confirmed: true as const };
+    await knowledgeApi.previewSave(input); await knowledgeApi.confirmSave(confirm);
+    assert.deepEqual(calls.map((call) => [call.url, call.init?.method, call.init?.body]), [["/api/knowledge/save/preview", "POST", JSON.stringify(input)], ["/api/knowledge/save/confirm", "POST", JSON.stringify(confirm)]]);
+    assert.ok(calls.every((call) => call.init?.credentials === "same-origin" && call.init.cache === "no-store"));
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: "文件创建未完成", code: "WRITE_FAILED", partialCreatedPaths: ["/fixture/页.md"], target: "/fixture/页.md" }), { status: 500 });
+    await assert.rejects(knowledgeApi.confirmSave(confirm), (error) => error instanceof KnowledgeApiError && error.code === "WRITE_FAILED" && error.partialCreatedPaths[0] === "/fixture/页.md");
+  } finally { globalThis.fetch = original; }
+});

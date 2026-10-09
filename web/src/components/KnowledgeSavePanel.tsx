@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState } from "react";
+import { KnowledgeApiError, knowledgeApi, type KnowledgeSavePreview, type KnowledgeSaveResult } from "../lib/knowledge-api.js";
+import { projectContentApi, type ProjectContentItem } from "../lib/project-content-api.js";
+
+export function KnowledgeSavePanel({ projectId }: { projectId: string }) {
+  const [contents, setContents] = useState<ProjectContentItem[]>([]);
+  const [contentId, setContentId] = useState("");
+  const [directories, setDirectories] = useState<string[]>([]);
+  const [directory, setDirectory] = useState("");
+  const [children, setChildren] = useState<string[]>([]);
+  const [name, setName] = useState("");
+  const [preview, setPreview] = useState<KnowledgeSavePreview | null>(null);
+  const [result, setResult] = useState<KnowledgeSaveResult | null>(null);
+  const [error, setError] = useState("");
+  const [partial, setPartial] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true); const lock = useRef(false); const revision = useRef(0);
+  function clear() { ++revision.current; setPreview(null); setResult(null); setError(""); setPartial([]); }
+  async function run(action: (id: number) => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true; const id = ++revision.current; setBusy(true); setError(""); setPartial([]);
+    try { await action(id); }
+    catch (cause) { if (mounted.current && id === revision.current) { setPreview(null); setResult(null); setError(cause instanceof Error ? cause.message : String(cause)); setPartial(cause instanceof KnowledgeApiError ? cause.partialCreatedPaths : []); } }
+    finally { lock.current = false; if (mounted.current) setBusy(false); }
+  }
+  const current = (id: number) => mounted.current && id === revision.current;
+  async function folder(target: string, id: number) {
+    const listed = await knowledgeApi.list(target);
+    if (!current(id)) return;
+    if (listed.truncated) throw new Error("目录清单已截断，请在设置中授权更具体的目录后重新读取。");
+    setDirectory(target); setChildren(listed.entries.filter((entry) => entry.type === "directory").map((entry) => entry.path));
+  }
+  async function refresh(id: number) {
+    setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setContentId("");
+    const [items, status] = await Promise.all([projectContentApi.list(projectId), knowledgeApi.status()]);
+    if (!current(id)) return;
+    if (!status.connection?.enabled || !status.health.ok) throw new Error(status.health.error || "请先在设置中连接知识库并选择允许目录。");
+    setContents(items.filter((item) => item.kind === "text" && item.tool === "创作会话"));
+    setDirectories(status.connection.allowedDirectories);
+    await folder(status.connection.allowedDirectories[0]!, id);
+  }
+  useEffect(() => {
+    mounted.current = true;
+    const id = ++revision.current;
+    if (projectId) {
+      setBusy(true); setError("");
+      void refresh(id).catch((cause) => { if (current(id)) setError(cause instanceof Error ? cause.message : String(cause)); })
+        .finally(() => { if (current(id)) setBusy(false); });
+    }
+    return () => { mounted.current = false; ++revision.current; };
+  }, [projectId]);
+  const targetPath = directory === "." ? name : `${directory}/${name}`;
+  const authorizedRoot = directories.filter((allowed) => allowed === "." || directory === allowed || directory.startsWith(allowed + "/"))
+    .sort((a, b) => b.length - a.length)[0] ?? "";
+  const parent = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : ".";
+  const canGoUp = directory && parent !== directory && directories.some((allowed) => allowed === "." || parent === allowed || parent.startsWith(allowed + "/"));
+  return <section className="knowledge-library-panel" aria-label="草稿确认入库">
+    <h4>把项目草稿存为知识页</h4>
+    <p>先在创作会话手动保存草稿，再选择现存目录，预览完整正文后确认新建这一篇。</p>
+    <p className="muted">本次新建这一篇，不改变知识库只读连接。已有页面、目录和索引保持原样；完整沉淀流程仍待接入。</p>
+    {!projectId ? <p>请先选择一个图言项目，再读取已保存的草稿。</p> : <>
+      <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
+      <label className="field-label">项目草稿<select aria-label="入库项目草稿" value={contentId} disabled={busy} onChange={(event) => { clear(); setContentId(event.target.value); }}>
+        <option value="">选择已保存的文字草稿</option>{contents.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select></label>
+      {!busy && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
+      <label className="field-label">授权目录<select aria-label="新页授权目录" value={authorizedRoot} disabled={busy} onChange={(event) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(event.target.value, id)); }}>
+        <option value="" disabled>选择授权目录</option>{directories.map((entry) => <option key={entry} value={entry}>{entry === "." ? "知识库根目录" : entry}</option>)}
+      </select></label>
+      {directory && <div aria-label="新页现存父目录"><p>现存父目录：{directory === "." ? "知识库根目录" : directory}</p>
+        {canGoUp && <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run((id) => folder(parent, id)); }}>返回上级目录</button>}
+        {children.map((child) => <button className="ghost-button" key={child} disabled={busy} onClick={() => { clear(); void run((id) => folder(child, id)); }}>进入目录 {child.split("/").at(-1)}</button>)}
+      </div>}
+      <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>
+      <button className="ghost-button" disabled={busy || !contentId || !directory || !name.endsWith(".md") || /[/\\]/.test(name)} onClick={() => void run(async (id) => {
+        setPreview(null); setResult(null);
+        const value = await knowledgeApi.previewSave({ projectId, contentId, targetPath });
+        if (current(id)) setPreview(value);
+      })}>预览这篇知识页</button>
+    </>}
+    {busy && <p role="status">正在处理知识页…</p>}
+    {error && <p role="alert">知识页保存未完成：{error}</p>}
+    {!!partial.length && <div role="alert"><p>本次创建曾到达以下目标；文件可能未完整写入或路径已变化，请核对后再决定后续处理：</p><ul>{partial.map((entry) => <li key={entry}>{entry}</li>)}</ul></div>}
+    {preview && <section className="knowledge-library-panel__preview" aria-label="单篇知识页保存预览">
+      <p>本次仅新建：{preview.target}</p><p>完整正文（{preview.bytes} 字节）：</p><pre><code>{preview.content}</code></pre>
+      <details><summary>查看新建差异</summary><pre><code>{preview.diff}</code></pre><p>正文摘要：{preview.sha256}</p></details>
+      <button className="ghost-button" disabled={busy} onClick={() => void run(async (id) => {
+        setPreview(null);
+        const saved = await knowledgeApi.confirmSave({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
+        if (current(id)) setResult(saved);
+      })}>确认新建这一篇知识页</button>
+      <button className="ghost-button" disabled={busy} onClick={clear}>取消本次入库</button>
+    </section>}
+    {result && <section className="knowledge-library-panel__preview" aria-label="单篇知识页读回结果"><p role="status">知识页已新建并读回核对：{result.target}</p><pre><code>{result.content}</code></pre><p className="muted">{result.bytes} 字节 · SHA-256：{result.sha256}</p></section>}
+  </section>;
+}

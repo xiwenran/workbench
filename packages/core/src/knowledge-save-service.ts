@@ -1,0 +1,130 @@
+import fs, { type FileHandle } from "node:fs/promises";
+import { constants } from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { KnowledgeLibrary, KnowledgeLibraryError, KNOWLEDGE_LIMITS, type KnowledgeConnection, type KnowledgeCreateTarget } from "./knowledge-library.js";
+import { getProjectContent } from "./project-content-store.js";
+
+// 参考 obsidian-capture 的 create_only 确认合同。图言自带单页执行器，不运行原 CLI，
+// 不接完整摄入、追加、current 区、目录初始化或其他页面/索引更新。
+export const KNOWLEDGE_SAVE_VERSION = "tuyan-create-only-v1";
+export const KNOWLEDGE_SAVE_TTL_MS = 10 * 60 * 1000;
+export interface KnowledgeSaveInput { projectId: string; contentId: string; targetPath: string }
+export interface KnowledgeSaveConfirmInput { previewId: string; expectedPreviewHash: string; confirmed: true }
+export interface KnowledgeSavePreview {
+  previewId: string; previewHash: string; expiresAt: number; targetPath: string; target: string;
+  title: string; content: string; diff: string; bytes: number; sha256: string; sourceSha256: string;
+  operation: "create_only"; version: string;
+}
+export interface KnowledgeSaveResult { status: "saved"; path: string; target: string; content: string; bytes: number; sha256: string }
+export class KnowledgeSaveError extends Error {
+  constructor(message: string, readonly code: string, readonly status: 400 | 403 | 409 | 413 | 500 = 400,
+    readonly partialCreatedPaths: string[] = [], readonly target?: string, readonly stage?: "partial" | "created_unverified") { super(message); }
+}
+type ProjectResolver = (id: string) => Promise<{ path: string; status?: string }>;
+type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; preview: KnowledgeSavePreview };
+const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+const fail = (message: string, code: string, status: 400 | 403 | 409 | 413 | 500 = 400): never => { throw new KnowledgeSaveError(message, code, status); };
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function fields(input: unknown, keys: string[]): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).sort().join(",") !== keys.sort().join(",")) return fail("保存请求字段无效", "INVALID_SAVE_REQUEST");
+  return input as Record<string, unknown>;
+}
+function sameIdentity(a: { dev: number; ino: number }, b: { dev: number; ino: number }) { return a.dev === b.dev && a.ino === b.ino; }
+
+/** 只有宿主显式确认接口可调用；不作为模型工具注册。预览仅保留内存并一次消费。 */
+export class KnowledgeSaveService {
+  private previews = new Map<string, Binding>();
+  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now) {}
+  private async source(input: KnowledgeSaveInput) {
+    const project = await this.project(input.projectId);
+    if (project.status === "missing" || !path.isAbsolute(project.path) || await fs.realpath(project.path) !== project.path) return fail("草稿项目不存在或包含符号链接", "SOURCE_FORBIDDEN", 403);
+    const { item } = await getProjectContent(project.path, input.contentId);
+    const target = path.join(project.path, "content", "items", `${input.contentId}.md`);
+    if (item.kind !== "text" || item.tool !== "创作会话" || item.path !== target || await fs.realpath(target) !== target) return fail("只支持当前项目内已保存的会话文字草稿", "SOURCE_FORBIDDEN", 403);
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const before = await handle.stat();
+      if (!before.isFile() || before.size > KNOWLEDGE_LIMITS.fileBytes) return fail("草稿需要是 1 MiB 以内的普通文字文件", "SOURCE_TOO_LARGE", 413);
+      const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1); let total = 0;
+      while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
+      const after = await handle.stat(); const current = await fs.lstat(target);
+      if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("草稿超过 1 MiB 上限", "SOURCE_TOO_LARGE", 413);
+      if (!sameIdentity(before, after) || !sameIdentity(after, current) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) return fail("草稿读取期间变化，请重新预览", "SOURCE_CHANGED", 409);
+      const raw = buffer.subarray(0, total);
+      let content: string;
+      try { content = new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { return fail("草稿不是有效的 UTF-8 文字", "SOURCE_INVALID"); }
+      if (!content.trim()) return fail("草稿正文为空", "SOURCE_EMPTY");
+      return { title: item.title, content, sha256: hash(raw), sourcePath: target };
+    } finally { await handle.close(); }
+  }
+  async preview(value: unknown): Promise<KnowledgeSavePreview> {
+    const body = fields(value, ["projectId", "contentId", "targetPath"]);
+    if (typeof body.projectId !== "string" || !body.projectId || body.projectId.length > 200 || typeof body.contentId !== "string" || !uuid.test(body.contentId) || typeof body.targetPath !== "string" || body.targetPath.length > 500) return fail("请从当前项目选择已保存的草稿与新页目标", "INVALID_SAVE_REQUEST");
+    const input = body as unknown as KnowledgeSaveInput;
+    const status = await this.library.status();
+    if (!status.connection?.enabled || !status.health.ok) return fail(status.health.error || "知识库连接不可用", "KNOWLEDGE_UNAVAILABLE", 403);
+    const connection = status.connection;
+    const location = await this.library.validateCreateTarget(input.targetPath, connection);
+    const source = await this.source(input);
+    await this.library.assertConnection(connection);
+    // 最终字节在预览时冻结，不在确认时重新排版。
+    const content = source.content.trim() + "\n";
+    const bytes = Buffer.byteLength(content); const sha256 = hash(content);
+    const previewId = randomUUID(); const expiresAt = this.now() + KNOWLEDGE_SAVE_TTL_MS;
+    const details = { previewId, expiresAt, targetPath: location.path, target: location.target, title: source.title,
+      content, diff: `--- /dev/null\n+++ ${location.path}\n@@ -0,0 +1,${content.split("\n").length - 1} @@\n${content.slice(0, -1).split("\n").map((line) => "+" + line).join("\n")}\n`, bytes, sha256, sourceSha256: source.sha256,
+      operation: "create_only" as const, version: KNOWLEDGE_SAVE_VERSION };
+    const preview = { ...details, previewHash: hash(JSON.stringify({ ...details, input, connection, location, sourcePath: source.sourcePath })) };
+    for (const [id, saved] of this.previews) if (saved.preview.expiresAt <= this.now()) this.previews.delete(id);
+    if (this.previews.size >= 32) return fail("待确认预览过多，请稍后重试", "PREVIEW_LIMIT", 409);
+    this.previews.set(previewId, { input: { ...input }, connection, location, sourcePath: source.sourcePath, preview });
+    return { ...preview };
+  }
+  protected async writeContent(handle: FileHandle, content: string) { await handle.writeFile(content, "utf8"); await handle.sync(); }
+  private async assertLocation(binding: Binding, opened?: { dev: number; ino: number }) {
+    await this.library.assertConnection(binding.connection);
+    const root = await fs.lstat(binding.connection.root); const parent = await fs.lstat(binding.location.parent);
+    if (!root.isDirectory() || !parent.isDirectory() || root.isSymbolicLink() || parent.isSymbolicLink() ||
+      !sameIdentity(root, binding.location.rootIdentity) || !sameIdentity(parent, binding.location.parentIdentity) ||
+      await fs.realpath(binding.connection.root) !== binding.connection.root || await fs.realpath(binding.location.parent) !== binding.location.parent) return fail("新页父目录已变化，请重新预览", "TARGET_CHANGED", 409);
+    if (opened) {
+      const current = await fs.lstat(binding.location.target);
+      if (!current.isFile() || current.isSymbolicLink() || !sameIdentity(current, opened) || await fs.realpath(binding.location.target) !== binding.location.target) return fail("创建期间目标路径已变化，未验证保存", "TARGET_CHANGED", 409);
+    } else {
+      const fresh = await this.library.validateCreateTarget(binding.location.path, binding.connection);
+      if (!sameIdentity(fresh.parentIdentity, binding.location.parentIdentity) || !sameIdentity(fresh.rootIdentity, binding.location.rootIdentity)) return fail("新页父目录已变化，请重新预览", "TARGET_CHANGED", 409);
+    }
+  }
+  async confirm(value: unknown): Promise<KnowledgeSaveResult> {
+    const body = fields(value, ["previewId", "expectedPreviewHash", "confirmed"]);
+    if (typeof body.previewId !== "string" || !uuid.test(body.previewId) || typeof body.expectedPreviewHash !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedPreviewHash) || body.confirmed !== true) return fail("需要明确确认这次单篇新建", "CONFIRMATION_REQUIRED");
+    const binding = this.previews.get(body.previewId);
+    if (!binding) return fail("预览已消费或不存在，请重新预览", "PREVIEW_UNAVAILABLE", 409);
+    // 在首个 await 前消费。成功、失败或重复提交都不能再次执行同一预览。
+    this.previews.delete(body.previewId);
+    const preview = binding.preview;
+    if (preview.previewHash !== body.expectedPreviewHash || preview.expiresAt <= this.now()) return fail("预览不匹配或已过期，请重新预览", "PREVIEW_CHANGED", 409);
+    const source = await this.source(binding.input);
+    if (source.sha256 !== preview.sourceSha256 || source.sourcePath !== binding.sourcePath) return fail("源草稿已变化，请重新预览", "SOURCE_CHANGED", 409);
+    await this.assertLocation(binding);
+    let handle: FileHandle;
+    try { handle = await fs.open(binding.location.target, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600); }
+    catch (error) { return fail((error as NodeJS.ErrnoException).code === "EEXIST" ? "目标已存在，不会覆盖" : "新页无法创建，请检查本机权限", (error as NodeJS.ErrnoException).code === "EEXIST" ? "TARGET_EXISTS" : "CREATE_FAILED", (error as NodeJS.ErrnoException).code === "EEXIST" ? 409 : 500); }
+    let written = false;
+    try {
+      const identity = await handle.stat();
+      await this.assertLocation(binding, identity);
+      await this.writeContent(handle, preview.content); written = true;
+      await this.assertLocation(binding, identity);
+      await handle.close();
+      const read = await this.library.read(preview.targetPath, binding.connection);
+      if (read.size !== preview.bytes || hash(read.content) !== preview.sha256 || read.content !== preview.content) return fail("新页已创建，读回正文不一致；请核对目标文件", "READBACK_MISMATCH", 500);
+      await this.assertLocation(binding, identity);
+      return { status: "saved", path: preview.targetPath, target: preview.target, content: read.content, bytes: read.size, sha256: preview.sha256 };
+    } catch (error) {
+      throw new KnowledgeSaveError(written ? "新页已创建，但读回或路径验证未完成；请核对文件，不会自动覆盖重试" : "新页创建未完成，可能保留空文件或部分正文；请核对目标路径，不会自动删除",
+        error instanceof KnowledgeSaveError ? error.code : error instanceof KnowledgeLibraryError ? error.code : written ? "READBACK_FAILED" : "WRITE_FAILED", 500, [preview.target], preview.target, written ? "created_unverified" : "partial");
+    } finally { await handle.close().catch(() => undefined); }
+  }
+}

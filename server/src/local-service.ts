@@ -29,6 +29,7 @@ import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-packag
 import { createEchoRouter } from "./routes/echo.js";
 import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
+import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-service.js";
 import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
@@ -164,7 +165,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id))));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));

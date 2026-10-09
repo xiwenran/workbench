@@ -9,6 +9,38 @@ import { createKnowledgeRouter } from "./knowledge.js";
 import { KnowledgeWorkflowRules } from "../../../packages/core/src/knowledge-workflow-rules.js";
 import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
 import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
+import { KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
+import { saveProjectTextContent } from "../../../packages/core/src/project-content-store.js";
+
+test("新页保存API鉴权、来源与字段限制；预览零目标写入、单次确认只创建隔离页", async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-save-api-")));
+  const root = path.join(temp, "vault"); const project = path.join(temp, "project");
+  await fs.mkdir(path.join(root, "项目", "样本"), { recursive: true }); await fs.mkdir(project);
+  const library = new KnowledgeLibrary(path.join(temp, "app"));
+  await library.register({ root, allowedDirectories: ["项目/样本"], enabled: true, readonly: true });
+  const item = await saveProjectTextContent(project, { title: "API合成草稿", text: "# 合成正文\nAPI_READBACK_END" });
+  const saver = new KnowledgeSaveService(library, async () => ({ path: project }));
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const input = { projectId: "fixture", contentId: item.id, targetPath: "项目/样本/API页.md" };
+  const req = (operation: string, body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/save/${operation}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+  assert.equal((await app.request("http://localhost/knowledge/save/preview", { method: "POST", body: JSON.stringify(input) })).status, 401);
+  assert.equal((await req("preview", input, { origin: "https://other.example" })).status, 403);
+  assert.equal((await app.request("http://localhost/knowledge/save/confirm", { headers })).status, 404);
+  assert.equal((await req("preview", { ...input, content: "替换" })).status, 400);
+  assert.equal((await req("preview", input, {}, "?root=/arbitrary")).status, 400);
+  const response = await req("preview", input); assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
+  const preview = await response.json(); assert.deepEqual(await fs.readdir(path.join(root, "项目", "样本")), []);
+  const confirm = { previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true };
+  assert.equal((await req("confirm", confirm, { origin: "https://other.example" })).status, 403);
+  assert.equal((await req("confirm", { ...confirm, targetPath: "其他.md" })).status, 400);
+  assert.equal((await req("confirm", { ...confirm, confirmed: false })).status, 400);
+  const savedResponse = await req("confirm", confirm); assert.equal(savedResponse.status, 200);
+  const saved = await savedResponse.json(); assert.equal(saved.status, "saved"); assert.equal(saved.content, preview.content);
+  assert.equal(await fs.readFile(saved.target, "utf8"), preview.content);
+  assert.equal((await req("confirm", confirm)).status, 409);
+  assert.equal((await library.status()).connection!.readonly, true);
+});
 
 test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/读取/取消", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-router-")));

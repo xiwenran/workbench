@@ -1,4 +1,6 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
+import type { KnowledgeSaveInput, KnowledgeSaveConfirmInput, KnowledgeSavePreview, KnowledgeSaveResult } from "@core/knowledge-save-service.js";
+export type { KnowledgeSavePreview, KnowledgeSaveResult } from "@core/knowledge-save-service.js";
 import type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
 export type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
 import type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId, KnowledgeRuleCompanion } from "@core/knowledge-workflow-rules.js";
@@ -39,6 +41,8 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
   return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
+  previewSave: (input: KnowledgeSaveInput) => request<KnowledgeSavePreview>("POST", "save/preview", input),
+  confirmSave: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "save/confirm", input),
   lint: () => request<KnowledgeLintResult>("POST", "lint", {}),
   planInitialization: (input: KnowledgeInitializerInput) => request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),
   createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),

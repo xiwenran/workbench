@@ -4,6 +4,10 @@ import path from "node:path";
 
 export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true }
 export interface KnowledgeEntry { path: string; name: string; type: "directory" | "file"; size?: number; modifiedAt?: string }
+export interface KnowledgeCreateTarget {
+  path: string; target: string; parent: string;
+  rootIdentity: { dev: number; ino: number }; parentIdentity: { dev: number; ino: number };
+}
 export const KNOWLEDGE_LIMITS = { fileBytes: 1024 * 1024, results: 100, scanned: 2000, queryLength: 200 } as const;
 export class KnowledgeLibraryError extends Error {
   constructor(message: string, public code: string, public status: 400 | 403 | 404 | 413 | 500 = 400) { super(message); }
@@ -96,6 +100,20 @@ export class KnowledgeLibrary {
     const rel = relative(value);
     if (!connection.allowedDirectories.some((dir) => dir === "." || rel === dir || rel.startsWith(dir + "/"))) return fail("路径不在已授权目录内", "PATH_FORBIDDEN", 403);
     return rel;
+  }
+  /** 校验单次确认的新页目标，不改变只读连接或授予模型写权限。 */
+  async validateCreateTarget(value: unknown, expected: KnowledgeConnection): Promise<KnowledgeCreateTarget> {
+    await this.assertConnection(expected);
+    const rel = this.allowed(expected, value);
+    if (!rel.endsWith(".md") || rel.split("/").some((part) => /[\x00-\x1f\x7f<>:"|?*]/.test(part) || /[.\s]$/.test(part) || /^\s/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) return fail("新知识页需要合法的 .md 相对路径", "INVALID_CREATE_PATH");
+    const { stat: rootStat } = await this.resolve(expected, undefined, "directory");
+    const parentRel = path.posix.dirname(rel);
+    const { target: parent, stat: parentStat } = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
+    const target = path.join(expected.root, rel);
+    try { await fs.lstat(target); return fail("目标已存在，请重新选择新文件名；现有文件不会覆盖", "TARGET_EXISTS"); }
+    catch (error) { if (error instanceof KnowledgeLibraryError) throw error; if ((error as NodeJS.ErrnoException).code !== "ENOENT") return fail("无法检查新页目标", "PATH_UNREADABLE", 403); }
+    await this.assertConnection(expected);
+    return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino } };
   }
   private async entries(connection: KnowledgeConnection, directory: string) {
     const { target } = await this.resolve(connection, directory, "directory");

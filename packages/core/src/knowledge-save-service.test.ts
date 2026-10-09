@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs, { type FileHandle } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { KnowledgeLibrary, type KnowledgeConnection } from "./knowledge-library.js";
+import { saveProjectTextContent } from "./project-content-store.js";
+import { KnowledgeSaveService, KnowledgeSaveError, KNOWLEDGE_SAVE_TTL_MS } from "./knowledge-save-service.js";
+
+async function fixture() {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-save-")));
+  const root = path.join(temp, "vault"); const project = path.join(temp, "project"); const appData = path.join(temp, "app");
+  await fs.mkdir(path.join(root, "项目", "样本"), { recursive: true }); await fs.mkdir(project);
+  const item = await saveProjectTextContent(project, { title: "合成知识草稿", text: "\n# 合成知识\n\n完整正文。\n" + "保留这段内容。".repeat(800) + "\n尾部标记 SYNTHETIC_END\n" });
+  const connection: KnowledgeConnection = { root, allowedDirectories: ["项目/样本"], enabled: true, readonly: true };
+  const library = new KnowledgeLibrary(appData); await library.register(connection);
+  const resolver = async (id: string) => { assert.equal(id, "project"); return { path: project }; };
+  const service = new KnowledgeSaveService(library, resolver);
+  const input = { projectId: "project", contentId: item.id, targetPath: "项目/样本/知识页.md" };
+  return { temp, root, project, appData, item, library, connection, resolver, service, input };
+}
+const confirmation = (preview: Awaited<ReturnType<KnowledgeSaveService["preview"]>>) => ({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true as const });
+const code = (expected: string) => (error: unknown) => !!error && typeof error === "object" && (error as { code: string }).code === expected;
+
+test("预览目标零写入、正文完整；明确确认只新建一页并读回，连接仍只读", async () => {
+  const f = await fixture(); const before = await fs.readdir(path.join(f.root, "项目", "样本"));
+  const preview = await f.service.preview(f.input);
+  assert.deepEqual(await fs.readdir(path.join(f.root, "项目", "样本")), before);
+  assert.match(preview.content, /SYNTHETIC_END\n$/); assert.match(preview.diff, /--- \/dev\/null/);
+  assert.equal(preview.bytes, Buffer.byteLength(preview.content)); assert.equal(preview.sha256, createHash("sha256").update(preview.content).digest("hex"));
+  const saved = await f.service.confirm(confirmation(preview)); assert.equal(saved.status, "saved");
+  assert.equal(saved.content, preview.content); assert.equal(await fs.readFile(preview.target, "utf8"), preview.content);
+  assert.deepEqual(await fs.readdir(path.join(f.root, "项目", "样本")), ["知识页.md"]);
+  assert.equal((await f.library.status()).connection!.readonly, true);
+  await assert.rejects(f.service.confirm(confirmation(preview)), code("PREVIEW_UNAVAILABLE"));
+  assert.equal(await fs.readFile(f.item.path, "utf8"), "\n" + preview.content);
+});
+
+test("严格请求、未确认、预览篡改和期限拒绝，确认接口不接受正文/路径替换", async () => {
+  const f = await fixture();
+  for (const value of [null, [], { ...f.input, text: "伪造正文" }, { ...f.input, contentId: "normalized" }, { ...f.input, targetPath: false }]) await assert.rejects(f.service.preview(value), code("INVALID_SAVE_REQUEST"));
+  let preview = await f.service.preview(f.input);
+  await assert.rejects(f.service.confirm({ ...confirmation(preview), confirmed: false }), code("CONFIRMATION_REQUIRED"));
+  await assert.rejects(f.service.confirm({ ...confirmation(preview), targetPath: "其他.md" }), code("INVALID_SAVE_REQUEST"));
+  await assert.rejects(f.service.confirm({ ...confirmation(preview), content: "替换" }), code("INVALID_SAVE_REQUEST"));
+  await assert.rejects(f.service.confirm({ ...confirmation(preview), expectedPreviewHash: "f".repeat(64) }), code("PREVIEW_CHANGED"));
+  await assert.rejects(f.service.confirm(confirmation(preview)), code("PREVIEW_UNAVAILABLE"));
+  let now = 100; const service = new KnowledgeSaveService(f.library, f.resolver, () => now);
+  preview = await service.preview(f.input); now += KNOWLEDGE_SAVE_TTL_MS;
+  await assert.rejects(service.confirm(confirmation(preview)), code("PREVIEW_CHANGED"));
+  assert.deepEqual(await fs.readdir(path.join(f.root, "项目", "样本")), []);
+});
+
+test("源草稿变化、连接撤销和父目录替换后旧预览不能写入", async () => {
+  for (const change of ["source", "connection", "parent"] as const) {
+    const f = await fixture(); const preview = await f.service.preview(f.input);
+    if (change === "source") await fs.writeFile(f.item.path, "已经修改");
+    if (change === "connection") await f.library.remove();
+    if (change === "parent") { await fs.rename(path.join(f.root, "项目", "样本"), path.join(f.root, "项目", "旧样本")); await fs.mkdir(path.join(f.root, "项目", "样本")); }
+    await assert.rejects(f.service.confirm(confirmation(preview)), code(change === "source" ? "SOURCE_CHANGED" : change === "connection" ? "CONNECTION_CHANGED" : "TARGET_CHANGED"));
+    assert.deepEqual(await fs.readdir(path.join(f.root, "项目", "样本")), []);
+  }
+});
+
+test("穿越、未授权、敏感/非法文件名、缺父目录、源与目标符号链接拒绝", async () => {
+  const f = await fixture();
+  for (const targetPath of ["../outside.md", "/outside.md", "其他/知识.md", "项目/样本/.env.md", "项目/样本/token.md", "项目/样本/CON.md", "项目/样本/a?.md", "项目/样本/a.md ", "项目/样本/知识.txt", "项目/样本/缺目录/知识.md", "项目\\样本\\知识.md"]) await assert.rejects(f.service.preview({ ...f.input, targetPath }));
+  const external = path.join(f.temp, "external"); await fs.mkdir(external);
+  await fs.symlink(external, path.join(f.root, "项目", "样本", "链接目录"));
+  await assert.rejects(f.service.preview({ ...f.input, targetPath: "项目/样本/链接目录/知识.md" }), code("SYMLINK_FORBIDDEN"));
+  await fs.symlink(path.join(external, "缺文件.md"), path.join(f.root, "项目", "样本", "悬空.md"));
+  await assert.rejects(f.service.preview({ ...f.input, targetPath: "项目/样本/悬空.md" }), code("TARGET_EXISTS"));
+  await fs.rename(f.item.path, path.join(external, "源.md")); await fs.symlink(path.join(external, "源.md"), f.item.path);
+  await assert.rejects(f.service.preview(f.input));
+  assert.deepEqual(await fs.readdir(external), ["源.md"]);
+});
+
+test("已有目标及预览后抢先创建不覆盖，两个并发确认只有一次实际创建", async () => {
+  const f = await fixture(); const a = await f.service.preview(f.input); const b = await f.service.preview(f.input);
+  const settled = await Promise.allSettled([f.service.confirm(confirmation(a)), f.service.confirm(confirmation(b))]);
+  assert.equal(settled.filter((entry) => entry.status === "fulfilled").length, 1);
+  assert.equal(await fs.readFile(a.target, "utf8"), a.content);
+  await assert.rejects(f.service.preview(f.input), code("TARGET_EXISTS"));
+  const g = await fixture(); const preview = await g.service.preview(g.input); await fs.writeFile(preview.target, "其他作者正文", { flag: "wx" });
+  await assert.rejects(g.service.confirm(confirmation(preview)), code("TARGET_EXISTS"));
+  assert.equal(await fs.readFile(preview.target, "utf8"), "其他作者正文");
+});
+
+test("重复并发提交一次消费；部分写入保留文件并报告真实失败", async () => {
+  const f = await fixture(); const preview = await f.service.preview(f.input);
+  const settled = await Promise.allSettled([f.service.confirm(confirmation(preview)), f.service.confirm(confirmation(preview))]);
+  assert.equal(settled.filter((entry) => entry.status === "fulfilled").length, 1);
+  assert.equal(settled.filter((entry) => entry.status === "rejected" && code("PREVIEW_UNAVAILABLE")(entry.reason)).length, 1);
+  const g = await fixture();
+  class BrokenWriter extends KnowledgeSaveService { protected override async writeContent(handle: FileHandle) { await handle.writeFile("部分正文"); throw new Error("合成磁盘故障"); } }
+  const service = new BrokenWriter(g.library, g.resolver); const partial = await service.preview(g.input);
+  await assert.rejects(service.confirm(confirmation(partial)), (error) => error instanceof KnowledgeSaveError && error.stage === "partial" && error.partialCreatedPaths[0] === partial.target);
+  assert.equal(await fs.readFile(partial.target, "utf8"), "部分正文");
+  await assert.rejects(service.confirm(confirmation(partial)), code("PREVIEW_UNAVAILABLE"));
+});
+
+test("已创建但读回失败不误报成功、保留真实文件且不复用确认", async () => {
+  const f = await fixture();
+  class BrokenRead extends KnowledgeLibrary { override async read(): Promise<never> { throw new Error("合成读回故障"); } }
+  const service = new KnowledgeSaveService(new BrokenRead(f.appData), f.resolver); const preview = await service.preview(f.input);
+  await assert.rejects(service.confirm(confirmation(preview)), (error) => error instanceof KnowledgeSaveError && error.stage === "created_unverified" && error.code === "READBACK_FAILED");
+  assert.equal(await fs.readFile(preview.target, "utf8"), preview.content);
+  await assert.rejects(service.confirm(confirmation(preview)), code("PREVIEW_UNAVAILABLE"));
+});
+
+test("创建后父目录变化被检测；Node路径检查不能防止OS竞争中的已创建文件", async () => {
+  const f = await fixture();
+  class ChangingWriter extends KnowledgeSaveService {
+    protected override async writeContent(handle: FileHandle, content: string) {
+      await fs.rename(path.join(f.root, "项目", "样本"), path.join(f.root, "项目", "已移动样本"));
+      await fs.mkdir(path.join(f.root, "项目", "样本"));
+      await super.writeContent(handle, content);
+    }
+  }
+  const service = new ChangingWriter(f.library, f.resolver); const preview = await service.preview(f.input);
+  await assert.rejects(service.confirm(confirmation(preview)), (error) => error instanceof KnowledgeSaveError && error.stage === "created_unverified" && error.code === "TARGET_CHANGED");
+  assert.deepEqual(await fs.readdir(path.join(f.root, "项目", "样本")), []);
+  assert.equal(await fs.readFile(path.join(f.root, "项目", "已移动样本", "知识页.md"), "utf8"), preview.content);
+});

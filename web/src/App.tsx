@@ -910,7 +910,7 @@ export function App() {
           )}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeModule cwd={bootstrap?.settings.projectRoot ?? ""} onPreparation={(value) => { setKnowledgePreparation(value); setActiveModule("conversation"); }} onOpenSettings={() => setActiveModule("settings")} />}
+          {activeModule === "knowledge" && <KnowledgeModule projectId={selectedProjectId} cwd={bootstrap?.settings.projectRoot ?? ""} onPreparation={(value) => { setKnowledgePreparation(value); setActiveModule("conversation"); }} onOpenSettings={() => setActiveModule("settings")} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}
