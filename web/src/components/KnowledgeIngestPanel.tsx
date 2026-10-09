@@ -71,7 +71,7 @@ export function KnowledgeIngestPanel({ projectId, cwd, onPreparation, handoff, o
   const canGoUp = directory && parent !== directory && directories.some((path) => path === "." || path === parent || parent.startsWith(path + "/"));
   return <section className="knowledge-library-panel" aria-label="收件箱沉淀">
     <h4>收件箱沉淀</h4><p>选择收件箱与参考页，仅把已勾选条目送入只读准备会话；审阅建议后逐条确认。</p>
-    <p className="muted">结果单独保留。源收件箱未改，原成功标记未迁移。</p>
+    <p className="muted">源收件箱保持原样，处理结果单独保存，可在这里重新查看。</p>
     {!projectId ? <p>请先选择一个图言项目。</p> : <>
       {notice && <p role="status">{notice}</p>}
       {!!directories.length && <>
