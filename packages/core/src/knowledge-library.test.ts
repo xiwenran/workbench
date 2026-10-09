@@ -17,6 +17,17 @@ async function fixture() {
 }
 const code = (expected: string) => (error: unknown) => error instanceof KnowledgeLibraryError && error.code === expected;
 
+test("追加目标快照严格保留 UTF-8 原字节和身份，限于已授权现存文件", async () => {
+  const f = await fixture(); await f.library.register(f.connection); const connection = (await f.library.status()).connection!;
+  const target = path.join(f.root, "方案", "样本.md"); const raw = Buffer.from("\uFEFF# 原文\r\n无尾换行"); await fs.writeFile(target, raw);
+  const snapshot = await f.library.snapshotAppendTarget("方案/样本.md", connection);
+  assert.deepEqual(snapshot.bytes, raw); assert.equal(snapshot.content, raw.toString("utf8")); assert.equal(snapshot.target, target);
+  const stat = await fs.lstat(target); assert.deepEqual(snapshot.identity, { dev: stat.dev, ino: stat.ino });
+  assert.deepEqual(await fs.readFile(target), raw);
+  await assert.rejects(f.library.snapshotAppendTarget("其他/私有.md", connection), code("PATH_FORBIDDEN"));
+  await f.library.remove(); await assert.rejects(f.library.snapshotAppendTarget("方案/样本.md", connection), code("CONNECTION_CHANGED"));
+});
+
 test("绑定快照覆盖list/read/search；扫描或返回期间撤销连接均拒绝结果", async () => {
   for (const method of ["list", "read", "search"] as const) {
     const f = await fixture(); await f.library.register(f.connection);

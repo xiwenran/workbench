@@ -1,5 +1,5 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
-import type { KnowledgeSaveInput, KnowledgeSaveConfirmInput, KnowledgeSavePreview, KnowledgeSaveResult } from "@core/knowledge-save-service.js";
+import type { KnowledgeSaveInput, KnowledgeSaveConfirmInput, KnowledgeSavePreview, KnowledgeSaveResult, KnowledgeSaveError } from "@core/knowledge-save-service.js";
 export type { KnowledgeSavePreview, KnowledgeSaveResult } from "@core/knowledge-save-service.js";
 import type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
 export type { KnowledgeLintResult } from "@core/knowledge-lint-service.js";
@@ -26,7 +26,7 @@ export interface KnowledgeSearch {
 export interface KnowledgeDocument { path: string; name: string; content: string; size: number; modifiedAt: string }
 
 export class KnowledgeApiError extends Error {
-  constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string) { super(message); }
+  constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string, public readonly stage?: KnowledgeSaveError["stage"]) { super(message); }
 }
 async function request<T>(method: string, action: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/knowledge/${action}`, {
@@ -35,8 +35,8 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   if (!response.ok) {
-    const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string } | null;
-    throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target);
+    const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string; stage?: KnowledgeSaveError["stage"] } | null;
+    throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target, result?.stage);
   }
   return response.json() as Promise<T>;
 }

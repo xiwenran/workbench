@@ -22,7 +22,7 @@ test("新页保存API鉴权、来源与字段限制；预览零目标写入、�
   const saver = new KnowledgeSaveService(library, async () => ({ path: project }));
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
-  const input = { projectId: "fixture", contentId: item.id, targetPath: "项目/样本/API页.md" };
+  const input = { projectId: "fixture", contentId: item.id, targetPath: "项目/样本/API页.md", operation: "create_only" };
   const req = (operation: string, body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/save/${operation}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
   assert.equal((await app.request("http://localhost/knowledge/save/preview", { method: "POST", body: JSON.stringify(input) })).status, 401);
   assert.equal((await req("preview", input, { origin: "https://other.example" })).status, 403);
@@ -40,6 +40,15 @@ test("新页保存API鉴权、来源与字段限制；预览零目标写入、�
   assert.equal(await fs.readFile(saved.target, "utf8"), preview.content);
   assert.equal((await req("confirm", confirm)).status, 409);
   assert.equal((await library.status()).connection!.readonly, true);
+  const appendResponse = await req("preview", { ...input, operation: "append" }); assert.equal(appendResponse.status, 200);
+  const appendPreview = await appendResponse.json(); assert.equal(appendPreview.originalContent, saved.content);
+  const appended = await req("confirm", { previewId: appendPreview.previewId, expectedPreviewHash: appendPreview.previewHash, confirmed: true });
+  assert.equal(appended.status, 200); assert.equal((await appended.json()).operation, "append");
+  assert.equal(await fs.readFile(saved.target, "utf8"), appendPreview.content);
+  const staleResponse = await req("preview", { ...input, operation: "append" }); const stale = await staleResponse.json();
+  await fs.appendFile(saved.target, "外部追加");
+  const refused = await req("confirm", { previewId: stale.previewId, expectedPreviewHash: stale.previewHash, confirmed: true });
+  assert.equal(refused.status, 409); const failure = await refused.json(); assert.equal(failure.stage, "not_written"); assert.equal(failure.target, saved.target);
 });
 
 test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/读取/取消", async () => {

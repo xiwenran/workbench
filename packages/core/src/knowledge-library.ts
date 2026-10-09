@@ -8,6 +8,10 @@ export interface KnowledgeCreateTarget {
   path: string; target: string; parent: string;
   rootIdentity: { dev: number; ino: number }; parentIdentity: { dev: number; ino: number };
 }
+export interface KnowledgeAppendTarget extends KnowledgeCreateTarget {
+  identity: { dev: number; ino: number };
+  bytes: Buffer; content: string;
+}
 export const KNOWLEDGE_LIMITS = { fileBytes: 1024 * 1024, results: 100, scanned: 2000, queryLength: 200 } as const;
 export class KnowledgeLibraryError extends Error {
   constructor(message: string, public code: string, public status: 400 | 403 | 404 | 413 | 500 = 400) { super(message); }
@@ -114,6 +118,36 @@ export class KnowledgeLibrary {
     catch (error) { if (error instanceof KnowledgeLibraryError) throw error; if ((error as NodeJS.ErrnoException).code !== "ENOENT") return fail("无法检查新页目标", "PATH_UNREADABLE", 403); }
     await this.assertConnection(expected);
     return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino } };
+  }
+  /** 读取单次追加的既有目标；严格保留 UTF-8 原字节，不开放通用写权限。 */
+  async snapshotAppendTarget(value: unknown, expected: KnowledgeConnection): Promise<KnowledgeAppendTarget> {
+    await this.assertConnection(expected);
+    const rel = this.allowed(expected, value);
+    if (!rel.toLowerCase().endsWith(".md")) return fail("追加目标需要是现存 Markdown 文件", "INVALID_FILE_TYPE");
+    const { stat: rootStat } = await this.resolve(expected, undefined, "directory");
+    const parentRel = path.posix.dirname(rel);
+    const { target: parent, stat: parentStat } = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
+    const { target } = await this.resolve(expected, rel, "file");
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const before = await handle.stat();
+      if (!before.isFile()) return fail("追加目标需要是普通文件", "INVALID_FILE_TYPE");
+      if (before.nlink !== 1) return fail("追加目标存在硬链接，请选择独立知识页", "HARDLINK_FORBIDDEN", 403);
+      if (before.size > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
+      const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1); let total = 0;
+      while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
+      const after = await handle.stat(); const current = await this.resolve(expected, rel, "file");
+      if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
+      if (before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.stat.dev || after.ino !== current.stat.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail("读取期间知识页已变化，请重新预览", "TARGET_CHANGED");
+      const bytes = buffer.subarray(0, total); let content: string;
+      try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+      catch { return fail("已有知识页不是有效的 UTF-8 文字", "TARGET_INVALID_UTF8"); }
+      await this.assertConnection(expected);
+      const freshRoot = await this.resolve(expected, undefined, "directory");
+      const freshParent = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
+      if (rootStat.dev !== freshRoot.stat.dev || rootStat.ino !== freshRoot.stat.ino || parentStat.dev !== freshParent.stat.dev || parentStat.ino !== freshParent.stat.ino) return fail("知识页父目录已变化，请重新预览", "TARGET_CHANGED");
+      return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino }, identity: { dev: after.dev, ino: after.ino }, bytes, content };
+    } finally { await handle.close(); }
   }
   private async entries(connection: KnowledgeConnection, directory: string) {
     const { target } = await this.resolve(connection, directory, "directory");

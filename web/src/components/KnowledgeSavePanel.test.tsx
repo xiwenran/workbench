@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
-import fs from "node:fs/promises";
+import fs, { type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { KnowledgeSavePanel } from "./KnowledgeSavePanel.js";
 import { knowledgeApi, KnowledgeApiError } from "../lib/knowledge-api.js";
 import { projectContentApi } from "../lib/project-content-api.js";
 import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
-import { KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
+import { KnowledgeSaveService, KnowledgeSaveError } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent, listProjectContents } from "../../../packages/core/src/project-content-store.js";
 
 test("初始未登记与刷新未启用仅显示前置提示；不可预览确认，其他连接错误仍明确报错", async () => {
@@ -51,6 +51,96 @@ test("初始未登记与刷新未启用仅显示前置提示；不可预览确�
   } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
 });
 
+test("已有页组件选择、原文与新增完整预览、切换清空、确认一次和实际追加失败回执", async () => {
+  const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-append-component-")));
+  const project = path.join(temp, "project"); const vault = path.join(temp, "vault"); const folder = path.join(vault, "项目", "样本");
+  await fs.mkdir(project); await fs.mkdir(folder, { recursive: true });
+  const item = await saveProjectTextContent(project, { title: "追加草稿", text: "## 本次知识补充\n\n新增经验完整保留。\nAPPEND_COMPONENT_END" });
+  const old = "\uFEFF# 已有知识页\r\n\r\n已有原文保持不变。";
+  const target = path.join(folder, "已有知识.md"); await fs.writeFile(target, old);
+  await fs.writeFile(path.join(folder, "另一篇.md"), "另一篇原文"); await fs.writeFile(path.join(folder, "无关.txt"), "不可追加");
+  const library = new KnowledgeLibrary(path.join(temp, "app")); await library.register({ root: vault, allowedDirectories: ["项目/样本"], enabled: true, readonly: true });
+  let failure: "none" | "partial" | "unverified" = "none";
+  class Writer extends KnowledgeSaveService {
+    protected override async writeContent(handle: FileHandle, content: string) {
+      if (failure === "partial") { await handle.writeFile("部分追加"); throw new Error("合成写入失败"); }
+      await super.writeContent(handle, content);
+      if (failure === "unverified") await fs.appendFile(target, "外部竞争内容");
+    }
+  }
+  const service = new Writer(library, async () => ({ path: project }));
+  let confirms = 0; let gate: Promise<void> | undefined; let release!: () => void;
+  knowledgeApi.status = () => library.status(); knowledgeApi.list = (directory) => library.list(directory);
+  knowledgeApi.previewSave = (input) => service.preview(input);
+  knowledgeApi.confirmSave = async (input) => {
+    confirms++; await gate;
+    try { return await service.confirm(input); }
+    catch (error) { if (error instanceof KnowledgeSaveError) throw new KnowledgeApiError(error.message, error.code, error.partialCreatedPaths, error.target, error.stage); throw error; }
+  };
+  projectContentApi.list = () => listProjectContents(project);
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  async function ready(predicate: () => boolean) {
+    for (let n = 0; n < 100; n++) { if (predicate()) return; await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); }); }
+    assert.fail("追加组件异步读取未完成：" + host.textContent);
+  }
+  async function select(label: string, value: string) {
+    const field = host.querySelector(`[aria-label="${label}"]`) as HTMLSelectElement;
+    await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === value)!.selected = true; field.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  }
+  async function preview() { await act(async () => button("预览这篇知识页").click()); await ready(() => !!host.querySelector('[aria-label="单篇知识页保存预览"]')); }
+  async function snapshot(name: string) {
+    const evidence = path.resolve(".tmp/knowledge-append-20261009/component"); await fs.mkdir(evidence, { recursive: true });
+    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图言追加组件隔离渲染</title><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
+  }
+  try {
+    await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId="fixture" /></React.StrictMode>));
+    await ready(() => !button("刷新项目草稿与目录").disabled && host.querySelector('[aria-label="入库项目草稿"]')!.querySelectorAll("option").length === 2);
+    await select("入库项目草稿", item.id); await select("知识页保存方式", "append");
+    const files = host.querySelector('[aria-label="已有知识页"]')!;
+    assert.match(files.textContent!, /已有知识.md/); assert.doesNotMatch(files.textContent!, /无关.txt/); assert.equal(button("预览这篇知识页").disabled, true);
+    await select("已有知识页", "项目/样本/已有知识.md"); await preview();
+    assert.equal(host.querySelector('[aria-label="追加前原文"] code')!.textContent, old);
+    assert.match(host.querySelector('[aria-label="本次新增内容"] code')!.textContent!, /APPEND_COMPONENT_END\n$/);
+    const finalDetails = host.querySelector('[aria-label="保存后完整正文"]')!.closest("details")!;
+    const diffDetails = host.querySelector('[aria-label="追加差异"]')!.closest("details")!;
+    assert.equal(finalDetails.hasAttribute("open"), false); assert.equal(diffDetails.hasAttribute("open"), false);
+    await act(async () => { finalDetails.setAttribute("open", ""); diffDetails.setAttribute("open", ""); });
+    assert.ok(finalDetails.hasAttribute("open")); assert.ok(diffDetails.hasAttribute("open"));
+    assert.equal(host.querySelector('[aria-label="保存后完整正文"] code')!.textContent, old + host.querySelector('[aria-label="本次新增内容"] code')!.textContent);
+    assert.match(host.querySelector('[aria-label="追加差异"]')!.textContent!, /原文完整保留/);
+    assert.match(host.textContent!, new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.equal(await fs.readFile(target, "utf8"), old); assert.equal(confirms, 0); await snapshot("append-expanded-preview");
+    await act(async () => { finalDetails.removeAttribute("open"); diffDetails.removeAttribute("open"); }); await snapshot("append-preview");
+    await select("已有知识页", "项目/样本/另一篇.md"); assert.equal(host.querySelector('[aria-label="单篇知识页保存预览"]'), null);
+    await select("已有知识页", "项目/样本/已有知识.md"); await preview();
+    await select("知识页保存方式", "create_only"); assert.equal(host.querySelector('[aria-label="单篇知识页保存预览"]'), null); assert.ok(host.querySelector('[aria-label="新知识页文件名"]'));
+    await select("知识页保存方式", "append"); await select("已有知识页", "项目/样本/已有知识.md"); await preview();
+    await select("入库项目草稿", ""); assert.equal(host.querySelector('[aria-label="单篇知识页保存预览"]'), null);
+    await select("入库项目草稿", item.id); await preview();
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => { const confirm = button("确认只追加这一篇知识页"); confirm.click(); confirm.click(); }); assert.equal(confirms, 1);
+    await act(async () => release()); gate = undefined; await ready(() => !!host.querySelector('[aria-label="单篇知识页读回结果"]'));
+    assert.match(host.textContent!, /已追加并读回核对/); assert.ok((await fs.readFile(target, "utf8")).startsWith(old)); await snapshot("append-saved");
+    const other = path.join(folder, "另一篇.md"); await select("已有知识页", "项目/样本/另一篇.md"); await preview(); failure = "partial";
+    await act(async () => button("确认只追加这一篇知识页").click()); await ready(() => !button("刷新项目草稿与目录").disabled);
+    assert.equal(host.querySelector('[aria-label="单篇知识页读回结果"]'), null); assert.match(host.textContent!, /可能已追加部分内容/); assert.doesNotMatch(host.textContent!, /已创建|本次未写入/);
+    assert.ok(host.textContent!.includes(other)); assert.equal(await fs.readFile(other, "utf8"), "另一篇原文部分追加"); await snapshot("append-partial");
+    failure = "none"; await select("已有知识页", "项目/样本/已有知识.md"); await preview(); await fs.appendFile(target, "修改");
+    await act(async () => button("确认只追加这一篇知识页").click()); await ready(() => !button("刷新项目草稿与目录").disabled);
+    assert.match(host.textContent!, /本次未写入，请重新预览/); assert.equal(host.querySelector('[aria-label="单篇知识页读回结果"]'), null); await snapshot("append-not-written");
+    await preview(); failure = "unverified"; await act(async () => button("确认只追加这一篇知识页").click()); await ready(() => !button("刷新项目草稿与目录").disabled);
+    assert.match(host.textContent!, /追加已经执行，最终结果尚未核实/); assert.doesNotMatch(host.textContent!, /已创建|本次未写入/); await snapshot("append-unverified");
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
 test("组件完整预览、取消、明确确认及重复点击；真实隔离新页读回，失败不冒充saved", async () => {
   const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-save-component-")));
@@ -87,7 +177,7 @@ test("组件完整预览、取消、明确确认及重复点击；真实隔离�
     const field = host.querySelector('[aria-label="入库项目草稿"]') as HTMLSelectElement;
     await act(async () => { for (const option of [...field.querySelectorAll("option")]) option.selected = option.value === value; field.dispatchEvent(new window.Event("change", { bubbles: true })); });
   }
-  const evidence = path.resolve(".tmp/knowledge-save-20261009/component");
+  const evidence = path.resolve(".tmp/knowledge-append-20261009/component");
   async function snapshot(name: string) {
     await fs.mkdir(evidence, { recursive: true });
     await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图言组件隔离渲染</title><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
