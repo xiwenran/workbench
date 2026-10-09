@@ -8,11 +8,11 @@ import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
 import { SourceConversationsPanel, SourceConversationViewer } from "../SourceConversationsPanel.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
-import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "../../lib/conversation-timeline.js";
+import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
+import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
 import type { TimelineItem } from "../../lib/conversation-timeline.js";
 
 type Item = { id?: string; type: string; [key: string]: unknown };
-const ended = new Set(["completed", "failed", "interrupted", "cancelled"]);
 
 export function conversationError(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -32,16 +32,11 @@ function contentText(value: unknown): string {
 }
 
 function originalThreadTitle(thread: CodexThread): string {
-  return typeof thread.name === "string" && thread.name.trim() ? thread.name
-    : typeof thread.preview === "string" && thread.preview.trim() ? thread.preview
-    : `会话 ${thread.id.slice(0, 8)}`;
+  return sessionTitle(thread, "", false);
 }
 
 export function threadTitle(thread: CodexThread): string {
-  if (typeof thread.name === "string" && thread.name.trim()) return thread.name;
-  const firstLine = originalThreadTitle(thread).trim().split(/\r?\n/, 1)[0];
-  const characters = Array.from(firstLine);
-  return characters.length > 28 ? `${characters.slice(0, 28).join("")}…` : firstLine;
+  return sessionTitle(thread);
 }
 
 function itemText(item: Item): string {
@@ -83,7 +78,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onContinueKnowledgeSave, onReviewKnowledgeIngest }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onContinueKnowledgeSave, onReviewKnowledgeIngest, onReviewKnowledgeIntake }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
@@ -95,6 +90,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onSelectProject?: (projectId: string) => void;
   onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
   onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
+  onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
   const [savedKnowledgeDraft, setSavedKnowledgeDraft] = useState<(import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff & { threadId: string }) | null>(null);
@@ -138,7 +134,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState("");
-  const [activeTurn, setActiveTurn] = useState<{ threadId: string; text: string; turnId?: string } | null>(null);
+  const session = useConversationSession();
+  const { activeTurn, status, stopPending } = session.state;
   const [liveTimeline, setLiveTimeline] = useState(emptyLiveTimeline);
   const [draft, setDraft] = useState("");
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -158,9 +155,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [previewOpen, setPreviewOpen] = useState(false);
   const [selectedArtifact, setSelectedArtifact] = useState("");
   const [working, setWorking] = useState(false);
-  const [stopPending, setStopPending] = useState(false);
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
   const sendLock = useRef(false);
   const pendingSaves = useRef<Record<string, string>>({});
   const saveLock = useRef(false);
@@ -172,12 +167,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const eventAfterRef = useRef("");
   const listSeq = useRef(0);
   const freshThreadIds = useRef(new Set<string>());
-  const activeTurnRef = useRef<{ threadId: string; text: string; turnId?: string } | null>(null);
   const composingRef = useRef(false);
   const cwdInputRef = useRef<HTMLInputElement | null>(null);
 
   const lastTurn = turns.at(-1);
-  const running = !!lastTurn && !ended.has(lastTurn.status);
+  const running = !!lastTurn && !turnIsTerminal(lastTurn);
 
   useEffect(() => {
     if (!preparationHandoff || consumedPreparations.current.has(preparationHandoff.requestId)) return;
@@ -270,10 +264,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setOlderCursor(null);
     setOlderError("");
     setOlderLoading(false);
-    setActiveTurn(null);
-    activeTurnRef.current = null;
+    session.dispatch({ type: "select", threadId: "" });
     setLiveTimeline(emptyLiveTimeline());
-    setStopPending(false);
     setSelectedSource("");
     setSelectedArtifact("");
     setSavingItem("");
@@ -350,7 +342,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ? current : retainLiveChecks(current, result.eventEpoch, result.eventCursor));
       setLinkedProjectId(result.link?.projectId ?? null);
       setThreadLink(result.link ?? null);
-      setThreads((current) => [result.thread, ...current.filter((entry) => entry.id !== id)]);
+      setThreads((current) => {
+        const previous = current.find((entry) => entry.id === id);
+        return [mergeThreadMetadata(previous, result.thread),
+        ...current.filter((entry) => entry.id !== id)];
+      });
+      session.dispatch({ type: "read", threadId: id, turns: result.turns });
+      if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
       return true;
     } catch (cause) {
       if (seq === readSeq.current && !controller.signal.aborted) setThreadError(conversationError(cause));
@@ -395,6 +393,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) void refresh(threadId);
       if (incomingEpoch) eventEpochRef.current = incomingEpoch;
       if (event.method === "conversation/eventsGap" || event.method === "history/gap") { void refresh(threadId); return; }
+      const metadata = params.thread as CodexThread | undefined;
+      if (metadata?.id === threadId && (typeof metadata.name === "string" || typeof metadata.preview === "string")) {
+        setThreads((current) => [mergeThreadMetadata(current.find((thread) => thread.id === threadId), metadata), ...current.filter((thread) => thread.id !== threadId)]);
+      }
       if (event.method === "serverRequest/resolved") {
         const resolvedId = typeof params.requestId === "string" || typeof params.requestId === "number" ? String(params.requestId) : "";
         if (resolvedId && event.connectionNonce) setApprovals((current) => current.filter((entry) =>
@@ -416,25 +418,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         return;
       }
       setLiveTimeline((current) => applyTimelineEvent(current, event));
-      if (event.method === "turn/started") setStatus("正在处理");
+      session.dispatch({ type: "event", threadId, event });
       if (event.method === "turn/completed") {
-        setStatus("正在同步本轮结果");
-        setStopPending(false);
-        void refresh(threadId).then((loaded) => {
-          setStatus("");
-          if (!loaded) return;
-          freshThreadIds.current.delete(threadId);
-          if (activeTurnRef.current?.threadId === threadId) {
-            activeTurnRef.current = null;
-            setActiveTurn(null);
-          }
-        });
+        void refresh(threadId);
       }
     };
     void (async () => {
       if (!freshThreadIds.current.has(threadId)) await refresh(threadId, true);
       if (disposed) return;
-      close = conversationApi.events(threadId, onEvent, () => setStatus("连接中断，正在重连…"), eventAfterRef.current || undefined);
+      close = conversationApi.events(threadId, onEvent, () => { if (!disposed) session.dispatch({ type: "disconnected", threadId }); }, eventAfterRef.current || undefined);
     })();
     return () => { disposed = true; close(); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
@@ -450,21 +442,19 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       olderAbort.current?.abort();
       setTurns([]);
       setLiveTimeline(emptyLiveTimeline());
-      setActiveTurn(null);
-      activeTurnRef.current = null;
+      session.dispatch({ type: "select", threadId: id });
       setThreadLoading(true);
       setThreadError("");
       setOlderCursor(null);
       setOlderLoading(false);
       setOlderError("");
-      setStatus("");
       setSelectedArtifact("");
       setSavingItem("");
       setSavingItemData(null);
     }
     setThreadId(id);
+    session.dispatch({ type: "select", threadId: id });
     if (id !== threadId) setLinkedProjectId(null);
-    setStopPending(false);
     if (id === threadId && !freshThreadIds.current.has(id)) void refresh(id);
     onActivate?.();
     setApprovals([]);
@@ -473,7 +463,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   async function send() {
     const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ");
-    if (!text || sendLock.current || working || running || activeTurnRef.current?.threadId === threadId) return;
+    if (!text || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
     if (selectedSkills.length && (skillsPending || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
@@ -483,38 +473,37 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     sendLock.current = true;
     setWorking(true);
     setError("");
+    const epoch = threadEpoch.current;
+    let pending: PendingTurn | undefined;
     try {
       let id = threadId;
       if (!id) {
         const associatedProject = projects.find((entry) => entry.path === cwd && entry.status !== "missing");
         const result = await conversationApi.start({ cwd, ...(associatedProject ? { projectId: associatedProject.id } : {}) });
+        if (epoch !== threadEpoch.current) return;
         setLinkedProjectId(associatedProject?.id ?? null);
         id = result.thread.id;
         freshThreadIds.current.add(id);
         setThreadId(id);
         setThreads((current) => [result.thread, ...current]);
       }
-      const pending = { threadId: id, text };
-      activeTurnRef.current = pending;
-      setActiveTurn(pending);
+      pending = { threadId: id, text };
+      session.dispatch({ type: "begin", pending });
       const sourceHint = selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const started = await conversationApi.send(id, {
         text: text + sourceHint,
         skillPaths: selectedSkills.map(({ name, path }) => ({ name, path }))
       });
-      if (activeTurnRef.current === pending) {
-        activeTurnRef.current = { ...pending, turnId: started.turnId };
-        setActiveTurn(activeTurnRef.current);
-      }
+      if (epoch !== threadEpoch.current) return;
+      session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
+      if (!session.ref.current.activeTurn) freshThreadIds.current.delete(id);
       setDraft("");
       setSkillSelectionNotice("");
       setSelectedSource("");
-      if (activeTurnRef.current?.threadId === id) setStatus("正在处理");
     } catch (cause) {
+      if (epoch !== threadEpoch.current) return;
       setError(conversationError(cause));
-      activeTurnRef.current = null;
-      setActiveTurn(null);
-      setStatus("");
+      if (pending) session.dispatch({ type: "sendFailed", threadId: pending.threadId, pending });
     } finally {
       sendLock.current = false;
       setWorking(false);
@@ -579,6 +568,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   async function saveResult(item: Item, turnId: string) {
     if (saveBusy || saveLock.current) return;
+    if (preparation?.intake) { setError("请先审阅资料分流报告，再明确保存报告中的草稿。"); return; }
     if (!saveProject) { setError("请先在图言选择一个项目，才能保存文字。"); return; }
     const text = timelineItemText(item).trim();
     if (!text || !saveTitle.trim()) { setError("请填写成品标题。"); return; }
@@ -606,12 +596,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     finally { saveLock.current = false; setSaveBusy(false); }
   }
 
-  const items = timelineEntries(turns, liveTimeline, activeTurn?.turnId ?? "live");
+  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn);
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
   const preparationDraft = preparation ? items.filter(({ item }) => item.type === "agentMessage").map(({ item }) => timelineItemText(item)).filter(Boolean).at(-1) : undefined;
   const existingPaths = projectContents.map((item) => item.path);
   const canPreview = (path: string) => [cwd, project?.path].some((root) => root && path.startsWith(`${root.replace(/\/$/, "")}/`));
-  const allKnownThreads = [...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)];
+  const allKnownThreads = sessionThreads([...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)], threadId, items);
   const directories = [...new Set([
     ...recentThreads.map((entry) => entry.cwd).filter((value): value is string => typeof value === "string" && isAbsoluteDirectory(value)),
     ...projects.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
@@ -635,7 +625,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const skillSource = (skill: NativeSkill) => `${skill.scope ? ({ user: "用户", repo: "项目", system: "系统", admin: "管理员" })[skill.scope] : "来源未知"}${skill.pluginId ? ` · ${skill.pluginId}` : ""}`;
   const nav = <aside className="conversation__nav" aria-label="项目与会话">
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
-    <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { ++readSeq.current; ++threadEpoch.current; eventEpochRef.current = ""; eventAfterRef.current = ""; readAbort.current?.abort(); olderAbort.current?.abort(); setThreadId(""); setTurns([]); setLiveTimeline(emptyLiveTimeline()); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setSavingItem(""); setSavingItemData(null); onActivate?.(); }}>＋</button></div>
+    <div className="conversation__nav-heading"><span>置顶会话</span><button title="新建会话" aria-label="新建会话" onClick={() => { ++readSeq.current; ++threadEpoch.current; eventEpochRef.current = ""; eventAfterRef.current = ""; readAbort.current?.abort(); olderAbort.current?.abort(); setThreadId(""); session.dispatch({ type: "select", threadId: "" }); setTurns([]); setLiveTimeline(emptyLiveTimeline()); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setSavingItem(""); setSavingItemData(null); onActivate?.(); }}>＋</button></div>
     {Object.entries(pinnedThreads).map(([id, pinned]) => {
       const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
       const displayTitle = threadTitle(entry);
@@ -699,11 +689,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {nav}
     {sourceView ? <SourceConversationViewer key={`${sourceView.sourceKey}:${sourceView.revision}`} source={sourceView} onClose={() => setSourceView(null)} /> : <section className={`conversation__main${previewOpen ? " conversation__main--preview" : ""}`}>
       <header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => setPreviewOpen((value) => !value)} aria-pressed={previewOpen} aria-label={previewOpen ? "收起预览" : "打开预览"} title={previewOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button></header>
-      {error && <div className="conversation__error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
+      {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span title={preparation.rule.path}>只读准备 · 草稿尚未入库 · 流程来源：{preparation.rule.name}</span></div>}
-      {preparation?.ingest && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
-      {savedKnowledgeDraft && onContinueKnowledgeSave && preparation && savedKnowledgeDraft.threadId === threadId && <div className="conversation__notice">
+      {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
+      {preparation?.intake && !preparation.ingest && onReviewKnowledgeIntake && <div className="conversation__notice">{preparation.intake.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅资料分流。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIntake({ ...preparation.intake!, threadId })}>审阅资料分流</button>}</div>}
+      {savedKnowledgeDraft && onContinueKnowledgeSave && preparation && !preparation.intake && savedKnowledgeDraft.threadId === threadId && <div className="conversation__notice">
         {savedKnowledgeDraft.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目继续保存知识页。</span> : <button className="ghost-button" onClick={() => {
           if (Date.now() - savedKnowledgeDraft.createdAt > 10 * 60 * 1000) { setNotice("草稿交接已过期，请到知识管理重新选择草稿。"); setSavedKnowledgeDraft(null); return; }
           onContinueKnowledgeSave(savedKnowledgeDraft); setSavedKnowledgeDraft(null);
@@ -719,27 +710,28 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         <ConversationTimeline key={threadId} entries={items} onArtifact={(path) => { setSelectedArtifact(path); setPreviewOpen(true); }} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
-        }} onSaveAgent={saveProject ? ({ item, turnId, key }) => {
+        }} onSaveAgent={saveProject && !preparation?.intake ? ({ item, turnId, key }) => {
           if (projectContents.some((entry) => entry.source?.threadId === threadId && entry.source.turnId === turnId && entry.source.itemId === item.id)) return;
           setSavingItem(key);
           setSavingItemData(item);
           setSaveTitle(timelineItemText(item).split("\n")[0]?.slice(0, 30) || "文字成品");
         } : undefined} />
-        {savingItem && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}>
+        {savingItem && !preparation?.intake && items.filter((entry) => entry.key === savingItem).map(({ item, turnId, key }) => <div className="conversation__save" key={key}>
           {preparation && <section aria-label="项目草稿保存预览" style={{ flexBasis: "100%", minWidth: 0 }}><p>保存到项目「{saveProject?.name}」；知识库尚未写入。</p><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{timelineItemText(savingItemData ?? item).trim()}</pre></section>}
           <input value={saveTitle} onChange={(event) => setSaveTitle(event.target.value)} placeholder={preparation ? "草稿标题" : "成品标题"} aria-label={preparation ? "草稿标题" : "成品标题"} />
           <button disabled={saveBusy} onClick={() => void saveResult(savingItemData ?? item, turnId)}>{saveBusy ? "保存中…" : preparation ? "确认保存为项目草稿" : "确认保存为成品"}</button><button disabled={saveBusy} onClick={() => { setSavingItem(""); setSavingItemData(null); }}>取消</button>
         </div>)}
-        {activeTurn?.threadId === threadId && <article className="conversation__item conversation__item--user"><span className="conversation__item-label">你</span><div className="conversation__item-text">{activeTurn.text}</div></article>}
         {approvals.map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}<button disabled={working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId)} onClick={() => {
           if (!threadId) return;
           const id = threadId;
-          setStopPending(true);
+          const epoch = threadEpoch.current;
+          session.dispatch({ type: "stop", threadId: id });
           void conversationApi.interrupt(id).then(() => {
-            if (freshThreadIds.current.has(id)) setStatus("正在停止…");
+            if (epoch !== threadEpoch.current) return;
+            if (freshThreadIds.current.has(id)) session.dispatch({ type: "stopAccepted", threadId: id });
             else void refresh(id);
-          }).catch((cause: unknown) => { setStopPending(false); setError(conversationError(cause)); });
+          }).catch((cause: unknown) => { if (epoch !== threadEpoch.current) return; session.dispatch({ type: "stopFailed", threadId: id }); setError(conversationError(cause)); });
         }}>停止</button></div>}
       </div>
       <div className="conversation__workspace">

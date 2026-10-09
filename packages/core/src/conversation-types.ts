@@ -167,6 +167,7 @@ export interface ConversationStartInput {
     connection: import("./knowledge-library.js").KnowledgeConnection;
     rule: { sourcePath: string; sha256: string };
     ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
+    intake?: import("./knowledge-intake-types.js").KnowledgeIntakeBinding;
   };
   cwd: string;
   projectId?: string;
@@ -183,6 +184,7 @@ export interface KnowledgePreparationBinding {
   rule: { name: string; path: string; sha256: string };
   companion: { id: "writing-methodology"; path: string; sha256: string; bytes: number };
   ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
+  intake?: import("./knowledge-intake-types.js").KnowledgeIntakeBinding;
 }
 
 export interface ConversationTurnInput {

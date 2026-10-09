@@ -12,6 +12,69 @@ import { EMPTY_SETTINGS } from "./lib/presets.js";
 import { knowledgeApi } from "./lib/knowledge-api.js";
 import { projectContentApi } from "./lib/project-content-api.js";
 
+test("首次启动成功不提交无法连接帧，真正读取失败仍可重试恢复", async () => {
+  const cssHook = registerHooks({ load(url, context, nextLoad) {
+    return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : nextLoad(url, context);
+  } });
+  const original = { bootstrap: workbenchApi.bootstrap, directories: workbenchApi.listWorkspaceDirectories,
+    list: conversationApi.list, preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences };
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement,
+    HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement,
+    Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+    localStorage: { getItem: () => null, setItem() {} } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  window.document.oninput = null;
+  const state = { managedCodex: false, settings: { ...EMPTY_SETTINGS, projectRoot: "/fixture" },
+    projects: [], groups: [], extensions: [], tasks: [],
+    environment: { providers: { items: [] }, imageProviders: { items: [] } } } as unknown as BootstrapState;
+  let finish!: (value: BootstrapState) => void;
+  workbenchApi.bootstrap = () => new Promise((resolve) => { finish = resolve; });
+  workbenchApi.listWorkspaceDirectories = async () => [];
+  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async (input) => input;
+  const { App } = await import("./App.js"); const { createRoot } = await import("react-dom/client");
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  // 保留每次提交中增加或移除的节点，最终 DOM 正常也不能抹掉中途错误帧。
+  const frames: string[] = [];
+  const observer = new window.MutationObserver((records) => {
+    for (const record of records) for (const node of [...record.addedNodes, ...record.removedNodes]) frames.push(node.textContent ?? "");
+  });
+  observer.observe(host, { childList: true, subtree: true });
+  let root = createRoot(host);
+  try {
+    await act(async () => root.render(<App />)); assert.ok(host.querySelector(".splash-loader"));
+    // 启动成功发生在实际异步任务中，逐次观察提交，不用 act 把两个优先级一并刷完。
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    finish(state);
+    for (let i = 0; i < 100 && !host.querySelector(".app-shell-v2"); i++) await new Promise((resolve) => setTimeout(resolve, 1));
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    assert.ok(host.querySelector(".app-shell-v2"));
+    assert.equal(frames.some((frame) => frame.includes("图言暂时无法连接")), false, frames.join("\n"));
+    await act(async () => root.unmount()); frames.length = 0;
+    workbenchApi.bootstrap = async () => { throw new Error("启动读取连接中断"); };
+    root = createRoot(host); await act(async () => root.render(<App />));
+    assert.match(host.textContent!, /图言暂时无法连接.*启动读取连接中断/s);
+    workbenchApi.bootstrap = () => new Promise((resolve) => { finish = resolve; });
+    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "重试连接")!;
+    await act(async () => retry.click()); assert.ok(host.querySelector(".splash-loader")); frames.length = 0;
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    finish(state);
+    for (let i = 0; i < 100 && !host.querySelector(".app-shell-v2"); i++) await new Promise((resolve) => setTimeout(resolve, 1));
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    assert.ok(host.querySelector(".app-shell-v2"));
+    assert.equal(frames.some((frame) => frame.includes("图言暂时无法连接")), false, frames.join("\n"));
+  } finally {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    await act(async () => root.unmount()); observer.disconnect();
+    workbenchApi.bootstrap = original.bootstrap; workbenchApi.listWorkspaceDirectories = original.directories;
+    conversationApi.list = original.list; conversationApi.preferences = original.preferences;
+    conversationApi.savePreferences = original.savePreferences; cssHook.deregister();
+  }
+});
+
 test("首次确认账号不误报未登录，真实结果到达后更新连接提示", async () => {
   const cssHook = registerHooks({
     load(url, context, nextLoad) {

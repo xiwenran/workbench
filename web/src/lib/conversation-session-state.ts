@@ -1,0 +1,108 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CodexThread, CodexTurn, ConversationEvent } from "@core/conversation-types.js";
+import { emptyLiveTimeline, timelineEntries, timelineItemText, type LiveTimeline, type TimelineEntry } from "./conversation-timeline.js";
+
+export type PendingTurn = { threadId: string; text: string; turnId?: string };
+export type SessionState = { threadId: string; activeTurn: PendingTurn | null; status: string; stopPending: boolean; turnStatuses: Record<string, { status: string; message?: string }>; failure: string };
+export const emptySession = (threadId = ""): SessionState => ({ threadId, activeTurn: null, status: "", stopPending: false, turnStatuses: {}, failure: "" });
+const terminal = new Set(["completed", "failed", "interrupted", "cancelled"]);
+export const turnIsTerminal = (turn: CodexTurn) => terminal.has(turn.status);
+export type SessionAction =
+  | { type: "select"; threadId: string }
+  | { type: "begin"; pending: PendingTurn }
+  | { type: "started"; threadId: string; pending: PendingTurn; turnId: string }
+  | { type: "sendFailed"; threadId: string; pending: PendingTurn }
+  | { type: "read"; threadId: string; turns: CodexTurn[] }
+  | { type: "event"; threadId: string; event: ConversationEvent }
+  | { type: "stop" | "stopFailed" | "stopAccepted" | "disconnected" | "dismissFailure"; threadId: string };
+
+export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
+  if (action.type === "select") return action.threadId === state.threadId ? state : emptySession(action.threadId);
+  if (action.type === "begin") return { ...emptySession(action.pending.threadId), activeTurn: action.pending, status: "正在处理" };
+  if (action.threadId !== state.threadId) return state;
+  switch (action.type) {
+    case "started": {
+      if (state.activeTurn !== action.pending) return state;
+      const confirmed = state.turnStatuses[action.turnId];
+      return confirmed && terminal.has(confirmed.status)
+        ? { ...emptySession(state.threadId), failure: confirmed.status === "failed" ? confirmed.message ?? "" : "" }
+        : { ...state, activeTurn: { ...action.pending, turnId: action.turnId } };
+    }
+    case "sendFailed": return state.activeTurn === action.pending ? emptySession(state.threadId) : state;
+    case "read": {
+      const turn = state.activeTurn ? action.turns.find((entry) => entry.id === state.activeTurn?.turnId) : action.turns.at(-1);
+      const message = (turn?.error as { message?: unknown } | undefined)?.message;
+      return turn && turnIsTerminal(turn) ? { ...emptySession(state.threadId), failure: turn.status === "failed" && typeof message === "string" ? message : "" } : {
+        ...state, turnStatuses: Object.fromEntries(action.turns.map((entry) => {
+          const message = (entry.error as { message?: unknown } | undefined)?.message;
+          return [entry.id, { status: entry.status, ...(typeof message === "string" ? { message } : {}) }];
+        }))
+      };
+    }
+    case "event":
+      if (state.activeTurn?.turnId) {
+        const id = action.event.params.turnId ?? (action.event.params.turn as { id?: unknown } | undefined)?.id;
+        if (typeof id === "string" && id !== state.activeTurn.turnId) return state;
+      }
+      if (action.event.method === "turn/started") return { ...state, status: "正在处理" };
+      if (action.event.method === "turn/completed") return { ...state, status: "正在同步本轮结果" };
+      return state;
+    case "stop": return { ...state, stopPending: true };
+    case "stopFailed": return { ...state, stopPending: false };
+    case "stopAccepted": return state.stopPending ? { ...state, status: "正在停止…" } : state;
+    case "disconnected": return { ...state, status: "连接中断，正在重连…" };
+    case "dismissFailure": return { ...state, failure: "" };
+  }
+}
+
+export function useConversationSession() {
+  const [state, setState] = useState(emptySession);
+  const ref = useRef(state);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const dispatch = useCallback((action: SessionAction) => {
+    if (!mounted.current) return;
+    ref.current = sessionReducer(ref.current, action);
+    setState(ref.current);
+  }, []);
+  return { state, ref, dispatch };
+}
+
+/** UI projection only: never writes synthetic placeholders into native turns. */
+export function sessionMessages(threadId: string, turns: CodexTurn[], live: LiveTimeline, pending: PendingTurn | null): TimelineEntry[] {
+  const stored = timelineEntries(turns, emptyLiveTimeline());
+  const identity = (entry: TimelineEntry) => `${entry.turnId}:${entry.item.id ?? (entry.item.type === "turnPlan"
+    ? `${entry.turnId}:turn/plan/updated` : entry.item.type === "turnDiff" ? `${entry.turnId}:turn/diff/updated` : entry.key)}`;
+  const ids = new Set(stored.map(identity));
+  const messages = [...stored, ...timelineEntries([], live, pending?.turnId ?? "live").filter((entry) =>
+    !ids.has(identity(entry))).map((entry) => ({ ...entry, key: identity(entry) }))];
+  if (pending?.threadId === threadId && (!pending.turnId || !messages.some((entry) =>
+    entry.turnId === pending.turnId && entry.item.type === "userMessage"))) {
+    messages.push({ key: `ui-optimistic:${threadId}`, turnId: pending.turnId ?? "ui-pending", live: true,
+      item: { type: "userMessage", text: pending.text, optimistic: true } });
+  }
+  return messages;
+}
+
+export function sessionTitle(thread: CodexThread, intent = "", short = true): string {
+  if (typeof thread.name === "string" && thread.name.trim()) return thread.name;
+  const raw = typeof thread.preview === "string" && thread.preview.trim() ? thread.preview : intent.trim() || "新会话";
+  if (!short) return raw;
+  const characters = Array.from(raw.trim().split(/\r?\n/, 1)[0]);
+  return characters.length > 28 ? `${characters.slice(0, 28).join("")}…` : characters.join("");
+}
+
+export function mergeThreadMetadata(previous: CodexThread | undefined, next: CodexThread): CodexThread {
+  return { ...previous, ...next,
+    name: typeof next.name === "string" && next.name.trim() ? next.name : previous?.name,
+    preview: typeof next.preview === "string" && next.preview.trim() ? next.preview : previous?.preview };
+}
+
+export function sessionThreads(sources: CodexThread[], threadId: string, messages: TimelineEntry[]): CodexThread[] {
+  const known = new Map<string, CodexThread>();
+  for (const thread of sources) known.set(thread.id, mergeThreadMetadata(thread, known.get(thread.id) ?? thread));
+  const user = messages.find((entry) => entry.item.type === "userMessage");
+  const intent = user ? timelineItemText(user.item).trim() : "";
+  return [...known.values()].map((thread) => thread.id === threadId && !(typeof thread.preview === "string" && thread.preview.trim()) && intent
+    ? { ...thread, preview: intent } : thread);
+}

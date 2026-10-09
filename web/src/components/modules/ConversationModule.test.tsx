@@ -14,6 +14,27 @@ import { KnowledgeModule } from "./KnowledgeModule.js";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("资料分流会话只提供宿主审阅入口，机器报告不能直接普通保存，项目切换与双绑定不串线", async () => {
+  const original = { ...conversationApi }; const originalContents = { ...projectContentApi };
+  const handoff: KnowledgePreparationHandoff = { requestId: "intake-review", intent: "整理提供的正文", thread: { id: "intake-thread", cwd: "/fixture" }, link: { threadId: "intake-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "intake-review", workflowId: "obsidian-intake", connection: { root: "/fixture/wiki", allowedDirectories: ["项目/图言"], readonly: true, enabled: true }, rule: { name: "obsidian-intake", path: "/fixture/intake-skill", sha256: "hash" }, companion: { id: "writing-methodology", path: "/fixture/writing", sha256: "writing", bytes: 20 }, intake: { projectId: "intake-project", runId: "intake-run" } } } };
+  const reviews: unknown[] = []; let sends = 0; let saves = 0; let currentHandoff = handoff;
+  conversationApi.list = async () => ({ threads: [], nextCursor: null }); conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async (value) => value; conversationApi.events = () => () => undefined;
+  conversationApi.readPage = async () => ({ thread: currentHandoff.thread, link: currentHandoff.link, turns: [{ id: "final-turn", status: "completed", items: [{ id: "final-message", type: "agentMessage", text: '{"draftMarkdown":"草稿正文"}' }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "intake" });
+  conversationApi.send = async () => { sends++; return { turnId: "sent" }; }; projectContentApi.list = async () => []; projectContentApi.save = async () => { saves++; throw new Error("机器JSON不可直接存草稿"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const render = (projectId = "intake-project", key = "normal") => <ConversationModule key={key} bootstrap={{ settings: { projectRoot: "/fixture" }, projects: [{ id: "intake-project", name: "资料项目", path: "/fixture", status: "active" }] } as unknown as BootstrapState} selectedProjectId={projectId} preparationHandoff={currentHandoff} onReviewKnowledgeIntake={(value) => reviews.push(value)} onReviewKnowledgeIngest={() => assert.fail("不得走沉淀审阅")} />;
+  const button = (text: string) => [...host.querySelectorAll("button")].find((item) => item.textContent === text);
+  try {
+    await act(async () => root.render(render())); assert.equal(sends, 0); assert.equal(saves, 0); assert.equal(button("保存这段文字"), undefined); assert.equal(button("审阅沉淀建议"), undefined);
+    assert.equal(button("审阅资料分流")!.disabled, false); await act(async () => button("审阅资料分流")!.click()); assert.deepEqual(reviews, [{ projectId: "intake-project", runId: "intake-run", threadId: "intake-thread" }]);
+    await act(async () => root.render(render("other"))); assert.equal(button("审阅资料分流"), undefined); assert.match(host.textContent!, /回到原项目审阅资料分流/);
+    currentHandoff = structuredClone(handoff); currentHandoff.requestId = "mixed-binding"; currentHandoff.link.preparation!.ingest = { projectId: "intake-project", runId: "ingest-run" };
+    await act(async () => root.render(render("intake-project", "mixed"))); assert.equal(button("审阅资料分流"), undefined); assert.equal(button("审阅沉淀建议"), undefined); assert.equal(button("保存这段文字"), undefined); assert.equal(saves, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(projectContentApi, originalContents); }
+});
+
 test("绑定沉淀会话仅在完成回合提供审阅入口，项目与线程切换不交错且客户端不传正文", async () => {
   const original = { ...conversationApi }; const originalContents = projectContentApi.list;
   const handoff: KnowledgePreparationHandoff = { requestId: "ingest-review", intent: "审阅勾选资料", thread: { id: "ingest-thread", cwd: "/fixture" }, link: { threadId: "ingest-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "fixture", requestId: "ingest-review", workflowId: "obsidian-wiki", connection: { root: "/fixture/wiki", allowedDirectories: ["收件箱"], readonly: true, enabled: true }, rule: { name: "obsidian-wiki", path: "/fixture/wiki-skill", sha256: "hash" }, ingest: { projectId: "ingest-project", runId: "ingest-run" } } } };
@@ -151,6 +172,7 @@ test("会话标题保留命名，长预览只取首行短文本且不改原文",
   assert.equal(thread.preview, preview);
   assert.equal(threadTitle({ ...thread, name: "已命名会话" }), "已命名会话");
   assert.equal(threadTitle({ id: "short", preview: "简短首行\n更多原文" }), "简短首行");
+  assert.equal(threadTitle({ id: "01a120de" }), "新会话");
 });
 
 test("原记录显式查看才读正文，只读分页不开放输入，导入后选择新的工作台会话", async () => {
@@ -345,11 +367,13 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   };
   const thread = { id: "new-thread", cwd: "/workspace/project", status: { type: "idle" } };
   let reads = 0;
+  let failCompletionRead = true;
   let sends = 0;
   let interrupts = 0;
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
   let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string; eventId?: string; sequence?: number }) => void) | null = null;
-  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  let finishList!: (value: Awaited<ReturnType<typeof conversationApi.list>>) => void;
+  conversationApi.list = () => new Promise((resolve) => { finishList = resolve; });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
   conversationApi.skills = async (cwd) => ({ cwd, skills: [], errors: [] });
@@ -361,6 +385,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   };
   conversationApi.readPage = async () => {
     reads += 1;
+    if (failCompletionRead) { failCompletionRead = false; throw new Error("完成记录暂时读取失败"); }
     return { thread, turns: [{ id: "turn-1", status: "completed", items: [
       { id: "user-1", type: "userMessage", text: "验证首轮" },
       { id: "agent-1", type: "agentMessage", text: "验证通过" }
@@ -405,6 +430,13 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.equal(reads, 0);
     assert.equal(sends, 1);
     assert.match(host.textContent ?? "", /验证首轮/);
+    const userMessages = () => [...host.querySelectorAll(".conversation__item--user .conversation__item-text, .conversation__timeline-row--user .conversation__timeline-text")].map((item) => item.textContent);
+    assert.deepEqual(userMessages(), ["验证首轮"]);
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "验证首轮");
+    await act(async () => onEvent?.({ method: "item/started", params: { threadId: thread.id, turnId: "turn-1", item: { id: "user-1", type: "userMessage", text: "验证首轮" } } }));
+    assert.deepEqual(userMessages(), ["验证首轮"], "原生消息到达后同回合乐观副本隐藏");
+    await act(async () => finishList({ threads: [{ ...thread, name: "查看 Roadmap 待办" }], nextCursor: null }));
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "查看 Roadmap 待办", "空的thread/start缓存不能遮住列表名称");
     await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turnId: "turn-1" } }));
     await act(async () => onEvent?.({ method: "item/commandExecution/requestApproval", requestId: "7", connectionNonce: "old", params: { threadId: thread.id, command: "old" } }));
     assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 1);
@@ -440,11 +472,25 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => { onEvent?.(hookDone); onEvent?.(hookDone); });
     assert.equal(host.querySelectorAll(".conversation__timeline-toggle").length, 1);
     await act(async () => onEvent?.({ method: "turn/completed", params: { threadId: thread.id, turnId: "turn-1" } }));
-    assert.equal(reads, 1);
+    assert.match(host.textContent ?? "", /完成记录暂时读取失败/);
+    assert.ok(host.querySelector(".conversation__running"), "完成事件后的读取失败不能假装已经同步终态");
+    const retryRead = host.querySelector(".conversation__load-state--error button") as HTMLButtonElement;
+    await act(async () => retryRead.click());
+    assert.equal(host.querySelector(".conversation__running"), null, "重试真实completed应清除旧pending与停止状态");
+    assert.deepEqual(userMessages(), ["验证首轮"], "历史回读也只呈现一份同回合用户消息");
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "查看 Roadmap 待办");
+    await act(async () => onEvent?.({ method: "item/started", params: { threadId: thread.id, turnId: "turn-2", item: { id: "user-2", type: "userMessage", text: "验证首轮" } } }));
+    assert.deepEqual(userMessages(), ["验证首轮", "验证首轮"], "不同回合同文案保留");
+    assert.equal(reads, 2);
     assert.match(host.textContent ?? "", /验证通过/);
     assert.match(host.textContent ?? "", /已阻止/);
     await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
     assert.match(host.textContent ?? "", /真实检查原因/);
+    await act(async () => onEvent?.({ method: "thread/started", params: { thread: { ...thread, name: "手动确认的标题" } } }));
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "手动确认的标题");
+    const reopen = [...host.querySelectorAll(".conversation__nav-thread-main")].find((button) => button.textContent === "手动确认的标题")!;
+    await act(async () => reopen.click());
+    assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "手动确认的标题", "空元信息回读不抹掉已有有效名称");
     const nextTextarea = host.querySelector("textarea") as HTMLTextAreaElement;
     await act(async () => { setter.call(nextTextarea, "保留草稿"); nextTextarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     const nextSend = host.querySelector('button[aria-label="发送"]') as HTMLButtonElement;

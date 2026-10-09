@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { knowledgeApi, type KnowledgeWorkflowDocument, type KnowledgeWorkflowId, type KnowledgeWorkflowRule, type KnowledgeRuleCompanion } from "../../lib/knowledge-api.js";
 import { KnowledgeLibraryBrowser } from "../KnowledgeLibraryBrowser.js";
 import { KnowledgeIngestPanel, type KnowledgeIngestHandoff } from "../KnowledgeIngestPanel.js";
+import { KnowledgeIntakePanel, type KnowledgeIntakeHandoff } from "../KnowledgeIntakePanel.js";
 import { KnowledgeInitializePanel } from "../KnowledgeInitializePanel.js";
 import { KnowledgeSavePanel, type KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 import { conversationApi, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
 
-export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPreparation, saveHandoff, onSaveHandoffConsumed, ingestHandoff, onIngestHandoffConsumed }: { onOpenSettings?: () => void; cwd?: string; projectId?: string; onPreparation?: (value: KnowledgePreparationHandoff) => void; saveHandoff?: KnowledgeSaveHandoff | null; onSaveHandoffConsumed?: (requestId: string) => void; ingestHandoff?: KnowledgeIngestHandoff | null; onIngestHandoffConsumed?: () => void }) {
+export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPreparation, saveHandoff, onSaveHandoffConsumed, ingestHandoff, onIngestHandoffConsumed, intakeHandoff, onIntakeHandoffConsumed }: { onOpenSettings?: () => void; cwd?: string; projectId?: string; onPreparation?: (value: KnowledgePreparationHandoff) => void; saveHandoff?: KnowledgeSaveHandoff | null; onSaveHandoffConsumed?: (requestId: string) => void; ingestHandoff?: KnowledgeIngestHandoff | null; onIngestHandoffConsumed?: () => void; intakeHandoff?: KnowledgeIntakeHandoff | null; onIntakeHandoffConsumed?: () => void }) {
+  const [intakeDraft, setIntakeDraft] = useState<KnowledgeSaveHandoff | null>(null);
   const [tab, setTab] = useState<"rules" | "read">("rules");
   const [rules, setRules] = useState<KnowledgeWorkflowRule[] | null>(null);
   const [companion, setCompanion] = useState<KnowledgeRuleCompanion | null>(null);
@@ -68,9 +70,10 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
       </div>
       {tab === "rules" ? <section aria-label="知识规则与流程">
         <p>复用本机原规则，查看用途、来源与当前版本。读取规则仅展示内容，未执行其中的脚本。</p>
-        <p className="muted">在授权目录内阅读，进入会话准备草稿；收件箱可审阅建议并逐条确认。资料收件和主动发现仍待接入。</p>
+        <p className="muted">本地正文可先判断去向并保存为项目草稿；收件箱可审阅建议并逐条确认。网页抓取和主动发现尚未接入。</p>
+        <KnowledgeIntakePanel key={`intake-${projectId}`} projectId={projectId} cwd={cwd} onPreparation={onPreparation} handoff={intakeHandoff} onHandoffConsumed={onIntakeHandoffConsumed} onContinueSave={setIntakeDraft} />
         <KnowledgeIngestPanel key={`ingest-${projectId}`} projectId={projectId} cwd={cwd} onPreparation={onPreparation} handoff={ingestHandoff} onHandoffConsumed={onIngestHandoffConsumed} />
-        <KnowledgeSavePanel key={projectId} projectId={projectId} handoff={saveHandoff} onHandoffConsumed={onSaveHandoffConsumed} />
+        <KnowledgeSavePanel key={projectId} projectId={projectId} handoff={intakeDraft?.projectId === projectId ? intakeDraft : saveHandoff} onHandoffConsumed={(requestId) => { setIntakeDraft((value) => value?.requestId === requestId ? null : value); onSaveHandoffConsumed?.(requestId); }} />
         <KnowledgeInitializePanel />
         <button className="ghost-button" disabled={busy} onClick={() => void load(list)}>刷新规则来源</button>
         {busy && <p role="status">正在读取规则…</p>}
@@ -81,7 +84,7 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
         {rules?.map((rule) => <article className="native-skills-panel__card" key={rule.id}>
           <h4>{rule.name}</h4><p>{rule.purpose}</p>
           <p className="native-skills-panel__path">来源：{rule.sourcePath}</p>
-          <p className="muted">{rule.readable ? `原规则可读取 · 版本摘要 ${rule.sha256?.slice(0, 12)} · ${rule.bytes} 字节` : `原规则不可读取：${rule.error}`} · {rule.id === "obsidian-lint" ? "基础只读巡检已接入，可在搜索与阅读中运行" : rule.id === "obsidian-wiki" ? "收件箱可进入只读准备会话，审阅建议后逐条确认" : ["obsidian-capture", "obsidian-intake"].includes(rule.id) ? "只读准备，原流程尚未完整接入" : "流程执行待接入"}</p>
+          <p className="muted">{rule.readable ? `原规则可读取 · 版本摘要 ${rule.sha256?.slice(0, 12)} · ${rule.bytes} 字节` : `原规则不可读取：${rule.error}`} · {rule.id === "obsidian-lint" ? "基础只读巡检已接入，可在搜索与阅读中运行" : rule.id === "obsidian-wiki" ? "收件箱可进入只读准备会话，审阅建议后逐条确认" : rule.id === "obsidian-intake" ? "本地正文可准备分流报告；网页抓取尚未接入" : rule.id === "obsidian-capture" ? "只读准备，原流程尚未完整接入" : "流程执行待接入"}</p>
           <button className="ghost-button" disabled={busy || !rule.readable} onClick={() => void load(() => read(rule.id))} aria-label={`查看原规则 ${rule.name}`}>查看原规则</button>
           {onPreparation && ["obsidian-capture", "obsidian-intake", "obsidian-wiki"].includes(rule.id) && <div>
             <textarea aria-label={`整理意图 ${rule.name}`} rows={3} value={intents[rule.id] ?? ""} placeholder="描述要整理的内容或需要确认的去向…" disabled={busy} onChange={(event) => { requests.current[rule.id] = undefined; setIntents((current) => ({ ...current, [rule.id]: event.target.value })); }} />

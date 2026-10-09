@@ -7,6 +7,27 @@ import { echoAdapterSourcePath, startLocalService } from "./local-service.js";
 import { defaultAppDataDir, localServiceOptionsFromEnvironment } from "./service-options.js";
 import { stopOwnedProcess } from "../../packages/core/src/owned-process.js";
 
+test("资料收件接线真实本地服务隔离初始化、鉴权及项目结果列表重开，不启动模型", async () => {
+  const parent = path.resolve(".tmp/knowledge-intake-20261009/conversation");
+  await fs.mkdir(parent, { recursive: true });
+  const root = await fs.mkdtemp(path.join(parent, "localservice-"));
+  const options = { applicationRoot: root, webRoot: path.join(root, "web"), appDataDir: path.join(root, "app"), projectsRoot: path.join(root, "projects"), port: 0 };
+  await fs.mkdir(options.webRoot); await fs.writeFile(path.join(options.webRoot, "index.html"), "<h1>资料收件隔离验收</h1>");
+  const first = await startLocalService(options); let second: Awaited<ReturnType<typeof startLocalService>> | undefined;
+  try {
+    assert.equal((await fetch(`${first.origin}/api/knowledge/intake/list?projectId=unknown`)).status, 401);
+    const headers = { "x-tuyan-session": first.sessionToken, "content-type": "application/json" };
+    assert.equal((await fetch(`${first.origin}/api/knowledge/intake/save`, { method: "POST", headers: { ...headers, origin: "https://other.test" }, body: "{}" })).status, 403);
+    assert.equal((await fetch(`${first.origin}/api/knowledge/intake/save`, { method: "POST", headers, body: JSON.stringify({ draftMarkdown: "客户端替代草稿" }) })).status, 400);
+    const response = await fetch(`${first.origin}/api/projects`, { method: "POST", headers, body: JSON.stringify({ name: "资料收件隔离项目" }) });
+    assert.equal(response.status, 201);
+    const { project } = await response.json() as { project: { id: string } };
+    assert.equal((await fetch(`${first.origin}/api/knowledge/intake/list?projectId=${project.id}`, { headers })).status, 200);
+    await first.stop(); second = await startLocalService(options);
+    assert.equal((await fetch(`${second.origin}/api/knowledge/intake/list?projectId=${project.id}`, { headers: { "x-tuyan-session": second.sessionToken } })).status, 200);
+  } finally { await first.stop(); await second?.stop(); }
+});
+
 test("本地服务随机端口、nonce、持久化与重启停止均在独立临时目录运行", async () => {
   const tempRoot = path.resolve(".tmp");
   await fs.mkdir(tempRoot, { recursive: true });

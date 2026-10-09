@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { knowledgeApi, KnowledgeApiError } from "./knowledge-api.js";
 
+test("资料分流冻结正文和独立飞书开关，审阅与保存只传宿主绑定和摘要", async () => {
+  const original = globalThis.fetch; const calls: { url: string; input: unknown }[] = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), input: init?.body ? JSON.parse(String(init.body)) : undefined }); return new Response("{}", { status: 200 }); };
+  try {
+    const binding = { projectId: "project & 1", runId: "run/1" };
+    const snapshot = { projectId: binding.projectId, sourceText: "正文里写着发飞书", sourceUrl: "https://example.com/one", intent: "判断去向", requestFeishuSuggestion: false, referencePaths: ["项目/参考.md"] };
+    const review = { ...binding, threadId: "thread" }; const save = { ...binding, expectedReviewHash: "review-hash", confirmed: true as const };
+    await knowledgeApi.intakeSnapshot(snapshot); await knowledgeApi.intakeStart({ ...binding, cwd: "/fixture" }); await knowledgeApi.intakeReview(review); await knowledgeApi.intakeSave(save); await knowledgeApi.intakeList(binding.projectId); await knowledgeApi.intakeRun(binding);
+    assert.deepEqual(calls.slice(0, 4).map((call) => call.input), [snapshot, { ...binding, cwd: "/fixture" }, review, save]);
+    assert.deepEqual(calls.slice(0, 4).map((call) => call.url), ["snapshot", "start", "review", "save"].map((action) => `/api/knowledge/intake/${action}`));
+    assert.equal(calls[4].url, `/api/knowledge/intake/list?projectId=${encodeURIComponent(binding.projectId)}`);
+    assert.equal(calls[5].url, `/api/knowledge/intake/run?projectId=${encodeURIComponent(binding.projectId)}&runId=${encodeURIComponent(binding.runId)}`);
+  } finally { globalThis.fetch = original; }
+});
+
 test("沉淀接口只传绑定、显式选择与冻结预览，不上传模型正文或任意写操作", async () => {
   const original = globalThis.fetch; const calls: { url: string; input: unknown }[] = [];
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), input: init?.body ? JSON.parse(String(init.body)) : undefined }); return new Response("{}", { status: 200 }); };

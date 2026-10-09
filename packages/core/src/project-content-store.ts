@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { listProjectArtifacts, trashArtifactFiles, type ProjectArtifactEntry } from "./artifact-store.js";
 import type { KnowledgeIngestStoredRun } from "./knowledge-ingest-types.js";
+import type { KnowledgeIntakeStoredRun } from "./knowledge-intake-types.js";
+import { createHash } from "node:crypto";
 
 export type ProjectContentStatus = "draft" | "confirmed";
 export type ProjectContentKind = "text" | "image" | "pptx";
@@ -27,6 +29,7 @@ interface SavedMetadata {
   status: ProjectContentStatus;
   source?: ProjectContentItem["source"];
   knowledgeIngest?: KnowledgeIngestStoredRun;
+  knowledgeIntake?: KnowledgeIntakeStoredRun;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -208,6 +211,65 @@ export async function listProjectKnowledgeIngest(projectPath: string): Promise<K
     if (meta.knowledgeIngest !== undefined) result.push(await readProjectKnowledgeIngest(projectPath, item.id));
   }
   return result;
+}
+
+/** 宿主专用资料分流记录；普通正文保存接口拒绝业务元数据。 */
+export async function writeProjectKnowledgeIntake(projectPath: string, itemId: string, value: KnowledgeIntakeStoredRun): Promise<void> {
+  if (!UUID_RE.test(itemId) || value.run.id !== itemId || value.context.binding.runId !== itemId) throw new Error("分流记录身份不匹配");
+  const root = await fs.realpath(projectPath);
+  const dir = path.join(root, "content", "items");
+  if (await fs.realpath(dir) !== dir) throw new Error("分流状态目录包含符号链接");
+  const target = path.join(dir, `${itemId}.json`);
+  if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target) throw new Error("分流状态不可写入");
+  const before = await fs.lstat(target);
+  if (!before.isFile() || before.nlink !== 1 || before.size > 2 * 1024 * 1024) throw new Error("分流状态文件不支持");
+  const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+  if (meta.id !== itemId || typeof meta.title !== "string") throw new Error("分流状态元数据不匹配");
+  const text = JSON.stringify({ ...meta, knowledgeIntake: value }, null, 2);
+  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("分流记录超过 2 MiB");
+  const temp = path.join(dir, `${itemId}.${randomUUID()}.tmp`);
+  await fs.writeFile(temp, text, { encoding: "utf8", flag: "wx" });
+  const current = await fs.lstat(target);
+  if (before.dev !== current.dev || before.ino !== current.ino || before.size !== current.size || before.mtimeMs !== current.mtimeMs || await fs.realpath(dir) !== dir) throw new Error("分流状态写入期间变化");
+  await fs.rename(temp, target);
+}
+
+export async function readProjectKnowledgeIntake(projectPath: string, itemId: string): Promise<KnowledgeIntakeStoredRun> {
+  if (!UUID_RE.test(itemId)) throw new Error("分流记录标识无效");
+  const root = await fs.realpath(projectPath); const target = path.join(root, "content", "items", `${itemId}.json`);
+  if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target || (await fs.lstat(target)).size > 2 * 1024 * 1024) throw new Error("分流记录不可读取");
+  const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+  if (meta.id !== itemId || !meta.knowledgeIntake || meta.knowledgeIntake.run?.id !== itemId) throw new Error("分流记录不存在或身份不匹配");
+  return meta.knowledgeIntake;
+}
+
+export async function listProjectKnowledgeIntake(projectPath: string): Promise<KnowledgeIntakeStoredRun[]> {
+  const result: KnowledgeIntakeStoredRun[] = [];
+  for (const item of (await listProjectContents(projectPath)).filter(item => UUID_RE.test(item.id) && item.tool === "创作会话")) {
+    const meta = JSON.parse(await fs.readFile(path.join(projectPath, "content", "items", `${item.id}.json`), "utf8")) as SavedMetadata;
+    if (meta.knowledgeIntake !== undefined) result.push(await readProjectKnowledgeIntake(projectPath, item.id));
+  }
+  return result;
+}
+
+/** 唯一预留 ID 的宿主草稿；恢复仅接受正文与来源元数据完整匹配，不修补半份文件。 */
+export async function saveProjectIntakeDraft(projectPath: string, input: { id: string; title: string; text: string; expectedSha256: string; source: NonNullable<ProjectContentItem["source"]> }, recovering = false): Promise<ProjectContentItem> {
+  if (!UUID_RE.test(input.id) || !input.text.trim() || createHash("sha256").update(input.text).digest("hex") !== input.expectedSha256) throw new Error("分流草稿身份或摘要无效");
+  const root = await fs.realpath(projectPath); const dir = path.join(root, "content", "items");
+  if (await fs.realpath(dir) !== dir) throw new Error("草稿目录包含符号链接");
+  const filePath = path.join(dir, `${input.id}.md`); const metaPath = path.join(dir, `${input.id}.json`);
+  if (!recovering) {
+    const meta: SavedMetadata = { id: input.id, title: input.title, createdAt: Date.now(), status: "draft", source: input.source };
+    await fs.writeFile(filePath, input.text, { encoding: "utf8", flag: "wx" });
+    await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), { encoding: "utf8", flag: "wx" });
+  }
+  for (const file of [filePath, metaPath]) {
+    if (!(await safeExistingFile(root, file)) || await fs.realpath(file) !== file || (await fs.lstat(file)).nlink !== 1) throw new Error("草稿保存不完整或路径已变化，尚未核验");
+  }
+  const bytes = await fs.readFile(filePath); const meta = JSON.parse(await fs.readFile(metaPath, "utf8")) as SavedMetadata;
+  if (createHash("sha256").update(bytes).digest("hex") !== input.expectedSha256 || meta.id !== input.id || meta.title !== input.title || !["draft", "confirmed"].includes(meta.status) || JSON.stringify(meta.source) !== JSON.stringify(input.source) || !Number.isFinite(meta.createdAt)) throw new Error("草稿字节或来源未核验，不会重试");
+  if (await fs.realpath(dir) !== dir) throw new Error("草稿目录已变化");
+  return { id: input.id, title: input.title, kind: "text", status: meta.status, path: filePath, tool: "创作会话", timestamp: meta.createdAt, source: meta.source };
 }
 
 export async function confirmProjectContent(projectPath: string, contentId: string): Promise<ProjectContentItem> {

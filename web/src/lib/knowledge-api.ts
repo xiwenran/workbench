@@ -1,5 +1,7 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
 import type { KnowledgeIngestRun, KnowledgeIngestPreview, KnowledgeIngestSnapshotInput, KnowledgeIngestConfirmInput, KnowledgeIngestBinding } from "@core/knowledge-ingest-types.js";
+import type { KnowledgeIntakeRun, KnowledgeIntakeSnapshotInput, KnowledgeIntakeBinding, KnowledgeIntakeSaveInput, KnowledgeIntakeSaveResult } from "@core/knowledge-intake-types.js";
+export type { KnowledgeIntakeRun, KnowledgeIntakeResult } from "@core/knowledge-intake-types.js";
 import type { KnowledgePreparationHandoff } from "./conversation-api.js";
 export type { KnowledgeIngestRun, KnowledgeIngestPreview } from "@core/knowledge-ingest-types.js";
 import type { KnowledgeSaveInput, KnowledgeSaveConfirmInput, KnowledgeSavePreview, KnowledgeSaveResult, KnowledgeSaveError, KnowledgeMocInput, KnowledgeMocPreview } from "@core/knowledge-save-service.js";
@@ -45,6 +47,12 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
   return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
+  intakeSnapshot: (input: KnowledgeIntakeSnapshotInput) => request<KnowledgeIntakeRun>("POST", "intake/snapshot", input),
+  intakeStart: (input: KnowledgeIntakeBinding & { cwd: string }) => request<KnowledgePreparationHandoff>("POST", "intake/start", input),
+  intakeReview: (input: KnowledgeIntakeBinding & { threadId: string }) => request<KnowledgeIntakeRun>("POST", "intake/review", input),
+  intakeSave: (input: KnowledgeIntakeSaveInput) => request<KnowledgeIntakeSaveResult>("POST", "intake/save", input),
+  intakeList: (projectId: string) => request<KnowledgeIntakeRun[]>("GET", `intake/list?projectId=${encodeURIComponent(projectId)}`),
+  intakeRun: (input: KnowledgeIntakeBinding) => request<KnowledgeIntakeRun>("GET", `intake/run?projectId=${encodeURIComponent(input.projectId)}&runId=${encodeURIComponent(input.runId)}`),
   ingestSnapshot: (input: KnowledgeIngestSnapshotInput) => request<KnowledgeIngestRun>("POST", "ingest/snapshot", input),
   ingestStart: (input: KnowledgeIngestBinding & { cwd: string }) => request<KnowledgePreparationHandoff>("POST", "ingest/start", input),
   ingestReview: (input: KnowledgeIngestBinding & { threadId: string }) => request<KnowledgeIngestRun>("POST", "ingest/review", input),

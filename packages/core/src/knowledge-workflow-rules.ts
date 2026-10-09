@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { INTAKE_INTENTS, INTAKE_DESTINATIONS, INTAKE_LAYERS, INTAKE_RAW_LEVELS, INTAKE_FEISHU_ACTIONS, INTAKE_SOURCE_TYPES, INTAKE_TARGET_CONTRACT, type KnowledgeIntakeRules } from "./knowledge-intake-types.js";
 
 export const KNOWLEDGE_WORKFLOW_RULES = [
   { id: "obsidian-capture", name: "目录、模板与记录", purpose: "了解知识库结构、记录模板与确认写入流程。" },
@@ -44,6 +45,45 @@ const forbidden = (part: string) => /^(?:\.?hooks?(?:[._-].*)?|\.ssh|\.git|\.env
 /** 固定五个流程来源，仅读取原规则；不执行脚本或连接私人知识库。 */
 export class KnowledgeWorkflowRules {
   constructor(private readonly skillRoot = path.join(os.homedir(), ".codex", "skills"), private readonly home = os.homedir()) {}
+  /** 固定现役辅助规则，只读契约，不运行私人脚本或其网络/扫描分支。 */
+  async readIntakeRules(): Promise<KnowledgeIntakeRules> {
+    const base = path.join(await fs.realpath(this.home), "Echo", "scripts", "obsidian_router");
+    const texts: Record<string, string> = {}; const sources: KnowledgeIntakeRules["sources"] = [];
+    for (const name of ["intake_judge.py", "normalize.py", "schema.py", "validate.py"]) {
+      const target = path.join(base, name);
+      if (await fs.realpath(target) !== target) throw new KnowledgeWorkflowRuleError("资料分流辅助来源包含符号链接", "INTAKE_RULE_PATH", 403);
+      const file = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const before = await file.stat();
+        if (!before.isFile() || before.nlink !== 1 || before.size > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("资料分流辅助来源类型或大小不支持", "INTAKE_RULE_INVALID", 400);
+        const bytes = await file.readFile(); const after = await file.stat(); const current = await fs.lstat(target);
+        if (bytes.length > KNOWLEDGE_RULE_MAX_BYTES || before.dev !== current.dev || before.ino !== current.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) throw new KnowledgeWorkflowRuleError("资料分流辅助来源读取期间变化", "INTAKE_RULE_CHANGED", 400);
+        texts[name] = bytes.toString("utf8"); sources.push({ path: target, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
+      } finally { await file.close(); }
+    }
+    const literals = (value: string) => [...value.matchAll(/"([^"\r\n]+)"/g)].map(m => m[1]!).sort();
+    for (const [key, values] of Object.entries({ JUDGE_INTENT_TYPE_VALUES: INTAKE_INTENTS, JUDGE_PRIMARY_DESTINATION_VALUES: INTAKE_DESTINATIONS, JUDGE_OBSIDIAN_LAYER_VALUES: INTAKE_LAYERS, JUDGE_RAW_LEVEL_VALUES: INTAKE_RAW_LEVELS, JUDGE_FEISHU_ACTION_VALUES: INTAKE_FEISHU_ACTIONS })) {
+      const block = new RegExp(`${key}[^=]*=\\s*frozenset\\(\\[([\\s\\S]*?)\\]\\)`).exec(texts["normalize.py"]!);
+      if (!block || JSON.stringify(literals(block[1]!)) !== JSON.stringify([...values].sort())) throw new KnowledgeWorkflowRuleError("资料分流辅助枚举与受控接口不一致", "INTAKE_RULE_CONTRACT", 400);
+    }
+    const types = /SourceType\s*=\s*Literal\[([\s\S]*?)\]/.exec(texts["schema.py"]!);
+    if (!types || JSON.stringify(literals(types[1]!)) !== JSON.stringify([...INTAKE_SOURCE_TYPES].sort())) throw new KnowledgeWorkflowRuleError("资料类型契约已变化", "INTAKE_RULE_CONTRACT", 400);
+    const prompt = /JUDGE_PROMPT\s*=\s*"""\\?\s*([\s\S]*?)"""/.exec(texts["intake_judge.py"]!)?.[1];
+    const matrix = /_LAYER_FEISHU_MATRIX[^=]*=\s*\{([\s\S]*?)\n\}/.exec(texts["intake_judge.py"]!)?.[1];
+    for (const [layer, actions] of Object.entries({ raw: ["none", "suggest_intake", "intake_ready"], note: ["none", "suggest_intake", "intake_ready"], compiled: ["none"], topic: ["none", "suggest_intake"], published: ["none"] })) {
+      const block = new RegExp(`"${layer}"\\s*:\\s*frozenset\\(\\[([^\\]]*)\\]\\)`).exec(matrix ?? "");
+      if (!block || JSON.stringify(literals(block[1]!)) !== JSON.stringify(actions.sort())) throw new KnowledgeWorkflowRuleError("资料分流层级矩阵已变化", "INTAKE_RULE_CONTRACT", 400);
+    }
+    const targetBlock = /CANDIDATE_TARGET_MAP[^=]*=\s*\{([\s\S]*?)\n\}/.exec(texts["validate.py"]!)?.[1];
+    const targets = [...(targetBlock ?? "").matchAll(/\("([^"\n]+)"\s*,\s*"([^"\n]+)"\)\s*:\s*"([^"\n]+)"/g)].map(m => [m[1], m[2], m[3]]);
+    const layerBlock = /LAYER_SHAPE_MATRIX[^=]*=\s*\{([\s\S]*?)\n\}/.exec(texts["validate.py"]!)?.[1];
+    for (const layer of ["raw", "note", "compiled", "topic", "published"]) {
+      const block = new RegExp(`"${layer}"\\s*:\\s*frozenset\\(\\[([^\\]]*)\\]\\)`).exec(layerBlock ?? "");
+      if (!block || JSON.stringify(literals(block[1]!)) !== JSON.stringify(INTAKE_TARGET_CONTRACT.filter(row => row[0] === layer).map(row => row[1]).sort())) throw new KnowledgeWorkflowRuleError("资料分流层级形态矩阵已变化", "INTAKE_RULE_CONTRACT", 400);
+    }
+    if (!prompt || JSON.stringify(targets) !== JSON.stringify(INTAKE_TARGET_CONTRACT)) throw new KnowledgeWorkflowRuleError("资料分流辅助目录契约不完整或变化", "INTAKE_RULE_CONTRACT", 400);
+    return { sources, judgmentPrompt: prompt.trim() };
+  }
   private companionMetadata(): KnowledgeRuleCompanion {
     return { id: "writing-methodology", name: "写作规范", sourcePath: path.join(this.home, "Obsidian", "PersonalWiki", "规范", "写作方法论.md"), readable: false };
   }
