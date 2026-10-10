@@ -53,6 +53,10 @@ export function createConversationsRouter(
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "模式目录不可用" }, 503); }
   });
   app.get("/conversations/native-capabilities", (c) => c.json({ actions: service.nativeCapabilities() }));
+  app.get("/conversations/approval-requirements", async (c) => {
+    try { return c.json(await service.approvalRequirements()); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "审批要求不可用" }, 503); }
+  });
   app.get("/conversations/client-state", async (c) => {
     try { return c.json(await service.clientState()); } catch (error) { return c.json({ error: error instanceof Error ? error.message : "草稿读取失败" }, 500); }
   });

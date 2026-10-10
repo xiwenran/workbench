@@ -7,6 +7,7 @@ import path from "node:path";
 import { ConversationService } from "./conversation-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import { nativeActions, nativeParams, publicNativeResult } from "./conversation-native-actions.js";
+import type { ApprovalRequirements, ApprovalMode } from "./conversation-permissions.js";
 
 class NativeFixture extends EventEmitter {
   connectionNonce = "fixture-connection";
@@ -14,8 +15,12 @@ class NativeFixture extends EventEmitter {
   turns: Array<{ id: string; status: string; items: unknown[] }> = [];
   active = false;
   cwd = "";
+  requirements: ApprovalRequirements | null = null;
+  profiles = [":workspace", ":read-only", ":danger-full-access"].map((id) => ({ id, allowed: true }));
   async request(method: string, params: Record<string, unknown>) {
     this.calls.push({ method, params });
+    if (method === "configRequirements/read") return { requirements: this.requirements };
+    if (method === "permissionProfile/list") return { data: this.profiles };
     const thread = { id: "fixture-thread", cwd: this.cwd, status: { type: this.active ? "active" : "idle" }, turns: this.turns };
     if (method === "thread/start" || method === "thread/read" || method === "thread/resume") return { thread };
     if (method === "thread/turns/list") return { data: [...this.turns].reverse(), nextCursor: null };
@@ -56,6 +61,36 @@ test("native events, history and expanded tool details hide credential fields", 
       assert.match(value, /公开结果/); assert.doesNotMatch(value, /fixture-private-value|apiKey|authorization|headers|secret|token/);
     }
   } finally { close(); await service.dispose(); }
+});
+test("审批预设与计划模式独立，完整传递且不修改全局默认", async () => {
+  for (const [approvalMode, reviewer, policy, permissions] of [
+    ["request", "user", "on-request", ":workspace"], ["auto", "auto_review", "on-request", ":workspace"], ["full", "user", "never", ":danger-full-access"]
+  ] as const) {
+    const { service, client, defaults } = await fixture();
+    try {
+      const result = await service.startTurn("fixture-thread", { text: "test", mode: "plan", approvalMode });
+      const params = client.calls.find((call) => call.method === "turn/start")!.params;
+      assert.equal(params.approvalPolicy, policy); assert.equal(params.approvalsReviewer, reviewer); assert.equal(params.permissions, permissions);
+      assert.equal((params.collaborationMode as { mode: string }).mode, "plan");
+      assert.equal(result.execution?.approvalMode, approvalMode); assert.equal(result.execution?.permissions, permissions);
+      assert.deepEqual(defaults, { model: "catalog-model", effort: "medium" });
+      await service.saveClientState("fixture-thread", { draft: "", controls: { approvalMode, permissions } });
+      assert.equal((await service.clientState())["fixture-thread"].controls?.approvalMode, approvalMode);
+    } finally { await service.dispose(); }
+  }
+});
+test("审批方式受原生要求和访问范围约束，拒绝静默提权或不允许的审查者", async () => {
+  const { service, client } = await fixture();
+  try {
+    client.requirements = { allowedApprovalPolicies: ["on-request"], allowedApprovalsReviewers: ["user"] };
+    await assert.rejects(service.startTurn("fixture-thread", { text: "test", approvalMode: "auto" }), /不允许选择此审批方式/);
+    await assert.rejects(service.startTurn("fixture-thread", { text: "test", approvalMode: "full" }), /不允许选择此审批方式/);
+    client.requirements = null; client.profiles.find((entry) => entry.id === ":danger-full-access")!.allowed = false;
+    await assert.rejects(service.startTurn("fixture-thread", { text: "test", approvalMode: "full" }), /不允许选择此权限配置/);
+    await assert.rejects(service.startTurn("fixture-thread", { text: "test", approvalMode: "full", permissions: ":workspace" }), /不一致/);
+    await assert.rejects(service.startTurn("fixture-thread", { text: "test", approvalMode: "invalid" as ApprovalMode }), /审批方式无效/);
+    assert.equal(client.calls.filter((call) => call.method === "turn/start").length, 0);
+  } finally { await service.dispose(); }
 });
 test("per-turn model and mode preserve defaults; steer stays on the original turn", async () => {
   const { service, client, defaults } = await fixture();

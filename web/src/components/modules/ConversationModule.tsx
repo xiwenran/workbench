@@ -158,7 +158,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [manageOpen, setManageOpen] = useState(false);
   const [inputAction, setInputAction] = useState<"steer" | "queue" | "switch">("steer");
   const [queuedMessage, setQueuedMessage] = useState<ConversationTurnInput | null>(null);
-  const [lastExecution, setLastExecution] = useState<{ model: string; effort: string } | null>(null);
+  const [lastExecution, setLastExecution] = useState<NonNullable<import("@core/conversation-types.js").ConversationTurnResult["execution"]> | null>(null);
   const [clientStateLoaded, setClientStateLoaded] = useState(false);
   const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
   const draftKey = threadId || `new:${cwd}`;
@@ -884,7 +884,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       </div>
       <div className="conversation__composer">
         <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} />
-        {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}</small>}
+        {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => setAttachments((old) => old.filter((entry) => entry.path !== file.path))}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}

@@ -196,13 +196,14 @@ export interface ConversationTurnInput {
   mode?: "default" | "plan";
   serviceTier?: string;
   permissions?: string;
+  approvalMode?: import("./conversation-permissions.js").ApprovalMode;
   summary?: "auto" | "concise" | "detailed" | "none";
   attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }>;
 }
 
 export interface ConversationTurnResult {
   turnId: string;
-  execution?: { model: string; effort: string };
+  execution?: { model: string; effort: string; approvalMode?: import("./conversation-permissions.js").ApprovalMode; permissions?: string };
 }
 
 export interface ConversationSteerInput {

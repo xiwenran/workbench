@@ -8,6 +8,7 @@ import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import { nativeActions, nativeParams, publicNativeResult, isPrivateNativeField } from "./conversation-native-actions.js";
+import { allowedApprovalMode, approvalPresets, type ApprovalRequirements } from "./conversation-permissions.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
@@ -468,7 +469,7 @@ export class ConversationService {
   }
   async saveClientState(key: string, value: { draft: string; controls?: Record<string, unknown>; attachments?: Array<{ path: string; name: string; type: string }> }) {
     if (typeof key !== "string" || !key || key.length > 4096 || !value || typeof value.draft !== "string" || value.draft.length > 250_000) throw new Error("会话草稿或选择无效");
-    if (value.controls && Object.keys(value.controls).some((field) => !["model", "effort", "mode", "serviceTier", "permissions", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
+    if (value.controls && Object.keys(value.controls).some((field) => !["model", "effort", "mode", "serviceTier", "permissions", "approvalMode", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
     const write = this.#clientStateSaving.catch(() => {}).then(async () => {
       const state = await this.clientState();
       if (!Object.hasOwn(state, key) && Object.keys(state).length >= MAX_PREFERENCES) throw new Error("已保存草稿达到上限，请整理后再保存");
@@ -483,6 +484,14 @@ export class ConversationService {
     return { saved: true };
   }
   nativeCapabilities() { return nativeActions.map(({ method: _method, ...action }) => action); }
+  async approvalRequirements(): Promise<ApprovalRequirements> {
+    const response = await this.client.request<{ requirements: ApprovalRequirements | null }>("configRequirements/read", {});
+    if (!Object.hasOwn(response, "requirements") || response.requirements !== null && (typeof response.requirements !== "object" || Array.isArray(response.requirements))) throw new Error("无法确认原生审批要求");
+    const policies = response.requirements?.allowedApprovalPolicies ?? null;
+    const reviewers = response.requirements?.allowedApprovalsReviewers ?? null;
+    if (policies !== null && !Array.isArray(policies) || reviewers !== null && (!Array.isArray(reviewers) || reviewers.some((entry) => typeof entry !== "string"))) throw new Error("原生审批要求格式无效");
+    return { allowedApprovalPolicies: policies, allowedApprovalsReviewers: reviewers };
+  }
   async modes() {
     return this.client.request<{ data: Array<{ name: string; mode?: "default" | "plan" | null }> }>("collaborationMode/list", {});
   }
@@ -1241,6 +1250,8 @@ export class ConversationService {
   async #controlTurn(threadId: string, action: "start" | "steer" | "compact", input: ConversationTurnInput, expectedTurnId?: string, expectedPreviousTurnId?: string): Promise<ConversationTurnResult | { ok: true }> {
     if (this.#disposed) throw new Error("会话服务已关闭");
     if (action !== "compact" && (typeof input?.text !== "string" || !input.text.trim())) throw new Error("请输入消息");
+    if (input.approvalMode !== undefined && !Object.hasOwn(approvalPresets, input.approvalMode)) throw new Error("审批方式无效");
+    if (action !== "start" && input.approvalMode !== undefined) throw new Error("审批方式仅可用于新回合");
       const hasOverride = input.model !== undefined || input.effort !== undefined;
     if (hasOverride && (action !== "start" || typeof input.model !== "string" || !input.model.trim() ||
         typeof input.effort !== "string" || !input.effort.trim())) throw new Error("本轮模型与推理等级必须同时提供，且仅可用于新回合");
@@ -1256,6 +1267,7 @@ export class ConversationService {
       const preparation = preparationLink?.preparation;
       if (preparation && input.mode !== undefined) throw new Error("只读准备会话保持原流程模式");
       if (preparation && input.permissions !== undefined) throw new Error("只读准备会话不可更改权限配置");
+      if (preparation && input.approvalMode !== undefined) throw new Error("只读准备会话不可更改审批方式");
       const preparationDocument = preparation ? await this.#validatePreparation(preparation, preparationLink.cwd, true) : undefined;
       const supplementPreparation = preparation && !this.#preparationSupplemented.has(threadId);
       const constraints = preparation ? await this.#preparationConfig(preparationLink!.cwd) : undefined;
@@ -1390,10 +1402,14 @@ export class ConversationService {
         const modeBinding = input.mode ? this.#links.get(threadId)?.echo : undefined;
         if (modeBinding && !this.options.echoRulePackages) throw new Error("Echo 绑定服务不可用，无法切换模式");
         const modeRules = modeBinding ? await this.options.echoRulePackages!.instructionsForBinding(modeBinding) : undefined;
-        if (input.permissions !== undefined) {
-          if (typeof input.permissions !== "string" || !input.permissions.trim()) throw new Error("权限配置无效");
+        const approval = input.approvalMode ? approvalPresets[input.approvalMode] : undefined;
+        const permissions = input.permissions ?? approval?.permissions;
+        if (approval && !allowedApprovalMode(input.approvalMode!, await this.approvalRequirements())) throw new Error("当前运行要求不允许选择此审批方式");
+        if (input.approvalMode === "full" && permissions !== approval?.permissions) throw new Error("完全访问预设与访问范围不一致");
+        if (permissions !== undefined) {
+          if (typeof permissions !== "string" || !permissions.trim()) throw new Error("权限配置无效");
           const profiles = await this.client.request<{ data: Array<{ id: string; allowed: boolean }> }>("permissionProfile/list", {});
-          if (!profiles.data.some((profile) => profile.id === input.permissions && profile.allowed === true)) throw new Error("当前运行要求不允许选择此权限配置");
+          if (!profiles.data.some((profile) => profile.id === permissions && profile.allowed === true)) throw new Error("当前运行要求不允许选择此权限配置");
         }
         if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
@@ -1404,14 +1420,15 @@ export class ConversationService {
             model: execution.model, reasoning_effort: execution.effort, developer_instructions: null
           } } } : {}),
           ...(input.serviceTier ? { serviceTierForTurn: input.serviceTier } : {}),
-          ...(input.permissions ? { permissions: input.permissions } : {}),
+          ...(permissions ? { permissions } : {}),
+          ...(approval ? { approvalPolicy: approval.approvalPolicy, approvalsReviewer: approval.approvalsReviewer } : {}),
           ...(modeRules ? { additionalContext: { "tuyan.echo": { kind: "application", value: modeRules.developerInstructions } } } : {}),
           summary: input.summary ?? "auto",
           input: nativeInput
         });
         const turnId = response.turn.id;
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
-        return { turnId, ...(execution ? { execution } : {}) };
+        return { turnId, ...(execution ? { execution: { ...execution, ...(approval ? { approvalMode: input.approvalMode } : {}), ...(permissions ? { permissions } : {}) } } : {}) };
       } finally {
         this.#startingTurns.delete(threadId);
         this.#completedBeforeStart.delete(threadId);

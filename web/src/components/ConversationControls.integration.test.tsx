@@ -42,7 +42,9 @@ test("composer sends selected per-turn configuration and steers or queues the ow
   codexAccountApi.status = async () => status;
   codexAccountApi.subscribe = () => () => {};
   conversationApi.modes = async () => ({ data: [{ name: "Plan", mode: "plan" }, { name: "Default", mode: "default" }] });
-  conversationApi.native = async () => ({ data: [] });
+  conversationApi.native = async () => ({ data: [":workspace", ":read-only", ":danger-full-access"].map((id) => ({ id, allowed: true })) });
+  conversationApi.approvalRequirements = async () => ({ allowedApprovalPolicies: null, allowedApprovalsReviewers: null });
+  Object.defineProperty(window, "confirm", { value: () => true, configurable: true });
   conversationApi.list = async () => ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
@@ -63,8 +65,9 @@ test("composer sends selected per-turn configuration and steers or queues the ow
   const clickSend = async () => act(async () => (host.querySelector('button[aria-label="发送"]') as unknown as HTMLButtonElement).click());
   try {
     await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
-    await select("会话模型", "two"); await select("会话模式", "plan"); await input("初始任务"); await clickSend();
+    await select("会话模型", "two"); await select("审批方式", "auto"); await select("会话模式", "plan"); await input("初始任务"); await clickSend();
     assert.equal((sends[0] as { model: string }).model, "two"); assert.equal((sends[0] as { effort: string }).effort, "high"); assert.equal((sends[0] as { mode: string }).mode, "plan");
+    assert.equal((sends[0] as { approvalMode: string }).approvalMode, "auto"); assert.equal((sends[0] as { permissions: string }).permissions, ":workspace");
     assert.equal((host.querySelector('select[aria-label="会话模型"]') as HTMLSelectElement).value, "two");
     await input("追加要求"); await clickSend();
     assert.equal((steers[0] as { expectedTurnId: string }).expectedTurnId, "active"); assert.equal("model" in (steers[0] as object), false);

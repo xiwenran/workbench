@@ -43,6 +43,7 @@ export const conversationApi = {
     return request<{ thread: CodexThread; link: ConversationLink }>(`${base}/sources/${encodeURIComponent(source.sourceKey)}/import`, "POST", { revision: source.revision, ...input });
   },
   preferences() { return request<ConversationPreferences>(`${base}/preferences`); },
+  approvalRequirements() { return request<import("@core/conversation-permissions.js").ApprovalRequirements>(`${base}/approval-requirements`); },
   savePreferences(input: ConversationPreferences) { return request<ConversationPreferences>(`${base}/preferences`, "PUT", input); },
   list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean } = {}) {
     const query = new URLSearchParams();
