@@ -525,8 +525,13 @@ export class ConversationService {
     const mutates = !/\/(?:list|get|read|installed|search)$/.test(action.method);
     if (mutates && !this.options.managedCodexHome) throw new Error("此管理操作仅供图言独立引擎使用，不修改本机其他 Codex 数据");
     if (actionId === "apps-read") params.includeTools = true;
-    if (actionId === "plugins") params.marketplaceKinds = ["local"];
-    if (actionId === "plugins-search") { params.scope = "global"; params.limit = 20; }
+    if (actionId === "plugins" || actionId === "plugins-refresh") params.marketplaceKinds = ["local"];
+    // 原生 Plugin_* 编号会直接走账户级卸载，不能交给本地插件操作。
+    if (actionId === "plugin-uninstall") {
+      if (!/^[^@\s]+@[^@\s]+$/.test(String(params.pluginId))) throw new Error("只支持图言本地插件编号，不修改账户共享插件");
+      const installed = await this.client.request<{ marketplaces: Array<{ path?: string | null; plugins: Array<{ id: string; installed: boolean; remotePluginId?: string | null }> }> }>("plugin/installed", {});
+      if (!installed.marketplaces.some((marketplace) => marketplace.path && marketplace.plugins.some((plugin) => plugin.id === params.pluginId && plugin.installed && !plugin.remotePluginId))) throw new Error("所选编号不是图言已安装的本地插件");
+    }
     if (actionId === "plugins-refresh") params.forceRefetch = true;
     if (actionId === "goal-pause") params.status = "paused";
     if (actionId === "goal-resume") params.status = "active";

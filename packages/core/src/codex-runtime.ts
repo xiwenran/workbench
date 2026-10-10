@@ -79,7 +79,7 @@ export function codexChildEnv(runtime: CodexRuntimeDescription, inherited: NodeJ
 }
 
 export const codexAppServerArgs = ["-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="file"',
-  "-c", 'forced_login_method="chatgpt"', "app-server", "--listen", "stdio://"];
+  "-c", 'forced_login_method="chatgpt"', "-c", "features.remote_plugin=false", "app-server", "--listen", "stdio://"];
 
 export function spawnBundledCodexAppServer(runtime: CodexRuntimeDescription, options: {
   cwd?: string; env?: NodeJS.ProcessEnv;

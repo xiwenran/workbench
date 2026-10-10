@@ -22,7 +22,9 @@ class NativeFixture extends EventEmitter {
     this.calls.push({ method, params });
     if (method === "configRequirements/read") return { requirements: this.requirements };
     if (method === "permissionProfile/list") return { data: this.profiles };
-    if (method === "plugin/search") return { data: [], nextCursor: null };
+    if (method === "plugin/list") return { marketplaces: [], marketplaceLoadErrors: [] };
+    if (method === "plugin/installed") return { marketplaces: [{ path: "/fixture/marketplace.json", plugins: [{ id: "creative-production@openai-curated", installed: true }] }] };
+    if (method === "plugin/uninstall") return {};
     const thread = { id: "fixture-thread", cwd: this.cwd, path: this.threadPath, status: { type: this.active ? "active" : "idle" }, turns: this.turns };
     if (method === "thread/start" || method === "thread/read" || method === "thread/resume") return { thread };
     if (method === "thread/turns/list") return { data: [...this.turns].reverse(), nextCursor: null };
@@ -66,13 +68,28 @@ async function fixture() {
   await service.start({ cwd: root });
   return { service, client, root, defaults };
 }
-test("官方插件定点搜索只读、按关键词分页，不强制同步全部目录", async () => {
-  const { service, client } = await fixture();
+test("插件只读取本地目录，拒绝账户来源和远端卸载编号", async () => {
+  const { service, client, root } = await fixture();
   try {
-    await service.nativeAction("", "plugins-search", { searchTerm: "creative-production", cursor: "next-page" });
-    assert.deepEqual(client.calls.find((call) => call.method === "plugin/search")?.params,
-      { searchTerm: "creative-production", cursor: "next-page", scope: "global", limit: 20 });
-    assert.equal(client.calls.some((call) => call.method === "plugin/install" || call.method === "plugin/reconcile"), false);
+    await service.nativeAction("", "plugins", {});
+    await service.nativeAction("", "plugins-refresh", {});
+    assert.deepEqual(client.calls.filter((call) => call.method === "plugin/list").map((call) => call.params),
+      [{ marketplaceKinds: ["local"] }, { marketplaceKinds: ["local"], forceRefetch: true }]);
+    await assert.rejects(service.nativeAction("", "plugins-search", { searchTerm: "creative-production" }), /尚未登记/);
+    await assert.rejects(service.nativeAction("", "plugin-install", { pluginName: "Plugin_fixture", remoteMarketplaceName: "openai-curated-remote", confirmed: true }), /不支持的字段/);
+    await assert.rejects(service.nativeAction("", "plugin-read", { pluginName: "creative-production" }), /本地插件目录/);
+    const uninstall = nativeActions.find((entry) => entry.id === "plugin-uninstall")!;
+    assert.deepEqual(nativeParams(uninstall, { pluginId: "creative-production@openai-curated", confirmed: true }, ""), { pluginId: "creative-production@openai-curated" });
+    const managed = new ConversationService(root, client as unknown as CodexConversationClient, undefined, { managedCodexHome: root, ownsClient: false });
+    try {
+      await assert.rejects(managed.nativeAction("", "plugin-uninstall", { pluginId: "Plugin_fixture", confirmed: true }), /本地插件编号/);
+      await assert.rejects(managed.nativeAction("", "plugin-uninstall", { pluginId: "creative-production@openai-curated-remote", confirmed: true }), /已安装的本地插件/);
+      assert.equal(client.calls.some((call) => call.method === "plugin/uninstall"), false);
+      await managed.nativeAction("", "plugin-uninstall", { pluginId: "creative-production@openai-curated", confirmed: true });
+      assert.deepEqual(client.calls.find((call) => call.method === "plugin/uninstall")?.params, { pluginId: "creative-production@openai-curated" });
+    }
+    finally { await managed.dispose(); }
+    assert.equal(client.calls.some((call) => call.method === "plugin/install" || call.method === "plugin/search"), false);
   } finally { await service.dispose(); }
 });
 test("native events, history and expanded tool details hide credential fields", async () => {

@@ -24,11 +24,8 @@ function rows(value: Record<string, unknown>): Array<Record<string, unknown>> {
 function pluginFields(row: Record<string, unknown>): Record<string, string> | null {
   if (typeof row.id !== "string" || typeof row.name !== "string" || !row.source || typeof row.source !== "object") return null;
   const local = typeof row.marketplacePath === "string" && Boolean(row.marketplacePath);
-  const remote = typeof row.remoteMarketplaceName === "string" && Boolean(row.remoteMarketplaceName);
-  if (local === remote) return null;
-  if (remote && (typeof row.remotePluginId !== "string" || !row.remotePluginId.trim())) return null;
-  return { pluginName: remote ? String(row.remotePluginId) : row.name,
-    ...(local ? { marketplacePath: String(row.marketplacePath) } : { remoteMarketplaceName: String(row.remoteMarketplaceName) }) };
+  if (!local || row.remoteMarketplaceName || row.remotePluginId) return null;
+  return { pluginName: row.name, marketplacePath: String(row.marketplacePath) };
 }
 export function ConversationNativePanel({ threadId, initialAction = "rename", onClose, onThread, onRefresh, onReview }: {
   threadId: string; onClose: () => void; onThread: (id: string) => void; onRefresh: (action: string) => void;
@@ -85,11 +82,11 @@ export function ConversationNativePanel({ threadId, initialAction = "rename", on
     {result && <div role="status"><p>收到操作结果。</p>
       {rows(result).map((row, i) => <article key={i} className="conversation__native-row"><strong>{String(row.displayName ?? row.name ?? row.title ?? row.id ?? row.processId ?? `项目 ${i + 1}`)}</strong>
         {typeof row.description === "string" && <p>{row.description}</p>}
-        {action?.group === "插件" && pluginFields(row) ? <><p>{row.installed === true ? "已安装" : "未安装"} · {row.remoteMarketplaceName ? "当前账户共享来源" : "本地来源"}</p>
+        {action?.group === "插件" && pluginFields(row) ? <><p>{row.installed === true ? "已安装" : "未安装"} · 图言本地来源</p>
           <button disabled={busy} onClick={() => selectPlugin(row, "plugin-read")}>查看插件说明</button>
           <button disabled={busy} onClick={() => selectPlugin(row, "plugin-install")}>准备安装此插件</button></>
           : action?.group === "插件" && row.source && typeof row.source === "object" && typeof row.id === "string" && typeof row.name === "string"
-            ? <small>插件来源或编号未完整返回，请重新搜索。</small>
+            ? <small>仅支持图言本地插件，请从本地目录选择。</small>
             : <button disabled={busy} onClick={() => setFields((old) => ({ ...old, ...Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string")), ...(typeof row.name === "string" ? { pluginName: row.name } : {}), ...(typeof row.id === "string" ? { sectionId: row.id, pluginId: row.id, appIds: row.id } : {}) }))}>选用此项</button>}
         {typeof row.installUrl === "string" && /^https:\/\//.test(row.installUrl) && <a href={row.installUrl} target="_blank" rel="noreferrer">连接此应用</a>}
       </article>)}
