@@ -2,7 +2,11 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("tuyan:select-directory"),
-  selectConversationFiles: (): Promise<string[]> => ipcRenderer.invoke("tuyan:select-conversation-files"),
+  selectConversationFiles: (kind: "files" | "folders" = "files"): Promise<string[]> => ipcRenderer.invoke("tuyan:select-conversation-files", kind),
+  saveConversationImage: (dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null> => ipcRenderer.invoke("tuyan:save-conversation-image", dataUrl, kind),
+  listSnapshotWindows: (): Promise<Array<{ token: string; name: string }>> => ipcRenderer.invoke("tuyan:list-snapshot-windows"),
+  captureSnapshotWindow: (token: string): Promise<string> => ipcRenderer.invoke("tuyan:capture-snapshot-window", token),
+  cancelSnapshotSelection: (): Promise<void> => ipcRenderer.invoke("tuyan:cancel-snapshot-selection"),
   requestMicrophone: (): Promise<boolean> => ipcRenderer.invoke("tuyan:request-microphone"),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke("tuyan:open-external", url),
   revealPath: (filePath: string): Promise<void> => ipcRenderer.invoke("tuyan:reveal-path", filePath),

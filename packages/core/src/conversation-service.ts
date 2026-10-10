@@ -1312,7 +1312,9 @@ export class ConversationService {
             /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(attachment.path)) throw new Error("附件路径或类型不可用");
         const resolved = await fs.realpath(attachment.path);
         if (/(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(resolved)) throw new Error("附件目标属于受保护路径");
-        if (!(await fs.stat(resolved)).isFile()) throw new Error("附件必须是已有文件");
+        const attachmentStat = await fs.stat(resolved);
+        if (attachment.type === "localImage" && !attachmentStat.isFile()) throw new Error("图片附件必须是文件");
+        if (!attachmentStat.isFile() && !(attachment.type === "mention" && attachmentStat.isDirectory())) throw new Error("附件必须是已有文件或文件夹");
         if (attachment.type === "localImage" && !/\.(?:png|jpe?g|webp|gif)$/i.test(resolved)) throw new Error("图片附件格式不支持");
       }
       const nativeInput = [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),

@@ -16,12 +16,13 @@ function rows(value: Record<string, unknown>): Array<Record<string, unknown>> {
   collect(value);
   return result;
 }
-export function ConversationNativePanel({ threadId, onClose, onThread, onRefresh, onReview }: {
+export function ConversationNativePanel({ threadId, initialAction = "rename", onClose, onThread, onRefresh, onReview }: {
   threadId: string; onClose: () => void; onThread: (id: string) => void; onRefresh: (action: string) => void;
+  initialAction?: string;
   onReview: (target: Record<string, unknown>) => Promise<void>;
 }) {
   const [actions, setActions] = useState<NativeAction[]>([]);
-  const [selected, setSelected] = useState("rename");
+  const [selected, setSelected] = useState(initialAction);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState("");

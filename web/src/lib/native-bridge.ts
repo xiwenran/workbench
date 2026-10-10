@@ -1,7 +1,11 @@
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
   selectDirectory(): Promise<string | null>;
-  selectConversationFiles?(): Promise<string[]>;
+  selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
+  saveConversationImage?(dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null>;
+  listSnapshotWindows?(): Promise<Array<{ token: string; name: string }>>;
+  captureSnapshotWindow?(token: string): Promise<string>;
+  cancelSnapshotSelection?(): Promise<void>;
   requestMicrophone?(): Promise<boolean>;
   openExternal(url: string): Promise<void>;
   revealPath(filePath: string): Promise<void>;

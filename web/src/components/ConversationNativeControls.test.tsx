@@ -7,6 +7,7 @@ import { nativeActions, nativeParams } from "@core/conversation-native-actions.j
 import { ConversationNativePanel } from "./ConversationNativePanel.js";
 import { ConversationVoice } from "./ConversationVoice.js";
 import { ConversationApproval } from "./ConversationApproval.js";
+import { ConversationVisualInput } from "./ConversationVisualInput.js";
 
 async function mount() {
   const { window } = parseHTML("<html><body></body></html>");
@@ -86,4 +87,32 @@ test("新旧原生审批按钮都使用对应协议的批准和拒绝值", async
       assert.deepEqual(replies, [{ decision: legacy ? "approved" : "accept" }, { decision: legacy ? "abort" : "decline" }]);
     }
   } finally { await view.close(); }
+});
+
+test("窗口快照需明确读取并预览，关闭中的保存不自动附加", async () => {
+  const view = await mount();
+  Object.defineProperty(view.window, "top", { value: view.window, configurable: true });
+  const previous = Object.getOwnPropertyDescriptor(view.window, "tuyanDesktop");
+  let enumerated = 0, captured = 0, closed = 0, attached = 0;
+  let finish: (() => void) | undefined;
+  const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC";
+  Object.defineProperty(view.window, "tuyanDesktop", { configurable: true, value: {
+    listSnapshotWindows: async () => { enumerated++; return [{ token: "fixture-ticket", name: "合成窗口" }]; },
+    captureSnapshotWindow: async (token: string) => { assert.equal(token, "fixture-ticket"); captured++; return image; },
+    cancelSnapshotSelection: async () => { closed++; }
+  } });
+  const click = async (label: string) => act(async () => { const node = [...view.host.querySelectorAll("button")].find((entry) => entry.textContent === label); assert.ok(node, label); node.click(); });
+  try {
+    await act(async () => view.root.render(<ConversationVisualInput kind="snapshot" onClose={() => {}} onAttach={async (_data, _kind, active) => { await new Promise<void>((resolve) => { finish = resolve; }); if (active()) attached++; return active(); }} />));
+    assert.equal(enumerated, 0); assert.equal(captured, 0);
+    await click("选择应用窗口");
+    await act(async () => { const node = view.host.querySelector("select")!; Object.defineProperty(node, "value", { value: "fixture-ticket", configurable: true }); node.dispatchEvent(new view.window.Event("change", { bubbles: true })); });
+    await click("读取一次快照"); assert.equal(captured, 1); assert.equal(view.host.querySelector("img")?.getAttribute("src"), image);
+    await click("保存并附加");
+    await act(async () => view.root.unmount()); assert.equal(closed, 1);
+    await act(async () => finish!()); assert.equal(attached, 0);
+  } finally {
+    if (previous) Object.defineProperty(view.window, "tuyanDesktop", previous); else Reflect.deleteProperty(view.window, "tuyanDesktop");
+    await view.close();
+  }
 });

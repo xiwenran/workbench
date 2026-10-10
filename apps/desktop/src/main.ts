@@ -1,9 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess } from "electron";
+import fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender, readyMessage } from "./security.js";
 import { stopService } from "./lifecycle.js";
+import { SnapshotConsent } from "./snapshot-consent.js";
+import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 let window: BrowserWindow | undefined;
@@ -14,6 +18,8 @@ let nonce = "";
 let quitting = false;
 let startupTimer: NodeJS.Timeout | undefined;
 let microphoneAllowedUntil = 0;
+const snapshotConsent = new SnapshotConsent();
+let snapshotRevision = 0;
 
 app.setName("图言");
 function errorPage(message: string): void {
@@ -33,10 +39,51 @@ ipcMain.handle("tuyan:select-directory", async (event) => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
-ipcMain.handle("tuyan:select-conversation-files", async (event) => {
+ipcMain.handle("tuyan:select-conversation-files", async (event, kind: unknown = "files") => {
   assertSender(event);
-  const result = await dialog.showOpenDialog(window!, { title: "选择会话参考文件或图片", properties: ["openFile", "multiSelections"] });
+  if (kind !== "files" && kind !== "folders") throw new Error("附件选择类型无效");
+  const result = await dialog.showOpenDialog(window!, { title: kind === "folders" ? "选择参考文件夹" : "选择会话参考文件或图片", properties: [kind === "folders" ? "openDirectory" : "openFile", "multiSelections"] });
   return result.canceled ? [] : result.filePaths;
+});
+ipcMain.handle("tuyan:save-conversation-image", async (event, dataUrl: unknown, kind: unknown) => {
+  assertSender(event);
+  if (kind !== "sketch" && kind !== "snapshot") throw new Error("图片来源无效");
+  const bytes = conversationImageBytes(dataUrl);
+  const result = await dialog.showSaveDialog(window!, { title: "保存图片并附加到会话", defaultPath: path.join(app.getPath("documents"), `${kind}-${randomUUID()}.png`), filters: [{ name: "PNG 图片", extensions: ["png"] }] });
+  if (result.canceled || !result.filePath) return null;
+  assertSender(event);
+  const proposed = conversationImageTarget(result.filePath);
+  const target = conversationImageTarget(path.join(await fs.realpath(path.dirname(proposed)), path.basename(proposed)));
+  const handle = await fs.open(target, "wx", 0o600);
+  try { await handle.writeFile(bytes); }
+  catch { throw new Error(`图片未完整保存，请检查文件：${target}。不会自动覆盖或重试。`); }
+  finally { await handle.close(); }
+  return target;
+});
+ipcMain.handle("tuyan:list-snapshot-windows", async (event) => {
+  assertSender(event);
+  const revision = ++snapshotRevision;
+  snapshotConsent.clear();
+  const confirmed = await dialog.showMessageBox(window!, { type: "question", title: "附加应用窗口快照", message: "允许图言读取应用窗口列表和窗口预览，以选择一张快照？", detail: "仅保存你选择的窗口图片，不持续录屏。图片在你发送消息后才提供给 AI。系统可能要求屏幕录制权限。", buttons: ["允许本次选择", "取消"], defaultId: 1, cancelId: 1 });
+  if (confirmed.response !== 0) return [];
+  assertSender(event);
+  if (revision !== snapshotRevision) return [];
+  const sources = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+  assertSender(event);
+  if (revision !== snapshotRevision) return [];
+  return snapshotConsent.list(sources.filter((source) => source.id !== window!.getMediaSourceId()));
+});
+ipcMain.handle("tuyan:cancel-snapshot-selection", (event) => { assertSender(event); ++snapshotRevision; snapshotConsent.clear(); });
+ipcMain.handle("tuyan:capture-snapshot-window", async (event, token: unknown) => {
+  assertSender(event);
+  const revision = snapshotRevision;
+  const id = snapshotConsent.consume(token);
+  const sources = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 1280, height: 900 }, fetchWindowIcons: false });
+  const source = sources.find((entry) => entry.id === id);
+  if (!source || source.thumbnail.isEmpty()) throw new Error("窗口已关闭或无法读取快照，请核对系统屏幕录制权限后重新选择。");
+  assertSender(event);
+  if (revision !== snapshotRevision) throw new Error("快照选择已取消，请重新选择。");
+  return source.thumbnail.toDataURL();
 });
 ipcMain.handle("tuyan:request-microphone", async (event) => {
   assertSender(event);

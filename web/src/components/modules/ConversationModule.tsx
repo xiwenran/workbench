@@ -14,6 +14,7 @@ import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, type ConversationControls } from "../../lib/conversation-controls.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
+import { ConversationVisualInput } from "../ConversationVisualInput.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
 import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
 import type { TimelineItem } from "../../lib/conversation-timeline.js";
@@ -166,6 +167,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   currentDraftKey.current = draftKey;
   const controls = controlsByThread[draftKey] ?? EMPTY_CONTROLS;
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
+  const [visualInput, setVisualInput] = useState<"sketch" | "snapshot" | null>(null);
+  const [manageAction, setManageAction] = useState("rename");
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [slashStart, setSlashStart] = useState<number | null>(null);
   const [skillFocus, setSkillFocus] = useState(0);
@@ -223,7 +226,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => clearTimeout(timer);
   }, [draftKey, draft, controls, attachments, clientStateLoaded]);
   useEffect(() => {
-    setRuntime(emptyRuntime(threadId)); setLastExecution(null); setQueuedMessage(null);
+    setRuntime(emptyRuntime(threadId)); setLastExecution(null); setQueuedMessage(null); setVisualInput(null);
     let active = true;
     if (threadId) void conversationApi.queued(threadId).then((result) => { if (active) setQueuedMessage(result.queued?.input ?? null); }).catch((cause) => { if (active) setError(`待发送消息读取失败：${conversationError(cause)}`); });
     return () => { active = false; };
@@ -301,6 +304,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const unavailable = workspaceDirectories.find((entry) => entry.cwd === next && entry.status !== "available");
     if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
     setSourceView(null);
+    setVisualInput(null);
     setDirectoryMenuOpen(false);
     const matchingProject = projects.find((entry) => entry.path === next && entry.status !== "missing");
     if (matchingProject && matchingProject.id !== selectedProjectId) onSelectProject?.(matchingProject.id);
@@ -498,6 +502,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   async function chooseThread(id: string) {
     setSourceView(null);
+    setVisualInput(null);
     if (id !== threadId) {
       setDraft(draftCache.current[id]?.draft ?? ""); setAttachments(draftCache.current[id]?.attachments ?? []);
       setManageOpen(false);
@@ -618,15 +623,25 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
     finally { setWorking(false); }
   }
-  async function chooseAttachments() {
+  async function chooseAttachments(kind: "files" | "folders" = "files") {
     const epoch = threadEpoch.current;
     try {
       const bridge = getNativeBridge();
       if (!bridge?.selectConversationFiles) throw new Error("当前入口没有本机文件选择能力，可在消息中明确引用文件路径。");
-      const files = await bridge.selectConversationFiles();
+      const files = await bridge.selectConversationFiles(kind);
       if (epoch !== threadEpoch.current) return;
-      setAttachments((old) => [...old, ...files.filter((file) => !old.some((entry) => entry.path === file)).map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const }))]);
+      setAttachments((old) => [...old, ...files.filter((file) => !old.some((entry) => entry.path === file)).map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const }))]);
     } catch (cause) { setError(conversationError(cause)); }
+  }
+  async function attachVisual(dataUrl: string, kind: "sketch" | "snapshot", isActive: () => boolean) {
+    const epoch = threadEpoch.current;
+    if (preparation) throw new Error("只读准备会话保持原资料入口。");
+    const bridge = getNativeBridge(); if (!bridge?.saveConversationImage) throw new Error("当前入口无法保存草图或快照，请使用桌面版。");
+    const file = await bridge.saveConversationImage(dataUrl, kind);
+    if (!file) return false;
+    if (epoch !== threadEpoch.current || !isActive()) { setNotice("图片已保存，操作已取消或会话已切换，未自动附加。可在对应会话中选择该图片。"); return false; }
+    setAttachments((old) => [...old, { path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage" }]);
+    return true;
   }
   async function compactContext() {
     if (!threadId || running || working) return;
@@ -883,7 +898,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>}
       </div>
       <div className="conversation__composer">
-        <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} />
+        <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} />
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => setAttachments((old) => old.filter((entry) => entry.path !== file.path))}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
@@ -917,9 +932,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
         }} placeholder={preparation ? "继续补充资料或确认整理方向…" : "描述要做什么…输入 / 选择技能"} rows={3} />
-<div className="conversation__composer-footer"><button className="conversation__attach" disabled={!!preparation} onClick={() => void chooseAttachments()}>＋ 附件</button>{(running || !!activeTurn) && <select aria-label="运行中输入方式" value={inputAction} onChange={(event) => setInputAction(event.target.value as typeof inputAction)}><option value="steer">追加当前要求</option><option value="queue">排队下一轮</option><option value="switch">停止后换模型继续</option></select>}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
+{visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
+<div className="conversation__composer-footer"><details className="conversation__input-menu"><summary>＋ 添加</summary><div>
+  <button disabled={!!preparation} onClick={() => void chooseAttachments("files")}>文件和图片</button>
+  <button disabled={!!preparation} onClick={() => void chooseAttachments("folders")}>参考文件夹</button>
+  <button disabled={!!preparation} onClick={() => setVisualInput("sketch")}>绘制草图</button>
+  <button disabled={!!preparation} onClick={() => setVisualInput("snapshot")}>附加应用快照</button>
+  <button disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageAction("goal-set"); setManageOpen(true); }}>持续目标</button>
+  <button disabled title="当前版本未提供录制技能">录制技能（暂不支持）</button>
+</div></details>{(running || !!activeTurn) && <select aria-label="运行中输入方式" value={inputAction} onChange={(event) => setInputAction(event.target.value as typeof inputAction)}><option value="steer">追加当前要求</option><option value="queue">排队下一轮</option><option value="switch">停止后换模型继续</option></select>}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button></div>
       </div>
-{manageOpen ? <ConversationNativePanel key={threadId} threadId={threadId} onClose={() => setManageOpen(false)} onThread={(id) => void chooseThread(id)} onRefresh={(action) => { if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== threadId)); setRecentThreads((old) => old.filter((entry) => entry.id !== threadId)); setDirectoryPages({}); void chooseThread(""); } else void refresh(threadId, action === "revert"); setReloadKey((value) => value + 1); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /> : subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+{manageOpen ? <ConversationNativePanel key={`${threadId}:${manageAction}`} initialAction={manageAction} threadId={threadId} onClose={() => setManageOpen(false)} onThread={(id) => void chooseThread(id)} onRefresh={(action) => { if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== threadId)); setRecentThreads((old) => old.filter((entry) => entry.id !== threadId)); setDirectoryPages({}); void chooseThread(""); } else void refresh(threadId, action === "revert"); setReloadKey((value) => value + 1); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /> : subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>}
   </div>;
 }

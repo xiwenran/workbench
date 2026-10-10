@@ -46,7 +46,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       <option value="">思考：原生默认</option>{model?.supportedReasoningEfforts.map((effort) => <option key={effort} value={effort}>{({ minimal: "极简", low: "轻量", medium: "标准", high: "深入", xhigh: "更深入", max: "最高", ultra: "Ultra" } as Record<string, string>)[effort] ?? effort}</option>)}
     </select>
     <select aria-label="会话模式" value={value.mode ?? ""} disabled={locked || !modes.length} onChange={(event) => onChange({ ...value, mode: event.target.value as ConversationControls["mode"] || undefined })}>
-      <option value="">模式：原生默认</option>{modes.filter((entry) => entry.mode === "plan" || entry.mode === "default").map((entry, i) => <option key={i} value={entry.mode!}>{entry.mode === "plan" ? "计划模式" : "执行模式"}</option>)}
+      <option value="">方式：原生默认</option>{modes.filter((entry) => entry.mode === "plan" || entry.mode === "default").map((entry, i) => <option key={i} value={entry.mode!}>{entry.mode === "plan" ? "先做方案（计划）" : "直接处理（默认）"}</option>)}
     </select>
     <select aria-label="审批方式" value={value.approvalMode ?? ""} disabled={locked || !requirements || !profiles.length} onChange={(event) => {
       const mode = event.target.value as ApprovalMode, preset = approvalPresets[mode];
