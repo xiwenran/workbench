@@ -105,8 +105,8 @@
   /* 背景（暖白偏灰） */
   --studio-bg-app:           #F7F5F2;
   --studio-bg-panel:         rgba(255, 253, 250, 0.72);
-  --studio-bg-stage:         linear-gradient(180deg, rgba(124, 111, 242, 0.03), rgba(124, 111, 242, 0.015));
-  --studio-border-subtle:    rgba(124, 111, 242, 0.12);
+  --studio-bg-stage:         linear-gradient(180deg, rgba(7, 193, 96, 0.03), rgba(7, 193, 96, 0.015));
+  --studio-border-subtle:    rgba(7, 193, 96, 0.12);
   --studio-bg:               var(--studio-bg-app);
 
   /* 文本（暖灰系） */
@@ -3961,7 +3961,7 @@ details pre {
     box-shadow: 0 0 0 4px var(--studio-accent-tint);
   }
   50% {
-    box-shadow: 0 0 0 7px rgba(124, 111, 242, 0.12);
+    box-shadow: 0 0 0 7px rgba(7, 193, 96, 0.12);
   }
 }
 
@@ -4344,7 +4344,7 @@ details pre {
 }
 
 .studio-btn-ghost-sm:hover:not(:disabled) {
-  background: rgba(124, 111, 242, 0.06);
+  background: rgba(7, 193, 96, 0.06);
   color: var(--studio-text-primary);
 }
 
@@ -4450,7 +4450,7 @@ details pre {
   padding: 2px 8px;
   border-radius: 999px;
   line-height: 1.4;
-  background: rgba(124, 111, 242, 0.1);
+  background: rgba(7, 193, 96, 0.1);
   color: var(--studio-accent);
 }
 .studio-library-card__status--missing {
@@ -4671,7 +4671,7 @@ details pre {
 }
 
 .studio-import-tab:hover:not(.is-active) {
-  background: rgba(124, 111, 242, 0.06);
+  background: rgba(7, 193, 96, 0.06);
   color: var(--studio-text-primary);
 }
 
@@ -5410,7 +5410,7 @@ details pre {
 }
 
 .nav-rail__group-btn:hover {
-  background: rgba(124, 111, 242, 0.07);
+  background: rgba(7, 193, 96, 0.07);
   color: var(--studio-text-primary);
 }
 
@@ -5445,7 +5445,7 @@ details pre {
   font-size: 10px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(124, 111, 242, 0.1);
+  background: rgba(7, 193, 96, 0.1);
   color: var(--studio-accent);
   white-space: nowrap;
 }
@@ -5513,7 +5513,7 @@ details pre {
 }
 
 .nav-rail__settings-btn:hover {
-  background: rgba(124, 111, 242, 0.07);
+  background: rgba(7, 193, 96, 0.07);
   color: var(--studio-text-primary);
 }
 
@@ -6076,7 +6076,7 @@ details pre {
 }
 
 .cc-tool-card:hover {
-  background: rgba(124, 111, 242, 0.07);
+  background: rgba(7, 193, 96, 0.07);
   color: var(--studio-text-primary);
 }
 
@@ -6231,7 +6231,7 @@ details pre {
   align-items: center;
   justify-content: center;
   aspect-ratio: 4 / 3;
-  background: rgba(124, 111, 242, 0.08);
+  background: rgba(7, 193, 96, 0.08);
   overflow: hidden;
 }
 
@@ -6563,7 +6563,7 @@ details pre {
   font-size: 12px;
   color: var(--studio-text-muted);
   padding: 8px 10px;
-  background: rgba(124, 111, 242, 0.05);
+  background: rgba(7, 193, 96, 0.05);
   border-radius: 8px;
 }
 

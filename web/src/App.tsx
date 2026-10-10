@@ -792,7 +792,7 @@ export function App() {
             <span className="nav-rail__group-label">知识管理</span>
           </button>
           <div className="cc-sidebar__section">
-            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}><ModuleIcon kind="visual" />内容做图 <span>{visualNavOpen ? "⌄" : "›"}</span></button>
+            <button className="nav-rail__group-btn conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span><span aria-hidden="true">{visualNavOpen ? "⌄" : "›"}</span></button>
             {visualNavOpen && <div className="cc-sidebar__tools">
               {CONTENT_CREATION_TOOLS.map((tool) => {
                 const active = activeModule === "content-creation" && visualKind === tool.kind;
@@ -814,7 +814,6 @@ export function App() {
                   >
                     <span className="cc-tool-card__body">
                       <span className="cc-tool-card__name">{tool.name}</span>
-                      <span className="cc-tool-card__desc">{tool.desc}</span>
                     </span>
                   </button>
                 );
@@ -824,7 +823,7 @@ export function App() {
 
           {/* 文字工具：分组标题 + 直接展开 6 个工具项（P4-3，做实，去掉「即将上线」占位） */}
           <div className="cc-sidebar__section">
-            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setTextNavOpen((value) => !value)} aria-expanded={textNavOpen}><ModuleIcon kind="text" />文字工具 <span>{textNavOpen ? "⌄" : "›"}</span></button>
+            <button className="nav-rail__group-btn conversation__nav-toggle" onClick={() => setTextNavOpen((value) => !value)} aria-expanded={textNavOpen}><ModuleIcon kind="text" /><span className="nav-rail__group-label">文字工具</span><span aria-hidden="true">{textNavOpen ? "⌄" : "›"}</span></button>
             {textNavOpen && <div className="cc-sidebar__tools">
               {TEXT_TOOLS.map((tool) => {
                 const active = activeModule === "text-tools" && textToolKind === tool.kind;
@@ -839,7 +838,6 @@ export function App() {
                   >
                     <span className="cc-tool-card__body">
                       <span className="cc-tool-card__name">{tool.name}</span>
-                      <span className="cc-tool-card__desc">{tool.desc}</span>
                     </span>
                   </button>
                 );
@@ -862,18 +860,14 @@ export function App() {
         <div className="nav-rail__footer">
           <div
             className="nav-rail__connection-dots"
-            title="左点：文字服务；右点：出图服务。本机 Codex 仅表示已选择使用，不代表服务已连接。"
+            title={managedCodex ? `账号${remoteTextReady ? "已连接" : "尚未连接"}；图片生成${remoteImageReady ? "可用" : "尚未验证"}` : "显示已保存的 AI 服务配置；实际可用性以运行结果为准。"}
           >
             <span
-              className={`nav-rail__dot${remoteTextReady ? " is-on" : ""}`}
-              title={`文字服务${remoteTextReady ? "已配置" : accountPending ? "正在确认 AI 连接" : managedCodex ? "请检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
-            />
-            <span
-              className={`nav-rail__dot${remoteImageReady ? " is-on" : ""}`}
-              title={`出图服务${remoteImageReady ? "已配置" : accountPending ? "正在确认 AI 连接" : managedCodex ? "请检查账号状态" : usesLocalCodex ? "使用本机 Codex" : "未配置"}`}
+              className={`nav-rail__dot${remoteTextReady || remoteImageReady ? " is-on" : ""}`}
+              aria-hidden="true"
             />
             <span className="nav-rail__dot-label">
-              {remoteTextReady || remoteImageReady ? "服务已配置" : accountPending ? "正在确认 AI 连接" : managedCodex ? "内置账号待连接" : usesLocalCodex ? "使用本机 Codex" : "服务未配置"}
+              {managedCodex ? remoteTextReady ? "AI 已连接" : accountPending ? "正在连接…" : "AI 未连接" : remoteTextReady || remoteImageReady ? "AI 已配置" : usesLocalCodex ? "使用本机 Codex" : "AI 未配置"}
             </span>
           </div>
           <button

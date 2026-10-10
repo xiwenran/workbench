@@ -443,16 +443,36 @@ export class ConversationService {
     const key = JSON.stringify([cwd ?? null, cursor ?? null, scan, filter]);
     const existing = this.#listRequests.get(key);
     if (existing) return existing;
-    const request = this.client.request<{ data: CodexThread[]; nextCursor?: string | null }>("thread/list", {
-      ...(cwd ? { cwd } : {}),
-      ...(cursor ? { cursor } : {}),
-      ...(filter.searchTerm ? { searchTerm: filter.searchTerm } : {}),
-      ...(filter.archived !== undefined ? { archived: filter.archived } : {}),
-      limit: 30,
-      sortKey: "recency_at",
-      sourceKinds: ["cli", "vscode", "appServer"],
-      useStateDbOnly: !scan
-    }).then((response) => ({ threads: response.data, nextCursor: response.nextCursor ?? null }));
+    const request = (async () => {
+      const managed = Boolean(this.options.managedCodexHome);
+      if (managed) {
+        await this.#loadLinks();
+        if (!this.#links.size) return { threads: [], nextCursor: null };
+      }
+      const threads: CodexThread[] = [];
+      let nextCursor = cursor ?? null;
+      const seen = new Set<string>();
+      for (let page = 0; page < (managed ? 10 : 1); page++) {
+        if (nextCursor) {
+          if (seen.has(nextCursor)) throw new Error("会话分页返回重复游标，请刷新列表");
+          seen.add(nextCursor);
+        }
+        const response = await this.client.request<{ data: CodexThread[]; nextCursor?: string | null }>("thread/list", {
+          ...(cwd ? { cwd } : {}),
+          ...(nextCursor ? { cursor: nextCursor } : {}),
+          ...(filter.searchTerm ? { searchTerm: filter.searchTerm } : {}),
+          ...(filter.archived !== undefined ? { archived: filter.archived } : {}),
+          limit: 30 - threads.length,
+          sortKey: "recency_at",
+          sourceKinds: ["cli", "vscode", "appServer"],
+          useStateDbOnly: !scan
+        });
+        threads.push(...response.data.filter((thread) => !managed || this.#links.has(thread.id)));
+        nextCursor = response.nextCursor ?? null;
+        if (!managed || !nextCursor || threads.length >= 30) break;
+      }
+      return { threads, nextCursor };
+    })();
     this.#listRequests.set(key, request);
     try { return await request; }
     finally { if (this.#listRequests.get(key) === request) this.#listRequests.delete(key); }

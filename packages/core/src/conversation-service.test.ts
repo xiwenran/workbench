@@ -945,6 +945,26 @@ test("Echo 来源导入fork绑定当前版本，版本损坏拒绝start与resume
   assert.equal(f.fake.calls.slice(count).some((call) => call.method === "thread/resume" || call.method === "turn/start"), false);
 });
 
+test("图言默认列表只展示本应用登记或主动导入的会话，跨外部空页保留分页", async () => {
+  const appData = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-owned-list-"));
+  const registered = [{ threadId: "owned", cwd: "/work", createdAt: "2026-10-10" }, { threadId: "imported", cwd: "/work", createdAt: "2026-10-10", source: { threadId: "original" } }];
+  await fs.writeFile(path.join(appData, "codex-managed-conversation-links.json"), JSON.stringify(registered));
+  const fake = new FakeClient();
+  fake.request = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    fake.calls.push({ method, params });
+    if (!params.cursor) return { data: [{ id: "external", cwd: "/work" }], nextCursor: "next" } as T;
+    return { data: [{ id: "owned", cwd: "/work" }, { id: "imported", cwd: "/work" }, { id: "test-only", cwd: "/work" }], nextCursor: null } as T;
+  };
+  const service = new ConversationService(appData, fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", managedCodexHome: "/isolated" });
+  assert.deepEqual((await service.list()).threads.map((thread) => thread.id), ["owned", "imported"]);
+  assert.equal(fake.calls.length, 2);
+  assert.equal(fake.calls[1].params.cursor, "next");
+  assert.equal(await fs.readFile(path.join(appData, "codex-managed-conversation-links.json"), "utf8"), JSON.stringify(registered));
+  const empty = new ConversationService(path.join(appData, "empty"), fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", managedCodexHome: "/isolated" });
+  assert.deepEqual(await empty.list(), { threads: [], nextCursor: null });
+  assert.equal(fake.calls.length, 2, "未登记任何会话时不扫描引擎历史");
+});
+
 test("会话列表默认快速分页，显式扫描旧索引时仍只取一页", async () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
