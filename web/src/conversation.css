@@ -150,13 +150,16 @@
 .conversation__composer-footer small { color: var(--studio-text-muted); }
 .conversation__input-menu { position: relative; }
 .conversation__input-menu summary { cursor: pointer; padding: 7px 10px; color: var(--studio-accent); }
-.conversation__input-menu > div { position: absolute; bottom: 100%; left: 0; display: grid; gap: 5px; min-width: 190px; padding: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; z-index: 10; box-shadow: 0 8px 26px #0002; }
-.conversation__composer-footer .conversation__input-menu button { text-align: left; background: transparent; color: var(--text); }
+.conversation__input-menu > div { position: absolute; bottom: 100%; left: 0; display: grid; gap: 5px; min-width: 190px; padding: 10px; background: white; border: 1px solid var(--studio-border-subtle); border-radius: 10px; z-index: 10; box-shadow: 0 8px 26px #0002; }
+.conversation__composer-footer .conversation__input-menu button { text-align: left; background: transparent; color: var(--studio-text-primary); }
 .conversation__visual-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: #25212b66; }
-.conversation__visual-input { width: min(980px, 95vw); max-height: 90vh; overflow: auto; background: var(--card); border-radius: 14px; padding: 18px; box-shadow: 0 15px 50px #0003; }
+.conversation__visual-input { width: min(980px, 95vw); max-height: 90vh; overflow: auto; background: white; color: var(--studio-text-primary); border-radius: 14px; padding: 18px; box-shadow: 0 15px 50px #0003; }
 .conversation__visual-input header, .conversation__visual-tools, .conversation__visual-input footer { display: flex; align-items: center; gap: 12px; }
 .conversation__visual-input header { justify-content: space-between; }
-.conversation__visual-input canvas, .conversation__visual-input img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; }
+.conversation__visual-input canvas, .conversation__visual-input img { display: block; width: 100%; height: auto; border: 1px solid var(--studio-border-subtle); border-radius: 8px; margin: 12px 0; }
+.conversation__visual-input button { border: 1px solid var(--studio-border-subtle); border-radius: 7px; padding: 6px 12px; background: white; color: var(--studio-text-primary); font: inherit; cursor: pointer; }
+.conversation__visual-input button:disabled { opacity: .5; cursor: not-allowed; }
+.conversation__visual-input footer button { background: var(--studio-accent); color: white; }
 .conversation__visual-input canvas { touch-action: none; }
 .conversation__visual-input footer { justify-content: flex-end; }
 .conversation__composer-footer button { border: 0; border-radius: 8px; padding: 7px 18px; background: var(--studio-accent); color: white; }
