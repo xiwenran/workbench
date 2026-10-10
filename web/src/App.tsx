@@ -919,7 +919,7 @@ export function App() {
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} onKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         <div className="main-stage__content" style={{ display: activeModule === "text-tools" ? undefined : "none" }}><NativeWorkflowModule kind="text" onKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} tool={textToolKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "text-tools"} /></div>
-        <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "text-tools"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
