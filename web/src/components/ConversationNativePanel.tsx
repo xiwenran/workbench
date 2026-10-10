@@ -53,6 +53,7 @@ export function ConversationNativePanel({ threadId, initialAction = "rename", on
     return () => { active = false; };
   }, []);
   const action = actions.find((entry) => entry.id === selected);
+  const missingRequired = action?.fields?.some((field) => field.required && !fields[field.key]?.trim()) ?? false;
   function selectPlugin(row: Record<string, unknown>, id: "plugin-read" | "plugin-install") {
     const values = pluginFields(row); if (!values) return;
     setSelected(id); setFields(values); setResult(null); setError("");
@@ -79,8 +80,8 @@ export function ConversationNativePanel({ threadId, initialAction = "rename", on
     {!reviewOnly && <section>{!onlyActions && <label>操作<select value={selected} disabled={busy} onChange={(event) => { setSelected(event.target.value); setFields({}); setResult(null); setError(""); }}>
       {[...new Set(actions.map((entry) => entry.group))].map((group) => <optgroup key={group} label={group}>{actions.filter((entry) => entry.group === group).map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</optgroup>)}
     </select></label>}
-    {action?.fields?.filter((field) => field.key !== "cursor").map((field) => <label key={field.key}>{field.label}{field.type === "list" ? <textarea disabled={busy} aria-label={field.label} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} /> : <input disabled={busy} aria-label={field.label} type={field.type === "number" ? "number" : "text"} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} />}</label>)}
-    <button className="conversation__artifact" disabled={busy || !action || (action.thread && !threadId)} onClick={() => void run()}>{busy ? "正在处理…" : action?.label ?? "正在读取操作目录…"}</button>
+    {action?.fields?.filter((field) => field.key !== "cursor").map((field) => <label key={field.key}>{field.label}{field.type === "list" || field.key === "objective" ? <textarea disabled={busy} required={field.required} aria-label={field.label} placeholder={`输入${field.label}…`} rows={field.key === "objective" ? 4 : 3} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} /> : <input disabled={busy} required={field.required} aria-label={field.label} placeholder={`输入${field.label}…`} type={field.type === "number" ? "number" : "text"} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} />}</label>)}
+    <button className="conversation__artifact" disabled={busy || !action || missingRequired || (action.thread && !threadId)} onClick={() => void run()}>{busy ? "正在处理…" : action?.label ?? "正在读取操作目录…"}</button>
     {!threadId && action?.thread && <small>先选择一个会话，再管理该会话的记录或连接。</small>}
     {error && <p role="alert">{error}</p>}
     {result && <div role="status"><p>收到操作结果。</p>

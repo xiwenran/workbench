@@ -8,6 +8,7 @@ import { codexAccountApi } from "../lib/codex-account-api.js";
 import { ConversationModule } from "./modules/ConversationModule.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { NativeWorkflowModule } from "./modules/NativeWorkflowModule.js";
+import { nativeActions } from "@core/conversation-native-actions.js";
 import type { BootstrapState } from "../shared/contracts.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 
@@ -125,6 +126,16 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     await input("继续导入的会话"); await clickSend();
     assert.equal((sends.at(-1) as { text: string }).text, "继续导入的会话");
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? "", /旧目录不存在/);
+    conversationApi.nativeCapabilities = async () => ({ actions: nativeActions });
+    const headerMenu = host.querySelector(".conversation__header details")!;
+    headerMenu.setAttribute("open", "");
+    await act(async () => ([...headerMenu.querySelectorAll("button")].find((button) => button.textContent === "持续目标") as HTMLButtonElement).click());
+    assert.equal(headerMenu.hasAttribute("open"), false, "打开弹窗后关闭背景菜单");
+    const dialog = window.document.querySelector('[role="dialog"][aria-label="持续目标"]')!;
+    assert.ok(dialog);
+    assert.ok(dialog.querySelector('textarea[aria-label="完整任务目标"]'));
+    assert.equal(dialog.querySelector('input[aria-label="会话名称"]'), null, "持续目标不能展示重命名字段");
+    assert.ok((dialog.querySelector(".conversation__artifact") as HTMLButtonElement).disabled, "目标未填时不能提交");
   } finally {
     await act(async () => root.unmount()); Object.assign(conversationApi, savedApi); Object.assign(codexAccountApi, savedAccount);
     for (const [key, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

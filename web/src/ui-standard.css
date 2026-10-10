@@ -36,10 +36,11 @@
 .conversation__messages { font-size: 16px; }
 .conversation__prose, .conversation__item-text { font-size: 16px; }
 .conversation__composer { border: 0; box-shadow: none; border-radius: 12px; background: #FFFFFF; }
-.conversation__composer textarea { font-size: 16px; line-height: 1.75; min-height: 104px; background: #FFFFFF; }
+.conversation__composer textarea { font-size: 15px; line-height: 1.65; min-height: 104px; background: #FFFFFF; resize: none; }
+.conversation__composer textarea:focus, .conversation__composer textarea:focus-visible { outline: none; border: 0; box-shadow: none; background: #FAFAFA; }
 .conversation__composer-footer small { font-size: 13px; }
 .conversation__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 12px; background: #F3F4F3; }
-.workbench-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 9px 12px; border: 0; border-radius: 7px; background: #FFFFFF; color: #191919; font: inherit; font-size: 14px; cursor: pointer; }
+.workbench-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 7px; background: #FFFFFF; color: #191919; font: inherit; font-size: 13px; line-height: 22px; cursor: pointer; }
 .workbench-select:disabled { color: #888888; cursor: not-allowed; }
 .workbench-modal-backdrop { position: fixed; inset: 0; z-index: 150; background: #19191933; display: grid; place-items: center; padding: 20px; }
 .workbench-choice { width: min(420px, 100%); max-height: 80vh; overflow: auto; background: #FFFFFF; border-radius: 14px; padding: 16px; overscroll-behavior: contain; }
@@ -50,10 +51,10 @@
 .workbench-choice__option[aria-selected="true"] { background: #E6F7ED; color: #07C160; }
 .workbench-choice__option:disabled { color: #888888; cursor: not-allowed; }
 .workbench-choice__option small { display: block; color: #888888; font-size: 13px; margin-top: 5px; }
-.conversation__quota { display: flex; align-items: center; gap: 10px; margin-left: auto; background: #FFFFFF; border-radius: 7px; padding: 9px 12px; min-height: 40px; font-size: 13px; }
+.conversation__quota { display: flex; align-items: center; gap: 8px; margin-left: auto; background: #FFFFFF; border-radius: 7px; padding: 7px 10px; min-height: 36px; font-size: 12px; line-height: 22px; }
 .conversation__quota span { white-space: nowrap; color: #888888; }
 .conversation__quota strong { color: #07C160; font-variant-numeric: tabular-nums; }
-.conversation__advanced-controls > summary { min-height: 40px; background: #FFFFFF; border-radius: 7px; padding: 9px 12px; cursor: pointer; font-size: 14px; line-height: 22px; list-style: none; display: flex; align-items: center; gap: 10px; }
+.conversation__advanced-controls > summary { min-height: 36px; background: #FFFFFF; border-radius: 7px; padding: 7px 10px; cursor: pointer; font-size: 13px; line-height: 22px; list-style: none; display: flex; align-items: center; gap: 10px; }
 .conversation__advanced-controls > summary::-webkit-details-marker { display: none; }
 .conversation__advanced-controls > summary::after { content: "⌄"; }
 .conversation__advanced-controls > div { background: #FFFFFF; border: 0; box-shadow: none; border-radius: 10px; }
@@ -102,6 +103,14 @@
 .native-workflow__image-preview header button { border: 0; background: #F7F7F7; border-radius: 7px; min-height: 36px; min-width: 36px; }
 .native-workflow__image-preview img { display: block; max-width: 100%; max-height: 70vh; margin: 16px auto 0; object-fit: contain; }
 .workbench-modal { width: min(820px, 100%); max-height: 85vh; overflow: auto; background: #FFFFFF; border-radius: 14px; padding: 20px; overscroll-behavior: contain; }
+.workbench-modal--compact { width: min(560px, 100%); }
+.workbench-modal .conversation__native-panel { padding: 0; }
+.workbench-modal .conversation__native-panel > section { padding: 4px 0 0; margin: 0; border: 0; gap: 16px; }
+.workbench-modal .conversation__native-panel label { margin: 0; }
+.workbench-modal .conversation__native-panel input, .workbench-modal .conversation__native-panel textarea { background: #F7F7F7; border: 0; box-shadow: none; border-radius: 7px; padding: 10px 12px; min-height: 42px; font-size: 15px; line-height: 22px; color: #191919; }
+.workbench-modal .conversation__native-panel input:focus, .workbench-modal .conversation__native-panel textarea:focus { outline: none; box-shadow: none; background: #F0F1F0; }
+.workbench-modal .conversation__native-panel > section > .conversation__artifact { justify-self: end; width: auto; margin: 0; padding: 9px 18px; min-height: 40px; background: #07C160; color: #FFFFFF; }
+.workbench-modal .conversation__native-panel > section > .conversation__artifact:disabled { background: #EDEDED; color: #888888; cursor: not-allowed; }
 .workbench-modal > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .workbench-modal > header h2 { font-size: 20px; margin: 0; }
 .workbench-modal > header button { border: 0; min-width: 36px; min-height: 36px; border-radius: 7px; background: #F7F7F7; font-size: 22px; }
@@ -150,7 +159,15 @@
 .conversation__empty p { font-size: 15px; line-height: 1.65; text-wrap: pretty; }
 .conversation__controls small, .conversation__item-label, .conversation__result-label, .conversation__timeline-muted, .conversation__execution-config { font-size: 13px; }
 .conversation__timeline-row--user .conversation__timeline-text pre, .conversation__timeline-row--agent .conversation__timeline-text pre { font-family: var(--font-sans); font-size: 16px; line-height: 1.75; }
-.conversation__nav-heading { padding-inline: 12px; margin: 14px 0 8px; }
+.conversation__nav { padding: 16px 12px; }
+.conversation__search { padding: 0; gap: 8px; }
+.conversation__archive-toggle { margin: 6px 0 0; padding: 8px 12px; min-height: 36px; font-size: 13px; }
+.conversation__nav-heading { padding: 0 12px; margin: 18px 0 8px; min-height: 36px; font-size: 16px; font-weight: 600; color: #191919; }
+.conversation__nav-heading button { min-width: 28px; min-height: 28px; }
+.conversation__nav-project-toggle { padding: 8px 12px; min-height: 40px; font-size: 15px; }
+.conversation__nav-project-threads { padding-left: 17px; }
+.conversation__nav-thread-main { padding-left: 12px; font-size: 14px; }
+.conversation__composer-footer small { font-size: 12px; }
 .conversation__nav .conversation__more { font-size: 13px; color: #888888; padding: 6px 12px; background: transparent; border: 0; }
 .conversation-data-settings h3 { font-size: 18px; }
 .conversation-data-settings p { font-size: 15px; color: #888888; }
