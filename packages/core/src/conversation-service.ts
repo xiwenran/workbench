@@ -514,7 +514,7 @@ export class ConversationService {
       this.#loadedThreads.add(threadId);
     }
     this.#realtimeThreads.add(threadId);
-    try { return await this.client.request("thread/realtime/start", { threadId, outputModality: "audio", transport: { type: "webrtc", sdp }, includeStartupContext: true }); }
+    try { return await this.client.request("thread/realtime/start", { threadId, version: "v3", outputModality: "audio", transport: { type: "webrtc", sdp }, includeStartupContext: true }); }
     catch (error) { this.#realtimeThreads.delete(threadId); throw error; }
   }
   async nativeAction(threadId: string, actionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {

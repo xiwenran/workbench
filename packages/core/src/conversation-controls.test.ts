@@ -15,13 +15,14 @@ class NativeFixture extends EventEmitter {
   turns: Array<{ id: string; status: string; items: unknown[] }> = [];
   active = false;
   cwd = "";
+  threadPath?: string;
   requirements: ApprovalRequirements | null = null;
   profiles = [":workspace", ":read-only", ":danger-full-access"].map((id) => ({ id, allowed: true }));
   async request(method: string, params: Record<string, unknown>) {
     this.calls.push({ method, params });
     if (method === "configRequirements/read") return { requirements: this.requirements };
     if (method === "permissionProfile/list") return { data: this.profiles };
-    const thread = { id: "fixture-thread", cwd: this.cwd, status: { type: this.active ? "active" : "idle" }, turns: this.turns };
+    const thread = { id: "fixture-thread", cwd: this.cwd, path: this.threadPath, status: { type: this.active ? "active" : "idle" }, turns: this.turns };
     if (method === "thread/start" || method === "thread/read" || method === "thread/resume") return { thread };
     if (method === "thread/turns/list") return { data: [...this.turns].reverse(), nextCursor: null };
     if (method === "turn/start") {
@@ -33,9 +34,27 @@ class NativeFixture extends EventEmitter {
     }
     if (method === "turn/steer") return { turnId: params.expectedTurnId };
     if (method === "thread/compact/start" || method === "turn/interrupt") return {};
+    if (method === "thread/realtime/start" || method === "thread/realtime/stop") return {};
     throw new Error(`unexpected RPC ${method}`);
   }
 }
+test("语音 WebRTC 显式选择 v3，让内置引擎发送服务要求的 quicksilver v2 请求头", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-realtime-version-"));
+  const client = new NativeFixture(); client.cwd = root;
+  client.threadPath = path.join(root, "native-thread.jsonl");
+  await fs.writeFile(client.threadPath, "");
+  const service = new ConversationService(root, client as unknown as CodexConversationClient, undefined,
+    { managedCodexHome: root, ownsClient: false });
+  try {
+    const sdp = "v=0\r\n";
+    await service.realtime("fixture-thread", "start", sdp);
+    const start = client.calls.find((call) => call.method === "thread/realtime/start");
+    assert.deepEqual(start?.params, { threadId: "fixture-thread", version: "v3", outputModality: "audio",
+      transport: { type: "webrtc", sdp }, includeStartupContext: true });
+    await service.realtime("fixture-thread", "stop");
+    assert.equal(client.calls.filter((call) => call.method === "thread/realtime/stop").length, 1);
+  } finally { await service.dispose(); }
+});
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-controls-"));
   const client = new NativeFixture(); client.cwd = root;
