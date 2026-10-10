@@ -136,6 +136,11 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.ok(dialog.querySelector('textarea[aria-label="完整任务目标"]'));
     assert.equal(dialog.querySelector('input[aria-label="会话名称"]'), null, "持续目标不能展示重命名字段");
     assert.ok((dialog.querySelector(".conversation__artifact") as HTMLButtonElement).disabled, "目标未填时不能提交");
+    conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [{ id: "reply", status: "completed", items: [{ id: "answer", type: "agentMessage", phase: "final_answer", text: "这是会话正文" }] }], nextCursor: null, eventEpoch: "plain", eventCursor: "0" });
+    const contentBootstrap = { ...bootstrap, projects: [{ id: "content", name: "测试内容", path: "/target", status: "ready" }] } as unknown as BootstrapState;
+    await act(async () => root.render(<ConversationModule key="plain" bootstrap={contentBootstrap} workspaceDirectories={[]} selectedProjectId="content" openThreadRequest={{ requestId: "plain-1", threadId: "plain", cwd: "/target" }} />));
+    assert.match(host.textContent!, /这是会话正文/);
+    assert.doesNotMatch(host.textContent!, /保存这段文字|预览存入知识库|确认保存为|查看归档记录/);
   } finally {
     await act(async () => root.unmount()); Object.assign(conversationApi, savedApi); Object.assign(codexAccountApi, savedAccount);
     for (const [key, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

@@ -171,4 +171,11 @@
 .conversation__nav .conversation__more { font-size: 13px; color: #888888; padding: 6px 12px; background: transparent; border: 0; }
 .conversation-data-settings h3 { font-size: 18px; }
 .conversation-data-settings p { font-size: 15px; color: #888888; }
+.archived-conversations { background: #FFFFFF; border-radius: 10px; padding: 22px; margin-bottom: 24px; }
+.archived-conversations h3 { margin: 0 0 10px; }
+.archived-conversations article { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 14px; border-radius: 9px; background: #F7F7F7; }
+.archived-conversations article > div { flex: 1; min-width: 0; }
+.archived-conversations strong { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archived-conversations small { display: block; font-size: 13px; color: #888888; margin-top: 6px; }
+.archived-conversations .ghost-button { padding: 9px 12px; min-height: 36px; cursor: pointer; white-space: nowrap; }
 @media (max-width: 1300px) { .native-workflow--visual { grid-template-columns: 320px minmax(0, 1fr); } }

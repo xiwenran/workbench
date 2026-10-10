@@ -12,8 +12,7 @@ import type { ConversationTurnInput } from "@core/conversation-types.js";
 
 export type WorkflowHistoryHandoff = { requestId: string; tool: VisualKind; cwd: string; text: string; dimensions?: Record<string, string>; aspectRatio?: string; attachments: NonNullable<ConversationTurnInput["attachments"]> };
 
-export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, workspaceDirectories, selectedProjectId, active, onKnowledgeSave, historyHandoff, onHistoryConsumed }: {
-  onKnowledgeSave?: (handoff: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
+export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, workspaceDirectories, selectedProjectId, active, historyHandoff, onHistoryConsumed }: {
   kind: "visual" | "text"; tool: VisualKind | TextToolKind; bootstrap: BootstrapState | null;
   workspaceDirectories: WorkspaceDirectory[]; selectedProjectId: string; active: boolean;
   historyHandoff?: WorkflowHistoryHandoff | null; onHistoryConsumed?: () => void;
@@ -62,7 +61,7 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
     </aside>}
     <div className="native-workflow__conversation">
       {startedTool && <div className="native-workflow__continuation"><span>当前会话：{entry?.name}。后续处理要求可直接在消息中说明。</span><button type="button" onClick={() => { setStartedTool(null); const cwd = bootstrap.projects.find((project) => project.id === selectedProjectId)?.path ?? bootstrap.settings.projectRoot; if (cwd) setNewDraft({ requestId: crypto.randomUUID(), cwd, text: "", attachments: [] }); }}>新建创作</button></div>}
-      <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} embedded workflow={workflow} active={active} onContinueKnowledgeSave={onKnowledgeSave} onThreadChange={(id) => setStartedTool(id ? (current) => current ?? tool : null)} draftHandoff={historyHandoff ?? newDraft} onDraftHandoffConsumed={() => { if (historyHandoff) onHistoryConsumed?.(); setNewDraft(null); }} />
+      <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} embedded workflow={workflow} active={active} onThreadChange={(id) => setStartedTool(id ? (current) => current ?? tool : null)} draftHandoff={historyHandoff ?? newDraft} onDraftHandoffConsumed={() => { if (historyHandoff) onHistoryConsumed?.(); setNewDraft(null); }} />
     </div>
     {preview && <WorkbenchModal label={preview.name} onClose={() => setPreview(null)}><div className="native-workflow__image-preview"><img src={toFileUrl(preview.path)} alt={preview.name}/></div></WorkbenchModal>}
   </div>;
