@@ -22,6 +22,7 @@ class NativeFixture extends EventEmitter {
     this.calls.push({ method, params });
     if (method === "configRequirements/read") return { requirements: this.requirements };
     if (method === "permissionProfile/list") return { data: this.profiles };
+    if (method === "plugin/search") return { data: [], nextCursor: null };
     const thread = { id: "fixture-thread", cwd: this.cwd, path: this.threadPath, status: { type: this.active ? "active" : "idle" }, turns: this.turns };
     if (method === "thread/start" || method === "thread/read" || method === "thread/resume") return { thread };
     if (method === "thread/turns/list") return { data: [...this.turns].reverse(), nextCursor: null };
@@ -65,6 +66,15 @@ async function fixture() {
   await service.start({ cwd: root });
   return { service, client, root, defaults };
 }
+test("官方插件定点搜索只读、按关键词分页，不强制同步全部目录", async () => {
+  const { service, client } = await fixture();
+  try {
+    await service.nativeAction("", "plugins-search", { searchTerm: "creative-production", cursor: "next-page" });
+    assert.deepEqual(client.calls.find((call) => call.method === "plugin/search")?.params,
+      { searchTerm: "creative-production", cursor: "next-page", scope: "global", limit: 20 });
+    assert.equal(client.calls.some((call) => call.method === "plugin/install" || call.method === "plugin/reconcile"), false);
+  } finally { await service.dispose(); }
+});
 test("native events, history and expanded tool details hide credential fields", async () => {
   const { service, client } = await fixture();
   const secret = "fixture-private-value";

@@ -11,6 +11,7 @@ import { ConversationVisualInput } from "./ConversationVisualInput.js";
 
 async function mount() {
   const { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null;
   Object.defineProperty(window, "location", { value: new URL("http://127.0.0.1:48231/"), configurable: true });
   const values = { window, document: window.document, navigator: window.navigator, HTMLElement: window.HTMLElement, Event: window.Event, React, IS_REACT_ACT_ENVIRONMENT: true };
   const saved = Object.fromEntries(Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -22,6 +23,53 @@ async function mount() {
     for (const [key, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
   } };
 }
+
+test("官方插件搜索结果保留远端来源，查看说明和准备安装不自动执行安装", async () => {
+  const original = { ...conversationApi }, view = await mount();
+  const plugin = { id: "creative-production@openai-curated-remote", remotePluginId: "Plugin_fixture_creative", name: "creative-production", installed: false, source: { type: "remote" } };
+  const local = { id: "local-creative@local-source", name: "local-creative", installed: true, source: { type: "local", path: "/fixture/local-creative" } };
+  const calls: Array<{ action: string; input: Record<string, unknown> }> = [];
+  const prompts: string[] = []; let allow = false;
+  const searchAction = { id: "plugins-search", group: "插件", label: "搜索官方插件", method: "plugin/search", fields: [{ key: "searchTerm", label: "插件关键词", required: true }] };
+  conversationApi.nativeCapabilities = async () => ({ actions: [...nativeActions.filter((entry) => entry.id !== "plugins-search"), searchAction] });
+  conversationApi.native = async (_id, action, input = {}) => {
+    calls.push({ action, input });
+    return action === "plugins-search" ? { data: [{ marketplaceName: "openai-curated-remote", marketplacePath: null, plugin }], nextCursor: null }
+      : action === "plugins" ? { marketplaces: [{ name: "local-source", path: "/fixture/marketplace.json", plugins: [local] }] }
+      : action === "plugin-read" ? { plugin: { marketplaceName: input.marketplacePath ? "local-source" : "openai-curated-remote", marketplacePath: input.marketplacePath ?? null, summary: input.marketplacePath ? local : plugin } } : {};
+  };
+  view.window.confirm = (message) => { prompts.push(message); return allow; };
+  const click = async (label: string) => act(async () => {
+    const button = [...view.host.querySelectorAll("button")].find((node) => node.textContent === label); assert.ok(button, label); button.click();
+  });
+  try {
+    await act(async () => view.root.render(<ConversationNativePanel threadId="thread" initialAction="plugins-search" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
+    await act(async () => {
+      const input = view.host.querySelector('input[aria-label="插件关键词"]'); assert.ok(input);
+      Object.defineProperty(input, "value", { value: "creative-production", configurable: true });
+      input.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+    });
+    await click("搜索官方插件");
+    assert.equal(calls[0].input.searchTerm, "creative-production");
+    await click("查看插件说明");
+    assert.equal(calls.length, 1);
+    await click("查看插件说明");
+    assert.deepEqual(calls[1], { action: "plugin-read", input: { pluginName: "Plugin_fixture_creative", remoteMarketplaceName: "openai-curated-remote" } });
+    await click("准备安装此插件");
+    assert.equal(calls.length, 2);
+    await click("安装所选插件");
+    assert.equal(calls.length, 2);
+    assert.match(prompts[0], /当前账户.*其他客户端/);
+    allow = true; await click("安装所选插件");
+    assert.deepEqual(calls[2], { action: "plugin-install", input: { confirmed: true, pluginName: "Plugin_fixture_creative", remoteMarketplaceName: "openai-curated-remote" } });
+    await act(async () => {
+      const select = view.host.querySelector("select")!;
+      Object.defineProperty(select, "value", { value: "plugins", configurable: true }); select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    });
+    await click("查看本地插件目录"); await click("查看插件说明"); await click("查看插件说明");
+    assert.deepEqual(calls.at(-1), { action: "plugin-read", input: { pluginName: "local-creative", marketplacePath: "/fixture/marketplace.json" } });
+  } finally { Object.assign(conversationApi, original); await view.close(); }
+});
 
 test("管理列表真实游标能读第二页，切换操作不会沿用旧字段", async () => {
   const original = { ...conversationApi }, view = await mount();

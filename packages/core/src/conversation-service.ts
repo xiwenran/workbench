@@ -522,10 +522,11 @@ export class ConversationService {
     if (!action) throw new Error("此原生会话操作尚未登记");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("会话操作参数无效");
     const params = nativeParams(action, input, threadId);
-    const mutates = !/\/(?:list|get|read|installed)$/.test(action.method);
+    const mutates = !/\/(?:list|get|read|installed|search)$/.test(action.method);
     if (mutates && !this.options.managedCodexHome) throw new Error("此管理操作仅供图言独立引擎使用，不修改本机其他 Codex 数据");
     if (actionId === "apps-read") params.includeTools = true;
     if (actionId === "plugins") params.marketplaceKinds = ["local"];
+    if (actionId === "plugins-search") { params.scope = "global"; params.limit = 20; }
     if (actionId === "plugins-refresh") params.forceRefetch = true;
     if (actionId === "goal-pause") params.status = "paused";
     if (actionId === "goal-resume") params.status = "active";
