@@ -16,6 +16,8 @@ test("子任务按需页只读、归属拒绝、分页刷新重试和切换迟�
   const host = window.document.createElement("div"); window.document.body.append(host);
   const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
   const calls: Array<{ id: string; cursor?: string }> = [];
+  const events: Array<{ id: string; receive: Parameters<typeof conversationApi.events>[1]; closed: boolean }> = [];
+  conversationApi.events = (id, receive) => { const entry = { id, receive, closed: false }; events.push(entry); return () => { entry.closed = true; }; };
   let fail = false; let invalid = ""; let late: ((value: ConversationPageResult) => void) | undefined;
   const page = (id: string, older = false): ConversationPageResult => ({ thread: { id, parentThreadId: "parent", cwd: "/other-cwd" }, turns: [{ id: older ? "older" : "new", status: "completed", items: [
     { id: "message", type: "agentMessage", text: older ? "更早正文" : `正文 ${id} [文件](file:///private/test) [网页](https://example.invalid)`, path: "/other/result.md", truncated: !older },
@@ -33,13 +35,30 @@ test("子任务按需页只读、归属拒绝、分页刷新重试和切换迟�
     return result;
   };
   conversationApi.readItemDetail = async (id) => ({ text: JSON.stringify({ id: "message", type: "agentMessage", text: `完整正文 ${id}` }), nextOffset: null, detailMode: "fullThreadRead" });
-  const render = async (id: string) => { await act(async () => root.render(<ConversationSubtaskViewer key={id} childId={id} parentId="parent" onClose={() => {}} />)); };
+  const opened: string[] = [];
+  const render = async (id: string, parentCwd = "/other-cwd") => { await act(async () => root.render(<ConversationSubtaskViewer key={`${id}:${parentCwd}`} childId={id} parentId="parent" parentCwd={parentCwd} onOpen={(value) => opened.push(value)} onClose={() => {}} />)); };
   const click = async (label: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === label); assert.ok(button, label); await act(async () => button.click()); };
   try {
     assert.equal(calls.length, 0);
     await render("child");
     assert.equal(calls.length, 1);
     assert.match(host.textContent!, /只读 · 截至本次读取/);
+    assert.match(host.textContent!, /实时更新已连接/);
+    await click("打开此会话"); assert.deepEqual(opened, ["child"]);
+    const live = events.at(-1)!;
+    await act(async () => live.receive({ method: "item/agentMessage/delta", params: { threadId: "child", turnId: "live-turn", itemId: "live-message", delta: "实时回复" }, eventId: "fixture:1", sequence: 1, epoch: "fixture" }));
+    assert.match(host.textContent!, /实时回复/);
+    await act(async () => live.receive({ method: "item/agentMessage/delta", params: { threadId: "foreign", turnId: "live-turn", itemId: "foreign", delta: "外部回复" }, eventId: "fixture:2", sequence: 2, epoch: "fixture" }));
+    assert.doesNotMatch(host.textContent!, /外部回复/);
+    const beforeTerminal = calls.length;
+    await act(async () => live.receive({ method: "turn/completed", params: { threadId: "child", turn: { id: "live-turn", status: "completed" } } }));
+    assert.equal(calls.length, beforeTerminal + 1); assert.equal(live.closed, true);
+    const beforeGap = calls.length;
+    await act(async () => events.at(-1)!.receive({ method: "history/gap", params: { threadId: "child" } }));
+    assert.equal(calls.length, beforeGap + 1);
+    await render("child", "/different-cwd");
+    assert.ok(![...host.querySelectorAll("button")].some((node) => node.textContent === "打开此会话"));
+    await render("child");
     assert.equal(host.querySelector("a"), null);
     assert.equal(host.querySelector("input,textarea,select"), null);
     assert.equal(host.querySelector(".conversation__artifact"), null);
@@ -58,5 +77,6 @@ test("子任务按需页只读、归属拒绝、分页刷新重试和切换迟�
     await act(async () => late!(page("slow"))); assert.match(host.textContent!, /正文 next/); assert.doesNotMatch(host.textContent!, /正文 slow/);
     await render("slow"); const pending = late!;
     await act(async () => root.unmount()); await act(async () => pending(page("slow"))); assert.equal(host.textContent, "");
+    assert.ok(events.every((entry) => entry.closed));
   } finally { Object.assign(conversationApi, original); }
 });

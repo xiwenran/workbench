@@ -7,7 +7,7 @@ import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
-import { nativeActions, nativeParams, publicNativeResult } from "./conversation-native-actions.js";
+import { nativeActions, nativeParams, publicNativeResult, isPrivateNativeField } from "./conversation-native-actions.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
@@ -37,6 +37,7 @@ function nativeStatus(thread: CodexThread): string | undefined {
 
 function publicValue(value: unknown, depth = 0): unknown {
   if (typeof value === "string") {
+    if (/^(?:Bearer\s|sk-|cli_)/.test(value)) return "[认证信息已隐藏]";
     if (/^data:(?:image|application\/octet-stream)\/?.*;base64,/i.test(value) ||
         (value.length > 256 && /^[A-Za-z0-9+/=]+$/.test(value.slice(0, 256)))) return "[媒体内容已隐藏]";
     return value.length > MAX_ITEM_TEXT ? `${value.slice(0, MAX_ITEM_TEXT)}…` : value;
@@ -50,7 +51,7 @@ function publicValue(value: unknown, depth = 0): unknown {
       ...(reasoning.summaryText !== undefined ? { summaryText: publicValue(reasoning.summaryText, depth + 1) } : {}) };
   }
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !["base64", "bytes", "rawContent", "savedPath", "imagePath"].includes(key))
+    .filter(([key]) => !isPrivateNativeField(key) && !["savedPath", "imagePath"].includes(key))
     .map(([key, part]) => [key, publicValue(part, depth + 1)]));
 }
 
@@ -1182,7 +1183,8 @@ export class ConversationService {
     }
     const media = item.type === "imageGeneration" || item.type === "imageView";
     const content = JSON.stringify(item, (key, value) => {
-      if (["base64", "bytes", "rawContent", "savedPath", "imagePath"].includes(key) || media && key === "result") return undefined;
+      if (isPrivateNativeField(key) || ["savedPath", "imagePath"].includes(key) || media && key === "result") return undefined;
+      if (typeof value === "string" && /^(?:Bearer\s|sk-|cli_)/.test(value)) return "[认证信息已隐藏]";
       if (typeof value === "string" && (/^data:image\/[^;]+;base64,/i.test(value) ||
           value.length > 256 && /^[A-Za-z0-9+/=]+$/.test(value.slice(0, 256)))) return "[媒体内容已隐藏]";
       return value;

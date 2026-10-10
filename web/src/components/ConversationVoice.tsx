@@ -20,10 +20,13 @@ export function ConversationVoice({ threadId, disabled }: { threadId: string; di
     if (audio.current) audio.current.srcObject = null;
     if (remote) void conversationApi.realtime(remote, "stop").catch(() => setError("语音停止尚未确认，请检查原会话状态。"));
   }
-  useEffect(() => () => {
+  useEffect(() => {
+    setState("idle"); setError("");
+    return () => {
     const id = remoteThread.current; remoteThread.current = null;
     release();
     if (id) void conversationApi.realtime(id, "stop").catch(() => console.error("图言语音会话停止尚未确认，请检查原会话状态。"));
+    };
   }, [threadId]);
   async function toggle() {
     if (state !== "idle") { const id = remoteThread.current; remoteThread.current = null; release(); setState("idle"); if (id) try { await conversationApi.realtime(id, "stop"); } catch (cause) { setError(String(cause)); } return; }
@@ -31,7 +34,11 @@ export function ConversationVoice({ threadId, disabled }: { threadId: string; di
     setError(""); setState("connecting");
     try {
       const bridge = getNativeBridge();
-      if (bridge?.requestMicrophone && !await bridge.requestMicrophone()) { setState("idle"); return; }
+      if (bridge?.requestMicrophone) {
+        const granted = await bridge.requestMicrophone();
+        if (current !== generation.current) return;
+        if (!granted) { setState("idle"); return; }
+      }
       if (current !== generation.current) return;
       const media = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       if (current !== generation.current) { media.getTracks().forEach((track) => track.stop()); return; }
@@ -43,7 +50,7 @@ export function ConversationVoice({ threadId, disabled }: { threadId: string; di
       connection.onconnectionstatechange = () => { if (current === generation.current) { if (connection.connectionState === "connected") setState("connected"); else if (["failed", "closed", "disconnected"].includes(connection.connectionState)) { release(true); setState("idle"); } } };
       closeEvents.current = conversationApi.events(threadId, (event) => {
         if (current !== generation.current || event.params.threadId !== threadId) return;
-        if (event.method === "thread/realtime/sdp" && typeof event.params.sdp === "string") void connection.setRemoteDescription({ type: "answer", sdp: event.params.sdp }).catch((cause) => { setError(String(cause)); release(); setState("idle"); });
+        if (event.method === "thread/realtime/sdp" && typeof event.params.sdp === "string") void connection.setRemoteDescription({ type: "answer", sdp: event.params.sdp }).catch((cause) => { if (current === generation.current) { setError(String(cause)); release(true); setState("idle"); } });
         if (event.method === "thread/realtime/error") { setError(`语音会话失败：${String(event.params.message ?? "请检查账号支持情况")}`); release(true); setState("idle"); }
         if (event.method === "thread/realtime/closed") { remoteThread.current = null; release(); setState("idle"); }
       }, () => { setError("语音事件连接中断"); release(true); setState("idle"); });

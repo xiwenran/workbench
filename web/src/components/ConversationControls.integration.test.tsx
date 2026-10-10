@@ -49,6 +49,7 @@ test("composer sends selected per-turn configuration and steers or queues the ow
   conversationApi.clientState = async () => ({});
   conversationApi.saveClientState = async () => ({ saved: true });
   conversationApi.queued = async () => ({ queued: null });
+  conversationApi.skills = async () => ({ skills: [{ name: "sample", path: "/work/sample/SKILL.md", enabled: true }], errors: [] });
   conversationApi.start = async () => ({ thread: { id: "thread", cwd: "/work" } });
   conversationApi.send = async (_id, input) => { sends.push(input); return { turnId: "active", execution: { model: input.model!, effort: input.effort! } }; };
   conversationApi.steer = async (_id, input) => { steers.push(input); return { turnId: "active" }; };
@@ -67,6 +68,11 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.equal((host.querySelector('select[aria-label="会话模型"]') as HTMLSelectElement).value, "two");
     await input("追加要求"); await clickSend();
     assert.equal((steers[0] as { expectedTurnId: string }).expectedTurnId, "active"); assert.equal("model" in (steers[0] as object), false);
+    await input("/sample");
+    await act(async () => (host.querySelector('button[role="option"]') as HTMLButtonElement).click());
+    await clickSend();
+    assert.equal((steers[1] as { text: string }).text, "$sample");
+    assert.deepEqual((steers[1] as { skillPaths: unknown[] }).skillPaths, [{ name: "sample", path: "/work/sample/SKILL.md" }]);
     await select("会话模型", "one"); await select("运行中输入方式", "switch"); await input("继续剩余任务"); await clickSend();
     assert.equal((queues[0] as { input: { model: string } }).input.model, "one"); assert.deepEqual(interrupts, ["active"]); assert.equal(sends.length, 1);
   } finally {

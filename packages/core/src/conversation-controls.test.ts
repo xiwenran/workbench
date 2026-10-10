@@ -41,6 +41,22 @@ async function fixture() {
   await service.start({ cwd: root });
   return { service, client, root, defaults };
 }
+test("native events, history and expanded tool details hide credential fields", async () => {
+  const { service, client } = await fixture();
+  const secret = "fixture-private-value";
+  const item = { id: "tool", type: "mcpToolCall", output: { title: "公开结果", apiKey: secret, nested: { authorization: secret, headers: { cookie: secret }, secret, token: secret } } };
+  const events: unknown[] = [];
+  const close = service.onEvent("fixture-thread", (event) => events.push(event));
+  try {
+    client.emit("event", { method: "item/completed", params: { threadId: "fixture-thread", turnId: "tool-turn", item } });
+    client.turns = [{ id: "tool-turn", status: "completed", items: [item] }];
+    const page = await service.readPage("fixture-thread");
+    const detail = await service.readItemDetail("fixture-thread", "tool-turn", "tool");
+    for (const value of [JSON.stringify(events), JSON.stringify(page.turns), detail.text]) {
+      assert.match(value, /公开结果/); assert.doesNotMatch(value, /fixture-private-value|apiKey|authorization|headers|secret|token/);
+    }
+  } finally { close(); await service.dispose(); }
+});
 test("per-turn model and mode preserve defaults; steer stays on the original turn", async () => {
   const { service, client, defaults } = await fixture();
   const turn = await service.startTurn("fixture-thread", { text: "first", model: "selected-model", effort: "high", mode: "plan" });

@@ -22,10 +22,11 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
     finally { setBusy(false); }
   }
   const header = <><strong>需要你确认</strong><p>{asText(params.reason) || asText(params.message) || approval.method}</p></>;
+  const legacy = approval.method === "execCommandApproval" || approval.method === "applyPatchApproval";
   if (commandMethods.has(approval.method)) return <div className="conversation__approval" role="group" aria-label="需要确认">
     {header}<pre>{JSON.stringify(params, null, 2)}</pre>
-    <button disabled={busy} onClick={() => void submit({ decision: "decline" })}>拒绝</button>
-    <button disabled={busy} onClick={() => void submit({ decision: "accept" })}>批准本次</button>
+    <button disabled={busy} onClick={() => void submit({ decision: legacy ? "abort" : "decline" })}>拒绝</button>
+    <button disabled={busy} onClick={() => void submit({ decision: legacy ? "approved" : "accept" })}>批准本次</button>
     {localError && <p role="alert">提交失败：{localError}</p>}
   </div>;
   if (approval.method === "item/permissions/requestApproval") {

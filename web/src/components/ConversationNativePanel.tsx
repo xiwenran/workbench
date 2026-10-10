@@ -29,6 +29,7 @@ export function ConversationNativePanel({ threadId, onClose, onThread, onRefresh
   const [reviewType, setReviewType] = useState("uncommittedChanges");
   const [reviewScope, setReviewScope] = useState("");
   const mounted = useRef(true);
+  const requestPending = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     let active = true;
@@ -37,8 +38,9 @@ export function ConversationNativePanel({ threadId, onClose, onThread, onRefresh
   }, []);
   const action = actions.find((entry) => entry.id === selected);
   async function run(values = fields) {
-    if (!action || busy) return;
+    if (!action || requestPending.current) return;
     if (action.confirm && !window.confirm(action.confirm)) return;
+    requestPending.current = true;
     setBusy(true); setError(""); setResult(null);
     try {
       const input: Record<string, unknown> = action.confirm ? { confirmed: true } : {};
@@ -49,27 +51,27 @@ export function ConversationNativePanel({ threadId, onClose, onThread, onRefresh
       const thread = response.thread as { id?: string } | undefined;
       if (action.id === "fork" && thread?.id) onThread(thread.id);
       if (["rename", "archive", "restore", "delete", "revert"].includes(action.id)) onRefresh(action.id);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) { if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { requestPending.current = false; if (mounted.current) setBusy(false); }
   }
   return <aside className="conversation__preview conversation__native-panel" aria-label="原生会话管理">
     <header><strong>会话管理与连接</strong><button onClick={onClose}>关闭</button></header>
-    <section><label>操作<select value={selected} onChange={(event) => { setSelected(event.target.value); setResult(null); setError(""); }}>
+    <section><label>操作<select value={selected} disabled={busy} onChange={(event) => { setSelected(event.target.value); setFields({}); setResult(null); setError(""); }}>
       {[...new Set(actions.map((entry) => entry.group))].map((group) => <optgroup key={group} label={group}>{actions.filter((entry) => entry.group === group).map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</optgroup>)}
     </select></label>
-    {action?.fields?.map((field) => <label key={field.key}>{field.label}{field.type === "list" ? <textarea value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} /> : <input type={field.type === "number" ? "number" : "text"} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} />}</label>)}
+    {action?.fields?.filter((field) => field.key !== "cursor").map((field) => <label key={field.key}>{field.label}{field.type === "list" ? <textarea disabled={busy} aria-label={field.label} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} /> : <input disabled={busy} aria-label={field.label} type={field.type === "number" ? "number" : "text"} value={fields[field.key] ?? ""} onChange={(event) => setFields((old) => ({ ...old, [field.key]: event.target.value }))} />}</label>)}
     <button className="conversation__artifact" disabled={busy || !action || (action.thread && !threadId)} onClick={() => void run()}>{busy ? "正在处理…" : action?.label ?? "正在读取操作目录…"}</button>
     {!threadId && action?.thread && <small>先选择一个会话，再管理该会话的记录或连接。</small>}
     {error && <p role="alert">{error}</p>}
     {result && <div role="status"><p>收到操作结果。</p>
       {rows(result).map((row, i) => <article key={i} className="conversation__native-row"><strong>{String(row.displayName ?? row.name ?? row.title ?? row.id ?? row.processId ?? `项目 ${i + 1}`)}</strong>
         {typeof row.description === "string" && <p>{row.description}</p>}
-        <button onClick={() => setFields((old) => ({ ...old, ...Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string")), ...(typeof row.name === "string" ? { pluginName: row.name } : {}), ...(typeof row.id === "string" ? { sectionId: row.id, pluginId: row.id, appIds: row.id } : {}) }))}>选用此项</button>
+        <button disabled={busy} onClick={() => setFields((old) => ({ ...old, ...Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string")), ...(typeof row.name === "string" ? { pluginName: row.name } : {}), ...(typeof row.id === "string" ? { sectionId: row.id, pluginId: row.id, appIds: row.id } : {}) }))}>选用此项</button>
         {typeof row.installUrl === "string" && /^https:\/\//.test(row.installUrl) && <a href={row.installUrl} target="_blank" rel="noreferrer">连接此应用</a>}
       </article>)}
       {typeof result.authorizationUrl === "string" && /^https?:\/\//.test(result.authorizationUrl) && <a href={result.authorizationUrl} target="_blank" rel="noreferrer">打开官方授权页面</a>}
       <details><summary>查看原生返回详情</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>
-      {typeof result.nextCursor === "string" && <button onClick={() => void run({ ...fields, cursor: String(result.nextCursor) })}>读取下一页</button>}
+      {typeof result.nextCursor === "string" && action?.fields?.some((field) => field.key === "cursor") && <button disabled={busy} onClick={() => void run({ ...fields, cursor: String(result.nextCursor) })}>读取下一页</button>}
     </div>}
     </section>
     <section><h3>代码审查</h3><select aria-label="审查范围" value={reviewType} onChange={(event) => setReviewType(event.target.value)}><option value="uncommittedChanges">未提交改动</option><option value="baseBranch">相对分支</option><option value="commit">指定提交</option><option value="custom">自定义审查要求</option></select>

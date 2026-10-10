@@ -13,12 +13,12 @@ export const nativeActions: NativeAction[] = [
   { id: "goal-clear", group: "任务目标", label: "清除持续任务目标", method: "thread/goal/clear", thread: true, idle: true, confirm: "清除当前持续任务目标，不删除聊天记录。" },
   { id: "goal-pause", group: "任务目标", label: "暂停持续任务目标", method: "thread/goal/set", thread: true },
   { id: "goal-resume", group: "任务目标", label: "恢复持续任务目标", method: "thread/goal/set", thread: true, idle: true },
-  { id: "sections", group: "会话分区", label: "查看分区", method: "threadSection/list" },
+  { id: "sections", group: "会话分区", label: "查看分区", method: "threadSection/list", fields: [{ key: "cursor", label: "下一页标识（可选）" }] },
   { id: "section-create", group: "会话分区", label: "新建分区", method: "threadSection/create", fields: [{ key: "name", label: "分区名称", required: true }] },
   { id: "section-update", group: "会话分区", label: "重命名分区", method: "threadSection/update", fields: [{ key: "sectionId", label: "选择分区编号", required: true }, { key: "name", label: "新名称", required: true }] },
   { id: "section-move", group: "会话分区", label: "移动到分区", method: "thread/section/move", thread: true, fields: [{ key: "sectionId", label: "目标分区编号", required: true }] },
   { id: "section-delete", group: "会话分区", label: "删除会话分区", method: "threadSection/delete", fields: [{ key: "sectionId", label: "分区编号", required: true }], confirm: "删除所选分区。会话记录按原生服务返回结果处理，请先检查分区内容。" },
-  { id: "attachments", group: "附件", label: "查看会话附件", method: "thread/attachment/list", thread: true },
+  { id: "attachments", group: "附件", label: "查看会话附件", method: "thread/attachment/list", thread: true, fields: [{ key: "cursor", label: "下一页标识（可选）" }] },
   { id: "attachment-remove", group: "附件", label: "移除附件引用", method: "thread/attachment/remove", thread: true, fields: [{ key: "attachmentType", label: "附件类型", required: true }, { key: "identityKey", label: "附件标识", required: true }], confirm: "只移除会话附件引用，源文件保留。" },
   { id: "mcp", group: "工具连接", label: "查看 MCP 连接和工具", method: "mcpServerStatus/list", thread: true, fields: [{ key: "cursor", label: "下一页标识（可选）" }] },
   { id: "mcp-login", group: "工具连接", label: "连接 MCP 账号", method: "mcpServer/oauth/login", thread: true, fields: [{ key: "name", label: "服务名称", required: true }] },
@@ -56,10 +56,12 @@ export function nativeParams(action: NativeAction, input: Record<string, unknown
   }
   return params;
 }
+export function isPrivateNativeField(key: string): boolean {
+  return /^(?:token|(?:access|refresh|id|auth|session)[_-]?token|api[_-]?key|password|secret|credentials|authorization|env|headers|rawContent|bytes|base64)$/i.test(key);
+}
 export function publicNativeResult(value: unknown, depth = 0): unknown {
   if (depth > 8) return "[内容过深]";
   if (Array.isArray(value)) return value.slice(0, 300).map((entry) => publicNativeResult(entry, depth + 1));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) =>
-    !/^(?:token|(?:access|refresh|id|auth|session)[_-]?token|api[_-]?key|password|secret|credentials|authorization|env|headers|rawContent|bytes|base64)$/i.test(key)).map(([key, entry]) => [key, publicNativeResult(entry, depth + 1)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => !isPrivateNativeField(key)).map(([key, entry]) => [key, publicNativeResult(entry, depth + 1)]));
   return typeof value === "string" && /^(?:Bearer\s|sk-|cli_)/.test(value) ? "[认证信息已隐藏]" : value;
 }
