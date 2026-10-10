@@ -7,6 +7,7 @@ import { conversationApi } from "../lib/conversation-api.js";
 import { codexAccountApi } from "../lib/codex-account-api.js";
 import { ConversationModule } from "./modules/ConversationModule.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
+import { NativeWorkflowModule } from "./modules/NativeWorkflowModule.js";
 import type { BootstrapState } from "../shared/contracts.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 
@@ -23,6 +24,16 @@ test("routine checks stay in one diagnostic entry across messages while failures
   assert.equal(html.split("<summary>检查记录</summary>").length - 1, 1);
   assert.match(html, /正在处理资料/); assert.match(html, /权限不足/);
   assert.doesNotMatch(html, /执行详情 ·|最近 100/);
+  const turns = renderToStaticMarkup(<ConversationTimeline onArtifact={() => {}} afterTurn={(id) => <section>{`成品-${id}`}</section>} entries={[
+    { key: "first", turnId: "first", item: { type: "agentMessage", text: "第一轮回复" } },
+    { key: "second", turnId: "second", item: { type: "agentMessage", text: "第二轮回复" } }
+  ]} />);
+  assert.ok(turns.indexOf("第一轮回复") < turns.indexOf("成品-first") && turns.indexOf("成品-first") < turns.indexOf("第二轮回复"));
+  const configured = renderToStaticMarkup(<ConversationTimeline onArtifact={() => {}} entries={[{ key: "configured", turnId: "t", item: { type: "userMessage", text: "制作卡片\n\n本轮内容要求与参考：\n初始内容处理入口：小红书卡片。\n流程参考文件：/fixed/SKILL.md" } }]} />);
+  const doc = parseHTML(configured).document;
+  assert.equal(doc.querySelector(".conversation__timeline-text pre")!.textContent, "制作卡片");
+  assert.equal(doc.querySelector(".conversation__message-config")!.hasAttribute("open"), false);
+  assert.match(doc.querySelector(".conversation__message-config")!.textContent!, /\/fixed\/SKILL.md/);
   } finally { if (previous) Object.defineProperty(globalThis, "React", previous); else Reflect.deleteProperty(globalThis, "React"); }
 });
 
@@ -60,7 +71,16 @@ test("composer sends selected per-turn configuration and steers or queues the ow
   conversationApi.events = () => () => {};
   const host = window.document.createElement("div"); window.document.body.append(host);
   const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
-  const select = async (label: string, value: string) => act(async () => { const element = host.querySelector(`select[aria-label="${label}"]`)!; Object.defineProperty(element, "value", { value, configurable: true, writable: true }); element.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  const select = async (label: string, value: string) => {
+    const native = host.querySelector(`select[aria-label="${label}"]`);
+    if (native) { await act(async () => { Object.defineProperty(native, "value", { value, configurable: true, writable: true }); native.dispatchEvent(new window.Event("change", { bubbles: true })); }); return; }
+    await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click());
+    const labels: Record<string, string> = { two: "第二模型", one: "第一模型", auto: "帮我批准", plan: "计划" };
+    const option = [...window.document.querySelectorAll('button[role="option"]')].find((button) => button.textContent?.startsWith(labels[value]));
+    assert.ok(option, `缺少选项 ${label}/${value}`);
+    await act(async () => (option as HTMLButtonElement).click());
+    assert.equal(window.document.querySelector('[role="dialog"]'), null);
+  };
   const input = async (value: string) => act(async () => { const element = host.querySelector("textarea")!; Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new window.Event("input", { bubbles: true })); });
   const clickSend = async () => act(async () => (host.querySelector('button[aria-label="发送"]') as unknown as HTMLButtonElement).click());
   try {
@@ -68,7 +88,7 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     await select("会话模型", "two"); await select("审批方式", "auto"); await select("会话模式", "plan"); await input("初始任务"); await clickSend();
     assert.equal((sends[0] as { model: string }).model, "two"); assert.equal((sends[0] as { effort: string }).effort, "high"); assert.equal((sends[0] as { mode: string }).mode, "plan");
     assert.equal((sends[0] as { approvalMode: string }).approvalMode, "auto"); assert.equal((sends[0] as { permissions: string }).permissions, ":workspace");
-    assert.equal((host.querySelector('select[aria-label="会话模型"]') as HTMLSelectElement).value, "two");
+    assert.match(host.querySelector('button[aria-label="会话模型"]')!.textContent!, /第二模型/);
     await input("追加要求"); await clickSend();
     assert.equal((steers[0] as { expectedTurnId: string }).expectedTurnId, "active"); assert.equal("model" in (steers[0] as object), false);
     await input("/sample");
@@ -78,6 +98,33 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.deepEqual((steers[1] as { skillPaths: unknown[] }).skillPaths, [{ name: "sample", path: "/work/sample/SKILL.md" }]);
     await select("会话模型", "one"); await select("运行中输入方式", "switch"); await input("继续剩余任务"); await clickSend();
     assert.equal((queues[0] as { input: { model: string } }).input.model, "one"); assert.deepEqual(interrupts, ["active"]); assert.equal(sends.length, 1);
+    const states = {
+      "new:visual:xhs:/work": { draft: "卡片草稿", attachments: [{ type: "mention" as const, path: "/work/cards.docx", name: "cards.docx" }] },
+      "new:visual:cover:/work": { draft: "封面草稿", attachments: [{ type: "mention" as const, path: "/work/cover.docx", name: "cover.docx" }] }
+    };
+    conversationApi.clientState = async () => states;
+    const persisted: Array<{ key: string; draft: string }> = [];
+    conversationApi.saveClientState = async (key, value) => { persisted.push({ key, draft: value.draft }); return { saved: true }; };
+    const bootstrap = { managedCodex: true, screenshotBase: "/work/vendor/screenshots", settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState;
+    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="xhs" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "卡片草稿");
+    assert.match(host.querySelector(".conversation__skill-chips")!.textContent!, /cards.docx/);
+    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="cover" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "封面草稿");
+    assert.match(host.querySelector(".conversation__skill-chips")!.textContent!, /cover.docx/);
+    assert.ok(persisted.some((entry) => entry.key === "new:visual:xhs:/work" && entry.draft === "卡片草稿"));
+    await clickSend();
+    assert.match((sends[1] as { text: string }).text, /封面草稿/);
+    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).textContent, "发送消息");
+    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="xhs" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
+    assert.match(host.querySelector(".native-workflow__settings h2")!.textContent!, /封面/);
+    await input("改成漫画"); await clickSend();
+    assert.equal((steers.at(-1) as { text: string }).text, "改成漫画");
+    conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [], nextCursor: null, eventEpoch: "import", eventCursor: "0" });
+    await act(async () => root.render(<ConversationModule key="import" bootstrap={bootstrap} workspaceDirectories={[{ cwd: "/work", name: "旧目录", status: "missing", error: "旧目录不存在" }, { cwd: "/target", name: "导入目标", status: "available" }]} selectedProjectId="" openThreadRequest={{ requestId: "import-1", threadId: "imported", cwd: "/target" }} />));
+    await input("继续导入的会话"); await clickSend();
+    assert.equal((sends.at(-1) as { text: string }).text, "继续导入的会话");
+    assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? "", /旧目录不存在/);
   } finally {
     await act(async () => root.unmount()); Object.assign(conversationApi, savedApi); Object.assign(codexAccountApi, savedAccount);
     for (const [key, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

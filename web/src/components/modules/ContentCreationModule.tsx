@@ -38,7 +38,7 @@ export const CONTENT_CREATION_TOOLS: {
 // 预设缩略图真实存在性清单：仅当预设的维度取值命中这里列出的文件名，
 // 才认为「有专属真图」。禁止用同义词 / 模糊匹配猜测文件名（宁可无图不可错图）。
 // 来源：vendor/baoyu-skills/screenshots/<dir>/*.webp（该目录只读，不在此增删图片）。
-const SCREENSHOT_MANIFEST: Record<string, ReadonlySet<string>> = {
+export const SCREENSHOT_MANIFEST: Record<string, ReadonlySet<string>> = {
   "cover-image-styles": new Set([
     "blueprint", "bold-editorial", "chalkboard", "dark-atmospheric", "editorial-infographic",
     "elegant", "fantasy-animation", "flat-doodle", "intuition-machine", "minimal", "nature",

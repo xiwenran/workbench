@@ -922,10 +922,11 @@ export class ConversationService {
     const echo = await this.options.echoRulePackages?.instructionsForNew();
     const hooks = await this.options.echoHooks?.configForNew(input.cwd);
     const knowledge = await this.options.knowledgeLibrary?.status();
+    const knowledgeRules = knowledge?.configured && knowledge.connection?.enabled && knowledge.health.ok ? await this.options.knowledgeLibrary?.usageRules() : "";
     const developerInstructions = preparation && preparationDocument
       ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
           ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
-          ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : echo?.developerInstructions;
+          ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
     const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),

@@ -1442,6 +1442,21 @@ async function knowledgeConversationFixture() {
   return { root, libraryRoot, library, connection, fake, service };
 }
 
+test("知识库使用规则仅在本地连接启用且健康时注入新会话，不混入飞书规则", async () => {
+  const f = await knowledgeConversationFixture();
+  await f.library.saveUsageRules({ source: "obsidian", rules: "LOCAL_RULE_MARKER：保存前预览" });
+  await f.library.saveUsageRules({ source: "feishu", rules: "FEISHU_RULE_MARKER" });
+  const instructions = () => f.fake.calls.filter((call) => call.method === "thread/start").at(-1)!.params.developerInstructions;
+  await f.service.start({ cwd: f.root }); assert.equal(instructions(), undefined);
+  await f.library.register(f.connection);
+  await f.service.start({ cwd: f.root }); assert.match(String(instructions()), /LOCAL_RULE_MARKER/); assert.doesNotMatch(String(instructions()), /FEISHU_RULE_MARKER/);
+  await f.library.register({ ...f.connection, enabled: false });
+  await f.service.start({ cwd: f.root }); assert.equal(instructions(), undefined);
+  await f.library.register(f.connection);
+  await fs.rename(path.join(f.libraryRoot, "notes"), path.join(f.libraryRoot, "unavailable"));
+  await f.service.start({ cwd: f.root }); assert.equal(instructions(), undefined);
+});
+
 test("普通工程新聊天按知识库真实状态注入三个严格工具，项目内容工具保留", async () => {
   const f = await knowledgeConversationFixture();
   const tools = () => f.fake.calls.filter((call) => call.method === "thread/start").at(-1)!.params.dynamicTools as

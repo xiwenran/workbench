@@ -12,19 +12,21 @@ import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { validPreference } from "../../lib/codex-account-api.js";
 import { APP_VERSION } from "../../lib/app-version.js";
 import { EchoRulePanel } from "../EchoRulePanel.js";
-import { KnowledgeLibraryPanel } from "../KnowledgeLibraryPanel.js";
+import { KnowledgeSettings } from "../KnowledgeSettings.js";
+import { ConversationDataSettings } from "../ConversationDataSettings.js";
+import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { GitHubRepositoryPanel } from "../GitHubRepositoryPanel.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections";
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
-  { id: "echo", icon: "📖", name: "Echo 规则", desc: "读取来源、查看固定版本与使用范围" },
-  { id: "knowledge", icon: "📚", name: "知识库", desc: "连接本地知识库，管理只读范围" },
-  { id: "github", icon: "🔗", name: "GitHub 仓库", desc: "查看仓库，关联已登记的本地项目" },
-  { id: "lark", icon: "☁️", name: "飞书连接", desc: "查看认证状态、权限与授权步骤" },
+  { id: "echo", icon: "📖", name: "任务规则", desc: "来源、固定版本与使用范围" },
+  { id: "knowledge", icon: "📚", name: "知识库", desc: "飞书与 Obsidian 的连接、规则和新建" },
+  { id: "data", icon: "", name: "会话与数据", desc: "独立保存与主动导入" },
+  { id: "connections", icon: "", name: "外部连接", desc: "应用、工具、GitHub 与飞书" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
   { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" }
@@ -37,6 +39,8 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 }
 
 export function SettingsModule(props: {
+  onImportedConversation?: (threadId: string, cwd: string) => void;
+  initialKnowledge?: boolean;
   bootstrap: BootstrapState | null;
   accountStatus?: CodexAccountStatus | null;
   accountDisconnected?: boolean;
@@ -81,7 +85,7 @@ export function SettingsModule(props: {
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
-  const [navSection, setNavSection] = useState<SettingsNavSection>(props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project");
+  const [navSection, setNavSection] = useState<SettingsNavSection>(props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project");
   const prevActiveSection = useRef(props.activeSection);
   useEffect(() => {
     if (props.activeSection !== prevActiveSection.current) {
@@ -195,7 +199,11 @@ export function SettingsModule(props: {
               ...(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => [project.path, { cwd: project.path, name: project.name }] as const)
             ]).values())} />
           ) : navSection === "knowledge" ? (
-            <KnowledgeLibraryPanel />
+            <KnowledgeSettings />
+          ) : navSection === "data" ? (
+            <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
+          ) : navSection === "connections" ? (
+            <><section><h3>工具连接与应用</h3><p>账号授权的应用可能与同一账号的其他客户端共享。</p><ConversationNativePanel threadId="" initialAction="mcp" groups={["工具连接", "应用"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} /></section><GitHubRepositoryPanel /><LarkConnectionPanel /></>
           ) : navSection === "github" ? (
             <GitHubRepositoryPanel />
           ) : navSection === "lark" ? (

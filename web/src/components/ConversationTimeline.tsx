@@ -143,6 +143,10 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   const [detailError, setDetailError] = useState("");
   const displayItem = fullItem ?? item;
   const body = timelineItemText(item);
+  const messageBody = fullItem ? timelineItemText(fullItem) : body;
+  const configSeparator = "\n\n本轮内容要求与参考：\n";
+  const configIndex = item.type === "userMessage" ? messageBody.lastIndexOf(configSeparator) : -1;
+  const hasWorkflowConfig = configIndex >= 0 && /^(初始内容处理入口：|本轮显式调整的样式参考；)/.test(messageBody.slice(configIndex + configSeparator.length));
   const output = item.type === "commandExecution" || item.type === "fileChange" || item.type.includes("ToolCall");
   const paths = [item.path, item.outputPath, item.filePath].filter((value): value is string => typeof value === "string" && value.startsWith("/"));
   const contentItems = Array.isArray(displayItem.contentItems) ? displayItem.contentItems : [];
@@ -192,7 +196,8 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
     {isMessage ? <>
       {item.type === "userMessage" && <div className="conversation__item-label">{label(item)}</div>}
       {item.type === "agentMessage" && item.phase === "final_answer" && <div className="conversation__result-label">结果</div>}
-      {body || fullItem ? <TruncatedText value={fullItem ? timelineItemText(fullItem) : body} prose={!readOnly && item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
+      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
+      {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}
       {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && onSaveAgent &&
         (serverTruncated && !fullItem ? <small>读取完整正文后才能保存。</small>
@@ -246,7 +251,7 @@ function ActivityGroup({ entries, focusedEntryKey, focusRequest, children }: { e
   </details>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "" }: {
+export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
   onSaveAgent?: (entry: TimelineEntry) => void;
@@ -259,6 +264,7 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
   onSubtask?: (id: string) => void;
   readOnly?: boolean;
   mediaThreadId?: string;
+  afterTurn?: (turnId: string) => ReactNode;
 }) {
   const subtasks = useMemo(() => conversationSubtasks(entries), [entries]);
   const [visibleCount, setVisibleCount] = useState(initialCount);
@@ -286,6 +292,7 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
       {activity(group[0]) ? <ActivityGroup entries={group} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.map(row)}</ActivityGroup>
         : taskTurnId && group[0].turnId === taskTurnId && ["plan", "turnPlan"].includes(group[0].item.type)
         ? <details className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(group[0])}</details> : row(group[0])}
+      {!groups.slice(index + 1).some((later) => later[0].turnId === group[0].turnId) && afterTurn?.(group[0].turnId)}
     </div>)}
     {summaryIndex < 0 && taskSummary}
     {checks.length > 0 && <details className="conversation__checks conversation__checks--quiet"><summary>检查记录</summary>

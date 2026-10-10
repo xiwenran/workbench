@@ -47,6 +47,8 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
   return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
+  usageRules: (source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("GET", `usage-rules?source=${source}`),
+  saveUsageRules: (rules: string, source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("PUT", "usage-rules", { rules, source }),
   intakeSnapshot: (input: KnowledgeIntakeSnapshotInput) => request<KnowledgeIntakeRun>("POST", "intake/snapshot", input),
   intakeStart: (input: KnowledgeIntakeBinding & { cwd: string }) => request<KnowledgePreparationHandoff>("POST", "intake/start", input),
   intakeReview: (input: KnowledgeIntakeBinding & { threadId: string }) => request<KnowledgeIntakeRun>("POST", "intake/review", input),

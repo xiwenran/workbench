@@ -32,6 +32,31 @@ export class KnowledgeLibrary {
   private metadata: string;
   private mutations: Promise<unknown> = Promise.resolve();
   constructor(appDataDir: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
+  async usageRules(source: "obsidian" | "feishu" = "obsidian"): Promise<string> {
+    if (!["obsidian", "feishu"].includes(source)) return fail("知识库来源无效", "INVALID_RULES");
+    const file = path.join(path.dirname(this.metadata), source === "obsidian" ? "knowledge-usage-rules.json" : "feishu-knowledge-usage-rules.json");
+    try {
+      if ((await fs.lstat(file)).isSymbolicLink()) return fail("知识库规则配置不能指向外部文件", "CONFIG_INVALID", 500);
+      const value: unknown = JSON.parse(await fs.readFile(file, "utf8"));
+      if (!value || typeof value !== "object" || typeof (value as { rules?: unknown }).rules !== "string") return fail("知识库规则配置损坏", "CONFIG_INVALID", 500);
+      return (value as { rules: string }).rules;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return ""; throw error; }
+  }
+  async saveUsageRules(input: unknown): Promise<{ rules: string }> {
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).sort().join(",") !== "rules,source" || !["obsidian", "feishu"].includes(String((input as { source?: unknown }).source)) || typeof (input as { rules?: unknown }).rules !== "string" || (input as { rules: string }).rules.length > 20_000) return fail("规则需为不超过 20000 字符的正文", "INVALID_RULES");
+    const rules = (input as { rules: string }).rules;
+    const source = (input as { source: "obsidian" | "feishu" }).source;
+    await this.mutate(async () => {
+      await fs.mkdir(path.dirname(this.metadata), { recursive: true });
+      const file = path.join(path.dirname(this.metadata), source === "obsidian" ? "knowledge-usage-rules.json" : "feishu-knowledge-usage-rules.json");
+      try { if ((await fs.lstat(file)).isSymbolicLink()) return fail("知识库规则配置不能指向外部文件", "CONFIG_INVALID", 500); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(temporary, JSON.stringify({ rules }), { mode: 0o600, flag: "wx" });
+      await fs.rename(temporary, file);
+    });
+    return { rules: await this.usageRules(source) };
+  }
   private async load(): Promise<KnowledgeConnection | null> {
     let raw: string;
     try { raw = await fs.readFile(this.metadata, "utf8"); }

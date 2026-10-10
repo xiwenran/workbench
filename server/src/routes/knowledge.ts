@@ -11,6 +11,14 @@ import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../pack
 export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
+  app.get("/knowledge/usage-rules", async (c) => {
+    try { const source = c.req.query("source") ?? "obsidian"; return c.json({ rules: await library.usageRules(source as "obsidian" | "feishu") }); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "规则读取失败" }, 400); }
+  });
+  app.put("/knowledge/usage-rules", async (c) => {
+    try { return c.json(await library.saveUsageRules(await c.req.json())); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "规则未保存" }, 400); }
+  });
   app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   const checked = (handler: (c: Context) => Promise<Response>) => async (c: Context) => {
     try { return await handler(c); }

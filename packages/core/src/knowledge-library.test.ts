@@ -17,6 +17,24 @@ async function fixture() {
 }
 const code = (expected: string) => (error: unknown) => error instanceof KnowledgeLibraryError && error.code === expected;
 
+test("两来源规则独立持久化，不改变原库只读范围，拒绝符号链接配置", async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  const before = (await f.library.status()).connection;
+  await f.library.saveUsageRules({ source: "obsidian", rules: "本地：先预览再确认" });
+  await f.library.saveUsageRules({ source: "feishu", rules: "飞书：按主题整理" });
+  const reopened = new KnowledgeLibrary(f.appData);
+  assert.equal(await reopened.usageRules(), "本地：先预览再确认");
+  assert.equal(await reopened.usageRules("feishu"), "飞书：按主题整理");
+  assert.deepEqual((await reopened.status()).connection, before);
+  await assert.rejects(reopened.read("其他/私有.md"), code("PATH_FORBIDDEN"));
+  await assert.rejects(reopened.saveUsageRules({ source: "obsidian", rules: "x".repeat(20_001) }), code("INVALID_RULES"));
+  await fs.rename(path.join(f.appData, "knowledge-usage-rules.json"), path.join(f.appData, "original-rules.json"));
+  await fs.symlink(path.join(f.appData, "original-rules.json"), path.join(f.appData, "knowledge-usage-rules.json"));
+  await assert.rejects(reopened.usageRules(), code("CONFIG_INVALID"));
+  await assert.rejects(reopened.saveUsageRules({ source: "obsidian", rules: "不写外部" }), code("CONFIG_INVALID"));
+  assert.match(await fs.readFile(path.join(f.appData, "original-rules.json"), "utf8"), /本地/);
+});
+
 test("追加目标快照严格保留 UTF-8 原字节和身份，限于已授权现存文件", async () => {
   const f = await fixture(); await f.library.register(f.connection); const connection = (await f.library.status()).connection!;
   const target = path.join(f.root, "方案", "样本.md"); const raw = Buffer.from("\uFEFF# 原文\r\n无尾换行"); await fs.writeFile(target, raw);

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { codexAccountApi, accountPreference } from "../lib/codex-account-api.js";
+import { codexAccountApi, accountPreference, remainingPercent, resetTime } from "../lib/codex-account-api.js";
 import { conversationApi } from "../lib/conversation-api.js";
 import { contextLabel, type ConversationControls, type RuntimeState } from "../lib/conversation-controls.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements } from "@core/conversation-permissions.js";
 
-export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact, onManage }: {
+export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact }: {
   value: ConversationControls; onChange: (value: ConversationControls) => void; runtime: RuntimeState;
   busy: boolean; locked: boolean; onCompact: () => void; onManage: () => void;
 }) {
@@ -37,43 +38,38 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   useEffect(() => {
     if (value.model && !value.effort && model?.defaultReasoningEffort) onChange({ ...value, effort: model.defaultReasoningEffort });
   }, [value.model, value.effort, model?.defaultReasoningEffort]);
+  const permissionLabel = (id: string) => ({ ":read-only": "只读", ":workspace": "当前项目", ":danger-full-access": "完全访问" } as Record<string, string>)[id] ?? id;
+  const buckets = account?.rateLimits ?? [];
+  const bucket = buckets.find((entry) => entry.limitId === "codex") ?? buckets[0];
+  const windows = [bucket?.primary, bucket?.secondary].filter((window): window is NonNullable<typeof window> => Boolean(window));
   return <div className="conversation__controls" aria-label="会话控制">
-    <select aria-label="会话模型" value={chosen.model ?? ""} disabled={!account?.models.length} onChange={(event) => {
-      const next = account?.models.find((entry) => entry.model === event.target.value);
+    <WorkbenchSelect label="会话模型" value={chosen.model ?? ""} disabled={!account?.models.length} options={[{ value: "", label: "默认模型" }, ...(account?.models.map((entry) => ({ value: entry.model, label: entry.displayName })) ?? [])]} onChange={(id) => {
+      const next = account?.models.find((entry) => entry.model === id);
       if (next) onChange({ ...value, model: next.model, effort: next.defaultReasoningEffort ?? next.supportedReasoningEfforts[0], serviceTier: undefined });
-    }}><option value="">模型：原生默认</option>{account?.models.map((entry) => <option key={entry.id} value={entry.model}>{entry.displayName}</option>)}</select>
-    <select aria-label="思考等级" value={chosen.effort ?? ""} disabled={!model?.supportedReasoningEfforts.length} onChange={(event) => onChange({ ...value, model: chosen.model, effort: event.target.value })}>
-      <option value="">思考：原生默认</option>{model?.supportedReasoningEfforts.map((effort) => <option key={effort} value={effort}>{({ minimal: "极简", low: "轻量", medium: "标准", high: "深入", xhigh: "更深入", max: "最高", ultra: "Ultra" } as Record<string, string>)[effort] ?? effort}</option>)}
-    </select>
-    <select aria-label="会话模式" value={value.mode ?? ""} disabled={locked || !modes.length} onChange={(event) => onChange({ ...value, mode: event.target.value as ConversationControls["mode"] || undefined })}>
-      <option value="">方式：原生默认</option>{modes.filter((entry) => entry.mode === "plan" || entry.mode === "default").map((entry, i) => <option key={i} value={entry.mode!}>{entry.mode === "plan" ? "先做方案（计划）" : "直接处理（默认）"}</option>)}
-    </select>
-    <select aria-label="审批方式" value={value.approvalMode ?? ""} disabled={locked || !requirements || !profiles.length} onChange={(event) => {
-      const mode = event.target.value as ApprovalMode, preset = approvalPresets[mode];
+    }} />
+    <WorkbenchSelect label="思考等级" value={chosen.effort ?? ""} disabled={!model?.supportedReasoningEfforts.length} options={[{ value: "", label: "默认强度" }, ...(model?.supportedReasoningEfforts.map((effort) => ({ value: effort, label: ({ minimal: "极简", low: "轻量", medium: "标准", high: "深入", xhigh: "更深入", max: "最高", ultra: "Ultra" } as Record<string, string>)[effort] ?? effort })) ?? [])]} onChange={(effort) => onChange({ ...value, model: chosen.model, effort })} />
+    <WorkbenchSelect label="会话模式" value={value.mode ?? "default"} disabled={locked || !modes.length} options={modes.filter((entry) => entry.mode === "plan" || entry.mode === "default").map((entry) => ({ value: entry.mode!, label: entry.mode === "plan" ? "计划" : "默认" }))} onChange={(mode) => onChange({ ...value, mode: mode as ConversationControls["mode"] })} title="默认模式处理任务；计划模式先提出方案。与审批方式独立。" />
+    <WorkbenchSelect label="审批方式" value={value.approvalMode ?? ""} disabled={locked || !requirements || !profiles.length} options={[{ value: "", label: "当前审批", disabled: true }, ...(Object.keys(approvalPresets) as ApprovalMode[]).map((mode) => ({ value: mode, label: approvalPresets[mode].label + (value.approvalMode === mode && value.permissions && value.permissions !== approvalPresets[mode].permissions ? " · 自定义范围" : ""), description: approvalPresets[mode].description, disabled: !requirements || !allowedApprovalMode(mode, requirements) || !profiles.some((profile) => profile.id === approvalPresets[mode].permissions && profile.allowed) }))]} onChange={(id) => {
+      const mode = id as ApprovalMode, preset = approvalPresets[mode];
       if (!preset || !requirements || !allowedApprovalMode(mode, requirements) || !profiles.some((profile) => profile.id === preset.permissions && profile.allowed)) return;
       if (window.confirm(`下轮使用「${preset.label}」：${preset.description}`)) onChange({ ...value, approvalMode: mode, permissions: preset.permissions });
-    }} title="工作模式决定如何做事；审批方式和访问范围决定操作权限，选择从下一轮生效。">
-      <option value="" disabled>下轮审批：原生设置</option>
-      {(Object.keys(approvalPresets) as ApprovalMode[]).map((mode) => <option key={mode} value={mode} disabled={!requirements || !allowedApprovalMode(mode, requirements) || !profiles.some((profile) => profile.id === approvalPresets[mode].permissions && profile.allowed)}>下轮：{approvalPresets[mode].label}{value.approvalMode === mode && value.permissions && value.permissions !== approvalPresets[mode].permissions ? " · 自定义范围" : ""}</option>)}
-    </select>
-    <details className="conversation__context"><summary>{contextLabel(runtime.usage)}</summary>
-      <p>{runtime.compaction === "running" || runtime.compaction === "requested" ? "正在压缩上下文…" : runtime.compaction === "completed" ? "压缩已完成，等待新用量更新。" : runtime.compaction === "failed" ? "压缩未完成，可在空闲后重试。" : "压缩整理后续工作所需上下文，聊天记录仍由原生日志保存。"}</p>
-      <button disabled={!runtime.threadId || busy || runtime.compaction === "requested" || runtime.compaction === "running"} onClick={onCompact}>压缩上下文</button>
-      {runtime.usage?.total && <small>累计用量：{runtime.usage.total.totalTokens.toLocaleString()} tokens</small>}
-    </details>
-    <button onClick={onManage} title="会话管理与连接">会话管理</button>
-    <details className="conversation__advanced-controls"><summary>更多</summary><div>
-    {!!model?.serviceTiers?.length && <select aria-label="运行速度" value={value.serviceTier ?? ""} onChange={(event) => onChange({ ...value, serviceTier: event.target.value || undefined })}><option value="">速度：原生默认</option>{model.serviceTiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select>}
-    {!!profiles.length && <select aria-label="会话权限" value={value.permissions ?? ""} disabled={locked} onChange={(event) => {
-      const id = event.target.value, profile = profiles.find((entry) => entry.id === id);
-      if (!id && !value.approvalMode) onChange({ ...value, permissions: undefined });
-      else if (profile?.allowed && window.confirm(`下轮使用访问范围「${profile.id}」：${profile.description ?? "按该原生配置执行。"}`)) onChange({ ...value, permissions: id, approvalMode: value.approvalMode === "full" && id !== ":danger-full-access" ? "request" : value.approvalMode });
-    }}><option value="" disabled={Boolean(value.approvalMode)}>访问：原生当前设置</option>{profiles.map((profile) => <option key={profile.id} value={profile.id} disabled={!profile.allowed}>{({ ":read-only": "只读", ":workspace": "当前项目", ":danger-full-access": "完全访问" } as Record<string, string>)[profile.id] ?? profile.id}{profile.allowed ? "" : " · 不允许"}</option>)}</select>}
-    <select aria-label="公开思考摘要" value={value.summary ?? "auto"} onChange={(event) => onChange({ ...value, summary: event.target.value as ConversationControls["summary"] })}><option value="auto">摘要：自动</option><option value="concise">摘要：简洁</option><option value="detailed">摘要：详细</option><option value="none">不请求摘要</option></select>
-    <ConversationVoice threadId={runtime.threadId} disabled={locked} />
+    }} title="审批与访问范围从下一轮生效。帮我批准不扩大当前项目范围。" />
+    <details className="conversation__advanced-controls"><summary>更多设置</summary><div>
+      {!!model?.serviceTiers?.length && <WorkbenchSelect label="运行速度" value={value.serviceTier ?? ""} options={[{ value: "", label: "默认速度" }, ...model.serviceTiers.map((tier) => ({ value: tier.id, label: tier.name }))]} onChange={(serviceTier) => onChange({ ...value, serviceTier: serviceTier || undefined })} />}
+      {!!profiles.length && <WorkbenchSelect label="会话权限" value={value.permissions ?? ""} disabled={locked} options={[{ value: "", label: "当前访问范围", disabled: Boolean(value.approvalMode) }, ...profiles.map((profile) => ({ value: profile.id, label: permissionLabel(profile.id), disabled: !profile.allowed, description: profile.description }))]} onChange={(id) => {
+        const profile = profiles.find((entry) => entry.id === id);
+        if (!id && !value.approvalMode) onChange({ ...value, permissions: undefined });
+        else if (profile?.allowed && window.confirm(`下轮使用访问范围「${permissionLabel(profile.id)}」：${profile.description ?? "按当前配置执行。"}`)) onChange({ ...value, permissions: id, approvalMode: value.approvalMode === "full" && id !== ":danger-full-access" ? "request" : value.approvalMode });
+      }} />}
+      <WorkbenchSelect label="公开思考摘要" value={value.summary ?? "auto"} options={[{ value: "auto", label: "自动" }, { value: "concise", label: "简洁" }, { value: "detailed", label: "详细" }, { value: "none", label: "不请求摘要" }]} onChange={(summary) => onChange({ ...value, summary: summary as ConversationControls["summary"] })} />
+      <details className="conversation__context"><summary>{contextLabel(runtime.usage)}</summary><p>{runtime.compaction === "running" || runtime.compaction === "requested" ? "正在压缩上下文…" : runtime.compaction === "failed" ? "压缩未完成，可稍后重试。" : "整理后续任务所需的上下文，聊天记录保留。"}</p><button disabled={!runtime.threadId || busy || runtime.compaction === "requested" || runtime.compaction === "running"} onClick={onCompact}>压缩上下文</button></details>
+      <ConversationVoice threadId={runtime.threadId} disabled={locked} />
     </div></details>
-    {busy && <small>模型、等级与模式选择用于下一轮</small>}
-    {runtime.rerouted && <small role="status">本轮已重路由到 {runtime.rerouted.to}</small>}
-    {(error || modeError || approvalError) && <small role="alert">{[error, modeError, approvalError].filter(Boolean).join("；")}<button onClick={() => setRevision((n) => n + 1)}>刷新目录</button></small>}
+    <div className="conversation__quota" aria-label="账号额度" title={bucket ? [bucket.limitName ?? bucket.limitId, ...windows.map(resetTime)].join(" · ") : "尚未取得账户额度"}>
+      <span>剩余</span>{windows.length ? windows.map((period, index) => <span key={index}>{period.windowDurationMins === 10080 ? "每周" : period.windowDurationMins === null ? "额度窗口" : period.windowDurationMins % 60 === 0 ? `${period.windowDurationMins / 60} 小时` : `${period.windowDurationMins} 分钟`} <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}
+    </div>
+    {busy && <small>设置从下一轮生效</small>}
+    {runtime.rerouted && <small role="status">本轮已切换到 {runtime.rerouted.to}</small>}
+    {(error || modeError || approvalError) && <small role="alert">{[error, modeError, approvalError].filter(Boolean).join("；")}<button onClick={() => setRevision((n) => n + 1)}>刷新状态</button></small>}
   </div>;
 }

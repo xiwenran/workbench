@@ -31,15 +31,21 @@ import { useCodexAccount } from "./lib/use-codex-account.js";
 import { validPreference } from "./lib/codex-account-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { ImportModule } from "./components/modules/ImportModule.js";
-import { ContentCreationModule, CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
+import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
-import { TextToolsModule, TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
+import { TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
 import { PublishToolsModule, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { AiImageModule } from "./components/modules/AiImageModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
-import { KnowledgeModule } from "./components/modules/KnowledgeModule.js";
+import { KnowledgeContentModule } from "./components/modules/KnowledgeContentModule.js";
+import { NativeWorkflowModule, type WorkflowHistoryHandoff } from "./components/modules/NativeWorkflowModule.js";
+import { SkillsModule } from "./components/modules/SkillsModule.js";
 import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
-import { NativeSkillsPanel } from "./components/NativeSkillsPanel.js";
+import { WorkbenchModal } from "./components/WorkbenchModal.js";
+import { KnowledgeIntakePanel } from "./components/KnowledgeIntakePanel.js";
+import { KnowledgeIngestPanel } from "./components/KnowledgeIngestPanel.js";
+import { KnowledgeSavePanel } from "./components/KnowledgeSavePanel.js";
+import { ModuleIcon } from "./components/ModuleIcon.js";
 import "./conversation.css";
 import "./history.css";
 import "./settings.css";
@@ -82,6 +88,10 @@ export function App() {
   const [visualNavOpen, setVisualNavOpen] = useState(false);
   const [textNavOpen, setTextNavOpen] = useState(false);
   const [conversationSourcePath, setConversationSourcePath] = useState("");
+  const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
+  const [workflowHistory, setWorkflowHistory] = useState<WorkflowHistoryHandoff | null>(null);
+  const [knowledgeDialog, setKnowledgeDialog] = useState<"intake" | "ingest" | "save" | null>(null);
+  const [knowledgeSettingsRequested, setKnowledgeSettingsRequested] = useState(false);
   const [knowledgePreparation, setKnowledgePreparation] = useState<KnowledgePreparationHandoff | null>(null);
   const [knowledgeSaveHandoff, setKnowledgeSaveHandoff] = useState<KnowledgeSaveHandoff | null>(null);
   const [knowledgeIngestHandoff, setKnowledgeIngestHandoff] = useState<KnowledgeIngestHandoff | null>(null);
@@ -224,6 +234,12 @@ export function App() {
     const projectId = item.edit?.projectId ?? selectedProjectId;
     const kind = CONTENT_CREATION_TOOLS.find((tool) => tool.skillName === item.skillName)?.kind;
     if (!kind) return;
+    const historyProject = bootstrap?.projects.find((project) => project.id === projectId && project.status !== "missing");
+    if (!historyProject) { setError("原项目不可用，请先恢复项目目录。"); return; }
+    setWorkflowHistory({ requestId: crypto.randomUUID(), tool: kind, cwd: historyProject.path,
+      text: [item.edit?.sourceText, item.edit?.extraRequirements, "继续编辑所附历史成品；在消息中补充具体修改要求。"].filter(Boolean).join("\n\n"),
+      dimensions: item.edit?.dimensions, aspectRatio: item.edit?.aspectRatio,
+      attachments: [...item.imagePaths.map((path) => ({ type: "localImage" as const, path, name: path.split(/[\\/]/).at(-1) || "历史图片" })), ...item.pptxPaths.map((path) => ({ type: "mention" as const, path, name: path.split(/[\\/]/).at(-1) || "历史幻灯片" }))] });
     ++previewRequestId.current;
     pinnedHistory.current = { projectId, skillName: item.skillName };
     setSelectedProjectId(projectId);
@@ -749,12 +765,6 @@ export function App() {
     <div className="app-shell-v2">
       {/* ── 左侧导航 ── */}
       <nav className="nav-rail">
-        {/* 品牌标识 */}
-        <div className="nav-rail__brand">
-          <img className="nav-rail__brand-mark" src="/branding/tuyan-icon.png" alt="" />
-          <span className="nav-rail__brand-name">图言</span>
-        </div>
-
         {/* 功能分组 */}
         <div className="nav-rail__groups">
           <p className="nav-rail__section-label">功能</p>
@@ -764,7 +774,7 @@ export function App() {
             className={`nav-rail__group-btn${activeModule === "conversation" ? " is-active" : ""}`}
             onClick={() => { setConversationSourcePath(""); setActiveModule("conversation"); }}
           >
-            <span className="nav-rail__group-icon">✦</span>
+            <ModuleIcon kind="conversation" />
             <span className="nav-rail__group-label">创作会话</span>
           </button>
 
@@ -772,17 +782,17 @@ export function App() {
             className={`nav-rail__group-btn${activeModule === "skills" ? " is-active" : ""}`}
             onClick={() => setActiveModule("skills")}
           >
-            <span className="nav-rail__group-icon">🧩</span>
+            <ModuleIcon kind="skills" />
             <span className="nav-rail__group-label">技能管理</span>
           </button>
 
           {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
           <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
-            <span className="nav-rail__group-icon">📚</span>
+            <ModuleIcon kind="knowledge" />
             <span className="nav-rail__group-label">知识管理</span>
           </button>
           <div className="cc-sidebar__section">
-            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}>🎨 内容做图 <span>{visualNavOpen ? "⌄" : "›"}</span></button>
+            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}><ModuleIcon kind="visual" />内容做图 <span>{visualNavOpen ? "⌄" : "›"}</span></button>
             {visualNavOpen && <div className="cc-sidebar__tools">
               {CONTENT_CREATION_TOOLS.map((tool) => {
                 const active = activeModule === "content-creation" && visualKind === tool.kind;
@@ -802,7 +812,6 @@ export function App() {
                       setVisualKind(tool.kind);
                     }}
                   >
-                    <span className="cc-tool-card__icon">{tool.icon}</span>
                     <span className="cc-tool-card__body">
                       <span className="cc-tool-card__name">{tool.name}</span>
                       <span className="cc-tool-card__desc">{tool.desc}</span>
@@ -815,7 +824,7 @@ export function App() {
 
           {/* 文字工具：分组标题 + 直接展开 6 个工具项（P4-3，做实，去掉「即将上线」占位） */}
           <div className="cc-sidebar__section">
-            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setTextNavOpen((value) => !value)} aria-expanded={textNavOpen}>✍️ 文字工具 <span>{textNavOpen ? "⌄" : "›"}</span></button>
+            <button className="nav-rail__group-title conversation__nav-toggle" onClick={() => setTextNavOpen((value) => !value)} aria-expanded={textNavOpen}><ModuleIcon kind="text" />文字工具 <span>{textNavOpen ? "⌄" : "›"}</span></button>
             {textNavOpen && <div className="cc-sidebar__tools">
               {TEXT_TOOLS.map((tool) => {
                 const active = activeModule === "text-tools" && textToolKind === tool.kind;
@@ -828,7 +837,6 @@ export function App() {
                       setTextToolKind(tool.kind);
                     }}
                   >
-                    <span className="cc-tool-card__icon">{tool.icon}</span>
                     <span className="cc-tool-card__body">
                       <span className="cc-tool-card__name">{tool.name}</span>
                       <span className="cc-tool-card__desc">{tool.desc}</span>
@@ -844,7 +852,7 @@ export function App() {
             className={`nav-rail__group-btn${activeModule === "history" ? " is-active" : ""}`}
             onClick={() => setActiveModule("history")}
           >
-            <span className="nav-rail__group-icon">🗂</span>
+            <ModuleIcon kind="history" />
             <span className="nav-rail__group-label">历史记录</span>
           </button>
 
@@ -873,11 +881,17 @@ export function App() {
             onClick={() => setActiveModule("settings")}
             title="设置"
           >
-            <span className="nav-rail__settings-icon">⚙</span>
+            <ModuleIcon kind="settings" />
             <span className="nav-rail__settings-label">设置</span>
           </button>
         </div>
       </nav>
+
+      {knowledgeDialog && <WorkbenchModal label={knowledgeDialog === "save" ? "保存到知识库" : "审阅知识整理建议"} onClose={() => setKnowledgeDialog(null)}>
+        {knowledgeDialog === "intake" && <KnowledgeIntakePanel projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? ""} handoff={knowledgeIntakeHandoff} onHandoffConsumed={() => setKnowledgeIntakeHandoff(null)} onContinueSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} />}
+        {knowledgeDialog === "ingest" && <KnowledgeIngestPanel projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? ""} handoff={knowledgeIngestHandoff} onHandoffConsumed={() => setKnowledgeIngestHandoff(null)} />}
+        {knowledgeDialog === "save" && <KnowledgeSavePanel projectId={selectedProjectId} handoff={knowledgeSaveHandoff} onHandoffConsumed={() => setKnowledgeSaveHandoff(null)} />}
+      </WorkbenchModal>}
 
       {/* ── 主内容区 ── */}
       <main className="main-stage">
@@ -901,20 +915,15 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setActiveModule("knowledge"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setActiveModule("knowledge"); }} onContinueKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setActiveModule("knowledge"); }} />
+          <ConversationModule openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} onContinueKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} />
         </div>
+        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} onKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
+        <div className="main-stage__content" style={{ display: activeModule === "text-tools" ? undefined : "none" }}><NativeWorkflowModule kind="text" onKnowledgeSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} tool={textToolKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "text-tools"} /></div>
         <div className="main-stage__content" key={activeModule} style={{ display: activeModule === "conversation" ? "none" : undefined }}>
-          {activeModule === "skills" && (
-            <section aria-label="技能管理" className="studio-settings-main" style={{ flex: 1, minHeight: 0 }}>
-              <header className="studio-settings-main__header"><h3>技能管理</h3></header>
-              <div className="studio-settings-main__body">
-                <NativeSkillsPanel bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />
-              </div>
-            </section>
-          )}
+          {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeModule projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path ?? ""} intakeHandoff={knowledgeIntakeHandoff} onIntakeHandoffConsumed={() => setKnowledgeIntakeHandoff(null)} ingestHandoff={knowledgeIngestHandoff} onIngestHandoffConsumed={() => setKnowledgeIngestHandoff(null)} saveHandoff={knowledgeSaveHandoff} onSaveHandoffConsumed={(requestId) => setKnowledgeSaveHandoff((current) => current?.requestId === requestId ? null : current)} onPreparation={(value) => { setKnowledgePreparation(value); setActiveModule("conversation"); }} onOpenSettings={() => setActiveModule("settings")} />}
+          {activeModule === "knowledge" && <KnowledgeContentModule onSettings={() => { setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}
@@ -931,80 +940,6 @@ export function App() {
                 setHistoryPptxPath("");
                 void hydrateProjectPreview(selectedProjectId, bootstrap);
               }}
-            />
-          )}
-
-          {/* 内容做图（P4-2，做实） */}
-          {activeModule === "content-creation" && (
-            <ContentCreationModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              visualKind={visualKind}
-              visualProviderId={visualProviderId}
-              visualImagePath={visualImagePath}
-              visualImagePaths={visualImagePaths}
-              visualPreviewPath={visualPreviewPath}
-              visualPromptPreview={visualPromptPreview}
-              articleContext={normalizedProjectId === selectedProjectId ? normalizedPreview : ""}
-              sourceMode={sourceMode}
-              pasteText={pasteText}
-              restoredSourceText={restoredSourceText}
-              historyNotice={historyNotice}
-              historyRecordId={historyRecordId}
-              historyExtraRequirements={historyExtraRequirements}
-              historicalPptxPath={historyPptxPath}
-              onSourceModeChange={(mode) => { setSourceMode(mode); setRestoredSourceText(null); setHistoryNotice(""); }}
-              onPasteTextChange={setPasteText}
-              onEditRestoredSource={() => {
-                setPasteText(restoredSourceText ?? "");
-                setRestoredSourceText(null);
-                setSourceMode("paste");
-              }}
-              onImportClick={() => setActiveModule("ingest")}
-              catalogDimensions={catalogDimensions}
-              catalogAspectRatios={catalogAspectRatios}
-              onSelectProject={selectVisualProject}
-              onVisualKindChange={(kind) => { pinnedHistory.current = null; setVisualKind(kind); }}
-              onCatalogDimensionChange={setCatalogDimension}
-              onCatalogDimensionsBulkSet={setCatalogDimensionsBulk}
-              onCatalogAspectRatioChange={setCatalogAspectRatio}
-              onClearCatalogDimensions={clearCatalogDimensions}
-              onCatalogVisualGenerated={({ projectId, skillName, imagePaths, promptFilePaths }) => {
-                if (currentVisualSelection.current.projectId !== projectId ||
-                    CONTENT_CREATION_TOOLS.find((tool) => tool.kind === currentVisualSelection.current.kind)?.skillName !== skillName) return;
-                ++previewRequestId.current;
-                pinnedHistory.current = null;
-                setHistoryRecordId("");
-                setHistoryPptxPath("");
-                setVisualImagePaths(imagePaths);
-                setVisualImagePath(imagePaths[0] ?? "");
-                const timestamp = Date.now();
-                setVisualHistory((prev) => [...prev, { imagePaths, kind: visualKind, timestamp }]);
-                setActiveHistoryTimestamp(timestamp);
-                void (async () => {
-                  const promptPath = promptFilePaths[0];
-                  if (!promptPath) {
-                    setVisualPromptPreview("");
-                    return;
-                  }
-                  try {
-                    const prompt = await getWorkbenchApi().readTextFile(promptPath);
-                    setVisualPromptPreview(prompt);
-                  } catch {
-                    setVisualPromptPreview("");
-                  }
-                })();
-              }}
-              onClearGeneratedResults={() => {
-                setVisualImagePaths([]);
-                setVisualImagePath("");
-                setVisualPreviewPath("");
-                setVisualPromptPreview("");
-              }}
-              onShowToast={showToast}
-              onError={(msg) => setError(humanizeErrorMessage(msg))}
-              onBusyChange={setBusyLabel}
-              onCompressImage={() => void handleCompressImage()}
             />
           )}
 
@@ -1034,18 +969,6 @@ export function App() {
             />
           )}
 
-          {/* 文字工具（P4-3，做实） */}
-          {activeModule === "text-tools" && (
-            <TextToolsModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              activeKind={textToolKind}
-              onShowToast={showToast}
-              onError={(msg) => setError(humanizeErrorMessage(msg))}
-              onBusyChange={setBusyLabel}
-            />
-          )}
-
           {/* 发布（P4-4，做实） */}
           {activeModule === "publish-tools" && (
             <PublishToolsModule
@@ -1060,6 +983,8 @@ export function App() {
           {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
+              initialKnowledge={knowledgeSettingsRequested}
+              onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
               accountStatus={codexAccount.status}
               accountDisconnected={codexAccount.disconnected}
               onRefreshAccount={codexAccount.refresh}

@@ -1,0 +1,3 @@
+export function KnowledgeContentModule({ onSettings }: { onSettings: () => void }) {
+  return <div className="studio-settings-shell"><nav className="studio-settings-nav" aria-label="知识管理"><button className="studio-settings-nav__item is-active">知识库内容</button></nav><main className="studio-settings-main"><header className="studio-settings-main__header"><h2>知识库内容</h2></header><section className="knowledge-content-empty"><h3>知识库内容阅读</h3><p>查看飞书与 Obsidian 知识库的内容。</p><span>内容阅读后续开放</span><p>先在设置中连接知识库并配置保存规则。</p><button className="ghost-button" onClick={onSettings}>知识库设置</button></section></main></div>;
+}

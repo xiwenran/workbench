@@ -27,7 +27,7 @@ async function mount() {
 test("插件仅选择本地来源，查看说明和准备安装不自动执行安装", async () => {
   const original = { ...conversationApi }, view = await mount();
   const plugin = { id: "creative-production@openai-curated-remote", remotePluginId: "Plugin_fixture_creative", name: "creative-production", installed: false, source: { type: "remote" } };
-  const local = { id: "local-creative@local-source", name: "local-creative", installed: true, source: { type: "local", path: "/fixture/local-creative" } };
+  const local = { id: "local-creative@local-source", name: "local-creative", installed: false, source: { type: "local", path: "/fixture/local-creative" } };
   const calls: Array<{ action: string; input: Record<string, unknown> }> = [];
   const prompts: string[] = []; let allow = false;
   conversationApi.nativeCapabilities = async () => ({ actions: nativeActions });
@@ -44,12 +44,12 @@ test("插件仅选择本地来源，查看说明和准备安装不自动执行�
     await act(async () => view.root.render(<ConversationNativePanel threadId="thread" initialAction="plugins" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
     assert.doesNotMatch(view.host.textContent!, /搜索官方插件|同步远端插件目录/);
     await click("查看本地插件目录");
-    assert.equal([...view.host.querySelectorAll("button")].filter((node) => node.textContent === "准备安装此插件").length, 1);
+    assert.equal([...view.host.querySelectorAll("button")].filter((node) => node.textContent === "安装此插件").length, 1);
     await click("查看插件说明");
     assert.equal(calls.length, 1);
     await click("查看插件说明");
     assert.deepEqual(calls[1], { action: "plugin-read", input: { pluginName: "local-creative", marketplacePath: "/fixture/marketplace.json" } });
-    await click("准备安装此插件");
+    await click("安装此插件");
     assert.equal(calls.length, 2);
     await click("安装所选插件");
     assert.equal(calls.length, 2);

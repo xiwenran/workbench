@@ -3,6 +3,7 @@ import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } fro
 import type { BootstrapState } from "../shared/contracts.js";
 import type { SettingsSection } from "../lib/helpers.js";
 import { defaultImageProviderLabel, defaultProviderLabel, imageKindLabel, providerKindLabel } from "../lib/helpers.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import {
   IMAGE_MODEL_OPTIONS_GENERIC,
   IMAGE_MODEL_OPTIONS_VOLCANO,
@@ -28,20 +29,7 @@ function SelectOrCustomField(props: {
   return (
     <label className={`field-label${wide ? " wide" : ""}`}>
       {label}
-      <select
-        value={selectValue}
-        onChange={(event) => {
-          const next = event.target.value;
-          onChange(next === CUSTOM_OPTION_VALUE ? "" : next);
-        }}
-      >
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-        <option value={CUSTOM_OPTION_VALUE}>自定义…</option>
-      </select>
+      <WorkbenchSelect label={label} value={selectValue} onChange={(next) => onChange(next === CUSTOM_OPTION_VALUE ? "" : next)} options={[...options.map((option) => ({ value: option, label: option })), { value: CUSTOM_OPTION_VALUE, label: "自定义…" }]} />
       {selectValue === CUSTOM_OPTION_VALUE && (
         <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
       )}
@@ -169,11 +157,7 @@ export function SettingsEditor(props: {
                 <div className="provider-form-grid">
                   <label className="field-label">
                     用哪家 AI
-                    <select value={provider.kind} onChange={(event) => props.onProviderChange(index, { kind: event.target.value as ProviderSecretConfig["kind"] })}>
-                      <option value="openai-compatible">通用 AI 服务</option>
-                      <option value="claude-cli">Claude 订阅（用本机 Claude）</option>
-                      <option value="codex-cli">Codex 订阅（用本机 Codex）</option>
-                    </select>
+                    <WorkbenchSelect label="文字服务类型" value={provider.kind} onChange={(value) => props.onProviderChange(index, { kind: value as ProviderSecretConfig["kind"] })} options={[{ value: "openai-compatible", label: "通用 AI 服务" }, { value: "claude-cli", label: "Claude 本机订阅" }, { value: "codex-cli", label: "Codex 本机订阅" }]} />
                   </label>
                   {!isCliKind && (
                     <>
@@ -216,14 +200,7 @@ export function SettingsEditor(props: {
         <div className="settings-block">
           <label className="field-label wide settings-default-provider">
             默认出图连接
-            <select
-              value={props.settingsDraft.defaultImageProviderId ?? props.settingsDraft.imageProviders[0]?.id ?? ""}
-              onChange={(event) => props.onSettingsChange((current) => ({ ...current, defaultImageProviderId: event.target.value }))}
-            >
-              {props.settingsDraft.imageProviders.map((provider, index) => (
-                <option key={provider.id} value={provider.id}>{defaultImageProviderLabel(provider, index)}</option>
-              ))}
-            </select>
+            <WorkbenchSelect label="默认出图连接" value={props.settingsDraft.defaultImageProviderId ?? props.settingsDraft.imageProviders[0]?.id ?? ""} onChange={(value) => props.onSettingsChange((current) => ({ ...current, defaultImageProviderId: value }))} options={props.settingsDraft.imageProviders.map((provider, index) => ({ value: provider.id, label: defaultImageProviderLabel(provider, index) }))} />
           </label>
           {props.settingsDraft.defaultImageProviderId && !props.settingsDraft.imageProviders.some((provider) => provider.id === props.settingsDraft.defaultImageProviderId) ? (
             <p role="alert" className="preset-manager__error">默认出图连接已不存在，请重新选择。</p>
@@ -269,11 +246,7 @@ export function SettingsEditor(props: {
                 <div className="provider-form-grid">
                   <label className="field-label">
                     用哪家出图服务
-                    <select value={provider.kind} onChange={(event) => props.onImageProviderChange(index, { kind: event.target.value as ImageProviderSecretConfig["kind"] })}>
-                      <option value="openai-images">兼容 API 出图服务</option>
-                      {isGoogle ? <option value="google-images">Google 官方出图（旧连接）</option> : null}
-                      <option value="codex-cli">Codex 订阅（用本机 Codex）</option>
-                    </select>
+                    <WorkbenchSelect label="出图服务类型" value={provider.kind} onChange={(value) => props.onImageProviderChange(index, { kind: value as ImageProviderSecretConfig["kind"] })} options={[{ value: "openai-images", label: "兼容 API 出图服务" }, ...(isGoogle ? [{ value: "google-images", label: "Google 官方出图（旧连接）" }] : []), { value: "codex-cli", label: "Codex 本机订阅" }]} />
                   </label>
                   {isCodexCli ? (
                     <p className="muted" style={{ gridColumn: "1 / -1" }}>直接用你电脑上已登录的 Codex 账号出图，不用再填密码、不用选图片版本或图片大小。请确认你已经在电脑终端（Terminal）里登录过 Codex（能运行 `codex` 命令）。</p>
