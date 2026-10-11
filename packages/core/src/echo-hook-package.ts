@@ -73,6 +73,24 @@ export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Obje
 const sourcesFor = (version: 1 | 2) => version === 2 ? ECHO_WORKFLOW_HOOK_SOURCES : ECHO_HOOK_FROZEN_SOURCES;
 const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
 /** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
+const nativeSkillParser = `def loaded_native_skill(text):
+    match = re.fullmatch(r"<skill>\\n<name>([^<>\\n]+)</name>\\n<path>([^<>\\n]+)</path>\\n([\\s\\S]*)\\n</skill>", text)
+    if not match:
+        return None
+    name, raw_path, content = match.groups()
+    target = Path(raw_path)
+    roots = [Path.home() / "Echo/.agents/skills", Path.home() / ".codex/skills", Path.home() / ".agents/skills"]
+    try:
+        resolved = target.resolve(strict=True)
+        if not target.is_absolute() or resolved.name != "SKILL.md" or resolved.parent.name != name:
+            return None
+        if not any(resolved.is_relative_to(root.resolve()) for root in roots):
+            return None
+        if resolved.stat().st_size > 500000 or resolved.read_text(encoding="utf-8").strip() != content.strip():
+            return None
+        return str(resolved)
+    except (OSError, ValueError, UnicodeError):
+        return None`;
 function adapt(relative: string, input: string): string {
   const replace = (before: string, after: string) => {
     if (!input.includes(before)) throw new Error(`生产适配定位失败：${relative}`);
@@ -98,13 +116,26 @@ function adapt(relative: string, input: string): string {
     input = input.slice(0, start) + 'def hook_workspace_root(transcript_path: str) -> Path:\n    return Path(os.environ["ECHO_AUDIT_ROOT"])\n' + input.slice(end);
   }
   if (relative.endsWith("precheck-self-claim.sh")) {
+    replace('def get_last_user_text(path):', nativeSkillParser + '\n\ndef get_last_user_text(path):');
+    replace('text = content_text(message.get("content", []))\n                    if text:', 'text = content_text(message.get("content", []))\n                    if text and not loaded_native_skill(text):');
     replace('probe_path = Path.home() / ".echo" / "agent-id-probe.log"', 'probe_path = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"]) / "agent-id-probe.log"');
     replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
     replace('def get_codex_subagent_evidence(path):', 'def get_tuyan_execution_evidence():\n    host = data.get("tuyan_execution_context", {})\n    return isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True\n\n\ndef get_codex_subagent_evidence(path):');
     input = input.replaceAll('if get_codex_subagent_evidence(transcript_path):', 'if get_codex_subagent_evidence(transcript_path) or get_tuyan_execution_evidence():');
     replace('def is_subagent_context(payload):', 'def is_subagent_context(payload):\n    host = payload.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True:\n        return True');
   }
-  if (relative.endsWith("pretool-skill-entry-check.sh")) replace('def is_subagent_context(payload):', 'def is_subagent_context(payload):\n    host = payload.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True:\n        return True');
+  if (relative.endsWith("pretool-skill-entry-check.sh")) {
+    replace('def is_subagent_context(payload):', 'def is_subagent_context(payload):\n    host = payload.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True:\n        return True');
+    // 原生选中技能注入完整正文。只有与受控来源逐字一致的正文才是规则输入；
+    // 普通消息、伪造／截断的包装以及无法读取的来源仍按用户请求检查。
+    replace('recent_user = []\nread_paths = []', 'recent_user = []\nread_paths = []\n' + nativeSkillParser);
+    replace('recent_user.append(block.get("text", "") or "")', `text = block.get("text", "") or ""
+                                    skill_path = loaded_native_skill(text)
+                                    if skill_path:
+                                        read_paths.append(skill_path)
+                                    else:
+                                        recent_user.append(text)`);
+  }
   if (relative.endsWith("precheck-capture-route.sh")) replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
   return input;
 }
