@@ -54,7 +54,11 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
       return c.json({ error: "执行检查请求无效", code: "INVALID_REQUEST" }, 400);
     }
   });
-  app.get("/echo/package/:sha256", checked(async (c) => c.json(await manager.readPackage(c.req.param("sha256")))));
+  app.get("/echo/package/:sha256", checked(async (c) => {
+    const identifier = c.req.param("sha256");
+    if (!identifier) throw new EchoRulePackageError("规则版本标识缺失");
+    return c.json(await manager.readPackage(identifier));
+  }));
   app.post("/echo/read-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.readSource("codex-rules")); }));
   app.post("/echo/check-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSource()); }));
   app.post("/echo/check-synchronization", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSynchronization()); }));
