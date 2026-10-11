@@ -62,6 +62,7 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
   app.post("/echo/read-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.readSource("codex-rules")); }));
   app.post("/echo/check-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSource()); }));
   app.post("/echo/check-synchronization", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSynchronization()); }));
+  app.post("/echo/check-matrix", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkMatrix()); }));
   app.put("/echo/enabled", checked(async (c) => {
     let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("启用参数无效"); }
     if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || typeof (body as { enabled?: unknown }).enabled !== "boolean") throw new EchoRulePackageError("启用参数必须仅包含 enabled 布尔值");

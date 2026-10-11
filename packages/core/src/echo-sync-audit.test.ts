@@ -7,6 +7,12 @@ import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import type { CodexTurn } from "./conversation-types.js";
 const healthy = async () => ({ kernelConsistent: true, ruleSourceChanged: false, hookSourceChanged: false });
 const turn = (id: string, text: string): CodexTurn => ({ id, status: "completed", items: [{ id: "change", type: "fileChange", status: "completed", changes: [{ path: "/fixture/AGENTS.md" }] }, { id: "final", type: "agentMessage", phase: "final_answer", text }] });
+test("矩阵差异进入回合核对且重开保持，缺失来源保持未核实", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-matrix-closeout-"))); const service = new EchoSyncAuditService(data);
+  const result = await service.audit("own", turn("matrix", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "attention", checkedRules: 1, issues: ["差异"] } }));
+  assert.equal(result.state, "attention"); assert.equal(result.checks.find(check => check.id === "matrix-validation")?.state, "attention");
+  assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
+});
 test("真实修改缺同步状态会提示，明确状态通过；重复通知和重开保留同一回合结论", async () => {
   const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-sync-audit-"))); const service = new EchoSyncAuditService(data);
   const missing = await service.audit("own", turn("one", "已完成"), healthy); assert.equal(missing.state, "attention");

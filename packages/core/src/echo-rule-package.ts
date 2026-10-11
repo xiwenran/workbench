@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { auditEchoMatrix } from "./echo-matrix-audit.js";
 
 export type EchoRuleScope = "common-kernel" | "codex-rules";
 export type EchoBinding =
@@ -158,6 +159,10 @@ export class EchoRulePackageManager {
     const [afterCodex, afterClaude] = await Promise.all([this.#readSourceBytes(), this.#readSourceBytes("CLAUDE.md")]);
     if (!afterCodex.equals(codex) || !afterClaude.equals(claude)) fail("双端规则核对期间来源变化");
     return { consistent: codexKernel.equals(claudeKernel), codexSha256: sha(codex), claudeSha256: sha(claude), commonKernelSha256: sha(codexKernel) };
+  }
+  async checkMatrix() {
+    try { return await auditEchoMatrix(this.#root); }
+    catch (error) { fail(error instanceof Error ? error.message : "规则矩阵未核实"); }
   }
   setEnabled(enabled: boolean): Promise<EchoRuleStatus> { return this.#serialize(async () => {
     if (typeof enabled !== "boolean") fail("Echo 启用参数必须是布尔值");

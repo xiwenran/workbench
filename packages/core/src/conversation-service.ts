@@ -1123,9 +1123,9 @@ export class ConversationService {
       if (!this.options.echoRulePackages || !this.options.echoHooks || !link.echoHooks) throw new Error("同步审计来源服务不可用");
       await this.options.echoRulePackages.instructionsForBinding(link.echo!);
       await this.options.echoHooks.validateBinding(link.echoHooks, link.cwd);
-      const [kernel, rules, hooks] = await Promise.all([this.options.echoRulePackages.checkSynchronization(), this.options.echoRulePackages.checkSource(), this.options.echoHooks.checkSource?.()]);
+      const [kernel, rules, hooks, matrix] = await Promise.all([this.options.echoRulePackages.checkSynchronization(), this.options.echoRulePackages.checkSource(), this.options.echoHooks.checkSource?.(), this.options.echoRulePackages.checkMatrix()]);
       if (!hooks) throw new Error("检查来源核对不可用");
-      return { kernelConsistent: kernel.consistent, ruleSourceChanged: rules.changed, hookSourceChanged: hooks.changed };
+      return { kernelConsistent: kernel.consistent, ruleSourceChanged: rules.changed, hookSourceChanged: hooks.changed, matrix };
     });
     if (!this.#disposed) this.#eventHandler({ method: "conversation/syncAuditCompleted", params: { threadId, turnId, audit } });
   }

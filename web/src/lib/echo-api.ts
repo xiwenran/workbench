@@ -23,6 +23,7 @@ export const echoApi = {
   hookStatus: () => request<EchoHookPackageStatus>("GET", "hooks/status"),
   checkHookSource: () => request<EchoHookSourceCheck>("POST", "hooks/check-source", {}),
   checkSynchronization: () => request<import("@core/echo-rule-package.js").EchoRuleSynchronization>("POST", "check-synchronization", {}),
+  checkMatrix: () => request<import("@core/echo-matrix-audit.js").EchoMatrixAudit>("POST", "check-matrix", {}),
   importHooks: () => request<EchoHookPackageStatus>("POST", "hooks/import-workflows", {}),
   setHooksEnabled: (enabled: boolean) => request<EchoHookPackageStatus>("PUT", "hooks/enabled", { enabled }),
   runtimeStatus: (cwd: string) => request<EchoRuntimeStatus>("POST", "runtime-status", { cwd }),

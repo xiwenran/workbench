@@ -210,9 +210,9 @@ export class EchoHookPackageManager {
       { id: "self-claim", label: "执行派发判定", state: "pending", reason: "须核对现行业务规则" },
       { id: "capture", label: "知识捕获路由", state: "pending", reason: "原生工具匹配未验证" },
       { id: "zhifa", label: "知发流程提醒", state: "pending", reason: "旧业务规则须单独裁决" },
-      { id: "sync", label: "规则与知识库同步审计", state: "pending", reason: "依赖与跨项目授权未闭合" },
-      { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "第三方能力未授权" },
-      { id: "token-status", label: "第三方状态栏", state: "pending", reason: "第三方能力未授权" }
+      { id: "sync", label: "规则与知识库同步审计", state: "pending", reason: "回合收尾与矩阵声明验证已由图言托管核对；原全量工程检查尚未迁移" },
+      { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "图言原生会话用量已接入；原终端共享队列保持隔离" },
+      { id: "token-status", label: "第三方状态栏", state: "pending", reason: "图言用量与官方额度分别展示；原终端状态栏未迁入" }
     ].filter(check => check.state === "current" || !current.has(check.id)) as EchoHookPackageStatus["checks"] };
   }
   /** 仅核对固定来源字节，不导入、不换版本、不执行来源脚本。 */

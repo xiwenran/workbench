@@ -48,6 +48,11 @@ test("Echo API沿session和origin gate，只显式读取固定来源，错误不
   const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
   const req = (route: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/echo/${route}`, { method, headers: { ...headers, ...extra }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   assert.equal((await app.request("http://localhost/api/echo/status")).status, 401);
+  assert.equal((await app.request("http://localhost/api/echo/check-matrix", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await req("check-matrix", "POST", {}, { origin: "https://other.example" })).status, 403);
+  assert.equal((await req("check-matrix", "POST", { root: "/arbitrary" })).status, 400);
+  const matrixMissing = await req("check-matrix", "POST", {}); assert.equal(matrixMissing.status, 400);
+  assert.match((await matrixMissing.json()).error, /ENOENT|矩阵/);
   assert.equal((await req("read-source", "POST", {}, { origin: "https://other.example" })).status, 403);
   const initial = await req("status"); assert.equal(initial.status, 200); assert.equal((await initial.json()).snapshot, null);
   const missing = await req("read-source", "POST", {}); assert.equal(missing.status, 400); assert.match((await missing.json()).error, /无法读取/);
