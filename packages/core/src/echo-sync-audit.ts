@@ -9,7 +9,7 @@ export interface EchoSyncAudit {
   threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
   checks: { id: string; state: EchoAuditState; detail: string }[];
 }
-export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[] } }
+export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[] } }
 const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
 const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
 
@@ -63,7 +63,7 @@ export class EchoSyncAuditService {
         const actual = await source();
         checks.push({ id: "common-kernel", state: actual.kernelConsistent ? "passed" : "attention", detail: actual.kernelConsistent ? "双端通用约定一致" : "双端通用约定存在差异" });
         checks.push({ id: "fixed-sources", state: actual.ruleSourceChanged || actual.hookSourceChanged ? "attention" : "passed", detail: actual.ruleSourceChanged || actual.hookSourceChanged ? "规则或检查来源变化，当前会话继续保留已绑定版本" : "规则与检查来源保持已选版本" });
-        if (actual.matrix) checks.push({ id: "matrix-validation", state: actual.matrix.state, detail: actual.matrix.state === "passed" ? `矩阵声明的 ${actual.matrix.checkedRules} 项规则验证通过` : "规则矩阵验证存在差异，请在设置中核对来源" });
+        if (actual.matrix) checks.push({ id: "matrix-validation", state: actual.matrix.state, detail: actual.matrix.state === "passed" ? `矩阵声明的 ${actual.matrix.checkedRules} 项验证${actual.matrix.relationshipChecks ? `与 ${actual.matrix.relationshipChecks.length} 项机制引用核对` : ""}通过` : "规则引用或矩阵核对存在差异，请在设置中核对来源" });
       } catch { checks.push({ id: "fixed-sources", state: "unavailable", detail: "规则或检查来源不可核对，请在设置中检查来源" }); }
       let ruleWrite = false, wikiWrite = false;
       for (const item of turn.items ?? []) {

@@ -9,12 +9,13 @@ export interface EchoMatrixAudit {
   checkedRules: number;
   issues: string[];
   sources: { path: string; sha256: string }[];
-  coverage: "matrix-validation";
+  coverage: "matrix-validation" | "matrix-and-mechanism-links";
+  relationshipChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
 }
-const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", ".agents/skills/subagent-dispatch/SKILL.md"];
+const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`)];
 // 复用原矩阵 validation 的章节、指针、语义锚点与反向模式，不执行原工程检查脚本。
 const evaluator = String.raw`
-import json, re, sys
+import json, re, sys, fnmatch
 import yaml
 data = json.load(sys.stdin)
 class UniqueLoader(yaml.SafeLoader):
@@ -95,7 +96,34 @@ for rule in validated:
         if len(pattern) > 2048: raise ValueError("矩阵模式过长")
         if any(re.search(pattern, text) for text in texts): issues.append(rule["id"] + "：出现与矩阵相反的约定")
 if len(issues) > 128: raise ValueError("矩阵问题过多")
-print(json.dumps({"checkedRules": len(validated), "issues": issues}, ensure_ascii=False))
+relationships = []
+contracts = [
+    ("session-state", "上下文接续", ["未完成项", "验证状态", "Obsidian 状态", "GitHub 状态"]),
+    ("subagent-dispatch", "子任务收尾", ["子代理收尾与线程池", "completed", "通知", "close_agent", "max_threads = 6"]),
+    ("review", "独立审查", ["独立子代理", "阻断", "范围"]),
+    ("roundtable", "方向讨论", ["中书省", "门下省", "尚书省", "御史台"]),
+    ("obsidian-capture", "知识记录", ["read-current", "replace_zone", "requires_user_confirmation", "--confirm"]),
+]
+for name, label, terms in contracts:
+    notes = []
+    if any(name + " Skill" not in data[file] for file in ("config/CLAUDE.md", "config/AGENTS.md")):
+        notes.append("双端规则未同时指向对应说明书")
+    body = data[".agents/skills/" + name + "/SKILL.md"]
+    if any(term not in body for term in terms): notes.append("说明书缺少检查所需的关键字段")
+    relationships.append({"id": name, "state": "attention" if notes else "passed", "detail": label + ("：" + "、".join(notes) if notes else "引用与基础字段完整")})
+sync = next((rule for rule in rules if rule["id"] == "ECHO-SYNC-001"), None)
+samples = ["config/CLAUDE.md", "config/AGENTS.md", ".codex/agents/echo_worker.toml", "scripts/codex/check-rule-sync.sh"]
+if sync is None:
+    covered = False
+else:
+    trigger = sync.get("trigger")
+    patterns = trigger.get("file_patterns") if isinstance(trigger, dict) else None
+    if not isinstance(patterns, list) or any(not isinstance(pattern, str) or not pattern or len(pattern) > 2048 for pattern in patterns):
+        raise ValueError("同步触发路径声明无效")
+    covered = all(any(fnmatch.fnmatchcase(sample, pattern) for pattern in patterns) for sample in samples)
+relationships.append({"id": "sync-triggers", "state": "passed" if covered else "attention", "detail": "规则同步触发路径完整" if covered else "规则同步矩阵未覆盖检查所需的触发路径"})
+issues.extend(check["detail"] for check in relationships if check["state"] == "attention")
+print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships}, ensure_ascii=False))
 `;
 async function readFixed(root: string, relative: string) {
   const target = path.join(root, relative);
@@ -114,7 +142,7 @@ async function readFixed(root: string, relative: string) {
     return bytes;
   } finally { await handle.close(); }
 }
-function evaluate(input: string): Promise<{ checkedRules: number; issues: string[] }> {
+function evaluate(input: string): Promise<{ checkedRules: number; issues: string[]; relationshipChecks: NonNullable<EchoMatrixAudit["relationshipChecks"]> }> {
   return new Promise((resolve, reject) => {
     const child = spawn("python3", ["-I", "-c", evaluator], { stdio: ["pipe", "pipe", "pipe"] });
     const output: Buffer[] = []; let size = 0, overflow = false;
@@ -129,18 +157,19 @@ function evaluate(input: string): Promise<{ checkedRules: number; issues: string
       try {
         const result = JSON.parse(Buffer.concat(output).toString("utf8"));
         if (!Number.isInteger(result.checkedRules) || result.checkedRules < 1 || result.checkedRules > 256 || !Array.isArray(result.issues) || result.issues.length > 128 || result.issues.some((value: unknown) => typeof value !== "string" || value.length > 1024)) throw new Error();
+        if (!Array.isArray(result.relationshipChecks) || result.relationshipChecks.length !== 6 || result.relationshipChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 1024)) throw new Error();
         resolve(result);
       } catch { reject(new Error("规则矩阵核对响应无效")); }
     });
     child.stdin.end(input);
   });
 }
-/** 只读四个固定来源，不执行来源脚本、不访问共享状态、不更换会话绑定。 */
+/** 只读八个固定规则与说明书来源，不执行来源脚本、不访问共享状态、不更换会话绑定。 */
 export async function auditEchoMatrix(root: string): Promise<EchoMatrixAudit> {
   if (!path.isAbsolute(root) || path.normalize(root) !== root) throw new Error("规则矩阵来源目录无效");
   const before = await Promise.all(files.map(file => readFixed(root, file)));
   const result = await evaluate(JSON.stringify(Object.fromEntries(files.map((file, i) => [file, before[i]!.toString("utf8")]))));
   const after = await Promise.all(files.map(file => readFixed(root, file)));
   if (before.some((bytes, i) => !bytes.equals(after[i]!))) throw new Error("规则矩阵核对期间来源变化");
-  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-validation", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!).digest("hex") })) };
+  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-and-mechanism-links", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!).digest("hex") })) };
 }
