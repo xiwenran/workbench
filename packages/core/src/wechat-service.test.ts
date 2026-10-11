@@ -4,8 +4,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { WechatService } from "./wechat-service.js";
+import { WechatService, wechatWorkerEnvironment } from "./wechat-service.js";
 import type { ConversationService } from "./conversation-service.js";
+
+test("通信环境不继承其他客户端账号、运行目录或私有通信参数", () => {
+  const env = wechatWorkerEnvironment("/isolated/wechat", { PATH: "/usr/bin", HOME: "/home/user", WECHAT_BRIDGE_HOME: "/other", WECHAT_MEDIA_LIMIT_MB: "99999",
+    CLAUDE_CONFIG_DIR: "/other-client", CODEX_HOME: "/other-codex", TUYAN_SESSION_TOKEN: "fixture-private", TUYAN_WECHAT_DATA_DIR: "/wrong" });
+  assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/home/user", TUYAN_WECHAT_DATA_DIR: "/isolated/wechat", ELECTRON_RUN_AS_NODE: "1" });
+});
 
 test("独立通信进程仅在明确操作后启动，未绑定时不读原桥账号或发送网络消息", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-wechat-worker-")));

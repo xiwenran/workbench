@@ -9,7 +9,6 @@ import {
   ensureChannelDataDir,
   INBOUND_ATTACHMENTS_DIR,
   INBOUND_MESSAGE_CLAIMS_DIR,
-  migrateLegacyChannelFiles,
   SYNC_BUF_FILE,
 } from "./channel-config.js";
 
@@ -1198,7 +1197,7 @@ export class WeChatTransport {
 
   constructor(logger: TransportLogger) {
     this.logger = logger;
-    migrateLegacyChannelFiles((message) => this.logger.log(message));
+    ensureChannelDataDir();
     this.contextTokenCache = new Map<string, string>(
       Object.entries(readJsonFile<ContextTokenState>(CONTEXT_CACHE_FILE) ?? {}),
     );

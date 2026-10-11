@@ -11,8 +11,13 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --studio-font-size-xs: 13px; --studio-font-size-sm: 14px; --studio-font-size-base: 16px;
 }
-.nav-rail { background: #F7F7F7; border: 0; padding-top: 18px; }
-.nav-rail__group-btn, .nav-rail__group-title, .nav-rail__settings-btn { font-size: 15px; min-height: 44px; }
+.nav-rail { background: #F7F7F7; border: 0; padding-top: 12px; }
+.nav-rail__groups { padding: 8px; }
+.nav-rail__group-btn, .nav-rail__group-title, .nav-rail__settings-btn { font-size: 14px; min-height: 38px; }
+.nav-rail__settings-btn { gap: 8px; padding: 6px 8px; }
+.nav-rail__settings-label { font-size: 14px; }
+.nav-rail .module-icon { width: 26px; height: 26px; border-radius: 7px; }
+.nav-rail .module-icon svg { width: 19px; height: 19px; }
 .nav-rail__section-label { display: none; }
 .module-icon { display: inline-grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 8px; }
 .module-icon svg { width: 21px; height: 21px; }
@@ -42,6 +47,8 @@
 .conversation__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 12px; background: #F3F4F3; }
 .workbench-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 7px; background: #FFFFFF; color: #191919; font: inherit; font-size: 13px; line-height: 22px; cursor: pointer; }
 .workbench-select:disabled { color: #888888; cursor: not-allowed; }
+.conversation .conversation__composer .conversation__controls { gap: 6px; padding-bottom: 6px; }
+.conversation__controls .workbench-select { min-height: 30px; gap: 8px; padding: 4px 8px; line-height: 20px; border-radius: 6px; }
 .workbench-modal-backdrop { position: fixed; inset: 0; z-index: 150; background: #19191933; display: grid; place-items: center; padding: 20px; }
 .workbench-choice { width: min(420px, 100%); max-height: 80vh; overflow: auto; background: #FFFFFF; border-radius: 14px; padding: 16px; overscroll-behavior: contain; }
 .workbench-choice header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
@@ -51,10 +58,10 @@
 .workbench-choice__option[aria-selected="true"] { background: #E6F7ED; color: #07C160; }
 .workbench-choice__option:disabled { color: #888888; cursor: not-allowed; }
 .workbench-choice__option small { display: block; color: #888888; font-size: 13px; margin-top: 5px; }
-.conversation__quota { display: flex; align-items: center; gap: 8px; margin-left: auto; background: #FFFFFF; border-radius: 7px; padding: 7px 10px; min-height: 36px; font-size: 12px; line-height: 22px; }
+.conversation__quota { display: flex; align-items: center; gap: 6px; margin-left: auto; background: #FFFFFF; border-radius: 6px; padding: 4px 8px; min-height: 30px; font-size: 12px; line-height: 20px; }
 .conversation__quota span { white-space: nowrap; color: #888888; }
 .conversation__quota strong { color: #07C160; font-variant-numeric: tabular-nums; }
-.conversation__advanced-controls > summary { min-height: 36px; background: #FFFFFF; border-radius: 7px; padding: 7px 10px; cursor: pointer; font-size: 13px; line-height: 22px; list-style: none; display: flex; align-items: center; gap: 10px; }
+.conversation__advanced-controls > summary { min-height: 30px; background: #FFFFFF; border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 13px; line-height: 20px; list-style: none; display: flex; align-items: center; gap: 8px; }
 .conversation__advanced-controls > summary::-webkit-details-marker { display: none; }
 .conversation__advanced-controls > summary::after { content: "⌄"; }
 .conversation__advanced-controls > div { background: #FFFFFF; border: 0; box-shadow: none; border-radius: 10px; }
@@ -146,9 +153,9 @@
 .knowledge-content-empty summary { cursor: pointer; }
 .knowledge-content-empty details p { margin-top: 12px; }
 .knowledge-content-empty .ghost-button { padding: 10px 16px; min-height: 40px; cursor: pointer; }
-.nav-rail .nav-rail__group-btn { gap: 10px; justify-content: flex-start; padding: 9px 10px; min-height: 44px; }
-.nav-rail .cc-sidebar__tools { padding: 4px 0 8px 39px; gap: 2px; }
-.nav-rail .cc-tool-card { width: 100%; min-height: 36px; padding: 7px 10px; }
+.nav-rail .nav-rail__group-btn { gap: 8px; justify-content: flex-start; padding: 6px 8px; min-height: 38px; }
+.nav-rail .cc-sidebar__tools { padding: 4px 0 8px 34px; gap: 2px; }
+.nav-rail .cc-tool-card { width: 100%; min-height: 32px; padding: 5px 8px; }
 .nav-rail .cc-tool-card__name { font-size: 14px; line-height: 22px; font-weight: 500; }
 .nav-rail__group-btn:hover, .nav-rail .cc-tool-card:hover, .nav-rail__settings-btn:hover { background: #E6F7ED; color: #07C160; }
 .nav-rail__connection-dots { gap: 10px; padding: 8px 10px; min-height: 36px; }

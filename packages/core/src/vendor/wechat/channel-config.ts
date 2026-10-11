@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-// 在独立通信进程中加载；不采用原桥 HOME 默认目录或任何旧账号迁移。
+// 图言通信进程必须使用宿主明确指定的独立目录。
 const configured = process.env.TUYAN_WECHAT_DATA_DIR;
 if (!configured || !path.isAbsolute(configured) || path.normalize(configured) !== configured || configured.includes("\0")) throw new Error("缺少图言微信独立目录");
 export const CHANNEL_DATA_DIR = configured;
@@ -18,8 +18,4 @@ export function ensureChannelDataDir() {
     try { if (fs.lstatSync(file).isSymbolicLink()) throw new Error("图言微信文件发生重定向"); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
-}
-
-export function migrateLegacyChannelFiles(_log?: (message: string) => void) {
-  ensureChannelDataDir();
 }

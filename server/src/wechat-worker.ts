@@ -94,7 +94,7 @@ async function run(input: WechatWorkerRequest) {
       } finally { pollingLogin = false; }
     } else if (input.command === "connect") {
       const account = transport.getCredentials();
-      if (!account?.userId) throw new Error("请先用另一个微信扫码绑定图言");
+      if (!account?.userId) throw new Error("请先扫码绑定微信");
       if (!connected) {
         if (pollTask) await pollTask;
         connected = true; online = false; pollTask = poll(++generation);

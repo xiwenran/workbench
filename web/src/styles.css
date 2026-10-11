@@ -5329,7 +5329,7 @@ details pre {
 
 .app-shell-v2 {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 180px minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
   background: var(--studio-bg-app);

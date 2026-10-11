@@ -3,13 +3,14 @@
   "upstream": "https://github.com/UNLINEARITY/CLI-WeChat-Bridge",
   "sourceFile": "src/wechat/wechat-transport.ts",
   "sourceSha256": "ba5105fbde3f2992f40d673aa2baf0e43bdc6c0d2510a8543fc74b1697169bd3",
-  "adaptedSha256": "02a224a8ce2571b371122b6e29fe45b412425f760f7540d6e36cff107b38cbc6",
+  "adaptedSha256": "45bdcf5cfb2cb8aefc6acaeeb6e2fa2ce15097310c45824ccce636dae3736db7",
   "license": "AGPL-3.0",
   "adaptations": [
     "ESM import extension",
     "sender gate before downloads",
     "invalid storage reports failure",
     "atomic private cache writes",
-    "fixed iLink account origin"
+    "fixed iLink account origin",
+    "explicit isolated directory without account migration"
   ]
 }

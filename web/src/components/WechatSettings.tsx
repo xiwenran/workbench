@@ -5,7 +5,7 @@ import { wechatApi } from "../lib/wechat-api.js";
 import { conversationApi } from "../lib/conversation-api.js";
 import { sessionTitle } from "../lib/conversation-session-state.js";
 
-const loginLabels: Record<string, string> = { wait: "请用另一个微信扫码", scaned: "请在微信中确认绑定", confirmed: "微信已绑定", expired: "二维码已过期，请重新获取" };
+const loginLabels: Record<string, string> = { wait: "使用微信扫码绑定", scaned: "请在微信中确认绑定", confirmed: "微信已绑定", expired: "二维码已过期，请重新获取" };
 export function WechatSettings() {
   const [status, setStatus] = useState<WechatStatus | null>(null);
   const [threads, setThreads] = useState<CodexThread[]>([]);
@@ -70,7 +70,7 @@ export function WechatSettings() {
   const available = status?.available === true;
   return <section aria-label="微信会话连接">
     <h3>微信</h3>
-    <p>绑定另一个微信，继续图言中的会话。现有一号、二号微信桥保持独立。</p>
+    <p>绑定微信，在微信中继续图言会话。</p>
     {error && <p role="alert">{error}</p>}
     {status?.error && <p role="alert">{status.error}</p>}
     <dl className="echo-rule-panel__metadata">

@@ -6,6 +6,13 @@ import type { ConversationService } from "./conversation-service.js";
 import { WechatConversationBridge } from "./wechat-conversation-bridge.js";
 import type { WechatStatus, WechatWorkerCommand, WechatWorkerMessage } from "./wechat-types.js";
 
+export function wechatWorkerEnvironment(root: string, inherited: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const keys = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP", "SystemRoot", "WINDIR", "ComSpec", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "NODE_USE_ENV_PROXY"];
+  return { ...Object.fromEntries(keys.filter(key => inherited[key] !== undefined).map(key => [key, inherited[key]])),
+    TUYAN_WECHAT_DATA_DIR: root, ELECTRON_RUN_AS_NODE: "1" };
+}
+
 export class WechatService {
   #child?: ChildProcess;
   #starting?: Promise<void>;
@@ -43,7 +50,7 @@ export class WechatService {
       await fs.mkdir(root, { recursive: true, mode: 0o700 });
       if ((await fs.lstat(root)).isSymbolicLink() || await fs.realpath(root) !== root) throw new Error("图言微信独立目录发生重定向");
       const child = fork(this.workerPath!, [], { stdio: ["ignore", "ignore", "ignore", "ipc"],
-        env: { ...process.env, TUYAN_WECHAT_DATA_DIR: root, ELECTRON_RUN_AS_NODE: "1" } });
+        env: wechatWorkerEnvironment(root) });
       this.#child = child;
       child.on("message", message => {
         if (this.#child !== child || !message || typeof message !== "object" || Array.isArray(message)) return;
