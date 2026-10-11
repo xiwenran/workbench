@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { constants as fsConstants } from "node:fs";
 import { randomUUID } from "node:crypto";
-import type { ConversationEvent, WorkflowThreadRegistration } from "./conversation-types.js";
+import type { CodexThread, ConversationEvent, WorkflowThreadRegistration } from "./conversation-types.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookPackageManager } from "./echo-hook-package.js";
 import type { ChatProvider, ImageProvider, ImageGenerateResult } from "./types.js";
@@ -24,7 +24,8 @@ export interface CodexNativeWorkflowOptions {
   timeoutMs?: number;
   echoHooks?: Pick<EchoHookPackageManager, "configForNew">;
   echoRules?: Pick<EchoRulePackageManager, "instructionsForNew">;
-  onThreadStarted?(link: NativeWorkflowThreadLink): Promise<void> | void;
+  onThreadStarted?(link: NativeWorkflowThreadLink, started: { thread: CodexThread; model: string; reasoningEffort: string }): Promise<void> | void;
+  onTurnStarted?(input: { threadId: string; turnId: string }, started: { id: string; status: string }): Promise<void> | void;
   onImageCapabilityChanged?(): void;
 }
 type Item = { id?: string; type?: string; text?: string; phase?: string; status?: string; result?: string; savedPath?: string };
@@ -57,16 +58,19 @@ export class CodexNativeWorkflow {
     const config = await this.options.getExecutionConfig();
     const echo = await this.options.echoRules?.instructionsForNew();
     const hooks = await this.options.echoHooks?.configForNew(this.options.cwd);
-    const { thread } = await this.options.client.request<{ thread: { id: string } }>("thread/start", {
+    const started = await this.options.client.request<{ thread: CodexThread; model: string; reasoningEffort: string }>("thread/start", {
       ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
-      config: { model_reasoning_effort: config.effort, ...hooks?.config },
+      config: { model_reasoning_effort: config.effort, ...hooks?.config, "features.multi_agent": false, "features.multi_agent_v2": false },
       model: config.model, cwd: this.options.cwd, approvalPolicy: "never", sandbox: "read-only"
     });
+    const { thread } = started;
     if (!thread?.id) throw new Error("Codex 未返回工作流线程");
+    if (started.model !== config.model || started.reasoningEffort !== config.effort) throw new Error("工作流实际模型与已确认配置不一致");
     const threadId = thread.id;
     await this.options.onThreadStarted?.({ threadId, taskId: scope.taskId ?? randomUUID(), kind,
+      execution: { model: started.model, effort: started.reasoningEffort },
       ...(echo ? { echo: echo.binding } : {}), ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
-      ...(scope.projectId ? { projectId: scope.projectId } : {}), cwd: this.options.cwd });
+      ...(scope.projectId ? { projectId: scope.projectId } : {}), cwd: this.options.cwd }, started);
     const timeoutMs = this.options.timeoutMs ?? 180_000;
     let turnId: string | undefined;
     const early = new Map<string, Turn>();
@@ -114,6 +118,8 @@ export class CodexNativeWorkflow {
       turnId = result.turn?.id;
       if (!turnId) throw new Error("Codex 未返回工作流回合");
       this.#active.set(threadId, { turnId, cancel });
+      try { await this.options.onTurnStarted?.({ threadId, turnId }, result.turn); }
+      catch (error) { cancellation = error instanceof Error ? error : new Error(String(error)); throw cancellation; }
       if (this.#disposed || cancellation) {
         await this.options.client.request("turn/interrupt", { threadId, turnId });
         throw cancellation ?? new Error("原生工作流已关闭");
@@ -133,7 +139,8 @@ export class CodexNativeWorkflow {
       this.options.client.off("event", listener);
       this.options.client.off("disconnect", disconnect);
       if (cancellation && turnId && !this.#disposed) {
-        await this.options.client.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+        try { await this.options.client.request("turn/interrupt", { threadId, turnId }); }
+        catch (error) { if (!/no active turn|not in progress|already.*completed/i.test(error instanceof Error ? error.message : String(error))) throw new Error("原生工作流中断未确认", { cause: error }); }
       }
     }
   }

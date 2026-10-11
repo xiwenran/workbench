@@ -101,7 +101,8 @@ export async function startLocalService(options: LocalServiceOptions) {
     nativeWorkflow = new CodexNativeWorkflow({ client, cwd, generatedRoots: [cwd],
       echoRules: echoRulePackages, echoHooks,
       onImageCapabilityChanged: () => account?.notifyImageCapabilityChanged(),
-      onThreadStarted: async (link) => { await conversations.registerWorkflowThread(link); },
+      onThreadStarted: async (link, started) => { await conversations.registerWorkflowThread(link, started); },
+      onTurnStarted: (input, started) => conversations.registerWorkflowTurn(input, started),
       getExecutionConfig: async () => {
         if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
         return account.getExecutionConfig();

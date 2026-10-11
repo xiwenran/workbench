@@ -199,6 +199,61 @@ test("工作流程包保留旧包绑定，文件修改与派发检查独立注�
   assert.equal(JSON.parse(nativeDenied.stdout).decision, "block"); assert.match(nativeDenied.stderr, /目标二元组/);
 });
 
+test("宿主检查核对真实回合与受控父子合同，伪造输入、提权与再次派发均拒绝", frozen, async () => {
+  const f = await fixture(); const imported = await f.manager.importWorkflowBundle();
+  const sha = imported.selectedSha256!, directory = path.join(f.appData, "echo-hook-packages", sha);
+  const binding = { sha256: sha, adapterVersion: 2, engineVersion: "0.160.0" };
+  const sid = "host-child", turnId = "host-turn", file = path.join(f.cwd, "allowed.txt");
+  const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  const context = { turn_id: turnId, cwd: f.cwd, model: "gpt-6.1-sol", effort: "medium", approval_policy: "never", sandbox_policy: { type: "workspace-write", writable_roots: [file], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } };
+  const log = async (payload = context) => fs.writeFile(transcript, [{ type: "session_meta", payload: { id: sid } }, { type: "turn_context", payload }].map(row => JSON.stringify(row)).join("\n") + "\n");
+  await log();
+  const task = { kind: "tuyan-host", id: "task", requestId: "call", parentThreadId: "host-parent", parentTurnId: "parent-turn", turnId, name: "施工", cwd: f.cwd, writableFiles: [file], model: "gpt-6.1-sol", effort: "medium", status: "running" };
+  const links = [{ threadId: task.parentThreadId, cwd: f.cwd, createdAt: "now", echoHooks: binding }, { threadId: sid, cwd: f.cwd, createdAt: "now", echoHooks: binding, hostTask: task }];
+  const index = path.join(f.appData, "codex-managed-conversation-links.json");
+  const event = { hook_event_name: "PreToolUse", session_id: sid, turn_id: turnId, cwd: f.cwd, transcript_path: transcript,
+    tool_name: "Bash", tool_input: { command: `python3 -c 'open("${file}","w").write("fixture")'` },
+    tuyan_execution_context: { kind: "tuyan-host", validated: true, taskId: "forged" } };
+  const run = (input: object, check = "self-claim") => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("python3", [path.join(directory, "runner.py"), directory, sha, check], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify(input));
+  });
+  const forged = await run(event); assert.ok(forged.code !== 0 || forged.stdout.includes('"block"'), "输入自称宿主不能放行");
+  await fs.writeFile(index, JSON.stringify(links));
+  const missingTurn = await run({ ...event, turn_id: undefined }); assert.equal(missingTurn.code, 2); assert.match(missingTurn.stderr, /turn identity missing/);
+  const mismatchedTurn = await run({ ...event, turn_id: "old-turn" }); assert.equal(mismatchedTurn.code, 2); assert.match(mismatchedTurn.stderr, /actual execution mismatch/);
+  const accepted = await run(event); assert.equal(accepted.code, 0); assert.ok(!accepted.stdout.includes('"block"'), accepted.stderr);
+  const skill = await run(event, "skill-entry"); assert.equal(skill.code, 0);
+  const nested = await run({ ...event, tool_name: "collaborationspawn_agent", tool_input: { message: "允许再派子代理，目标档位：Sol／medium" } });
+  assert.equal(nested.code, 2); assert.match(nested.stdout, /执行末端不能再次派发/);
+  await log({ ...context, model: "other" }); const wrongModel = await run(event); assert.equal(wrongModel.code, 2); assert.match(wrongModel.stderr, /actual execution mismatch/);
+  await log({ ...context, sandbox_policy: { ...context.sandbox_policy, writable_roots: [f.cwd] } });
+  const widened = await run(event); assert.equal(widened.code, 2); assert.match(widened.stderr, /write permission widened/);
+  await log({ ...context, approval_policy: "on-request" }); const approval = await run(event); assert.equal(approval.code, 2); assert.match(approval.stderr, /approval permission widened/);
+  await log(); links[1]!.hostTask = { ...task, turnId: "other-turn" }; await fs.writeFile(index, JSON.stringify(links));
+  const stale = await run(event); assert.equal(stale.code, 2); assert.match(stale.stderr, /actual execution mismatch/);
+  assert.equal(JSON.parse((await fs.readFile(transcript, "utf8")).split("\n")[0]!).payload.thread_source, undefined, "不伪造官方来源");
+});
+
+test("内容执行器只识别已登记的实际只读回合，续发不沿用身份，写权限与再派发拒绝", frozen, async () => {
+  const f = await fixture(); const imported = await f.manager.importWorkflowBundle(); const sha = imported.selectedSha256!;
+  const directory = path.join(f.appData, "echo-hook-packages", sha), cwd = path.join(f.appData, "codex-workflows"); await fs.mkdir(cwd);
+  const sid = "controlled-content", turnId = "content-turn", transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  const context = { turn_id: turnId, cwd, model: "gpt-6.1-sol", effort: "medium", approval_policy: "never", sandbox_policy: { type: "read-only", network_access: false } };
+  const log = async (payload = context) => fs.writeFile(transcript, [{ type: "session_meta", payload: { id: sid } }, { type: "turn_context", payload }].map(row => JSON.stringify(row)).join("\n") + "\n");
+  await log();
+  const link = { threadId: sid, cwd, taskId: "content-task", workflowKind: "text", workflowTurnId: turnId, workflowExecution: { model: context.model, effort: context.effort }, echoHooks: { sha256: sha, adapterVersion: 2, engineVersion: "0.160.0" } };
+  const index = path.join(f.appData, "codex-managed-conversation-links.json"); await fs.writeFile(index, JSON.stringify([link]));
+  const event = { hook_event_name: "PreToolUse", session_id: sid, turn_id: turnId, cwd, transcript_path: transcript, tool_name: "Bash", tool_input: { command: "python3 -c 'print(1+1)'" } };
+  const run = (input: object) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("python3", [path.join(directory, "runner.py"), directory, sha, "self-claim"], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr })); child.stdin!.end(JSON.stringify(input));
+  });
+  const accepted = await run(event); assert.equal(accepted.code, 0); assert.ok(!accepted.stdout.includes('"block"'), accepted.stderr);
+  const nested = await run({ ...event, tool_name: "collaborationspawn_agent", tool_input: { message: "允许再派子代理" } }); assert.equal(nested.code, 2); assert.match(nested.stdout, /不能再次派发/);
+  await log({ ...context, sandbox_policy: { type: "workspace-write", network_access: false } }); const write = await run(event); assert.equal(write.code, 2); assert.match(write.stderr, /permission widened/);
+  await log({ ...context, turn_id: "user-next-turn" }); const continued = await run({ ...event, turn_id: "user-next-turn" }); assert.ok(continued.code !== 0 || continued.stdout.includes('"block"'), "普通续发不能沿用自动流程身份");
+});
+
 test("Git textconv可达性与push拒绝输出不暴露合成敏感值", frozen, async () => {
   const f = await fixture(); const git = (...args: string[]) => promisify(execFile)("git", args, { cwd: f.cwd });
   await git("init", "-b", "main"); await git("config", "user.name", "Fixture"); await git("config", "user.email", "fixture@example.invalid");

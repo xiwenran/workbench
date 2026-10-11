@@ -12,6 +12,8 @@ export interface ConversationLink {
   createdAt: string;
   taskId?: string;
   workflowKind?: "text" | "image";
+  workflowExecution?: { model: string; effort: string };
+  workflowTurnId?: string;
   source?: { threadId: string; sha256: string; cwd: string; importedAt: string; originalHistoryMode?: "legacy" | "paginated"; forkParentId?: string };
   goalOwned?: boolean;
 }
@@ -52,6 +54,7 @@ export interface SourceCodexImportInput {
 }
 
 export interface WorkflowThreadRegistration {
+  execution?: { model: string; effort: string };
   echo?: import("./echo-rule-package.js").EchoBinding;
   echoHooks?: import("./echo-hook-package.js").EchoHookBinding;
   threadId: string;

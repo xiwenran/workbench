@@ -20,7 +20,7 @@ class FakeRpc extends EventEmitter {
   status = "completed";
   async request<T>(method: string, params: any): Promise<T> {
     this.calls.push({ method, params });
-    if (method === "thread/start") return { thread: { id: `t${++this.count}` } } as T;
+    if (method === "thread/start") return { thread: { id: `t${++this.count}` }, model: params.model, reasoningEffort: params.config.model_reasoning_effort } as T;
     if (method === "turn/start") {
       const turn = { id: `u${params.threadId}`, status: "inProgress", items: [] };
       this.turns.set(params.threadId, turn);
@@ -54,7 +54,7 @@ test("文字和图片工作流创建前加载通用核与Hook，后置登记绑�
   assert.deepEqual(registered.map((link) => [link.kind, link.echoHooks, link.echo]), [["text", binding, echo], ["image", binding, echo]]);
   for (const call of rpc.calls.filter((entry) => entry.method === "thread/start")) {
     assert.equal(call.params.developerInstructions, "规则");
-    assert.deepEqual(call.params.config, { model_reasoning_effort: "medium", "hooks.state": { owned: { enabled: true, trusted_hash: "native" } } });
+    assert.deepEqual(call.params.config, { model_reasoning_effort: "medium", "hooks.state": { owned: { enabled: true, trusted_hash: "native" } }, "features.multi_agent": false, "features.multi_agent_v2": false });
     assert.equal(call.params.historyMode, undefined);
     assert.equal(call.params.model, "account-model"); assert.equal(call.params.sandbox, "read-only");
   }
@@ -67,6 +67,21 @@ test("工作流Hook加载失败或关联失败不发送turn", async () => {
   const badRegistration = new CodexNativeWorkflow({ ...opts(rpc), onThreadStarted: () => { throw new Error("关联失败"); } });
   await assert.rejects(badRegistration.text("text"), /关联失败/);
   assert.deepEqual(rpc.calls.map((call) => call.method), ["thread/start"]);
+});
+
+test("实际模型不匹配不发送，回合绑定失败只中断自己且不会误交正文", async () => {
+  const rpc = new FakeRpc();
+  const method = rpc.request.bind(rpc);
+  rpc.request = async <T>(name: string, input: any): Promise<T> => {
+    const result = await method<any>(name, input);
+    return name === "thread/start" ? { ...result, model: "other" } as T : result as T;
+  };
+  await assert.rejects(new CodexNativeWorkflow(opts(rpc)).text("test"), /实际模型/);
+  assert.equal(rpc.calls.some(call => call.method === "turn/start"), false);
+  const active = new FakeRpc(); active.auto = false;
+  const workflow = new CodexNativeWorkflow({ ...opts(active), onTurnStarted: async () => { throw new Error("实际回合绑定失败"); } });
+  await assert.rejects(workflow.text("test"), /实际回合绑定失败/);
+  assert.deepEqual(active.calls.find(call => call.method === "turn/interrupt")!.params, { threadId: "t1", turnId: "ut1" });
 });
 
 test("原生并发任务按thread和turn隔离，正文只取完成快照", async () => {

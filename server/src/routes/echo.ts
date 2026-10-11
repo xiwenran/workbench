@@ -30,7 +30,7 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
   app.post("/echo/hooks/import", hookOperation(async (manager, c) => { await emptyBody(c); return c.json(await manager.importFixedBundle()); }));
   app.post("/echo/hooks/import-workflows", hookOperation(async (manager, c) => {
     await emptyBody(c);
-    return c.json({ error: "工作流程包仍在原生验收，派发合同为密文，当前不激活候选包；原检查包保持不变", code: "ECHO_WORKFLOW_HOOKS_NOT_VERIFIED" }, 409);
+    return c.json({ error: "工作流程包的宿主合同与操作检查仍在验收，当前不激活候选包；原生加密派发继续受限，原检查包保持不变", code: "ECHO_WORKFLOW_HOOKS_NOT_VERIFIED" }, 409);
   }));
   app.put("/echo/hooks/enabled", hookOperation(async (manager, c) => {
     let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("启用参数无效"); }

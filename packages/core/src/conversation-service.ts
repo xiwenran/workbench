@@ -1031,34 +1031,53 @@ export class ConversationService {
   }
 
   /** 只由共享原生工作流的内部回调注册；原生日志仍是正文真相源。 */
-  async registerWorkflowThread(input: WorkflowThreadRegistration): Promise<ConversationLink> {
+  async registerWorkflowThread(input: WorkflowThreadRegistration, started?: { thread: CodexThread; model: string; reasoningEffort: string }): Promise<ConversationLink> {
     if (this.#disposed || this.options.namespace !== "codex-managed") throw new Error("原生工作流关联仅供当前独立引擎使用");
     requireEchoHookBinding(input.echoHooks);
+    if (input.execution && (typeof input.execution.model !== "string" || !input.execution.model.trim() || typeof input.execution.effort !== "string" || !input.execution.effort.trim())) throw new Error("工作流执行档位格式错误");
     if (typeof input.threadId !== "string" || !input.threadId.trim() || input.threadId.length > 256 ||
         typeof input.taskId !== "string" || !input.taskId.trim() || input.taskId.length > 256 ||
         !["text", "image"].includes(input.kind) ||
         (input.projectId !== undefined && (typeof input.projectId !== "string" || !input.projectId.trim() || input.projectId.length > 256))) {
       throw new Error("原生工作流关联元数据无效");
     }
-    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: input.threadId, includeTurns: false });
+    // 此参数只由内部共享引擎回调传入，不接收 HTTP 或动态工具输入；新线程尚未落盘时以原生创建响应登记。
+    const { thread } = started ?? await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: input.threadId, includeTurns: false });
     if (thread.id !== input.threadId || typeof thread.cwd !== "string" || !path.isAbsolute(thread.cwd) ||
         (input.cwd !== undefined && (typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) || path.resolve(input.cwd) !== path.resolve(thread.cwd)))) {
       throw new Error("工作流会话或目录与当前原生引擎不匹配");
     }
+    if (started && (!input.execution || started.model !== input.execution.model || started.reasoningEffort !== input.execution.effort)) throw new Error("工作流原生模型与登记档位不一致");
+    // thread/read 的 Thread 无模型字段；操作时由 runner 再核对真实 turn_context。
     await this.#loadLinks();
     const existing = this.#links.get(input.threadId);
     if (existing && (existing.taskId !== input.taskId || existing.workflowKind !== input.kind || existing.projectId !== input.projectId || existing.cwd !== thread.cwd ||
-        JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo))) {
+        JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo) || JSON.stringify(existing.workflowExecution) !== JSON.stringify(input.execution))) {
       throw new Error("此原生会话已属于其他关联，拒绝覆盖");
     }
     const link: ConversationLink = existing ?? { threadId: thread.id, cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
       ...(input.echo ? { echo: input.echo } : {}), ...(input.echoHooks ? { echoHooks: input.echoHooks } : {}),
+      ...(input.execution ? { workflowExecution: { ...input.execution } } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}), createdAt: new Date().toISOString() };
     this.#links.set(link.threadId, link);
     this.#threadCwds.set(link.threadId, link.cwd);
     this.#loadedThreads.add(link.threadId);
     await this.#saveLinks();
     return { ...link };
+  }
+
+  async registerWorkflowTurn(input: { threadId: string; turnId: string }, started?: { id: string; status: string }): Promise<void> {
+    if (this.#disposed || this.options.namespace !== "codex-managed" || typeof input.turnId !== "string" || !input.turnId.trim()) throw new Error("工作流回合登记只供当前独立执行端使用");
+    await this.#loadLinks(); const link = this.#links.get(input.threadId);
+    if (!link?.taskId || !link.workflowKind || !link.workflowExecution || link.hostTask || link.preparation || link.workflowTurnId) throw new Error("工作流执行身份缺失或回合已登记");
+    // 内部回调只传实际 turn/start 响应；新回合尚未落盘时也不开放外部登记接口。
+    if (started) {
+      if (started.id !== input.turnId || !["inProgress", "completed", "failed", "interrupted"].includes(started.status)) throw new Error("工作流回合与原生记录不匹配");
+    } else {
+      const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: input.threadId, includeTurns: true });
+      if (thread.id !== input.threadId || thread.cwd !== link.cwd || thread.turns?.at(-1)?.id !== input.turnId) throw new Error("工作流回合与原生记录不匹配");
+    }
+    link.workflowTurnId = input.turnId; await this.#saveLinks();
   }
 
   async read(threadId: string): Promise<ConversationReadResult> {

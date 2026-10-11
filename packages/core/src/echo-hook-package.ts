@@ -96,7 +96,11 @@ function adapt(relative: string, input: string): string {
   if (relative.endsWith("precheck-self-claim.sh")) {
     replace('probe_path = Path.home() / ".echo" / "agent-id-probe.log"', 'probe_path = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"]) / "agent-id-probe.log"');
     replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
+    replace('def get_codex_subagent_evidence(path):', 'def get_tuyan_execution_evidence():\n    host = data.get("tuyan_execution_context", {})\n    return isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True\n\n\ndef get_codex_subagent_evidence(path):');
+    input = input.replaceAll('if get_codex_subagent_evidence(transcript_path):', 'if get_codex_subagent_evidence(transcript_path) or get_tuyan_execution_evidence():');
+    replace('def is_subagent_context(payload):', 'def is_subagent_context(payload):\n    host = payload.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True:\n        return True');
   }
+  if (relative.endsWith("pretool-skill-entry-check.sh")) replace('def is_subagent_context(payload):', 'def is_subagent_context(payload):\n    host = payload.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") in ("tuyan-host", "tuyan-workflow") and host.get("validated") is True:\n        return True');
   if (relative.endsWith("precheck-capture-route.sh")) replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
   return input;
 }

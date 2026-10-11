@@ -1686,6 +1686,30 @@ test("内部工作流关联只保存managed元数据，核验原生归属并拒�
   assert.equal((await service.read("thread-1")).link?.taskId, "task-1");
 });
 
+test("受控内容线程绑定启动档位与真实回合，旧回合和重复登记拒绝", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workflow-execution-"));
+  class WorkflowClient extends FakeClient {
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method !== "thread/read") return super.request(method, params);
+      this.calls.push({ method, params });
+      return { thread: { id: params.threadId, cwd: root, turns: params.includeTurns ? [{ id: "native-turn", status: "inProgress", items: [] }] : [] } } as T;
+    }
+  }
+  const fake = new WorkflowClient(); const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", ownsClient: false });
+  const input = { threadId: "native", taskId: "task", kind: "text" as const, cwd: root, execution: { model: "gpt-6.1-sol", effort: "medium" } };
+  const started = { thread: { id: "native", cwd: root }, model: "gpt-6.1-sol", reasoningEffort: "medium" };
+  await assert.rejects(service.registerWorkflowThread(input, { ...started, model: "other" }), /原生模型/);
+  const link = await service.registerWorkflowThread(input, started); assert.deepEqual(link.workflowExecution, input.execution);
+  assert.equal(fake.calls.length, 0);
+  await assert.rejects(service.registerWorkflowTurn({ threadId: "native", turnId: "native-turn" }, { id: "other", status: "inProgress" }), /回合与原生记录/);
+  await assert.rejects(service.registerWorkflowTurn({ threadId: "native", turnId: "other" }), /回合与原生记录/);
+  await service.registerWorkflowTurn({ threadId: "native", turnId: "native-turn" }, { id: "native-turn", status: "inProgress" });
+  await assert.rejects(service.registerWorkflowTurn({ threadId: "native", turnId: "native-turn" }), /回合已登记/);
+  await assert.rejects(service.registerWorkflowThread({ ...input, threadId: "different", execution: { model: "", effort: "medium" } }), /档位格式/);
+  const saved = JSON.parse(await fs.readFile(path.join(root, "codex-managed-conversation-links.json"), "utf8")); assert.equal(saved[0].workflowTurnId, "native-turn");
+  await service.dispose();
+});
+
 async function connectionToolsFixture() {
   const f = await knowledgeConversationFixture();
   const fake = new FakeClient();

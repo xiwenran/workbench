@@ -23,6 +23,89 @@ def checked_file(file):
     return file.read_bytes()
 
 
+def workflow_context(app_data, link, event, context, sha):
+    execution = link.get("workflowExecution")
+    if not isinstance(execution, dict) or link.get("workflowKind") not in ("text", "image") or not isinstance(link.get("taskId"), str) or not link["taskId"]:
+        raise ValueError("controlled workflow contract invalid")
+    if not isinstance(event.get("turn_id"), str) or not event["turn_id"] or not link.get("workflowTurnId"):
+        raise ValueError("controlled workflow turn identity missing")
+    # 正常用户续发不再沿用自动内容流程的执行端身份。
+    if event["turn_id"] != link["workflowTurnId"]:
+        return None
+    binding = link.get("echoHooks", {})
+    if binding.get("sha256") != sha or binding.get("adapterVersion") != 2 or binding.get("engineVersion") != "0.160.0":
+        raise ValueError("controlled workflow hook binding mismatch")
+    cwd = str((app_data / "codex-workflows").resolve())
+    if any(value != cwd for value in (event.get("cwd"), link.get("cwd"), context.get("cwd"))) or context.get("turn_id") != event["turn_id"]:
+        raise ValueError("controlled workflow native identity mismatch")
+    if not all(isinstance(execution.get(key), str) and execution[key] and context.get(key) == execution[key] for key in ("model", "effort")):
+        raise ValueError("controlled workflow actual execution mismatch")
+    policy = context.get("sandbox_policy", {})
+    if context.get("approval_policy") != "never" or policy.get("type") != "read-only" or policy.get("network_access") is not False:
+        raise ValueError("controlled workflow permission widened")
+    return {"kind": "tuyan-workflow", "validated": True, "taskId": link["taskId"], "turnId": event["turn_id"]}
+
+
+def managed_execution_context(app_data, event, rows, sha):
+    """受控身份来自宿主登记及实际回合，不冒充 native subagent。"""
+    index = app_data / "codex-managed-conversation-links.json"
+    if not index.exists():
+        return None
+    raw = checked_file(index)
+    if len(raw) > 10_000_000:
+        raise ValueError("host task index size exceeded")
+    links = json.loads(raw)
+    if not isinstance(links, list):
+        raise ValueError("host task index invalid")
+    matched = [link for link in links if isinstance(link, dict) and link.get("threadId") == event["session_id"]]
+    if len(matched) > 1:
+        raise ValueError("duplicate host thread identity")
+    if not matched:
+        return None
+    link = matched[0]
+    context = next((row.get("payload", {}) for row in reversed(rows) if row.get("type") == "turn_context"), {})
+    if not link.get("hostTask"):
+        return workflow_context(app_data, link, event, context, sha) if link.get("workflowExecution") else None
+    task = link["hostTask"]
+    if not isinstance(task, dict):
+        raise ValueError("host task contract invalid")
+    parent = [value for value in links if isinstance(value, dict) and value.get("threadId") == task.get("parentThreadId")]
+    if task.get("kind") != "tuyan-host" or task.get("status") not in ("running", "completed", "interrupted") or len(parent) != 1 or parent[0].get("hostTask") or parent[0].get("preparation"):
+        raise ValueError("host task parent contract invalid")
+    hook_binding = link.get("echoHooks", {})
+    if hook_binding.get("sha256") != sha or hook_binding.get("adapterVersion") != 2 or hook_binding.get("engineVersion") != "0.160.0":
+        raise ValueError("host task hook binding mismatch")
+    if parent[0].get("echoHooks") != hook_binding:
+        raise ValueError("host task inherited hook binding mismatch")
+    if not task.get("id") or not task.get("requestId") or not task.get("parentTurnId") or not task.get("turnId") or task["parentThreadId"] == event["session_id"]:
+        raise ValueError("host task identity missing")
+    cwd = str(Path(event["cwd"]).resolve())
+    if any(value != cwd for value in (link.get("cwd"), task.get("cwd"), parent[0].get("cwd"), context.get("cwd"))):
+        raise ValueError("host task cwd mismatch")
+    if not isinstance(event.get("turn_id"), str) or not event["turn_id"]:
+        raise ValueError("host tool turn identity missing")
+    if context.get("turn_id") != task["turnId"] or event["turn_id"] != task["turnId"] or task.get("model") != "gpt-6.1-sol" or task.get("effort") != "medium" or context.get("model") != task["model"] or context.get("effort") != task["effort"]:
+        raise ValueError("host task actual execution mismatch")
+    policy = context.get("sandbox_policy", {})
+    if context.get("approval_policy") != "never":
+        raise ValueError("host task approval permission widened")
+    files = task.get("writableFiles")
+    if not isinstance(files, list) or any(not isinstance(file, str) or not Path(file).is_absolute() or not Path(file).is_relative_to(cwd) for file in files):
+        raise ValueError("host task file scope invalid")
+    for file in files:
+        target = Path(file)
+        if target.resolve() != target or re.search(r"(?:^|[/\\])(?:\.env[^/\\]*|\.ssh|\.git|\.codex|\.claude|\.agents|[^/\\]*(?:credentials|secrets)[^/\\]*)(?:[/\\]|$)|\.(?:key|pem)$", file, re.I):
+            raise ValueError("host task protected or redirected write path")
+    if policy.get("network_access") is not False:
+        raise ValueError("host task network permission widened")
+    if files:
+        if policy.get("type") != "workspace-write" or sorted(policy.get("writable_roots", [])) != sorted(files) or policy.get("exclude_tmpdir_env_var") is not True or policy.get("exclude_slash_tmp") is not True:
+            raise ValueError("host task write permission widened")
+    elif policy.get("type") != "read-only":
+        raise ValueError("host task read permission widened")
+    return {"kind": "tuyan-host", "validated": True, "taskId": task["id"], "parentThreadId": task["parentThreadId"], "turnId": task["turnId"]}
+
+
 def main():
     if len(sys.argv) != 4:
         raise ValueError("fixed bundle, SHA and check ID required")
@@ -43,6 +126,9 @@ def main():
     if len(raw_input) > 3_000_000:
         raise ValueError("hook input size exceeded")
     event = json.loads(raw_input)
+    # 输入自述及继承环境均不能授予宿主身份。
+    event.pop("tuyan_host_task_context", None)
+    event.pop("tuyan_execution_context", None)
     sid = event.get("session_id", "")
     if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", sid):
         raise ValueError("missing or unsafe session_id")
@@ -88,6 +174,13 @@ def main():
         rows = [json.loads(line) for line in body.splitlines() if line.strip()]
         if not any(row.get("type") == "session_meta" and row.get("payload", {}).get("id") == sid for row in rows):
             raise ValueError("transcript session_meta mismatch")
+        if manifest.get("adapterVersion") == 2 and check_id in ("self-claim", "skill-entry"):
+            host = managed_execution_context(root.parent.parent, event, rows, sha)
+            if host:
+                if event.get("tool_name") in ("spawn_agent", "Agent", "collaborationspawn_agent"):
+                    sys.stdout.write('{"decision":"block","reason":"图言受控执行末端不能再次派发任务。"}\n')
+                    return 2
+                event["tuyan_execution_context"] = host
         if check["event"] == "Stop" and not event.get("turn_id"):
             # A native turn_context record is evidence, unlike fixture active.turnId.
             turns = [r.get("payload", {}).get("turn_id") for r in rows if r.get("type") == "turn_context"]
