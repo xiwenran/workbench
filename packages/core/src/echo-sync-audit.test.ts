@@ -13,6 +13,12 @@ test("矩阵差异进入回合核对且重开保持，缺失来源保持未核�
   assert.equal(result.state, "attention"); assert.equal(result.checks.find(check => check.id === "matrix-validation")?.state, "attention");
   assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
 });
+test("映射配置单独报告范围，配置通过也不称目标文章已核验或同步", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-route-closeout-"))); const service = new EchoSyncAuditService(data);
+  const result = await service.audit("own", turn("route", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "passed", checkedRules: 1, issues: [], routeConfig: { state: "passed", mappings: 21, targetVerification: "not_checked" } } }));
+  const check = result.checks.find(check => check.id === "knowledge-route-config"); assert.equal(check?.state, "passed"); assert.match(check?.detail ?? "", /目标正文与同步区未核验/); assert.doesNotMatch(check?.detail ?? "", /已同步/);
+  assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
+});
 test("真实修改缺同步状态会提示，明确状态通过；重复通知和重开保留同一回合结论", async () => {
   const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-sync-audit-"))); const service = new EchoSyncAuditService(data);
   const missing = await service.audit("own", turn("one", "已完成"), healthy); assert.equal(missing.state, "attention");

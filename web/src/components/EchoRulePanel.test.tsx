@@ -22,7 +22,7 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
   echoApi.readSource = async () => { calls.push("read"); if (readFailure) throw new Error("来源不可读"); status = { ...status, snapshot: pack }; return status; };
   echoApi.checkSource = async () => { calls.push("check"); return { sourcePath: pack.sourcePath, sha256: "b".repeat(64), bytes: 120, changed: true, snapshotSha256: hash }; };
   echoApi.checkSynchronization = async () => ({ consistent: true, codexSha256: hash, claudeSha256: hash, commonKernelSha256: hash });
-  echoApi.checkMatrix = async () => ({ state: "passed", checkedRules: 1, issues: [], sources: [], coverage: "matrix-and-mechanism-links", relationshipChecks: ["session-state", "subagent-dispatch", "review", "roundtable", "obsidian-capture", "sync-triggers"].map(id => ({ id, state: "passed", detail: "基础核对通过" })) });
+  echoApi.checkMatrix = async () => ({ state: "passed", checkedRules: 1, issues: [], sources: [], coverage: "matrix-mechanisms-and-route-config", relationshipChecks: ["session-state", "subagent-dispatch", "review", "roundtable", "obsidian-capture", "sync-triggers"].map(id => ({ id, state: "passed", detail: "基础核对通过" })), routeConfig: { state: "passed", approvedArticles: 6, mappings: 21, zones: 34, targetVerification: "not_checked", issues: [] } });
   echoApi.checkHookSource = async () => ({ selectedSha256: hash, changed: false, files: [] });
   echoApi.setEnabled = async (enabled) => { calls.push(`enabled:${enabled}`); status = { ...status, enabled }; return status; };
   echoApi.package = async (value) => { calls.push(`package:${value}`); return pack; };
@@ -76,6 +76,7 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     assert.match(host.textContent!, /10–60.*60–100/);
     await act(async () => button("检查来源更新").click());
     assert.match(host.textContent!, /机制引用基础核对：6／6 项通过/);
+    assert.match(host.textContent!, /6 个允许页面、21 条映射、34 个同步区声明/); assert.match(host.textContent!, /未读取，不代表已同步/);
     assert.match(host.textContent!, /来源与已选版本不同/);
     assert.equal(calls.filter((item) => item === "read").length, 1);
     assert.match(host.textContent!, /已有会话继续保留原版本/);

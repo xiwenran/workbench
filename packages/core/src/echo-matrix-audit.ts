@@ -9,15 +9,17 @@ export interface EchoMatrixAudit {
   checkedRules: number;
   issues: string[];
   sources: { path: string; sha256: string }[];
-  coverage: "matrix-validation" | "matrix-and-mechanism-links";
+  coverage: "matrix-validation" | "matrix-and-mechanism-links" | "matrix-mechanisms-and-route-config";
   relationshipChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
+  routeConfig?: { state: "passed" | "attention"; approvedArticles: number; mappings: number; zones: number; targetVerification: "not_checked"; issues: string[] };
 }
-const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`)];
+const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", "docs/obsidian-sync-map.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`)];
 // 复用原矩阵 validation 的章节、指针、语义锚点与反向模式，不执行原工程检查脚本。
 const evaluator = String.raw`
-import json, re, sys, fnmatch
+import json, re, sys, fnmatch, posixpath
 import yaml
-data = json.load(sys.stdin)
+request = json.load(sys.stdin)
+data = request["data"]
 class UniqueLoader(yaml.SafeLoader):
     pass
 def unique_mapping(loader, node):
@@ -123,7 +125,59 @@ else:
     covered = all(any(fnmatch.fnmatchcase(sample, pattern) for pattern in patterns) for sample in samples)
 relationships.append({"id": "sync-triggers", "state": "passed" if covered else "attention", "detail": "规则同步触发路径完整" if covered else "规则同步矩阵未覆盖检查所需的触发路径"})
 issues.extend(check["detail"] for check in relationships if check["state"] == "attention")
-print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships}, ensure_ascii=False))
+map_text = data["docs/obsidian-sync-map.yml"]
+if any(isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken)) for token in yaml.scan(map_text)):
+    raise ValueError("映射配置引用展开不支持")
+routes = yaml.load(map_text, Loader=UniqueLoader)
+if not isinstance(routes, dict): raise ValueError("映射配置结构无效")
+approved = routes.get("approved_living_docs")
+mappings = routes.get("mappings")
+if not isinstance(approved, list) or not approved or len(approved) > 128 or not isinstance(mappings, list) or len(mappings) > 512:
+    raise ValueError("映射允许列表或记录结构无效")
+def article_key(value):
+    if not isinstance(value, str) or len(value) > 1024 or "\\" in value or "\0" in value: raise ValueError("映射文章路径无效")
+    if value.startswith("~/Obsidian/PersonalWiki/"):
+        relative = value[len("~/Obsidian/PersonalWiki/"):]
+    elif value.startswith(request["vaultRoot"] + "/"):
+        relative = value[len(request["vaultRoot"]) + 1:]
+    else:
+        raise ValueError("映射文章超出固定知识库范围")
+    parts = relative.split("/")
+    if any(not part or part in (".", "..") or part.startswith(".") or re.search(r"credentials|secrets|\.(key|pem)$", part, re.I) for part in parts) or not relative.lower().endswith(".md"):
+        raise ValueError("映射文章路径含未支持位置")
+    return relative
+def zone_names(value, allow_empty=False):
+    if not isinstance(value, list) or not allow_empty and not value or len(value) > 128 or any(not isinstance(zone, str) or not zone.strip() or len(zone) > 256 or re.search(r'[\r\n"<>]', zone) for zone in value):
+        raise ValueError("映射同步区字段无效")
+    return value
+route_issues = []
+whitelist = {}
+for item in approved:
+    if not isinstance(item, dict): raise ValueError("映射允许页面无效")
+    article = article_key(item.get("article"))
+    allowed = zone_names(item.get("allowed_sync_sections"), allow_empty=True)
+    if article in whitelist: route_issues.append("知识库映射配置：允许页面重复")
+    if len(allowed) != len(set(allowed)): route_issues.append("知识库映射配置：允许同步区重复")
+    whitelist[article] = set(allowed)
+owners = {}
+for mapping in mappings:
+    if not isinstance(mapping, dict): raise ValueError("映射记录无效")
+    article = article_key(mapping.get("article"))
+    source = mapping.get("source_file", "config/CLAUDE.md")
+    title = mapping.get("section")
+    if not isinstance(source, str) or not source or len(source) > 500 or source.startswith(("/", "~")) or "\\" in source or posixpath.normpath(source) != source or any(part == ".." or re.search(r"^(\.git|\.ssh|\.env.*|auth(?:[.-].*)?|token(?:[.-].*)?)$|credentials|secrets|\.(key|pem)$", part, re.I) for part in source.split("/")) or not isinstance(title, str) or not title.strip() or len(title) > 500 or re.search(r"[\x00-\x1f]", source + title):
+        raise ValueError("映射来源与章节字段无效")
+    zones = zone_names(mapping.get("sync_sections"))
+    if article not in whitelist: route_issues.append("知识库映射配置：目标文章未进入允许列表")
+    for zone in zones:
+        key = (article, zone)
+        owner = (source, title)
+        if key in owners: route_issues.append("知识库映射配置：同步区存在重复映射" if owners[key] == owner else "知识库映射配置：同步区归属冲突")
+        else: owners[key] = owner
+        if article in whitelist and zone not in whitelist[article]: route_issues.append("知识库映射配置：同步区未进入允许列表")
+route = {"state": "attention" if route_issues else "passed", "approvedArticles": len(whitelist), "mappings": len(mappings), "zones": len(owners), "targetVerification": "not_checked", "issues": list(dict.fromkeys(route_issues))}
+issues.extend(route["issues"])
+print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships, "routeConfig": route}, ensure_ascii=False))
 `;
 async function readFixed(root: string, relative: string) {
   const target = path.join(root, relative);
@@ -142,7 +196,7 @@ async function readFixed(root: string, relative: string) {
     return bytes;
   } finally { await handle.close(); }
 }
-function evaluate(input: string): Promise<{ checkedRules: number; issues: string[]; relationshipChecks: NonNullable<EchoMatrixAudit["relationshipChecks"]> }> {
+function evaluate(input: string): Promise<{ checkedRules: number; issues: string[]; relationshipChecks: NonNullable<EchoMatrixAudit["relationshipChecks"]>; routeConfig: NonNullable<EchoMatrixAudit["routeConfig"]> }> {
   return new Promise((resolve, reject) => {
     const child = spawn("python3", ["-I", "-c", evaluator], { stdio: ["pipe", "pipe", "pipe"] });
     const output: Buffer[] = []; let size = 0, overflow = false;
@@ -158,18 +212,20 @@ function evaluate(input: string): Promise<{ checkedRules: number; issues: string
         const result = JSON.parse(Buffer.concat(output).toString("utf8"));
         if (!Number.isInteger(result.checkedRules) || result.checkedRules < 1 || result.checkedRules > 256 || !Array.isArray(result.issues) || result.issues.length > 128 || result.issues.some((value: unknown) => typeof value !== "string" || value.length > 1024)) throw new Error();
         if (!Array.isArray(result.relationshipChecks) || result.relationshipChecks.length !== 6 || result.relationshipChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 1024)) throw new Error();
+        const routes = result.routeConfig;
+        if (!routes || !["passed", "attention"].includes(routes.state) || routes.targetVerification !== "not_checked" || !Number.isInteger(routes.approvedArticles) || routes.approvedArticles < 1 || routes.approvedArticles > 128 || !Number.isInteger(routes.mappings) || routes.mappings < 0 || routes.mappings > 512 || !Number.isInteger(routes.zones) || routes.zones < 0 || routes.zones > 65536 || !Array.isArray(routes.issues) || routes.issues.some((issue: unknown) => typeof issue !== "string" || issue.length > 1024)) throw new Error();
         resolve(result);
       } catch { reject(new Error("规则矩阵核对响应无效")); }
     });
     child.stdin.end(input);
   });
 }
-/** 只读八个固定规则与说明书来源，不执行来源脚本、不访问共享状态、不更换会话绑定。 */
+/** 只读九个固定来源；映射仅核对配置，不依据配置访问目标文章。 */
 export async function auditEchoMatrix(root: string): Promise<EchoMatrixAudit> {
   if (!path.isAbsolute(root) || path.normalize(root) !== root) throw new Error("规则矩阵来源目录无效");
   const before = await Promise.all(files.map(file => readFixed(root, file)));
-  const result = await evaluate(JSON.stringify(Object.fromEntries(files.map((file, i) => [file, before[i]!.toString("utf8")]))));
+  const result = await evaluate(JSON.stringify({ data: Object.fromEntries(files.map((file, i) => [file, before[i]!.toString("utf8")])), vaultRoot: path.join(path.dirname(root), "Obsidian", "PersonalWiki") }));
   const after = await Promise.all(files.map(file => readFixed(root, file)));
   if (before.some((bytes, i) => !bytes.equals(after[i]!))) throw new Error("规则矩阵核对期间来源变化");
-  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-and-mechanism-links", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!).digest("hex") })) };
+  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-mechanisms-and-route-config", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!).digest("hex") })) };
 }

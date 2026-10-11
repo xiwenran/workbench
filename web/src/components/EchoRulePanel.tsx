@@ -95,8 +95,9 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
       <p>{checked.changed ? "来源与已选版本不同。点击「读取来源」才会选择新版本，已有会话继续保留原版本。" : "来源与已选版本一致。"}</p>
       <p>本次检查 SHA-256：{checked.sha256}；字节数：{checked.bytes}</p>
       {checkedSync && <p>{checkedSync.consistent ? "双端通用约定一致。" : "双端通用约定存在差异，请在规则来源处理后重新核对。"}</p>}
-      {checkedMatrix && <p>{checkedMatrix.state === "passed" ? `矩阵声明的 ${checkedMatrix.checkedRules} 项规则验证通过。` : "规则引用或矩阵核对存在差异，请在规则来源处理。"}本次核对声明的验证项与机制引用，语义是否等效仍需人工判断。</p>}
+      {checkedMatrix && <p>{checkedMatrix.state === "passed" ? `矩阵声明的 ${checkedMatrix.checkedRules} 项规则验证通过。` : "规则引用、矩阵或映射配置存在差异，请在规则来源处理。"}本次核对声明的验证项与机制引用，语义是否等效仍需人工判断。</p>}
       {!!checkedMatrix?.relationshipChecks?.length && <p>机制引用基础核对：{checkedMatrix.relationshipChecks.filter(check => check.state === "passed").length}／{checkedMatrix.relationshipChecks.length} 项通过。</p>}
+      {checkedMatrix?.routeConfig && <p>知识库映射配置：{checkedMatrix.routeConfig.state === "passed" ? "通过" : "存在差异"}，{checkedMatrix.routeConfig.approvedArticles} 个允许页面、{checkedMatrix.routeConfig.mappings} 条映射、{checkedMatrix.routeConfig.zones} 个同步区声明。目标正文与同步区未读取，不代表已同步。</p>}
       {!!checkedMatrix?.issues.length && <ul>{checkedMatrix.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
       {checkedHooks?.selectedSha256 === hookStatus?.selectedSha256 && checkedHooks && <p>{checkedHooks.changed ? `执行检查来源有 ${checkedHooks.files.filter(file => file.changed).length} 项变化，当前版本保持不变。` : "执行检查来源与固定版本一致。"}</p>}
     </div>}
