@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { auditEchoMatrix } from "./echo-matrix-audit.js";
+import { engineeringRoles, engineeringExecutables } from "./echo-engineering-contract.js";
 
 const matrix = `rules:
   - id: ECHO-DESKTOP-INTAKE-ROOT-001
@@ -21,6 +22,14 @@ const matrix = `rules:
   - id: ECHO-SYNC-001
     trigger:
       file_patterns: ["config/*.md", ".codex/agents/*.toml", "scripts/codex/*"]
+  - id: ECHO-MODEL-001
+    codex:
+      prompt_templates: [.codex/agent-prompts/echo-worker.md]
+  - id: ECHO-CODEX-STOP-AUDIT-001
+    sync_policy: codex_primary
+    codex:
+      scripts: [scripts/codex/stop-audit-only.sh]
+    canonical_summary: Claude 端不降级，恢复前必须通过真机结束后续发门禁
 `;
 const routes = `approved_living_docs:
   - article: "~/Obsidian/PersonalWiki/规范/样本.md"
@@ -45,11 +54,21 @@ async function fixture() {
   }
   await fs.writeFile(path.join(root, "config/rule-sync-matrix.yml"), matrix);
   await fs.mkdir(path.join(root, "docs")); await fs.writeFile(path.join(root, "docs/obsidian-sync-map.yml"), routes);
+  await fs.mkdir(path.join(root, ".codex/agent-prompts"), { recursive: true });
+  for (const role of engineeringRoles) await fs.writeFile(path.join(root, `.codex/agent-prompts/echo-${role}.md`), "角色来源");
+  await fs.writeFile(path.join(root, ".codex/agent-prompts/echo-worker.md"), 'Sol 当前 ID 见 subagent-dispatch Skill「当前 Sol 型号」 reasoning_effort fork_turns=none 未传 `model` 目标二元组（model, effort） 都和父线程真实二元组相同 Luna、固定模型 `echo_*` 角色 独立桌面任务 你不能切换模型 不再派发子智能体 派发判定：执行末端按上级派单亲自执行，禁止再派');
+  await fs.appendFile(path.join(root, "config/AGENTS.md"), '\n## Hook 分流协议（Codex 侧）\nstdout 只能返回 `{"continue": true}`\nClaude 端继续使用共享 Stop hook 原有阻断／提醒语义，不受该兼容层影响\n必须真机完成一次「任务结束后再续发」且确认会话不再出现非法消息 ID，才允许撤销 audit-only\nCodex Desktop `0.144.2` 存在 Stop hook 提示被保存为裸 UUID、续发时污染 `input[].id` 的兼容性故障\n');
+  const stop = ["stop-rule-sync-check.sh", "stop-closeout-check.sh", "stop-source-verify.sh", "stop-language-drift-check.sh"].map(name => ({ type: "command", command: `bash $HOME/Echo/scripts/codex/stop-audit-only.sh ${["stop-rule-sync-check.sh", "stop-language-drift-check.sh"].includes(name) ? "bash " : ""}$HOME/Echo/scripts/shared/${name}`, statusMessage: "Echo: audit-only" }));
+  stop.push({ type: "command", command: '"$HOME/Echo/scripts/codex/stop-token-tracker-status.py"', statusMessage: "Echo: safely reporting Token Tracker Stop status" });
+  await fs.writeFile(path.join(root, ".codex/hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|apply_patch|ApplyPatch|spawn_agent|multi_agent_v1.spawn_agent", hooks: [{ type: "command", command: "CODEX=1 bash $HOME/Echo/scripts/shared/precheck-self-claim.sh" }] }], Stop: [{ hooks: stop }] } }));
+  await fs.mkdir(path.join(root, "scripts/shared"), { recursive: true }); await fs.mkdir(path.join(root, "scripts/codex"));
+  await fs.writeFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), "Bash write_text apply_patch ApplyPatch spawn_agent multi_agent_v1.spawn_agent 执行类自检 bash_command_has_execution_responsibility agent_thread_limit approx_changed_lines tool_input.model get_codex_subagent_evidence has_successful_spawn_after_last_user user_forbids_initial_dispatch assistant_chose_dispatch bash_command_is_mandatory_skill_read bash_command_is_deterministic_single_command --no-index");
+  for (const file of engineeringExecutables) { await fs.writeFile(path.join(root, file), "#!/bin/sh\nexit 9\n"); await fs.chmod(path.join(root, file), 0o755); }
   return root;
 }
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 9); assert.equal(passed.relationshipChecks?.length, 6);
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 22); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrix);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
@@ -72,6 +91,48 @@ test("映射只核对配置，未进入允许列表、区归属冲突及空列�
     assert.match(result.issues.join("\n"), [/目标文章未进入/, /重复映射/, /归属冲突/, /同步区未进入/][index]!);
   }
   await assert.rejects(fs.stat(path.join(path.dirname(root), "Obsidian/PersonalWiki/规范/样本.md")));
+});
+test("工程注册差异分别可见，来源脚本不执行，代码块不能充当执行角色契约", async () => {
+  const root = await fixture(); const hookFile = path.join(root, ".codex/hooks.json");
+  const original = await fs.readFile(hookFile, "utf8");
+  const hooks = JSON.parse(original); hooks.hooks.PreToolUse[0].matcher = "NotBash|apply_patch|ApplyPatch|spawn_agent|multi_agent_v1.spawn_agent";
+  hooks.hooks.Stop[0].hooks[0].command = "$HOME/Echo/scripts/shared/stop-rule-sync-check.sh";
+  await fs.writeFile(hookFile, JSON.stringify(hooks));
+  const worker = path.join(root, ".codex/agent-prompts/echo-worker.md"); const workerText = await fs.readFile(worker, "utf8");
+  await fs.writeFile(worker, "```md\n" + workerText + "\n```\n");
+  await fs.chmod(path.join(root, engineeringExecutables[0]!), 0o644);
+  const result = await auditEchoMatrix(root); assert.equal(result.state, "attention");
+  assert.deepEqual(result.engineeringChecks?.filter(check => check.state === "attention").map(check => check.id), ["pretool-coverage", "stop-registration", "worker-contract", "source-executables"]);
+  assert.equal(await fs.readFile(path.join(root, engineeringExecutables[0]!), "utf8"), "#!/bin/sh\nexit 9\n");
+  await fs.writeFile(hookFile, original); await fs.writeFile(worker, workerText); await fs.chmod(path.join(root, engineeringExecutables[0]!), 0o755);
+  assert.equal((await auditEchoMatrix(root)).state, "passed");
+});
+test("工程配置重复字段、未知命令结构、非法匹配器与角色重定向明确拒绝", async () => {
+  const root = await fixture(); const hookFile = path.join(root, ".codex/hooks.json"); const original = await fs.readFile(hookFile, "utf8");
+  for (const text of ['{"hooks":{},"hooks":{}}', '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":3}]}]}}', original.replace('Bash|apply_patch', '[|apply_patch')]) {
+    await fs.writeFile(hookFile, text); await assert.rejects(auditEchoMatrix(root), /未核实/);
+  }
+  await fs.writeFile(hookFile, original);
+  const role = path.join(root, ".codex/agent-prompts/echo-reviewer.md"); await fs.rename(role, role + ".original"); await fs.symlink(role + ".original", role);
+  await assert.rejects(auditEchoMatrix(root), /重定向/);
+});
+test("来源审计矩阵被弱化与检查实现标识缺失分别进入总体差异", async () => {
+  const root = await fixture();
+  await fs.writeFile(path.join(root, "config/rule-sync-matrix.yml"), matrix.replace("sync_policy: codex_primary", "sync_policy: shared"));
+  await fs.writeFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), "缺少实现标识");
+  const result = await auditEchoMatrix(root); assert.equal(result.state, "attention");
+  assert.deepEqual(result.engineeringChecks?.filter(check => check.state === "attention").map(check => check.id), ["audit-only-contract", "precheck-identifiers"]);
+});
+test("工程矩阵路径声明必须是字符串列表，字符串、字典和非字典端声明拒绝", async () => {
+  const root = await fixture(); const file = path.join(root, "config/rule-sync-matrix.yml");
+  for (const value of [
+    matrix.replace("prompt_templates: [.codex/agent-prompts/echo-worker.md]", "prompt_templates: .codex/agent-prompts/echo-worker.md"),
+    matrix.replace("prompt_templates: [.codex/agent-prompts/echo-worker.md]", "prompt_templates: {file: .codex/agent-prompts/echo-worker.md}"),
+    matrix.replace("scripts: [scripts/codex/stop-audit-only.sh]", "scripts: scripts/codex/stop-audit-only.sh"),
+    matrix.replace("scripts: [scripts/codex/stop-audit-only.sh]", "scripts: {file: scripts/codex/stop-audit-only.sh}"),
+    matrix.replace("codex:\n      prompt_templates: [.codex/agent-prompts/echo-worker.md]", "codex: []"),
+    matrix.replace("scripts: [scripts/codex/stop-audit-only.sh]", "scripts: [42]")
+  ]) { await fs.writeFile(file, value); await assert.rejects(auditEchoMatrix(root), /未核实/); }
 });
 test("映射越界、凭据来源、重复字段和畸形区声明拒绝，路径别名不能绕过重复检查", async () => {
   const root = await fixture(); const file = path.join(root, "docs/obsidian-sync-map.yml");
