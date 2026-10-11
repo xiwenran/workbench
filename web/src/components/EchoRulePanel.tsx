@@ -61,12 +61,13 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     finally { if (sequence === hookSequence.current) setHookBusy(false); }
   }
   const snapshot = status?.snapshot;
+  const completeRules = status?.scope === "codex-rules";
   const currentError = error || status?.error;
   const validPackage = Boolean(snapshot && !status?.error);
   const displayedPack = pack?.sha256 === snapshot?.sha256 ? pack : null;
 
   return <section className="echo-rule-panel" aria-label="Echo 规则设置">
-    <p>读取 Echo 来源，保存为固定版本。个人约定包含在通用规则中，此处只读；Skills 在「技能管理」中单独管理。</p>
+    <p>读取完整 Echo Codex 规则，保存为固定版本。个人约定和执行机制均保留；Skills 在「技能管理」中管理。</p>
     <div className="echo-rule-panel__actions">
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(async () => {
         const next = await echoApi.readSource(); setStatus(next); setChecked(null); setPack(null); setExpanded(false);
@@ -80,6 +81,7 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
       <dt>字节数</dt><dd>{snapshot ? snapshot.bytes : "—"}</dd>
       <dt>读取时间</dt><dd>{snapshot?.readAt || "—"}</dd>
       <dt>使用状态</dt><dd>{status?.enabled ? "已启用" : "未启用"}</dd>
+      <dt>规则加载范围</dt><dd>{snapshot ? completeRules ? "通用核与 Codex 机制" : "通用核（原版本）" : "尚未读取来源"}</dd>
     </dl>
     {checked && <div className="echo-rule-panel__source-check" role="status">
       <p>{checked.changed ? "来源与已选版本不同。点击「读取来源」才会选择新版本，已有会话继续保留原版本。" : "来源与已选版本一致。"}</p>
@@ -88,16 +90,17 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     <label className="echo-rule-panel__toggle">
       <input type="checkbox" checked={status?.enabled ?? false} disabled={busy || !status || (!status.enabled && !validPackage)}
         onChange={(event) => { const enabled = event.target.checked; void run(async () => setStatus(await echoApi.setEnabled(enabled))); }} />
-      在新会话使用通用规则
+      {completeRules ? "在新会话使用 Echo 规则" : "在新会话使用通用规则"}
     </label>
     {!snapshot && <p className="muted">成功读取有效版本后才能开启。关闭时继续使用原有 Codex 行为。</p>}
-    <p className="muted">通用核用于新创作会话、内容做图与文字工作流；已有会话保留绑定的版本。接单和派发机制尚未接线，此开关只控制通用规则。</p>
+    <p className="muted">规则用于新创作会话、内容做图与文字任务；已有会话保留原版本。完整规则加载与各项功能可用分别核验，微信、工作流程和执行检查的接入仍在施工。</p>
     {snapshot && <details open={expanded} onToggle={(event) => {
       const open = event.currentTarget.open; setExpanded(open);
       if (open && !displayedPack && !busy) void run(async () => setPack(await echoApi.package(snapshot.sha256)));
     }}>
       <summary>查看已选版本正文（只读）</summary>
-      <p>运行时载入通用核字节范围：{snapshot.sections.commonKernel.startByte}–{snapshot.sections.commonKernel.endByte}（结束位置不含）。桌面机制字节范围：{snapshot.sections.desktopMechanism.startByte}–{snapshot.sections.desktopMechanism.endByte}，仅供查看。</p>
+      {completeRules ? <p>运行时加载以下完整原文，并附图言实际工具与授权说明。</p>
+        : <p>原版本仅载入通用核字节范围：{snapshot.sections.commonKernel.startByte}–{snapshot.sections.commonKernel.endByte}（结束位置不含）。Codex 机制字节范围：{snapshot.sections.desktopMechanism.startByte}–{snapshot.sections.desktopMechanism.endByte}，仅供查看。重新读取来源后，新会话改用完整规则。</p>}
       {displayedPack ? <pre aria-label="Echo 版本全文"><code>{displayedPack.content}</code></pre> : <p className="muted">{busy ? "正在读取版本正文…" : "展开时读取已保存版本正文。"}</p>}
     </details>}
     <section aria-label="执行检查（Hooks）">
@@ -117,7 +120,7 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
           onChange={(event) => { const enabled = event.target.checked; void runHooks(() => echoApi.setHooksEnabled(enabled)); }} />
         在新会话使用执行检查
       </label>
-      <p className="muted">导入、更新与启停仅影响新会话，旧会话保留原绑定。首批覆盖 Bash 工具调用、消息输入与回复结束检查；未适配项保持关闭。当前仅在 macOS 启用，Windows 适配与实机验证后开放。</p>
+      <p className="muted">导入、更新与启停仅影响新会话，旧会话保留原绑定。工作流程包增加文件修改、派发判定和捕获提醒；未适配项保持关闭。当前仅在 macOS 启用，Windows 适配与实机验证后开放。</p>
       {hookStatus && <p className="muted">{hookStatus.limitation}</p>}
       {hookStatus && <div aria-label="执行检查范围">
         {(["current", "pending", "closed"] as const).map((state) => {

@@ -38,6 +38,8 @@ import { GitHubRepositoryService } from "../../packages/core/src/github-reposito
 import { createGitHubRouter } from "./routes/github.js";
 import { LarkConnectionService } from "../../packages/core/src/lark-connection-service.js";
 import { createLarkRouter } from "./routes/lark.js";
+import { WechatService } from "../../packages/core/src/wechat-service.js";
+import { createWechatRouter } from "./routes/wechat.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -135,6 +137,8 @@ export async function startLocalService(options: LocalServiceOptions) {
       return account.getExecutionConfig(override);
     }
   } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection });
+  const wechat = new WechatService(options.appDataDir, conversations, options.managedCodex && runtimeAvailable
+    ? path.join(options.managedCodex.resourceRoot, "wechat/worker.mjs") : undefined);
   knowledgeIngest = new KnowledgeIngestService(knowledgeLibrary, knowledgeSaver, (id) => svc.getProject(id), {
     startPreparation: async ({ projectId, runId, cwd }) => {
       if (!options.managedCodex || !runtimeAvailable) throw new KnowledgeIngestError("需要已连接的内置 Codex 引擎", "CODEX_RUNTIME_UNAVAILABLE", 500);
@@ -201,6 +205,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest, knowledgeIntake));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));
+  api.route("/", createWechatRouter(wechat, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
 
   app.route("/api", api);
@@ -261,6 +266,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       server.once("error", reject);
     });
   } catch (error) {
+    wechat.dispose();
     await githubRepositories.dispose();
     await larkConnection.dispose();
     await nativeWorkflow?.dispose();
@@ -273,6 +279,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("本地服务未返回 TCP 端口");
   authorization.port = address.port;
+  void wechat.restore();
   let stopping: Promise<void> | undefined;
   return {
     origin: `http://127.0.0.1:${address.port}`,
@@ -281,6 +288,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     stop(): Promise<void> {
       return stopping ??= (async () => {
         accepting = false;
+        wechat.dispose();
         const closed = new Promise<void>((resolve, reject) => {
           server.close((error) => error ? reject(error) : resolve());
           server.closeAllConnections();

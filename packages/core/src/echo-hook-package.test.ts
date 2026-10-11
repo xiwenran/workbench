@@ -159,6 +159,46 @@ test("拒绝不规范参数、非法绑定与不存在工作目录，无私有�
   await assert.rejects(f.manager.validateBinding({ sha256: "a".repeat(64), adapterVersion: 1, engineVersion: "0.160.0" }, "relative"), /工作目录无效/);
 });
 
+test("工作流程包保留旧包绑定，文件修改与派发检查独立注册，捕获提醒隔离审计", frozen, async () => {
+  const f = await fixture();
+  const legacy = await f.manager.importFixedBundle(); await f.manager.setEnabled(true);
+  const oldBinding = (await f.manager.configForNew(f.cwd)).binding!;
+  assert.equal(oldBinding.adapterVersion, 1);
+  const imported = await f.manager.importWorkflowBundle();
+  assert.equal(imported.registeredChecks, 11); assert.notEqual(imported.selectedSha256, legacy.selectedSha256);
+  const selected = (await f.manager.configForNew(f.cwd)).binding!;
+  assert.equal(selected.adapterVersion, 2);
+  const old = await f.manager.configForBinding(oldBinding, f.cwd);
+  assert.equal(Object.values(old.config["hooks.state"] as Record<string, { enabled: boolean }>).filter(state => state.enabled).length, 8);
+  const current = await f.manager.configForBinding(selected, f.cwd);
+  assert.equal(Object.values(current.config["hooks.state"] as Record<string, { enabled: boolean }>).filter(state => state.enabled).length, 11);
+  await assert.rejects(f.manager.validateBinding({ ...selected, adapterVersion: 1 }, f.cwd), /版本不支持/);
+  const tree = JSON.parse(await fs.readFile(f.target, "utf8"));
+  assert.ok(tree.hooks.PreToolUse.some((group: any) => group.matcher?.includes("spawn_agent")));
+  assert.ok(tree.hooks.PreToolUse.some((group: any) => group.matcher === "apply_patch|Edit|Write"));
+  assert.equal(imported.checks.find(check => check.id === "capture")!.state, "current");
+  assert.equal(imported.checks.find(check => check.id === "sync")!.state, "pending");
+  const sid = "workflow-fixture", transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`);
+  await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id: sid } }) + "\n");
+  const directory = path.join(f.appData, "echo-hook-packages", selected.sha256);
+  const run = (id: string, event: object) => new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    const child = execFile("python3", [path.join(directory, "runner.py"), directory, selected.sha256, id], { timeout: 30000 }, (error, stdout, stderr) => error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr }));
+    child.stdin!.end(JSON.stringify(event));
+  });
+  const event = { hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript,
+    tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Add File: 工程避坑手册.md\n+fixture\n*** End Patch\n" } };
+  const captured = await run("capture", event);
+  assert.match(captured.stdout, /路由自检提醒/);
+  assert.ok(await fs.stat(path.join(f.appData, "echo-hook-state", selected.sha256, sid, "audit/hook-violations.log")));
+  await assert.rejects(fs.stat(path.join(f.cwd, ".echo/hook-violations.log")), /ENOENT/);
+  await assert.rejects(run("capture", { ...event, tool_input: { command: "wrapped patch" } }), /Command failed/);
+  const denied = await run("self-claim", { ...event, tool_name: "spawn_agent", tool_input: { message: "正式执行：修改代码" } });
+  assert.equal(JSON.parse(denied.stdout).decision, "block"); assert.match(denied.stderr, /目标二元组/);
+  const nativeDenied = await run("self-claim", { ...event, tool_name: "collaborationspawn_agent", tool_input: { task_name: "shape-fixture", message: "正式执行：修改代码" } });
+  assert.equal(JSON.parse(nativeDenied.stdout).decision, "block"); assert.match(nativeDenied.stderr, /目标二元组/);
+});
+
 test("Git textconv可达性与push拒绝输出不暴露合成敏感值", frozen, async () => {
   const f = await fixture(); const git = (...args: string[]) => promisify(execFile)("git", args, { cwd: f.cwd });
   await git("init", "-b", "main"); await git("config", "user.name", "Fixture"); await git("config", "user.email", "fixture@example.invalid");

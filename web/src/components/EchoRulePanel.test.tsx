@@ -85,8 +85,14 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     await act(async () => button("读取来源").click());
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /来源不可读.*上次成功读取/);
     assert.match(host.textContent!, new RegExp(hash));
-    assert.match(host.textContent!, /接单和派发机制尚未接线/);
-    assert.match(host.textContent!, /内容做图与文字工作流/);
+    assert.match(host.textContent!, /完整规则加载与各项功能可用分别核验/);
+    assert.match(host.textContent!, /内容做图与文字任务/);
+    status = { enabled: true, sourcePath: pack.sourcePath, snapshot: pack, scope: "codex-rules" };
+    await act(async () => root.render(<EchoRulePanel key="complete-rules" />));
+    assert.match(host.textContent!, /通用核与 Codex 机制/);
+    assert.match(host.textContent!, /在新会话使用 Echo 规则/);
+    assert.doesNotMatch(host.textContent!, /机制.*仅供查看/);
+    assert.match(host.textContent!, /微信、工作流程和执行检查的接入仍在施工/);
     status = { enabled: false, sourcePath: pack.sourcePath, snapshot: null, error: "版本包损坏" };
     await act(async () => root.render(<EchoRulePanel key="damaged" />));
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /版本包损坏/);

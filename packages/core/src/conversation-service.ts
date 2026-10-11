@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
+import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { listProjectContents } from "./project-content-store.js";
@@ -87,7 +88,7 @@ function requireEchoHookBinding(value: unknown): asserts value is EchoHookBindin
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("会话 Hook 绑定格式错误");
   const binding = value as Record<string, unknown>;
   if (typeof binding.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(binding.sha256) ||
-      binding.adapterVersion !== 1 || binding.engineVersion !== "0.160.0") throw new Error("会话 Hook 绑定格式错误");
+      ![1, 2].includes(binding.adapterVersion as number) || binding.engineVersion !== "0.160.0") throw new Error("会话 Hook 绑定格式错误");
 }
 
 function skillRegistration(value: unknown): RegisteredSkill {
@@ -217,7 +218,7 @@ function preferences(value: unknown): ConversationPreferences {
 }
 type ToolWorkbench = Pick<WorkbenchService,
   "getProject" | "listProjects" | "loadSettings" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
-type DynamicToolRequest = { threadId: string; tool: string; arguments: unknown };
+type DynamicToolRequest = { threadId: string; turnId?: string; callId?: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
   knowledgeIngestContext?: (binding: KnowledgeIngestBinding) => Promise<KnowledgeIngestContext>;
@@ -336,6 +337,7 @@ export class ConversationService {
   #disposed = false;
   #eventHandler: (event: ConversationEvent) => void;
   #disconnectHandler: () => void;
+  #hostTasks?: EchoTaskService;
 
   constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench, readonly options: ConversationServiceOptions = {}) {
     this.client = client;
@@ -347,6 +349,26 @@ export class ConversationService {
     this.#directoriesPath = path.join(appDataDir, options.namespace ? `${options.namespace}-workspace-directories.json` : "workspace-directories.json");
     this.#skillRegistrationsPath = path.join(appDataDir, options.namespace ? `${options.namespace}-skill-registrations.json` : "skill-registrations.json");
     this.#workbench = workbench;
+    if (options.managedCodexHome && options.getExecutionConfig) this.#hostTasks = new EchoTaskService({
+      home: options.managedCodexHome, client,
+      parent: async (threadId, turnId, nonce) => {
+        await this.#loadLinks();
+        const link = this.#links.get(threadId);
+        if (!link || link.hostTask || link.preparation || this.#disposed || !nonce || nonce !== client.connectionNonce || this.#ownTurns.get(threadId) !== turnId) throw new Error("派发父会话、活动回合或连接已失效");
+        return structuredClone(link);
+      },
+      links: async () => { await this.#loadLinks(); return [...this.#links.values()].map((link) => structuredClone(link)); },
+      save: async (link) => { await this.#loadLinks(); this.#links.set(link.threadId, structuredClone(link)); this.#threadCwds.set(link.threadId, link.cwd); await this.#saveLinks(); },
+      instructions: async (link) => {
+        if (!link.echo || !this.options.echoRulePackages) throw new Error("宿主派发需要已绑定的 Echo 规则，拒绝无规则执行");
+        const rules = await this.options.echoRulePackages.instructionsForBinding(link.echo);
+        const hooks = await this.options.echoHooks?.configForBinding(link.echoHooks, link.cwd);
+        return { instructions: rules.developerInstructions, config: hooks?.config ?? {} };
+      },
+      execution: () => options.getExecutionConfig!({ model: "gpt-6.1-sol", effort: "medium" }),
+      publish: (task) => this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId,
+        item: this.#hostTaskItem(task) } })
+    });
     this.#eventHandler = (event: ConversationEvent) => {
       if (event.method === "item/reasoning/textDelta") return;
       const threadMetadata = event.params.thread as CodexThread | undefined;
@@ -387,6 +409,8 @@ export class ConversationService {
       if (event.method === "turn/completed") {
         const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string") {
+          const hostTask = this.#links.get(threadId)?.hostTask;
+          if (hostTask?.turnId === turnId) void this.#refreshHostTask(hostTask);
           if (this.#ownTurns.get(threadId) === turnId) this.#ownTurns.delete(threadId);
           if (this.#startingTurns.has(threadId)) this.#completedBeforeStart.set(threadId, turnId);
           const queued = this.#queuedTurns.get(threadId);
@@ -410,6 +434,24 @@ export class ConversationService {
       this.#realtimeThreads.clear();
     };
     this.client.on("disconnect", this.#disconnectHandler);
+  }
+
+  #hostTaskItem(task: EchoHostTask) {
+    const child = [...this.#links.values()].find((link) => link.hostTask?.id === task.id);
+    return { id: `tuyan-host:${task.id}`, type: "hostTask", agentThreadId: child?.threadId, name: task.name, status: task.status,
+      taskId: task.id, model: task.model, effort: task.effort, execution: task.execution, error: task.error, managedBy: "tuyan-host" };
+  }
+  async #refreshHostTask(task: EchoHostTask) {
+    try { await this.#hostTasks!.read(task.parentThreadId, task.id); }
+    catch (error) {
+      const link = [...this.#links.values()].find((link) => link.hostTask?.id === task.id);
+      if (link?.hostTask) { link.hostTask.status = "errored"; link.hostTask.error = error instanceof Error ? error.message : String(error); await this.#saveLinks();
+        this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId, item: this.#hostTaskItem(link.hostTask) } }); }
+    }
+  }
+  #hostMetadata(thread: CodexThread): CodexThread {
+    const task = this.#links.get(thread.id)?.hostTask;
+    return task ? { ...thread, tuyanHostTask: { kind: "tuyan-host", parentThreadId: task.parentThreadId, taskId: task.id, name: task.name } } : thread;
   }
 
   async #loadLinks(): Promise<void> {
@@ -467,7 +509,7 @@ export class ConversationService {
           sourceKinds: ["cli", "vscode", "appServer"],
           useStateDbOnly: !scan
         });
-        threads.push(...response.data.filter((thread) => !managed || this.#links.has(thread.id)));
+        threads.push(...response.data.filter((thread) => !managed || this.#links.has(thread.id) && !this.#links.get(thread.id)?.hostTask));
         nextCursor = response.nextCursor ?? null;
         if (!managed || !nextCursor || threads.length >= 30) break;
       }
@@ -517,6 +559,7 @@ export class ConversationService {
   }
   async realtime(threadId: string, action: "start" | "stop", sdp?: string) {
     await this.#loadLinks();
+    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务不能独立启动语音回合");
     if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation) throw new Error("语音会话只供图言普通会话使用");
     const page = await this.readPage(threadId);
     const home = await fs.realpath(this.options.managedCodexHome);
@@ -538,6 +581,8 @@ export class ConversationService {
     catch (error) { this.#realtimeThreads.delete(threadId); throw error; }
   }
   async nativeAction(threadId: string, actionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务操作由父会话管理，不能独立更换权限或派发");
     const action = nativeActions.find((entry) => entry.id === actionId);
     if (!action) throw new Error("此原生会话操作尚未登记");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("会话操作参数无效");
@@ -603,6 +648,8 @@ export class ConversationService {
     } catch (error) { if (actionId === "goal-set" || actionId === "goal-resume") this.#goalThreads.delete(threadId); throw error; }
   }
   async review(threadId: string, target: Record<string, unknown>) {
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务不能独立启动审查回合");
     if (!target || !["uncommittedChanges", "baseBranch", "commit", "custom"].includes(String(target.type))) throw new Error("审查范围无效");
     if (target.type !== "uncommittedChanges" && typeof target[target.type === "baseBranch" ? "branch" : target.type === "commit" ? "sha" : "instructions"] !== "string") throw new Error("请填写审查范围");
     const page = await this.readPage(threadId);
@@ -946,11 +993,11 @@ export class ConversationService {
     const developerInstructions = preparation && preparationDocument
       ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
           ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
-          ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
+          ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, this.#hostTasks && echo ? ECHO_TASK_INSTRUCTIONS : "", knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
     const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
-      ...(this.options.larkConnection ? LARK_TOOL_SPECS : [])];
+      ...(this.options.larkConnection ? LARK_TOOL_SPECS : []), ...(this.#hostTasks && echo ? ECHO_TASK_TOOL_SPECS : [])];
     if (preparation?.ingest) await this.#ingestContext(preparation);
     if (preparation?.intake) await this.#intakeContext(preparation);
     const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
@@ -965,6 +1012,7 @@ export class ConversationService {
     if (preparation) assertEmptyEnvironments(response.thread);
     const link: ConversationLink = {
       ...(preparation ? { preparation } : {}),
+      ...(!preparation && this.#hostTasks && echo ? { hostTaskTools: 1 as const } : {}),
       ...(echo ? { echo: echo.binding } : {}),
       ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
       threadId: response.thread.id,
@@ -1085,11 +1133,12 @@ export class ConversationService {
         }
         return safe as CodexTurn["items"] extends Array<infer T> ? T : never;
       }));
-      return { ...publicValue(turn) as CodexTurn, items };
+      const hosted = [...this.#links.values()].filter((link) => link.hostTask?.parentThreadId === threadId && link.hostTask.parentTurnId === turn.id);
+      return { ...publicValue(turn) as CodexTurn, items: [...items, ...hosted.map((link) => this.#hostTaskItem(link.hostTask!))] };
     }));
     // 读取前水位确保请求期间的新事件可重放；前端以 eventId 去重并让完整回合覆盖增量。
     const { turns: _nativeTurns, ...threadMeta } = response.thread;
-    return { thread: publicValue(threadMeta) as CodexThread, turns, link: this.#links.get(threadId),
+    return { thread: this.#hostMetadata(publicValue(threadMeta) as CodexThread), turns, link: this.#links.get(threadId),
       nextCursor: page.nextCursor ?? null, historyMode: "native", eventCursor, eventEpoch: this.#epoch };
   }
 
@@ -1101,7 +1150,9 @@ export class ConversationService {
       if (!entry.savedPath || !path.isAbsolute(entry.savedPath)) throw new Error("图片路径不可预览");
       const actual = await fs.realpath(entry.savedPath);
       await this.#loadLinks();
-      const roots = [entry.cwd, this.#links.get(threadId)?.cwd].filter((value): value is string => !!value);
+      const link = this.#links.get(threadId);
+      const roots = [entry.cwd, link?.cwd].filter((value): value is string => !!value);
+      if (link?.projectId && this.#workbench) roots.push((await this.#workbench.getProject(link.projectId)).path);
       const allowed = await Promise.all(roots.map(async (root) => {
         try { const realRoot = await fs.realpath(root); const relative = path.relative(realRoot, actual);
           return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative)); }
@@ -1165,6 +1216,55 @@ export class ConversationService {
   }
 
   /** 服务器内部收件审阅入口；保留原生公开 final_answer 完整正文，不经过 UI 截断。 */
+  async readBridgeTurnResult(threadId: string, turnId: string, previousArtifacts: string[]): Promise<{
+    status: string; text: string; artifacts: Array<{ path: string; kind: "image" | "file" }>;
+    images: Array<{ bytes: Buffer; contentType: string }>;
+  }> {
+    if (this.#disposed || this.options.namespace !== "codex-managed") throw new Error("微信只支持图言独立内置会话");
+    await this.#loadLinks();
+    const link = this.#links.get(threadId);
+    if (!link || link.threadId !== threadId || !turnId) throw new Error("微信会话关联无效");
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+    if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("微信会话目录与关联不一致");
+    const page = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId, limit: 20, sortDirection: "desc", itemsView: "full" });
+    const turn = page.data.find(item => item.id === turnId);
+    if (!turn || !["completed", "failed", "interrupted", "cancelled"].includes(turn.status)) throw new Error("微信回合尚未结束或无法确认");
+    const messages = turn.items?.filter(item => item.type === "agentMessage" &&
+      (item.phase === "final_answer" || item.phase === undefined) && typeof item.text === "string") ?? [];
+    const text = messages.map(item => item.text as string).join("\n\n");
+    const candidates = new Set<string>();
+    const images: Array<{ bytes: Buffer; contentType: string }> = [];
+    for (const item of turn.items ?? []) {
+      if (item.type === "imageGeneration") {
+        if (typeof item.result === "string" && typeof item.id === "string" && this.#registerMedia(threadId, item, link.cwd)) {
+          images.push(await this.readMedia(threadId, item.id));
+          continue;
+        }
+        const candidate = item.savedPath ?? item.path;
+        if (typeof candidate === "string" && path.isAbsolute(candidate)) candidates.add(candidate);
+      }
+    }
+    for (const candidate of link.artifactPaths ?? []) if (text.includes(candidate)) candidates.add(candidate);
+    const previous = new Set(previousArtifacts);
+    for (const candidate of link.artifactPaths ?? []) if (!previous.has(candidate) && /\.(png|jpe?g|webp|gif|pdf|pptx|docx|xlsx)$/i.test(candidate)) candidates.add(candidate);
+    const roots = [await fs.realpath(link.cwd)];
+    if (link.projectId && this.#workbench) roots.push(await fs.realpath((await this.#workbench.getProject(link.projectId)).path));
+    const artifacts: Array<{ path: string; kind: "image" | "file" }> = [];
+    const imageHashes = new Set(images.map(image => createHash("sha256").update(image.bytes).digest("hex")));
+    for (const candidate of candidates) {
+      const actual = await fs.realpath(candidate);
+      if (actual !== candidate || !roots.some(root => actual.startsWith(root + path.sep)) || !(await fs.stat(actual)).isFile()) throw new Error("微信结果附件不属于当前图言会话或内容项目");
+      if (/\.(png|jpe?g|webp|gif)$/i.test(actual)) {
+        const mediaId = `wechat-export-${createHash("sha256").update(actual).digest("hex")}`;
+        this.#registerMedia(threadId, { id: mediaId, savedPath: actual }, link.cwd);
+        const image = await this.readMedia(threadId, mediaId);
+        const hash = createHash("sha256").update(image.bytes).digest("hex");
+        if (!imageHashes.has(hash)) { imageHashes.add(hash); images.push(image); }
+      } else artifacts.push({ path: actual, kind: "file" });
+    }
+    return { status: turn.status, text, artifacts, images };
+  }
+
   async readIngestFinalMessage(input: KnowledgeIngestBinding & { threadId: string }): Promise<KnowledgeIngestFinalMessage> {
     return this.#readPreparationFinalMessage(input, "ingest");
   }
@@ -1275,6 +1375,8 @@ export class ConversationService {
   cancelQueue(threadId: string) { const queued = this.queued(threadId); this.#queuedTurns.delete(threadId); return { cancelled: true, queued }; }
 
   async #controlTurn(threadId: string, action: "start" | "steer" | "compact", input: ConversationTurnInput, expectedTurnId?: string, expectedPreviousTurnId?: string): Promise<ConversationTurnResult | { ok: true }> {
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主执行末端不能由普通发送入口续发或提升权限");
     if (this.#disposed) throw new Error("会话服务已关闭");
     if (action !== "compact" && (typeof input?.text !== "string" || !input.text.trim())) throw new Error("请输入消息");
     if (input.approvalMode !== undefined && !Object.hasOwn(approvalPresets, input.approvalMode)) throw new Error("审批方式无效");
@@ -1382,7 +1484,7 @@ export class ConversationService {
           ? supplementPreparation && preparationDocument ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
               ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
               ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : undefined
-          : echo?.developerInstructions;
+          : [echo?.developerInstructions, this.#hostTasks && preparationLink?.hostTaskTools === 1 ? ECHO_TASK_INSTRUCTIONS : ""].filter(Boolean).join("\n\n") || undefined;
         const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),
           ...(!preparation && !knownWorkflow ? { excludeTurns: true } : {}),
@@ -1469,8 +1571,13 @@ export class ConversationService {
   }
 
   async interrupt(threadId: string, expectedTurnId?: string): Promise<void> {
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务停止由父会话工具管理");
     const ownTurnId = this.#ownTurns.get(threadId);
     if (expectedTurnId && ownTurnId !== expectedTurnId) throw new Error("当前回合已变化，未中断其他回合");
+    if (this.#hostTasks) for (const link of this.#links.values()) {
+      if (link.hostTask?.parentThreadId === threadId && link.hostTask.status === "running") await this.#hostTasks.stop(threadId, link.hostTask.id);
+    }
     if (ownTurnId) {
       await this.client.request("turn/interrupt", { threadId, turnId: ownTurnId });
       return;
@@ -1615,6 +1722,7 @@ export class ConversationService {
     await this.#loadLinks();
     const preparationLink = this.#links.get(threadId);
     const preparation = preparationLink?.preparation;
+    if (preparationLink?.hostTask) throw new Error("宿主执行末端没有图言业务或派发工具入口");
     if (preparation) {
       if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
       await this.#validatePreparation(preparation, preparationLink!.cwd);
@@ -1739,7 +1847,15 @@ export class ConversationService {
 
   async #handleToolCall(requestId: string, connectionNonce: string | undefined, request: DynamicToolRequest): Promise<void> {
     try {
-      const result = await this.runTool(request.threadId, request.tool, request.arguments);
+      let result: unknown;
+      if (request.tool.startsWith("tuyan_") && ["tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task"].includes(request.tool)) {
+        if (!this.#hostTasks || !request.turnId || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId || this.#links.get(request.threadId)?.hostTask || this.#links.get(request.threadId)?.preparation) throw new Error("宿主子任务工具需要当前有效父回合");
+        if (request.tool === "tuyan_spawn_task") result = await this.#hostTasks.spawn(request.threadId, request.turnId, request.callId ?? requestId, connectionNonce, request.arguments);
+        else { const args = objectArgs(request.arguments, request.tool === "tuyan_read_task" ? ["taskId", "wait"] : ["taskId"]); const taskId = requiredString(args.taskId, "子任务标识");
+          if (request.tool === "tuyan_read_task" && typeof args.wait !== "boolean") throw new Error("等待参数必须为布尔值");
+          result = request.tool === "tuyan_read_task" ? await this.#hostTasks.read(request.threadId, taskId, args.wait as boolean) : await this.#hostTasks.stop(request.threadId, taskId);
+        }
+      } else result = await this.runTool(request.threadId, request.tool, request.arguments);
       this.client.respond(request.threadId, requestId, {
         success: true, contentItems: [{ type: "inputText", text: JSON.stringify(result) }]
       }, connectionNonce);
@@ -1755,6 +1871,7 @@ export class ConversationService {
 
   async approve(threadId: string, requestId: string, input: ConversationApprovalInput): Promise<void> {
     await this.#loadLinks();
+    if (this.#links.get(threadId)?.hostTask && !input.answers) throw new Error("宿主子任务不允许提升权限，修改合同须回父会话");
     if (this.#links.get(threadId)?.preparation && !input.answers) throw new Error("只读准备会话不能通过审批提升文件、网络或工具权限");
     if (this.#links.get(threadId)?.preparation && (input.action || input.permissions || input.decision || input.scope)) throw new Error("只读准备仅接受概念确认的文本答案");
     const result = input.action ? { action: input.action, ...(input.action === "accept" ? { content: input.content } : {}) }

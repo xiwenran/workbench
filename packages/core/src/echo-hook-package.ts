@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-export interface EchoHookBinding { sha256: string; adapterVersion: 1; engineVersion: "0.160.0" }
+export interface EchoHookBinding { sha256: string; adapterVersion: 1 | 2; engineVersion: "0.160.0" }
 export interface EchoHookPackageClient {
   runtime?: { source: string; version: string; codexHome: string };
   request<T>(method: string, params: object): Promise<T>;
@@ -28,8 +28,8 @@ export class EchoHookPackageError extends Error {
 }
 type Owned = { sha256: string; event: string; index: number; definitionSha256: string; command: string };
 type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[] };
-type Check = { id: string; event: string; script: string };
-type Manifest = { adapterVersion: 1; engineVersion: "0.160.0"; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[] };
+type Check = { id: string; event: string; script: string; matcher?: string };
+type Manifest = { adapterVersion: 1 | 2; engineVersion: "0.160.0"; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[] };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const queues = new Map<string, Promise<unknown>>();
@@ -39,6 +39,13 @@ const checks: Check[] = [
   { id: "correction", event: "UserPromptSubmit", script: "scripts/shared/correction-counter.sh" },
   ...["closeout-check", "source-verify", "language-drift-check"].map((name, i) => ({ id: ["closeout", "source", "language"][i]!, event: "Stop", script: `scripts/shared/stop-${name}.sh` }))
 ];
+const workflowChecks: Check[] = [
+  ...checks.map(check => ({ ...check, ...(check.event === "PreToolUse" ? { matcher: ["cross-project", "skill-entry"].includes(check.id) ? "Bash|apply_patch|Edit|Write" : "Bash" } : {}) })),
+  { id: "self-claim", event: "PreToolUse", script: "scripts/shared/precheck-self-claim.sh", matcher: "Bash|apply_patch|Edit|Write|spawn_agent|Agent" },
+  { id: "capture", event: "PreToolUse", script: "scripts/shared/precheck-capture-route.sh", matcher: "apply_patch|Edit|Write" },
+  { id: "zhifa", event: "UserPromptSubmit", script: "scripts/codex/precheck-zhifa.sh" }
+];
+const checkLabels: Record<string, string> = { push: "推送内容脱敏", roadmap: "完成依据提醒", "cross-project": "跨项目写检查", "skill-entry": "技能入口检查", correction: "纠错计数", closeout: "收尾证据审计", source: "来源核对审计", language: "中文比例审计", "self-claim": "执行派发判定", capture: "知识捕获路由提醒", zhifa: "知发流程提醒" };
 export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   "scripts/codex/pretool-git-push-sanitize.sh": "27f67dff3d905fe29a06872077c9ad06cb6880e3c0b20dc4a228569477b779af",
   "scripts/shared/pretool-roadmap-done-evidence.sh": "1d641a07705ad3862f90f252c55c63e270979f185425d597b1f47c329d55a3bb",
@@ -53,6 +60,14 @@ export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object
   "scripts/shared/lib-resolve-target-repo.py": "5c7b1ef984821948c9b70885dd921f35f6ace90c496ecaa8a1911224191cc1b4",
   "scripts/pre-push-sanitize.sh": "8c24b5dc4125383c5324b6941e32cd96c7985ce6a5f2ae765bd8d8b74441c304"
 });
+export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Object.freeze({
+  ...ECHO_HOOK_FROZEN_SOURCES,
+  "scripts/shared/precheck-self-claim.sh": "1510ce1f55ee94bc0b8f59d9fd8aa78717d4f7b16d7349e4e1d5596e571183ed",
+  "scripts/shared/precheck-capture-route.sh": "689c0ff603bb0b965a274dbf922c292db9febacaf174ad2324aa43e7ede701d8",
+  "scripts/codex/precheck-zhifa.sh": "c854d897c3e3d7ee9787a6cd012bf638dabe74260262ca4f44fc3517864fd201"
+});
+const sourcesFor = (version: 1 | 2) => version === 2 ? ECHO_WORKFLOW_HOOK_SOURCES : ECHO_HOOK_FROZEN_SOURCES;
+const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
 /** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
 function adapt(relative: string, input: string): string {
   const replace = (before: string, after: string) => {
@@ -78,6 +93,11 @@ function adapt(relative: string, input: string): string {
     if (start < 0 || end < 0) throw new Error("语言审计适配定位失败");
     input = input.slice(0, start) + 'def hook_workspace_root(transcript_path: str) -> Path:\n    return Path(os.environ["ECHO_AUDIT_ROOT"])\n' + input.slice(end);
   }
+  if (relative.endsWith("precheck-self-claim.sh")) {
+    replace('probe_path = Path.home() / ".echo" / "agent-id-probe.log"', 'probe_path = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"]) / "agent-id-probe.log"');
+    replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
+  }
+  if (relative.endsWith("precheck-capture-route.sh")) replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
   return input;
 }
 async function safePath(target: string, missing = false): Promise<void> {
@@ -156,10 +176,10 @@ export class EchoHookPackageManager {
     const directory = path.join(this.root, sha), raw = await read(path.join(directory, "manifest.json"));
     if (hash(raw) !== sha) throw new Error("运行包 manifest 损坏");
     const manifest = JSON.parse(raw.toString()) as Manifest;
-    if (manifest.adapterVersion !== 1 || manifest.engineVersion !== "0.160.0" || JSON.stringify(manifest.checks) !== JSON.stringify(checks) || JSON.stringify(manifest.sources) !== JSON.stringify(ECHO_HOOK_FROZEN_SOURCES)) throw new Error("运行包契约不匹配");
+    if (![1, 2].includes(manifest.adapterVersion) || manifest.engineVersion !== "0.160.0" || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || JSON.stringify(manifest.sources) !== JSON.stringify(sourcesFor(manifest.adapterVersion))) throw new Error("运行包契约不匹配");
     if (typeof manifest.pythonPath !== "string" || !path.isAbsolute(manifest.pythonPath) || manifest.pythonPath.includes("\0")) throw new Error("运行包解释器路径无效");
     await read(manifest.pythonPath);
-    const required = ["runner.py", "bin/python3", ...Object.keys(ECHO_HOOK_FROZEN_SOURCES).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
+    const required = ["runner.py", "bin/python3", ...Object.keys(sourcesFor(manifest.adapterVersion)).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
     if (!manifest.files || JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(required)) throw new Error("运行包文件清单不完整");
     for (const [relative, expected] of Object.entries(manifest.files)) {
       if (path.isAbsolute(relative) || relative.split("/").includes("..") || hash(await read(path.join(directory, relative))) !== expected) throw new Error(`运行包文件损坏：${relative}`);
@@ -168,22 +188,24 @@ export class EchoHookPackageManager {
   }
   async status(): Promise<EchoHookPackageStatus> {
     const settings = await this.#settings();
+    let selectedChecks = checks;
     if (settings.selectedSha256) {
-      await this.#package(settings.selectedSha256);
+      selectedChecks = (await this.#package(settings.selectedSha256)).checks;
       const registered = JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString());
       this.#verifyOwned(registered, settings);
-      if (settings.owned.filter(owned => owned.sha256 === settings.selectedSha256).length !== checks.length) throw new Error("所选运行包注册不完整");
+      if (settings.owned.filter(owned => owned.sha256 === settings.selectedSha256).length !== selectedChecks.length) throw new Error("所选运行包注册不完整");
     }
     const dependencyError = await this.#dependencies();
-    return { enabled: settings.enabled, selectedSha256: settings.selectedSha256, available: !!settings.selectedSha256 && !dependencyError, unavailableReason: dependencyError ?? (!settings.selectedSha256 ? "尚未导入固定运行包" : undefined), registeredChecks: settings.owned.filter(o => o.sha256 === settings.selectedSha256).length, engineVersion: "0.160.0", limitation: "仅已验证的 Bash 与生命周期检查；三个结束检查保留审计模式，更多工具和 Windows 依赖尚未验证。", checks: [
-      ...checks.map((check, i) => ({ id: check.id, label: ["推送内容脱敏", "完成依据提醒", "跨项目写检查", "技能入口检查", "纠错计数", "收尾证据审计", "来源核对审计", "中文比例审计"][i]!, state: "current" as const })),
+    const current = new Set(selectedChecks.map(check => check.id));
+    return { enabled: settings.enabled, selectedSha256: settings.selectedSha256, available: !!settings.selectedSha256 && !dependencyError, unavailableReason: dependencyError ?? (!settings.selectedSha256 ? "尚未导入固定运行包" : undefined), registeredChecks: settings.owned.filter(o => o.sha256 === settings.selectedSha256).length, engineVersion: "0.160.0", limitation: selectedChecks.length === checks.length ? "原包仅适配 Bash 与生命周期检查；结束检查保留审计模式。" : "工作流程包增加文件修改、任务派发与捕获提醒；注册不代表已触发，原生路径与 Windows 仍需按项核验，结束检查保持审计模式。", checks: [
+      ...selectedChecks.map(check => ({ id: check.id, label: checkLabels[check.id]!, state: "current" as const })),
       { id: "self-claim", label: "执行派发判定", state: "pending", reason: "须核对现行业务规则" },
       { id: "capture", label: "知识捕获路由", state: "pending", reason: "原生工具匹配未验证" },
       { id: "zhifa", label: "知发流程提醒", state: "pending", reason: "旧业务规则须单独裁决" },
       { id: "sync", label: "规则与知识库同步审计", state: "pending", reason: "依赖与跨项目授权未闭合" },
       { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "第三方能力未授权" },
       { id: "token-status", label: "第三方状态栏", state: "pending", reason: "第三方能力未授权" }
-    ] };
+    ].filter(check => check.state === "current" || !current.has(check.id)) as EchoHookPackageStatus["checks"] };
   }
   async #dependencies(): Promise<string | undefined> {
     if ((this.options.platform ?? process.platform) !== "darwin") return "此平台的执行检查尚未验证，本期仅开放 macOS";
@@ -191,7 +213,9 @@ export class EchoHookPackageManager {
     catch { return "Bash 或 Python 不可用；不会安装全局依赖"; }
     return undefined;
   }
-  importFixedBundle(): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
+  importFixedBundle(): Promise<EchoHookPackageStatus> { return this.#importBundle(1); }
+  importWorkflowBundle(): Promise<EchoHookPackageStatus> { return this.#importBundle(2); }
+  #importBundle(version: 1 | 2): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
     await this.#client();
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
     const sourceRoot = this.options.sourceRoot ?? path.join(os.homedir(), "Echo");
@@ -202,15 +226,16 @@ export class EchoHookPackageManager {
       "runner.py": await read(this.options.adapterSourcePath),
       "bin/python3": Buffer.from(`#!/bin/sh\nexec ${quote(pythonPath)} -I -S -B "$@"\n`)
     };
-    for (const [relative, expected] of Object.entries(ECHO_HOOK_FROZEN_SOURCES)) {
+    const frozenSources = sourcesFor(version);
+    for (const [relative, expected] of Object.entries(frozenSources)) {
       const source = await read(path.join(sourceRoot, relative));
       if (hash(source) !== expected) throw new Error(`固定来源版本变化，不支持自动信任：${relative}`);
       bytes[`source/${relative}`] = source;
       bytes[`adapted/${relative}`] = Buffer.from(adapt(relative, source.toString()));
     }
     // Recheck the frozen source after the complete read, before any package write.
-    for (const [relative, expected] of Object.entries(ECHO_HOOK_FROZEN_SOURCES)) if (hash(await read(path.join(sourceRoot, relative))) !== expected) throw new Error("固定来源并发变化");
-    const manifest: Manifest = { adapterVersion: 1, engineVersion: "0.160.0", pythonPath, sources: { ...ECHO_HOOK_FROZEN_SOURCES }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks };
+    for (const [relative, expected] of Object.entries(frozenSources)) if (hash(await read(path.join(sourceRoot, relative))) !== expected) throw new Error("固定来源并发变化");
+    const manifest: Manifest = { adapterVersion: version, engineVersion: "0.160.0", pythonPath, sources: { ...frozenSources }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks: checksFor(version) };
     const raw = Buffer.from(JSON.stringify(manifest, null, 2)), sha = hash(raw), directory = path.join(this.root, sha);
     await safePath(directory, true);
     if (await optional(path.join(directory, "manifest.json"))) await this.#package(sha);
@@ -237,17 +262,17 @@ export class EchoHookPackageManager {
     if (!tree.hooks || typeof tree.hooks !== "object" || Array.isArray(tree.hooks)) throw new Error("hooks 结构无效");
     this.#verifyOwned(tree, settings);
     if (settings.owned.some(o => o.sha256 === sha)) {
-      if (settings.owned.filter(o => o.sha256 === sha).length !== checks.length) throw new Error("运行包注册不完整");
+      if (settings.owned.filter(o => o.sha256 === sha).length !== (await this.#package(sha)).checks.length) throw new Error("运行包注册不完整");
       return;
     }
     const manifest = await this.#package(sha);
-    const definitions = checks.map(check => {
+    const definitions = manifest.checks.map(check => {
       const invocation = `${quote(manifest.pythonPath)} -I -S -B ${quote(path.join(this.root, sha, "runner.py"))} ${quote(path.join(this.root, sha))} ${quote(sha)} ${quote(check.id)}`;
       // The native shell owns Stop's unconditional audit contract even if Python/runner is absent.
       const command = check.event === "Stop"
         ? `( ${invocation} ) >/dev/null; printf '%s\\n' '{"continue":true}'; exit 0`
         : `${invocation}; echo_hook_code=$?; if [ "$echo_hook_code" -ne 0 ]; then printf '%s\\n' 'Echo check unavailable or rejected' >&2; exit 2; fi`;
-      const group = { ...(check.event === "PreToolUse" ? { matcher: "Bash" } : {}), hooks: [{ type: "command", command, timeout: 30 }] };
+      const group = { ...(check.event === "PreToolUse" ? { matcher: check.matcher ?? "Bash" } : {}), hooks: [{ type: "command", command, timeout: 30 }] };
       return { event: check.event, group, command, definitionSha256: hash(JSON.stringify(group)) };
     });
     // hooks.json may have committed before settings failed. Recover only this exact complete bundle.
@@ -286,15 +311,16 @@ export class EchoHookPackageManager {
   }); }
   async configForNew(cwd: string) {
     const settings = await this.#settings();
-    const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: 1, engineVersion: "0.160.0" } : undefined;
+    const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: (await this.#package(settings.selectedSha256)).adapterVersion, engineVersion: "0.160.0" } : undefined;
     return this.configForBinding(binding, cwd);
   }
   async validateBinding(binding: EchoHookBinding, cwd: string): Promise<void> {
-    if (binding.adapterVersion !== 1 || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
+    if (![1, 2].includes(binding.adapterVersion) || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
     if (!path.isAbsolute(cwd) || cwd.includes("\0") || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
-    await this.#package(binding.sha256);
+    const manifest = await this.#package(binding.sha256);
+    if (manifest.adapterVersion !== binding.adapterVersion) throw new Error("会话运行包版本不支持");
     const settings = await this.#settings();
-    if (settings.owned.filter(owned => owned.sha256 === binding.sha256).length !== checks.length) throw new Error("绑定运行包注册缺失");
+    if (settings.owned.filter(owned => owned.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
     this.#verifyOwned(JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString()), settings);
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
   }
@@ -302,10 +328,11 @@ export class EchoHookPackageManager {
     const settings = await this.#settings();
     if (!settings.owned.length && !binding) return { config: {} };
     if (binding) {
-      if (binding.adapterVersion !== 1 || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
-      await this.#package(binding.sha256);
+      if (![1, 2].includes(binding.adapterVersion) || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
+      const manifest = await this.#package(binding.sha256);
+      if (manifest.adapterVersion !== binding.adapterVersion) throw new Error("会话运行包版本不支持");
       const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
-      if (settings.owned.filter(o => o.sha256 === binding.sha256).length !== checks.length) throw new Error("绑定运行包注册缺失");
+      if (settings.owned.filter(o => o.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
     }
     if (!path.isAbsolute(cwd) || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
     const client = await this.#client(), target = path.join(this.managedHome, "hooks.json"), tree = JSON.parse((await read(target)).toString());

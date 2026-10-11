@@ -51,7 +51,10 @@ test("Echo API沿session和origin gate，只显式读取固定来源，错误不
   assert.equal((await req("read-source", "POST", { path: "/arbitrary" })).status, 400);
   await fs.mkdir(path.dirname(manager.sourcePath), { recursive: true }); await fs.writeFile(manager.sourcePath, "# 一、通用核（双端共用）\n原文\n# 二、Codex 端机制层\n桌面\n");
   const read = await req("read-source", "POST", {}); assert.equal(read.status, 200); const selected = await read.json(); assert.equal(selected.enabled, false);
+  assert.equal(selected.scope, "codex-rules");
   assert.equal((await req("enabled", "PUT", { enabled: true })).status, 200);
+  const bound = (await manager.instructionsForNew())!;
+  assert.equal(bound.binding.adapterVersion, 2); assert.match(bound.developerInstructions, /\n桌面\n/);
   const pack = await req(`package/${selected.snapshot.sha256}`); assert.equal(pack.status, 200); assert.match((await pack.json()).content, /桌面/);
   const check = await req("check-source", "POST", {}); assert.equal(check.status, 200); assert.equal((await check.json()).changed, false);
   assert.equal((await req("package/not-a-sha")).status, 400);

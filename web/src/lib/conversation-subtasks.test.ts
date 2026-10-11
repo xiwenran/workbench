@@ -27,3 +27,12 @@ test("正文归属严格核对 ID 和父线程，跨工作目录不影响真实�
   assert.equal(verifiedSubtask({ id: "child", parentThreadId: "other", source }, "child", "parent"), false);
   assert.equal(verifiedSubtask({ id: "child", parentThreadId: "parent", source: { subAgent: { thread_spawn: { parent_thread_id: "other" } } } }, "child", "parent"), false);
 });
+
+test("宿主管理任务采用自身父子绑定，原生来源不伪造，后续真实状态覆盖", () => {
+  const item = { id: "tuyan-host:task", type: "hostTask", agentThreadId: "child", status: "running", name: "整理资料" };
+  const tasks = conversationSubtasks([{ key: "host", turnId: "parent-turn", item }, { key: "updated", turnId: "parent-turn", item: { ...item, status: "completed" } }]);
+  assert.deepEqual(tasks.get("child"), { id: "child", name: "整理资料", status: "completed", entryKey: "host" });
+  const thread = { id: "child", tuyanHostTask: { kind: "tuyan-host", taskId: "task", parentThreadId: "parent" } };
+  assert.equal(verifiedSubtask(thread, "child", "parent"), true);
+  assert.equal(verifiedSubtask(thread, "child", "other"), false);
+});

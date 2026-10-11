@@ -52,8 +52,29 @@ def main():
     if event.get("hook_event_name") != check["event"]:
         raise ValueError("native event mismatch")
     if check["event"] == "PreToolUse":
-        if event.get("tool_name") != "Bash" or not isinstance(event.get("tool_input"), dict) or not isinstance(event["tool_input"].get("command"), str):
-            raise ValueError("native Bash command required")
+        name, value = event.get("tool_name"), event.get("tool_input")
+        if not isinstance(value, dict):
+            raise ValueError("native tool arguments required")
+        if manifest.get("adapterVersion") == 2 and name == "collaborationspawn_agent" and check_id == "self-claim":
+            # Codex 0.160.0 真机输入中的命名空间名称；保留原名，仅映射同一工具。
+            event["tuyan_native_tool_name"] = name
+            event["tool_name"] = name = "spawn_agent"
+        if name == "Bash":
+            if not isinstance(value.get("command"), str):
+                raise ValueError("native Bash command required")
+        elif manifest.get("adapterVersion") == 2 and name == "apply_patch" and check_id in ("cross-project", "skill-entry", "self-claim", "capture"):
+            patch = value.get("command")
+            if not isinstance(patch, str) or not patch.startswith("*** Begin Patch\n") or not patch.rstrip().endswith("*** End Patch"):
+                raise ValueError("native complete patch command required")
+            if "patch" in value and value["patch"] != patch:
+                raise ValueError("conflicting native patch fields")
+            # 原捕获脚本使用 patch 字段；实际执行仍使用原生 command 原文。
+            event["tool_input"] = {**value, "patch": patch}
+        elif manifest.get("adapterVersion") == 2 and name == "spawn_agent" and check_id == "self-claim":
+            if not isinstance(value.get("message", value.get("prompt")), str):
+                raise ValueError("native subagent task required")
+        else:
+            raise ValueError("native tool outside bound check coverage")
     if check["event"] == "UserPromptSubmit" and not isinstance(event.get("prompt"), str):
         raise ValueError("native prompt required")
     if check["event"] != "UserPromptSubmit":

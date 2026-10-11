@@ -23,6 +23,11 @@ await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.t
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
 await build({ ...options, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const resourceRoot = path.join(runtime, "resources");
+await fs.mkdir(path.join(resourceRoot, "wechat"), { recursive: true });
+await build({ ...options, entryPoints: [path.join(root, "server/src/wechat-worker.ts")], outfile: path.join(resourceRoot, "wechat/worker.mjs"), format: "esm" });
+await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/LICENSE.txt"), path.join(resourceRoot, "wechat/LICENSE.txt"));
+await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/qr/LICENSE.txt"), path.join(resourceRoot, "wechat/QR-LICENSE.txt"));
+await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/source.json"), path.join(resourceRoot, "wechat/source.json"));
 // 仅随应用发布静态适配器；本机 Echo 私有来源由用户在设置中显式导入。
 const echoResourceRoot = path.join(resourceRoot, "echo");
 await fs.mkdir(echoResourceRoot, { recursive: true });

@@ -17,9 +17,10 @@ import { ConversationDataSettings } from "../ConversationDataSettings.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { GitHubRepositoryPanel } from "../GitHubRepositoryPanel.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
+import { WechatSettings } from "../WechatSettings.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat";
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
@@ -27,6 +28,7 @@ const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: str
   { id: "knowledge", icon: "📚", name: "知识库", desc: "飞书与 Obsidian 的连接、规则和新建" },
   { id: "data", icon: "", name: "会话与数据", desc: "独立保存与主动导入" },
   { id: "connections", icon: "", name: "外部连接", desc: "应用、工具、GitHub 与飞书" },
+  { id: "wechat", icon: "💬", name: "微信", desc: "独立绑定图言会话" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
   { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" }
@@ -198,6 +200,8 @@ export function SettingsModule(props: {
               ...props.workspaceDirectories.filter((directory) => directory.status === "available").map((directory) => [directory.cwd, { cwd: directory.cwd, name: directory.name }] as const),
               ...(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => [project.path, { cwd: project.path, name: project.name }] as const)
             ]).values())} />
+          ) : navSection === "wechat" ? (
+            <WechatSettings />
           ) : navSection === "knowledge" ? (
             <KnowledgeSettings />
           ) : navSection === "data" ? (

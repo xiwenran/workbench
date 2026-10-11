@@ -37,12 +37,12 @@ export function ConversationSubtaskViewer({ childId, parentId, parentCwd, onOpen
         setTurns([]); setCursor(null); setReadAt(""); setUnverified(true); return;
       }
       setUnverified(false);
-      setName(typeof page.thread.agentNickname === "string" ? page.thread.agentNickname : "");
+      setName(page.link?.hostTask?.name ?? (typeof page.thread.agentNickname === "string" ? page.thread.agentNickname : ""));
       setTurns((previous) => older ? [...page.turns, ...previous.filter((turn) => !page.turns.some((next) => next.id === turn.id))] : page.turns);
       setCursor(page.nextCursor);
       setReadAt(new Date().toLocaleTimeString());
       setRevision(current);
-      setCanOpen(Boolean(onOpen && parentCwd && page.thread.cwd === parentCwd));
+      setCanOpen(Boolean(!page.link?.hostTask && onOpen && parentCwd && page.thread.cwd === parentCwd));
       if (!older) {
         closeEvents.current?.();
         setLive((state) => state.epoch === page.eventEpoch && state.lastSequence > page.eventCursor

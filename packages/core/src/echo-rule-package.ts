@@ -4,18 +4,35 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 
-export interface EchoBinding { sha256: string; adapterVersion: 1; scope: "common-kernel" }
+export type EchoRuleScope = "common-kernel" | "codex-rules";
+export type EchoBinding =
+  | { sha256: string; adapterVersion: 1; scope: "common-kernel" }
+  | { sha256: string; adapterVersion: 2; scope: "codex-rules" };
 export interface EchoRulePackageMetadata {
   adapterVersion: 1; sourcePath: string; sha256: string; bytes: number; readAt: string;
   scope: "common-kernel";
   sections: { commonKernel: { startByte: number; endByte: number }; desktopMechanism: { startByte: number; endByte: number } };
 }
 export interface EchoRulePackage extends EchoRulePackageMetadata { content: string; commonKernel: string }
-export interface EchoRuleStatus { enabled: boolean; sourcePath: string; snapshot: EchoRulePackageMetadata | null; error?: string }
+export interface EchoRuleStatus { enabled: boolean; sourcePath: string; snapshot: EchoRulePackageMetadata | null; scope?: EchoRuleScope; error?: string }
 export interface EchoRuleSourceCheck { sourcePath: string; sha256: string; bytes: number; changed: boolean; snapshotSha256: string | null }
 export class EchoRulePackageError extends Error {}
 const MAX_BYTES = 256 * 1024;
 const PREFIX = "图言运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表图言能力；项目 AGENTS 仍由引擎原生读取。\n\n";
+const CODEX_RULES_PREFIX = "以下为固定版本的完整 Echo Codex 规则，包括通用核与 Codex 端机制层。图言使用独立内置引擎与会话目录；项目 AGENTS 仍由引擎原生读取。\n\n";
+const CODEX_RULES_ENVIRONMENT = `\n\n# 图言执行环境说明（适配版本 2）
+
+以上规则条文完整保留，执行时依据当前引擎实际公布的工具与已加载 Skill。命令、文件操作、任务内子代理使用本会话真实工具；Codex 桌面 UI、独立桌面任务及跨端桥工具只有在本会话实际提供时才可调用。缺失工具或依赖时明确说明，不虚构调用、不把任务内子代理冒充独立桌面任务。
+
+需要现行事项时先按 Echo read-current 入口取得当前索引，再定点读明确事项。工作流程先读取实际 Skill 及其必要引用；技能发现或规则加载不代表依赖可用、流程完成或 Hook 覆盖。
+
+Obsidian 写入由用户在消息中明确提出。按原捕获流程确定分类、关联、目标与预览，取得相应授权后执行受控写入并读回；不因普通回复、项目变化或收尾自动写入。已有同范围授权按原规则持续有效。
+
+电脑 Codex 会话、插件和运行状态与图言隔离；只有用户主动导入的副本进入图言。微信桥只有实际连接并绑定当前图言会话后才构成入口，未连接时不得声称可收发。额度与本地用量分别依据真实来源。
+
+操作检查以实际绑定的 Hook 包与本次触发结果为准；审计、提醒、注册和配置不等于机械拦截。安全边界、范围核对与最终验收仍须按规则执行。
+`;
+type RuleSettings = { enabled: boolean; snapshotSha256: string | null; ruleScope?: "codex-rules" };
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 function fail(message: string): never { throw new EchoRulePackageError(message); }
 function sections(content: string): EchoRulePackageMetadata["sections"] {
@@ -47,15 +64,15 @@ export class EchoRulePackageManager {
     this.#packages = path.join(appDataDir, "echo-rule-packages");
     this.#settings = path.join(appDataDir, "echo-rule-settings.json");
   }
-  async #state(): Promise<{ enabled: boolean; snapshotSha256: string | null }> {
+  async #state(): Promise<RuleSettings> {
     let value: unknown;
     try { value = JSON.parse(await fs.readFile(this.#settings, "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { enabled: false, snapshotSha256: null }; fail("Echo 配置损坏，无法确认已选版本"); }
     const state = value as Record<string, unknown>;
-    if (!state || typeof state.enabled !== "boolean" || !(state.snapshotSha256 === null || typeof state.snapshotSha256 === "string" && /^[a-f0-9]{64}$/.test(state.snapshotSha256))) fail("Echo 配置损坏，无法确认已选版本");
-    return state as { enabled: boolean; snapshotSha256: string | null };
+    if (!state || typeof state.enabled !== "boolean" || !(state.snapshotSha256 === null || typeof state.snapshotSha256 === "string" && /^[a-f0-9]{64}$/.test(state.snapshotSha256)) || !(state.ruleScope === undefined || state.ruleScope === "codex-rules")) fail("Echo 配置损坏，无法确认已选版本");
+    return state as RuleSettings;
   }
-  async #writeState(state: { enabled: boolean; snapshotSha256: string | null }) {
+  async #writeState(state: RuleSettings) {
     await fs.mkdir(path.dirname(this.#settings), { recursive: true });
     const temp = `${this.#settings}.${randomUUID()}.tmp`;
     await fs.writeFile(temp, JSON.stringify(state), { mode: 0o600 }); await fs.rename(temp, this.#settings);
@@ -98,12 +115,13 @@ export class EchoRulePackageManager {
     try {
       const state = await this.#state();
       enabled = state.enabled;
-      return { enabled: state.enabled, sourcePath: this.sourcePath, snapshot: state.snapshotSha256 ? metadata(await this.readPackage(state.snapshotSha256)) : null };
+      return { enabled: state.enabled, sourcePath: this.sourcePath, scope: state.ruleScope ?? "common-kernel", snapshot: state.snapshotSha256 ? metadata(await this.readPackage(state.snapshotSha256)) : null };
     } catch (error) {
       return { enabled, sourcePath: this.sourcePath, snapshot: null, error: (error as Error).message };
     }
   }
-  readSource(): Promise<EchoRuleStatus> { return this.#serialize(async () => {
+  readSource(scope: EchoRuleScope = "common-kernel"): Promise<EchoRuleStatus> { return this.#serialize(async () => {
+    if (scope !== "common-kernel" && scope !== "codex-rules") fail("Echo 加载范围无效");
     const bytes = await this.#readSourceBytes(); const content = bytes.toString("utf8");
     if (!Buffer.from(content).equals(bytes)) fail("Echo 来源不是有效 UTF-8 文本");
     const boundaries = sections(content); const hash = sha(bytes);
@@ -111,7 +129,7 @@ export class EchoRulePackageManager {
     await fs.mkdir(this.#packages, { recursive: true });
     try { await fs.writeFile(path.join(this.#packages, `${hash}.json`), JSON.stringify(pack), { flag: "wx", mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; await this.readPackage(hash); }
-    const state = await this.#state(); await this.#writeState({ enabled: state.enabled, snapshotSha256: hash }); return this.status();
+    const state = await this.#state(); await this.#writeState({ enabled: state.enabled, snapshotSha256: hash, ...(scope === "codex-rules" ? { ruleScope: scope } : {}) }); return this.status();
   }); }
   async checkSource(): Promise<EchoRuleSourceCheck> {
     const bytes = await this.#readSourceBytes(); const state = await this.#state(); const hash = sha(bytes);
@@ -126,10 +144,15 @@ export class EchoRulePackageManager {
   async instructionsForNew(): Promise<{ binding: EchoBinding; developerInstructions: string } | undefined> {
     const state = await this.#state(); if (!state.enabled) return undefined;
     if (!state.snapshotSha256) fail("已启用 Echo 但缺少版本包，拒绝创建无规则会话");
-    return this.instructionsForBinding({ sha256: state.snapshotSha256, adapterVersion: 1, scope: "common-kernel" });
+    return this.instructionsForBinding(state.ruleScope === "codex-rules"
+      ? { sha256: state.snapshotSha256, adapterVersion: 2, scope: "codex-rules" }
+      : { sha256: state.snapshotSha256, adapterVersion: 1, scope: "common-kernel" });
   }
   async instructionsForBinding(binding: EchoBinding) {
-    if (binding.adapterVersion !== 1 || binding.scope !== "common-kernel") fail("会话 Echo 版本关联无效");
-    const pack = await this.readPackage(binding.sha256); return { binding, developerInstructions: PREFIX + pack.commonKernel };
+    if (!binding || !((binding.adapterVersion === 1 && binding.scope === "common-kernel") || (binding.adapterVersion === 2 && binding.scope === "codex-rules"))) fail("会话 Echo 版本关联无效");
+    const pack = await this.readPackage(binding.sha256);
+    return { binding, developerInstructions: binding.scope === "codex-rules"
+      ? CODEX_RULES_PREFIX + pack.content + CODEX_RULES_ENVIRONMENT
+      : PREFIX + pack.commonKernel };
   }
 }

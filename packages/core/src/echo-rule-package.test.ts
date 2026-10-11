@@ -47,3 +47,36 @@ test("Echo 来源拒绝符号链接和固定根以外的config路径", async () 
   await fs.rename(f.source, f.source + ".original"); await fs.symlink(other, f.source); await assert.rejects(f.manager.readSource(), /边界/);
   const g = await fixture(); await fs.rename(g.source, g.source + ".original"); await fs.symlink(g.source + ".original", g.source); await assert.rejects(g.manager.readSource(), /边界|无法读取/);
 });
+test("完整 Codex 规则绑定保留原文与机制，旧会话不随加载范围变化", async () => {
+  const f = await fixture();
+  await f.manager.readSource(); await f.manager.setEnabled(true);
+  const legacy = (await f.manager.instructionsForNew())!;
+  assert.equal(legacy.binding.adapterVersion, 1);
+  assert.doesNotMatch(legacy.developerInstructions, /桌面约定/);
+  const selected = await f.manager.readSource("codex-rules");
+  assert.equal(selected.scope, "codex-rules");
+  assert.equal(selected.snapshot!.sha256, legacy.binding.sha256);
+  const full = (await f.manager.instructionsForNew())!;
+  assert.deepEqual(full.binding, { sha256: legacy.binding.sha256, adapterVersion: 2, scope: "codex-rules" });
+  assert.ok(full.developerInstructions.includes(echoFixtureContent));
+  assert.match(full.developerInstructions, /写入由用户在消息中明确提出/);
+  assert.match(full.developerInstructions, /当前引擎实际公布的工具/);
+  assert.deepEqual(await f.manager.instructionsForBinding(legacy.binding), legacy);
+  const reopened = new EchoRulePackageManager(f.appData, f.home);
+  assert.deepEqual(await reopened.instructionsForNew(), full);
+  await reopened.setEnabled(false);
+  assert.equal(await reopened.instructionsForNew(), undefined);
+  assert.deepEqual(await reopened.instructionsForBinding(full.binding), full);
+  assert.equal(await fs.readFile(f.source, "utf8"), echoFixtureContent);
+});
+test("完整绑定拒绝不匹配的版本范围，来源更新不改变已绑定完整原文", async () => {
+  const f = await fixture(); await f.manager.readSource("codex-rules"); await f.manager.setEnabled(true);
+  const full = (await f.manager.instructionsForNew())!;
+  await assert.rejects(f.manager.instructionsForBinding({ ...full.binding, adapterVersion: 1 } as never), /版本关联无效/);
+  await assert.rejects(f.manager.instructionsForBinding({ ...full.binding, scope: "common-kernel" } as never), /版本关联无效/);
+  await fs.appendFile(f.source, "来源已更新\n"); await f.manager.readSource("codex-rules");
+  assert.notEqual((await f.manager.instructionsForNew())!.binding.sha256, full.binding.sha256);
+  assert.deepEqual(await f.manager.instructionsForBinding(full.binding), full);
+  await fs.writeFile(path.join(f.appData, "echo-rule-settings.json"), JSON.stringify({ enabled: true, snapshotSha256: full.binding.sha256, ruleScope: "unknown" }));
+  await assert.rejects(f.manager.instructionsForNew(), /配置损坏/);
+});

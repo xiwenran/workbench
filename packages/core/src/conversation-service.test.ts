@@ -929,7 +929,61 @@ test("Echo 新会话仅启用时传developerInstructions，重启续接固定旧
   assert.equal(client.calls.findLast((call) => call.method === "thread/resume")!.params.developerInstructions, instruction);
   assert.equal(client.calls.findLast((call) => call.method === "turn/start")!.params.developerInstructions, undefined);
   const old = new ConversationService(path.join(root, "unbound"), client as unknown as CodexConversationClient, undefined, { echoRulePackages: manager });
-  await old.startTurn("old-unbound", { text: "旧会话" }); assert.deepEqual(client.calls.findLast((call) => call.method === "thread/resume")!.params, { threadId: "old-unbound" });
+  await old.startTurn("old-unbound", { text: "旧会话" });
+  const unboundResume = client.calls.findLast((call) => call.method === "thread/resume")!.params;
+  assert.equal(unboundResume.threadId, "old-unbound"); assert.equal(unboundResume.developerInstructions, undefined);
+});
+
+test("完整 Echo 新建与冷续接保留机制条文和版本范围", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-full-echo-thread-"));
+  const { manager, source } = await conversationEchoFixture(root);
+  await manager.readSource("codex-rules"); await manager.setEnabled(true);
+  const client = new FakeClient(); client.cwd = root;
+  const options = { echoRulePackages: manager };
+  const service = new ConversationService(path.join(root, "appData"), client as unknown as CodexConversationClient, undefined, options);
+  const result = await service.start({ cwd: root });
+  assert.equal(result.link.echo?.adapterVersion, 2); assert.equal(result.link.echo?.scope, "codex-rules");
+  const instructions = client.calls.findLast(call => call.method === "thread/start")!.params.developerInstructions;
+  assert.match(String(instructions), /\n桌面规则/);
+  await fs.appendFile(source, "新机制\n"); await manager.readSource("codex-rules");
+  const reopened = new ConversationService(path.join(root, "appData"), client as unknown as CodexConversationClient, undefined, options);
+  await reopened.startTurn(result.thread.id, { text: "继续" });
+  assert.equal(client.calls.findLast(call => call.method === "thread/resume")!.params.developerInstructions, instructions);
+  assert.equal(client.calls.findLast(call => call.method === "turn/start")!.params.developerInstructions, undefined);
+  assert.doesNotMatch(String(instructions), /新机制/);
+});
+
+test("微信结果只读指定已结束回合，保留完整公开正文与本轮内容项目图片，不泄露推理或旧图", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-wechat-results-")));
+  const cwd = path.join(root, "runtime"), project = path.join(root, "content"), appData = path.join(root, "app");
+  await fs.mkdir(cwd); await fs.mkdir(project); await fs.mkdir(appData);
+  const old = path.join(project, "old.png"), current = path.join(project, "current.png"), document = path.join(project, "result.pdf");
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=", "base64");
+  await fs.writeFile(old, bytes); await fs.writeFile(current, bytes); await fs.writeFile(document, "fixture PDF");
+  await fs.writeFile(path.join(appData, "codex-managed-conversation-links.json"), JSON.stringify([{ threadId: "thread-1", cwd, projectId: "content-1", createdAt: "2026-10-11", artifactPaths: [old, current, document] }]));
+  const client = new FakeClient(); client.cwd = cwd;
+  const text = "完整公开正文".repeat(700);
+  client.pageTurns = [{ id: "old-turn", status: "completed", items: [] }, { id: "wanted-turn", status: "completed", items: [
+    { id: "private", type: "reasoning", text: "PRIVATE_REASONING" },
+    { id: "commentary", type: "agentMessage", phase: "commentary", text: "执行过程" },
+    { id: "answer", type: "agentMessage", phase: "final_answer", text },
+    { id: "image", type: "imageGeneration", result: bytes.toString("base64") }
+  ] }];
+  const workbench = { getProject: async (id: string) => { assert.equal(id, "content-1"); return { path: project }; } } as unknown as WorkbenchService;
+  const service = new ConversationService(appData, client as unknown as CodexConversationClient, workbench, { namespace: "codex-managed" });
+  const result = await service.readBridgeTurnResult("thread-1", "wanted-turn", [old]);
+  assert.equal(result.text, text); assert.doesNotMatch(result.text, /PRIVATE_REASONING|执行过程/);
+  assert.equal(result.images.length, 1); assert.deepEqual(result.images[0]!.bytes, bytes);
+  assert.deepEqual(result.artifacts, [{ path: document, kind: "file" }]);
+  assert.ok(client.calls.some(call => call.method === "thread/read" && call.params.includeTurns === false));
+  assert.ok(client.calls.some(call => call.method === "thread/turns/list" && call.params.itemsView === "full"));
+  client.pageTurns[1]!.status = "inProgress";
+  await assert.rejects(service.readBridgeTurnResult("thread-1", "wanted-turn", [old]), /尚未结束/);
+  await assert.rejects(service.readBridgeTurnResult("unowned", "wanted-turn", []), /关联无效/);
+  client.pageTurns[1]!.status = "completed";
+  client.pageTurns[1]!.items[3] = { id: "unsafe", type: "imageGeneration", savedPath: path.join(root, "outside.png") };
+  await fs.writeFile(path.join(root, "outside.png"), bytes);
+  await assert.rejects(service.readBridgeTurnResult("thread-1", "wanted-turn", [old]), /不属于/);
 });
 
 test("Echo 来源导入fork绑定当前版本，版本损坏拒绝start与resume，不发送turn", async () => {

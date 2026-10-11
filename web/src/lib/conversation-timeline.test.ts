@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "./conversation-timeline.js";
 
+test("宿主任务使用独立事件，刷新保留状态且更新已保存任务卡", () => {
+  const item = { id: "tuyan-host:task", type: "hostTask", name: "核对", agentThreadId: "child", status: "running" };
+  const stored = [{ id: "turn", status: "completed", items: [item] }];
+  const live = applyTimelineEvent(emptyLiveTimeline(), { method: "conversation/hostTaskUpdated", params: { threadId: "parent", turnId: "turn", item: { ...item, status: "completed" } }, eventId: "host:1", sequence: 1 });
+  assert.equal(timelineEntries(stored, live)[0]!.item.status, "completed");
+  assert.equal(retainLiveChecks(live, "host", 1).items[item.id].status, "completed");
+  assert.equal(timelineItemText(item), "核对\nchild");
+});
+
 test("native hook run frames merge terminal results, replay, thread identity and null turns", () => {
   // Native 0.160.0 synthetic notification shape; only fixture paths and ids normalized.
   const run = { id: "pre-tool-use:fixture:exec", eventName: "preToolUse", handlerType: "command", executionMode: "sync",

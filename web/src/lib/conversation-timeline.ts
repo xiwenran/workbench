@@ -17,7 +17,7 @@ const LIVE_CHECK_LIMIT = 100;
 
 /** Native history has no hook runs; retain only actually received checks when replacing live snapshots. */
 export function retainLiveChecks(state: LiveTimeline, epoch: string, cursor = -1): LiveTimeline {
-  const order = state.order.filter((id) => state.items[id]?.type === "hookRun").slice(-LIVE_CHECK_LIMIT);
+  const order = state.order.filter((id) => ["hookRun", "hostTask"].includes(state.items[id]?.type ?? "")).slice(-LIVE_CHECK_LIMIT);
   return { ...emptyLiveTimeline(), order, items: Object.fromEntries(order.map((id) => [id, state.items[id]])),
     completed: Object.fromEntries(order.filter((id) => state.completed[id]).map((id) => [id, true])), epoch, lastSequence: cursor,
     nextHookInstance: state.nextHookInstance };
@@ -116,7 +116,9 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   const incoming = record(event.params.item) as TimelineItem;
   let next: TimelineItem | undefined;
   let completed = base.completed;
-  if (event.method === "hook/started" || event.method === "hook/completed") {
+  if (event.method === "conversation/hostTaskUpdated") {
+    if (incoming.type === "hostTask") next = { ...incoming, turnId: event.params.turnId, threadId: event.params.threadId };
+  } else if (event.method === "hook/started" || event.method === "hook/completed") {
     const run = record(event.params.run);
     const basis = hookBasis(event);
     const lateOrNewStart = event.method === "hook/started" && base.order.some((key) => base.items[key]?.hookBasis === basis && base.completed[key]);
@@ -174,8 +176,9 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
           for (const id of live.order) if (live.items[id]?.type === "reasoning" && live.items[id]?.id === item.id && live.items[id]?.turnId === turn.id) storedIds.add(id);
         }
       }
-      entries.push({ key, turnId: turn.id, turnStatus: turn.status, item: item.type === "contextCompaction"
-        ? { ...item, status: ["failed", "interrupted"].includes(turn.status ?? "") ? turn.status : turn.status === "completed" ? "completed" : "inProgress" } : item });
+      const currentHost = item.type === "hostTask" && item.id ? live.items[item.id] : undefined;
+      entries.push({ key, turnId: turn.id, turnStatus: turn.status, item: currentHost ?? (item.type === "contextCompaction"
+        ? { ...item, status: ["failed", "interrupted"].includes(turn.status ?? "") ? turn.status : turn.status === "completed" ? "completed" : "inProgress" } : item) });
     });
     if (Array.isArray(turn.plan)) {
       storedIds.add(`${turn.id}:turn/plan/updated`);
@@ -195,6 +198,7 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
 }
 
 export function timelineItemText(item: TimelineItem): string {
+  if (item.type === "hostTask") return [string(item.name), string(item.error), string(item.agentThreadId)].filter(Boolean).join("\n");
   if (item.type === "hookRun") {
     const entries = Array.isArray(item.entries) ? item.entries : [];
     const association = item.hookAssociation === "unmatchedCompletion" ? "未关联：未收到唯一对应的开始记录，保留本次结束原文。"
