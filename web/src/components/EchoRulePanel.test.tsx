@@ -25,7 +25,8 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
   echoApi.checkMatrix = async () => ({ state: "attention", checkedRules: 1, issues: ["来源审计接线差异"], sources: [], coverage: "matrix-routes-and-engineering-registration", relationshipChecks: ["session-state", "subagent-dispatch", "review", "roundtable", "obsidian-capture", "sync-triggers"].map(id => ({ id, state: "passed", detail: "基础核对通过" })), routeConfig: { state: "passed", approvedArticles: 6, mappings: 21, zones: 34, targetVerification: "not_checked", issues: [] }, engineeringChecks: [{ id: "role-sources", state: "passed", detail: "通过" }, { id: "stop-registration", state: "attention", detail: "来源审计接线差异" }] });
   echoApi.checkHookSource = async () => ({ selectedSha256: hash, changed: false, files: [] });
   const checkMatrix = echoApi.checkMatrix;
-  echoApi.checkMatrix = async () => ({ ...await checkMatrix(), issues: ["来源审计接线差异", "83 个旧章节声明未在固定来源中定位"], workflowChecks: [{ id: "bounded-review", state: "attention", detail: "审查收口关系差异" }], registryConfig: { projects: 24, activeProjects: 13, skills: 40, codexSkills: 37, model: "gpt-6.1-sol", effort: "medium", activeRules: 80, checkedPointers: 154, missingPointers: 83, unverifiedReferences: 64, targetVerification: "not_checked", checks: [{ id: "active-rule-pointers", state: "attention", detail: "83 个旧章节声明未在固定来源中定位" }] } });
+  const policyChecks = [{ id: "model-manual-authorization", state: "passed" as const, detail: "通过" }, { id: "capture-key-boundary", state: "attention" as const, detail: "知识写入边界差异" }];
+  echoApi.checkMatrix = async () => ({ ...await checkMatrix(), policyChecks, issues: ["来源审计接线差异", "83 个旧章节声明未在固定来源中定位"], workflowChecks: [{ id: "bounded-review", state: "attention", detail: "审查收口关系差异" }], registryConfig: { projects: 24, activeProjects: 13, skills: 40, codexSkills: 37, model: "gpt-6.1-sol", effort: "medium", activeRules: 80, checkedPointers: 154, missingPointers: 83, unverifiedReferences: 64, targetVerification: "not_checked", checks: [{ id: "active-rule-pointers", state: "attention", detail: "83 个旧章节声明未在固定来源中定位" }] } });
   echoApi.setEnabled = async (enabled) => { calls.push(`enabled:${enabled}`); status = { ...status, enabled }; return status; };
   echoApi.package = async (value) => { calls.push(`package:${value}`); return pack; };
   const { window } = parseHTML("<html><body></body></html>");
@@ -78,6 +79,8 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     assert.match(host.textContent!, /10–60.*60–100/);
     await act(async () => button("检查来源更新").click());
     assert.match(host.textContent!, /机制引用基础核对：6／6 项通过/);
+    assert.match(host.textContent!, /规则边界核对：1／2 项通过/);
+    assert.match(host.textContent!, /仅核对来源声明，不授予模型或知识库写入权限/);
     assert.match(host.textContent!, /工程来源注册核对：1／2 项通过/);
     assert.match(host.textContent!, /来源注册不代表图言执行检查已触发/);
     assert.match(host.textContent!, /来源审计接线差异/);

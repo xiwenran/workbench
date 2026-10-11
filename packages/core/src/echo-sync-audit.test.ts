@@ -7,6 +7,20 @@ import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import type { CodexTurn } from "./conversation-types.js";
 const healthy = async () => ({ kernelConsistent: true, ruleSourceChanged: false, hookSourceChanged: false });
 const turn = (id: string, text: string): CodexTurn => ({ id, status: "completed", items: [{ id: "change", type: "fileChange", status: "completed", changes: [{ path: "/fixture/AGENTS.md" }] }, { id: "final", type: "agentMessage", phase: "final_answer", text }] });
+test("规则边界差异进入回合收尾且重开保持，不授予写入权限", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-policy-closeout-")));
+  const result = await new EchoSyncAuditService(data).audit("own", turn("policy", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "attention", checkedRules: 1, issues: ["授权声明缺项"], policyChecks: [{ state: "passed" }, { state: "attention" }] } }));
+  const check = result.checks.find(row => row.id === "policy-boundaries");
+  assert.equal(result.state, "attention"); assert.equal(check?.state, "attention");
+  assert.match(check?.detail ?? "", /1／2.*不授予模型或知识库写入权限/);
+  assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
+});
+test("完整来源及规则写入的九项收尾记录保存后可冷重开", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-policy-full-closeout-")));
+  const result = await new EchoSyncAuditService(data).audit("own", turn("policy-full", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "passed", checkedRules: 1, issues: [], relationshipChecks: [{ state: "passed" }], routeConfig: { state: "passed", mappings: 1, targetVerification: "not_checked" }, engineeringChecks: [{ state: "passed" }], workflowChecks: [{ state: "passed" }], policyChecks: [{ state: "passed" }], registryConfig: { missingPointers: 0, unverifiedReferences: 0, checks: [{ state: "passed" }] } } }));
+  assert.equal(result.checks.length, 9); assert.equal(result.state, "passed");
+  assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
+});
 test("矩阵差异进入回合核对且重开保持，缺失来源保持未核实", async () => {
   const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-matrix-closeout-"))); const service = new EchoSyncAuditService(data);
   const result = await service.audit("own", turn("matrix", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "attention", checkedRules: 1, issues: ["差异"] } }));

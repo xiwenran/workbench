@@ -6,20 +6,22 @@ import { spawn } from "node:child_process";
 import { engineeringFiles, engineeringExecutables, engineeringEvaluator } from "./echo-engineering-contract.js";
 import { workflowFiles, workflowEvaluator } from "./echo-workflow-contract.js";
 import { registryFiles, registryEvaluator } from "./echo-registry-contract.js";
+import { policyFiles, policyEvaluator, policyCheckIds } from "./echo-policy-contract.js";
 
 export interface EchoMatrixAudit {
   state: "passed" | "attention";
   checkedRules: number;
   issues: string[];
   sources: { path: string; sha256: string }[];
-  coverage: "matrix-validation" | "matrix-and-mechanism-links" | "matrix-mechanisms-and-route-config" | "matrix-routes-and-engineering-registration" | "matrix-routes-engineering-and-workflow" | "matrix-routes-workflow-and-registries";
+  coverage: "matrix-validation" | "matrix-and-mechanism-links" | "matrix-mechanisms-and-route-config" | "matrix-routes-and-engineering-registration" | "matrix-routes-engineering-and-workflow" | "matrix-routes-workflow-and-registries" | "matrix-routes-registries-and-policy";
+  policyChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   relationshipChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   routeConfig?: { state: "passed" | "attention"; approvedArticles: number; mappings: number; zones: number; targetVerification: "not_checked"; issues: string[] };
   engineeringChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   workflowChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   registryConfig?: { projects: number; activeProjects: number; skills: number; codexSkills: number; model: string | null; effort: string | null; activeRules: number; checkedPointers: number; missingPointers: number; unverifiedReferences: number; targetVerification: "not_checked"; checks: { id: string; state: "passed" | "attention"; detail: string }[] };
 }
-const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", "docs/obsidian-sync-map.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`), ...engineeringFiles, ...workflowFiles, ...registryFiles];
+const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", "docs/obsidian-sync-map.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`), ...engineeringFiles, ...workflowFiles, ...registryFiles, ...policyFiles];
 // 复用原矩阵 validation 的章节、指针、语义锚点与反向模式，不执行原工程检查脚本。
 const evaluator = String.raw`
 import json, re, sys, fnmatch, posixpath
@@ -186,7 +188,8 @@ issues.extend(route["issues"])
 ${engineeringEvaluator}
 ${workflowEvaluator}
 ${registryEvaluator}
-print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships, "routeConfig": route, "engineeringChecks": engineering, "workflowChecks": workflow, "registryConfig": registry}, ensure_ascii=False))
+${policyEvaluator}
+print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships, "routeConfig": route, "engineeringChecks": engineering, "workflowChecks": workflow, "registryConfig": registry, "policyChecks": policy}, ensure_ascii=False))
 `;
 async function readFixed(root: string, relative: string) {
   const target = path.join(root, relative);
@@ -223,6 +226,7 @@ function evaluate(input: string): Promise<Omit<EchoMatrixAudit, "state" | "cover
         if (!Array.isArray(result.relationshipChecks) || result.relationshipChecks.length !== 6 || result.relationshipChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 1024)) throw new Error();
         if (!Array.isArray(result.engineeringChecks) || result.engineeringChecks.length !== 7 || result.engineeringChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
         if (!Array.isArray(result.workflowChecks) || result.workflowChecks.length !== 6 || result.workflowChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
+        if (!Array.isArray(result.policyChecks) || result.policyChecks.length !== policyCheckIds.length || result.policyChecks.some((check: any, index: number) => !check || check.id !== policyCheckIds[index] || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
         const registry = result.registryConfig;
         if (!registry || registry.targetVerification !== "not_checked" || ["projects", "activeProjects", "skills", "codexSkills", "activeRules", "checkedPointers", "missingPointers", "unverifiedReferences"].some(key => !Number.isInteger(registry[key]) || registry[key] < 0 || registry[key] > 65536) || [registry.model, registry.effort].some(value => value !== null && (typeof value !== "string" || value.length > 128)) || !Array.isArray(registry.checks) || registry.checks.length !== 4 || registry.checks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
         const routes = result.routeConfig;
@@ -240,5 +244,5 @@ export async function auditEchoMatrix(root: string): Promise<EchoMatrixAudit> {
   const result = await evaluate(JSON.stringify({ data: Object.fromEntries(files.map((file, i) => [file, before[i]!.bytes.toString("utf8")])), executables: Object.fromEntries(engineeringExecutables.map(file => [file, before[files.indexOf(file)]!.executable])), vaultRoot: path.join(path.dirname(root), "Obsidian", "PersonalWiki") }));
   const after = await Promise.all(files.map(file => readFixed(root, file)));
   if (before.some((entry, i) => !entry.bytes.equals(after[i]!.bytes) || entry.executable !== after[i]!.executable)) throw new Error("规则矩阵核对期间来源变化");
-  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-routes-workflow-and-registries", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!.bytes).digest("hex") })) };
+  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-routes-registries-and-policy", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!.bytes).digest("hex") })) };
 }

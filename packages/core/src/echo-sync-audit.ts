@@ -9,7 +9,7 @@ export interface EchoSyncAudit {
   threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
   checks: { id: string; state: EchoAuditState; detail: string }[];
 }
-export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[]; registryConfig?: { missingPointers: number; unverifiedReferences: number; checks: { state: "passed" | "attention" }[] } } }
+export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[]; policyChecks?: { state: "passed" | "attention" }[]; registryConfig?: { missingPointers: number; unverifiedReferences: number; checks: { state: "passed" | "attention" }[] } } }
 const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
 const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
 
@@ -41,7 +41,7 @@ export class EchoSyncAuditService {
         const rows: unknown = JSON.parse(await handle.readFile("utf8"));
         if (!Array.isArray(rows) || rows.length > 64) throw new Error("同步审计记录结构无效");
         for (const row of rows) {
-          if (!row || Object.keys(row).sort().join(",") !== "checkedAt,checks,state,threadId,turnId" || typeof row.threadId !== "string" || row.threadId.length > 256 || typeof row.turnId !== "string" || row.turnId.length > 256 || typeof row.checkedAt !== "string" || !["passed", "attention", "unavailable"].includes(row.state) || !Array.isArray(row.checks) || row.checks.length > 8 || row.checks.some((check: any) => !check || Object.keys(check).sort().join(",") !== "detail,id,state" || typeof check.id !== "string" || check.id.length > 128 || typeof check.detail !== "string" || check.detail.length > 2000 || !["passed", "attention", "unavailable"].includes(check.state))) throw new Error("同步审计记录损坏");
+          if (!row || Object.keys(row).sort().join(",") !== "checkedAt,checks,state,threadId,turnId" || typeof row.threadId !== "string" || row.threadId.length > 256 || typeof row.turnId !== "string" || row.turnId.length > 256 || typeof row.checkedAt !== "string" || !["passed", "attention", "unavailable"].includes(row.state) || !Array.isArray(row.checks) || row.checks.length > 9 || row.checks.some((check: any) => !check || Object.keys(check).sort().join(",") !== "detail,id,state" || typeof check.id !== "string" || check.id.length > 128 || typeof check.detail !== "string" || check.detail.length > 2000 || !["passed", "attention", "unavailable"].includes(check.state))) throw new Error("同步审计记录损坏");
           this.records.set(row.threadId, row);
         }
       } finally { await handle.close(); }
@@ -72,6 +72,10 @@ export class EchoSyncAuditService {
         if (actual.matrix?.workflowChecks) {
           const groups = actual.matrix.workflowChecks;
           checks.push({ id: "workflow-relations", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `流程关系核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；不代表全部执行流程已验收` });
+        }
+        if (actual.matrix?.policyChecks) {
+          const groups = actual.matrix.policyChecks;
+          checks.push({ id: "policy-boundaries", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `规则边界核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；仅核对来源声明，不授予模型或知识库写入权限` });
         }
         if (actual.matrix?.registryConfig) {
           const registry = actual.matrix.registryConfig;

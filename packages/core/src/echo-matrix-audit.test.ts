@@ -26,6 +26,8 @@ const matrix = `rules:
   - id: ECHO-MODEL-001
     codex:
       prompt_templates: [.codex/agent-prompts/echo-worker.md]
+  - id: ECHO-GIT-003
+    canonical_summary: 未提交改动归属
   - id: ECHO-CODEX-STOP-AUDIT-001
     sync_policy: codex_primary
     codex:
@@ -76,17 +78,49 @@ async function fixture() {
   await fs.mkdir(path.join(root, "scripts/echo-bridge"));
   await fs.writeFile(path.join(root, "scripts/echo-bridge/bridge_mcp.py"), 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nraise RuntimeError("source must not execute")\n');
   await fs.writeFile(path.join(root, "scripts/echo-bridge/mcp_selftest.py"), 'DESKTOP_INTAKE_MODEL = "gpt-6.1-sol"\n');
+  const keyBoundary = "~/.config/anthropic-key post-commit 不能代替会话内 Obsidian 主路径";
+  for (const file of ["config/AGENTS.md", "config/CLAUDE.md", "config/rule-sync-matrix.yml"]) await fs.appendFile(path.join(root, file), file.endsWith(".yml") ? '\n# 硬拦 ' + keyBoundary + '\n' : '\n硬拦 ' + keyBoundary + '\n未提交改动 git diff --cached --name-only\n');
+  await fs.appendFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), '\n软提醒 硬拦\n');
+  await fs.writeFile(path.join(root, "scripts/shared/stop-rule-sync-check.sh"), '#!/bin/sh\n# ' + keyBoundary + '\nexit 93\n');
+  await fs.mkdir(path.join(root, ".echo/mailbox"), { recursive: true });
+  await fs.writeFile(path.join(root, ".echo/mailbox/TASK_TEMPLATE.md"), '- 目标档位：不指定，例如 Terra／medium\n- model: 不指定，例如 gpt-5.6-terra\n- reasoning_effort: 不指定，例如 medium\n允许的目标二元组 Luna／low Terra／medium／high／xhigh Sol／medium\nSol／high+ 须注明真实用户授权例外\n不能替代上述三个必填字段\n');
+  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\n### 0.1 Codex 桌面端两通道选择\n按已批准目标派发。\n\n## 4. 后台任务的并行派发\n人工合同门禁，Hook 不能从派单正文证明授权\n不自行判断模型能力不足或升级\n\n### 11.1 三档强度判断\n按当前范围判断。\n');
   return root;
 }
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 28); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6);
+  const matrixBefore = await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8");
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 4);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [] });
-  assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrix);
+  assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrixBefore);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
   await fs.writeFile(agents, (await fs.readFile(agents, "utf8")).replace("对应流程", "指针缺失"));
   await fs.writeFile(skill, (await fs.readFile(skill, "utf8")).replace("明确授权", "擅自扩大"));
   const failed = await auditEchoMatrix(root); assert.equal(failed.state, "attention"); assert.equal(failed.issues.length, 3);
+});
+test("规则边界缺项与重复模板字段分别提示，示例不冒充模型人工授权", async () => {
+  const root = await fixture();
+  const checks = async () => (await auditEchoMatrix(root)).policyChecks!.filter(row => row.state === "attention").map(row => row.id);
+  assert.deepEqual(await checks(), []);
+  const dispatch = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), original = await fs.readFile(dispatch, "utf8");
+  await fs.writeFile(dispatch, original.replace("人工合同门禁，Hook 不能从派单正文证明授权", '```text\n人工合同门禁，Hook 不能从派单正文证明授权\n```'));
+  assert.deepEqual(await checks(), ["model-manual-authorization"]);
+  await fs.writeFile(dispatch, original);
+  await fs.writeFile(dispatch, original.replace("不自行判断模型能力不足或升级", "执行端自行选择升级"));
+  assert.deepEqual(await checks(), ["model-manual-authorization"]);
+  await fs.writeFile(dispatch, original);
+  const template = path.join(root, ".echo/mailbox/TASK_TEMPLATE.md"), templateBefore = await fs.readFile(template, "utf8");
+  await fs.appendFile(template, '\n- model: 不指定，例如 gpt-5.6-terra\n');
+  assert.deepEqual(await checks(), ["model-manual-authorization"]);
+  await fs.writeFile(template, templateBefore);
+  const claude = path.join(root, "config/CLAUDE.md");
+  await fs.appendFile(claude, '\n必须先在回复中写一行\n');
+  await fs.writeFile(claude, (await fs.readFile(claude, "utf8")).replace('git diff --cached --name-only', '旧说明'));
+  const stop = path.join(root, "scripts/shared/stop-rule-sync-check.sh");
+  await fs.writeFile(stop, '#!/bin/sh\nexit 93\n');
+  assert.deepEqual(await checks(), ["rule-wording", "shared-worktree", "capture-key-boundary"]);
+  await fs.writeFile(template, templateBefore.replace('Sol／high+ 须注明真实用户授权例外', '派单正文自行授权'));
+  assert.deepEqual(await checks(), ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary"]);
 });
 test("映射只核对配置，未进入允许列表、区归属冲突及空列表不授权明确提示", async () => {
   const root = await fixture(); const file = path.join(root, "docs/obsidian-sync-map.yml");
