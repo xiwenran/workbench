@@ -8,6 +8,7 @@ import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
+import { readSkillMcpConnections, type SkillMcpSnapshot } from "./skill-mcp-connections.js";
 import { listProjectContents } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import { nativeActions, nativeParams, publicNativeResult, isPrivateNativeField } from "./conversation-native-actions.js";
@@ -1682,9 +1683,23 @@ export class ConversationService {
     return { cwd, skills: includeIdentity ? await identifyNativeSkills(skills) : skills, errors };
   }
 
-  async skillInventory(cwd: string, forceReload = false): Promise<NativeSkillsResult> {
+  async skillInventory(cwd: string, forceReload = false, threadId?: string): Promise<NativeSkillsResult> {
+    let snapshot: SkillMcpSnapshot | undefined;
+    if (threadId !== undefined) {
+      if (typeof threadId !== "string" || !threadId || threadId.length > 256) throw new Error("依赖检查的会话标识无效");
+      await this.#loadLinks(); const link = this.#links.get(threadId);
+      if (!link || link.cwd !== cwd) snapshot = { state: "unverified", reason: "会话未登记在当前工作目录，未读取会话工具状态" };
+      else if (!this.#canWriteSkillConfig()) snapshot = { state: "unverified", reason: "会话工具状态核对仅支持图言独立引擎" };
+      else {
+        const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+        if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("依赖检查会话与原生目录不一致");
+      }
+    }
     const inventory = await this.#skillInventory(cwd, forceReload, true);
-    return { ...inventory, skills: await checkSkillDependencies(inventory.skills, this.client.runtime), configWritable: this.#canWriteSkillConfig() };
+    if (threadId && !snapshot && inventory.skills.some(skill => skill.dependencies?.tools.some(tool => tool.type === "mcp"))) {
+      snapshot = await readSkillMcpConnections(threadId, params => this.client.request("mcpServerStatus/list", params));
+    }
+    return { ...inventory, skills: await checkSkillDependencies(inventory.skills, this.client.runtime, snapshot), configWritable: this.#canWriteSkillConfig() };
   }
 
   #canWriteSkillConfig(): boolean {

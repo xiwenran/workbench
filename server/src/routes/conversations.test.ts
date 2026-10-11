@@ -138,7 +138,8 @@ test("技能清单路由传递原生字段、错误与刷新参数，损坏清�
   assert.equal((await app.request(url)).status, 401);
   assert.deepEqual(await (await app.request(url, { headers })).json(), inventory);
   assert.deepEqual(await (await app.request(`${url}&forceReload=1`, { headers })).json(), inventory);
-  assert.deepEqual(calls, [["/tmp", false], ["/tmp", true]]);
+  assert.deepEqual(await (await app.request(`${url}&threadId=own%2Fthread`, { headers })).json(), inventory);
+  assert.deepEqual(calls, [["/tmp", false, undefined], ["/tmp", true, undefined], ["/tmp", false, "own/thread"]]);
   service.skillInventory = async () => { throw new Error("原生技能清单未返回当前工作目录"); };
   const failed = await app.request(url, { headers });
   assert.equal(failed.status, 500);

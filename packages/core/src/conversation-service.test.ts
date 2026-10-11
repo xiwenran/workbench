@@ -717,6 +717,37 @@ test("准备首发前幂等与页面仅读真实元信息；resume排除历史�
   await assert.rejects(cold.readPage(created.thread.id), /list_turns is not supported yet/);
 });
 
+test("技能会话依赖读取只接受本机绑定与原生同目录身份，未知会话不读取连接", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-mcp-")));
+  const skillPath = path.join(root, "SKILL.md"); await fs.writeFile(skillPath, "fixture");
+  class McpClient extends FakeClient {
+    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: process.execPath, codexHome: path.join(root, "managed"), version: "0.160.0" };
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method === "mcpServerStatus/list") {
+        this.calls.push({ method, params });
+        return { data: [{ name: "draw", pluginId: null, runtimeStatus: "connected", httpOrigin: "https://example.invalid", toolsError: null }], nextCursor: null } as T;
+      }
+      return super.request<T>(method, params);
+    }
+  }
+  const fake = new McpClient(); fake.cwd = root;
+  fake.skillsResponse = { data: [{ cwd: root, skills: [{ name: "fixture", description: "fixture", path: skillPath, dependencies: { tools: [{ type: "mcp", value: "draw", transport: "http", url: "https://example.invalid/mcp" }] } }], errors: [] }] };
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, { namespace: "codex-managed", managedCodexHome: fake.runtime.codexHome });
+  await service.start({ cwd: root }); fake.calls = [];
+  const checked = await service.skillInventory(root, false, "thread-1");
+  assert.equal(checked.skills[0]?.dependencyChecks?.[0]?.status, "connection_ready");
+  assert.deepEqual(fake.calls.map(call => call.method), ["thread/read", "skills/list", "mcpServerStatus/list"]);
+  assert.equal(fake.calls.at(-1)?.params.threadId, "thread-1");
+  fake.calls = [];
+  const unknown = await service.skillInventory(root, false, "not-owned");
+  assert.equal(unknown.skills[0]?.dependencyChecks?.[0]?.status, "unverified"); assert.match(unknown.skills[0]?.dependencyChecks?.[0]?.reason ?? "", /未登记.*未读取/);
+  assert.deepEqual(fake.calls.map(call => call.method), ["skills/list"]);
+  fake.cwd = path.join(root, "other"); fake.calls = [];
+  await assert.rejects(service.skillInventory(root, false, "thread-1"), /原生目录不一致/);
+  assert.deepEqual(fake.calls.map(call => call.method), ["thread/read"]);
+  await service.dispose();
+});
+
 test("技能启停仅写原生发现的精确来源，强制读回、禁用发送与原生覆盖均有证据", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-toggle-"));
   const skillPath = path.join(root, "SKILL.md");

@@ -101,7 +101,7 @@ export function createConversationsRouter(
   app.get("/conversations/skills", async (c) => {
     const cwd = c.req.query("cwd");
     if (!cwd) return c.json({ error: "cwd required" }, 400);
-    try { return c.json(await service.skillInventory(cwd, c.req.query("forceReload") === "1")); }
+    try { return c.json(await service.skillInventory(cwd, c.req.query("forceReload") === "1", c.req.query("threadId"))); }
     catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "原生技能清单读取失败" },
         error instanceof InvalidWorkspaceDirectoryError ? 400 : 500);

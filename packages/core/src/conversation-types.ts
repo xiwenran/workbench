@@ -110,8 +110,8 @@ export interface WorkspaceDirectory {
 }
 
 export interface SkillDependencyCheck {
-  status: "program_found" | "missing" | "unverified";
-  evidence: "local_executable" | "none";
+  status: "program_found" | "connection_ready" | "missing" | "unverified";
+  evidence: "local_executable" | "native_connection" | "none";
   reason: string;
   executablePath?: string;
 }

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { codexChildEnv, type CodexRuntimeDescription } from "./codex-runtime.js";
 import type { NativeSkill, SkillDependencyCheck } from "./conversation-types.js";
+import { skillMcpConnectionCheck, type SkillMcpSnapshot } from "./skill-mcp-connections.js";
 
 type Dependency = NonNullable<NativeSkill["dependencies"]>["tools"][number];
 const unverified = (reason: string): SkillDependencyCheck => ({ status: "unverified", evidence: "none", reason });
@@ -55,7 +56,7 @@ async function checkProgram(dependency: Dependency, runtime?: CodexRuntimeDescri
 }
 
 /** 每次清单读取重新核对，单次去重；最多四项同时检查，总预算 1.5 秒。 */
-export async function checkSkillDependencies(skills: NativeSkill[], runtime?: CodexRuntimeDescription): Promise<NativeSkill[]> {
+export async function checkSkillDependencies(skills: NativeSkill[], runtime?: CodexRuntimeDescription, snapshot?: SkillMcpSnapshot): Promise<NativeSkill[]> {
   const checks = new Map<string, { dependency: Dependency; result?: SkillDependencyCheck }>();
   for (const skill of skills) for (const dependency of skill.dependencies?.tools ?? []) {
     const key = JSON.stringify([dependency.type, dependency.transport, dependency.command]);
@@ -76,6 +77,6 @@ export async function checkSkillDependencies(skills: NativeSkill[], runtime?: Co
     await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(() => { stopped = true; resolve(); }, 1500); })]);
   } finally { if (timer) clearTimeout(timer); }
   return skills.map((skill) => ({ ...skill, dependencyChecks: (skill.dependencies?.tools ?? []).map((dependency) =>
-    checks.get(JSON.stringify([dependency.type, dependency.transport, dependency.command]))!.result ??
-    unverified("尚未核验：本次程序检查超时，请刷新重试。")) }));
+    skillMcpConnectionCheck(skill, dependency, checks.get(JSON.stringify([dependency.type, dependency.transport, dependency.command]))!.result ??
+    unverified("尚未核验：本次程序检查超时，请刷新重试。"), snapshot)) }));
 }

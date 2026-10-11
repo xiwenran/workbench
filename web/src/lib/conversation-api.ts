@@ -96,9 +96,9 @@ export const conversationApi = {
   interrupt(id: string, expectedTurnId?: string) {
     return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/interrupt`, "POST", expectedTurnId ? { expectedTurnId } : undefined);
   },
-  skills(cwd: string, forceReload = false) {
+  skills(cwd: string, forceReload = false, threadId?: string) {
     return request<NativeSkillsResult>(
-      `${base}/skills?cwd=${encodeURIComponent(cwd)}${forceReload ? "&forceReload=1" : ""}`
+      `${base}/skills?cwd=${encodeURIComponent(cwd)}${forceReload ? "&forceReload=1" : ""}${threadId ? `&threadId=${encodeURIComponent(threadId)}` : ""}`
     );
   },
   skillRegistrations() { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`); },

@@ -44,6 +44,8 @@ test("原生技能按目录强制刷新，用户登记仅传元数据", async ()
     assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), entry);
     assert.equal(calls[3]?.init?.method, "DELETE");
     assert.deepEqual(JSON.parse(String(calls[3]?.init?.body)), { path: entry.path });
+    await conversationApi.skills("/workspace/project", false, "own/thread");
+    assert.equal(calls[4]?.url, "/api/conversations/skills?cwd=%2Fworkspace%2Fproject&threadId=own%2Fthread");
   } finally { globalThis.fetch = original; }
 });
 

@@ -403,7 +403,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setError("");
     setSkillsError("");
     setSkillsLoading(true);
-    void conversationApi.skills(cwd, skillReloadKey > 0 || skillConfigurationRevision > 0).then((available) => {
+    void conversationApi.skills(cwd, skillReloadKey > 0 || skillConfigurationRevision > 0, threadId || undefined).then((available) => {
       if (seq !== listSeq.current) return;
       setSkills(available.skills);
       setSkillReadErrors(available.errors);
@@ -413,7 +413,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (seq === listSeq.current) setSkillsError(conversationError(cause));
     }).finally(() => { if (seq === listSeq.current) setSkillsLoading(false); });
     return () => { ++listSeq.current; };
-  }, [cwd, skillReloadKey, skillsRequested, skillConfigurationRevision]);
+  }, [cwd, threadId, skillReloadKey, skillsRequested, skillConfigurationRevision]);
 
   async function refresh(id = threadId, replace = false): Promise<boolean> {
     if (!id) return false;
