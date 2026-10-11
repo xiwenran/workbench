@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
@@ -8,6 +8,7 @@ import { ConversationTimeline } from "../ConversationTimeline.js";
 import { ConversationSubtaskViewer } from "../ConversationSubtaskViewer.js";
 import { ConversationTaskSummary, conversationMediaUrl, currentTaskTurnId, newestTaskPlan, taskPlanView } from "../ConversationTaskSummary.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
+import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContextMenu.js";
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
@@ -174,6 +175,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [visualInput, setVisualInput] = useState<"sketch" | "snapshot" | null>(null);
   const [manageAction, setManageAction] = useState("rename");
   const [manageTarget, setManageTarget] = useState<{ id: string; cwd: string } | null>(null);
+  const [conversationMenu, setConversationMenu] = useState<{ id: string; cwd: string; title: string; header: boolean; x: number; y: number } | null>(null);
+  useEffect(() => { setConversationMenu(null); }, [threadId, cwd, active, manageOpen]);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [slashStart, setSlashStart] = useState<number | null>(null);
   const [skillFocus, setSkillFocus] = useState(0);
@@ -781,7 +784,18 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const skillChoices = skillGroups.flatMap((group) => group.sources);
   const selectableSkillChoices = skillChoices.filter((skill) => skill.enabled !== false);
   const skillSource = (skill: NativeSkill) => `${skill.scope ? ({ user: "用户", repo: "项目", system: "系统", admin: "管理员" })[skill.scope] : "来源未知"}${skill.pluginId ? ` · ${skill.pluginId}` : ""}`;
-  const rowActions = (id: string, directory: string) => <details className="conversation__thread-actions"><summary aria-label="会话操作">⋯</summary><div>{[{ id: "rename", label: "重命名" }, { id: "fork", label: "创建分支" }, { id: "archive", label: "归档" }].map((action) => <button key={action.id} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); setManageTarget({ id, cwd: directory }); setManageAction(action.id); setManageOpen(true); }}>{action.label}</button>)}</div></details>;
+  const openConversationMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>, id: string, directory: string, title: string, header = false) => {
+    if (!id) return;
+    event.preventDefault(); event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    const x = "clientX" in event && event.type === "contextmenu" ? event.clientX : header ? box.right - 220 : box.left;
+    const y = "clientY" in event && event.type === "contextmenu" ? event.clientY : box.bottom + 4;
+    if (!header) event.currentTarget.querySelector<HTMLButtonElement>(".conversation__nav-thread-main")?.focus();
+    setConversationMenu({ id, cwd: directory, title, header, x, y });
+  };
+  const rowMenuKey = (event: KeyboardEvent<HTMLElement>, id: string, directory: string, title: string) => {
+    if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) openConversationMenu(event, id, directory, title);
+  };
   const nav = <aside className="conversation__nav" aria-label="项目与会话">
     <form className="conversation__search" onSubmit={(event) => { event.preventDefault(); setDirectoryPages({}); setSearchTerm(searchInput.trim()); }}><input aria-label="搜索会话" placeholder="搜索会话…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /><button type="submit" aria-label="搜索">⌕</button></form>
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
@@ -789,10 +803,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {Object.entries(pinnedThreads).map(([id, pinned]) => {
       const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
       const displayTitle = threadTitle(entry);
-      return <div className="conversation__nav-thread" key={id}>
+      return <div className="conversation__nav-thread" key={id} onContextMenu={(event) => openConversationMenu(event, id, pinned.cwd, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, id, pinned.cwd, originalThreadTitle(entry))}>
         <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{displayTitle}</button>
-        <button className="conversation__pin is-pinned" disabled={!preferencesLoaded} aria-label={`取消置顶${displayTitle}`} title="取消置顶" onClick={() => setPinnedThreads((current) => { const next = { ...current }; delete next[id]; return next; })}>◆</button>
-        {rowActions(id, pinned.cwd)}
+        <span className="conversation__pinned-indicator" aria-label="已置顶">◆</span>
       </div>;
     })}
     <div className="conversation__nav-heading"><span>项目</span></div>
@@ -812,14 +825,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {!unavailable && openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
           {visible.map((entry) => {
             const title = threadTitle(entry);
-            return <div className="conversation__nav-thread" key={entry.id}>
+            return <div className="conversation__nav-thread" key={entry.id} onContextMenu={(event) => openConversationMenu(event, entry.id, directory, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, entry.id, directory, originalThreadTitle(entry))}>
               <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(directory, entry.id)}>{title}</button>
-              <button className={`conversation__pin${pinnedThreads[entry.id] ? " is-pinned" : ""}`} disabled={!preferencesLoaded} aria-label={`${pinnedThreads[entry.id] ? "取消置顶" : "置顶"}${title}`} title={pinnedThreads[entry.id] ? "取消置顶" : "置顶"} onClick={() => setPinnedThreads((current) => {
-                const next = { ...current };
-                if (next[entry.id]) delete next[entry.id]; else next[entry.id] = { cwd: directory, title: originalThreadTitle(entry) };
-                return next;
-              })}>◇</button>
-              {rowActions(entry.id, directory)}
+              {pinnedThreads[entry.id] && <span className="conversation__pinned-indicator" aria-label="已置顶">◆</span>}
             </div>;
           })}
           {page?.loading && <p className="conversation__load-state" role="status">正在读取…</p>}
@@ -835,12 +843,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   </aside>;
 
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
+  const contextActions: ContextMenuAction[] = conversationMenu ? [
+    { id: "rename", label: "重命名" }, { id: "pin", label: pinnedThreads[conversationMenu.id] ? "取消置顶" : "置顶", disabled: !preferencesLoaded },
+    { id: "fork", label: "创建分支", separatorBefore: true },
+    ...(conversationMenu.header ? [{ id: "goal-set", label: "持续目标", disabled: !!preparation || running }, { id: "review", label: "代码审查", disabled: !!preparation || running }] : []),
+    { id: "archive", label: "归档", separatorBefore: true }
+  ] : [];
   const rightPanelOpen = previewOpen || subtaskView?.parentId === threadId;
   const showArtifact = (path: string) => { setManageOpen(false); setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>
     {!embedded && nav}
     <section className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}`}>
-<header className="conversation__header"><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setManageOpen(false); setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><details className="conversation__thread-actions"><summary aria-label="当前会话的更多操作">⋯</summary><div>{[{id:"rename",label:"重命名"},{id:"fork",label:"创建分支"},{id:"archive",label:"归档"},{id:"goal-set",label:"持续目标"},{id:"review",label:"代码审查"}].map((action)=><button key={action.id} disabled={!threadId} onClick={(event)=>{event.currentTarget.closest("details")?.removeAttribute("open");setManageTarget(null);setManageAction(action.id);setManageOpen(true);}}>{action.label}</button>)}</div></details></header>
+<header className="conversation__header" onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button></header>
+      {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
+        if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
+        setManageTarget(conversationMenu.header ? null : { id: conversationMenu.id, cwd: conversationMenu.cwd }); setManageAction(action); setManageOpen(true);
+      }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
@@ -891,7 +909,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           <div className="conversation__cwd-entry"><input ref={cwdInputRef} aria-label="本机目录绝对路径" defaultValue={cwd} onKeyDown={(event) => { if (event.key === "Enter") applyCwd(event.currentTarget.value.trim()); }} spellCheck={false} placeholder="输入本机目录绝对路径" /><button onClick={() => applyCwd(cwdInputRef.current?.value.trim() ?? "")}>切换</button></div>
         </div>}
 
-        <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} />
+        <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} />
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => setAttachments((old) => old.filter((entry) => entry.path !== file.path))}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
@@ -933,7 +951,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   {project && <button onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}>引用项目正文</button>}
   <button disabled={!!preparation} onClick={() => setVisualInput("sketch")}>绘制草图</button>
   <button disabled={!!preparation} onClick={() => setVisualInput("snapshot")}>附加应用快照</button>
-  <button disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageAction("goal-set"); setManageOpen(true); }}>持续目标</button>
+  <button disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}>持续目标</button>
   <button disabled title="当前版本未提供录制技能">录制技能（暂不支持）</button>
 </div></details>{(running || !!activeTurn) && <select aria-label="运行中输入方式" value={inputAction} onChange={(event) => setInputAction(event.target.value as typeof inputAction)}><option value="steer">追加当前要求</option><option value="queue">排队下一轮</option><option value="switch">停止后换模型继续</option></select>}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送">{workflow ? (threadId ? "发送消息" : workflow.kind === "visual" ? "生成图片" : "开始处理") : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>}</button></div>
       </div>

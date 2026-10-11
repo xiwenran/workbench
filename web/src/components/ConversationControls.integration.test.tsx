@@ -127,10 +127,15 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.equal((sends.at(-1) as { text: string }).text, "继续导入的会话");
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? "", /旧目录不存在/);
     conversationApi.nativeCapabilities = async () => ({ actions: nativeActions });
-    const headerMenu = host.querySelector(".conversation__header details")!;
-    headerMenu.setAttribute("open", "");
+    const oldRect = window.HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true }); Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+    window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, right: 250, top: 10, bottom: 40, width: 240, height: 200, x: 10, y: 10, toJSON() {} });
+    await act(async () => (host.querySelector('button[aria-label="当前会话的更多操作"]') as HTMLButtonElement).click());
+    const headerMenu = window.document.querySelector('[role="menu"][aria-label="会话操作"]')!;
+    assert.ok(headerMenu, "顶部操作使用临时菜单");
     await act(async () => ([...headerMenu.querySelectorAll("button")].find((button) => button.textContent === "持续目标") as HTMLButtonElement).click());
-    assert.equal(headerMenu.hasAttribute("open"), false, "打开弹窗后关闭背景菜单");
+    assert.equal(window.document.querySelector('[role="menu"]'), null, "打开弹窗后关闭背景菜单");
+    window.HTMLElement.prototype.getBoundingClientRect = oldRect;
     const dialog = window.document.querySelector('[role="dialog"][aria-label="持续目标"]')!;
     assert.ok(dialog);
     assert.ok(dialog.querySelector('textarea[aria-label="完整任务目标"]'));
@@ -138,9 +143,28 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.ok((dialog.querySelector(".conversation__artifact") as HTMLButtonElement).disabled, "目标未填时不能提交");
     conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [{ id: "reply", status: "completed", items: [{ id: "answer", type: "agentMessage", phase: "final_answer", text: "这是会话正文" }] }], nextCursor: null, eventEpoch: "plain", eventCursor: "0" });
     const contentBootstrap = { ...bootstrap, projects: [{ id: "content", name: "测试内容", path: "/target", status: "ready" }] } as unknown as BootstrapState;
+    conversationApi.list = async () => ({ threads: [{ id: "other", cwd: "/target", name: "另一个会话", preview: "另一个会话" }], nextCursor: null });
     await act(async () => root.render(<ConversationModule key="plain" bootstrap={contentBootstrap} workspaceDirectories={[]} selectedProjectId="content" openThreadRequest={{ requestId: "plain-1", threadId: "plain", cwd: "/target" }} />));
     assert.match(host.textContent!, /这是会话正文/);
     assert.doesNotMatch(host.textContent!, /保存这段文字|预览存入知识库|确认保存为|查看归档记录/);
+    assert.equal(host.querySelector(".conversation__thread-actions"), null, "会话行不保留展开区");
+    window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, right: 250, top: 10, bottom: 40, width: 240, height: 200, x: 10, y: 10, toJSON() {} });
+    const otherRow = [...host.querySelectorAll(".conversation__nav-thread")].find(row => row.querySelector(".conversation__nav-thread-main")?.textContent === "另一个会话")!;
+    assert.ok(otherRow);
+    const rightClick = new window.Event("contextmenu", { bubbles: true, cancelable: true });
+    Object.defineProperty(rightClick, "clientX", { value: 60 }); Object.defineProperty(rightClick, "clientY", { value: 80 });
+    await act(async () => otherRow.dispatchEvent(rightClick));
+    const rowMenu = window.document.querySelector('[role="menu"]')!;
+    await act(async () => ([...rowMenu.querySelectorAll("button")].find(button => button.textContent === "重命名") as HTMLButtonElement).click());
+    const rename = window.document.querySelector('[role="dialog"][aria-label="重命名会话"]')!;
+    assert.ok(rename); assert.equal(window.document.querySelector('[role="menu"]'), null);
+    const renames: unknown[] = [];
+    conversationApi.native = async (...args) => { renames.push(args); return {}; };
+    const name = rename.querySelector('input[aria-label="会话名称"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(name, "新标题"); name.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await act(async () => (rename.querySelector(".conversation__artifact") as HTMLButtonElement).click());
+    assert.equal((renames[0] as unknown[])[0], "other", "右键操作绑定所点行，不使用当前会话ID");
+    window.HTMLElement.prototype.getBoundingClientRect = oldRect;
   } finally {
     await act(async () => root.unmount()); Object.assign(conversationApi, savedApi); Object.assign(codexAccountApi, savedAccount);
     for (const [key, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

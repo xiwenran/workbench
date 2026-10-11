@@ -12,12 +12,12 @@
   --studio-font-size-xs: 13px; --studio-font-size-sm: 14px; --studio-font-size-base: 16px;
 }
 .nav-rail { background: #F7F7F7; border: 0; padding-top: 12px; }
-.nav-rail__groups { padding: 8px; }
+.nav-rail__groups { padding: 8px 6px; }
 .nav-rail__group-btn, .nav-rail__group-title, .nav-rail__settings-btn { font-size: 14px; min-height: 38px; }
-.nav-rail__settings-btn { gap: 8px; padding: 6px 8px; }
+.nav-rail__settings-btn { gap: 6px; padding: 6px; }
 .nav-rail__settings-label { font-size: 14px; }
-.nav-rail .module-icon { width: 26px; height: 26px; border-radius: 7px; }
-.nav-rail .module-icon svg { width: 19px; height: 19px; }
+.nav-rail .module-icon { width: 22px; height: 22px; border-radius: 6px; }
+.nav-rail .module-icon svg { width: 17px; height: 17px; }
 .nav-rail__section-label { display: none; }
 .module-icon { display: inline-grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 8px; }
 .module-icon svg { width: 21px; height: 21px; }
@@ -47,6 +47,13 @@
 .conversation__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 12px; background: #F3F4F3; }
 .workbench-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 7px; background: #FFFFFF; color: #191919; font: inherit; font-size: 13px; line-height: 22px; cursor: pointer; }
 .workbench-select:disabled { color: #888888; cursor: not-allowed; }
+.workbench-context-menu { position: fixed; z-index: 160; min-width: 210px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 6px; background: #FFFFFF; border-radius: 10px; box-shadow: none; }
+.workbench-context-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: #191919; font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
+.workbench-context-menu button:hover, .workbench-context-menu button:focus-visible { background: #E6F7ED; color: #07C160; outline: none; }
+.workbench-context-menu button:disabled { color: #888888; cursor: not-allowed; }
+.workbench-context-menu__separator { height: 8px; }
+.conversation__header .conversation__menu-trigger { width: 32px; height: 32px; padding: 0; background: transparent; font-size: 20px; }
+.conversation__pinned-indicator { color: #07C160; padding-right: 8px; font-size: 12px; }
 .conversation .conversation__composer .conversation__controls { gap: 6px; padding-bottom: 6px; }
 .conversation__controls .workbench-select { min-height: 30px; gap: 8px; padding: 4px 8px; line-height: 20px; border-radius: 6px; }
 .workbench-modal-backdrop { position: fixed; inset: 0; z-index: 150; background: #19191933; display: grid; place-items: center; padding: 20px; }
@@ -77,6 +84,22 @@
 .studio-settings-nav__item:hover, .studio-settings-nav__item.is-active { background: #E6F7ED; color: #07C160; }
 .workbench-section-heading { margin: 0 12px 16px; font-size: 18px; font-weight: 600; }
 .studio-settings-ai-block, .native-skills-panel__card, .project-selector { border: 0; box-shadow: none; border-radius: 10px; background: #FFFFFF; }
+.wechat-settings { display: grid; gap: 16px; }
+.wechat-settings__card { display: grid; gap: 16px; margin: 0; padding: 20px; }
+.wechat-settings__card h4 { margin: 0; font-size: 16px; font-weight: 600; }
+.wechat-settings__card p { margin: 0; font-size: 14px; line-height: 1.6; }
+.wechat-settings__card .echo-rule-panel__metadata { font-size: 14px; grid-template-columns: 110px minmax(0, 1fr); gap: 10px 16px; }
+.wechat-settings__card .echo-rule-panel__metadata dt { color: #888888; }
+.wechat-settings__actions button { min-height: 36px; padding: 7px 14px; font-size: 14px; border-radius: 7px; }
+.wechat-settings__actions .primary-button { background: #07C160; color: #FFFFFF; border: 0; box-shadow: none; }
+.wechat-settings__actions button:disabled { background: #EDEDED; color: #888888; cursor: not-allowed; }
+.wechat-settings__conversation-field { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 16px; font-size: 14px; }
+.wechat-settings__conversation-field > span { color: #888888; }
+.wechat-settings__conversation-field .workbench-select { justify-self: start; width: min(440px, 100%); background: #F7F7F7; font-size: 14px; }
+.wechat-settings__qr { display: grid; justify-items: center; gap: 12px; padding: 8px 0; }
+.wechat-settings__card details { color: #888888; font-size: 13px; }
+.wechat-settings__card summary { cursor: pointer; }
+.wechat-settings__card details[open] p { margin-top: 12px; }
 .field-input, .field-select, .field-textarea, .studio-settings-main input, .studio-settings-main select, .studio-settings-main textarea { border: 0; border-radius: 7px; background: #F7F7F7; font-size: 15px; }
 .ghost-button { border: 0; box-shadow: none; background: #F7F7F7; border-radius: 7px; font-size: 14px; }
 :focus-visible { outline: 2px solid #07C160; outline-offset: 3px; }
@@ -131,13 +154,7 @@
 .conversation__result-images article { background: #FFFFFF; border-radius: 10px; overflow: hidden; }
 .conversation__result-images button { display: block; width: 100%; padding: 10px; border: 0; background: transparent; color: #07C160; font-size: 14px; }
 .conversation__result-images img { display: block; max-width: 100%; height: 260px; margin: auto; object-fit: contain; }
-.conversation__thread-actions { position: relative; }
-.conversation__thread-actions summary { list-style: none; cursor: pointer; min-width: 36px; min-height: 36px; padding: 6px; text-align: center; }
-.conversation__thread-actions > div { position: absolute; z-index: 20; top: 100%; right: 0; width: 180px; padding: 6px; background: #FFFFFF; border-radius: 9px; }
-.conversation__thread-actions button { display: block; width: 100%; border: 0; border-radius: 7px; padding: 8px 12px; background: transparent; text-align: left; font-size: 14px; }
 .conversation__nav-thread { position: relative; }
-.conversation__nav-thread .conversation__thread-actions summary { min-width: 24px; min-height: 28px; padding: 3px; }
-.conversation__nav-thread:has(details[open]) { z-index: 21; }
 .knowledge-settings > section { margin-bottom: 20px; background: #FFFFFF; border-radius: 10px; padding: 22px; }
 .knowledge-settings textarea { width: 100%; margin: 10px 0; }
 .knowledge-settings__tabs { display: flex; gap: 8px; margin-bottom: 20px; }
@@ -153,13 +170,14 @@
 .knowledge-content-empty summary { cursor: pointer; }
 .knowledge-content-empty details p { margin-top: 12px; }
 .knowledge-content-empty .ghost-button { padding: 10px 16px; min-height: 40px; cursor: pointer; }
-.nav-rail .nav-rail__group-btn { gap: 8px; justify-content: flex-start; padding: 6px 8px; min-height: 38px; }
-.nav-rail .cc-sidebar__tools { padding: 4px 0 8px 34px; gap: 2px; }
-.nav-rail .cc-tool-card { width: 100%; min-height: 32px; padding: 5px 8px; }
+.nav-rail .nav-rail__group-btn { gap: 6px; justify-content: flex-start; padding: 6px; min-height: 38px; }
+.nav-rail .cc-sidebar__tools { padding: 4px 0 8px 28px; gap: 2px; }
+.nav-rail .cc-tool-card { width: 100%; min-height: 32px; padding: 5px 6px; }
 .nav-rail .cc-tool-card__name { font-size: 14px; line-height: 22px; font-weight: 500; }
 .nav-rail__group-btn:hover, .nav-rail .cc-tool-card:hover, .nav-rail__settings-btn:hover { background: #E6F7ED; color: #07C160; }
-.nav-rail__connection-dots { gap: 10px; padding: 8px 10px; min-height: 36px; }
-.nav-rail__dot { margin-inline: 11px; }
+.nav-rail__footer { padding: 8px 6px; }
+.nav-rail__connection-dots { gap: 7px; padding: 8px 6px; min-height: 36px; }
+.nav-rail__dot { margin-inline: 6px; }
 .nav-rail__dot.is-on { background: #07C160; box-shadow: none; }
 .nav-rail__dot-label { font-size: 13px; }
 .conversation__empty { max-width: 480px; }
