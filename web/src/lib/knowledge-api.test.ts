@@ -31,6 +31,10 @@ test("沉淀接口只传绑定、显式选择与冻结预览，不上传模型�
     assert.deepEqual(calls.slice(0, 8).map((call) => call.url.split("/").at(-1)), ["snapshot", "start", "review", "preview", "confirm", "cancel", "moc-preview", "moc-confirm"]);
     assert.equal(calls[8].url, `/api/knowledge/ingest/list?projectId=${encodeURIComponent(binding.projectId)}`);
     assert.equal(calls[9].url, `/api/knowledge/ingest/run?projectId=${encodeURIComponent(binding.projectId)}&runId=${encodeURIComponent(binding.runId)}`);
+    await knowledgeApi.ingestInboxPreview(binding);
+    await knowledgeApi.ingestInboxConfirm({ ...binding, previewId: "inbox-preview", expectedPreviewHash: "inbox-hash", confirmed: true });
+    assert.deepEqual(calls.slice(10).map(call => call.url.split("/").at(-1)), ["inbox-preview", "inbox-confirm"]);
+    assert.deepEqual(calls[10].input, binding);
   } finally { globalThis.fetch = original; }
 });
 

@@ -64,6 +64,16 @@ test("沉淀API鉴权、字段限制与真实隔离逐条确认/结果重开", a
   assert.equal((await app.request("http://localhost/knowledge/save/confirm",{method:"POST",headers,body:JSON.stringify({previewId:p.previewId,expectedPreviewHash:p.previewHash,confirmed:true})})).status,403);
   const confirmation={...item,previewId:p.previewId,expectedPreviewHash:p.previewHash,confirmed:true};assert.equal((await request("confirm",confirmation)).status,200);assert.equal((await request("confirm",confirmation)).status,409);
   const saved=await(await app.request(`http://localhost/knowledge/ingest/run?projectId=p&runId=${run.id}`,{headers})).json();assert.equal(saved.state,"completed");assert.equal((await(await app.request("http://localhost/knowledge/ingest/list?projectId=p",{headers})).json()).length,1);assert.match(await fs.readFile(path.join(root,"notes/new.md"),"utf8"),/实际保存/);
+  const markInput = { projectId: "p", runId: run.id };
+  assert.equal((await app.request("http://localhost/knowledge/ingest/inbox-confirm", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await request("inbox-preview", markInput, { origin: "https://other.test" })).status, 403);
+  assert.equal((await request("inbox-preview", { ...markInput, target: "/outside" })).status, 400);
+  const markPreview = await (await request("inbox-preview", markInput)).json();
+  const markConfirm = { ...markInput, previewId: markPreview.previewId, expectedPreviewHash: markPreview.previewHash, confirmed: true };
+  assert.equal((await request("inbox-confirm", { ...markConfirm, confirmed: false })).status, 400);
+  assert.equal((await request("inbox-confirm", markConfirm)).status, 200);
+  assert.equal((await request("inbox-confirm", markConfirm)).status, 409);
+  assert.match(await fs.readFile(path.join(root, "notes/inbox.md"), "utf8"), /✅ 已 ingest → \[\[notes\/new\]\]/);
 });
 
 test("MOC API 本机会话防护、真实源校验及独立预览确认", async () => {

@@ -58,11 +58,11 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     if (Object.keys(c.req.query()).sort().join(",") !== "projectId,runId") throw new KnowledgeIntakeError("结果读取只接受项目与运行引用", "INVALID_INTAKE_REQUEST");
     return c.json(await intake.get({ projectId: c.req.query("projectId"), runId: c.req.query("runId") }));
   }));
-  for (const operation of ["snapshot", "start", "review", "preview", "confirm", "cancel", "moc-preview", "moc-confirm"] as const) app.post(`/knowledge/ingest/${operation}`, checked(async (c) => {
+  for (const operation of ["snapshot", "start", "review", "preview", "confirm", "cancel", "moc-preview", "moc-confirm", "inbox-preview", "inbox-confirm"] as const) app.post(`/knowledge/ingest/${operation}`, checked(async (c) => {
     if (!ingest) throw new KnowledgeIngestError("沉淀服务不可用", "INGEST_UNAVAILABLE", 500);
     if (Object.keys(c.req.query()).length) throw new KnowledgeIngestError("沉淀请求不接受额外路径或范围参数", "INVALID_INGEST_REQUEST");
     const input: unknown = await c.req.json().catch(() => { throw new KnowledgeIngestError("沉淀请求必须为 JSON 对象", "INVALID_INGEST_REQUEST"); });
-    return c.json(await (operation === "moc-preview" ? ingest.previewMoc(input) : operation === "moc-confirm" ? ingest.confirmMoc(input) : ingest[operation](input)));
+    return c.json(await (operation === "inbox-preview" ? ingest.previewInbox(input) : operation === "inbox-confirm" ? ingest.confirmInbox(input) : operation === "moc-preview" ? ingest.previewMoc(input) : operation === "moc-confirm" ? ingest.confirmMoc(input) : ingest[operation](input)));
   }));
   app.get("/knowledge/ingest/list", checked(async (c) => {
     if (!ingest) throw new KnowledgeIngestError("沉淀服务不可用", "INGEST_UNAVAILABLE", 500);

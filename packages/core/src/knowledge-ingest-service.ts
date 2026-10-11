@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { writeInboxMark } from "./knowledge-inbox-mark.js";
 import { KnowledgeLibrary, type KnowledgeAppendTarget } from "./knowledge-library.js";
 import { KnowledgeSaveService, KnowledgeSaveError, KNOWLEDGE_SAVE_TTL_MS, knowledgeHasWikiLink } from "./knowledge-save-service.js";
 import { saveProjectTextContent, readProjectKnowledgeIngest, writeProjectKnowledgeIngest, listProjectKnowledgeIngest } from "./project-content-store.js";
-import type { KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestEntry, KnowledgeIngestFileIdentity, KnowledgeIngestPreview, KnowledgeIngestProvider, KnowledgeIngestRun, KnowledgeIngestStoredRun, KnowledgeIngestSuggestion } from "./knowledge-ingest-types.js";
+import type { KnowledgeInboxMarkPreview, KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestEntry, KnowledgeIngestFileIdentity, KnowledgeIngestPreview, KnowledgeIngestProvider, KnowledgeIngestRun, KnowledgeIngestStoredRun, KnowledgeIngestSuggestion } from "./knowledge-ingest-types.js";
 
 export const KNOWLEDGE_INGEST_LIMITS = { entries: 20, references: 12, contextBytes: 128 * 1024, planBytes: 256 * 1024 };
 export class KnowledgeIngestError extends Error {
@@ -29,7 +30,7 @@ function urls(text: string): string[] { return [...text.matchAll(/https?:\/\/[^\
 export function parseKnowledgeInbox(raw: Buffer, sourceSha: string): KnowledgeIngestEntry[] {
   let content: string;
   try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw); } catch { return fail("收件箱必须为有效 UTF-8", "INBOX_FORMAT_UNSUPPORTED"); }
-  const lines = content.split(/(?<=\n)/); const blocks: { start: number; byte: number; title: string; checked: boolean }[] = [];
+  const lines = content.split(/(?<=\n)/); const blocks: { start: number; byte: number; title: string; checked: boolean; processed?: boolean }[] = [];
   let offset = 0; let fence: { char: string; length: number } | undefined;
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n]!.replace(/\r?\n$/, "").replace(n === 0 ? /^\uFEFF/ : /$^/, "");
@@ -40,12 +41,13 @@ export function parseKnowledgeInbox(raw: Buffer, sourceSha: string): KnowledgeIn
       const checkbox = line.match(/^- \[([ xX])\] (.+?)\s*$/);
       if (checkbox) blocks.push({ start: n, byte: offset, title: checkbox[2]!.trim(), checked: checkbox[1]!.toLowerCase() === "x" });
       else if (/^- \[/.test(line)) return fail("收件箱顶层勾选行格式不支持，请使用 - [x] 标题", "INBOX_FORMAT_UNSUPPORTED");
+      else if (/^✅ 已 ingest → \[\[[^\]\r\n]+\]\]$/.test(line) && blocks.length) blocks[blocks.length - 1]!.processed = true;
     }
     offset += Buffer.byteLength(lines[n]!);
   }
   if (fence) return fail("收件箱代码围栏未闭合，无法确认条目边界", "INBOX_FORMAT_UNSUPPORTED");
   const checked = blocks.flatMap((block, n) => {
-    if (!block.checked) return [];
+    if (!block.checked || block.processed) return [];
     const endLine = blocks[n + 1]?.start ?? lines.length; const endByte = blocks[n + 1]?.byte ?? raw.length;
     const body = lines.slice(block.start + 1, endLine).join("").trim(); const bytes = raw.subarray(block.byte, endByte);
     return [{ id: hash(`${sourceSha}:${block.byte}:${endByte}`), title: block.title, body, url: urls(body)[0] ?? null, startLine: block.start + 1, endLine, sha256: hash(bytes) }];
@@ -57,12 +59,13 @@ export function parseKnowledgeInbox(raw: Buffer, sourceSha: string): KnowledgeIn
 
 type ProjectResolver = (id: string) => Promise<{ path: string; status?: string }>;
 type Pending = { record: KnowledgeIngestStoredRun; entryId: string; preview: KnowledgeIngestPreview; kind: "entry" | "moc" };
-/** 有界宿主流程：模型仅提建议，每次确认只执行一条，原收件箱始终只读。 */
+/** 有界宿主流程：模型仅提建议，知识写入与原收件箱标记分别预览、分别确认。 */
 export class KnowledgeIngestService {
   private readonly saveAuthority = {};
   private pending = new Map<string, Pending>();
   private locks = new Set<string>();
   private activeSaving = new Set<string>();
+  private inboxPreviews = new Map<string, { input: KnowledgeIngestBinding; original: KnowledgeAppendTarget; preview: KnowledgeInboxMarkPreview }>();
   constructor(private library: KnowledgeLibrary, private saver: KnowledgeSaveService, private project: ProjectResolver, private provider: KnowledgeIngestProvider, private now = Date.now) {}
   private async projectPath(projectId: string) {
     const project = await this.project(projectId);
@@ -79,6 +82,9 @@ export class KnowledgeIngestService {
   private async load(input: KnowledgeIngestBinding) {
     const record = await readProjectKnowledgeIngest(await this.projectPath(input.projectId), input.runId);
     this.validateRecord(record, input);
+    if (!this.activeSaving.has(input.runId) && record.run.inboxMark?.state === "saving") {
+      record.run.inboxMark.state = "unverified"; record.run.inboxMark.reason = "上次收件箱回写没有最终核验结果，请核对原文件和备份；不会自动重写。"; await this.persist(record);
+    }
     if (!this.activeSaving.has(input.runId) && Object.values(record.run.outcomes).some((outcome) => outcome.state === "saving" || outcome.moc?.state === "saving")) {
       for (const outcome of Object.values(record.run.outcomes)) { if (outcome.state === "saving") { outcome.state = "unverified"; outcome.reason = "上次保存未留下最终核验结果，请核对目标文件；不会自动重试。"; } if (outcome.moc?.state === "saving") outcome.moc = { state: "unverified", reason: "上次导航页确认未留下最终核验结果，不会自动重试。" }; }
       record.run.state = "partial"; await this.persist(record);
@@ -202,6 +208,68 @@ export class KnowledgeIngestService {
     const value=await this.saver.previewMocBound({sourcePath:o.result.path,expectedSourceSha:o.result.sha256,mocPath:d.mocPath},()=>this.frozen(record,d.mocPath!),{authority:this.saveAuthority,runId:input.runId,entryId:d.entryId,action:"moc"});
     const p:KnowledgeIngestPreview=value.status==="preview"?{runId:input.runId,entryId:d.entryId,previewId:value.previewId,previewHash:value.previewHash,expiresAt:value.expiresAt,status:"preview",save:value}:{runId:input.runId,entryId:d.entryId,previewId:randomUUID(),previewHash:hash(JSON.stringify(value)),expiresAt:this.now()+KNOWLEDGE_SAVE_TTL_MS,status:"already_present",reason:"已有项目导航链接，未写入。"};this.pending.set(p.previewId,{record,entryId:d.entryId,preview:p,kind:"moc"});return p;});}
   async confirmMoc(value:unknown):Promise<KnowledgeIngestRun>{return this.confirmPending(value,"moc");}
+  private async markerTargets(record: KnowledgeIngestStoredRun) {
+    if (record.run.state !== "completed" || record.run.inboxMark) return fail("只对已结束且尚未回写的处理记录追加标记", "INBOX_MARK_UNAVAILABLE", 409);
+    const targets: { entry: KnowledgeIngestEntry; marker: string }[] = [];
+    for (const entry of record.run.entries) {
+      const outcome = record.run.outcomes[entry.id];
+      if (outcome?.state !== "saved" || !outcome.result) continue;
+      const current = await this.library.snapshotAppendTarget(outcome.result.path, record.context.connection);
+      const expected = record.context.references.find(reference => reference.path === current.path)?.sha256 ?? outcome.result.sha256;
+      if (hash(current.bytes) !== expected) return fail("已保存知识页变化，不能把原条目标记完成", "SAVED_PAGE_CHANGED", 409);
+      const target = current.path.replace(/\.md$/i, "");
+      if (/[\[\]\r\n|]/.test(target)) return fail("目标名称不能安全写成知识链接", "INBOX_MARK_TARGET_INVALID");
+      targets.push({ entry, marker: `✅ 已 ingest → [[${target}]]` });
+    }
+    if (!targets.length) return fail("此记录没有可核验的成功写入条目", "INBOX_MARK_EMPTY", 409);
+    return targets;
+  }
+  async previewInbox(value: unknown): Promise<KnowledgeInboxMarkPreview> {
+    const input = binding(fields(value, ["projectId", "runId"]));
+    return this.locked(input.runId, async () => {
+      const record = await this.load(input); await this.frozen(record);
+      const targets = await this.markerTargets(record);
+      const original = await this.library.snapshotAppendTarget(record.run.inboxPath, record.context.connection);
+      if (JSON.stringify(parseKnowledgeInbox(original.bytes, record.run.inboxSha256)) !== JSON.stringify(record.run.entries)) return fail("收件箱条目边界与处理记录不一致", "INBOX_MARK_SOURCE_INVALID", 409);
+      const lines = original.content.split(/(?<=\n)/); const eol = original.content.includes("\r\n") ? "\r\n" : "\n";
+      for (const { entry, marker } of [...targets].sort((a, b) => b.entry.endLine - a.entry.endLine)) {
+        const position = entry.endLine;
+        const prefix = position && !lines[position - 1]!.endsWith("\n") ? eol : "";
+        lines.splice(position, 0, prefix + marker + eol);
+      }
+      const content = lines.join("");
+      if (Buffer.byteLength(content) > 1024 * 1024) return fail("回写后的收件箱超过读取上限", "INBOX_MARK_TOO_LARGE", 413);
+      const previewId = randomUUID();
+      const details = { runId: input.runId, previewId, expiresAt: this.now() + KNOWLEDGE_SAVE_TTL_MS, target: original.target, content, addedMarkers: targets.map(target => target.marker), backupPath: path.join(original.parent, `.tuyan-inbox-${previewId}.bak`) };
+      const preview = { ...details, previewHash: hash(JSON.stringify({ ...details, input, sourceSha256: record.run.inboxSha256 })) };
+      for (const [id, pending] of this.inboxPreviews) if (pending.preview.expiresAt <= this.now() || pending.input.runId === input.runId) this.inboxPreviews.delete(id);
+      if (this.inboxPreviews.size >= 32) return fail("待确认收件箱预览过多", "PREVIEW_LIMIT", 409);
+      this.inboxPreviews.set(previewId, { input, original, preview }); return structuredClone(preview);
+    });
+  }
+  async confirmInbox(value: unknown): Promise<KnowledgeIngestRun> {
+    const body = fields(value, ["projectId", "runId", "previewId", "expectedPreviewHash", "confirmed"]); const input = binding(body);
+    if (body.confirmed !== true || typeof body.previewId !== "string") return fail("请明确确认这份收件箱回写预览", "CONFIRMATION_REQUIRED");
+    const pending = this.inboxPreviews.get(body.previewId);
+    if (!pending || pending.input.projectId !== input.projectId || pending.input.runId !== input.runId) return fail("收件箱预览不存在或归属不匹配", "PREVIEW_UNAVAILABLE", 409);
+    this.inboxPreviews.delete(body.previewId);
+    if (body.expectedPreviewHash !== pending.preview.previewHash || pending.preview.expiresAt <= this.now()) return fail("收件箱预览已变化或过期", "PREVIEW_CHANGED", 409);
+    return this.locked(input.runId, async () => {
+      const record = await this.load(input); await this.frozen(record); const targets = await this.markerTargets(record);
+      if (JSON.stringify(targets.map(target => target.marker)) !== JSON.stringify(pending.preview.addedMarkers)) return fail("收件箱完成目标已变化", "PREVIEW_CHANGED", 409);
+      record.run.inboxMark = { state: "saving", beforeSha256: record.run.inboxSha256, afterSha256: hash(pending.preview.content), backupPath: pending.preview.backupPath, entryIds: targets.map(target => target.entry.id) };
+      this.activeSaving.add(input.runId);
+      try {
+        await this.persist(record);
+        const current = await writeInboxMark(this.library, record.context.connection, pending.original, pending.preview.content, pending.preview.backupPath, async () => { await this.frozen(record); await this.markerTargets({ ...record, run: { ...record.run, inboxMark: undefined } }); });
+        record.run.inboxSha256 = hash(current.bytes); record.context.inboxSha256 = record.run.inboxSha256; record.inboxIdentity = identity(current);
+        record.run.inboxMark.state = "saved"; await this.persist(record); return structuredClone(record.run);
+      } catch (error) {
+        record.run.inboxMark.state = "unverified"; record.run.inboxMark.reason = error instanceof Error ? error.message : "收件箱回写未核实";
+        await this.persist(record); throw error;
+      } finally { this.activeSaving.delete(input.runId); }
+    });
+  }
   async get(value:unknown):Promise<KnowledgeIngestRun>{const input=binding(fields(value,["projectId","runId"]));return structuredClone((await this.load(input)).run);}
   async list(value:unknown):Promise<KnowledgeIngestRun[]>{const b=fields(value,["projectId"]);if(typeof b.projectId!=="string"||!b.projectId)return fail("请选择项目", "INVALID_INGEST_REQUEST");const records=await listProjectKnowledgeIngest(await this.projectPath(b.projectId));return Promise.all(records.map(r=>this.get({projectId:b.projectId,runId:r.run.id})));}
   async cancel(value:unknown):Promise<KnowledgeIngestRun>{const input=binding(fields(value,["projectId","runId"]));return this.locked(input.runId,async()=>{const record=await this.load(input);record.run.state="cancelled";await this.persist(record);for(const[id,p]of this.pending)if(p.record.run.id===input.runId)this.pending.delete(id);return structuredClone(record.run);});}

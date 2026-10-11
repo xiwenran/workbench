@@ -34,7 +34,9 @@ export interface KnowledgeIngestRun {
   inboxPath: string; inboxSha256: string; referencePaths: string[]; entries: KnowledgeIngestEntry[];
   threadId?: string; message?: { turnId: string; itemId: string; sha256: string };
   suggestions?: KnowledgeIngestSuggestion[]; outcomes: Record<string, KnowledgeIngestOutcome>;
+  inboxMark?: { state: "saving" | "saved" | "unverified"; beforeSha256: string; afterSha256: string; backupPath: string; entryIds: string[]; reason?: string };
 }
+export interface KnowledgeInboxMarkPreview { runId: string; previewId: string; previewHash: string; expiresAt: number; target: string; content: string; addedMarkers: string[]; backupPath: string }
 export type KnowledgeIngestPreview = {
   runId: string; entryId: string; previewId: string; previewHash: string; expiresAt: number;
   status: "preview" | "already_present" | "discard"; reason?: string; save?: KnowledgeSavePreview;

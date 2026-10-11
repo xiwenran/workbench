@@ -63,6 +63,8 @@ export const knowledgeApi = {
   ingestCancel: (input: KnowledgeIngestBinding) => request<KnowledgeIngestRun>("POST", "ingest/cancel", input),
   ingestMocPreview: (input: KnowledgeIngestBinding & { entryId: string }) => request<KnowledgeIngestPreview>("POST", "ingest/moc-preview", input),
   ingestMocConfirm: (input: KnowledgeIngestConfirmInput) => request<KnowledgeIngestRun>("POST", "ingest/moc-confirm", input),
+  ingestInboxPreview: (input: KnowledgeIngestBinding) => request<import("@core/knowledge-ingest-types.js").KnowledgeInboxMarkPreview>("POST", "ingest/inbox-preview", input),
+  ingestInboxConfirm: (input: KnowledgeIngestBinding & { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<KnowledgeIngestRun>("POST", "ingest/inbox-confirm", input),
   ingestList: (projectId: string) => request<KnowledgeIngestRun[]>("GET", `ingest/list?projectId=${encodeURIComponent(projectId)}`),
   ingestRun: (input: KnowledgeIngestBinding) => request<KnowledgeIngestRun>("GET", `ingest/run?projectId=${encodeURIComponent(input.projectId)}&runId=${encodeURIComponent(input.runId)}`),
   previewMoc: (input: KnowledgeMocInput) => request<KnowledgeMocPreview>("POST", "moc/preview", input),

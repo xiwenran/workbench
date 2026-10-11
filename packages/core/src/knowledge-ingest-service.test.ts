@@ -34,6 +34,34 @@ test("勾选解析忽略代码围栏和引用示例、重复标题以字节身�
  const raw=Buffer.from("```md\n- [x] 示例\n```\n> - [x] 引用\n- [x] 同题\nA\n## 内部标题\n- [ ] 不选\nSECRET\n- [X] 同题\nB\n");const entries=parseKnowledgeInbox(raw,sha(raw));assert.equal(entries.length,2);assert.notEqual(entries[0]!.id,entries[1]!.id);assert.ok(entries[0]!.body.includes("## 内部标题"));assert.ok(!JSON.stringify(entries).includes("SECRET"));
  assert.throws(()=>parseKnowledgeInbox(Buffer.from("- [z] 畸形\n"),"s"),/格式不支持/);assert.throws(()=>parseKnowledgeInbox(Buffer.from("```\n- [x] 示例\n"),"s"),/未闭合/);
 });
+test("收件箱标记独立确认，原文和备份完整、只标成功条目、重开不重复写入", async () => {
+  const f = await fixture(); await f.review(); const input = { projectId: "fixture", runId: f.run.id };
+  await assert.rejects(f.service.previewInbox(input), /已结束/);
+  for (let n = 0; n < 5; n++) await f.confirm(n);
+  const file = path.join(f.root, "收件箱/2026-10-09.md"); const original = await fs.readFile(file, "utf8");
+  const preview = await f.service.previewInbox(input); assert.equal(await fs.readFile(file, "utf8"), original);
+  assert.equal(preview.addedMarkers.length, 3);
+  await assert.rejects(f.service.confirmInbox({ ...input, previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: false }), /明确确认/);
+  const result = await f.service.confirmInbox({ ...input, previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
+  assert.equal(result.inboxMark?.state, "saved"); assert.equal(await fs.readFile(file, "utf8"), preview.content);
+  assert.equal(await fs.readFile(preview.backupPath, "utf8"), original);
+  assert.equal(preview.content.split(/✅ 已 ingest → \[\[[^\]\n]+\]\]\n/).join(""), original);
+  const remaining = parseKnowledgeInbox(Buffer.from(preview.content), sha(preview.content)); assert.deepEqual(remaining.map(entry => entry.title), ["舍弃", "重复"]);
+  await assert.rejects(f.service.confirmInbox({ ...input, previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true }), /不存在/);
+  const reopened = new KnowledgeIngestService(f.library, f.saver, async () => ({ path: f.project }), f.provider);
+  assert.equal((await reopened.get(input)).inboxMark?.state, "saved"); await assert.rejects(reopened.previewInbox(input), /尚未回写/);
+});
+test("预览后收件箱或已保存页变化拒绝回写，失败条目及围栏内标记不伪装完成", async () => {
+  const f = await fixture(); await f.review(); for (let n = 0; n < 5; n++) await f.confirm(n);
+  const input = { projectId: "fixture", runId: f.run.id }; const preview = await f.service.previewInbox(input);
+  const file = path.join(f.root, "收件箱/2026-10-09.md"); await fs.appendFile(file, "用户新增\n");
+  await assert.rejects(f.service.confirmInbox({ ...input, previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true }), /来源已变化/);
+  assert.ok((await fs.readFile(file, "utf8")).endsWith("用户新增\n")); await assert.rejects(fs.stat(preview.backupPath));
+  const g = await fixture(); await g.review(); for (let n = 0; n < 5; n++) await g.confirm(n);
+  await fs.appendFile(path.join(g.root, "项目/样本/新页.md"), "外部变更\n");
+  await assert.rejects(g.service.previewInbox({ projectId: "fixture", runId: g.run.id }), /知识页变化/);
+  const raw = Buffer.from("- [x] 示例\n```\n✅ 已 ingest → [[页]]\n```\n"); assert.equal(parseKnowledgeInbox(raw, sha(raw)).length, 1);
+});
 test("仅勾选来源及显式参考送入context，收件箱不能作为参考",async()=>{const f=await fixture();const c=await f.service.context({projectId:"fixture",runId:f.run.id});assert.equal(c.entries.length,5);assert.ok(!JSON.stringify(c).includes("UNSELECTED_PRIVATE_MARKER"));await assert.rejects(f.service.snapshot({projectId:"fixture",inboxPath:f.run.inboxPath,referencePaths:[f.run.inboxPath]}),/不能作为参考/);});
 test("四类确认、精确URL去重、独立MOC及重开结果；源哈希不变",async()=>{
  const f=await fixture();const source=await fs.readFile(path.join(f.root,f.run.inboxPath));await f.review();const created=await f.confirm(0);assert.equal(created.result.outcomes[f.run.entries[0]!.id]!.state,"saved");assert.match(await fs.readFile(path.join(f.root,"项目/样本/新页.md"),"utf8"),/来源: \[收件箱\/2026-10-09.md#新建\]/);

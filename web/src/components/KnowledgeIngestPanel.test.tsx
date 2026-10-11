@@ -27,6 +27,22 @@ const reviewed: KnowledgeIngestRun = { ...base, state: "review", threadId: "thre
   { entryId: "second", decision: "append", targetPath: "主题/已有页.md", newContent: "补充本次实践。", linkToPath: "", mocPath: null, reason: "沿用已有主题，追加本次经验。" }
 ] };
 
+test("收件箱完成标记只在结束且成功后出现，预览不写入，确认和取消分别处理", async () => {
+  const original = { ...knowledgeApi }; const ui = await mount(); let confirms = 0;
+  let value: KnowledgeIngestRun = { ...reviewed, state: "completed", outcomes: { first: { state: "saved" }, second: { state: "discarded" } } };
+  knowledgeApi.status = async () => ({ configured: true, connection, health: { ok: true } }); knowledgeApi.ingestList = async () => [value]; knowledgeApi.ingestRun = async () => value;
+  knowledgeApi.ingestInboxPreview = async () => ({ runId: value.id, previewId: "mark", previewHash: "hash", expiresAt: Date.now() + 60000, target: "/fixture/wiki/inbox.md", content: "原文\n✅ 已 ingest → [[页]]\n", addedMarkers: ["✅ 已 ingest → [[页]]"], backupPath: "/fixture/backup" });
+  knowledgeApi.ingestInboxConfirm = async input => { assert.equal(input.confirmed, true); confirms++; value = { ...value, inboxMark: { state: "saved", beforeSha256: "before", afterSha256: "after", backupPath: "/fixture/backup", entryIds: ["first"] } }; return value; };
+  try {
+    await act(async () => ui.root.render(<KnowledgeIngestPanel projectId="project" cwd="/fixture" />));
+    await act(async () => [...ui.host.querySelectorAll("button")].find(button => button.textContent?.includes(value.createdAt))!.click());
+    await act(async () => ui.button("预览收件箱完成标记").click()); assert.equal(confirms, 0); assert.ok(ui.host.querySelector('[aria-label="收件箱完成标记预览"]'));
+    await act(async () => ui.button("取消回写").click()); assert.equal(confirms, 0); assert.equal(ui.host.querySelector('[aria-label="收件箱完成标记预览"]'), null);
+    await act(async () => ui.button("预览收件箱完成标记").click()); await act(async () => ui.button("确认回写完成标记").click());
+    assert.equal(confirms, 1); assert.match(ui.host.textContent!, /完成标记已写入/); assert.equal(ui.button("预览收件箱完成标记"), undefined);
+  } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); }
+});
+
 test("收件箱快照、会话交接、建议审阅、单条确认、部分结果与重开，导航失败保留原成功", async () => {
   const original = { ...knowledgeApi }; const ui = await mount(); let run = structuredClone(base); const calls: string[] = []; let sent: KnowledgePreparationHandoff | undefined;
   knowledgeApi.status = async () => ({ configured: true, connection, health: { ok: true } });
@@ -61,7 +77,7 @@ test("收件箱快照、会话交接、建议审阅、单条确认、部分结�
     await act(async () => ui.button("确认只补这一条导航链接").click()); assert.match(ui.host.textContent!, /导航页已变化.*原条目保存结果保留/); await capture("partial-result.html");
     const reopen = [...ui.host.querySelectorAll("button")].find((button) => button.textContent?.includes("部分处理完成"))!;
     await act(async () => reopen.click()); assert.ok(calls.includes("reopen")); assert.match(ui.host.textContent!, /已保存并核对.*未完成/s);
-    assert.match(ui.host.textContent!, /源收件箱保持原样，处理结果单独保存，可在这里重新查看/);
+    assert.match(ui.host.textContent!, /另行预览并确认收件箱完成标记，原文与备份保留/);
   } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); }
 });
 
