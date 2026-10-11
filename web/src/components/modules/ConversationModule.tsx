@@ -86,7 +86,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onReviewKnowledgeIngest, onReviewKnowledgeIntake, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   workflow?: ConversationWorkflow;
@@ -106,6 +106,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onSelectProject?: (projectId: string) => void;
   onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
   onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
+  onPrepareKnowledge?: (kind: "intake" | "ingest") => void;
 }) {
   const projects = bootstrap?.projects ?? [];
   const [cwd, setCwd] = useState(() => (embedded ? bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path : "") || bootstrap?.settings.projectRoot || "");
@@ -974,6 +975,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 <div className="conversation__composer-footer"><details className="conversation__input-menu"><summary>＋ 添加</summary><div>
   <button disabled={!!preparation} onClick={() => void chooseAttachments("files")}>文件和图片</button>
   <button disabled={!!preparation} onClick={() => void chooseAttachments("folders")}>参考文件夹</button>
+  {!embedded && onPrepareKnowledge && <><button disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}>整理资料</button><button disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}>处理收件箱</button></>}
   {!embedded && <button onClick={() => setDirectoryMenuOpen(true)}>切换工作目录</button>}
   {project && <button onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}>引用项目正文</button>}
   <button disabled={!!preparation} onClick={() => setVisualInput("sketch")}>绘制草图</button>
