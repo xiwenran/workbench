@@ -195,6 +195,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const sendLock = useRef(false);
   const sentWorkflowByThread = useRef<Record<string, string>>({});
   const readSeq = useRef(0);
+  const usageEventSeq = useRef(0);
   const threadEpoch = useRef(0);
   const readAbort = useRef<AbortController | null>(null);
   const olderAbort = useRef<AbortController | null>(null);
@@ -441,6 +442,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...current.filter((entry) => entry.id !== id)];
       });
       session.dispatch({ type: "read", threadId: id, turns: result.turns });
+      const usageSequence = usageEventSeq.current;
+      void conversationApi.usage(id, controller.signal).then((snapshot) => {
+        if (seq !== readSeq.current || snapshot.threadId !== id || usageSequence !== usageEventSeq.current) return;
+        setRuntime((state) => state.threadId === id ? { ...state, usage: snapshot.usage ?? state.usage, usageError: snapshot.reason } : state);
+      }).catch((cause) => {
+        if (seq === readSeq.current && usageSequence === usageEventSeq.current && !controller.signal.aborted) setRuntime((state) => state.threadId === id ? { ...state, usageError: conversationError(cause) } : state);
+      });
       if (result.turns.at(-1) && turnIsTerminal(result.turns.at(-1)!)) setRuntime((state) => state.turnId === result.turns.at(-1)!.id ? { ...state, busy: false } : state);
       if (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string") setControlsByThread((current) => current[id] ? current : { ...current, [id]: { model: result.thread.model as string, effort: result.thread.reasoningEffort as string } });
       taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
@@ -485,6 +493,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const onEvent = (event: ConversationEvent) => {
       const params = event.params;
       if (disposed || (typeof params.threadId === "string" && params.threadId !== threadId)) return;
+      if (event.method === "thread/tokenUsage/updated") ++usageEventSeq.current;
       setRuntime((state) => runtimeEvent(state, event));
       if (event.method === "conversation/queueStarted") { setQueuedMessage(null); if (params.execution) setLastExecution(params.execution as { model: string; effort: string }); void refresh(threadId); }
       if (event.method === "conversation/queueFailed") { setQueuedMessage(params.input as ConversationTurnInput); setError(`待发送消息未执行：${String(params.message)}`); }

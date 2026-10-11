@@ -3,6 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
+import { readConversationUsage, type ConversationUsageSnapshot } from "./conversation-usage.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
@@ -1078,6 +1079,16 @@ export class ConversationService {
       if (thread.id !== input.threadId || thread.cwd !== link.cwd || thread.turns?.at(-1)?.id !== input.turnId) throw new Error("工作流回合与原生记录不匹配");
     }
     link.workflowTurnId = input.turnId; await this.#saveLinks();
+  }
+
+  async readUsage(threadId: string): Promise<ConversationUsageSnapshot> {
+    if (!this.options.managedCodexHome || this.options.namespace !== "codex-managed") throw new Error("本地用量仅支持图言独立引擎");
+    await this.#loadLinks();
+    const link = this.#links.get(threadId);
+    if (!link) throw new Error("会话未登记在图言，拒绝读取其他客户端用量");
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+    if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("用量会话与图言绑定不一致");
+    return readConversationUsage(this.options.managedCodexHome, thread);
   }
 
   async read(threadId: string): Promise<ConversationReadResult> {

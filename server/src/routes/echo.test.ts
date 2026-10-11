@@ -17,6 +17,7 @@ test("正式检查导入与启停只接受固定请求，沿用授权且真实�
   const hooks = {
     status: async () => { if (fail) throw new EchoHookPackageError("运行包被外部改动"); return state; },
     importFixedBundle: async () => { ++calls; return state = { ...state, available: true, selectedSha256: "a".repeat(64), registeredChecks: 8 }; },
+    importWorkflowBundle: async () => { ++calls; return state = { ...state, available: true, selectedSha256: "b".repeat(64), registeredChecks: 11 }; },
     setEnabled: async (enabled: boolean) => { ++calls; return state = { ...state, enabled }; }
   };
   const app = new Hono(); app.route("/api", createEchoRouter(rules, { port: 1234, sessionToken: "session" }, undefined, hooks));
@@ -29,6 +30,9 @@ test("正式检查导入与启停只接受固定请求，沿用授权且真实�
   assert.equal(calls, 0);
   const imported = await req("import", "POST", {}); assert.equal(imported.status, 200); assert.equal(imported.headers.get("cache-control"), "no-store");
   assert.equal((await imported.json()).enabled, false);
+  assert.equal((await req("import-workflows", "POST", { path: root })).status, 400);
+  const workflow = await req("import-workflows", "POST", {}); assert.equal(workflow.status, 200);
+  assert.equal((await workflow.json()).registeredChecks, 11);
   assert.equal((await req("enabled", "PUT", { enabled: true })).status, 200);
   assert.equal((await (await req("status")).json()).enabled, true);
   fail = true;

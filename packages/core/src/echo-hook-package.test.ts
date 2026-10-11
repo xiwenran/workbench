@@ -55,6 +55,18 @@ test("固定包重复导入不重排非图言项，会话只绑定当前包并�
   const disabledNew = await f.manager.configForNew(f.cwd); assert.equal(disabledNew.binding, undefined); assert.ok(!("features.hooks" in disabledNew.config));
 });
 
+test("固定检查来源变化只报告差异，不执行、导入或替换已选包", frozen, async () => {
+  const f = await fixture(); const ownSource = path.join(f.root, "source"); await fs.cp(sourceRoot!, ownSource, { recursive: true });
+  const manager = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot: ownSource, getClient: () => f.client });
+  await manager.importWorkflowBundle(); const before = await manager.status();
+  assert.equal((await manager.checkSource()).changed, false);
+  const file = path.join(ownSource, "scripts/shared/precheck-capture-route.sh"); await fs.chmod(file, 0o600); await fs.appendFile(file, "\n# changed fixture\n");
+  const checked = await manager.checkSource(); assert.equal(checked.changed, true);
+  assert.deepEqual(checked.files.filter(file => file.changed).map(file => file.path), ["scripts/shared/precheck-capture-route.sh"]);
+  assert.deepEqual(await manager.status(), before);
+  await assert.rejects(manager.importWorkflowBundle(), /固定来源版本变化/);
+});
+
 test("绑定包损坏、缺失、旧版本与外部改动明确拒绝", frozen, async () => {
   const f = await fixture(); const status = await f.manager.importFixedBundle();
   const binding: EchoHookBinding = { sha256: status.selectedSha256!, adapterVersion: 1, engineVersion: "0.160.0" };

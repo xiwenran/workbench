@@ -80,3 +80,14 @@ test("完整绑定拒绝不匹配的版本范围，来源更新不改变已绑�
   await fs.writeFile(path.join(f.appData, "echo-rule-settings.json"), JSON.stringify({ enabled: true, snapshotSha256: full.binding.sha256, ruleScope: "unknown" }));
   await assert.rejects(f.manager.instructionsForNew(), /配置损坏/);
 });
+
+test("双端通用核按原字节只读核对，差异和缺失可见且不改变已选版本", async () => {
+  const f = await fixture(); await f.manager.readSource("codex-rules");
+  const old = await f.manager.status(); const peer = path.join(f.home, "Echo/config/CLAUDE.md");
+  await fs.writeFile(peer, echoFixtureContent.replace("# 二、Codex 端机制层", "# 二、Claude 端机制层"));
+  assert.equal((await f.manager.checkSynchronization()).consistent, true);
+  await fs.writeFile(peer, echoFixtureContent.replace("共同规则。", "变更后的共同规则。").replace("# 二、Codex 端机制层", "# 二、Claude 端机制层"));
+  assert.equal((await f.manager.checkSynchronization()).consistent, false);
+  assert.deepEqual(await f.manager.status(), old);
+  await fs.writeFile(peer, "没有通用核"); await assert.rejects(f.manager.checkSynchronization(), /章节无法确认/);
+});

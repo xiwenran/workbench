@@ -172,6 +172,10 @@ export function createConversationsRouter(
   });
 
   app.get("/conversations/:id", async (c) => c.json(await service.read(c.req.param("id"))));
+  app.get("/conversations/:id/usage", async (c) => {
+    try { return c.json(await service.readUsage(c.req.param("id"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "本地用量不可读取" }, 409); }
+  });
   app.get("/conversations/:id/page", async (c) => c.json(await service.readPage(c.req.param("id"), c.req.query("cursor"))));
   app.get("/conversations/:id/turns/:turnId/items/:itemId", async (c) => {
     const offset = Number(c.req.query("offset") ?? "0");

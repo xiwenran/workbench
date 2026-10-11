@@ -16,6 +16,7 @@ export interface EchoRulePackageMetadata {
 export interface EchoRulePackage extends EchoRulePackageMetadata { content: string; commonKernel: string }
 export interface EchoRuleStatus { enabled: boolean; sourcePath: string; snapshot: EchoRulePackageMetadata | null; scope?: EchoRuleScope; error?: string }
 export interface EchoRuleSourceCheck { sourcePath: string; sha256: string; bytes: number; changed: boolean; snapshotSha256: string | null }
+export interface EchoRuleSynchronization { consistent: boolean; codexSha256: string; claudeSha256: string; commonKernelSha256: string }
 export class EchoRulePackageError extends Error {}
 const MAX_BYTES = 256 * 1024;
 const PREFIX = "图言运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表图言能力；项目 AGENTS 仍由引擎原生读取。\n\n";
@@ -80,17 +81,18 @@ export class EchoRulePackageManager {
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.#queue.then(operation); this.#queue = result.catch(() => {}); return result;
   }
-  async #readSourceBytes(): Promise<Buffer> {
+  async #readSourceBytes(name: "AGENTS.md" | "CLAUDE.md" = "AGENTS.md"): Promise<Buffer> {
+    const sourcePath = path.join(this.#root, "config", name);
     try {
-      const root = await fs.realpath(this.#root); const real = await fs.realpath(this.sourcePath);
-      if (real !== path.join(root, "config", "AGENTS.md")) fail("Echo 来源路径越过固定目录边界");
-      const file = await fs.open(this.sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const root = await fs.realpath(this.#root); const real = await fs.realpath(sourcePath);
+      if (real !== path.join(root, "config", name)) fail("Echo 来源路径越过固定目录边界");
+      const file = await fs.open(sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const before = await file.stat();
         if (!before.isFile() || before.size > MAX_BYTES) fail("Echo 来源必须是 256 KiB 以内的普通文件");
-        const bytes = await file.readFile(); const after = await file.stat(); const current = await fs.lstat(this.sourcePath);
+        const bytes = await file.readFile(); const after = await file.stat(); const current = await fs.lstat(sourcePath);
         if (bytes.length > MAX_BYTES || before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || current.ino !== after.ino || current.dev !== after.dev || !current.isFile()) fail("Echo 来源读取期间发生变化，请重新读取");
-        if (await fs.realpath(this.sourcePath) !== real) fail("Echo 来源读取期间路径发生变化");
+        if (await fs.realpath(sourcePath) !== real) fail("Echo 来源读取期间路径发生变化");
         return bytes;
       } finally { await file.close(); }
     } catch (error) { if (error instanceof EchoRulePackageError) throw error; fail("无法读取固定 Echo 来源，请检查文件与访问权限"); }
@@ -134,6 +136,28 @@ export class EchoRulePackageManager {
   async checkSource(): Promise<EchoRuleSourceCheck> {
     const bytes = await this.#readSourceBytes(); const state = await this.#state(); const hash = sha(bytes);
     return { sourcePath: this.sourcePath, sha256: hash, bytes: bytes.length, changed: hash !== state.snapshotSha256, snapshotSha256: state.snapshotSha256 };
+  }
+  async checkSynchronization(): Promise<EchoRuleSynchronization> {
+    const [codex, claude] = await Promise.all([this.#readSourceBytes(), this.#readSourceBytes("CLAUDE.md")]);
+    const kernel = (bytes: Buffer, second: string) => {
+      const content = bytes.toString("utf8");
+      if (!Buffer.from(content).equals(bytes)) fail("Echo 来源不是有效 UTF-8 文本");
+      const start = "# 一、通用核（双端共用）";
+      const lines = content.split(/(?<=\n)/); let offset = 0; let first = -1; let end = -1;
+      for (const line of lines) {
+        const title = line.replace(/\r?\n$/, "");
+        if (title === start) { if (first !== -1) fail("双端通用核标题重复"); first = offset; }
+        if (title === second) { if (end !== -1) fail("双端机制层标题重复"); end = offset; }
+        offset += Buffer.byteLength(line);
+      }
+      if (first < 0 || end <= first) fail("双端通用核章节无法确认");
+      return bytes.subarray(first, end);
+    };
+    const codexKernel = kernel(codex, "# 二、Codex 端机制层"), claudeKernel = kernel(claude, "# 二、Claude 端机制层");
+    // 核对过程中任一来源变化都不返回一致结论。
+    const [afterCodex, afterClaude] = await Promise.all([this.#readSourceBytes(), this.#readSourceBytes("CLAUDE.md")]);
+    if (!afterCodex.equals(codex) || !afterClaude.equals(claude)) fail("双端规则核对期间来源变化");
+    return { consistent: codexKernel.equals(claudeKernel), codexSha256: sha(codex), claudeSha256: sha(claude), commonKernelSha256: sha(codexKernel) };
   }
   setEnabled(enabled: boolean): Promise<EchoRuleStatus> { return this.#serialize(async () => {
     if (typeof enabled !== "boolean") fail("Echo 启用参数必须是布尔值");

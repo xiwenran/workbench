@@ -9,6 +9,8 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<EchoRuleSourceCheck | null>(null);
+  const [checkedSync, setCheckedSync] = useState<Awaited<ReturnType<typeof echoApi.checkSynchronization>> | null>(null);
+  const [checkedHooks, setCheckedHooks] = useState<Awaited<ReturnType<typeof echoApi.checkHookSource>> | null>(null);
   const [pack, setPack] = useState<EchoRulePackage | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [cwd, setCwd] = useState(directories[0]?.cwd ?? "");
@@ -54,6 +56,7 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     finally { setBusy(false); }
   }
   async function runHooks(operation: () => Promise<EchoHookPackageStatus>) {
+    setCheckedHooks(null);
     const sequence = ++hookSequence.current;
     setHookBusy(true); setHookError("");
     try { const next = await operation(); if (sequence === hookSequence.current) setHookStatus(next); }
@@ -72,7 +75,11 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(async () => {
         const next = await echoApi.readSource(); setStatus(next); setChecked(null); setPack(null); setExpanded(false);
       })}>读取来源</button>
-      <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(async () => setChecked(await echoApi.checkSource()))}>检查来源更新</button>
+      <button type="button" className="ghost-button" disabled={busy || hookBusy} onClick={() => void run(async () => {
+        setChecked(null); setCheckedSync(null); setCheckedHooks(null);
+        const [source, sync, checks] = await Promise.all([echoApi.checkSource(), echoApi.checkSynchronization(), hookStatus?.selectedSha256 ? echoApi.checkHookSource() : Promise.resolve(null)]);
+        setChecked(source); setCheckedSync(sync); setCheckedHooks(checks);
+      })}>检查来源更新</button>
     </div>
     {currentError && <p role="alert">{currentError}。{snapshot ? "下方是上次成功读取的版本，尚未确认本次来源。" : "尚无可用版本，请显式读取来源。"}</p>}
     <dl className="echo-rule-panel__metadata">
@@ -86,6 +93,8 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     {checked && <div className="echo-rule-panel__source-check" role="status">
       <p>{checked.changed ? "来源与已选版本不同。点击「读取来源」才会选择新版本，已有会话继续保留原版本。" : "来源与已选版本一致。"}</p>
       <p>本次检查 SHA-256：{checked.sha256}；字节数：{checked.bytes}</p>
+      {checkedSync && <p>{checkedSync.consistent ? "双端通用约定一致。" : "双端通用约定存在差异，请在规则来源处理后重新核对。"}</p>}
+      {checkedHooks?.selectedSha256 === hookStatus?.selectedSha256 && checkedHooks && <p>{checkedHooks.changed ? `执行检查来源有 ${checkedHooks.files.filter(file => file.changed).length} 项变化，当前版本保持不变。` : "执行检查来源与固定版本一致。"}</p>}
     </div>}
     <label className="echo-rule-panel__toggle">
       <input type="checkbox" checked={status?.enabled ?? false} disabled={busy || !status || (!status.enabled && !validPackage)}
@@ -106,8 +115,8 @@ export function EchoRulePanel({ directories = [] }: { directories?: { cwd: strin
     <section aria-label="执行检查（Hooks）">
       <h3>执行检查（Hooks）</h3>
       <p>从本机 Echo 导入已审版本，用于新创作会话、内容做图与文字任务。</p>
-      <button type="button" className="ghost-button" disabled={hookBusy} onClick={() => void runHooks(echoApi.importHooks)}>从本机 Echo 导入已审执行检查</button>
-      <button type="button" className="ghost-button" disabled={hookBusy} onClick={() => void runHooks(echoApi.hookStatus)}>刷新执行检查状态</button>
+      <button type="button" className="ghost-button" disabled={busy || hookBusy} onClick={() => void runHooks(echoApi.importHooks)}>从本机 Echo 导入已审执行检查</button>
+      <button type="button" className="ghost-button" disabled={busy || hookBusy} onClick={() => void runHooks(echoApi.hookStatus)}>刷新执行检查状态</button>
       {hookBusy && <p role="status">正在更新执行检查…</p>}
       {hookError && <p role="alert">{hookError}。本次状态未确认，请重新导入或检查状态。</p>}
       <dl className="echo-rule-panel__metadata">

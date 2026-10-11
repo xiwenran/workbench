@@ -22,6 +22,10 @@ export interface EchoHookPackageStatus {
   unavailableReason?: string;
   checks: { id: string; label: string; state: "current" | "pending" | "closed"; reason?: string }[];
 }
+export interface EchoHookSourceCheck {
+  selectedSha256: string; changed: boolean;
+  files: { path: string; expectedSha256: string; actualSha256: string; changed: boolean }[];
+}
 export class EchoHookPackageError extends Error {
   readonly code = "ECHO_HOOK_PACKAGE_ERROR";
   readonly status = 409;
@@ -210,6 +214,18 @@ export class EchoHookPackageManager {
       { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "第三方能力未授权" },
       { id: "token-status", label: "第三方状态栏", state: "pending", reason: "第三方能力未授权" }
     ].filter(check => check.state === "current" || !current.has(check.id)) as EchoHookPackageStatus["checks"] };
+  }
+  /** 仅核对固定来源字节，不导入、不换版本、不执行来源脚本。 */
+  async checkSource(): Promise<EchoHookSourceCheck> {
+    const settings = await this.#settings();
+    if (!settings.selectedSha256) throw new EchoHookPackageError("请先导入执行检查，再核对来源");
+    const manifest = await this.#package(settings.selectedSha256);
+    const sourceRoot = this.options.sourceRoot ?? path.join(os.homedir(), "Echo");
+    const files = await Promise.all(Object.entries(manifest.sources).map(async ([relative, expectedSha256]) => {
+      const actualSha256 = hash(await read(path.join(sourceRoot, relative)));
+      return { path: relative, expectedSha256, actualSha256, changed: actualSha256 !== expectedSha256 };
+    }));
+    return { selectedSha256: settings.selectedSha256, changed: files.some(file => file.changed), files };
   }
   async #dependencies(): Promise<string | undefined> {
     if ((this.options.platform ?? process.platform) !== "darwin") return "此平台的执行检查尚未验证，本期仅开放 macOS";

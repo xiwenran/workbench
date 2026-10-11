@@ -4,7 +4,7 @@ import { localSessionGuard, type LocalSessionOptions } from "../local-session.js
 import { EchoRuntimeStatusError, EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
 import { EchoHookPackageError, type EchoHookPackageManager } from "../../../packages/core/src/echo-hook-package.js";
 
-export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle">>) {
+export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle" | "checkSource">>) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => {
@@ -27,10 +27,16 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
     }
   };
   app.get("/echo/hooks/status", hookOperation(async (manager, c) => c.json(await manager.status())));
+  app.post("/echo/hooks/check-source", hookOperation(async (manager, c) => {
+    await emptyBody(c);
+    if (!manager.checkSource) return c.json({ error: "执行检查来源核对不可用，请更新图言", code: "ECHO_HOOK_SOURCE_CHECK_UNAVAILABLE" }, 503);
+    return c.json(await manager.checkSource());
+  }));
   app.post("/echo/hooks/import", hookOperation(async (manager, c) => { await emptyBody(c); return c.json(await manager.importFixedBundle()); }));
   app.post("/echo/hooks/import-workflows", hookOperation(async (manager, c) => {
     await emptyBody(c);
-    return c.json({ error: "工作流程包的宿主合同与操作检查仍在验收，当前不激活候选包；原生加密派发继续受限，原检查包保持不变", code: "ECHO_WORKFLOW_HOOKS_NOT_VERIFIED" }, 409);
+    if (!manager.importWorkflowBundle) return c.json({ error: "当前引擎没有工作流程检查，请更新图言", code: "ECHO_WORKFLOW_HOOKS_UNAVAILABLE" }, 503);
+    return c.json(await manager.importWorkflowBundle());
   }));
   app.put("/echo/hooks/enabled", hookOperation(async (manager, c) => {
     let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("启用参数无效"); }
@@ -51,6 +57,7 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
   app.get("/echo/package/:sha256", checked(async (c) => c.json(await manager.readPackage(c.req.param("sha256")))));
   app.post("/echo/read-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.readSource("codex-rules")); }));
   app.post("/echo/check-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSource()); }));
+  app.post("/echo/check-synchronization", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSynchronization()); }));
   app.put("/echo/enabled", checked(async (c) => {
     let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("启用参数无效"); }
     if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || typeof (body as { enabled?: unknown }).enabled !== "boolean") throw new EchoRulePackageError("启用参数必须仅包含 enabled 布尔值");

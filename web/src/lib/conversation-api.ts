@@ -60,6 +60,9 @@ export const conversationApi = {
   read(id: string) {
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
   },
+  usage(id: string, signal?: AbortSignal) {
+    return request<import("@core/conversation-usage.js").ConversationUsageSnapshot>(`${base}/${encodeURIComponent(id)}/usage`, "GET", undefined, signal);
+  },
   readPage(id: string, options: { cursor?: string; signal?: AbortSignal } = {}) {
     const url = `${base}/${encodeURIComponent(id)}/page${options.cursor ? `?cursor=${encodeURIComponent(options.cursor)}` : ""}`;
     return request<ConversationPageResult>(url, "GET", undefined, options.signal);

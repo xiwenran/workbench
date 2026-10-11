@@ -1,8 +1,8 @@
 import type { ConversationEvent } from "@core/conversation-types.js";
 
 export type ConversationControls = { model?: string; effort?: string; mode?: "default" | "plan"; serviceTier?: string; permissions?: string; approvalMode?: import("@core/conversation-permissions.js").ApprovalMode; summary?: "auto" | "concise" | "detailed" | "none" };
-export type Usage = { last: { totalTokens: number; inputTokens?: number; outputTokens?: number }; total?: { totalTokens: number }; modelContextWindow?: number | null };
-export type RuntimeState = { threadId: string; turnId: string; busy: boolean; usage: Usage | null; compaction: "idle" | "requested" | "running" | "completed" | "failed"; compactionTurnId: string; rerouted: { from: string; to: string; reason: string } | null };
+export type Usage = { last: { totalTokens: number; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }; total?: { totalTokens: number }; modelContextWindow?: number | null };
+export type RuntimeState = { threadId: string; turnId: string; busy: boolean; usage: Usage | null; usageError?: string; compaction: "idle" | "requested" | "running" | "completed" | "failed"; compactionTurnId: string; rerouted: { from: string; to: string; reason: string } | null };
 export const emptyRuntime = (threadId = ""): RuntimeState => ({ threadId, turnId: "", busy: false, usage: null, compaction: "idle", compactionTurnId: "", rerouted: null });
 export function runtimeEvent(state: RuntimeState, event: ConversationEvent): RuntimeState {
   const p = event.params;
@@ -12,7 +12,7 @@ export function runtimeEvent(state: RuntimeState, event: ConversationEvent): Run
   const id = typeof p.turnId === "string" ? p.turnId : turn?.id ?? "";
   if (event.method === "thread/tokenUsage/updated") {
     const usage = p.tokenUsage as Usage | undefined;
-    return usage && typeof usage.last?.totalTokens === "number" ? { ...state, usage } : state;
+    return usage && typeof usage.last?.totalTokens === "number" ? { ...state, usage, usageError: undefined } : state;
   }
   if (event.method === "model/rerouted" && typeof p.toModel === "string" && (!state.turnId || state.turnId === id)) return {
     ...state, rerouted: { from: String(p.fromModel ?? ""), to: p.toModel, reason: String(p.reason ?? "") }
