@@ -25,7 +25,7 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
   echoApi.checkMatrix = async () => ({ state: "attention", checkedRules: 1, issues: ["来源审计接线差异"], sources: [], coverage: "matrix-routes-and-engineering-registration", relationshipChecks: ["session-state", "subagent-dispatch", "review", "roundtable", "obsidian-capture", "sync-triggers"].map(id => ({ id, state: "passed", detail: "基础核对通过" })), routeConfig: { state: "passed", approvedArticles: 6, mappings: 21, zones: 34, targetVerification: "not_checked", issues: [] }, engineeringChecks: [{ id: "role-sources", state: "passed", detail: "通过" }, { id: "stop-registration", state: "attention", detail: "来源审计接线差异" }] });
   echoApi.checkHookSource = async () => ({ selectedSha256: hash, changed: false, files: [] });
   const checkMatrix = echoApi.checkMatrix;
-  echoApi.checkMatrix = async () => ({ ...await checkMatrix(), workflowChecks: [{ id: "bounded-review", state: "attention", detail: "审查收口关系差异" }] });
+  echoApi.checkMatrix = async () => ({ ...await checkMatrix(), workflowChecks: [{ id: "bounded-review", state: "attention", detail: "审查收口关系差异" }], registryConfig: { projects: 24, activeProjects: 13, skills: 40, codexSkills: 37, model: "gpt-6.1-sol", effort: "medium", activeRules: 80, checkedPointers: 154, missingPointers: 83, unverifiedReferences: 64, targetVerification: "not_checked", checks: [{ id: "active-rule-pointers", state: "attention", detail: "83 个旧章节声明未在固定来源中定位" }] } });
   echoApi.setEnabled = async (enabled) => { calls.push(`enabled:${enabled}`); status = { ...status, enabled }; return status; };
   echoApi.package = async (value) => { calls.push(`package:${value}`); return pack; };
   const { window } = parseHTML("<html><body></body></html>");
@@ -84,6 +84,8 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     assert.match(host.textContent!, /流程关系核对：0／1 项通过/);
     assert.match(host.textContent!, /审查收口关系差异/);
     assert.match(host.textContent!, /完整执行流程仍按项验收/);
+    assert.match(host.textContent!, /83 个旧章节声明未在固定来源中定位/);
+    assert.match(host.textContent!, /其他项目文件与技能挂载未读取/);
     assert.match(host.textContent!, /6 个允许页面、21 条映射、34 个同步区声明/); assert.match(host.textContent!, /未读取，不代表已同步/);
     assert.match(host.textContent!, /来源与已选版本不同/);
     assert.equal(calls.filter((item) => item === "read").length, 1);

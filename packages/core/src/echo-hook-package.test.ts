@@ -294,6 +294,32 @@ test("Git textconv可达性与push拒绝输出不暴露合成敏感值", frozen,
   assert.equal(result.code, 2); assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret)); assert.match(result.stderr, /已阻止推送/);
   assert.equal(await fs.readFile(sentinel, "utf8"), "pending");
 });
+test("新增隔离输入用例：运行包拒绝坏身份、原生参数和相互冲突的补丁，Stop 异常只返回继续", frozen, async () => {
+  const f = await fixture(); const selected = await f.manager.importWorkflowBundle();
+  const directory = path.join(f.appData, "echo-hook-packages", selected.selectedSha256!), sid = "synthetic-contract-cases";
+  const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id: sid } }) + "\n");
+  const run = (id: string, event: object) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("python3", [path.join(directory, "runner.py"), directory, selected.selectedSha256!, id], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify(event));
+  });
+  const base = { hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript, tool_name: "Bash", tool_input: { command: "printf fixture" } };
+  const cases = [
+    { ...base, session_id: "../outside" },
+    { ...base, tool_input: [] },
+    { ...base, tool_input: { command: 42 } },
+    { ...base, tool_name: "unknown-tool" },
+    { ...base, transcript_path: path.join(f.root, "outside.jsonl") },
+    { ...base, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Add File: fixture.md\n+fixture\n*** End Patch", patch: "different" } }
+  ];
+  for (const event of cases) {
+    const result = await run("self-claim", event); assert.equal(result.code, 2); assert.equal(result.stdout, ""); assert.match(result.stderr, /Echo runtime unavailable/);
+  }
+  const stop = await run("closeout", { ...base, hook_event_name: "Stop" });
+  assert.equal(stop.code, 0); assert.deepEqual(JSON.parse(stop.stdout), { continue: true }); assert.match(stop.stderr, /real native turn identity required/);
+  await assert.rejects(fs.stat(path.join(f.cwd, "fixture.md")), /ENOENT/);
+  await assert.rejects(fs.stat(path.join(f.root, "outside.jsonl")), /ENOENT/);
+});
 
 test("Windows与Linux明确未就绪，不调用client或尝试导入源", async () => {
   const f = await fixture();

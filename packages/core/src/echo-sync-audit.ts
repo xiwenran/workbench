@@ -9,7 +9,7 @@ export interface EchoSyncAudit {
   threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
   checks: { id: string; state: EchoAuditState; detail: string }[];
 }
-export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[] } }
+export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[]; registryConfig?: { missingPointers: number; unverifiedReferences: number; checks: { state: "passed" | "attention" }[] } } }
 const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
 const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
 
@@ -72,6 +72,10 @@ export class EchoSyncAuditService {
         if (actual.matrix?.workflowChecks) {
           const groups = actual.matrix.workflowChecks;
           checks.push({ id: "workflow-relations", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `流程关系核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；不代表全部执行流程已验收` });
+        }
+        if (actual.matrix?.registryConfig) {
+          const registry = actual.matrix.registryConfig;
+          checks.push({ id: "source-registries", state: registry.checks.some(check => check.state === "attention") ? "attention" : "passed", detail: `来源登记核对 ${registry.checks.filter(check => check.state === "passed").length}／${registry.checks.length} 项通过；${registry.missingPointers} 个章节声明未定位，${registry.unverifiedReferences} 个范围外引用未核验` });
         }
       } catch { checks.push({ id: "fixed-sources", state: "unavailable", detail: "规则或检查来源不可核对，请在设置中检查来源" }); }
       let ruleWrite = false, wikiWrite = false;

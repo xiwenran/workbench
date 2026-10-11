@@ -69,11 +69,18 @@ async function fixture() {
     if (file.startsWith("_") || file === "config/rule-sync-matrix.yml") continue;
     await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true }); await fs.appendFile(path.join(root, file), "\n" + content);
   }
+  await fs.writeFile(path.join(root, "config/project-registry.yml"), 'version: 1\nprojects:\n  - {id: sample, path: "~/sample", needs_agents: true, agents_file: AGENTS.md, status: active}\n  - {id: archived, status: archived}\n');
+  await fs.writeFile(path.join(root, "config/skill-end-registry.yml"), 'version: 1\nskills:\n  - {name: review, ends: [codex]}\n  - {name: disabled, ends: []}\n');
+  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\nSol 当前模型 ID：`gpt-6.1-sol`；默认 effort：`medium`\n');
+  await fs.appendFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), '\n"Sol": "gpt-6.1-sol"\n');
+  await fs.mkdir(path.join(root, "scripts/echo-bridge"));
+  await fs.writeFile(path.join(root, "scripts/echo-bridge/bridge_mcp.py"), 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nraise RuntimeError("source must not execute")\n');
+  await fs.writeFile(path.join(root, "scripts/echo-bridge/mcp_selftest.py"), 'DESKTOP_INTAKE_MODEL = "gpt-6.1-sol"\n');
   return root;
 }
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 24); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6);
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 28); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrix);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
@@ -152,6 +159,42 @@ test("流程承接缺项、拓扑章节重复和验证接口扩大分别可见�
   await fs.writeFile(skill, original);
   await fs.writeFile(path.join(root, "scripts/project-adapter/project-template.agents.md"), "缺少捕获入口");
   assert.equal((await auditEchoMatrix(root)).workflowChecks?.find(check => check.id === "capture-retention")?.state, "attention");
+});
+test("项目与技能仅核对声明，停用端列表合法，未授权目录和矩阵引用不被读取", async () => {
+  const root = await fixture();
+  await fs.writeFile(path.join(root, "config/rule-sync-matrix.yml"), matrix.replace('\nfixture_contract:', '\n  - id: ACTIVE-REFERENCE\n    status: active\n    claude: {file: config/CLAUDE.md, section: 旧章节}\n    codex: {scripts: [outside/not-present.py]}\nfixture_contract:'));
+  const result = await auditEchoMatrix(root); assert.equal(result.state, "attention");
+  assert.equal(result.registryConfig?.projects, 2); assert.equal(result.registryConfig?.activeProjects, 1); assert.equal(result.registryConfig?.codexSkills, 1); assert.equal(result.registryConfig?.targetVerification, "not_checked");
+  assert.equal(result.registryConfig?.missingPointers, 1); assert.equal(result.registryConfig?.unverifiedReferences, 1);
+  await assert.rejects(fs.stat(path.join(root, "outside/not-present.py")), /ENOENT/);
+  await fs.writeFile(path.join(root, "config/project-registry.yml"), 'version: 1\nprojects: [{id: sample, path: "~/sample", needs_agents: true}]\n');
+  assert.equal((await auditEchoMatrix(root)).registryConfig?.checks.find(check => check.id === "project-declarations")?.state, "attention");
+});
+test("登记重复、字段类型与路径越界拒绝，模型常量不能靠注释或重复赋值冒充", async () => {
+  const root = await fixture(); const project = path.join(root, "config/project-registry.yml"), skill = path.join(root, "config/skill-end-registry.yml"), bridge = path.join(root, "scripts/echo-bridge/bridge_mcp.py");
+  const original = await fs.readFile(project, "utf8");
+  for (const value of ['version: 1\nprojects: [{id: dup, status: archived}, {id: dup, status: archived}]', original.replace('needs_agents: true', 'needs_agents: "true"'), original.replace('agents_file: AGENTS.md', 'agents_file: ../outside.md'), original.replace('status: active', 'status: unknown'), 'version: 1\nversion: 1\nprojects: []']) {
+    await fs.writeFile(project, value); await assert.rejects(auditEchoMatrix(root), /未核实/);
+  }
+  await fs.writeFile(project, original); const originalSkill = await fs.readFile(skill, "utf8");
+  for (const value of ['version: 1\nskills: [{name: sample, ends: codex}]', 'version: 1\nskills: [{name: dup, ends: []}, {name: dup, ends: []}]', 'version: 1\nskills: [{name: sample, ends: [unknown]}]']) {
+    await fs.writeFile(skill, value); await assert.rejects(auditEchoMatrix(root), /未核实/);
+  }
+  await fs.writeFile(skill, originalSkill);
+  for (const text of ['# DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nDESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "different"', 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nDESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"']) {
+    await fs.writeFile(bridge, text); assert.equal((await auditEchoMatrix(root)).registryConfig?.checks.find(check => check.id === "model-machine-values")?.state, "attention");
+  }
+});
+test("空端文件不能跳过章节类型校验，空章节说明必须是字符串", async () => {
+  const root = await fixture(); const file = path.join(root, "config/rule-sync-matrix.yml");
+  const extra = (fields: string) => matrix.replace('\nfixture_contract:', '\n  - id: ACTIVE-SHAPE\n    status: active\n' + fields + '\nfixture_contract:');
+  for (const fields of ['    claude: {file: "", section: 42}', '    sync_policy: claude_and_codex_required\n    codex: {agents_file: config/AGENTS.md, agents_section: "", agents_section_note: [说明]}']) {
+    await fs.writeFile(file, extra(fields)); await assert.rejects(auditEchoMatrix(root), /未核实/);
+  }
+  await fs.writeFile(file, extra('    claude: {file: "", section: ""}'));
+  assert.equal((await auditEchoMatrix(root)).registryConfig?.checks.find(check => check.id === "active-rule-pointers")?.state, "passed");
+  await fs.writeFile(file, extra('    sync_policy: claude_and_codex_required\n    codex: {agents_file: config/AGENTS.md, agents_section: "", agents_section_note: " "}'));
+  assert.equal((await auditEchoMatrix(root)).registryConfig?.checks.find(check => check.id === "active-rule-pointers")?.state, "attention");
 });
 test("映射越界、凭据来源、重复字段和畸形区声明拒绝，路径别名不能绕过重复检查", async () => {
   const root = await fixture(); const file = path.join(root, "docs/obsidian-sync-map.yml");

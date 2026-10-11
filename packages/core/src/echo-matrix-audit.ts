@@ -5,19 +5,21 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { engineeringFiles, engineeringExecutables, engineeringEvaluator } from "./echo-engineering-contract.js";
 import { workflowFiles, workflowEvaluator } from "./echo-workflow-contract.js";
+import { registryFiles, registryEvaluator } from "./echo-registry-contract.js";
 
 export interface EchoMatrixAudit {
   state: "passed" | "attention";
   checkedRules: number;
   issues: string[];
   sources: { path: string; sha256: string }[];
-  coverage: "matrix-validation" | "matrix-and-mechanism-links" | "matrix-mechanisms-and-route-config" | "matrix-routes-and-engineering-registration" | "matrix-routes-engineering-and-workflow";
+  coverage: "matrix-validation" | "matrix-and-mechanism-links" | "matrix-mechanisms-and-route-config" | "matrix-routes-and-engineering-registration" | "matrix-routes-engineering-and-workflow" | "matrix-routes-workflow-and-registries";
   relationshipChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   routeConfig?: { state: "passed" | "attention"; approvedArticles: number; mappings: number; zones: number; targetVerification: "not_checked"; issues: string[] };
   engineeringChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   workflowChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
+  registryConfig?: { projects: number; activeProjects: number; skills: number; codexSkills: number; model: string | null; effort: string | null; activeRules: number; checkedPointers: number; missingPointers: number; unverifiedReferences: number; targetVerification: "not_checked"; checks: { id: string; state: "passed" | "attention"; detail: string }[] };
 }
-const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", "docs/obsidian-sync-map.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`), ...engineeringFiles, ...workflowFiles];
+const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", "docs/obsidian-sync-map.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`), ...engineeringFiles, ...workflowFiles, ...registryFiles];
 // 复用原矩阵 validation 的章节、指针、语义锚点与反向模式，不执行原工程检查脚本。
 const evaluator = String.raw`
 import json, re, sys, fnmatch, posixpath
@@ -183,7 +185,8 @@ route = {"state": "attention" if route_issues else "passed", "approvedArticles":
 issues.extend(route["issues"])
 ${engineeringEvaluator}
 ${workflowEvaluator}
-print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships, "routeConfig": route, "engineeringChecks": engineering, "workflowChecks": workflow}, ensure_ascii=False))
+${registryEvaluator}
+print(json.dumps({"checkedRules": len(validated), "issues": issues, "relationshipChecks": relationships, "routeConfig": route, "engineeringChecks": engineering, "workflowChecks": workflow, "registryConfig": registry}, ensure_ascii=False))
 `;
 async function readFixed(root: string, relative: string) {
   const target = path.join(root, relative);
@@ -202,7 +205,7 @@ async function readFixed(root: string, relative: string) {
     return { bytes, executable: Boolean(after.mode & 0o111) };
   } finally { await handle.close(); }
 }
-function evaluate(input: string): Promise<{ checkedRules: number; issues: string[]; relationshipChecks: NonNullable<EchoMatrixAudit["relationshipChecks"]>; routeConfig: NonNullable<EchoMatrixAudit["routeConfig"]>; engineeringChecks: NonNullable<EchoMatrixAudit["engineeringChecks"]>; workflowChecks: NonNullable<EchoMatrixAudit["workflowChecks"]> }> {
+function evaluate(input: string): Promise<Omit<EchoMatrixAudit, "state" | "coverage" | "sources">> {
   return new Promise((resolve, reject) => {
     const child = spawn("python3", ["-I", "-c", evaluator], { stdio: ["pipe", "pipe", "pipe"] });
     const output: Buffer[] = []; let size = 0, overflow = false;
@@ -220,6 +223,8 @@ function evaluate(input: string): Promise<{ checkedRules: number; issues: string
         if (!Array.isArray(result.relationshipChecks) || result.relationshipChecks.length !== 6 || result.relationshipChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 1024)) throw new Error();
         if (!Array.isArray(result.engineeringChecks) || result.engineeringChecks.length !== 7 || result.engineeringChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
         if (!Array.isArray(result.workflowChecks) || result.workflowChecks.length !== 6 || result.workflowChecks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
+        const registry = result.registryConfig;
+        if (!registry || registry.targetVerification !== "not_checked" || ["projects", "activeProjects", "skills", "codexSkills", "activeRules", "checkedPointers", "missingPointers", "unverifiedReferences"].some(key => !Number.isInteger(registry[key]) || registry[key] < 0 || registry[key] > 65536) || [registry.model, registry.effort].some(value => value !== null && (typeof value !== "string" || value.length > 128)) || !Array.isArray(registry.checks) || registry.checks.length !== 4 || registry.checks.some((check: any) => !check || typeof check.id !== "string" || check.id.length > 128 || !["passed", "attention"].includes(check.state) || typeof check.detail !== "string" || check.detail.length > 2000)) throw new Error();
         const routes = result.routeConfig;
         if (!routes || !["passed", "attention"].includes(routes.state) || routes.targetVerification !== "not_checked" || !Number.isInteger(routes.approvedArticles) || routes.approvedArticles < 1 || routes.approvedArticles > 128 || !Number.isInteger(routes.mappings) || routes.mappings < 0 || routes.mappings > 512 || !Number.isInteger(routes.zones) || routes.zones < 0 || routes.zones > 65536 || !Array.isArray(routes.issues) || routes.issues.some((issue: unknown) => typeof issue !== "string" || issue.length > 1024)) throw new Error();
         resolve(result);
@@ -235,5 +240,5 @@ export async function auditEchoMatrix(root: string): Promise<EchoMatrixAudit> {
   const result = await evaluate(JSON.stringify({ data: Object.fromEntries(files.map((file, i) => [file, before[i]!.bytes.toString("utf8")])), executables: Object.fromEntries(engineeringExecutables.map(file => [file, before[files.indexOf(file)]!.executable])), vaultRoot: path.join(path.dirname(root), "Obsidian", "PersonalWiki") }));
   const after = await Promise.all(files.map(file => readFixed(root, file)));
   if (before.some((entry, i) => !entry.bytes.equals(after[i]!.bytes) || entry.executable !== after[i]!.executable)) throw new Error("规则矩阵核对期间来源变化");
-  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-routes-engineering-and-workflow", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!.bytes).digest("hex") })) };
+  return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-routes-workflow-and-registries", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!.bytes).digest("hex") })) };
 }
