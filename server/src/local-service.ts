@@ -28,6 +28,8 @@ import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-packag
 import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-package.js";
 import { createEchoRouter } from "./routes/echo.js";
 import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
+import { EchoSyncAuditService } from "../../packages/core/src/echo-sync-audit.js";
+import { exposeImportedSkills, importedSkillInventory } from "../../packages/core/src/isolated-skill-import.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-service.js";
 import { KnowledgeIngestService, KnowledgeIngestError } from "../../packages/core/src/knowledge-ingest-service.js";
@@ -115,6 +117,21 @@ export async function startLocalService(options: LocalServiceOptions) {
   const codexCliProvider = createCodexCliProvider({ id: "codex-cli", label: "Codex", kind: "codex-cli" });
 
   const svc = new WorkbenchService({
+    onSkillsImported: async (result) => {
+      if (options.managedCodex) {
+        if (!runtimeAvailable || !client) throw new Error("技能版本已复制，内置引擎不可用，尚未确认原生加载");
+        const expected = await exposeImportedSkills(result, options.appDataDir, options.managedCodex.codexHome);
+        const inventory = await client.request<{ data: { cwd: string; skills?: { name: string; path: string; enabled: boolean }[]; errors?: unknown[] }[] }>("skills/list", { cwds: [options.applicationRoot], forceReload: true });
+        const available = importedSkillInventory(inventory, options.applicationRoot);
+        for (const target of expected) {
+          const found = available.filter(skill => skill.name === target.name && skill.enabled === true && (skill.path === target.path || skill.path === target.sourcePath));
+          if (found.length !== 1) throw new Error("技能版本已复制，精确来源未在原生清单加载");
+          await conversations.registerSkill({ name: target.name, source: "本机导入", path: found[0]!.path });
+        }
+      } else {
+        for (const name of result.importedSkills) await conversations.registerSkill({ name, source: "本机导入", path: path.join(result.vendorRoot, "skills", name, "SKILL.md") });
+      }
+    },
     appDataDir: options.appDataDir,
     projectsRoot: options.projectsRoot,
     workspaceRoot: options.applicationRoot,
@@ -133,7 +150,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async (override) => {
+    syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async (override) => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig(override);
     }
@@ -199,7 +216,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createBootstrapRouter(svc));
   api.route("/", createProjectsRouter(svc));
   api.route("/", createSkillsRouter(svc));
-  api.route("/", createSystemRouter(svc));
+  api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks));

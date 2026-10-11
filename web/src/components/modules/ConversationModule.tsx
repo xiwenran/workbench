@@ -143,6 +143,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [threadId, setThreadId] = useState("");
   useEffect(() => { onThreadChange?.(threadId); }, [threadId]);
   const [threadLink, setThreadLink] = useState<ConversationLink | null>(null);
+  const [syncAudit, setSyncAudit] = useState<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(null);
+  useEffect(() => { setSyncAudit(null); }, [threadId]);
   const preparation = threadLink?.threadId === threadId ? threadLink.preparation : undefined;
   const consumedPreparations = useRef(new Set<string>());
   const [turns, setTurns] = useState<CodexTurn[]>([]);
@@ -442,6 +444,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...current.filter((entry) => entry.id !== id)];
       });
       session.dispatch({ type: "read", threadId: id, turns: result.turns });
+      if (result.link?.echo && !result.link.preparation) void conversationApi.syncAudit(id, controller.signal).then((audit) => {
+        if (seq === readSeq.current && audit?.threadId === id && audit.turnId === result.turns.at(-1)?.id) setSyncAudit(audit);
+      }).catch((cause) => {
+        const turnId = result.turns.at(-1)?.id;
+        if (seq === readSeq.current && !controller.signal.aborted && turnId) setSyncAudit({ threadId: id, turnId, checkedAt: new Date().toISOString(), state: "unavailable", checks: [{ id: "audit-readback", state: "unavailable", detail: `同步审计未读取：${conversationError(cause)}` }] });
+      });
       const usageSequence = usageEventSeq.current;
       void conversationApi.usage(id, controller.signal).then((snapshot) => {
         if (seq !== readSeq.current || snapshot.threadId !== id || usageSequence !== usageEventSeq.current) return;
@@ -493,6 +501,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const onEvent = (event: ConversationEvent) => {
       const params = event.params;
       if (disposed || (typeof params.threadId === "string" && params.threadId !== threadId)) return;
+      if (event.method === "conversation/syncAuditCompleted") {
+        const audit = params.audit as import("@core/echo-sync-audit.js").EchoSyncAudit | undefined;
+        if (audit?.threadId === threadId && audit.turnId === params.turnId) setSyncAudit(audit);
+        return;
+      }
+      if (event.method === "conversation/syncAuditUnavailable" && typeof params.turnId === "string") {
+        setSyncAudit({ threadId, turnId: params.turnId, checkedAt: new Date().toISOString(), state: "unavailable", checks: [{ id: "audit-readback", state: "unavailable", detail: String(params.message ?? "同步审计未核实，请在设置中核对来源") }] });
+        return;
+      }
       if (event.method === "thread/tokenUsage/updated") ++usageEventSeq.current;
       setRuntime((state) => runtimeEvent(state, event));
       if (event.method === "conversation/queueStarted") { setQueuedMessage(null); if (params.execution) setLastExecution(params.execution as { model: string; effort: string }); void refresh(threadId); }
@@ -870,6 +887,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
+      {syncAudit?.threadId === threadId && syncAudit.turnId === lastTurn?.id && !activeTurn && syncAudit.state !== "passed" && <div className="conversation__notice" role="status" aria-label="同步状态核对">{syncAudit.checks.filter(check => check.state !== "passed").map(check => check.detail).join("；")}<button onClick={() => setSyncAudit(null)}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
       {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
       {preparation?.intake && !preparation.ingest && onReviewKnowledgeIntake && <div className="conversation__notice">{preparation.intake.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅资料分流。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIntake({ ...preparation.intake!, threadId })}>审阅资料分流</button>}</div>}

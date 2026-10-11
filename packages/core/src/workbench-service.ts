@@ -41,6 +41,7 @@ import type {
 } from "./types.js";
 import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
 import { runCatalogVisual } from "./visual-skill-runner.js";
+import { importIsolatedBaoyuSkills } from "./isolated-skill-import.js";
 import { mergeSlideImagesToPptx } from "./slide-deck-runner.js";
 import {
   listProjectArtifacts as listProjectArtifactEntries,
@@ -51,6 +52,7 @@ import {
 } from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
+  onSkillsImported?: (result: import("./isolated-skill-import.js").IsolatedSkillImport) => Promise<void>;
   nativeWorkflow?: CodexNativeWorkflow;
   appDataDir: string;
   projectsRoot: string;
@@ -291,6 +293,7 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
 export class WorkbenchService {
   #projectStore: ProjectStore;
   #appDataDir: string;
+  #onSkillsImported?: WorkbenchServiceOptions["onSkillsImported"];
   #defaultProjectsRoot: string;
   #projectStoreRoot: string;
   #workspaceRoot: string;
@@ -313,6 +316,7 @@ export class WorkbenchService {
   constructor(options: WorkbenchServiceOptions) {
     this.#nativeWorkflow = options.nativeWorkflow;
     this.#appDataDir = options.appDataDir;
+    this.#onSkillsImported = options.onSkillsImported;
     this.#defaultProjectsRoot = options.projectsRoot;
     this.#projectStoreRoot = options.projectsRoot;
     this.#workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -1419,6 +1423,16 @@ export class WorkbenchService {
   }
 
   // ── Skill 方法 ────────────────────────────────────────────────
+  async importVendoredBaoyuSkills(sourceRoot: unknown) {
+    const result = await importIsolatedBaoyuSkills(sourceRoot, this.#appDataDir, ["baoyu-image-gen", "baoyu-imagine"]);
+    await this.#onSkillsImported?.(result); return result;
+  }
+
+  async importVendoredBaoyuImageGen(sourceRoot: unknown) {
+    const result = await importIsolatedBaoyuSkills(sourceRoot, this.#appDataDir, ["baoyu-image-gen"]);
+    await this.#onSkillsImported?.(result);
+    return { vendorRoot: path.join(result.vendorRoot, "skills/baoyu-image-gen"), importedFiles: result.importedFiles };
+  }
 
   get #skillsCacheDir(): string {
     return path.join(this.#appDataDir, "skills");

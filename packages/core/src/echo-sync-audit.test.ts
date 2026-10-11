@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { EchoSyncAuditService } from "./echo-sync-audit.js";
+import type { CodexTurn } from "./conversation-types.js";
+const healthy = async () => ({ kernelConsistent: true, ruleSourceChanged: false, hookSourceChanged: false });
+const turn = (id: string, text: string): CodexTurn => ({ id, status: "completed", items: [{ id: "change", type: "fileChange", status: "completed", changes: [{ path: "/fixture/AGENTS.md" }] }, { id: "final", type: "agentMessage", phase: "final_answer", text }] });
+test("真实修改缺同步状态会提示，明确状态通过；重复通知和重开保留同一回合结论", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-sync-audit-"))); const service = new EchoSyncAuditService(data);
+  const missing = await service.audit("own", turn("one", "已完成"), healthy); assert.equal(missing.state, "attention");
+  const passed = await service.audit("own", turn("two", "Obsidian：不涉及\nGitHub：已推送"), healthy); assert.equal(passed.state, "passed");
+  let repeats = 0; const repeated = await service.audit("own", turn("two", "changed"), async () => { ++repeats; throw new Error("not expected"); });
+  assert.deepEqual(repeated, passed); assert.equal(repeats, 0);
+  assert.deepEqual(await new EchoSyncAuditService(data).read("own"), passed); assert.equal(await service.read("other"), null);
+});
+test("来源不可确认如实记录，读取类命令不被当成写入；队列按完成入队顺序保存", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-sync-source-"))); const service = new EchoSyncAuditService(data);
+  const read: CodexTurn = { id: "read", status: "completed", items: [{ type: "commandExecution", command: "cat /fixture/AGENTS.md", exitCode: 0 }, { type: "agentMessage", phase: "final_answer", text: "已读取" }] };
+  assert.equal((await service.audit("own", read, healthy)).state, "passed");
+  const unavailable = await service.audit("own", { ...read, id: "bad-source" }, async () => { throw new Error("source missing"); }); assert.equal(unavailable.state, "unavailable");
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  const first = service.audit("queued", async () => { await gate; return { ...read, id: "first" }; }, healthy);
+  const second = service.audit("queued", { ...read, id: "second" }, healthy); release(); await Promise.all([first, second]);
+  assert.equal((await service.read("queued"))?.turnId, "second");
+});
+test("同步审计文件重定向拒绝，不读取或覆盖外部记录", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-sync-boundary-"))); const data = path.join(root, "data"); await fs.mkdir(data);
+  const outside = path.join(root, "outside.json"); await fs.writeFile(outside, "[]"); await fs.symlink(outside, path.join(data, "echo-sync-audits.json"));
+  const service = new EchoSyncAuditService(data); await assert.rejects(service.read("own"), /重定向/);
+  await assert.rejects(service.audit("own", turn("one", "done"), healthy), /重定向/);
+  assert.equal(await fs.readFile(outside, "utf8"), "[]");
+});

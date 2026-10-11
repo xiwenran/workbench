@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
 
 /** 用 macOS `open` 命令打开 URL 或文件路径 */
 function openNative(target: string): Promise<void> {
@@ -28,8 +29,10 @@ function revealInFinder(filePath: string): Promise<void> {
   });
 }
 
-export function createSystemRouter(svc: WorkbenchService) {
+export function createSystemRouter(svc: WorkbenchService, options?: LocalSessionOptions) {
   const app = new Hono();
+  if (options) app.use("/system/vendor/*", localSessionGuard(options));
+  else app.use("/system/vendor/*", async (c) => c.json({ error: "当前入口未配置本地授权，无法导入技能", code: "LOCAL_SESSION_REQUIRED" }, 503));
 
   // POST /api/system/test-image — 用指定 provider 生成测试图
   app.post("/system/test-image", async (c) => {
@@ -124,15 +127,19 @@ export function createSystemRouter(svc: WorkbenchService) {
 
   // ── Vendor import ────────────────────────────────────────────────
   app.post("/system/vendor/import-baoyu-skills", async (c) => {
-    const { sourceRoot } = await c.req.json();
-    const result = await svc.importVendoredBaoyuSkills(sourceRoot);
-    return c.json(result);
+    try {
+      const body: unknown = await c.req.json();
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("sourceRoot" in body)) return c.json({ error: "导入请求只接受来源目录" }, 400);
+      return c.json(await svc.importVendoredBaoyuSkills((body as { sourceRoot: unknown }).sourceRoot));
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "技能导入失败" }, 400); }
   });
 
   app.post("/system/vendor/import-baoyu-image-gen", async (c) => {
-    const { sourceRoot } = await c.req.json();
-    const result = await svc.importVendoredBaoyuImageGen(sourceRoot);
-    return c.json(result);
+    try {
+      const body: unknown = await c.req.json();
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("sourceRoot" in body)) return c.json({ error: "导入请求只接受来源目录" }, 400);
+      return c.json(await svc.importVendoredBaoyuImageGen((body as { sourceRoot: unknown }).sourceRoot));
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "技能导入失败" }, 400); }
   });
 
   return app;

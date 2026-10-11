@@ -1,0 +1,108 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
+import type { CodexTurn } from "./conversation-types.js";
+
+export type EchoAuditState = "passed" | "attention" | "unavailable";
+export interface EchoSyncAudit {
+  threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
+  checks: { id: string; state: EchoAuditState; detail: string }[];
+}
+export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean }
+const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
+const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
+
+/** 图言自己的收尾审计：只读实际回合与来源，只保存核对结果，不执行同步或代写知识页。 */
+export class EchoSyncAuditService {
+  private file: string;
+  private queue: Promise<unknown> = Promise.resolve();
+  private records = new Map<string, EchoSyncAudit>();
+  private loaded = false;
+  constructor(appDataDir: string) {
+    if (!path.isAbsolute(appDataDir) || path.normalize(appDataDir) !== appDataDir) throw new Error("同步审计数据目录无法确认");
+    this.file = path.join(appDataDir, "echo-sync-audits.json");
+  }
+  private async safe(missing = false) {
+    let current = path.parse(this.file).root;
+    for (const part of this.file.slice(current.length).split(path.sep).filter(Boolean)) {
+      current = path.join(current, part);
+      try { if ((await fs.lstat(current)).isSymbolicLink()) throw new Error("同步审计路径包含重定向"); }
+      catch (error) { if (missing && (error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
+    }
+  }
+  private async load() {
+    if (this.loaded) return;
+    try {
+      await this.safe();
+      const handle = await fs.open(this.file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const stat = await handle.stat(); if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024) throw new Error("同步审计记录类型或大小不支持");
+        const rows: unknown = JSON.parse(await handle.readFile("utf8"));
+        if (!Array.isArray(rows) || rows.length > 64) throw new Error("同步审计记录结构无效");
+        for (const row of rows) {
+          if (!row || Object.keys(row).sort().join(",") !== "checkedAt,checks,state,threadId,turnId" || typeof row.threadId !== "string" || row.threadId.length > 256 || typeof row.turnId !== "string" || row.turnId.length > 256 || typeof row.checkedAt !== "string" || !["passed", "attention", "unavailable"].includes(row.state) || !Array.isArray(row.checks) || row.checks.length > 8 || row.checks.some((check: any) => !check || Object.keys(check).sort().join(",") !== "detail,id,state" || typeof check.id !== "string" || check.id.length > 128 || typeof check.detail !== "string" || check.detail.length > 2000 || !["passed", "attention", "unavailable"].includes(check.state))) throw new Error("同步审计记录损坏");
+          this.records.set(row.threadId, row);
+        }
+      } finally { await handle.close(); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    this.loaded = true;
+  }
+  async read(threadId: string): Promise<EchoSyncAudit | null> {
+    await this.queue; await this.load(); const record = this.records.get(threadId);
+    return record ? structuredClone(record) : null;
+  }
+  async audit(threadId: string, input: CodexTurn | (() => Promise<CodexTurn>), source: () => Promise<EchoSyncSources>): Promise<EchoSyncAudit> {
+    const operation = this.queue.then(async () => {
+      await this.load();
+      const turn = typeof input === "function" ? await input() : input;
+      const previous = this.records.get(threadId); if (previous?.turnId === turn.id) return structuredClone(previous);
+      if (!threadId || !turn.id || turn.status !== "completed") throw new Error("同步审计只接受已完成的实际回合");
+      const checks: EchoSyncAudit["checks"] = [];
+      try {
+        const actual = await source();
+        checks.push({ id: "common-kernel", state: actual.kernelConsistent ? "passed" : "attention", detail: actual.kernelConsistent ? "双端通用约定一致" : "双端通用约定存在差异" });
+        checks.push({ id: "fixed-sources", state: actual.ruleSourceChanged || actual.hookSourceChanged ? "attention" : "passed", detail: actual.ruleSourceChanged || actual.hookSourceChanged ? "规则或检查来源变化，当前会话继续保留已绑定版本" : "规则与检查来源保持已选版本" });
+      } catch { checks.push({ id: "fixed-sources", state: "unavailable", detail: "规则或检查来源不可核对，请在设置中检查来源" }); }
+      let ruleWrite = false, wikiWrite = false;
+      for (const item of turn.items ?? []) {
+        if (item.type === "fileChange" && item.status === "completed" && Array.isArray(item.changes)) {
+          for (const change of item.changes as { path?: unknown }[]) if (typeof change.path === "string") { ruleWrite ||= rulePath(change.path); wikiWrite ||= obsidianPath(change.path); }
+        }
+        if (item.type === "commandExecution" && item.exitCode === 0 && typeof item.command === "string") {
+          const capture = /capture\.py['"]?\s+(?:write|create|init-project)\b/.test(item.command) && /(?:^|\s)--confirm(?:[\s'";]|$)/.test(item.command);
+          if (capture || /(?:(?:^|\s)(?:tee|cp|mv)\s|(?:^|[^<])>>?\s|write_(?:text|bytes)\(|writeFile|sed\s+-i)/.test(item.command)) {
+            ruleWrite ||= rulePath(item.command); wikiWrite ||= capture || obsidianPath(item.command);
+          }
+        }
+      }
+      if (ruleWrite || wikiWrite) {
+        const finals = (turn.items ?? []).filter(item => item.type === "agentMessage" && item.phase === "final_answer");
+        const text = finals.map(item => typeof item.text === "string" ? item.text : "").join("\n");
+        const wikiReported = /Obsidian[^\n]*(?:已同步|已更新|已写入|映射缺失|不涉及|未完成|未同步|未写入|无需同步|手动|无安全落点|待确认)/i.test(text);
+        const gitReported = /(?:GitHub|Git\b|推送|提交)[^\n]*(?:已|未|不涉及|无需|失败)/i.test(text);
+        checks.push({ id: "write-closeout", state: wikiReported && gitReported ? "passed" : "attention", detail: wikiReported && gitReported ? "工具写入记录已报告 Obsidian 与 Git 状态" : "工具记录涉及规则或知识写入，回复需说明 Obsidian 与 Git 状态" });
+      }
+      const state: EchoAuditState = checks.some(check => check.state === "attention") ? "attention" : checks.some(check => check.state === "unavailable") ? "unavailable" : "passed";
+      const result: EchoSyncAudit = { threadId, turnId: turn.id, state, checks, checkedAt: new Date().toISOString() };
+      const next = new Map(this.records); next.delete(threadId); next.set(threadId, result);
+      while (next.size > 64) next.delete(next.keys().next().value!);
+      await this.safe(true);
+      await fs.mkdir(path.dirname(this.file), { recursive: true });
+      const existing = await fs.lstat(this.file).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+      if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error("同步审计目标包含重定向或硬链接");
+      const temporary = `${this.file}.${randomUUID()}.tmp`;
+      const content = JSON.stringify([...next.values()], null, 2);
+      await fs.writeFile(temporary, content, { mode: 0o600, flag: "wx" });
+      await fs.rename(temporary, this.file);
+      await this.safe();
+      const verify = await fs.open(this.file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try { if (await verify.readFile("utf8") !== content) throw new Error("同步审计写后读回不一致"); }
+      finally { await verify.close(); }
+      this.records = next;
+      return structuredClone(result);
+    });
+    this.queue = operation.then(() => {}, () => {});
+    return operation;
+  }
+}

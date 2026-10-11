@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { readConversationUsage, type ConversationUsageSnapshot } from "./conversation-usage.js";
+import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
@@ -222,6 +223,7 @@ type ToolWorkbench = Pick<WorkbenchService,
 type DynamicToolRequest = { threadId: string; turnId?: string; callId?: string; tool: string; arguments: unknown };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  syncAudit?: EchoSyncAuditService;
   knowledgeIngestContext?: (binding: KnowledgeIngestBinding) => Promise<KnowledgeIngestContext>;
   knowledgeIntakeContext?: (binding: KnowledgeIntakeBinding) => Promise<KnowledgeIntakeContext>;
   knowledgeWorkflowRules?: KnowledgeWorkflowRules;
@@ -229,7 +231,7 @@ export interface ConversationServiceOptions {
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
   echoRulePackages?: EchoRulePackageManager;
-  echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding">;
+  echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding"> & Partial<Pick<EchoHookPackageManager, "checkSource">>;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
   ownsClient?: boolean;
@@ -339,9 +341,12 @@ export class ConversationService {
   #eventHandler: (event: ConversationEvent) => void;
   #disconnectHandler: () => void;
   #hostTasks?: EchoTaskService;
+  #syncAudit?: EchoSyncAuditService;
+  #syncAuditing = new Map<string, Promise<void>>();
 
   constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench, readonly options: ConversationServiceOptions = {}) {
     this.client = client;
+    this.#syncAudit = options.syncAudit;
     this.#clientStatePath = path.join(appDataDir, `${options.namespace ?? "browser"}-conversation-client-state.json`);
     this.#sourceStore = options.sourceStore ?? new SourceCodexSessionStore();
     this.#sourceTemporaryRoot = path.join(appDataDir, "source-imports");
@@ -376,6 +381,16 @@ export class ConversationService {
       if (event.method === "thread/started" && !event.params.threadId && typeof threadMetadata?.id === "string") event = { ...event, params: { ...event.params, threadId: threadMetadata.id } };
       const threadId = event.params.threadId as string | undefined;
       if (!threadId) return;
+      if (this.#syncAudit && event.method === "turn/completed" && (event.params.turn as { status?: string } | undefined)?.status === "completed" && this.options.namespace === "codex-managed") {
+        const turnId = (event.params.turn as { id?: string }).id;
+        if (turnId && !this.#syncAuditing.has(`${threadId}:${turnId}`)) {
+          const key = `${threadId}:${turnId}`, auditing = this.#auditCompletion(threadId, turnId);
+          this.#syncAuditing.set(key, auditing);
+          void auditing.catch(() => {
+            if (!this.#disposed) this.#eventHandler({ method: "conversation/syncAuditUnavailable", params: { threadId, turnId, message: "同步审计未保存，请在设置中核对来源" } });
+          }).finally(() => this.#syncAuditing.delete(key));
+        }
+      }
       if (event.method === "turn/started" && (this.#startingTurns.has(threadId) || this.#pendingCompact.has(threadId) || this.#goalThreads.has(threadId) || this.#realtimeThreads.has(threadId))) {
         const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string") { this.#ownTurns.set(threadId, turnId); this.#pendingCompact.delete(threadId); }
@@ -1089,6 +1104,30 @@ export class ConversationService {
     const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
     if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("用量会话与图言绑定不一致");
     return readConversationUsage(this.options.managedCodexHome, thread);
+  }
+
+  async readSyncAudit(threadId: string) {
+    await this.#loadLinks(); if (!this.#links.has(threadId)) throw new Error("会话未登记在图言，拒绝读取其他会话审计");
+    if (!this.#syncAudit) throw new Error("当前入口没有同步审计服务");
+    return this.#syncAudit.read(threadId);
+  }
+  async #auditCompletion(threadId: string, turnId: string): Promise<void> {
+    if (this.#disposed || !this.#syncAudit) return;
+    await this.#loadLinks(); const link = this.#links.get(threadId);
+    if (!link?.echo || link.preparation || this.#disposed) return;
+    const audit = await this.#syncAudit.audit(threadId, async () => {
+      const page = await this.readPage(threadId); const turn = page.turns.find(value => value.id === turnId);
+      if (!turn || turn.status !== "completed") throw new Error("同步审计的原生回合未读回");
+      return turn;
+    }, async () => {
+      if (!this.options.echoRulePackages || !this.options.echoHooks || !link.echoHooks) throw new Error("同步审计来源服务不可用");
+      await this.options.echoRulePackages.instructionsForBinding(link.echo!);
+      await this.options.echoHooks.validateBinding(link.echoHooks, link.cwd);
+      const [kernel, rules, hooks] = await Promise.all([this.options.echoRulePackages.checkSynchronization(), this.options.echoRulePackages.checkSource(), this.options.echoHooks.checkSource?.()]);
+      if (!hooks) throw new Error("检查来源核对不可用");
+      return { kernelConsistent: kernel.consistent, ruleSourceChanged: rules.changed, hookSourceChanged: hooks.changed };
+    });
+    if (!this.#disposed) this.#eventHandler({ method: "conversation/syncAuditCompleted", params: { threadId, turnId, audit } });
   }
 
   async read(threadId: string): Promise<ConversationReadResult> {
@@ -1939,6 +1978,7 @@ export class ConversationService {
     }
     this.client.off("event", this.#eventHandler);
     this.client.off("disconnect", this.#disconnectHandler);
+    await Promise.allSettled(this.#syncAuditing.values());
     this.#eventListeners.clear();
     this.#events.clear();
     if (this.options.ownsClient !== false) await this.client.dispose();
