@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import React, { act, useState } from "react";
+import React, { act, useRef, useState } from "react";
 import { parseHTML } from "linkedom";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu.js";
 
@@ -17,7 +17,8 @@ test("临时菜单选择后、空白和Esc关闭；禁用项不执行，键盘�
   const selected: string[] = [];
   function Harness() {
     const [open, setOpen] = useState(false);
-    return <><button id="trigger" onClick={() => setOpen(true)}>更多</button>{open && <WorkbenchContextMenu anchor={{ x: 390, y: 290 }} onClose={() => setOpen(false)} onSelect={id => selected.push(id)} actions={[
+    const trigger = useRef<HTMLButtonElement>(null);
+    return <><button id="trigger" ref={trigger} onClick={() => setOpen(value => !value)}>更多</button>{open && <WorkbenchContextMenu trigger={trigger.current} anchor={{ x: 390, y: 290 }} onClose={() => setOpen(false)} onSelect={id => selected.push(id)} actions={[
       { id: "rename", label: "重命名" }, { id: "pin", label: "置顶", disabled: true }, { id: "archive", label: "归档", separatorBefore: true }
     ]} />}</>;
   }
@@ -38,6 +39,9 @@ test("临时菜单选择后、空白和Esc关闭；禁用项不执行，键盘�
     await act(async () => (menu.querySelector('button') as HTMLButtonElement).click()); assert.deepEqual(selected, ["rename"]); assert.equal(window.document.querySelector('[role="menu"]'), null);
     await open(); await act(async () => window.document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
     assert.equal(window.document.querySelector('[role="menu"]'), null);
+    await open();
+    await act(async () => (host.querySelector("button") as HTMLButtonElement).dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
+    await open(); assert.equal(window.document.querySelector('[role="menu"]'), null, "再次点击触发按钮应关闭，不被外侧点击重新打开");
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of Object.entries(saved)) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);

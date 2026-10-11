@@ -175,7 +175,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [visualInput, setVisualInput] = useState<"sketch" | "snapshot" | null>(null);
   const [manageAction, setManageAction] = useState("rename");
   const [manageTarget, setManageTarget] = useState<{ id: string; cwd: string } | null>(null);
-  const [conversationMenu, setConversationMenu] = useState<{ id: string; cwd: string; title: string; header: boolean; x: number; y: number } | null>(null);
+  const [conversationMenu, setConversationMenu] = useState<{ id: string; cwd: string; title: string; header: boolean; x: number; y: number; trigger?: HTMLElement } | null>(null);
   useEffect(() => { setConversationMenu(null); }, [threadId, cwd, active, manageOpen]);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [slashStart, setSlashStart] = useState<number | null>(null);
@@ -791,7 +791,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const x = "clientX" in event && event.type === "contextmenu" ? event.clientX : header ? box.right - 220 : box.left;
     const y = "clientY" in event && event.type === "contextmenu" ? event.clientY : box.bottom + 4;
     if (!header) event.currentTarget.querySelector<HTMLButtonElement>(".conversation__nav-thread-main")?.focus();
-    setConversationMenu({ id, cwd: directory, title, header, x, y });
+    setConversationMenu({ id, cwd: directory, title, header, x, y, ...(header && event.type === "click" ? { trigger: event.currentTarget } : {}) });
   };
   const rowMenuKey = (event: KeyboardEvent<HTMLElement>, id: string, directory: string, title: string) => {
     if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) openConversationMenu(event, id, directory, title);
@@ -855,7 +855,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {!embedded && nav}
     <section className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}`}>
 <header className="conversation__header" onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button></header>
-      {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
+      {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} trigger={conversationMenu.trigger} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
         setManageTarget(conversationMenu.header ? null : { id: conversationMenu.id, cwd: conversationMenu.cwd }); setManageAction(action); setManageOpen(true);
       }} />}

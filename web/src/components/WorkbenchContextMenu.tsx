@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 export type ContextMenuAction = { id: string; label: string; disabled?: boolean; separatorBefore?: boolean };
-export function WorkbenchContextMenu({ anchor, actions, onSelect, onClose }: {
+export function WorkbenchContextMenu({ anchor, actions, onSelect, onClose, trigger }: {
   anchor: { x: number; y: number }; actions: ContextMenuAction[]; onSelect: (id: string) => void; onClose: () => void;
+  trigger?: HTMLElement | null;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(anchor);
@@ -16,7 +17,7 @@ export function WorkbenchContextMenu({ anchor, actions, onSelect, onClose }: {
     return () => { if (previous?.isConnected) previous.focus(); };
   }, [anchor.x, anchor.y]);
   useEffect(() => {
-    const outside = (event: Event) => { if (!root.current?.contains(event.target as Node)) close.current(); };
+    const outside = (event: Event) => { if (!root.current?.contains(event.target as Node) && !trigger?.contains(event.target as Node)) close.current(); };
     const dismiss = () => close.current();
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("contextmenu", outside, true);
@@ -26,7 +27,7 @@ export function WorkbenchContextMenu({ anchor, actions, onSelect, onClose }: {
       document.removeEventListener("pointerdown", outside, true); document.removeEventListener("contextmenu", outside, true);
       window.removeEventListener("resize", dismiss); window.removeEventListener("scroll", dismiss, true);
     };
-  }, []);
+  }, [trigger]);
   return createPortal(<div ref={root} role="menu" aria-label="会话操作" className="workbench-context-menu" style={{ left: position.x, top: position.y }} onKeyDown={(event) => {
     if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); onClose(); return; }
     const buttons = [...(root.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
