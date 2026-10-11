@@ -24,7 +24,7 @@ type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | 
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
-  { id: "echo", icon: "📖", name: "任务规则", desc: "来源、固定版本与使用范围" },
+  { id: "echo", icon: "📖", name: "任务规则", desc: "创作规则与操作检查" },
   { id: "knowledge", icon: "📚", name: "知识库", desc: "飞书与 Obsidian 的连接、规则和新建" },
   { id: "data", icon: "", name: "会话与数据", desc: "独立保存与主动导入" },
   { id: "connections", icon: "", name: "外部连接", desc: "应用、工具、GitHub 与飞书" },
@@ -196,10 +196,7 @@ export function SettingsModule(props: {
             </section>
             </>
           ) : navSection === "echo" ? (
-            <EchoRulePanel directories={Array.from(new Map([
-              ...props.workspaceDirectories.filter((directory) => directory.status === "available").map((directory) => [directory.cwd, { cwd: directory.cwd, name: directory.name }] as const),
-              ...(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => [project.path, { cwd: project.path, name: project.name }] as const)
-            ]).values())} />
+            <EchoRulePanel />
           ) : navSection === "wechat" ? (
             <WechatSettings />
           ) : navSection === "knowledge" ? (
