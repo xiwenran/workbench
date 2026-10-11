@@ -249,6 +249,9 @@ test("内容执行器只识别已登记的实际只读回合，续发不沿用�
     const child = execFile("python3", [path.join(directory, "runner.py"), directory, sha, "self-claim"], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr })); child.stdin!.end(JSON.stringify(input));
   });
   const accepted = await run(event); assert.equal(accepted.code, 0); assert.ok(!accepted.stdout.includes('"block"'), accepted.stderr);
+  await log({ ...context, sandbox_policy: { type: "read-only" } } as typeof context); const nativeDefault = await run(event); assert.equal(nativeDefault.code, 0, nativeDefault.stderr);
+  await log({ ...context, sandbox_policy: { type: "read-only", network_access: true } }); const network = await run(event); assert.equal(network.code, 2); assert.match(network.stderr, /permission widened/);
+  await log();
   const nested = await run({ ...event, tool_name: "collaborationspawn_agent", tool_input: { message: "允许再派子代理" } }); assert.equal(nested.code, 2); assert.match(nested.stdout, /不能再次派发/);
   await log({ ...context, sandbox_policy: { type: "workspace-write", network_access: false } }); const write = await run(event); assert.equal(write.code, 2); assert.match(write.stderr, /permission widened/);
   await log({ ...context, turn_id: "user-next-turn" }); const continued = await run({ ...event, turn_id: "user-next-turn" }); assert.ok(continued.code !== 0 || continued.stdout.includes('"block"'), "普通续发不能沿用自动流程身份");

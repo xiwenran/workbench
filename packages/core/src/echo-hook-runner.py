@@ -41,7 +41,8 @@ def workflow_context(app_data, link, event, context, sha):
     if not all(isinstance(execution.get(key), str) and execution[key] and context.get(key) == execution[key] for key in ("model", "effort")):
         raise ValueError("controlled workflow actual execution mismatch")
     policy = context.get("sandbox_policy", {})
-    if context.get("approval_policy") != "never" or policy.get("type") != "read-only" or policy.get("network_access") is not False:
+    # 固定 0.160 的 readOnly.networkAccess 默认为 false；原生日志省略该默认字段。
+    if context.get("approval_policy") != "never" or policy.get("type") != "read-only" or policy.get("network_access", False) is not False:
         raise ValueError("controlled workflow permission widened")
     return {"kind": "tuyan-workflow", "validated": True, "taskId": link["taskId"], "turnId": event["turn_id"]}
 
@@ -96,7 +97,7 @@ def managed_execution_context(app_data, event, rows, sha):
         target = Path(file)
         if target.resolve() != target or re.search(r"(?:^|[/\\])(?:\.env[^/\\]*|\.ssh|\.git|\.codex|\.claude|\.agents|[^/\\]*(?:credentials|secrets)[^/\\]*)(?:[/\\]|$)|\.(?:key|pem)$", file, re.I):
             raise ValueError("host task protected or redirected write path")
-    if policy.get("network_access") is not False:
+    if policy.get("network_access", False if policy.get("type") == "read-only" else None) is not False:
         raise ValueError("host task network permission widened")
     if files:
         if policy.get("type") != "workspace-write" or sorted(policy.get("writable_roots", [])) != sorted(files) or policy.get("exclude_tmpdir_env_var") is not True or policy.get("exclude_slash_tmp") is not True:
