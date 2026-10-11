@@ -52,12 +52,13 @@ export function KnowledgeIngestPanel({ projectId, cwd, onPreparation, handoff, o
     }
   }
   useEffect(() => {
+    const controller = new AbortController();
     mounted.current = true; const id = ++epoch.current; lock.current = false; setRun(null); setPreview(null); setMocPreview(null); setInboxPreview(null); setHistory([]); setDirectories([]); setDirectory(""); setFiles([]); setChildren([]); setInbox(""); setReferences([]); setError(""); setNotice(""); setBusy(false);
     if (projectId) void action(async () => {
-      const status = await knowledgeApi.status(); if (!current(id)) return;
+      const status = await knowledgeApi.status(controller.signal); if (!current(id)) return;
       if (!status.connection?.enabled || !status.health.ok) { setNotice(status.health.error || "请先连接知识库，再选择收件箱。"); return; }
       setDirectories(status.connection.allowedDirectories);
-      const value = await knowledgeApi.ingestList(projectId); if (current(id)) setHistory(value);
+      const value = await knowledgeApi.ingestList(projectId, controller.signal); if (current(id)) setHistory(value);
       if (handoff && current(id)) {
         if (handoff.projectId !== projectId) throw new Error("项目已切换，请回到原项目审阅建议。");
         const reviewed = await knowledgeApi.ingestReview(handoff);
@@ -65,7 +66,7 @@ export function KnowledgeIngestPanel({ projectId, cwd, onPreparation, handoff, o
         accept(reviewed, id); if (current(id)) onHandoffConsumed?.();
       }
     });
-    return () => { mounted.current = false; ++epoch.current; };
+    return () => { mounted.current = false; ++epoch.current; controller.abort(); };
   }, [projectId, handoffKey.current]);
   const binding = run ? { projectId, runId: run.id } : null;
   const parent = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : ".";

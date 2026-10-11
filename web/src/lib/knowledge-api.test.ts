@@ -2,6 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { knowledgeApi, KnowledgeApiError } from "./knowledge-api.js";
 
+test("只读知识请求可取消且超时如实报错，写入不附读取超时且不自动重试", async () => {
+  const original = globalThis.fetch; let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    calls++; const signal = init?.signal!;
+    assert.ok(signal);
+    return new Promise((_resolve, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  };
+  try {
+    const controller = new AbortController(); const read = knowledgeApi.ingestList("fixture", controller.signal); controller.abort();
+    await assert.rejects(read, { name: "AbortError" }); assert.equal(calls, 1);
+    const timeout = new AbortController(); timeout.abort(new DOMException("fixture timeout", "TimeoutError"));
+    await assert.rejects(knowledgeApi.status(timeout.signal), (error: any) => error.code === "KNOWLEDGE_READ_TIMEOUT"); assert.equal(calls, 2);
+    globalThis.fetch = async (_url, init) => { calls++; assert.equal(init?.signal, undefined); throw new Error("write disconnected"); };
+    await assert.rejects(knowledgeApi.ingestInboxConfirm({ projectId: "fixture", runId: "fixture", previewId: "fixture", expectedPreviewHash: "fixture", confirmed: true }), /write disconnected/);
+    assert.equal(calls, 3);
+  } finally { globalThis.fetch = original; }
+});
+
 test("资料分流冻结正文和独立飞书开关，审阅与保存只传宿主绑定和摘要", async () => {
   const original = globalThis.fetch; const calls: { url: string; input: unknown }[] = [];
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), input: init?.body ? JSON.parse(String(init.body)) : undefined }); return new Response("{}", { status: 200 }); };

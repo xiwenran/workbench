@@ -203,7 +203,7 @@ export async function readProjectKnowledgeIngest(projectPath: string, itemId: st
 }
 
 export async function listProjectKnowledgeIngest(projectPath: string): Promise<KnowledgeIngestStoredRun[]> {
-  const items = (await listProjectContents(projectPath)).filter((item) => UUID_RE.test(item.id) && item.tool === "创作会话");
+  const items = (await listProjectContents(projectPath, [])).filter((item) => UUID_RE.test(item.id) && item.tool === "创作会话");
   const result: KnowledgeIngestStoredRun[] = [];
   for (const item of items) {
     const target = path.join(projectPath, "content", "items", `${item.id}.json`);
@@ -245,7 +245,7 @@ export async function readProjectKnowledgeIntake(projectPath: string, itemId: st
 
 export async function listProjectKnowledgeIntake(projectPath: string): Promise<KnowledgeIntakeStoredRun[]> {
   const result: KnowledgeIntakeStoredRun[] = [];
-  for (const item of (await listProjectContents(projectPath)).filter(item => UUID_RE.test(item.id) && item.tool === "创作会话")) {
+  for (const item of (await listProjectContents(projectPath, [])).filter(item => UUID_RE.test(item.id) && item.tool === "创作会话")) {
     const meta = JSON.parse(await fs.readFile(path.join(projectPath, "content", "items", `${item.id}.json`), "utf8")) as SavedMetadata;
     if (meta.knowledgeIntake !== undefined) result.push(await readProjectKnowledgeIntake(projectPath, item.id));
   }

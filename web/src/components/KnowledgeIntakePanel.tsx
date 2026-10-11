@@ -47,16 +47,16 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
     setFiles(listed.entries.filter((item) => item.type === "file" && item.path.endsWith(".md")).map((item) => item.path));
   }
   function changeInput() { setRun(null); setError(""); }
-  async function readInitialState(id: number) {
+  async function readInitialState(id: number, signal?: AbortSignal) {
     setLoadError(""); setNotice(""); setConnectionReady(false);
     let stage = "项目分流记录";
     try {
       // 项目内历史报告只读，不以旧参考页仍存在作为读取前提。
-      const records = await knowledgeApi.intakeList(projectId);
+      const records = await knowledgeApi.intakeList(projectId, signal);
       if (!current(id)) return false;
       setHistory(records.filter((item) => item.projectId === projectId));
       stage = "知识库连接状态";
-      const status = await knowledgeApi.status(); if (!current(id)) return false;
+      const status = await knowledgeApi.status(signal); if (!current(id)) return false;
       if (status.connection?.enabled && status.connection.readonly && status.health.ok) {
         setConnectionReady(true); setDirectories(status.connection.allowedDirectories);
       } else setNotice(status.health.error || "请先连接只读知识库并授权参考目录，再准备新的资料。已有报告仍可查看。");
@@ -75,13 +75,14 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
     }
   }
   useEffect(() => {
+    const controller = new AbortController();
     mounted.current = true; const id = ++epoch.current; lock.current = false;
     setBusy(false); setError(""); setLoadError(""); setNotice(""); setRun(null); setHistory([]); setConnectionReady(false); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setReferences([]);
     setSourceText(""); setSourceUrl(""); setIntent(""); setRequestFeishuSuggestion(false);
     if (projectId) void action(async () => {
-      await readInitialState(id);
+      await readInitialState(id, controller.signal);
     });
-    return () => { mounted.current = false; ++epoch.current; };
+    return () => { mounted.current = false; ++epoch.current; controller.abort(); };
   }, [projectId, handoffKey.current]);
   async function snapshot(id: number) {
     if (!sourceText.trim()) throw new Error("请提供资料正文；只有来源链接无法整理，此入口不会自动访问网页。");

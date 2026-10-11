@@ -27,6 +27,17 @@ const reviewed: KnowledgeIngestRun = { ...base, state: "review", threadId: "thre
   { entryId: "second", decision: "append", targetPath: "主题/已有页.md", newContent: "补充本次实践。", linkToPath: "", mocPath: null, reason: "沿用已有主题，追加本次经验。" }
 ] };
 
+test("关闭收件箱面板取消初始只读请求，不继续读取历史或触发写入", async () => {
+  const original = { ...knowledgeApi }; const ui = await mount(); let signal: AbortSignal | undefined; let historyReads = 0;
+  knowledgeApi.status = async passed => { signal = passed; return new Promise((_resolve, reject) => passed?.addEventListener("abort", () => reject(passed.reason), { once: true })); };
+  knowledgeApi.ingestList = async () => { historyReads++; return []; };
+  try {
+    await act(async () => ui.root.render(<KnowledgeIngestPanel projectId="project" cwd="/fixture" />));
+    assert.ok(signal); assert.equal(signal.aborted, false);
+    await act(async () => ui.root.unmount()); assert.equal(signal.aborted, true); assert.equal(historyReads, 0);
+  } finally { Object.assign(knowledgeApi, original); }
+});
+
 test("收件箱完成标记只在结束且成功后出现，预览不写入，确认和取消分别处理", async () => {
   const original = { ...knowledgeApi }; const ui = await mount(); let confirms = 0;
   let value: KnowledgeIngestRun = { ...reviewed, state: "completed", outcomes: { first: { state: "saved" }, second: { state: "discarded" } } };

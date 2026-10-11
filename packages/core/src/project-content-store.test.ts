@@ -3,7 +3,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { confirmProjectContent, getProjectContent, listProjectContents, saveProjectTextContent, trashSavedProjectContent } from "./project-content-store.js";
+import { confirmProjectContent, getProjectContent, listProjectContents, listProjectKnowledgeIngest, listProjectKnowledgeIntake, saveProjectTextContent, trashSavedProjectContent } from "./project-content-store.js";
+
+test("知识处理历史只查已保存记录，不扫描图片和文字工具成品目录", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "knowledge-history-scope-")));
+  await saveProjectTextContent(root, { title: "合成草稿", text: "仅用于记录目录检查", source: { threadId: "fixture", turnId: "fixture", itemId: "fixture" } });
+  const original = fs.readdir; let artifactReads = 0;
+  fs.readdir = (async (...args: Parameters<typeof fs.readdir>) => {
+    const target = String(args[0]);
+    if (target === path.join(root, "visuals") || target === path.join(root, "text-tools")) ++artifactReads;
+    return original(...args);
+  }) as typeof fs.readdir;
+  try { assert.deepEqual(await listProjectKnowledgeIngest(root), []); assert.deepEqual(await listProjectKnowledgeIntake(root), []); assert.equal(artifactReads, 0); }
+  finally { fs.readdir = original; }
+});
 
 test("内容清单枚举旧正文、文字工具、图片和 PPT；保存与确认只更新项目内轻量文件", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "content-store-"));

@@ -34,17 +34,24 @@ export interface KnowledgeDocument { path: string; name: string; content: string
 export class KnowledgeApiError extends Error {
   constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string, public readonly stage?: KnowledgeSaveError["stage"]) { super(message); }
 }
-async function request<T>(method: string, action: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/knowledge/${action}`, {
-    method, credentials: "same-origin", cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  });
-  if (!response.ok) {
-    const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string; stage?: KnowledgeSaveError["stage"] } | null;
-    throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target, result?.stage);
+async function request<T>(method: string, action: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const readSignal = method === "GET" ? AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]) : undefined;
+  try {
+    const response = await fetch(`/api/knowledge/${action}`, {
+      method, credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      ...(readSignal ? { signal: readSignal } : {}),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string; stage?: KnowledgeSaveError["stage"] } | null;
+      throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target, result?.stage);
+    }
+    return await response.json() as T;
+  } catch (error) {
+    if (readSignal?.aborted && readSignal.reason?.name === "TimeoutError") throw new KnowledgeApiError("知识库读取超时，请检查目录是否可访问后重试。", "KNOWLEDGE_READ_TIMEOUT");
+    throw error;
   }
-  return response.json() as Promise<T>;
 }
 export const knowledgeApi = {
   usageRules: (source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("GET", `usage-rules?source=${source}`),
@@ -53,7 +60,7 @@ export const knowledgeApi = {
   intakeStart: (input: KnowledgeIntakeBinding & { cwd: string }) => request<KnowledgePreparationHandoff>("POST", "intake/start", input),
   intakeReview: (input: KnowledgeIntakeBinding & { threadId: string }) => request<KnowledgeIntakeRun>("POST", "intake/review", input),
   intakeSave: (input: KnowledgeIntakeSaveInput) => request<KnowledgeIntakeSaveResult>("POST", "intake/save", input),
-  intakeList: (projectId: string) => request<KnowledgeIntakeRun[]>("GET", `intake/list?projectId=${encodeURIComponent(projectId)}`),
+  intakeList: (projectId: string, signal?: AbortSignal) => request<KnowledgeIntakeRun[]>("GET", `intake/list?projectId=${encodeURIComponent(projectId)}`, undefined, signal),
   intakeRun: (input: KnowledgeIntakeBinding) => request<KnowledgeIntakeRun>("GET", `intake/run?projectId=${encodeURIComponent(input.projectId)}&runId=${encodeURIComponent(input.runId)}`),
   ingestSnapshot: (input: KnowledgeIngestSnapshotInput) => request<KnowledgeIngestRun>("POST", "ingest/snapshot", input),
   ingestStart: (input: KnowledgeIngestBinding & { cwd: string }) => request<KnowledgePreparationHandoff>("POST", "ingest/start", input),
@@ -65,7 +72,7 @@ export const knowledgeApi = {
   ingestMocConfirm: (input: KnowledgeIngestConfirmInput) => request<KnowledgeIngestRun>("POST", "ingest/moc-confirm", input),
   ingestInboxPreview: (input: KnowledgeIngestBinding) => request<import("@core/knowledge-ingest-types.js").KnowledgeInboxMarkPreview>("POST", "ingest/inbox-preview", input),
   ingestInboxConfirm: (input: KnowledgeIngestBinding & { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<KnowledgeIngestRun>("POST", "ingest/inbox-confirm", input),
-  ingestList: (projectId: string) => request<KnowledgeIngestRun[]>("GET", `ingest/list?projectId=${encodeURIComponent(projectId)}`),
+  ingestList: (projectId: string, signal?: AbortSignal) => request<KnowledgeIngestRun[]>("GET", `ingest/list?projectId=${encodeURIComponent(projectId)}`, undefined, signal),
   ingestRun: (input: KnowledgeIngestBinding) => request<KnowledgeIngestRun>("GET", `ingest/run?projectId=${encodeURIComponent(input.projectId)}&runId=${encodeURIComponent(input.runId)}`),
   previewMoc: (input: KnowledgeMocInput) => request<KnowledgeMocPreview>("POST", "moc/preview", input),
   confirmMoc: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "moc/confirm", input),
@@ -76,7 +83,7 @@ export const knowledgeApi = {
   createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
   workflowRules: () => request<{ rules: KnowledgeWorkflowRule[]; companion: KnowledgeRuleCompanion }>("GET", "workflow-rules"),
   workflowRule: (id: KnowledgeWorkflowId) => request<KnowledgeWorkflowDocument>("GET", `workflow-rules/${encodeURIComponent(id)}`),
-  status: () => request<KnowledgeStatus>("GET", "status"),
+  status: (signal?: AbortSignal) => request<KnowledgeStatus>("GET", "status", undefined, signal),
   register: (connection: KnowledgeConnection) => request<KnowledgeStatus>("PUT", "register", connection),
   remove: () => request<KnowledgeStatus>("DELETE", "remove"),
   list: (directory: string) => request<KnowledgeList>("GET", `list?directory=${encodeURIComponent(directory)}`),
