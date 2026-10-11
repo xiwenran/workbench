@@ -24,6 +24,8 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
   echoApi.checkSynchronization = async () => ({ consistent: true, codexSha256: hash, claudeSha256: hash, commonKernelSha256: hash });
   echoApi.checkMatrix = async () => ({ state: "attention", checkedRules: 1, issues: ["来源审计接线差异"], sources: [], coverage: "matrix-routes-and-engineering-registration", relationshipChecks: ["session-state", "subagent-dispatch", "review", "roundtable", "obsidian-capture", "sync-triggers"].map(id => ({ id, state: "passed", detail: "基础核对通过" })), routeConfig: { state: "passed", approvedArticles: 6, mappings: 21, zones: 34, targetVerification: "not_checked", issues: [] }, engineeringChecks: [{ id: "role-sources", state: "passed", detail: "通过" }, { id: "stop-registration", state: "attention", detail: "来源审计接线差异" }] });
   echoApi.checkHookSource = async () => ({ selectedSha256: hash, changed: false, files: [] });
+  const checkMatrix = echoApi.checkMatrix;
+  echoApi.checkMatrix = async () => ({ ...await checkMatrix(), workflowChecks: [{ id: "bounded-review", state: "attention", detail: "审查收口关系差异" }] });
   echoApi.setEnabled = async (enabled) => { calls.push(`enabled:${enabled}`); status = { ...status, enabled }; return status; };
   echoApi.package = async (value) => { calls.push(`package:${value}`); return pack; };
   const { window } = parseHTML("<html><body></body></html>");
@@ -79,6 +81,9 @@ test("Echo 设置：未读禁开启，显式读取/检查/开关，只读固定�
     assert.match(host.textContent!, /工程来源注册核对：1／2 项通过/);
     assert.match(host.textContent!, /来源注册不代表图言执行检查已触发/);
     assert.match(host.textContent!, /来源审计接线差异/);
+    assert.match(host.textContent!, /流程关系核对：0／1 项通过/);
+    assert.match(host.textContent!, /审查收口关系差异/);
+    assert.match(host.textContent!, /完整执行流程仍按项验收/);
     assert.match(host.textContent!, /6 个允许页面、21 条映射、34 个同步区声明/); assert.match(host.textContent!, /未读取，不代表已同步/);
     assert.match(host.textContent!, /来源与已选版本不同/);
     assert.equal(calls.filter((item) => item === "read").length, 1);

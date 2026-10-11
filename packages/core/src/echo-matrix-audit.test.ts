@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { auditEchoMatrix } from "./echo-matrix-audit.js";
 import { engineeringRoles, engineeringExecutables } from "./echo-engineering-contract.js";
+const workflowFixture = JSON.parse(await fs.readFile(new URL("./fixtures/echo-workflow-contract.json", import.meta.url), "utf8")) as Record<string, string>;
 
 const matrix = `rules:
   - id: ECHO-DESKTOP-INTAKE-ROOT-001
@@ -30,7 +31,7 @@ const matrix = `rules:
     codex:
       scripts: [scripts/codex/stop-audit-only.sh]
     canonical_summary: Claude 端不降级，恢复前必须通过真机结束后续发门禁
-`;
+` + workflowFixture["config/rule-sync-matrix.yml"]!;
 const routes = `approved_living_docs:
   - article: "~/Obsidian/PersonalWiki/规范/样本.md"
     allowed_sync_sections: [current]
@@ -64,11 +65,15 @@ async function fixture() {
   await fs.mkdir(path.join(root, "scripts/shared"), { recursive: true }); await fs.mkdir(path.join(root, "scripts/codex"));
   await fs.writeFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), "Bash write_text apply_patch ApplyPatch spawn_agent multi_agent_v1.spawn_agent 执行类自检 bash_command_has_execution_responsibility agent_thread_limit approx_changed_lines tool_input.model get_codex_subagent_evidence has_successful_spawn_after_last_user user_forbids_initial_dispatch assistant_chose_dispatch bash_command_is_mandatory_skill_read bash_command_is_deterministic_single_command --no-index");
   for (const file of engineeringExecutables) { await fs.writeFile(path.join(root, file), "#!/bin/sh\nexit 9\n"); await fs.chmod(path.join(root, file), 0o755); }
+  for (const [file, content] of Object.entries(workflowFixture)) {
+    if (file.startsWith("_") || file === "config/rule-sync-matrix.yml") continue;
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true }); await fs.appendFile(path.join(root, file), "\n" + content);
+  }
   return root;
 }
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 22); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7);
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed"); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 24); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrix);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
@@ -133,6 +138,20 @@ test("工程矩阵路径声明必须是字符串列表，字符串、字典和�
     matrix.replace("codex:\n      prompt_templates: [.codex/agent-prompts/echo-worker.md]", "codex: []"),
     matrix.replace("scripts: [scripts/codex/stop-audit-only.sh]", "scripts: [42]")
   ]) { await fs.writeFile(file, value); await assert.rejects(auditEchoMatrix(root), /未核实/); }
+});
+test("流程承接缺项、拓扑章节重复和验证接口扩大分别可见，示例不能补正文缺项", async () => {
+  const root = await fixture(); const skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"); const original = await fs.readFile(skill, "utf8");
+  const changed = original.replaceAll("只对原阻断问题窄复核一次，随后强制收口", "改为无限审查").replaceAll("已有验证合同仅在本任务适用时原样传递；拓扑变化本身不新增验证合同或证据包。", "扩大验证范围");
+  await fs.writeFile(skill, changed + '\n```md\n只对原阻断问题窄复核一次，随后强制收口\n```\n');
+  const result = await auditEchoMatrix(root); assert.equal(result.state, "attention");
+  assert.deepEqual(result.workflowChecks?.filter(check => check.state === "attention").map(check => check.id), ["bounded-review", "dispatch-topology"]);
+  await fs.writeFile(skill, original + "\n### 0.1.2 主会话动态派发拓扑（模型派发专项唯一规范正文）\n重复\n");
+  assert.equal((await auditEchoMatrix(root)).workflowChecks?.find(check => check.id === "dispatch-topology")?.state, "attention");
+  await fs.writeFile(skill, original.replace("### 0.1.2 主会话动态派发拓扑（模型派发专项唯一规范正文）", "### 0.1.2 主会话动态派发拓扑（模型派发专项唯一规范正文）已废弃副本"));
+  assert.equal((await auditEchoMatrix(root)).workflowChecks?.find(check => check.id === "dispatch-topology")?.state, "attention");
+  await fs.writeFile(skill, original);
+  await fs.writeFile(path.join(root, "scripts/project-adapter/project-template.agents.md"), "缺少捕获入口");
+  assert.equal((await auditEchoMatrix(root)).workflowChecks?.find(check => check.id === "capture-retention")?.state, "attention");
 });
 test("映射越界、凭据来源、重复字段和畸形区声明拒绝，路径别名不能绕过重复检查", async () => {
   const root = await fixture(); const file = path.join(root, "docs/obsidian-sync-map.yml");

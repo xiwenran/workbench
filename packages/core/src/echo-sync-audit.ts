@@ -9,7 +9,7 @@ export interface EchoSyncAudit {
   threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
   checks: { id: string; state: EchoAuditState; detail: string }[];
 }
-export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[] } }
+export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[] } }
 const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
 const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
 
@@ -68,6 +68,10 @@ export class EchoSyncAuditService {
         if (actual.matrix?.engineeringChecks) {
           const groups = actual.matrix.engineeringChecks;
           checks.push({ id: "engineering-registration", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `工程来源注册核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；来源注册不代表图言执行检查已触发` });
+        }
+        if (actual.matrix?.workflowChecks) {
+          const groups = actual.matrix.workflowChecks;
+          checks.push({ id: "workflow-relations", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `流程关系核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；不代表全部执行流程已验收` });
         }
       } catch { checks.push({ id: "fixed-sources", state: "unavailable", detail: "规则或检查来源不可核对，请在设置中检查来源" }); }
       let ruleWrite = false, wikiWrite = false;

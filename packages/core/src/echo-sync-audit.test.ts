@@ -25,6 +25,12 @@ test("工程来源差异单独保留，注册通过不冒充运行态触发", as
   const check = result.checks.find(check => check.id === "engineering-registration"); assert.equal(check?.state, "attention"); assert.match(check?.detail ?? "", /1／2.*不代表.*已触发/);
   assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
 });
+test("流程关系差异保存在收尾与冷重开结果，不冒充完整流程验收", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-workflow-closeout-"))); const service = new EchoSyncAuditService(data);
+  const result = await service.audit("own", turn("workflow", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "attention", checkedRules: 1, issues: ["流程差异"], workflowChecks: [{ state: "attention" }] } }));
+  const check = result.checks.find(check => check.id === "workflow-relations"); assert.equal(check?.state, "attention"); assert.match(check?.detail ?? "", /不代表全部执行流程已验收/);
+  assert.deepEqual(await new EchoSyncAuditService(data).read("own"), result);
+});
 test("真实修改缺同步状态会提示，明确状态通过；重复通知和重开保留同一回合结论", async () => {
   const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-sync-audit-"))); const service = new EchoSyncAuditService(data);
   const missing = await service.audit("own", turn("one", "已完成"), healthy); assert.equal(missing.state, "attention");
