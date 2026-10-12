@@ -8,6 +8,7 @@ export function WorkbenchModal({ label, children, onClose, compact = false }: { 
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
   return createPortal(<div className="workbench-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section ref={root} className={`workbench-modal${compact ? " workbench-modal--compact" : ""}`} role="dialog" aria-modal="true" aria-label={label} onKeyDown={(event) => {
+    if (event.defaultPrevented) return;
     if (event.key === "Escape") { event.preventDefault(); onClose(); }
     if (event.key === "Tab") {
       const fields = [...(root.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]') ?? [])];

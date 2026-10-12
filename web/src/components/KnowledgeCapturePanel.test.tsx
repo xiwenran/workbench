@@ -3,6 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import { KnowledgeCapturePanel } from "./KnowledgeCapturePanel.js";
+import { WorkbenchModal } from "./WorkbenchModal.js";
 import { KnowledgeContentModule } from "./modules/KnowledgeContentModule.js";
 import { conversationApi, type KnowledgePreparationHandoff } from "../lib/conversation-api.js";
 import { knowledgeApi } from "../lib/knowledge-api.js";
@@ -35,4 +36,61 @@ test("知识管理可见记录入口只创建已登记目录的只读准备会�
     assert.equal(starts.length, 1); assert.equal(handoffs.length, 1); assert.equal(handoffs[0].link.cwd, "/registered-preparation"); assert.match(handoffs[0].intent, /需要记录的事实/);
     assert.equal((starts[0] as { preparation: { workflowId: string } }).preparation.workflowId, "obsidian-capture");
   } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(knowledgeApi, originalKnowledge); }
+});
+
+test("记录信息中的目录选择独立处理键盘，Escape 保留正文并逐层关闭", async () => {
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  // linkedom 没有浏览器焦点管理；仅模拟 focus，事件仍经过真实 React portal。
+  let activeElement: HTMLElement | null = null;
+  Object.defineProperty(window.document, "activeElement", { configurable: true, get: () => activeElement });
+  window.HTMLElement.prototype.focus = function () { activeElement = this; };
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const query = <T extends HTMLElement>(selector: string) => window.document.querySelector<T>(selector)!;
+  const key = async (target: HTMLElement, value: string, shiftKey = false) => {
+    const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+    Object.assign(event, { key: value, shiftKey });
+    await act(async () => { target.dispatchEvent(event); });
+    return event;
+  };
+  function Flow() {
+    const [open, setOpen] = React.useState(false);
+    return <><button onClick={() => setOpen(true)}>记录信息</button>{open && <WorkbenchModal label="记录信息" onClose={() => setOpen(false)}><KnowledgeCapturePanel directories={["/registered-preparation", "/second-preparation"]} onPreparation={() => assert.fail("关闭目录选择不准备会话")} /></WorkbenchModal>}</>;
+  }
+  try {
+    await act(async () => root.render(<Flow />));
+    const opener = host.querySelector<HTMLButtonElement>("button")!; opener.focus();
+    await act(async () => opener.click());
+    const input = query<HTMLTextAreaElement>('[aria-label="信息正文"]');
+    await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(input, "保留这段合成正文"); input.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    const trigger = query<HTMLButtonElement>('[aria-label="准备工作目录"]'); trigger.focus();
+    await act(async () => trigger.click());
+    const choice = query<HTMLElement>('[role="dialog"][aria-label="选择准备工作目录"]');
+    const options = [...choice.querySelectorAll<HTMLButtonElement>("button")];
+    assert.ok(window.document.activeElement === options[0], "打开选择后聚焦首个按钮");
+    assert.equal((await key(options[0], "ArrowDown")).defaultPrevented, true);
+    assert.ok(window.document.activeElement === options[1], "方向键聚焦首个目录");
+    assert.equal((await key(options[1], "ArrowDown")).defaultPrevented, true);
+    assert.ok(window.document.activeElement === options[2], "方向键聚焦下一目录");
+    assert.equal((await key(options[2], "Tab")).defaultPrevented, true);
+    assert.ok(window.document.activeElement === options[0], "子层 Tab 返回首个按钮");
+    assert.equal((await key(options[0], "Tab", true)).defaultPrevented, true);
+    assert.ok(window.document.activeElement === options[2], "子层 Shift+Tab 返回末个按钮");
+    await key(options[2], "Escape");
+    assert.equal(window.document.querySelector('[aria-label="选择准备工作目录"]'), null);
+    assert.ok(window.document.querySelector('[role="dialog"][aria-label="记录信息"]'), "子层 Escape 后外层保持打开");
+    assert.equal(query<HTMLTextAreaElement>('[aria-label="信息正文"]').value, "保留这段合成正文");
+    assert.ok(window.document.activeElement === trigger, "关闭选择后聚焦目录触发按钮");
+    const close = query<HTMLButtonElement>('[aria-label="关闭弹窗"]'); close.focus();
+    await key(close, "Tab", true);
+    const submit = [...window.document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "进入整理会话")!;
+    assert.ok(window.document.activeElement === submit, "外层 Shift+Tab 返回末个按钮");
+    await key(submit, "Tab");
+    assert.ok(window.document.activeElement === close, "外层 Tab 返回首个按钮");
+    await key(close, "Escape");
+    assert.equal(window.document.querySelector('[role="dialog"]'), null);
+    assert.ok(window.document.activeElement === opener, "关闭外层后聚焦记录信息入口");
+  } finally { await act(async () => root.unmount()); }
 });
