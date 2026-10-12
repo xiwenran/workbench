@@ -256,6 +256,18 @@ export async function listProjectKnowledgeIntake(projectPath: string): Promise<K
 export async function saveProjectIntakeDraft(projectPath: string, input: { id: string; title: string; text: string; expectedSha256: string; source: NonNullable<ProjectContentItem["source"]> }, recovering = false): Promise<ProjectContentItem> {
   if (!UUID_RE.test(input.id) || !input.text.trim() || createHash("sha256").update(input.text).digest("hex") !== input.expectedSha256) throw new Error("分流草稿身份或摘要无效");
   const root = await fs.realpath(projectPath); const dir = path.join(root, "content", "items");
+  if (!recovering) {
+    for (const directory of [path.join(root, "content"), dir]) {
+      try {
+        const stat = await fs.lstat(directory);
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("草稿目录不能是符号链接或其他文件");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await fs.mkdir(directory);
+      }
+      if (await fs.realpath(directory) !== directory) throw new Error("草稿目录包含符号链接");
+    }
+  }
   if (await fs.realpath(dir) !== dir) throw new Error("草稿目录包含符号链接");
   const filePath = path.join(dir, `${input.id}.md`); const metaPath = path.join(dir, `${input.id}.json`);
   if (!recovering) {

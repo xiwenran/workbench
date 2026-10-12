@@ -3,7 +3,22 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { confirmProjectContent, getProjectContent, listProjectContents, listProjectKnowledgeIngest, listProjectKnowledgeIntake, saveProjectTextContent, trashSavedProjectContent } from "./project-content-store.js";
+import { confirmProjectContent, getProjectContent, listProjectContents, listProjectKnowledgeIngest, listProjectKnowledgeIntake, saveProjectTextContent, saveProjectIntakeDraft, trashSavedProjectContent } from "./project-content-store.js";
+import { createHash, randomUUID } from "node:crypto";
+
+test("可靠草稿首次安全初始化、恢复不补半份文件、符号链接拒绝", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "capture-store-")));
+  const input = { id: randomUUID(), title: "知识记录草稿", text: "  正文\n", expectedSha256: createHash("sha256").update("  正文\n").digest("hex"), source: { threadId: "thread", turnId: "turn", itemId: "item" } };
+  const saved = await saveProjectIntakeDraft(root, input); assert.equal(await fs.readFile(saved.path, "utf8"), input.text);
+  assert.deepEqual(await saveProjectIntakeDraft(root, input, true), saved);
+  await assert.rejects(saveProjectIntakeDraft(root, { ...input, source: { ...input.source, itemId: "other" } }, true));
+  const partial = { ...input, id: randomUUID() }; await fs.writeFile(path.join(root, "content", "items", `${partial.id}.md`), input.text);
+  await assert.rejects(saveProjectIntakeDraft(root, partial, true));
+  await assert.rejects(fs.stat(path.join(root, "content", "items", `${partial.id}.json`)), /ENOENT/);
+  const linked = path.join(root, "linked"); const outside = path.join(root, "outside"); await fs.mkdir(linked); await fs.mkdir(outside);
+  await fs.symlink(outside, path.join(linked, "content")); await assert.rejects(saveProjectIntakeDraft(linked, { ...input, id: randomUUID() }), /符号链接/);
+  assert.deepEqual(await fs.readdir(outside), []);
+});
 
 test("知识处理历史只查已保存记录，不扫描图片和文字工具成品目录", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "knowledge-history-scope-")));

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -16,6 +16,121 @@ import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import type { ConversationStartInput } from "./conversation-types.js";
 import { GitHubRepositoryService } from "./github-repository-service.js";
 import { LarkConnectionService } from "./lark-connection-service.js";
+import { getProjectContent, listProjectContents } from "./project-content-store.js";
+import { createConversationsRouter } from "../../../server/src/routes/conversations.js";
+
+async function captureDraftFixture() {
+  const f = await preparationFixture();
+  const projectPath = path.join(f.root, "target-project"); await fs.mkdir(projectPath);
+  const workbench = { loadSettings: async () => ({}), listProjects: async () => [], getProject: async (id: string) => { if (id !== "target") throw new Error("项目不存在"); return { id, path: projectPath, status: "active" }; } } as unknown as WorkbenchService;
+  const makeService = () => new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, workbench, f.options);
+  const service = makeService(); await service.start(f.input);
+  const text = "  # 完整草稿\n\n" + "逐字保留。\n".repeat(4000);
+  const turn = { id: "capture-turn", status: "completed", items: [{ id: "comment", type: "agentMessage", phase: "commentary", text: "不保存" }, { id: "capture-item", type: "agentMessage", phase: "final_answer", text }] };
+  f.fake.pageTurns = [{ id: "older", status: "completed", items: [] }, turn];
+  const input = { projectId: "target", turnId: turn.id, itemId: "capture-item", expectedTextSha256: createHash("sha256").update(text).digest("hex"), confirmed: true };
+  return { ...f, service, makeService, workbench, projectPath, text, turn, input };
+}
+
+test("capture 项目草稿：原生读取 fixture 全文、独立 cwd、跨服务重建重试同唯一文稿；真实 Hono 鉴权及严格请求", async () => {
+  const f = await captureDraftFixture();
+  assert.notEqual(f.cwd, f.projectPath);
+  const app = createConversationsRouter(f.service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  const url = "http://localhost:3722/conversations/thread-1/capture-draft";
+  const headers: Record<string, string> = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
+  const request = (body: unknown, customHeaders = headers) => app.request(url, { method: "POST", headers: customHeaders, body: JSON.stringify(body) });
+  assert.equal((await request(f.input, {} as typeof headers)).status, 401);
+  assert.equal((await request(f.input, { ...headers, Origin: "https://invalid.example" })).status, 403);
+  for (const extra of ["text", "source", "path", "draftId", "title"]) assert.equal((await request({ ...f.input, [extra]: "client" })).status, 400);
+  assert.equal((await request({ ...f.input, confirmed: false })).status, 400);
+  assert.deepEqual(await fs.readdir(f.projectPath), []);
+  const response = await request(f.input); assert.equal(response.status, 200); const handoff = await response.json();
+  assert.deepEqual(Object.keys(handoff).sort(), ["contentId", "createdAt", "projectId", "requestId"]);
+  assert.equal(handoff.projectId, "target"); assert.equal(handoff.requestId, handoff.contentId);
+  const saved = await getProjectContent(f.projectPath, handoff.contentId);
+  assert.equal(saved.text, f.text); assert.equal(saved.item.title, "知识记录草稿");
+  assert.deepEqual(saved.item.source, { threadId: "thread-1", turnId: "capture-turn", itemId: "capture-item" });
+  assert.equal(createHash("sha256").update(await fs.readFile(saved.item.path)).digest("hex"), f.input.expectedTextSha256);
+  assert.deepEqual(await f.makeService().saveCaptureDraft("thread-1", f.input), handoff);
+  assert.equal((await listProjectContents(f.projectPath, [])).length, 1);
+  assert.equal(await fs.readFile(path.join(f.root, "vault", "allowed", "sample.md"), "utf8"), "授权样本");
+});
+
+test("capture 草稿拒绝未完成、旧身份、摘要、源规则/连接变化及非 capture；目标和 vault 不写", async () => {
+  const f = await captureDraftFixture();
+  for (const bad of [{ turnId: "old" }, { itemId: "comment" }, { expectedTextSha256: "a".repeat(64) }, { projectId: "missing" }, { confirmed: false }]) await assert.rejects(f.service.saveCaptureDraft("thread-1", { ...f.input, ...bad }));
+  await assert.rejects(f.service.saveCaptureDraft("unregistered", f.input));
+  for (const status of ["failed", "interrupted", "inProgress"]) { f.turn.status = status; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); }
+  f.turn.status = "completed";
+  const items = f.turn.items; f.turn.items = [{ id: "comment", type: "agentMessage", phase: "commentary", text: "仅过程" }];
+  await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.turn.items = items;
+  f.fake.runtimeStatus = "active"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtimeStatus = "idle";
+  f.fake.runtime.version = "0.159.0"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtime.version = "0.160.0";
+  const skills = f.fake.skillsResponse; f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [], errors: [] }] };
+  await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.skillsResponse = skills;
+  f.turn.items = [{ id: "empty", type: "agentMessage", phase: "final_answer", text: "   " }];
+  await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.turn.items = items;
+  f.fake.cwd = f.projectPath; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.cwd = f.cwd;
+  await fs.appendFile(f.skillPath, "changed"); await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); await fs.writeFile(f.skillPath, f.content);
+  await f.library.register({ root: path.join(f.root, "vault"), allowedDirectories: ["excluded"], enabled: true, readonly: true }); await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input));
+  assert.deepEqual(await fs.readdir(f.projectPath), []);
+  assert.equal(await fs.readFile(path.join(f.root, "vault", "allowed", "sample.md"), "utf8"), "授权样本");
+  const other = await intakeConversationFixture(); await other.service.start(other.input); await assert.rejects(other.service.saveCaptureDraft("thread-1", f.input));
+});
+
+test("capture 末条最终回复为空时拒绝保存，不回退同回合早稿", async () => {
+  const f = await captureDraftFixture();
+  f.turn.items.push({ id: "empty-final", type: "agentMessage", phase: "final_answer", text: "  \n" });
+  // 即使客户端仍指定有完整正文与匹配摘要的早稿，也不能放行。
+  await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input), /当前草稿没有完成正文/);
+  await assert.rejects(f.service.saveCaptureDraft("thread-1", { ...f.input, itemId: "empty-final" }), /当前草稿没有完成正文/);
+  assert.deepEqual(await fs.readdir(f.projectPath), []);
+  assert.equal(await fs.readFile(path.join(f.root, "vault", "allowed", "sample.md"), "utf8"), "授权样本");
+});
+
+test("capture 部分文件写失败不交接，重试不补写；目录符号链接拒绝", async () => {
+  const f = await captureDraftFixture(); const original = fs.writeFile;
+  fs.writeFile = (async (...args: Parameters<typeof fs.writeFile>) => {
+    if (String(args[0]).startsWith(path.join(f.projectPath, "content", "items")) && String(args[0]).endsWith(".json")) throw new Error("fixture metadata write failure");
+    return original(...args);
+  }) as typeof fs.writeFile;
+  try { await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input), /fixture metadata write failure/); }
+  finally { fs.writeFile = original; }
+  const files = await fs.readdir(path.join(f.projectPath, "content", "items")); assert.equal(files.length, 1); assert.ok(files[0]!.endsWith(".md"));
+  await assert.rejects(f.makeService().saveCaptureDraft("thread-1", f.input), /不完整/);
+  assert.deepEqual(await fs.readdir(path.join(f.projectPath, "content", "items")), files);
+  const linked = await captureDraftFixture(); const outside = path.join(linked.root, "outside"); await fs.mkdir(outside);
+  await fs.symlink(outside, path.join(linked.projectPath, "content"));
+  await assert.rejects(linked.service.saveCaptureDraft("thread-1", linked.input), /符号链接/);
+  assert.deepEqual(await fs.readdir(outside), []);
+});
+
+test("capture 保存与发送/归档共享短期互斥，并复核写前最新回合", async () => {
+  const f = await captureDraftFixture(); const request = f.fake.request.bind(f.fake);
+  let release!: () => void; let entered!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; }); const ready = new Promise<void>(resolve => { entered = resolve; });
+  let reads = 0;
+  f.fake.request = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method === "thread/turns/list" && ++reads === 1) { entered(); await wait; }
+    return request<T>(method, params);
+  };
+  const saving = f.service.saveCaptureDraft("thread-1", f.input); await ready;
+  const sending = f.service.startTurn("thread-1", { text: "继续" });
+  const archive = f.service.nativeAction("thread-1", "archive", { confirmed: true });
+  // 先接住期望失败，避免未处理 Promise；fixture 不提供独立原生记录管理路径。
+  const archiveResult = assert.rejects(archive, /独立引擎/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.fake.calls.filter(call => call.method === "turn/start" || call.method === "thread/archive").length, 0);
+  release(); await saving; await sending; await archiveResult;
+  assert.equal((await listProjectContents(f.projectPath, [])).length, 1);
+  const changed = await captureDraftFixture(); const original = changed.fake.request.bind(changed.fake); let count = 0;
+  changed.fake.request = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method === "thread/turns/list" && ++count === 2) changed.turn.id = "new-turn";
+    return original<T>(method, params);
+  };
+  await assert.rejects(changed.service.saveCaptureDraft("thread-1", changed.input), /已变化/);
+  assert.deepEqual(await fs.readdir(changed.projectPath), []);
+});
 
 async function sourceImportFixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-source-import-")));

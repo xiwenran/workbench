@@ -60,6 +60,9 @@ export const conversationApi = {
   read(id: string) {
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
   },
+  saveCaptureDraft(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; confirmed: true }) {
+    return request<import("../components/KnowledgeSavePanel.js").KnowledgeSaveHandoff>(`${base}/${encodeURIComponent(id)}/capture-draft`, "POST", input);
+  },
   usage(id: string, signal?: AbortSignal) {
     return request<import("@core/conversation-usage.js").ConversationUsageSnapshot>(`${base}/${encodeURIComponent(id)}/usage`, "GET", undefined, signal);
   },

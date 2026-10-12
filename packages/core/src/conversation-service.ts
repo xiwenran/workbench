@@ -9,7 +9,7 @@ import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type Ech
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { readSkillMcpConnections, type SkillMcpSnapshot } from "./skill-mcp-connections.js";
-import { listProjectContents } from "./project-content-store.js";
+import { listProjectContents, saveProjectIntakeDraft } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import { nativeActions, nativeParams, publicNativeResult, isPrivateNativeField } from "./conversation-native-actions.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalRequirements } from "./conversation-permissions.js";
@@ -598,6 +598,18 @@ export class ConversationService {
     catch (error) { this.#realtimeThreads.delete(threadId); throw error; }
   }
   async nativeAction(threadId: string, actionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const action = nativeActions.find(action => action.id === actionId);
+    if (!action?.thread || /\/(?:list|get|read|installed|search)$/.test(action.method)) return this.#nativeAction(threadId, actionId, input);
+    const previous = this.#turnLocks.get(threadId) ?? Promise.resolve();
+    let unlock!: () => void;
+    const lock = new Promise<void>(resolve => { unlock = resolve; });
+    this.#turnLocks.set(threadId, lock);
+    await previous;
+    try { return await this.#nativeAction(threadId, actionId, input); }
+    finally { unlock(); if (this.#turnLocks.get(threadId) === lock) this.#turnLocks.delete(threadId); }
+  }
+
+  async #nativeAction(threadId: string, actionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
     await this.#loadLinks();
     if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务操作由父会话管理，不能独立更换权限或派发");
     const action = nativeActions.find((entry) => entry.id === actionId);
@@ -1343,28 +1355,67 @@ export class ConversationService {
     return this.#readPreparationFinalMessage(input, "intake");
   }
 
-  async #readPreparationFinalMessage(input: KnowledgeIntakeBinding & { threadId: string }, kind: "intake" | "ingest"): Promise<KnowledgePreparationFinalMessage> {
-    if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0") throw new Error("收件建议仅供当前独立内置引擎读取");
+  async saveCaptureDraft(threadId: string, value: unknown): Promise<{ requestId: string; projectId: string; contentId: string; createdAt: number }> {
+    const input = objectArgs(value, ["projectId", "turnId", "itemId", "expectedTextSha256", "confirmed"]);
+    const projectId = requiredString(input.projectId, "目标项目");
+    const turnId = requiredString(input.turnId, "回合标识");
+    const itemId = requiredString(input.itemId, "完成稿标识");
+    if (input.confirmed !== true || typeof input.expectedTextSha256 !== "string" || !/^[a-f0-9]{64}$/.test(input.expectedTextSha256)) throw new Error("完整内容或目标项目未确认，请查看草稿后重新确认");
+    if (!this.#workbench) throw new Error("项目草稿服务不可用");
+    const previous = this.#turnLocks.get(threadId) ?? Promise.resolve();
+    let unlock!: () => void;
+    const lock = new Promise<void>(resolve => { unlock = resolve; });
+    this.#turnLocks.set(threadId, lock);
+    await previous;
+    try {
+      const read = () => this.#readPreparationFinalMessage({ threadId, projectId, runId: "" }, "capture");
+      const final = await read();
+      const hash = createHash("sha256").update(final.text).digest("hex");
+      if (final.turnId !== turnId || final.itemId !== itemId || hash !== input.expectedTextSha256) throw new Error("草稿回合、完成稿或正文已变化，请重新确认");
+      if (Buffer.byteLength(final.text) > 1024 * 1024) throw new Error("草稿超过 1 MiB 上限");
+      const project = await this.#workbench.getProject(projectId);
+      if (project.status === "missing" || !path.isAbsolute(project.path) || await fs.realpath(project.path) !== project.path || !(await fs.stat(project.path)).isDirectory()) throw new Error("目标项目不存在或包含符号链接");
+      await fs.access(project.path, fsConstants.W_OK);
+      const identity = await fs.stat(project.path);
+      const digest = createHash("sha256").update(JSON.stringify([projectId, threadId, turnId, itemId, hash])).digest("hex");
+      const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+      const files = ["md", "json"].map(ext => path.join(project.path, "content", "items", `${id}.${ext}`));
+      const exists = await Promise.all(files.map(async file => {
+        try { await fs.lstat(file); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; return false; }
+      }));
+      if (exists[0] !== exists[1]) throw new Error("项目草稿保存不完整，尚未核验；不会补写或另建");
+      const current = await read();
+      const target = await this.#workbench.getProject(projectId);
+      const currentIdentity = await fs.stat(target.path);
+      if (JSON.stringify(current) !== JSON.stringify(final) || target.path !== project.path || target.status === "missing" || await fs.realpath(target.path) !== target.path || identity.dev !== currentIdentity.dev || identity.ino !== currentIdentity.ino) throw new Error("保存前会话或目标项目已变化");
+      const item = await saveProjectIntakeDraft(project.path, { id, title: "知识记录草稿", text: final.text, expectedSha256: hash, source: { threadId, turnId, itemId } }, exists[0]);
+      return { requestId: id, projectId, contentId: item.id, createdAt: item.timestamp };
+    } finally { unlock(); if (this.#turnLocks.get(threadId) === lock) this.#turnLocks.delete(threadId); }
+  }
+
+  async #readPreparationFinalMessage(input: KnowledgeIntakeBinding & { threadId: string }, kind: "intake" | "ingest" | "capture"): Promise<KnowledgePreparationFinalMessage> {
+    if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0") throw new Error(kind === "capture" ? "当前连接无法读取稿件，请重新连接后再试" : "收件建议仅供当前独立内置引擎读取");
     await this.#loadLinks();
     const link = this.#links.get(input.threadId);
     const binding = link?.preparation;
-    const run = binding?.[kind];
-    if (!binding || !run || binding.workflowId !== (kind === "ingest" ? "obsidian-wiki" : "obsidian-intake") ||
-        run.runId !== input.runId || run.projectId !== input.projectId || link!.threadId !== input.threadId) throw new Error("会话不属于此收件沉淀绑定");
+    const run = kind === "capture" ? undefined : binding?.[kind];
+    if (kind === "capture" ? (!binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake !== undefined || binding.ingest !== undefined || link?.threadId !== input.threadId) : (!binding || !run || binding.workflowId !== (kind === "ingest" ? "obsidian-wiki" : "obsidian-intake") ||
+        run.runId !== input.runId || run.projectId !== input.projectId || link!.threadId !== input.threadId)) throw new Error(kind === "capture" ? "来源会话不匹配，请从知识记录会话保存草稿" : "会话不属于此收件沉淀绑定");
+    if (!binding) throw new Error("准备绑定不存在");
     await this.#validatePreparation(binding, link!.cwd, true);
     const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId: input.threadId, includeTurns: false });
-    if (thread.id !== input.threadId || thread.cwd !== link!.cwd) throw new Error("原生会话与收件绑定不一致");
+    if (thread.id !== input.threadId || thread.cwd !== link!.cwd) throw new Error(kind === "capture" ? "来源会话已变化，请重新打开知识记录会话" : "原生会话与收件绑定不一致");
     // 历史读取不恢复执行环境：0.160.0 冷读返回 environments=null、notLoaded。
     // 此路径只读 thread/read 与 full turns/list；发送回合另行施加空环境与只读策略。
     if (!thread.status || typeof thread.status !== "object" || !["idle", "notLoaded"].includes(thread.status.type ?? "") ||
-        this.#startingTurns.has(input.threadId) || this.#ownTurns.has(input.threadId)) throw new Error("收件建议会话仍在执行或状态不可确认");
+        this.#startingTurns.has(input.threadId) || this.#ownTurns.has(input.threadId)) throw new Error(kind === "capture" ? "草稿仍在生成或状态无法确认，请等待完成后再保存" : "收件建议会话仍在执行或状态不可确认");
     const page = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", {
       threadId: input.threadId, limit: 1, sortDirection: "desc", itemsView: "full"
     });
     const turn = page.data[0];
-    if (!turn || turn.status !== "completed" || typeof turn.id !== "string") throw new Error("最新收件建议回合尚未成功完成");
+    if (!turn || turn.status !== "completed" || typeof turn.id !== "string") throw new Error(kind === "capture" ? "草稿尚未完成，请完成生成后再保存" : "最新收件建议回合尚未成功完成");
     const final = turn.items?.filter(item => item.type === "agentMessage" && item.phase === "final_answer").at(-1);
-    if (!final || typeof final.id !== "string" || typeof final.text !== "string" || !final.text.trim()) throw new Error("最新回合缺少公开最终建议正文");
+    if (!final || typeof final.id !== "string" || typeof final.text !== "string" || !final.text.trim()) throw new Error(kind === "capture" ? "当前草稿没有完成正文，请重新生成后再保存" : "最新回合缺少公开最终建议正文");
     await this.#validatePreparation(binding, link!.cwd);
     return { threadId: input.threadId, turnId: turn.id, itemId: final.id, text: final.text };
   }

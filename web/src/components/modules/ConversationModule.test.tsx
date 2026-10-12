@@ -8,10 +8,8 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { projectContentApi } from "../../lib/project-content-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import type { KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { KnowledgeModule } from "./KnowledgeModule.js";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
+import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
 test("查看子任务只按点击读取，不改变父线程输入或订阅", async () => {
@@ -104,74 +102,46 @@ test("绑定沉淀会话仅在完成回合提供审阅入口，项目与线程�
   } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); projectContentApi.list = originalContents; }
 });
 
-test("准备会话完整正文经手动预览确认只存项目草稿，不自动确认成品或入库", async () => {
-  const original = { ...conversationApi }; const originalContent = { ...projectContentApi };
-  const originalKnowledge = { ...knowledgeApi }; let knowledgePreviews = 0; let knowledgeConfirms = 0; let consumed = 0; let received: KnowledgeSaveHandoff | null = null;
-  const complete = "# 合成准备草稿\n\n" + "完整知识正文。".repeat(800) + "\nPREPARATION_SAVED_END";
-  const handoff: KnowledgePreparationHandoff = { requestId: "save-request", intent: "整理草稿", thread: { id: "prepared-save", cwd: "/workspace" }, link: { threadId: "prepared-save", cwd: "/workspace", createdAt: "now", preparation: {
-    mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "save-request", workflowId: "obsidian-capture", connection: { root: "/wiki", allowedDirectories: ["项目/样本"], enabled: true, readonly: true },
-    rule: { name: "obsidian-capture", path: "/skills/capture/SKILL.md", sha256: "a".repeat(64) }, companion: { id: "writing-methodology", path: "/fixture/writing.md", sha256: "b".repeat(64), bytes: 30 }
+test("记录会话只保存已展示完整终稿，冻结目标项目且迟到响应不串项目", async () => {
+  const original = { ...conversationApi }; const originalKnowledge = { ...knowledgeApi }; const subscribe = codexAccountApi.subscribe;
+  codexAccountApi.subscribe = () => () => undefined;
+  const complete = "# 记录正文\n\n" + "完整信息。".repeat(800) + "\nEND";
+  const handoff: KnowledgePreparationHandoff = { requestId: "capture-request", intent: "记录信息", thread: { id: "capture-thread", cwd: "/prepare" }, link: { threadId: "capture-thread", cwd: "/prepare", createdAt: "now", preparation: {
+    mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "capture-request", workflowId: "obsidian-capture",
+    connection: { root: "/wiki", allowedDirectories: ["."], readonly: true, enabled: true }, rule: { name: "obsidian-capture", path: "/capture", sha256: "a".repeat(64) },
+    companion: { id: "writing-methodology", path: "/writing", sha256: "b".repeat(64), bytes: 20 }
   } } };
+  let status = "completed"; let phase = "final_answer"; let sends = 0; let details = 0; const saved: unknown[] = []; const received: KnowledgeSaveHandoff[] = [];
+  let resolveSave: ((value: KnowledgeSaveHandoff) => void) | undefined;
   conversationApi.list = async () => ({ threads: [], nextCursor: null }); conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
-  conversationApi.savePreferences = async (value) => value; conversationApi.events = () => () => undefined;
-  conversationApi.readPage = async () => ({ thread: handoff.thread, link: handoff.link, turns: [{ id: "save-turn", status: "completed", items: [{ id: "save-agent", type: "agentMessage", text: "只读摘要", truncated: true }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "save" });
-  conversationApi.readItemDetail = async () => ({ text: JSON.stringify({ id: "save-agent", type: "agentMessage", text: complete }), nextOffset: null } as Awaited<ReturnType<typeof conversationApi.readItemDetail>>);
-  let saves = 0; let confirms = 0; let savedText = "";
-  const item = { id: "saved-draft", title: "合成准备草稿", kind: "text" as const, status: "draft" as const, path: "/workspace/project/content/items/saved-draft.md", tool: "创作会话", timestamp: 1 };
-  projectContentApi.list = async () => saves ? [item] : [];
-  knowledgeApi.status = async () => ({ configured: true, connection: handoff.link.preparation!.connection, health: { ok: true } });
-  knowledgeApi.list = async () => ({ entries: [], truncated: false });
-  knowledgeApi.workflowRules = async () => ({ rules: [], companion: { id: "writing-methodology", name: "写作规范", sourcePath: "/fixture/writing.md", readable: true } });
-  knowledgeApi.previewSave = async () => { knowledgePreviews++; throw new Error("交接不能自动预览"); };
-  knowledgeApi.confirmSave = async () => { knowledgeConfirms++; throw new Error("交接不能自动写入"); };
-  projectContentApi.save = async (projectId, input) => { assert.equal(projectId, "chosen-project"); saves++; savedText = input.text; return item; };
-  projectContentApi.get = async () => ({ item, text: savedText });
-  projectContentApi.confirm = async () => { confirms++; throw new Error("准备草稿不能自动确认成品"); };
+  conversationApi.savePreferences = async value => value; conversationApi.events = () => () => undefined;
+  conversationApi.readPage = async () => ({ thread: { ...handoff.thread, status: { type: "idle" } }, link: handoff.link, turns: [{ id: "turn", status, items: [{ id: "final", type: "agentMessage", phase, text: "截断预览", truncated: true }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "capture" });
+  conversationApi.readItemDetail = async () => { details++; return { text: JSON.stringify({ id: "final", type: "agentMessage", phase: "final_answer", text: complete }), nextOffset: null, detailMode: "fullThreadRead" }; };
+  conversationApi.send = async () => { sends++; return { turnId: "sent" }; };
+  conversationApi.saveCaptureDraft = async (id, input) => { assert.equal(id, "capture-thread"); saved.push(input); return new Promise(resolve => { resolveSave = resolve; }); };
+  knowledgeApi.previewSave = async () => assert.fail("不能自动预览知识库写入");
+  knowledgeApi.confirmSave = async () => assert.fail("不能自动写入知识库");
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
-  const host = window.document.createElement("div"); window.document.body.append(host);
-  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
-  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
-  let changeProject: (value: string) => void;
-  function Flow() {
-    const [saved, setSaved] = React.useState<KnowledgeSaveHandoff | null>(null);
-    const [knowledge, setKnowledge] = React.useState(false);
-    const [projectId, setProjectId] = React.useState("chosen-project"); changeProject = setProjectId;
-    return knowledge ? <KnowledgeModule projectId={projectId} saveHandoff={saved} onSaveHandoffConsumed={() => { consumed++; setSaved(null); }} /> :
-      <ConversationModule bootstrap={{ settings: { projectRoot: "/workspace" }, projects: [{ id: "chosen-project", name: "合成项目", path: "/workspace/project", status: "active" }] } as unknown as BootstrapState} selectedProjectId={projectId} preparationHandoff={handoff} onContinueKnowledgeSave={(value) => { received = value; setSaved(value); setKnowledge(true); }} />;
-  }
+  const host = window.document.createElement("div"); window.document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const render = (projectId = "target", key = "normal") => <ConversationModule key={key} bootstrap={{ settings: { projectRoot: "/prepare" }, projects: [{ id: "target", name: "目标项目", path: "/other-project", status: "active" }, { id: "other", name: "其他项目", path: "/third", status: "active" }] } as unknown as BootstrapState} selectedProjectId={projectId} preparationHandoff={handoff} onContinueKnowledgeSave={value => received.push(value)} />;
+  const button = () => [...host.querySelectorAll("button")].find(node => node.textContent === "保存为项目文稿并继续")!;
+  const open = async () => { await act(async () => host.querySelector<HTMLButtonElement>(".conversation__preview-toggle")!.click()); await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
   try {
-    await act(async () => root.render(<Flow />));
-    assert.equal(button("继续保存到知识库"), undefined);
-    assert.equal(saves, 0); assert.equal(confirms, 0); assert.equal(button("保存这段文字"), undefined);
-    await act(async () => button("读取完整详情").click());
-    await act(async () => button("保存这段文字").click());
-    assert.equal(saves, 0); assert.equal(host.querySelector('[aria-label="项目草稿保存预览"] pre')!.textContent, complete);
-    assert.match(host.querySelector('[aria-label="项目草稿保存预览"]')!.textContent!, /保存到项目「合成项目」；知识库尚未写入/);
-    const evidence = path.resolve(".tmp/knowledge-handoff-20261009/component"); await fs.mkdir(evidence, { recursive: true });
-    await act(async () => { const confirm = button("确认保存为项目草稿"); confirm.click(); confirm.click(); });
-    assert.equal(saves, 1); assert.equal(confirms, 0); assert.equal(savedText, complete);
-    assert.match(host.textContent!, /已手动保存到项目草稿.*知识库尚未写入/);
-    assert.equal(handoff.link.preparation!.connection.readonly, true);
-    await fs.writeFile(path.join(evidence, "continue-draft.html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/conversation.css"></head><body><main style="max-width:1050px;margin:24px auto">${host.innerHTML}</main></body></html>`);
-    await act(async () => changeProject("other")); assert.equal(button("继续保存到知识库"), undefined); assert.match(host.textContent!, /项目已切换，请回到原项目/); assert.equal(received, null);
-    await act(async () => changeProject("chosen-project"));
-    await act(async () => button("继续保存到知识库").click());
-    assert.equal(received!.projectId, "chosen-project"); assert.equal(received!.contentId, item.id);
-    assert.equal(consumed, 1);
-    const field = host.querySelector('[aria-label="入库项目草稿"]') as HTMLSelectElement;
-    assert.equal(field.value, item.id); assert.equal(knowledgePreviews, 0); assert.equal(knowledgeConfirms, 0);
-    await fs.writeFile(path.join(evidence, "selected-draft.html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main style="max-width:1050px;margin:24px auto">${host.innerHTML}</main></body></html>`);
-    const ordinary = { ...handoff, requestId: "ordinary", link: { threadId: handoff.thread.id, cwd: "/workspace/project", createdAt: "now" } };
-    conversationApi.readPage = async () => ({ thread: ordinary.thread, link: ordinary.link, turns: [{ id: "ordinary-turn", status: "completed", items: [{ id: "ordinary-agent", type: "agentMessage", text: "普通成品" }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "ordinary" });
-    projectContentApi.confirm = async () => { confirms++; return { ...item, status: "confirmed" }; };
-    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/workspace/project" }, projects: [{ id: "chosen-project", name: "合成项目", path: "/workspace/project", status: "active" }] } as unknown as BootstrapState} selectedProjectId="chosen-project" preparationHandoff={ordinary} onContinueKnowledgeSave={() => assert.fail("普通成品不能交接知识保存")} />));
-    await act(async () => button("保存这段文字").click());
-    await act(async () => button("确认保存为成品").click());
-    assert.equal(confirms, 1); assert.match(host.textContent!, /已保存到成品库/); assert.equal(button("继续保存到知识库"), undefined);
-  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(projectContentApi, originalContent); Object.assign(knowledgeApi, originalKnowledge); }
+    await act(async () => root.render(render())); assert.equal(sends, 0); assert.equal(saved.length, 0); assert.equal(details, 0);
+    await open(); assert.match(host.querySelector(".conversation__preview")!.textContent!, /END/); assert.match(host.textContent!, /保存到项目：目标项目/); assert.equal(button().disabled, false);
+    await act(async () => { button().click(); button().click(); }); assert.equal(saved.length, 1);
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(complete))), value => value.toString(16).padStart(2, "0")).join("");
+    assert.deepEqual(saved[0], { projectId: "target", turnId: "turn", itemId: "final", expectedTextSha256: hash, confirmed: true });
+    await act(async () => root.render(render("other"))); await act(async () => root.render(render())); await act(async () => resolveSave!({ requestId: "e92ef22e-5389-58ba-89cf-086942c81533", projectId: "target", contentId: "e92ef22e-5389-58ba-89cf-086942c81533", createdAt: Date.now() })); assert.deepEqual(received, []);
+    await act(async () => root.render(render())); await act(async () => button().click());
+    await act(async () => root.render(render())); await act(async () => resolveSave!({ requestId: "e92ef22e-5389-58ba-89cf-086942c81533", projectId: "target", contentId: "e92ef22e-5389-58ba-89cf-086942c81533", createdAt: Date.now() })); assert.equal(received.length, 1);
+    status = "failed"; await act(async () => root.render(render("target", "failed"))); await open(); assert.equal(button().disabled, true);
+    status = "completed"; phase = "commentary"; await act(async () => root.render(render("target", "commentary"))); await open(); assert.equal(button().disabled, true);
+    assert.equal(saved.length, 2);
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(knowledgeApi, originalKnowledge); codexAccountApi.subscribe = subscribe; }
 });
 
 test("准备会话只消费一次交接，预填后由用户发送，草稿只读预览且不执行 HTML", async () => {

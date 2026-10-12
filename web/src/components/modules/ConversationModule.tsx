@@ -87,7 +87,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   workflow?: ConversationWorkflow;
@@ -108,6 +108,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
   onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
   onPrepareKnowledge?: (kind: "intake" | "ingest") => void;
+  onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
   const [cwd, setCwd] = useState(() => (embedded ? bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path : "") || bootstrap?.settings.projectRoot || "");
@@ -212,6 +213,54 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   const lastTurn = turns.at(-1);
   const running = (!!lastTurn && !turnIsTerminal(lastTurn)) || (runtime.threadId === threadId && runtime.busy);
+  const capture = preparation?.workflowId === "obsidian-capture" && !preparation.intake && !preparation.ingest;
+  const captureStatus = threads.find(value => value.id === threadId)?.status;
+  const captureIdle = ["idle", "notLoaded"].includes(typeof captureStatus === "string" ? captureStatus : captureStatus?.type ?? "");
+  const captureItem = capture && captureIdle && lastTurn?.status === "completed" && !running && !activeTurn && !threadLoading
+    ? lastTurn.items?.filter(item => item.type === "agentMessage" && item.phase === "final_answer").at(-1) : undefined;
+  const captureKey = captureItem?.phase === "final_answer" && typeof captureItem.id === "string" ? `${threadId}:${lastTurn!.id}:${captureItem.id}` : "";
+  const [captureDraft, setCaptureDraft] = useState<{ key: string; text: string; sha256: string } | null>(null);
+  const [captureError, setCaptureError] = useState(""); const [captureSaving, setCaptureSaving] = useState(false);
+  const captureLock = useRef(false); const captureView = useRef({ key: "", epoch: 0 });
+  const captureViewKey = `${captureKey}:${selectedProjectId}:${active}`;
+  if (captureView.current.key !== captureViewKey) captureView.current = { key: captureViewKey, epoch: captureView.current.epoch + 1 };
+  useEffect(() => () => { captureView.current = { key: "", epoch: captureView.current.epoch + 1 }; }, []);
+  const captureTarget = projects.find(value => value.id === selectedProjectId && value.status !== "missing");
+  useEffect(() => {
+    let cancelled = false; setCaptureDraft(null); setCaptureError("");
+    if (captureKey && previewOpen) void (async () => {
+      try {
+        let offset = 0; let serialized = "";
+        do {
+          const page = await conversationApi.readItemDetail(threadId, lastTurn!.id, String(captureItem!.id), offset);
+          serialized += page.text;
+          if (page.nextOffset === null) break;
+          if (page.nextOffset <= offset) throw new Error("完整稿读取未完成，请重新打开预览。");
+          offset = page.nextOffset;
+        } while (!cancelled);
+        if (cancelled) return;
+        const item = JSON.parse(serialized) as Item;
+        if (item.id !== captureItem!.id || item.type !== "agentMessage" || item.phase !== "final_answer" || item.truncated || item.historyTextTruncated || typeof item.text !== "string" || !item.text.trim()) throw new Error("这份稿件尚未完整完成，暂不能保存。");
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(item.text));
+        const sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+        if (!cancelled) setCaptureDraft({ key: captureKey, text: item.text, sha256 });
+      } catch (cause) { if (!cancelled) setCaptureError(conversationError(cause)); }
+    })();
+    return () => { cancelled = true; };
+  }, [captureKey, previewOpen]);
+  async function saveCaptureDraft() {
+    if (captureLock.current || sendLock.current || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave) return;
+    const view = captureView.current; const projectId = captureTarget.id;
+    const input = { projectId, turnId: lastTurn!.id, itemId: String(captureItem!.id), expectedTextSha256: captureDraft.sha256, confirmed: true as const };
+    captureLock.current = true; setCaptureSaving(true); setCaptureError("");
+    try {
+      const result = await conversationApi.saveCaptureDraft(threadId, input);
+      const validId = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+      if (result.projectId !== projectId || !validId(result.requestId) || !validId(result.contentId) || !Number.isFinite(result.createdAt)) throw new Error("保存结果归属未核实，请到原项目核对文稿。");
+      if (captureView.current === view) onContinueKnowledgeSave(result);
+    } catch (cause) { if (captureView.current === view) setCaptureError(`保存未核实：${conversationError(cause)}。请先核对原项目文稿，不会自动重试。`); }
+    finally { captureLock.current = false; setCaptureSaving(false); }
+  }
 
   useEffect(() => {
     let active = true;
@@ -609,7 +658,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function send(override?: ConversationTurnInput) {
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : ""));
-    if (!text || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
+    if (!text || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
     if (selectedSkills.length && (skillsPending || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
@@ -986,7 +1035,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 </div></details>{(running || !!activeTurn) && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送">{workflow ? (threadId ? "发送消息" : workflow.kind === "visual" ? "生成图片" : "开始处理") : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>}</button></div>
       </div>
 {manageOpen && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}
-{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <div className="conversation__item-text">{preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <><div className="conversation__item-text">{capture ? captureDraft?.key === captureKey ? captureDraft.text : captureKey ? "正在读取完整稿…" : "最新回合完成后，完整稿会显示在这里。" : preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div>{capture && <section aria-label="项目文稿保存"><p>保存到项目：{captureTarget?.name || "请先选择目标项目"}</p><p className="muted">保存后继续选择知识库去向，本步只保存项目文稿。</p><button className="ghost-button" disabled={captureSaving || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave} onClick={() => void saveCaptureDraft()}>{captureSaving ? "正在保存…" : "保存为项目文稿并继续"}</button>{captureError && <p role="alert">{captureError}</p>}</section>}</> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>
   </div>;
 }
