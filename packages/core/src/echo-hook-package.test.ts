@@ -353,6 +353,93 @@ test("新增隔离输入用例：运行包拒绝坏身份、原生参数和相�
   await assert.rejects(fs.stat(path.join(f.root, "outside.jsonl")), /ENOENT/);
 });
 
+test("补丁正文path赋值不冒充目标，越界补丁头仍阻断且检查不应用补丁", frozen, async (t) => {
+  const f = await fixture(); const selected = await f.manager.importWorkflowBundle();
+  const sha = selected.selectedSha256!, directory = path.join(f.appData, "echo-hook-packages", sha), sid = "patch-path-literal";
+  const beforeSources = await f.manager.checkSource(); assert.equal(beforeSources.changed, false);
+  const target = path.join(f.cwd, "x.py"), original = "# unchanged fixture\n"; await fs.writeFile(target, original);
+  const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, [
+    { type: "session_meta", payload: { id: sid } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "准备执行。" }] } }
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const event = (file: string) => ({ hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript,
+    tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n+path = tempfile.mkstemp(prefix="echo-precheck-")\n*** End Patch\n` } });
+  const run = (id: string, input: object) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("python3", [path.join(directory, "runner.py"), directory, sha, id], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify(input));
+  });
+  const source = await fs.readFile(path.join(directory, "adapted/scripts/shared/precheck-self-claim.sh"), "utf8");
+  const parser = source.slice(source.indexOf("def extract_patch_paths(value):"), source.indexOf("def strip_shell_quotes(value):"));
+  assert.ok(parser.startsWith("def extract_patch_paths(value):") && parser.includes("return paths"));
+  const paths = (file: string) => new Promise<string[]>((resolve, reject) => {
+    const child = execFile("python3", ["-I", "-c", `import json,re,sys\n${parser}\nprint(json.dumps(extract_patch_paths(json.load(sys.stdin))))`], { timeout: 30000 }, (error, stdout) => error ? reject(error) : resolve(JSON.parse(stdout)));
+    child.stdin!.end(JSON.stringify(event(file).tool_input.command));
+  });
+  const outside = "/echo-patch-outside-fixture/x.py";
+  const parsedWithin = await paths("x.py"), parsedOutside = await paths(outside);
+  assert.deepEqual(parsedWithin, ["x.py"], "选定包实际解析函数只返回补丁头目标");
+  assert.deepEqual(parsedOutside, [outside], "正文相同，越界补丁头保留真实路径");
+  const selfClaim = await run("self-claim", event("x.py"));
+  t.diagnostic(JSON.stringify({ sourceRoot, selectedSha256: sha, sourceChanged: beforeSources.changed, selfClaim }));
+  assert.equal(selfClaim.code, 0, selfClaim.stderr);
+  assert.ok(!selfClaim.stdout.includes("tempfile.mkstemp") && !selfClaim.stderr.includes("tempfile.mkstemp"), "正文赋值不能作为目标路径出现在检查结果中");
+  const within = await run("cross-project", event("x.py")); assert.equal(within.code, 0, within.stderr);
+  assert.notEqual(within.stdout && JSON.parse(within.stdout).decision, "block");
+  const denied = await run("cross-project", event(outside));
+  t.diagnostic(JSON.stringify({ parsedWithin, parsedOutside, within, denied }));
+  assert.equal(denied.code, 0); assert.equal(JSON.parse(denied.stdout).decision, "block");
+  assert.match(denied.stdout + denied.stderr, /跨项目/); assert.ok((denied.stdout + denied.stderr).includes(outside), "拒绝依据来自补丁头的越界路径");
+  assert.equal(await fs.readFile(target, "utf8"), original); await assert.rejects(fs.stat(outside), /ENOENT/);
+  assert.deepEqual(await f.manager.checkSource(), beforeSources, "检查未改变任何固定来源字节");
+});
+
+test("混合代码文本补丁触发独立阻断，小改声明只允许单代码配对", frozen, async (t) => {
+  const f = await fixture(); const selected = await f.manager.importWorkflowBundle();
+  const sha = selected.selectedSha256!, directory = path.join(f.appData, "echo-hook-packages", sha), sid = "mixed-patch-fixture";
+  const beforeSources = await f.manager.checkSource();
+  const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, [
+    { type: "session_meta", payload: { id: sid } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "自检：≤10 行小改，主会话自做。" }] } }
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const run = (mixed: boolean) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("python3", [path.join(directory, "runner.py"), directory, sha, "self-claim"], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript, tool_name: "apply_patch",
+      tool_input: { command: `*** Begin Patch\n*** Update File: x.py\n@@\n+pass\n${mixed ? "*** Update File: RULES.md\n@@\n+正文\n" : ""}*** End Patch\n` } }));
+  });
+  const single = await run(false), mixed = await run(true);
+  t.diagnostic(JSON.stringify({ selectedSha256: sha, single, mixed }));
+  assert.equal(single.code, 0); assert.notEqual(single.stdout && JSON.parse(single.stdout).decision, "block");
+  assert.equal(mixed.code, 0); assert.equal(JSON.parse(mixed.stdout).decision, "block"); assert.match(mixed.stdout, /代码和文本/);
+  await assert.rejects(fs.stat(path.join(f.cwd, "x.py")), /ENOENT/); await assert.rejects(fs.stat(path.join(f.cwd, "RULES.md")), /ENOENT/);
+  assert.deepEqual(await f.manager.checkSource(), beforeSources);
+});
+
+test("审计命令缺派发判定拒绝，旧纯文字派worker不能冒充实际派发", frozen, async (t) => {
+  const f = await fixture(); const selected = await f.manager.importWorkflowBundle();
+  const sha = selected.selectedSha256!, directory = path.join(f.appData, "echo-hook-packages", sha), sid = "audit-command-fixture";
+  const beforeSources = await f.manager.checkSource();
+  const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  const command = "python3 scripts/pptx_animation_audit.py lesson.pptx";
+  const run = async (text: string) => {
+    await fs.writeFile(transcript, [
+      { type: "session_meta", payload: { id: sid } },
+      { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } }
+    ].map(row => JSON.stringify(row)).join("\n") + "\n");
+    return new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+      const child = execFile("python3", [path.join(directory, "runner.py"), directory, sha, "self-claim"], { timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+      child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sid, cwd: f.cwd, transcript_path: transcript, tool_name: "Bash", tool_input: { command } }));
+    });
+  };
+  const missing = await run("准备跑审计脚本。"), declared = await run("自检：本次为执行类任务，派 worker，理由：审计脚本属于任务内验证。");
+  t.diagnostic(JSON.stringify({ selectedSha256: sha, command, missing, declared, originalPositiveExpectation: "现役合同不接受纯文字声明代替实际派发" }));
+  for (const result of [missing, declared]) { assert.equal(result.code, 0); assert.equal(JSON.parse(result.stdout).decision, "block"); }
+  assert.match(missing.stdout, /缺少显式派发判定/); assert.match(declared.stdout, /实际派发|不能继续抢做/);
+  await assert.rejects(fs.stat(path.join(f.cwd, "scripts")), /ENOENT/); await assert.rejects(fs.stat(path.join(f.cwd, "lesson.pptx")), /ENOENT/);
+  assert.deepEqual(await f.manager.checkSource(), beforeSources);
+});
+
 test("Windows与Linux明确未就绪，不调用client或尝试导入源", async () => {
   const f = await fixture();
   for (const platform of ["win32", "linux"] as const) {
