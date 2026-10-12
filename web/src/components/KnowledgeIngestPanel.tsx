@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { knowledgeApi, type KnowledgeIngestPreview, type KnowledgeIngestRun } from "../lib/knowledge-api.js";
 import type { KnowledgePreparationHandoff } from "../lib/conversation-api.js";
 
@@ -77,9 +78,9 @@ export function KnowledgeIngestPanel({ projectId, cwd, onPreparation, handoff, o
     {!projectId ? <p>请先选择一个图言项目。</p> : <>
       {notice && <p role="status">{notice}</p>}
       {!!directories.length && <>
-        <label className="field-label">授权目录<select aria-label="收件箱授权目录" disabled={busy} value={directories.includes(directory) ? directory : ""} onChange={(event) => void action((id) => folder(event.target.value, id))}><option value="">选择目录</option>{directories.map((path) => <option key={path} value={path}>{path}</option>)}</select></label>
+        <label className="field-label">授权目录<WorkbenchSelect label="收件箱授权目录" disabled={busy} value={directories.includes(directory) ? directory : ""} onChange={(value) => void action((id) => folder(value, id))} options={[{ value: "", label: "选择目录" }, ...directories.map(path => ({ value: path, label: path }))]} /></label>
         {directory && <div><p>当前目录：{directory}</p>{canGoUp && <button className="ghost-button" disabled={busy} onClick={() => void action((id) => folder(parent, id))}>返回收件箱上级目录</button>}{children.map((path) => <button className="ghost-button" disabled={busy} key={path} onClick={() => void action((id) => folder(path, id))}>打开目录 {path.split("/").at(-1)}</button>)}</div>}
-        <label className="field-label">收件箱文件<select aria-label="收件箱文件" value={inbox} disabled={busy} onChange={(event) => setInbox(event.target.value)}><option value="">选择一份收件箱 Markdown</option>{files.map((path) => <option key={path} value={path}>{path}</option>)}</select></label>
+        <label className="field-label">收件箱文件<WorkbenchSelect label="收件箱文件" value={inbox} disabled={busy} onChange={setInbox} options={[{ value: "", label: "选择收件箱文件" }, ...files.map(path => ({ value: path, label: path }))]} /></label>
         <fieldset disabled={busy}><legend>明确选择参考页（最多 12 页）</legend>{files.filter((path) => path !== inbox).map((path) => <label key={path} style={{ display: "block" }}><input type="checkbox" checked={references.includes(path)} disabled={!references.includes(path) && references.length >= 12} onChange={(event) => setReferences((items) => event.target.checked ? [...items, path] : items.filter((item) => item !== path))} />{path}</label>)}{references.filter((path) => !files.includes(path)).map((path) => <button className="ghost-button" key={path} onClick={() => setReferences((items) => items.filter((item) => item !== path))}>移除参考页 {path}</button>)}</fieldset>
         <button className="ghost-button" disabled={busy || !inbox} onClick={() => void action(async (id) => { setPreview(null); setMocPreview(null); setInboxPreview(null); accept(await knowledgeApi.ingestSnapshot({ projectId, inboxPath: inbox, referencePaths: references.filter((path) => path !== inbox) }), id); })}>查看已勾选条目</button>
       </>}

@@ -52,7 +52,7 @@ test("native hook run frames merge terminal results, replay, thread identity and
   const newEpoch = applyTimelineEvent(state, { ...started, eventId: "restart:1", sequence: 1 });
   assert.equal(newEpoch.items[newEpoch.order[0]].status, "blocked");
   assert.equal(newEpoch.order.length, 4);
-  assert.match(timelineItemText({ type: "hookPrompt", fragments: [{ hookRunId: "source-run", text: "原生历史提示" }] }), /原生历史提示\n检查来源：source-run/);
+  assert.equal(timelineItemText({ type: "hookPrompt", fragments: [{ hookRunId: "source-run", text: "原生历史提示" }] }), "原生历史提示");
 });
 
 test("reused handler ids preserve every sequential same-second instance and different turns", () => {

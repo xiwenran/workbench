@@ -73,7 +73,7 @@ test("收件箱快照、会话交接、建议审阅、单条确认、部分结�
   async function capture(name: string) { await fs.mkdir(evidence, { recursive: true }); await fs.writeFile(path.join(evidence, name), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1050px;margin:24px auto"><div class="studio-settings-main__body">${ui.host.innerHTML}</div></main></body></html>`); }
   try {
     await act(async () => ui.root.render(render())); assert.deepEqual(calls, []);
-    const choose = async (label: string, value: string) => { const field = ui.host.querySelector(`[aria-label="${label}"]`) as HTMLSelectElement; await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === value)!.selected = true; field.dispatchEvent(new ui.window.Event("change", { bubbles: true })); }); };
+    const choose = async (label: string, value: string) => { await act(async () => (ui.host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value)!.click()); };
     await choose("收件箱授权目录", "收件箱"); await choose("收件箱文件", base.inboxPath);
     const check = ui.host.querySelector('input[type="checkbox"]') as HTMLInputElement;
     // linkedom 不模拟浏览器的 checkbox 默认动作，通过 React 事件设置选择。

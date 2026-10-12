@@ -11,8 +11,8 @@ export function ConversationDataSettings({ bootstrap, directories, onImported }:
     ...directories.filter((directory) => directory.status === "available").map((directory) => [directory.cwd, { cwd: directory.cwd, name: directory.name }] as const),
     ...(bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => [project.path, { cwd: project.path, name: project.name, projectId: project.id }] as const)
   ]).values()];
-  return <section className="conversation-data-settings"><ArchivedConversationsPanel onOpen={onImported} /><h3>会话隔离</h3><p>图言使用独立会话目录，不自动加载本机 Codex 记录。</p><h3>导入 Codex 会话</h3><p>主动选择需要的记录，导入后在图言副本中继续。原记录保留。</p>
+  return <div className="conversation-data-settings settings-page-stack"><ArchivedConversationsPanel onOpen={onImported} /><section className="settings-service-card"><h4>导入 Codex 会话</h4><p>图言独立保存会话，不自动加载本机 Codex 记录。选择需要的记录后，在图言副本中继续，原记录保留。</p>
     <SourceConversationsPanel currentCwd="" directories={targets} nativeBusy={false} onView={setSource} onImported={(thread, cwd) => onImported(thread.id, cwd)} />
     {source && <SourceConversationViewer source={source} onClose={() => setSource(null)} />}
-  </section>;
+  </section></div>;
 }

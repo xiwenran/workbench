@@ -18,7 +18,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   const selected = options.find((option) => option.value === value);
   return <>
-    <button ref={trigger} className="workbench-select" type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => setOpen(true)}>
+    <button ref={trigger} className="workbench-select" type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => setOpen(true)}>
       <span>{selected?.label ?? "尚未取得"}</span><span aria-hidden="true">⌄</span>
     </button>
     {open && createPortal(<div className="workbench-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
@@ -33,7 +33,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
         }
       }}>
         <header><h2>{label}</h2><button type="button" aria-label="关闭选择" onClick={() => setOpen(false)}>×</button></header>
-        <div role="listbox" aria-label={label}>{options.map((option) => <button type="button" className="workbench-choice__option" key={option.value} role="option" aria-selected={option.value === value} disabled={option.disabled} onClick={() => { if (option.disabled) return; onChange(option.value); setOpen(false); }}>
+        <div role="listbox" aria-label={label}>{options.map((option) => <button type="button" className="workbench-choice__option" key={option.value} role="option" data-value={option.value} aria-selected={option.value === value} disabled={option.disabled} onClick={() => { if (option.disabled) return; onChange(option.value); setOpen(false); }}>
           <span>{option.label}{option.description && <small>{option.description}</small>}</span><span aria-hidden="true">{option.value === value ? "✓" : ""}</span>
         </button>)}</div>
       </section>

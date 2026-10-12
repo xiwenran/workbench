@@ -56,10 +56,8 @@ test("插件仅选择本地来源，查看说明和准备安装不自动执行�
     assert.match(prompts[0], /图言独立目录.*分开管理/);
     allow = true; await click("安装所选插件");
     assert.deepEqual(calls[2], { action: "plugin-install", input: { confirmed: true, pluginName: "local-creative", marketplacePath: "/fixture/marketplace.json" } });
-    await act(async () => {
-      const select = view.host.querySelector("select")!;
-      Object.defineProperty(select, "value", { value: "plugins", configurable: true }); select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
-    });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="会话操作"]')!.click());
+    await act(async () => { const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.startsWith("本地插件")); assert.ok(option, document.body.innerHTML); option.click(); });
     await click("查看本地插件目录"); await click("查看插件说明"); await click("查看插件说明");
     assert.deepEqual(calls.at(-1), { action: "plugin-read", input: { pluginName: "local-creative", marketplacePath: "/fixture/marketplace.json" } });
   } finally { Object.assign(conversationApi, original); await view.close(); }
@@ -74,10 +72,10 @@ test("管理列表真实游标能读第二页，切换操作不会沿用旧字�
     calls.push({ action: id, input });
     return id === "sections" ? { data: [{ id: input.cursor ? "second" : "first", name: input.cursor ? "第二页" : "第一页" }], nextCursor: input.cursor ? null : "next" } : {};
   };
-  const select = async (id: string) => act(async () => {
-    const node = view.host.querySelector("select")!;
-    Object.defineProperty(node, "value", { value: id, configurable: true }); node.dispatchEvent(new view.window.Event("change", { bubbles: true }));
-  });
+  const select = async (id: string) => {
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="会话操作"]')!.click());
+    await act(async () => { const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.startsWith(nativeActions.find(entry => entry.id === id)!.label)); assert.ok(option, document.body.innerHTML); option.click(); });
+  };
   const click = async (label: string) => act(async () => {
     const node = [...view.host.querySelectorAll("button")].find((entry) => entry.textContent === label); assert.ok(node, label); node.click();
   });
@@ -85,7 +83,7 @@ test("管理列表真实游标能读第二页，切换操作不会沿用旧字�
     await act(async () => view.root.render(<ConversationNativePanel threadId="thread" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
     await select("sections"); await click("查看分区"); await click("读取下一页");
     assert.equal(calls.at(-1)?.input.cursor, "next"); assert.match(view.host.textContent!, /第二页/);
-    await click("选用此项"); await select("section-delete");
+    await select("section-delete");
     assert.equal(view.host.querySelector("input")?.value, "", "删除操作必须重新明确所选对象");
   } finally { Object.assign(conversationApi, original); await view.close(); }
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { KnowledgeApiError, knowledgeApi, type KnowledgeSavePreview, type KnowledgeSaveResult, type KnowledgeMocPreview } from "../lib/knowledge-api.js";
 import { projectContentApi, type ProjectContentItem } from "../lib/project-content-api.js";
 
@@ -100,19 +101,15 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个图言项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
-      <label className="field-label">保存方式<select aria-label="知识页保存方式" value={operation} disabled={busy} onChange={(event) => { clear(); setOperation(event.target.value as "create_only" | "append"); setExistingPath(""); }}><option value="create_only">新建一篇知识页</option><option value="append">追加到已有知识页</option></select></label>
-      <label className="field-label">项目草稿<select aria-label="入库项目草稿" value={contentId} disabled={busy} onChange={(event) => { clear(); setContentId(event.target.value); }}>
-        <option value="">选择已保存的文字草稿</option>{contents.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-      </select></label>
+      <label className="field-label">保存方式<WorkbenchSelect label="知识页保存方式" value={operation} disabled={busy} onChange={(value) => { clear(); setOperation(value as "create_only" | "append"); setExistingPath(""); }} options={[{ value: "create_only", label: "新建一篇知识页" }, { value: "append", label: "追加到已有知识页" }]} /></label>
+      <label className="field-label">项目草稿<WorkbenchSelect label="入库项目草稿" value={contentId} disabled={busy} onChange={(value) => { clear(); setContentId(value); }} options={[{ value: "", label: "选择已保存的文字草稿" }, ...contents.map(item => ({ value: item.id, label: item.title }))]} /></label>
       {!busy && !connectionNotice && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
-      <label className="field-label">授权目录<select aria-label="新页授权目录" value={authorizedRoot} disabled={busy} onChange={(event) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(event.target.value, id)); }}>
-        <option value="" disabled>选择授权目录</option>{directories.map((entry) => <option key={entry} value={entry}>{entry === "." ? "知识库根目录" : entry}</option>)}
-      </select></label>
+      <label className="field-label">授权目录<WorkbenchSelect label="新页授权目录" value={authorizedRoot} disabled={busy} onChange={(value) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(value, id)); }} options={[{ value: "", label: "选择授权目录", disabled: true }, ...directories.map(entry => ({ value: entry, label: entry === "." ? "知识库根目录" : entry }))]} /></label>
       {directory && <div aria-label="新页现存父目录"><p>现存父目录：{directory === "." ? "知识库根目录" : directory}</p>
         {canGoUp && <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run((id) => folder(parent, id)); }}>返回上级目录</button>}
         {children.map((child) => <button className="ghost-button" key={child} disabled={busy} onClick={() => { clear(); void run((id) => folder(child, id)); }}>进入目录 {child.split("/").at(-1)}</button>)}
       </div>}
-      {operation === "append" ? <label className="field-label">已有知识页<select aria-label="已有知识页" value={existingPath} disabled={busy} onChange={(event) => { clear(); setExistingPath(event.target.value); }}><option value="">选择当前目录中的知识页</option>{files.map((entry) => <option key={entry} value={entry}>{entry.split("/").at(-1)}</option>)}</select></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
+      {operation === "append" ? <label className="field-label">已有知识页<WorkbenchSelect label="已有知识页" value={existingPath} disabled={busy} onChange={(value) => { clear(); setExistingPath(value); }} options={[{ value: "", label: "选择当前目录中的知识页" }, ...files.map(entry => ({ value: entry, label: entry.split("/").at(-1) ?? entry }))]} /></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
       <button className="ghost-button" disabled={busy || !contentId || !directory || (operation === "append" ? !existingPath : !name.endsWith(".md") || /[/\\]/.test(name))} onClick={() => void run(async (id) => {
         clearMoc();
         setPreview(null); setResult(null);
@@ -150,7 +147,7 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
         setMocPaths(paths); if (!paths.length) setMocNotice("该项目没有已存在的导航页，可跳过；本次不会创建 MOC.md。");
       })}>查看同项目已有导航页</button>}
       {!!mocPaths?.length && !mocResult && <>
-        <label className="field-label">项目导航页<select aria-label="项目导航页" value={mocPath} disabled={busy} onChange={(event) => { ++revision.current; setMocPath(event.target.value); setMocPreview(null); setMocNotice(""); setMocFailure(null); }}><option value="">选择已有项目 MOC.md</option>{mocPaths.map((entry) => <option key={entry} value={entry}>{entry}</option>)}</select></label>
+        <label className="field-label">项目导航页<WorkbenchSelect label="项目导航页" value={mocPath} disabled={busy} onChange={(value) => { ++revision.current; setMocPath(value); setMocPreview(null); setMocNotice(""); setMocFailure(null); }} options={[{ value: "", label: "选择已有项目导航页" }, ...mocPaths.map(entry => ({ value: entry, label: entry }))]} /></label>
         <button className="ghost-button" disabled={busy || !mocPath} onClick={() => void runMoc(async (id) => {
           setMocPreview(null);
           const value = await knowledgeApi.previewMoc({ sourcePath: result.path, expectedSourceSha: result.sha256, mocPath });

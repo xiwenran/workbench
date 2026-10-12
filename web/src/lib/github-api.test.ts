@@ -29,6 +29,8 @@ test("本地连接失效、GitHub 未登录与网络失败分别提示", async (
     await assert.rejects(githubApi.repositories(), /检查网络/);
     globalThis.fetch = async () => new Response("upstream failed", { status: 500 });
     await assert.rejects(githubApi.status(), /GitHub 操作失败/);
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: "/fixture/internal-script failed", code: "UNKNOWN" }), { status: 500 });
+    await assert.rejects(githubApi.status(), (cause: unknown) => cause instanceof GitHubApiError && !/fixture|internal-script/.test(cause.message));
     globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
     await assert.rejects(githubApi.status(), /无法连接本地服务/);
   } finally { globalThis.fetch = original; }

@@ -59,9 +59,9 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
   const root = createRoot(host);
   try {
     await act(async () => root.render(<NativeSkillsPanel bootstrap={{ settings: { projectRoot: "/project" }, projects: [] } as unknown as BootstrapState} workspaceDirectories={[]} onConfigurationChanged={() => { configurationChanges++; }} />));
-    const native = host.querySelector('[aria-label="原生技能清单"]')!;
+    const native = host.querySelector('[aria-label="当前项目技能"]')!;
     const metadata = host.querySelector('[aria-label="用户登记技能"]')!;
-    assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, metadata);
+    assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, native);
     assert.deepEqual(reads, [["/project", false]]);
     assert.equal(native.querySelectorAll("article").length, 2);
     const cards = [...native.querySelectorAll("article")];
@@ -73,11 +73,12 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.match(native.textContent ?? "", /已停用/);
     assert.match(native.textContent ?? "", /启用状态未知/);
     assert.match(native.textContent ?? "", /插件：plugin-example/);
-    assert.match(native.textContent ?? "", /依赖声明，尚未核验/);
+    assert.match(native.textContent ?? "", /使用条件尚未确认/);
     assert.match(native.textContent ?? "", /解析失败/);
     assert.doesNotMatch(native.textContent ?? "", /仅登记/);
-    assert.match(metadata.textContent ?? "", /版本：v1.*本次原生未发现/);
-    const details = native.querySelector("details") as HTMLDetailsElement;
+    assert.match(metadata.textContent ?? "", /当前项目未找到/);
+    assert.match(metadata.textContent ?? "", /版本：v1/);
+    const details = native.querySelector(".native-skills-panel__description") as HTMLDetailsElement;
     assert.ok(details);
     assert.equal(details.hasAttribute("open"), false);
     assert.ok((details.querySelector("summary")?.textContent?.length ?? 0) < longDescription.length);
@@ -90,18 +91,18 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await searchFor("repo");
     assert.equal(native.querySelectorAll("article").length, 1);
     assert.match(native.textContent ?? "", /同名来源冲突：同名/);
-    assert.match(native.textContent ?? "", /共 3 项，显示 1 项/);
+    assert.match(native.textContent ?? "", /共 3 个技能，显示 1 组/);
     assert.match(native.textContent ?? "", /解析失败/);
     await searchFor("同名");
     assert.equal(native.querySelectorAll("article").length, 2);
     await searchFor("无匹配");
     assert.equal(native.querySelectorAll("article").length, 0);
-    assert.match(native.textContent ?? "", /共 3 项，显示 0 项/);
+    assert.match(native.textContent ?? "", /共 3 个技能，显示 0 组/);
     await searchFor("");
     assert.equal(reads.length, 1);
     const toggleButton = () => native.querySelector('[aria-label="启用技能 /skills/user/SKILL.md"]') as HTMLButtonElement;
     assert.equal(toggleButton().disabled, true);
-    assert.match(native.textContent ?? "", /当前连接只读/);
+    assert.match(native.textContent ?? "", /当前连接只能查看技能/);
     writable = true;
     dependencyStatus = "missing";
     await act(async () => ([...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!).click());
@@ -113,7 +114,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await act(async () => toggleButton().click());
     assert.deepEqual(writes, [{ cwd: "/project", path: "/skills/user/SKILL.md", enabled: true }]);
     assert.ok([...native.querySelectorAll("button")].every((button) => button.disabled));
-    assert.equal((native.querySelector("select") as HTMLSelectElement).disabled, true);
+    assert.equal((native.querySelector('[aria-label="技能工作目录"]') as HTMLButtonElement).disabled, true);
     assert.match(native.textContent ?? "", /正在更新/);
     assert.equal(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'), null);
     await act(async () => toggleButton().click());
@@ -134,7 +135,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.deepEqual(reads.at(-1), ["/project", true]);
     assert.match(native.textContent ?? "", /连接中断.*上次读取结果/);
     assert.equal(native.querySelectorAll("article").length, 2);
-    assert.doesNotMatch(native.textContent ?? "", /当前目录未发现原生技能/);
+    assert.doesNotMatch(native.textContent ?? "", /当前项目未发现技能/);
     await act(async () => (metadata.querySelector('[aria-label="移出技能登记仅登记"]') as HTMLButtonElement).click());
     assert.deepEqual(removed, ["/skills/not-found/SKILL.md"]);
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;

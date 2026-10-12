@@ -34,7 +34,7 @@ function reportedFailure(item: TimelineItem): boolean {
   return item.success === false || item.isError === true || result.isError === true || result.success === false;
 }
 function routineCheck(entry: TimelineEntry): boolean {
-  return entry.item.type === "hookRun" && ["completed", "running", "inProgress"].includes(text(entry.item.status)) && !needsAttention(entry.item);
+  return entry.item.type === "hookRun" && !needsAttention(entry.item);
 }
 function needsAttention(item: TimelineItem): boolean {
   return ["failed", "blocked", "declined", "error", "waitingForApproval", "waitingForUserInput"].includes(text(item.status)) || Boolean(item.failure || item.error) || reportedFailure(item) || typeof item.exitCode === "number" && item.exitCode !== 0;
@@ -56,16 +56,14 @@ function label(item: TimelineItem): string {
     mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "协作动作",
     collabToolCall: "协作", subAgentActivity: "子任务进度", hostTask: "图言子任务", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
-    reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "执行检查", hookPrompt: "执行检查提示", contextCompaction: "压缩上下文"
+    reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "操作检查", hookPrompt: "操作提示", contextCompaction: "压缩上下文"
   };
-  return labels[item.type] ?? item.type;
+  return labels[item.type] ?? "任务进度";
 }
 function title(item: TimelineItem): string {
   switch (item.type) {
     case "hookRun": {
-      const eventName = text(item.eventName);
-      const name = ({ preToolUse: "操作前检查", postToolUse: "操作后检查", userPromptSubmit: "输入检查", stop: "结束检查", sessionStart: "会话开始检查", sessionEnd: "会话结束检查" } as Record<string, string>)[eventName] ?? eventName;
-      return [name, item.turnId === null ? "会话级检查" : ""].filter(Boolean).join(" · ") || "执行检查";
+      return "操作检查";
     }
     case "commandExecution": {
       const parsed = Array.isArray(item.parsedCmd) && item.parsedCmd.length === 1 ? item.parsedCmd[0] as Record<string, unknown> | undefined : undefined;
@@ -125,11 +123,13 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
 }) {
   const item = entry.item;
   const isMessage = item.type === "userMessage" || item.type === "agentMessage";
+  const isSummary = item.type === "reasoning" || item.type === "reasoningSummary";
+  const summaryRunning = isSummary && ["inProgress", "running"].includes(text(item.status));
   const attention = needsAttention(item);
   const rowRef = useRef<HTMLElement>(null);
   const scrolledRequest = useRef(0);
-  const [open, setOpen] = useState(attention && item.type !== "hookRun" || focused);
-  useEffect(() => { if (attention && item.type !== "hookRun" || focused) setOpen(true); }, [attention, focused, focusRequest, item.type]);
+  const [open, setOpen] = useState(summaryRunning || attention && item.type !== "hookRun" || focused);
+  useEffect(() => { if (summaryRunning || attention && item.type !== "hookRun" || focused) setOpen(true); }, [summaryRunning, attention, focused, focusRequest, item.type]);
   useEffect(() => {
     if (focused && open && focusRequest > 0 && scrolledRequest.current !== focusRequest && rowRef.current) {
       rowRef.current.scrollIntoView({ block: "nearest" });
@@ -143,7 +143,8 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState("");
   const displayItem = fullItem ?? item;
-  const body = timelineItemText(item);
+  const checkError = (value: unknown) => typeof value === "string" ? value : value && typeof value === "object" ? text((value as Record<string, unknown>).message) : "";
+  const body = item.type === "hookRun" ? [text(item.statusMessage), checkError(item.error), checkError(item.failure), ...(Array.isArray(item.entries) ? item.entries.map(part => part && typeof part === "object" ? text((part as Record<string, unknown>).text) : "") : [])].filter(Boolean).join("\n\n") : timelineItemText(item);
   const messageBody = fullItem ? timelineItemText(fullItem) : body;
   const configSeparator = "\n\n本轮内容要求与参考：\n";
   const configIndex = item.type === "userMessage" ? messageBody.lastIndexOf(configSeparator) : -1;
@@ -155,7 +156,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   const safeMediaUrl = /^\/api\/conversations\/[^/]+\/media\/[^/?#]+(?:\?[^#]*)?$/.test(mediaUrl) &&
     (!readOnly || mediaUrl.startsWith(`/api/conversations/${encodeURIComponent(mediaThreadId)}/media/`)) ? mediaUrl : "";
   const result = contentItems.map((part) => part && typeof part === "object" ? text((part as Record<string, unknown>).text) : "").filter(Boolean).join("\n");
-  const detail = item.type === "collabAgentToolCall" ? [text(displayItem.prompt), timelineItemText(displayItem)].filter(Boolean).join("\n\n")
+  const detail = isSummary ? timelineItemText(displayItem) : item.type === "collabAgentToolCall" ? [text(displayItem.prompt), timelineItemText(displayItem)].filter(Boolean).join("\n\n")
     : output && item.type === "commandExecution" ? text(displayItem.aggregatedOutput) || text(displayItem.output)
     : output && item.type === "fileChange" ? (Array.isArray(displayItem.changes) ? displayItem.changes.map((change) => {
       const part = change && typeof change === "object" ? change as Record<string, unknown> : {};
@@ -189,9 +190,9 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
     finally { setDetailBusy(false); }
   }
   const detailControl = serverTruncated && <div className="conversation__timeline-detail-control">
-    <small>{!canLoadDetail ? "当前记录仍在变化，结束后可读取完整详情。" : fullItem ? "完整详情已读取。" : detailLoaded ? "详情尚有未读取部分。" : "当前仅显示服务端摘要，完整详情需按需读取，可能较慢。"}</small>
+    <small>{!canLoadDetail ? "任务结束后可查看完整内容。" : fullItem ? "已显示全部内容。" : detailLoaded ? "还有更多内容。" : "当前显示部分内容，可继续查看。"}</small>
     {canLoadDetail && onLoadDetail && detailOffset !== null && <button type="button" disabled={detailBusy} onClick={() => void loadDetail()}>{detailBusy ? "正在读取详情…" : detailLoaded ? "继续读取详情" : "读取完整详情"}</button>}
-    {detailError && <small role="alert">详情读取失败：{detailError}</small>}
+    {detailError && <small role="alert">完整内容暂不可用，请重试。</small>}
   </div>;
   return <article ref={rowRef} className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}${attention ? " conversation__timeline-row--attention" : ""}`} data-entry-key={entry.key}>
     {isMessage ? <>
@@ -215,12 +216,12 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
         {status(item) && <small>{status(item)}</small>}
         <span className="conversation__timeline-mark" aria-hidden="true">{open ? "⌄" : "›"}</span>
       </button>
-      {!open && (activity(entry) || item.type === "reasoning" || item.type === "reasoningSummary") && (result || text(item.aggregatedOutput) || text(item.output) || body) && <p className="conversation__activity-result">{activitySummary(result || text(item.aggregatedOutput) || text(item.output) || body)}</p>}
-      {!open && attention && item.type === "hookRun" && <div role="alert"><TruncatedText value={detail} output /></div>}
+      {!open && (activity(entry) || isSummary) && (isSummary ? body : result || text(item.aggregatedOutput) || text(item.output) || body) && <p className="conversation__activity-result">{activitySummary(isSummary ? body : result || text(item.aggregatedOutput) || text(item.output) || body)}</p>}
+      {!open && attention && item.type === "hookRun" && <p role="alert">此操作未能继续，可展开查看原因。</p>}
       {open && <div className="conversation__timeline-detail">
         {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output />}
-        {detail || fullItem ? <TruncatedText value={detail} output partial={Number(item.outputOmittedChars) > 0 && !fullItem} /> : <p className="conversation__timeline-muted">暂无公开结果。</p>}
-        {Number(item.outputOmittedChars) > 0 && <small>实时输出较早的 {Number(item.outputOmittedChars).toLocaleString()} 字符已从页面内存省略；回合结束后可读取完整详情。</small>}
+        {detail || fullItem ? <TruncatedText value={detail} output prose={isSummary} partial={Number(item.outputOmittedChars) > 0 && !fullItem} /> : <p className="conversation__timeline-muted">{summaryRunning ? "正在整理思路…" : "暂无公开结果。"}</p>}
+        {Number(item.outputOmittedChars) > 0 && <small>当前显示最近的内容，任务结束后可查看完整详情。</small>}
         {(item.type === "mcpToolCall" || item.type === "dynamicToolCall") && item.arguments !== undefined && <><small>调用参数</small><TruncatedText value={typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments, null, 2)} output /></>}
         {detailControl}
         {(item.type === "collabAgentToolCall" || item.type === "collabToolCall" || item.type === "subAgentActivity") && <small>这里显示运行状态；业务结果请以最终回复和产物为准。</small>}
@@ -234,7 +235,6 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
       const task = subtasks.get(id);
       return task?.entryKey === entry.key ? <div className="conversation__subtask-card" key={id} data-child-id={id}>
         <div><strong>{task.name || `子任务 ${id.slice(0, 8)}`}</strong><small>最后已知状态：{subtaskStatus(task.status)}</small></div>
-        <small>线程：{id}</small>
         {onSubtask && !readOnly && <button className="conversation__artifact" type="button" onClick={() => onSubtask(id)}>查看子任务</button>}
       </div> : null;
     })}
@@ -277,12 +277,10 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
   }, [focusedEntryKey, entries]);
   const mainEntries = entries.filter((entry) => !routineCheck(entry));
   const hidden = Math.max(0, mainEntries.length - visibleCount);
-  const checks = entries.filter(routineCheck);
   const groups: TimelineEntry[][] = [];
   for (const entry of mainEntries.slice(-visibleCount)) {
     const previous = groups[groups.length - 1];
-    if (routineCheck(entry) && previous?.every(routineCheck) && previous[0]?.turnId === entry.turnId) previous.push(entry);
-    else if (activity(entry) && previous?.every(activity) && previous[0]?.turnId === entry.turnId) previous.push(entry);
+    if (activity(entry) && previous?.every(activity) && previous[0]?.turnId === entry.turnId) previous.push(entry);
     else groups.push([entry]);
   }
   const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
@@ -297,7 +295,5 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
       {!groups.slice(index + 1).some((later) => later[0].turnId === group[0].turnId) && afterTurn?.(group[0].turnId)}
     </div>)}
     {summaryIndex < 0 && taskSummary}
-    {checks.length > 0 && <details className="conversation__checks conversation__checks--quiet"><summary>检查记录</summary>
-      <p className="conversation__load-state">显示本次连接可读取的检查记录，异常会单独提示。</p>{checks.map(row)}</details>}
   </>;
 }

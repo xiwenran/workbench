@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CodexThread, SourceCodexSession, SourceCodexRecord } from "@core/conversation-types.js";
 import { conversationApi } from "../lib/conversation-api.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 type TargetDirectory = { cwd: string; name: string; projectId?: string };
@@ -66,7 +67,7 @@ export function SourceConversationsPanel({ directories, currentCwd, nativeBusy, 
       </article>)}
       {pending && <div className="conversation__source-import">
         <strong>导入「{pending.title || "未命名会话"}」</strong>
-        <label>继续工作的目录<select aria-label="导入后的工作目录" value={targetCwd} onChange={(event) => setTargetCwd(event.target.value)}>{directories.map((entry) => <option key={entry.cwd} value={entry.cwd}>{entry.name} · {entry.cwd}</option>)}</select></label>
+        <label>继续工作的项目<WorkbenchSelect label="导入后的工作目录" value={targetCwd} onChange={setTargetCwd} options={directories.map(entry => ({ value: entry.cwd, label: entry.name }))} /></label>
         <p>导入已结束的记录快照，创建新的会话。历史内容按会话日志导入，原客户端设置不迁移。原记录保留；工具和图片的完整覆盖尚未核验。</p>
         <button disabled={importing || nativeBusy || !directories.some((entry) => entry.cwd === targetCwd)} onClick={() => void importSelected()}>{importing ? "正在导入…" : "确认导入并继续"}</button><button disabled={importing} onClick={() => setPending(null)}>取消</button>
       </div>}

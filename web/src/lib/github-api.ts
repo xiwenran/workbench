@@ -28,7 +28,7 @@ async function request<T>(method: string, action: string, body?: unknown): Promi
     const code = result?.code;
     const message = response.status === 401 && code !== "AUTH_REQUIRED"
       ? "本地图言连接已失效，请重新打开图言后重试。"
-      : (code && errorMessages[code]) || result?.error || "GitHub 操作失败，请重试。";
+      : (code && errorMessages[code]) || "GitHub 操作失败，请重试。";
     throw new GitHubApiError(message, code);
   }
   return response.json() as Promise<T>;

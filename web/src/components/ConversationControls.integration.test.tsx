@@ -12,17 +12,17 @@ import { nativeActions } from "@core/conversation-native-actions.js";
 import type { BootstrapState } from "../shared/contracts.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 
-test("routine checks stay in one diagnostic entry across messages while failures stay visible", () => {
+test("普通检查隐藏，失败仍可展开且回复与成果顺序保持", () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "React");
   Object.defineProperty(globalThis, "React", { value: React, configurable: true, writable: true });
   try {
-  const html = renderToStaticMarkup(<ConversationTimeline onArtifact={() => {}} entries={[
+  const html = renderToStaticMarkup(<ConversationTimeline onArtifact={() => {}} focusedEntryKey="bad" entries={[
     { key: "one", turnId: "t", item: { type: "hookRun", status: "completed", hookName: "pretool" } },
     { key: "message", turnId: "t", item: { type: "agentMessage", text: "正在处理资料" } },
     { key: "two", turnId: "t", item: { type: "hookRun", status: "completed", hookName: "pretool" } },
     { key: "bad", turnId: "t", item: { type: "hookRun", status: "failed", statusMessage: "权限不足" } }
   ]} />);
-  assert.equal(html.split("<summary>检查记录</summary>").length - 1, 1);
+  assert.equal(html.split("<summary>检查记录</summary>").length - 1, 0);
   assert.match(html, /正在处理资料/); assert.match(html, /权限不足/);
   assert.doesNotMatch(html, /执行详情 ·|最近 100/);
   const turns = renderToStaticMarkup(<ConversationTimeline onArtifact={() => {}} afterTurn={(id) => <section>{`成品-${id}`}</section>} entries={[
@@ -76,7 +76,7 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     const native = host.querySelector(`select[aria-label="${label}"]`);
     if (native) { await act(async () => { Object.defineProperty(native, "value", { value, configurable: true, writable: true }); native.dispatchEvent(new window.Event("change", { bubbles: true })); }); return; }
     await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click());
-    const labels: Record<string, string> = { two: "第二模型", one: "第一模型", auto: "帮我批准", plan: "计划" };
+    const labels: Record<string, string> = { two: "第二模型", one: "第一模型", auto: "帮我批准", plan: "计划", queue: "排队下一轮", steer: "追加当前要求", switch: "停止后换模型继续" };
     const option = [...window.document.querySelectorAll('button[role="option"]')].find((button) => button.textContent?.startsWith(labels[value]));
     assert.ok(option, `缺少选项 ${label}/${value}`);
     await act(async () => (option as HTMLButtonElement).click());

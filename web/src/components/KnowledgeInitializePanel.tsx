@@ -28,9 +28,9 @@ export function KnowledgeInitializePanel() {
       }
     } finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
-  return <section className="knowledge-library-panel" aria-label="新建基础知识库">
+  return <section className="knowledge-library-panel settings-service-card" aria-label="新建基础知识库">
     <h4>新建基础知识库</h4>
-    <p>依据原规则生成目录与空白模板，先预览，再确认创建到全新目录。</p>
+    <p>创建目录与空白模板，先预览，再确认保存到全新目录。</p>
     <div className="knowledge-library-panel__form">
       <label className="field-label">父目录<input aria-label="新知识库父目录" value={parentDirectory} disabled={busy} placeholder="选择新知识库所在的文件夹" onChange={(event) => { clear(); setParentDirectory(event.target.value); }} /></label>
       <button className="ghost-button" disabled={busy} onClick={() => void run(async (id) => {
@@ -49,7 +49,7 @@ export function KnowledgeInitializePanel() {
     {failedTarget && <p role="alert">创建目标：{failedTarget}</p>}
     {!!partial.length && <div role="alert"><p>部分路径已创建，请核对以下清单后再决定后续处理：</p><ul>{partial.map((entry) => <li key={entry}>{entry}</li>)}</ul></div>}
     {preview && <section aria-label="新知识库创建预览">
-      <p>目标：{preview.target}</p><p className="muted">规则版本：{preview.sourceVersion} · 来源摘要：{preview.sourceHash}</p>
+      <p>目标：{preview.target}</p>
       <p>将创建的目录：</p><ul>{preview.directories.map((directory) => <li key={directory}>{directory}</li>)}</ul>
       {preview.files.map((file) => <details key={file.path}><summary>{file.path}</summary><pre><code>{file.content}</code></pre></details>)}
       <button className="ghost-button" disabled={busy} onClick={() => void run(async (id) => {

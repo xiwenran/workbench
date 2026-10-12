@@ -118,7 +118,7 @@ export function SettingsModule(props: {
   function navItemDesc(id: SettingsNavSection, fallback: string): string {
     if (id === "project") return currentProjectName || "未选择项目";
     if (id === "ai") {
-      return `文字 ${draftLlmReady ? "已连接" : managed ? "请登录并选择模型" : "未配置"} · 出图 ${draftImageReady ? "已验证" : managed ? "尚未验证" : "未配置"}`;
+      return `文字 ${draftLlmReady ? "已连接" : managed ? "请登录并选择模型" : "未配置"} · 出图 ${draftImageReady ? "可用" : managed ? "状态待确认" : "未配置"}`;
     }
     return fallback;
   }
@@ -153,11 +153,7 @@ export function SettingsModule(props: {
       {/* 右侧主区：选中分区的内容 */}
       <main className="studio-settings-main">
         <div className="studio-settings-main__header">
-          <span className="studio-settings-main__icon">{activeItem.icon}</span>
-          <div>
-            <h3>{activeItem.name}</h3>
-            <p>{navItemDesc(activeItem.id, activeItem.desc)}</p>
-          </div>
+          <h3>{activeItem.name}</h3>
         </div>
 
         <div className="studio-settings-main__body">
@@ -204,7 +200,7 @@ export function SettingsModule(props: {
           ) : navSection === "data" ? (
             <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
           ) : navSection === "connections" ? (
-            <><section><h3>工具连接与应用</h3><p>账号授权的应用可能与同一账号的其他客户端共享。</p><ConversationNativePanel threadId="" initialAction="mcp" groups={["工具连接", "应用"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} /></section><GitHubRepositoryPanel /><LarkConnectionPanel /></>
+            <div className="settings-page-stack"><section className="studio-settings-ai-block settings-service-card"><div className="studio-settings-ai-block__head"><h4>工具与应用</h4><p className="muted">查看和管理可用于会话的连接。</p></div><p className="muted">应用授权属于当前账号，同一账号的其他客户端也可能使用。</p><ConversationNativePanel threadId="" initialAction="mcp" groups={["工具连接", "应用"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} /></section><GitHubRepositoryPanel /><LarkConnectionPanel /></div>
           ) : navSection === "github" ? (
             <GitHubRepositoryPanel />
           ) : navSection === "lark" ? (
@@ -331,9 +327,9 @@ export function SettingsModule(props: {
           <span className="studio-settings-version" title="应用版本与构建提交">
             {APP_VERSION}
           </span>
-          <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
-            保存设置
-          </button>
+          {(navSection === "workspace" || navSection === "presets" || navSection === "ai" && !managed) && <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
+            保存更改
+          </button>}
         </div>
       </main>
     </div>

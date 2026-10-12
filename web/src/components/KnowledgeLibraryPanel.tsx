@@ -33,7 +33,8 @@ export function KnowledgeLibraryPanel() {
   }
   const allowedDirectories = [...new Set(draft.directories.split(/\r?\n/).map((value) => value.trim()).filter(Boolean))];
 
-  return <section className="knowledge-library-panel" aria-label="知识库设置">
+  return <section className="knowledge-library-panel settings-service-card" aria-label="知识库设置">
+    <h4>连接 Obsidian 知识库</h4>
     <p>连接本地 Obsidian 知识库，知识库工具仅读取允许目录中的 Markdown。原库保持只读，不复制正文，不自动上传或同步。</p>
     <p className="muted">搜索与阅读请使用左侧「知识管理」入口。</p>
     <p className="muted">启用后，新建的创作会话可搜索、读取知识库。已有会话与导入会话暂不自动获得这些工具，需新建会话。</p>

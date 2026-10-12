@@ -1,4 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import type { SkillCatalog, SkillQuickPreset } from "@core/skill-catalog-types.js";
 import type { AppSettings } from "@core/types.js";
 import { getWorkbenchApi } from "../lib/workbench-api.js";
@@ -107,7 +108,7 @@ export function PresetManager(props: {
       <div className="preset-manager__intro">
         <div>
           <h4>我的模板</h4>
-          <p className="muted">隐藏暂时不用的内置模板，或保存自己的常用组合。保存设置后生效。</p>
+          <p className="muted">隐藏暂时不用的内置模板，或编辑常用组合。点击下方「保存更改」后生效。</p>
         </div>
         <button type="button" className="ghost-button" onClick={beginNew} disabled={!catalog}>添加自建模板</button>
       </div>
@@ -116,9 +117,7 @@ export function PresetManager(props: {
         <>
           <label className="field-label preset-manager__selector">
             内容类型
-            <select value={selectedSkill} onChange={(event) => { setSelectedSkill(event.target.value); setEditingId(null); }}>
-              {catalogs.map((item) => <option key={item.skillName} value={item.skillName}>{item.displayName}</option>)}
-            </select>
+            <WorkbenchSelect label="模板内容类型" value={selectedSkill} onChange={(value) => { setSelectedSkill(value); setEditingId(null); }} options={catalogs.map(item => ({ value: item.skillName, label: item.displayName }))} />
           </label>
           <div className="preset-manager__section-title">内置模板 <span>{catalog.quickPresets.length - hidden.size} 个显示中</span></div>
           <div className="preset-manager__list">
@@ -161,17 +160,14 @@ export function PresetManager(props: {
                 {catalog.dimensions.map((dimension) => (
                   <label className="field-label" key={dimension.key}>
                     {dimension.label}
-                    <select value={dimensions[dimension.key] ?? ""} onChange={(event) => setDimensions((current) => ({ ...current, [dimension.key]: event.target.value }))}>
-                      {!dimension.required ? <option value="">默认</option> : null}
-                      {dimension.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
+                    <WorkbenchSelect label={dimension.label} value={dimensions[dimension.key] ?? ""} onChange={(value) => setDimensions(current => ({ ...current, [dimension.key]: value }))} options={[...(!dimension.required ? [{ value: "", label: "默认" }] : []), ...dimension.options]} />
                   </label>
                 ))}
               </div>
               {formError ? <p role="alert" className="preset-manager__error">{formError}</p> : null}
               <div className="preset-manager__form-actions">
                 <button type="button" className="ghost-button" onClick={() => setEditingId(null)}>取消</button>
-                <button type="button" className="primary-button" onClick={saveCustom}>保存模板</button>
+                <button type="button" className="primary-button" onClick={saveCustom}>确认模板</button>
               </div>
             </div>
           ) : null}

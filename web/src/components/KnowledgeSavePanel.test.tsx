@@ -33,7 +33,7 @@ test("MOC 可选流程显式预览确认，重复/缺页/结构失败保留知�
   const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
   async function ready(predicate: () => boolean) { for (let n = 0; n < 100; n++) { if (predicate()) return; await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); }); } assert.fail(host.textContent!); }
   async function click(text: string) { await act(async () => button(text).click()); await ready(() => !button("刷新项目草稿与目录").disabled); }
-  async function select(label: string, value: string) { const field = host.querySelector(`[aria-label="${label}"]`)!; await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === value)!.selected = true; field.dispatchEvent(new window.Event("change", { bubbles: true })); }); }
+  async function select(label: string, value: string) { await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value)!.click()); }
   async function snapshot(name: string) {
     const folder = path.resolve(".tmp/knowledge-moc-20261009/component"); await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(path.join(folder, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
@@ -76,7 +76,7 @@ test("草稿交接核对项目、有效期和真实清单，无连接与异步�
   const render = async (requestId: string, projectId = "project", createdAt = Date.now()) => {
     await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId={projectId} handoff={{ requestId, projectId: "project", contentId: item.id, createdAt }} onHandoffConsumed={(id) => consumed.push(id)} /></React.StrictMode>));
   };
-  const selection = () => (host.querySelector('[aria-label="入库项目草稿"]') as HTMLSelectElement)?.value || "";
+  const selection = () => host.querySelector('[aria-label="入库项目草稿"]')?.getAttribute("value") || "";
   try {
     await render("valid"); assert.equal(selection(), item.id); assert.deepEqual(consumed, ["valid"]);
     await render("changed", "other"); assert.equal(selection(), ""); assert.match(host.textContent!, /项目已切换/);
@@ -170,8 +170,8 @@ test("已有页组件选择、原文与新增完整预览、切换清空、确�
     assert.fail("追加组件异步读取未完成：" + host.textContent);
   }
   async function select(label: string, value: string) {
-    const field = host.querySelector(`[aria-label="${label}"]`) as HTMLSelectElement;
-    await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === value)!.selected = true; field.dispatchEvent(new window.Event("change", { bubbles: true })); });
+    await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value)!.click());
   }
   async function preview() { await act(async () => button("预览这篇知识页").click()); await ready(() => !!host.querySelector('[aria-label="单篇知识页保存预览"]')); }
   async function snapshot(name: string) {
@@ -180,10 +180,12 @@ test("已有页组件选择、原文与新增完整预览、切换清空、确�
   }
   try {
     await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId="fixture" /></React.StrictMode>));
-    await ready(() => !button("刷新项目草稿与目录").disabled && host.querySelector('[aria-label="入库项目草稿"]')!.querySelectorAll("option").length === 2);
+    await ready(() => !button("刷新项目草稿与目录").disabled && !(host.querySelector('[aria-label="入库项目草稿"]') as HTMLButtonElement).disabled);
     await select("入库项目草稿", item.id); await select("知识页保存方式", "append");
-    const files = host.querySelector('[aria-label="已有知识页"]')!;
+    await act(async () => (host.querySelector('button[aria-label="已有知识页"]') as HTMLButtonElement).click());
+    const files = document.querySelector('[role="listbox"]')!;
     assert.match(files.textContent!, /已有知识.md/); assert.doesNotMatch(files.textContent!, /无关.txt/); assert.equal(button("预览这篇知识页").disabled, true);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭选择"]')!.click());
     await select("已有知识页", "项目/样本/已有知识.md"); await preview();
     assert.equal(host.querySelector('[aria-label="追加前原文"] code')!.textContent, old);
     assert.match(host.querySelector('[aria-label="本次新增内容"] code')!.textContent!, /APPEND_COMPONENT_END\n$/);
@@ -252,8 +254,8 @@ test("组件完整预览、取消、明确确认及重复点击；真实隔离�
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value); field.dispatchEvent(new window.Event("input", { bubbles: true })); });
   }
   async function select(value: string) {
-    const field = host.querySelector('[aria-label="入库项目草稿"]') as HTMLSelectElement;
-    await act(async () => { for (const option of [...field.querySelectorAll("option")]) option.selected = option.value === value; field.dispatchEvent(new window.Event("change", { bubbles: true })); });
+    await act(async () => (host.querySelector('button[aria-label="入库项目草稿"]') as HTMLButtonElement).click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value)!.click());
   }
   const evidence = path.resolve(".tmp/knowledge-append-20261009/component");
   async function snapshot(name: string) {
@@ -268,7 +270,7 @@ test("组件完整预览、取消、明确确认及重复点击；真实隔离�
     await act(async () => button("进入目录 子目录").click());
     await ready(() => !!button("返回上级目录") && !button("刷新项目草稿与目录").disabled);
     assert.match(host.querySelector('[aria-label="新页现存父目录"]')!.textContent!, /项目\/样本\/子目录/);
-    assert.equal((host.querySelector('[aria-label="新页授权目录"]') as HTMLSelectElement).value, "项目/样本");
+    assert.equal(host.querySelector('[aria-label="新页授权目录"]')?.getAttribute("value"), "项目/样本");
     await act(async () => button("预览这篇知识页").click());
     await ready(() => !!host.querySelector('[aria-label="单篇知识页保存预览"]'));
     assert.equal(confirms, 0); assert.deepEqual(await fs.readdir(path.join(vault, "项目", "样本", "子目录")), []);

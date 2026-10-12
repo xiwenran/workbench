@@ -36,20 +36,32 @@ test("本轮连续工具分组保留正文顺序，失败详情可见且命令�
     entry("check", "hookRun", { status: "completed" })
   ]} onArtifact={() => {}} />);
   const doc = parseHTML(html).document;
-  assert.deepEqual([...doc.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["user", "before", "read", "compound", "summary", "failed", "after", "check"]);
+  assert.deepEqual([...doc.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["user", "before", "read", "compound", "summary", "failed", "after"]);
   assert.equal(doc.querySelectorAll(".conversation__activities").length, 1);
   assert.equal(doc.querySelector(".conversation__activities")?.hasAttribute("open"), true);
   assert.match(doc.querySelector('[data-entry-key="read"]')!.textContent!, /读取 · roadmap.md.*实际目录信息/s);
   assert.match(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /cat roadmap.md && other-command/);
   assert.doesNotMatch(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /读取 ·/);
   assert.match(doc.querySelector('[data-entry-key="failed"] .conversation__timeline-detail')!.textContent!, /真实读取失败/);
-  assert.equal(doc.querySelector(".conversation__checks")?.hasAttribute("open"), false);
+  assert.equal(doc.querySelector(".conversation__checks"), null);
   assert.equal(doc.querySelector('[data-entry-key="summary"] .conversation__activity-result')?.textContent, "GitHub 仓库元数据");
   const expanded = parseHTML(renderToStaticMarkup(<ConversationTimeline entries={[summaryEntry]} focusedEntryKey="summary" onArtifact={() => {}} />)).document;
   assert.equal(expanded.querySelector(".conversation__timeline-detail pre")?.textContent, originalResult, "展开后保留完整JSON工具正文");
 });
 
-test("conversation keeps public prose and activity order, folds routine checks, and renders safe Markdown", () => {
+test("公开摘要按正文展开，普通检查隐藏且错误原因可查看", () => {
+  Object.assign(globalThis, { React });
+  const html = renderToStaticMarkup(<ConversationTimeline entries={[
+    { key: "summary", item: { type: "reasoning", status: "inProgress", summary: [{ text: "先核对 **来源**，再整理内容。" }], rawContent: "内部推理不展示" } },
+    { key: "silent", item: { type: "hookRun", status: "completed", entries: [{ text: "内部例行检查" }] } },
+    { key: "blocked", item: { type: "hookRun", status: "blocked", error: { message: "目标目录尚未授权" } } }
+  ]} onArtifact={() => {}} focusedEntryKey="blocked" />);
+  assert.match(html, /先核对 <strong>来源<\/strong>/);
+  assert.match(html, /目标目录尚未授权/);
+  assert.doesNotMatch(html, /内部推理不展示|内部例行检查/);
+});
+
+test("conversation keeps public prose and activity order, hides routine checks, and renders safe Markdown", () => {
   (globalThis as typeof globalThis & { React: typeof React }).React = React;
   const entry = (id: string, type: string, extra = {}): TimelineEntry => ({ key: id, turnId: "turn", item: { id, type, ...extra } });
   const html = renderToStaticMarkup(<ConversationTimeline entries={[
@@ -65,17 +77,16 @@ test("conversation keeps public prose and activity order, folds routine checks, 
   assert.doesNotMatch(html, /<script>|<img|href="javascript:/);
   assert.match(html, /href="https:\/\/example.invalid\/source" target="_blank" rel="noopener noreferrer"/);
   assert.doesNotMatch(html, /href="\/api\/bootstrap"|href="mailto:/);
-  assert.ok(html.indexOf("先读取") < html.indexOf("执行详情"));
-  assert.ok(html.indexOf("执行详情") < html.indexOf("pwd"));
+  assert.ok(html.indexOf("先读取") < html.indexOf("pwd"));
   assert.ok(html.indexOf("pwd") < html.indexOf("<h2>结果"));
   assert.match(html, /conversation__timeline-row--attention/);
   assert.match(html, /失败/);
-  assert.match(html, /<details class="conversation__checks">/);
+  assert.doesNotMatch(html, /conversation__checks/);
   const failure = renderToStaticMarkup(<ConversationTimeline entries={[
     entry("error-only", "hookRun", { error: { message: "失败原文" } }),
     entry("normal", "hookRun", { status: "completed" })
   ]} onArtifact={() => undefined} />);
-  assert.ok(failure.indexOf("失败") < failure.indexOf("执行详情"));
+  assert.match(failure, /此操作未能继续/);
 });
 
 test("truncated agent message can be saved only after complete validated detail", async () => {
@@ -140,21 +151,18 @@ test("truncated agent message can be saved only after complete validated detail"
     ];
     await act(async () => root.render(<ConversationTimeline entries={hooks} onArtifact={() => undefined} />));
     const toggles = [...host.querySelectorAll<HTMLButtonElement>(".conversation__timeline-toggle")];
-    assert.equal(toggles.length, 6);
+    assert.equal(toggles.length, 3);
     assert.ok(toggles.every((button) => button.getAttribute("aria-expanded") === "false"));
     assert.match(toggles[0].textContent ?? "", /已阻止/);
-    assert.match(toggles[0].textContent ?? "", /会话级检查/);
+    assert.match(toggles[0].textContent ?? "", /操作检查/);
     assert.match(toggles[1].textContent ?? "", /失败/);
     assert.doesNotMatch(toggles[1].textContent ?? "", /已阻止|已拦截/);
-    assert.match(toggles[2].textContent ?? "", /进行中/);
-    assert.match(toggles[3].textContent ?? "", /已完成/);
-    assert.match(toggles[4].textContent ?? "", /已停止/);
-    assert.match(toggles[5].textContent ?? "", /执行检查提示/);
-    assert.doesNotMatch(toggles[5].textContent ?? "", /已完成|已阻止|你/);
-    assert.equal(host.querySelectorAll(".conversation__load-state").length, 1);
+    assert.match(toggles[2].textContent ?? "", /操作提示/);
+    assert.doesNotMatch(toggles[2].textContent ?? "", /已完成|已阻止|你/);
     assert.equal(host.querySelector("pre"), null);
-    await act(async () => { toggles[0].click(); toggles[5].click(); });
-    assert.match(host.textContent ?? "", /原生提示原文\n检查来源：actual-run-id/);
+    await act(async () => { toggles[0].click(); toggles[2].click(); });
+    assert.match(host.textContent ?? "", /原生提示原文/);
+    assert.doesNotMatch(host.textContent ?? "", /actual-run-id|sourcePath|hooks.json/);
     assert.match(host.textContent ?? "", /原始原因/);
     assert.equal(host.querySelector("script"), null);
     assert.equal(host.querySelector("img"), null);
