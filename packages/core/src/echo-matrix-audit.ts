@@ -106,9 +106,10 @@ for rule in validated:
         if len(pattern) > 2048: raise ValueError("矩阵模式过长")
         if any(re.search(pattern, text) for text in texts): issues.append(rule["id"] + "：出现与矩阵相反的约定")
 if len(issues) > 128: raise ValueError("矩阵问题过多")
+${engineeringEvaluator}
 relationships = []
 contracts = [
-    ("session-state", "上下文接续", ["未完成项", "验证状态", "Obsidian 状态", "GitHub 状态"]),
+    ("session-state", "上下文接续", []),
     ("subagent-dispatch", "子任务收尾", ["子代理收尾与线程池", "completed", "通知", "close_agent", "max_threads = 6"]),
     ("review", "独立审查", ["独立子代理", "阻断", "范围"]),
     ("roundtable", "方向讨论", ["中书省", "门下省", "尚书省", "御史台"]),
@@ -119,7 +120,19 @@ for name, label, terms in contracts:
     if any(name + " Skill" not in data[file] for file in ("config/CLAUDE.md", "config/AGENTS.md")):
         notes.append("双端规则未同时指向对应说明书")
     body = data[".agents/skills/" + name + "/SKILL.md"]
-    if any(term not in body for term in terms): notes.append("说明书缺少检查所需的关键字段")
+    if name == "session-state":
+        recovery = section(".agents/skills/session-state/SKILL.md", "## 5. 按恢复能力组织接续摘要", strict=True) or ""
+        questions = [
+            ("接什么", ["当前目标", "授权来源", "适用范围"]),
+            ("接哪里", ["当前有效材料", "已核验", "结果未知"]),
+            ("怎么接", ["下一动作", "完成判据", "阻塞", "解除条件"]),
+        ]
+        for index, (question, anchors) in enumerate(questions, 1):
+            lines = re.findall(r"(?m)^" + str(index) + r"\. \*\*" + question + r"\*\*：([^\n]+)$", recovery)
+            if len(lines) != 1 or any(anchor not in lines[0] for anchor in anchors):
+                notes.append("说明书缺少检查所需的关键字段")
+                break
+    elif any(term not in body for term in terms): notes.append("说明书缺少检查所需的关键字段")
     relationships.append({"id": name, "state": "attention" if notes else "passed", "detail": label + ("：" + "、".join(notes) if notes else "引用与基础字段完整")})
 sync = next((rule for rule in rules if rule["id"] == "ECHO-SYNC-001"), None)
 samples = ["config/CLAUDE.md", "config/AGENTS.md", ".codex/agents/echo_worker.toml", "scripts/codex/check-rule-sync.sh"]
@@ -185,7 +198,6 @@ for mapping in mappings:
         if article in whitelist and zone not in whitelist[article]: route_issues.append("知识库映射配置：同步区未进入允许列表")
 route = {"state": "attention" if route_issues else "passed", "approvedArticles": len(whitelist), "mappings": len(mappings), "zones": len(owners), "targetVerification": "not_checked", "issues": list(dict.fromkeys(route_issues))}
 issues.extend(route["issues"])
-${engineeringEvaluator}
 ${workflowEvaluator}
 ${registryEvaluator}
 ${policyEvaluator}

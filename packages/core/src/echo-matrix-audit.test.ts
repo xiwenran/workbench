@@ -6,6 +6,11 @@ import path from "node:path";
 import { auditEchoMatrix } from "./echo-matrix-audit.js";
 import { engineeringRoles, engineeringExecutables } from "./echo-engineering-contract.js";
 const workflowFixture = JSON.parse(await fs.readFile(new URL("./fixtures/echo-workflow-contract.json", import.meta.url), "utf8")) as Record<string, string>;
+const recoveryDeclaration = `## 5. 按恢复能力组织接续摘要
+1. **接什么**：当前目标、仍有效的决定、授权来源及适用范围。
+2. **接哪里**：当前有效材料、最近已核验完成位置、未收口或结果未知的动作。
+3. **怎么接**：下一动作、完成判据、真正阻塞的解除条件。无阻塞时如实说明。
+`;
 
 const matrix = `rules:
   - id: ECHO-DESKTOP-INTAKE-ROOT-001
@@ -65,7 +70,7 @@ async function fixture() {
   await fs.writeFile(path.join(root, "config/CLAUDE.md"), "## 派发\n对应流程\n" + pointers);
   await fs.writeFile(path.join(root, "config/AGENTS.md"), "## 派发\n对应流程\n" + pointers);
   await fs.writeFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), "### 执行\n明确授权\n子代理收尾与线程池 completed 通知 close_agent max_threads = 6\n");
-  for (const [name, content] of Object.entries({ "session-state": "未完成项 验证状态 Obsidian 状态 GitHub 状态", review: "独立子代理 阻断 范围", roundtable: "中书省 门下省 尚书省 御史台", "obsidian-capture": "read-current replace_zone requires_user_confirmation --confirm" })) {
+  for (const [name, content] of Object.entries({ "session-state": recoveryDeclaration, review: "独立子代理 阻断 范围", roundtable: "中书省 门下省 尚书省 御史台", "obsidian-capture": "read-current replace_zone requires_user_confirmation --confirm" })) {
     await fs.mkdir(path.join(root, ".agents/skills", name), { recursive: true }); await fs.writeFile(path.join(root, ".agents/skills", name, "SKILL.md"), content);
   }
   await fs.writeFile(path.join(root, "config/rule-sync-matrix.yml"), matrix);
@@ -290,6 +295,23 @@ test("映射越界、凭据来源、重复字段和畸形区声明拒绝，路�
   const absolute = path.join(path.dirname(root), "Obsidian/PersonalWiki/规范/样本.md");
   const alias = routes.replace("mappings:\n", `  - article: "${absolute}"\n    allowed_sync_sections: [current]\nmappings:\n`);
   await fs.writeFile(file, alias); assert.match((await auditEchoMatrix(root)).issues.join("\n"), /允许页面重复/);
+});
+test("接续关系按现行三问及各自恢复内容核对，旧栏目与示例声明不能冒充规范", async () => {
+  const root = await fixture(); const file = path.join(root, ".agents/skills/session-state/SKILL.md");
+  const check = async () => (await auditEchoMatrix(root)).relationshipChecks?.find(row => row.id === "session-state");
+  assert.equal((await check())?.state, "passed");
+  for (const declaration of [
+    "未完成项 验证状态 Obsidian 状态 GitHub 状态",
+    recoveryDeclaration.replace("授权来源及适用范围", "已有决定"),
+    recoveryDeclaration.replace("当前有效材料", "已有记录"),
+    recoveryDeclaration.replace("完成判据", "操作建议"),
+    recoveryDeclaration.replace("真正阻塞的解除条件", "执行条件"),
+    "```markdown\n" + recoveryDeclaration + "```\n",
+    "<!--\n" + recoveryDeclaration + "-->\n",
+  ]) {
+    await fs.writeFile(file, declaration);
+    assert.equal((await check())?.state, "attention", declaration);
+  }
 });
 test("双端缺指向、说明书缺关键字段和矩阵漏触发路径分别显示差异，不更换来源", async () => {
   const root = await fixture(); const agents = path.join(root, "config/AGENTS.md"), map = path.join(root, "config/rule-sync-matrix.yml");
