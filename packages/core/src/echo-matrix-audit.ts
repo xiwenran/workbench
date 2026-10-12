@@ -52,11 +52,11 @@ if len(ids) != len(set(ids)):
 validated = [r for r in rules if "validation" in r]
 if "ECHO-DESKTOP-INTAKE-ROOT-001" not in [r["id"] for r in validated]:
     raise ValueError("缺少必需的接单根矩阵验证")
-def section(file, title):
+def section(file, title, strict=False):
     if not isinstance(file, str) or file not in data or file == "config/rule-sync-matrix.yml" or not isinstance(title, str) or not re.match(r"^#{1,6}\s\S", title):
         raise ValueError("矩阵引用超出固定核对文件")
-    lines = data[file].splitlines()
-    matches = [i for i, line in enumerate(lines) if line.startswith(title) and re.match(r"^#{1,6}\s", line)]
+    lines = (authoritative(data[file]) if strict else data[file]).splitlines()
+    matches = [i for i, line in enumerate(lines) if (line.rstrip() == title if strict else line.startswith(title)) and re.match(r"^#{1,6}\s", line)]
     if len(matches) != 1:
         return None
     start = matches[0]

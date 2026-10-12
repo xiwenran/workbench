@@ -24,16 +24,29 @@ const matrix = `rules:
     trigger:
       file_patterns: ["config/*.md", ".codex/agents/*.toml", "scripts/codex/*"]
   - id: ECHO-MODEL-001
+    title: Codex 子代理模型策略
     codex:
       prompt_templates: [.codex/agent-prompts/echo-worker.md]
   - id: ECHO-GIT-003
     canonical_summary: 未提交改动归属
+  - id: ECHO-ROUNDTABLE-001
+    title: 方向性问题主动建议圆桌讨论
   - id: ECHO-CODEX-STOP-AUDIT-001
     sync_policy: codex_primary
     codex:
       scripts: [scripts/codex/stop-audit-only.sh]
     canonical_summary: Claude 端不降级，恢复前必须通过真机结束后续发门禁
 ` + workflowFixture["config/rule-sync-matrix.yml"]!;
+const roundtableDeclaration = `# 多 Agent 圆桌讨论
+## 执行流程
+### Codex 执行方式
+完整 roundtable 不得由主会话补位。本轮未完成真实 roundtable。
+## 容错处理
+不允许主会话内联代演；不得由主会话补写综合结论；不得由主会话补写御史意见。
+## 与其他 Skill 的边界
+触发分两层：重要方向存在分歧、需要多角度判断时建议圆桌；用户明确要求圆桌或明确确认圆桌建议后执行。
+必须实际派发子代理，不能用主会话自写的多视角分析冒充圆桌；两条通道都不可用时，本轮未完成真实 roundtable。
+`;
 const routes = `approved_living_docs:
   - article: "~/Obsidian/PersonalWiki/规范/样本.md"
     allowed_sync_sections: [current]
@@ -85,12 +98,14 @@ async function fixture() {
   await fs.mkdir(path.join(root, ".echo/mailbox"), { recursive: true });
   await fs.writeFile(path.join(root, ".echo/mailbox/TASK_TEMPLATE.md"), '- 目标档位：不指定，例如 Terra／medium\n- model: 不指定，例如 gpt-5.6-terra\n- reasoning_effort: 不指定，例如 medium\n允许的目标二元组 Luna／low Terra／medium／high／xhigh Sol／medium\nSol／high+ 须注明真实用户授权例外\n不能替代上述三个必填字段\n');
   await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\n### 0.1 Codex 桌面端两通道选择\n按已批准目标派发。\n\n## 4. 后台任务的并行派发\n人工合同门禁，Hook 不能从派单正文证明授权\n不自行判断模型能力不足或升级\n\n### 11.1 三档强度判断\n按当前范围判断。\n');
+  for (const file of ["config/CLAUDE.md", "config/AGENTS.md"]) await fs.writeFile(path.join(root, file), '# Echo 规则\n通用核逐字共用，矩阵见 config/rule-sync-matrix.yml。\n' + await fs.readFile(path.join(root, file), "utf8"));
+  await fs.writeFile(path.join(root, ".agents/skills/roundtable/SKILL.md"), '中书省 门下省 尚书省 御史台\n' + roundtableDeclaration);
   return root;
 }
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
   const matrixBefore = await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8");
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 4);
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 7);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrixBefore);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
@@ -121,6 +136,43 @@ test("规则边界缺项与重复模板字段分别提示，示例不冒充模�
   assert.deepEqual(await checks(), ["rule-wording", "shared-worktree", "capture-key-boundary"]);
   await fs.writeFile(template, templateBefore.replace('Sol／high+ 须注明真实用户授权例外', '派单正文自行授权'));
   assert.deepEqual(await checks(), ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary"]);
+});
+test("来源声明缺项、伪正文、重复标题和圆桌反向补位分别提示", async () => {
+  const root = await fixture();
+  const newIds = ["shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration"];
+  const checks = async () => (await auditEchoMatrix(root)).policyChecks!.filter(row => newIds.includes(row.id) && row.state === "attention").map(row => row.id);
+  assert.deepEqual(await checks(), []);
+  const agents = path.join(root, "config/AGENTS.md"), agentsBefore = await fs.readFile(agents, "utf8");
+  const declaration = "通用核逐字共用，矩阵见 config/rule-sync-matrix.yml。";
+  for (const replacement of ["声明缺失", `<!-- ${declaration} -->`, `\`\`\`text\n${declaration}\n\`\`\``, "通用核不逐字共用，矩阵见 config/rule-sync-matrix.yml。", "通用核逐字共用，矩阵不采用 config/rule-sync-matrix.yml。"] ) {
+    await fs.writeFile(agents, agentsBefore.replace(declaration, replacement));
+    assert.deepEqual(await checks(), ["shared-core-declaration"], replacement);
+  }
+  await fs.writeFile(agents, agentsBefore);
+  const matrixPath = path.join(root, "config/rule-sync-matrix.yml"), matrixBefore = await fs.readFile(matrixPath, "utf8");
+  for (const replacement of ["    title: 其他策略", "    # title: Codex 子代理模型策略"]) {
+    await fs.writeFile(matrixPath, matrixBefore.replace("    title: Codex 子代理模型策略", replacement));
+    assert.deepEqual(await checks(), ["roundtable-model-matrix"]);
+  }
+  await fs.writeFile(matrixPath, matrixBefore.replace("  - id: ECHO-ROUNDTABLE-001\n    title: 方向性问题主动建议圆桌讨论", "  # - id: ECHO-ROUNDTABLE-001\n  #   title: 方向性问题主动建议圆桌讨论"));
+  assert.deepEqual(await checks(), ["roundtable-model-matrix"]);
+  await fs.writeFile(matrixPath, matrixBefore);
+  const skill = path.join(root, ".agents/skills/roundtable/SKILL.md"), skillBefore = await fs.readFile(skill, "utf8");
+  for (const content of [skillBefore.replace("必须实际派发子代理", "执行声明缺失"), skillBefore.replace("不得由主会话补写御史意见", "<!-- 不得由主会话补写御史意见 -->"), skillBefore.replace("触发分两层：", "```text\n触发分两层：\n```\n"), skillBefore + "\n## 容错处理\n重复章节", skillBefore + "\n主会话临时建议综合结论。", skillBefore + "\n允许主会话补位御史审查。", skillBefore + "\n本轮降级为主会话模拟圆桌。", skillBefore.replace("不能用主会话自写的多视角分析冒充圆桌", "可以省略不能用主会话自写的多视角分析冒充圆桌要求")]) {
+    await fs.writeFile(skill, content);
+    assert.deepEqual(await checks(), ["roundtable-execution-declaration"], content);
+  }
+  await fs.writeFile(skill, skillBefore);
+  for (const reverse of ["允许省略不得由主会话补写综合结论要求。", "无需实际派发子代理。", "主会话补写综合结论。", "跳过御史审查后交给主会话。", "不得由主会话补写综合结论，但允许主会话代写御史意见。"] ) {
+    await fs.appendFile(skill, "\n" + reverse);
+    assert.deepEqual(await checks(), ["roundtable-execution-declaration"], reverse);
+    await fs.writeFile(skill, skillBefore);
+  }
+  await fs.appendFile(agents, "\n主会话兜底圆桌结论。\n");
+  assert.deepEqual(await checks(), ["roundtable-execution-declaration"]);
+  await fs.writeFile(agents, agentsBefore);
+  await fs.appendFile(skill, "\n<!-- 主会话兜底圆桌结论。 -->\n```text\n主会话模拟圆桌。\n```\n");
+  assert.deepEqual(await checks(), []);
 });
 test("映射只核对配置，未进入允许列表、区归属冲突及空列表不授权明确提示", async () => {
   const root = await fixture(); const file = path.join(root, "docs/obsidian-sync-map.yml");
