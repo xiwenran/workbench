@@ -36,7 +36,7 @@ export function KnowledgeLibraryPanel() {
   return <section className="knowledge-library-panel settings-service-card" aria-label="知识库设置">
     <h4>连接 Obsidian 知识库</h4>
     <p>连接本地 Obsidian 知识库，知识库工具仅读取允许目录中的 Markdown。原库保持只读，不复制正文，不自动上传或同步。</p>
-    <p className="muted">搜索与阅读请使用左侧「知识管理」入口。</p>
+    <p className="muted">需要搜索或阅读知识库内容时，可在新建创作会话中提出要求。</p>
     <p className="muted">启用后，新建的创作会话可搜索、读取知识库。已有会话与导入会话暂不自动获得这些工具，需新建会话。</p>
     <p className="muted">目录范围仅约束知识库工具，无法限制 Codex 原生命令工具读取本地文件。</p>
     <p role="status">{status ? !status.configured ? "尚未连接知识库" : status.connection?.enabled ? "已开启只读连接" : "连接已保存，尚未开启" : error ? "连接状态未读取" : "正在读取连接状态…"}</p>
