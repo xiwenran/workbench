@@ -9,7 +9,13 @@ export interface EchoSyncAudit {
   threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
   checks: { id: string; state: EchoAuditState; detail: string }[];
 }
-export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[]; policyChecks?: { state: "passed" | "attention" }[]; registryConfig?: { missingPointers: number; unverifiedReferences: number; checks: { state: "passed" | "attention" }[] } } }
+export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { targetCheck?: import("./echo-knowledge-target-check.js").EchoKnowledgeTargetCheck; state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[]; policyChecks?: { state: "passed" | "attention" }[]; registryConfig?: { missingPointers: number; unverifiedReferences: number; checks: { state: "passed" | "attention" }[] } } }
+export function describeEchoTargetCheck(check: import("./echo-knowledge-target-check.js").EchoKnowledgeTargetCheck): string {
+  if (check.reason === "no_authorized_targets") return "同步映射与当前允许目录没有交集，未读取目标区块";
+  if (check.state === "passed" || check.state === "partial") return `已核验 ${check.checked} 个目标区块结构；${check.unauthorized} 个区块不在当前授权内。结构核验不代表正文语义一致或已同步`;
+  const reasons: Record<string, string> = { invalid_map: "映射配置未通过", connection_disabled: "知识库未连接或未启用", connection_unavailable: "知识库连接不可用", root_mismatch: "映射库根与连接库根不一致", mapping_source_changed: "核验期间映射来源变化，结果已失效", target_changed: "核验期间目标页面变化，结果已失效", connection_or_target_changed: "核验期间连接或页面变化，结果已失效", target_structure_failed: "目标区块缺失、重复或不可读取" };
+  return `${reasons[check.reason] ?? "目标区块未核实"}；已读取 ${check.checked} 个区块，${check.unauthorized} 个区块未授权`;
+}
 const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
 const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
 
@@ -64,7 +70,11 @@ export class EchoSyncAuditService {
         checks.push({ id: "common-kernel", state: actual.kernelConsistent ? "passed" : "attention", detail: actual.kernelConsistent ? "双端通用约定一致" : "双端通用约定存在差异" });
         checks.push({ id: "fixed-sources", state: actual.ruleSourceChanged || actual.hookSourceChanged ? "attention" : "passed", detail: actual.ruleSourceChanged || actual.hookSourceChanged ? "规则或检查来源变化，当前会话继续保留已绑定版本" : "规则与检查来源保持已选版本" });
         if (actual.matrix) checks.push({ id: "matrix-validation", state: actual.matrix.state, detail: actual.matrix.state === "passed" ? `矩阵声明的 ${actual.matrix.checkedRules} 项验证${actual.matrix.relationshipChecks ? `与 ${actual.matrix.relationshipChecks.length} 项机制引用核对` : ""}通过` : "规则引用、矩阵或映射配置存在差异，请在设置中核对来源" });
-        if (actual.matrix?.routeConfig) checks.push({ id: "knowledge-route-config", state: actual.matrix.routeConfig.state, detail: actual.matrix.routeConfig.state === "passed" ? `${actual.matrix.routeConfig.mappings} 条知识库映射配置核对通过；目标正文与同步区未核验` : "知识库映射配置存在差异；目标正文与同步区未核验" });
+        if (actual.matrix?.routeConfig) {
+          const target = actual.matrix.targetCheck;
+          checks.push({ id: "knowledge-route-config", state: target ? target.state === "passed" ? "passed" : target.state === "unavailable" ? "unavailable" : "attention" : actual.matrix.routeConfig.state,
+            detail: target ? describeEchoTargetCheck(target) : actual.matrix.routeConfig.state === "passed" ? `${actual.matrix.routeConfig.mappings} 条知识库映射配置核对通过；目标正文与同步区未核验` : "知识库映射配置存在差异；目标正文与同步区未核验" });
+        }
         if (actual.matrix?.engineeringChecks) {
           const groups = actual.matrix.engineeringChecks;
           checks.push({ id: "engineering-registration", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `工程来源注册核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；来源注册不代表图言执行检查已触发` });

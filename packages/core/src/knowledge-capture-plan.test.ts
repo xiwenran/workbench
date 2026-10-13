@@ -83,3 +83,16 @@ test("预览消费取消与失败回收，仅清理本服务所有目录", async
   await f.planner.close();
   assert.equal((await fs.readdir(f.app)).filter(name => name.startsWith("capture-plan-")).length, 0);
 });
+
+test("capture 原CLI接收已确认概念而不重抽；空概念降级，客户端来源字段拒绝", async () => {
+  const f = await fixture(); const text = "SQLite 正文完整保留。";
+  const base = { recordType: "method", title: "确认记录", candidatePaths: [] as string[] };
+  const supplied = [{ name: "人工修订", reason: "确认后的语义" }];
+  const preview = await f.planner.prepare(text, f.connection, { ...base, concepts: supplied });
+  assert.deepEqual(preview.plan.concepts, [{ ...supplied[0], source: "model" }]);
+  assert.equal(preview.source, "确认概念");
+  assert.ok((await f.planner.draft(preview.planId, text)).text.includes("核心概念：人工修订"));
+  await f.planner.release(preview.planId);
+  const fallback = await f.planner.prepare(text, f.connection, { ...base, concepts: [] }); assert.equal(fallback.source, "词频降级"); await f.planner.release(fallback.planId);
+  await assert.rejects(f.planner.prepare(text, f.connection, { ...base, concepts: [{ ...supplied[0], source: "model" }] as unknown as typeof supplied }), /概念/);
+});

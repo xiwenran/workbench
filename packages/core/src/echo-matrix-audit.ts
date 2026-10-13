@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { engineeringFiles, engineeringExecutables, engineeringEvaluator } from "./echo-engineering-contract.js";
@@ -9,6 +10,7 @@ import { registryFiles, registryEvaluator } from "./echo-registry-contract.js";
 import { policyFiles, policyEvaluator, policyCheckIds } from "./echo-policy-contract.js";
 
 export interface EchoMatrixAudit {
+  targetCheck?: import("./echo-knowledge-target-check.js").EchoKnowledgeTargetCheck;
   state: "passed" | "attention";
   checkedRules: number;
   issues: string[];
@@ -16,11 +18,12 @@ export interface EchoMatrixAudit {
   coverage: "matrix-validation" | "matrix-and-mechanism-links" | "matrix-mechanisms-and-route-config" | "matrix-routes-and-engineering-registration" | "matrix-routes-engineering-and-workflow" | "matrix-routes-workflow-and-registries" | "matrix-routes-registries-and-policy";
   policyChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   relationshipChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
-  routeConfig?: { state: "passed" | "attention"; approvedArticles: number; mappings: number; zones: number; targetVerification: "not_checked"; issues: string[] };
+  routeConfig?: { state: "passed" | "attention"; approvedArticles: number; mappings: number; zones: number; targetVerification: "not_checked"; issues: string[]; root?: string; targets?: EchoKnowledgeRoute[] };
   engineeringChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   workflowChecks?: { id: string; state: "passed" | "attention"; detail: string }[];
   registryConfig?: { projects: number; activeProjects: number; skills: number; codexSkills: number; model: string | null; effort: string | null; activeRules: number; checkedPointers: number; missingPointers: number; unverifiedReferences: number; targetVerification: "not_checked"; checks: { id: string; state: "passed" | "attention"; detail: string }[] };
 }
+export interface EchoKnowledgeRoute { article: string; zone: string; sourceFile: string; section: string }
 const files = ["config/CLAUDE.md", "config/AGENTS.md", "config/rule-sync-matrix.yml", "docs/obsidian-sync-map.yml", ...["subagent-dispatch", "session-state", "review", "roundtable", "obsidian-capture"].map(name => `.agents/skills/${name}/SKILL.md`), ...engineeringFiles, ...workflowFiles, ...registryFiles, ...policyFiles];
 // 复用原矩阵 validation 的章节、指针、语义锚点与反向模式，不执行原工程检查脚本。
 const evaluator = String.raw`
@@ -196,7 +199,7 @@ for mapping in mappings:
         if key in owners: route_issues.append("知识库映射配置：同步区存在重复映射" if owners[key] == owner else "知识库映射配置：同步区归属冲突")
         else: owners[key] = owner
         if article in whitelist and zone not in whitelist[article]: route_issues.append("知识库映射配置：同步区未进入允许列表")
-route = {"state": "attention" if route_issues else "passed", "approvedArticles": len(whitelist), "mappings": len(mappings), "zones": len(owners), "targetVerification": "not_checked", "issues": list(dict.fromkeys(route_issues))}
+route = {"state": "attention" if route_issues else "passed", "approvedArticles": len(whitelist), "mappings": len(mappings), "zones": len(owners), "targetVerification": "not_checked", "issues": list(dict.fromkeys(route_issues)), "root": request["vaultRoot"], "targets": [] if route_issues else [{"article": article, "zone": zone, "sourceFile": owner[0], "section": owner[1]} for (article, zone), owner in owners.items()]}
 issues.extend(route["issues"])
 ${workflowEvaluator}
 ${registryEvaluator}
@@ -250,10 +253,10 @@ function evaluate(input: string): Promise<Omit<EchoMatrixAudit, "state" | "cover
   });
 }
 /** 只读固定规则及工程注册来源，不执行来源脚本或读取映射目标文章。 */
-export async function auditEchoMatrix(root: string): Promise<EchoMatrixAudit> {
+export async function auditEchoMatrix(root: string, homeDir = os.homedir()): Promise<EchoMatrixAudit> {
   if (!path.isAbsolute(root) || path.normalize(root) !== root) throw new Error("规则矩阵来源目录无效");
   const before = await Promise.all(files.map(file => readFixed(root, file)));
-  const result = await evaluate(JSON.stringify({ data: Object.fromEntries(files.map((file, i) => [file, before[i]!.bytes.toString("utf8")])), executables: Object.fromEntries(engineeringExecutables.map(file => [file, before[files.indexOf(file)]!.executable])), vaultRoot: path.join(path.dirname(root), "Obsidian", "PersonalWiki") }));
+  const result = await evaluate(JSON.stringify({ data: Object.fromEntries(files.map((file, i) => [file, before[i]!.bytes.toString("utf8")])), executables: Object.fromEntries(engineeringExecutables.map(file => [file, before[files.indexOf(file)]!.executable])), vaultRoot: path.join(homeDir, "Obsidian", "PersonalWiki") }));
   const after = await Promise.all(files.map(file => readFixed(root, file)));
   if (before.some((entry, i) => !entry.bytes.equals(after[i]!.bytes) || entry.executable !== after[i]!.executable)) throw new Error("规则矩阵核对期间来源变化");
   return { ...result, state: result.issues.length ? "attention" : "passed", coverage: "matrix-routes-registries-and-policy", sources: files.map((file, i) => ({ path: file, sha256: createHash("sha256").update(before[i]!.bytes).digest("hex") })) };

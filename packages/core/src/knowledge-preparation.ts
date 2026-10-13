@@ -1,3 +1,26 @@
+import { CAPTURE_PLAN_TYPES, captureConfirmedConcepts } from "./knowledge-capture-plan.js";
+import type { CaptureRecordSuggestion } from "./conversation-types.js";
+
+export function captureRecordSuggestion(value: unknown): CaptureRecordSuggestion {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("记录建议必须是结构化对象");
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some(key => !["recordType", "title", "planCategory", "concepts"].includes(key)) || !CAPTURE_PLAN_TYPES.includes(input.recordType as typeof CAPTURE_PLAN_TYPES[number]) || typeof input.title !== "string" || !input.title.trim() || input.title.length > 120 || /[\x00-\x1f\x7f]/.test(input.title)) throw new Error("记录建议只接受支持的分类、标题、方案分类和概念");
+  if (input.recordType === "plan" ? !["engineering_project", "content_product", "content_archive", "idea_or_decision", "historical_archive"].includes(input.planCategory as string) : input.planCategory !== undefined) throw new Error("方案分类与记录类型不匹配");
+  const concepts = captureConfirmedConcepts(input.concepts);
+  if (!concepts.length) throw new Error("AI建议需至少一个有理由的核心概念");
+  return { recordType: input.recordType as string, title: input.title.trim(), ...(input.planCategory ? { planCategory: input.planCategory as string } : {}), concepts };
+}
+export const CAPTURE_SUGGESTION_TOOL = { type: "function" as const, name: "suggest_capture_record", description: "提供记录分类、标题和核心概念建议，供用户修改确认；不读取或写入知识库。", inputSchema: {
+  type: "object", additionalProperties: false, required: ["recordType", "title", "concepts"], properties: {
+    recordType: { type: "string", enum: [...CAPTURE_PLAN_TYPES] }, title: { type: "string", minLength: 1, maxLength: 120 },
+    planCategory: { type: "string", enum: ["engineering_project", "content_product", "content_archive", "idea_or_decision", "historical_archive"] },
+    concepts: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", additionalProperties: false, required: ["name", "reason"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, reason: { type: "string", minLength: 1, maxLength: 240 } } } }
+  }
+} };
+export const KNOWLEDGE_CURRENT_READ_TOOL = { type: "function" as const, name: "knowledge_read_current", description: "读取已授权知识页的当前区、指定章节或当前路线图；缺失返回unknown与空正文，保留显式全文读取入口。", inputSchema: {
+  type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string", minLength: 1 }, zone: { type: "string", minLength: 1, maxLength: 200 }, section: { type: "string", minLength: 1, maxLength: 200 }, roadmap: { type: "boolean", enum: [true] } }
+} };
+
 /** Codex 0.160.0 已登记的线程级开关。保持 Echo hooks 配置，不开放执行工具。 */
 export const PREPARATION_DISABLED_FEATURES = [
   "image_generation", "imagegenext", "shell_tool", "unified_exec", "apply_patch_freeform", "view_image",
@@ -30,7 +53,9 @@ export function preparationConfig(effective: Record<string, unknown>): Record<st
 export const PREPARATION_POLICY = { sandbox: "read-only", approvalPolicy: "never", approvalsReviewer: "user" } as const;
 
 export function preparationInstructions(binding: import("./conversation-types.js").KnowledgePreparationBinding, content: string, writingContent: string, echo?: string): string {
-  return [echo, `只读准备模式：本轮只能使用三个授权知识读取工具。原生 Skill 按精确名称与路径选择，其主文件可能受原生 8000 字节截断。以下为同一 SHA 的完整受控来源补充（${binding.rule.path}，SHA-256 ${binding.rule.sha256}），执行范围以本段准备限制为准。依据用户输入与授权文档完成概念确认、去向建议、关联与草稿。原 Skill 的依赖声明仅作提示，不代表依赖完整可用。需要原 Skill 脚本、辅助材料、网络或写入的步骤尚未接入，须明确说明；不得宣称已执行、已入库或已完成全流程。\n\n${content}`,
+  const suggestion = binding.captureSuggestionTools === 1 ? "本会话另外提供 suggest_capture_record，仅提交分类、标题、方案分类和核心概念的结构化建议；不读取或写入知识库。依据用户提供的正文提炼核心概念与简短理由，调用该工具后继续在公开回复中提供完整正文。方案类型须提供方案分类，其他类型省略该字段。建议由用户修改确认后交给原分类与关联流程；工具回执只表示建议已接收，不表示计划确认或入库。" : "";
+  const current = binding.currentReadTools === 1 ? "需要项目当前信息时优先调用 knowledge_read_current，path为已授权知识页相对路径。默认读取current；zone、section、roadmap:true三选一，路线图先取索引再定点读章节。status=unknown时正文为空，请明确报告当前入口缺失，继续向用户说明缺项。knowledge_read只用于明确需要查看完整文档的任务，当前信息缺失时保留unknown，不改为全文读取。" : "";
+  return [echo, suggestion, current, `只读准备模式：本轮知识库访问只能使用已登记的授权读取工具。原生 Skill 按精确名称与路径选择，其主文件可能受原生 8000 字节截断。以下为同一 SHA 的完整受控来源补充（${binding.rule.path}，SHA-256 ${binding.rule.sha256}），执行范围以本段准备限制为准。依据用户输入与授权文档完成概念确认、去向建议、关联与草稿。原 Skill 的依赖声明仅作提示，不代表依赖完整可用。原 Skill 的脚本、辅助材料、网络与写入步骤仅以本会话实际登记的工具和后续确认面板为准，其余步骤尚未接入，须明确说明；不得宣称已执行、已入库或已完成全流程。\n\n${content}`,
     `固定配套写作规范已由宿主受控读取并核对来源（${binding.companion.path}，SHA-256 ${binding.companion.sha256}，${binding.companion.bytes} 字节）。直接依据以下完整规范打磨聊天草稿，此固定规则引用独立于知识库授权目录，无需再通过 knowledge_read 读取该文件。知识库工具仍只访问用户授权目录。\n\n${writingContent}`].filter(Boolean).join("\n\n");
 }
 export function assertEmptyEnvironments(thread: Record<string, unknown>): void {

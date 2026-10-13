@@ -4,6 +4,28 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
+import MarkdownIt from "markdown-it";
+
+export type SectionCaptureType = "pitfall" | "standard";
+/** 只列真实标题；原 CLI 按行匹配，任何同名原始行都会使定位含糊。 */
+export function captureSectionAnchors(content: string): string[] {
+  const lines = content.split(/\r\n|\n|\r/);
+  const parser = new MarkdownIt({ html: true }) as unknown as { parse(text: string, env: object): { type: string; map?: [number, number] }[] };
+  const frontmatterEnd = lines[0] === "---" ? lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)$/.test(line)) : -1;
+  if (lines[0] === "---" && frontmatterEnd < 0) return [];
+  const headings = parser.parse(content, {}).filter(token => token.type === "heading_open" && token.map)
+    .map(token => ({ index: token.map![0], line: lines[token.map![0]]! })).filter(heading => heading.index > frontmatterEnd && /^#{1,6}\s+\S/.test(heading.line));
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line.trim(), (counts.get(line.trim()) ?? 0) + 1);
+  return headings.filter(({ index, line }, position) => {
+    if (counts.get(line.trim()) !== 1) return false;
+    const level = line.match(/^#+/)![0].length;
+    let rawEnd = -1, headingEnd = -1;
+    for (let n = index + 1; n < lines.length; n++) { const candidate = lines[n]!; if (/^(#+)\s+/.test(candidate) && candidate.match(/^#+/)![0].length <= level) { rawEnd = n; break; } }
+    for (let n = position + 1; n < headings.length; n++) { const candidate = headings[n]!; if (candidate.line.match(/^#+/)![0].length <= level) { headingEnd = candidate.index; break; } }
+    return rawEnd === headingEnd;
+  }).map(heading => heading.line);
+}
 
 export const CURRENT_CAPTURE_SOURCES = {
   "scripts/obsidian_capture/capture.py": "6e4542b5381b0f1f15515b355d1cda1dda737996c9ff327b8862d64386cddfc2",
@@ -66,7 +88,11 @@ export class KnowledgeCurrentCapture {
     }
     return result;
   }
-  async preview(original: Buffer, content: string, targetName: string): Promise<CurrentCaptureCase> {
+  async previewSection(original: Buffer, content: string, targetName: string, type: SectionCaptureType, anchor: string): Promise<CurrentCaptureCase> {
+    if ((type !== "pitfall" && type !== "standard") || !captureSectionAnchors(original.toString("utf8")).includes(anchor)) throw new KnowledgeCurrentCaptureError("目标章节不存在、重复或不是可定位的真实标题", "SECTION_ANCHOR_INVALID");
+    return this.preview(original, content, targetName, { type, anchor });
+  }
+  async preview(original: Buffer, content: string, targetName: string, section?: { type: SectionCaptureType; anchor: string }): Promise<CurrentCaptureCase> {
     if (path.basename(targetName) !== targetName || !targetName.toLowerCase().endsWith(".md")) throw new KnowledgeCurrentCaptureError("当前区目标文件名无效", "CURRENT_TARGET_INVALID");
     await fs.mkdir(this.appDataDir, { recursive: true });
     if (await fs.realpath(this.appDataDir) !== this.appDataDir) throw new KnowledgeCurrentCaptureError("记录流程临时目录不安全", "CURRENT_CASE_INVALID");
@@ -75,7 +101,7 @@ export class KnowledgeCurrentCapture {
     for (const [relative, value] of originals) {
       const file = path.join(root, relative); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, value, { flag: "wx", mode: 0o600 });
     }
-    const originalSha = sha(original); const protocol = JSON.stringify({ route_id: "project_current_update", template_id: "project-current", target_file: targetName, allowed_anchor: "current", operation: "replace_zone", duplicate_policy: "replace", no_safe_route: "block", requires_user_confirmation: true, expected_source_sha256: originalSha });
+    const originalSha = sha(original); const protocol = JSON.stringify({ route_id: section ? section.type === "pitfall" ? "project-pitfall" : "standard" : "project_current_update", template_id: section?.type ?? "project-current", target_file: targetName, allowed_anchor: section?.anchor ?? "current", operation: section ? "append" : "replace_zone", duplicate_policy: section ? "block" : "replace", no_safe_route: "block", requires_user_confirmation: true, expected_source_sha256: originalSha });
     await fs.writeFile(path.join(root, "backup-before.md"), original, { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(root, "content.md"), content, { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(root, "protocol.json"), protocol, { flag: "wx", mode: 0o600 });
@@ -83,7 +109,7 @@ export class KnowledgeCurrentCapture {
     const prepared: CurrentCaptureCase = { root, identity: { dev: identity.dev, ino: identity.ino }, python, targetName, originalSha, contentSha: sha(content), protocolSha: sha(protocol), output: Buffer.alloc(0), diff: "" };
     await this.assertCase(prepared);
     const dry = await this.run(prepared, "dry-run", mirror);
-    if (dry.exit !== 0) throw new KnowledgeCurrentCaptureError("当前区缺失、重复、结构不完整或草稿含区块标记，请检查目标页", "CURRENT_ZONE_INVALID");
+    if (dry.exit !== 0) throw new KnowledgeCurrentCaptureError(section ? "章节追加被原记录流程拒绝，请检查重复内容和目标章节" : "当前区缺失、重复、结构不完整或草稿含区块标记，请检查目标页", section ? "SECTION_PREVIEW_REJECTED" : "CURRENT_ZONE_INVALID");
     const write = await this.run(prepared, "write", mirror);
     if (write.exit !== 0) throw new KnowledgeCurrentCaptureError("当前区预览计算未完成，原知识页未写入", "CURRENT_PREVIEW_FAILED");
     prepared.output = await bytes(path.join(mirror, targetName)); prepared.diff = dry.stdout;

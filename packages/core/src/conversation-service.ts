@@ -18,8 +18,9 @@ import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-packag
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
 import type { KnowledgeCapturePlan, CapturePlanPreview } from "./knowledge-capture-plan.js";
+import type { KnowledgeCurrentReader, KnowledgeCurrentReadInput } from "./knowledge-current-reader.js";
 import type { KnowledgeWorkflowRules, KnowledgeRuleCompanionDocument } from "./knowledge-workflow-rules.js";
-import { preparationConfig, preparationInstructions, ingestInstructions, intakeInstructions, ingestReferenceTool, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
+import { preparationConfig, preparationInstructions, ingestInstructions, intakeInstructions, ingestReferenceTool, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy, CAPTURE_SUGGESTION_TOOL, KNOWLEDGE_CURRENT_READ_TOOL, captureRecordSuggestion } from "./knowledge-preparation.js";
 import type { KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestFinalMessage } from "./knowledge-ingest-types.js";
 import type { KnowledgeIntakeBinding, KnowledgeIntakeContext, KnowledgePreparationFinalMessage } from "./knowledge-intake-types.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
@@ -223,6 +224,7 @@ function preferences(value: unknown): ConversationPreferences {
 type ToolWorkbench = Pick<WorkbenchService,
   "getProject" | "listProjects" | "loadSettings" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
 type DynamicToolRequest = { threadId: string; turnId?: string; callId?: string; tool: string; arguments: unknown };
+type PendingCaptureSuggestion = { threadId: string; turnId: string; callId: string; connectionNonce: string; suggestion: import("./conversation-types.js").CaptureRecordSuggestion };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
   syncAudit?: EchoSyncAuditService;
@@ -231,6 +233,7 @@ export interface ConversationServiceOptions {
   knowledgeWorkflowRules?: KnowledgeWorkflowRules;
   knowledgeLibrary?: KnowledgeLibrary;
   knowledgeCapturePlan?: KnowledgeCapturePlan;
+  knowledgeCurrentReader?: KnowledgeCurrentReader;
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
   echoRulePackages?: EchoRulePackageManager;
@@ -428,6 +431,15 @@ export class ConversationService {
       if (event.method === "turn/completed") {
         const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string") {
+          const pending = this.#captureSuggestionPending.get(threadId);
+          if (pending?.turnId === turnId) {
+            this.#captureSuggestionPending.delete(threadId);
+            if ((event.params.turn as { status?: string }).status === "completed" && event.connectionNonce === pending.connectionNonce && pending.connectionNonce === this.client.connectionNonce && this.#ownTurns.get(threadId) === turnId) {
+              const saving = this.#completeCaptureSuggestion(pending);
+              this.#captureSuggestionSaving.set(threadId, saving);
+              void saving.catch(() => { if (!this.#disposed) this.#eventHandler({ method: "conversation/captureSuggestionUnavailable", params: { threadId, message: "分类建议未保存，可继续手动确认" } }); }).finally(() => { if (this.#captureSuggestionSaving.get(threadId) === saving) this.#captureSuggestionSaving.delete(threadId); });
+            }
+          }
           const hostTask = this.#links.get(threadId)?.hostTask;
           if (hostTask?.turnId === turnId) void this.#refreshHostTask(hostTask);
           if (this.#ownTurns.get(threadId) === turnId) this.#ownTurns.delete(threadId);
@@ -447,6 +459,7 @@ export class ConversationService {
       this.#newThreads.clear();
       this.#turnMetadata.clear();
       this.#ownTurns.clear();
+      this.#captureSuggestionPending.clear();
       this.#pendingCompact.clear();
       this.#queuedTurns.clear();
       this.#goalThreads.clear();
@@ -1008,6 +1021,8 @@ export class ConversationService {
       if (!companion.readable || typeof companion.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(companion.sha256) ||
           !Number.isSafeInteger(companion.bytes) || !companion.bytes || companion.bytes < 1 || !path.isAbsolute(companion.sourcePath)) throw new Error("固定配套写作规范不可读取，请检查固定来源");
       preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: candidate.requestId,
+        ...(candidate.workflowId === "obsidian-capture" && !candidate.intake && !candidate.ingest ? { captureSuggestionTools: 1 as const } : {}),
+        ...(candidate.workflowId === "obsidian-capture" && !candidate.intake && !candidate.ingest && this.options.knowledgeCurrentReader ? { currentReadTools: 1 as const } : {}),
         ...(candidate.ingest ? { ingest: structuredClone(candidate.ingest) } : {}),
         ...(candidate.intake ? { intake: structuredClone(candidate.intake) } : {}),
         workflowId: candidate.workflowId, connection: structuredClone(candidate.connection), rule: { name: matches[0]!.name, path: matches[0]!.path, sha256: doc.sha256! },
@@ -1025,7 +1040,7 @@ export class ConversationService {
       ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
           ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
           ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, this.#hostTasks && echo ? ECHO_TASK_INSTRUCTIONS : "", knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
-    const dynamicTools = preparation ? KNOWLEDGE_TOOL_SPECS : [...(input.projectId ? TOOL_SPECS : []),
+    const dynamicTools = preparation ? [...KNOWLEDGE_TOOL_SPECS, ...(preparation.captureSuggestionTools === 1 ? [CAPTURE_SUGGESTION_TOOL] : []), ...(preparation.currentReadTools === 1 ? [KNOWLEDGE_CURRENT_READ_TOOL] : [])] : [...(input.projectId ? TOOL_SPECS : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : []), ...(this.#hostTasks && echo ? ECHO_TASK_TOOL_SPECS : [])];
@@ -1138,7 +1153,7 @@ export class ConversationService {
       if (!this.options.echoRulePackages || !this.options.echoHooks || !link.echoHooks) throw new Error("同步审计来源服务不可用");
       await this.options.echoRulePackages.instructionsForBinding(link.echo!);
       await this.options.echoHooks.validateBinding(link.echoHooks, link.cwd);
-      const [kernel, rules, hooks, matrix] = await Promise.all([this.options.echoRulePackages.checkSynchronization(), this.options.echoRulePackages.checkSource(), this.options.echoHooks.checkSource?.(), this.options.echoRulePackages.checkMatrix()]);
+      const [kernel, rules, hooks, matrix] = await Promise.all([this.options.echoRulePackages.checkSynchronization(), this.options.echoRulePackages.checkSource(), this.options.echoHooks.checkSource?.(), this.options.echoRulePackages.checkMatrix(this.options.knowledgeLibrary && this.options.knowledgeCurrentReader ? { library: this.options.knowledgeLibrary, reader: this.options.knowledgeCurrentReader } : undefined)]);
       if (!hooks) throw new Error("检查来源核对不可用");
       return { kernelConsistent: kernel.consistent, ruleSourceChanged: rules.changed, hookSourceChanged: hooks.changed, matrix };
     });
@@ -1358,6 +1373,25 @@ export class ConversationService {
   }
 
   #capturePlans = new Map<string, { threadId: string; turnId: string; itemId: string; projectId: string; hash: string }>();
+  #captureSuggestionPending = new Map<string, PendingCaptureSuggestion>();
+  #captureSuggestionSaving = new Map<string, Promise<void>>();
+  async #completeCaptureSuggestion(value: PendingCaptureSuggestion): Promise<void> {
+    const final = await this.#readPreparationFinalMessage({ threadId: value.threadId, projectId: "", runId: "" }, "capture");
+    const link = this.#links.get(value.threadId)!;
+    if (this.#disposed || final.turnId !== value.turnId || link.preparation?.captureSuggestionTools !== 1 || value.connectionNonce !== this.client.connectionNonce) throw new Error("分类建议完成归属已变化");
+    link.captureSuggestion = { ...value, itemId: final.itemId, textSha256: createHash("sha256").update(final.text).digest("hex") };
+    await this.#saveLinks();
+  }
+  async readCaptureSuggestion(threadId: string, value: unknown): Promise<{ suggestion: import("./conversation-types.js").CaptureRecordSuggestion | null }> {
+    const input = objectArgs(value, ["turnId", "itemId", "expectedTextSha256"]);
+    await this.#captureSuggestionSaving.get(threadId);
+    const final = await this.#readPreparationFinalMessage({ threadId, projectId: "", runId: "" }, "capture");
+    const hash = createHash("sha256").update(final.text).digest("hex");
+    if (final.turnId !== input.turnId || final.itemId !== input.itemId || hash !== input.expectedTextSha256) throw new Error("分类建议与完成稿已变化，请重新读取");
+    const link = this.#links.get(threadId)!; const record = link.captureSuggestion;
+    if (link.preparation?.captureSuggestionTools !== 1 || !record || record.threadId !== threadId || record.turnId !== final.turnId || record.itemId !== final.itemId || record.textSha256 !== hash || record.connectionNonce !== this.client.connectionNonce) return { suggestion: null };
+    return { suggestion: captureRecordSuggestion(record.suggestion) };
+  }
   async cancelCapturePlan(threadId: string, value: unknown): Promise<{ cancelled: true }> {
     const input = objectArgs(value, ["planId"]); const id = requiredString(input.planId, "捕获计划");
     const owner = this.#capturePlans.get(id);
@@ -1366,7 +1400,7 @@ export class ConversationService {
     return { cancelled: true };
   }
   async prepareCapturePlan(threadId: string, value: unknown): Promise<CapturePlanPreview> {
-    const input = objectArgs(value, ["projectId", "turnId", "itemId", "expectedTextSha256", "recordType", "title", "candidatePaths", "planCategory"]);
+    const input = objectArgs(value, ["projectId", "turnId", "itemId", "expectedTextSha256", "recordType", "title", "candidatePaths", "planCategory", "concepts"]);
     const projectId = requiredString(input.projectId, "目标项目");
     const final = await this.#readPreparationFinalMessage({ threadId, projectId, runId: "" }, "capture");
     const hash = createHash("sha256").update(final.text).digest("hex");
@@ -1377,7 +1411,7 @@ export class ConversationService {
       else if (!this.options.knowledgeCapturePlan.has(id)) this.#capturePlans.delete(id);
     }
     const binding = this.#links.get(threadId)!.preparation!;
-    const preview = await this.options.knowledgeCapturePlan.prepare(final.text, binding.connection, { recordType: input.recordType as string, title: input.title as string, candidatePaths: input.candidatePaths as string[], planCategory: input.planCategory as string | undefined });
+    const preview = await this.options.knowledgeCapturePlan.prepare(final.text, binding.connection, { recordType: input.recordType as string, title: input.title as string, candidatePaths: input.candidatePaths as string[], planCategory: input.planCategory as string | undefined, concepts: input.concepts as { name: string; reason: string }[] | undefined });
     try {
       const current = await this.#readPreparationFinalMessage({ threadId, projectId, runId: "" }, "capture");
       if (JSON.stringify(current) !== JSON.stringify(final)) throw new Error("计划生成期间完成稿已变化");
@@ -1898,6 +1932,7 @@ export class ConversationService {
   }
 
   async runTool(threadId: string, tool: string, rawArgs: unknown): Promise<ConversationToolResult> {
+    if (["suggest_capture_record", "knowledge_read_current"].includes(tool)) throw new Error("记录建议与当前读取只接受原生所属回合的动态请求");
     await this.#loadLinks();
     const preparationLink = this.#links.get(threadId);
     const preparation = preparationLink?.preparation;
@@ -2027,7 +2062,25 @@ export class ConversationService {
   async #handleToolCall(requestId: string, connectionNonce: string | undefined, request: DynamicToolRequest): Promise<void> {
     try {
       let result: unknown;
-      if (request.tool.startsWith("tuyan_") && ["tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task"].includes(request.tool)) {
+      if (request.tool === "knowledge_read_current") {
+        await this.#loadLinks(); const link = this.#links.get(request.threadId); const binding = link?.preparation;
+        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0" || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.currentReadTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId) throw new Error("当前读取需要新建记录会话的当前所属回合与有效连接"); };
+        guard(); await this.#validatePreparation(binding!, link!.cwd); guard();
+        if (!this.options.knowledgeCurrentReader) throw new Error("当前信息读取服务不可用");
+        const args = objectArgs(request.arguments, ["path", "zone", "section", "roadmap"]);
+        const read = await this.options.knowledgeCurrentReader.read(args as unknown as KnowledgeCurrentReadInput, binding!.connection);
+        await this.#validatePreparation(binding!, link!.cwd); guard();
+        result = { summary: read.status === "ok" ? "已读取指定当前信息" : "未找到明确当前入口", artifactPaths: [], ...read };
+      } else if (request.tool === "suggest_capture_record") {
+        await this.#loadLinks(); const link = this.#links.get(request.threadId); const binding = link?.preparation;
+        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0" || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.captureSuggestionTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId) throw new Error("记录建议需要新建记录会话的当前所属回合与有效连接"); };
+        guard(); await this.#validatePreparation(binding!, link!.cwd); guard();
+        const suggestion = captureRecordSuggestion(request.arguments);
+        const pending = this.#captureSuggestionPending.get(request.threadId);
+        if (pending && pending.callId === request.callId && (pending.turnId !== request.turnId || JSON.stringify(pending.suggestion) !== JSON.stringify(suggestion))) throw new Error("相同调用标识的建议已变化");
+        this.#captureSuggestionPending.set(request.threadId, { threadId: request.threadId, turnId: request.turnId!, callId: request.callId!, connectionNonce: connectionNonce!, suggestion });
+        result = { accepted: true, message: "建议已接收，成功回合完成后供用户修订确认；未写入知识库" };
+      } else if (request.tool.startsWith("tuyan_") && ["tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task"].includes(request.tool)) {
         if (!this.#hostTasks || !request.turnId || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId || this.#links.get(request.threadId)?.hostTask || this.#links.get(request.threadId)?.preparation) throw new Error("宿主子任务工具需要当前有效父回合");
         if (request.tool === "tuyan_spawn_task") result = await this.#hostTasks.spawn(request.threadId, request.turnId, request.callId ?? requestId, connectionNonce, request.arguments);
         else { const args = objectArgs(request.arguments, request.tool === "tuyan_read_task" ? ["taskId", "wait"] : ["taskId"]); const taskId = requiredString(args.taskId, "子任务标识");

@@ -17,6 +17,34 @@ import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../pack
 import type { CodexThread, ConversationLink } from "../../../packages/core/src/conversation-types.js";
 import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES } from "../../../packages/core/src/knowledge-current-capture.js";
 
+test("章节追加真实 HTTP 授权读取、唯一章节、完整预览、显式确认与拒绝重复", async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-section-update-20261013-http-")));
+  const root = path.join(temp, "vault"), project = path.join(temp, "project"), appData = path.join(temp, "app"), echo = path.join(temp, "echo");
+  await fs.mkdir(path.join(root, "项目/样本"), { recursive: true }); await fs.mkdir(project);
+  for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) { const target = path.join(echo, relative); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), target); }
+  const targetPath = "项目/样本/踩坑记录.md", target = path.join(root, targetPath); const before = "# 记录\n## 工具\n旧\n## 后文\n尾文"; await fs.writeFile(target, before);
+  const library = new KnowledgeLibrary(appData); await library.register({ root, allowedDirectories: ["项目/样本"], enabled: true, readonly: true });
+  const item = await saveProjectTextContent(project, { title: "合成踩坑", text: "新经验" });
+  const saver = new KnowledgeSaveService(library, async () => ({ path: project }), Date.now, new KnowledgeCurrentCapture(appData, echo));
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const getSections = (captureType: string, targetPath: string, extra = "") => app.request(`http://localhost/knowledge/save/sections?captureType=${captureType}&targetPath=${encodeURIComponent(targetPath)}${extra}`, { headers });
+  assert.equal((await app.request("http://localhost/knowledge/save/sections?captureType=pitfall&targetPath=项目/样本/踩坑记录.md")).status, 401);
+  assert.equal((await getSections("standard", "规范/内容系统总规范.md")).status, 403);
+  assert.equal((await getSections("pitfall", targetPath, "&protocol=bad")).status, 400);
+  assert.deepEqual((await (await getSections("pitfall", targetPath)).json()).anchors, ["# 记录", "## 工具", "## 后文"]);
+  const post = (action: string, body: unknown) => app.request(`http://localhost/knowledge/save/${action}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const input = { projectId: "p", contentId: item.id, targetPath, operation: "section_append", captureType: "pitfall", anchor: "## 工具" };
+  assert.equal((await post("preview", { ...input, anchor: "伪章节" })).status, 409);
+  assert.equal((await post("preview", { ...input, protocol: {} })).status, 400);
+  const response = await post("preview", input); assert.equal(response.status, 200); const p = await response.json();
+  assert.equal(p.content, "# 记录\n## 工具\n旧\n\n新经验\n## 后文\n尾文"); assert.equal(await fs.readFile(target, "utf8"), before);
+  const confirm = { previewId: p.previewId, expectedPreviewHash: p.previewHash, confirmed: true };
+  assert.equal((await post("confirm", { ...confirm, confirmed: false })).status, 400);
+  assert.equal((await post("confirm", confirm)).status, 200); assert.equal(await fs.readFile(target, "utf8"), p.content);
+  assert.equal((await post("confirm", confirm)).status, 409);
+});
+
 test("current 实际HTTP沿原保存路由：鉴权、严格字段、预览零目标写入和原CLI确认", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "current-save-http-")));
   const root = path.join(temp, "vault"); const project = path.join(temp, "project"); const appData = path.join(temp, "app"); const echo = path.join(temp, "echo");

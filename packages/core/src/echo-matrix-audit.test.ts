@@ -4,6 +4,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { auditEchoMatrix } from "./echo-matrix-audit.js";
+import { checkEchoKnowledgeTargets } from "./echo-knowledge-target-check.js";
+import { KnowledgeLibrary } from "./knowledge-library.js";
+import { createHash } from "node:crypto";
 import { engineeringRoles, engineeringExecutables } from "./echo-engineering-contract.js";
 const workflowFixture = JSON.parse(await fs.readFile(new URL("./fixtures/echo-workflow-contract.json", import.meta.url), "utf8")) as Record<string, string>;
 const recoveryDeclaration = `## 5. 按恢复能力组织接续摘要
@@ -107,11 +110,25 @@ async function fixture() {
   await fs.writeFile(path.join(root, ".agents/skills/roundtable/SKILL.md"), '中书省 门下省 尚书省 御史台\n' + roundtableDeclaration);
   return root;
 }
+test("严格映射路由与显式家目录绑定接入授权交集，来源目录不被当库根", async () => {
+  const root = await fixture(); const home = path.join(root, "explicit-home"); const vault = path.join(home, "Obsidian/PersonalWiki");
+  await fs.mkdir(path.join(vault, "规范"), { recursive: true });
+  const page = "区块正文"; await fs.writeFile(path.join(vault, "规范/样本.md"), page);
+  const library = new KnowledgeLibrary(path.join(root, "target-app")); await library.register({ root: vault, allowedDirectories: ["规范"], enabled: true, readonly: true });
+  const matrix = await auditEchoMatrix(root, home); let count = 0;
+  const result = await checkEchoKnowledgeTargets(matrix, library, { async read(input) {
+    count++; assert.deepEqual(input, { path: "规范/样本.md", zone: "current" });
+    return { status: "ok", source_path: input.path, selector: { type: "zone", value: "current" }, content: page, source_sha256: createHash("sha256").update(page).digest("hex"), reason: "", unknown_count: 0 };
+  } }, () => auditEchoMatrix(root, home));
+  assert.equal(result.state, "passed"); assert.equal(count, 1); assert.equal(JSON.stringify(result).includes(page), false);
+  const wrongHome = await checkEchoKnowledgeTargets(await auditEchoMatrix(root), library, { async read() { throw new Error("不得读取"); } }, () => auditEchoMatrix(root));
+  assert.equal(wrongHome.reason, "root_mismatch");
+});
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
   const matrixBefore = await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8");
   const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 7);
-  assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [] });
+  assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root: path.join(os.homedir(), "Obsidian", "PersonalWiki"), targets: [{ article: "规范/样本.md", zone: "current", sourceFile: "config/CLAUDE.md", section: "沟通原则" }] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrixBefore);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
   await fs.writeFile(agents, (await fs.readFile(agents, "utf8")).replace("对应流程", "指针缺失"));
@@ -190,7 +207,7 @@ test("映射只核对配置，未进入允许列表、区归属冲突及空列�
   ];
   for (const [index, value] of variants.entries()) {
     await fs.writeFile(file, value); const result = await auditEchoMatrix(root);
-    assert.equal(result.routeConfig?.state, "attention"); assert.equal(result.routeConfig?.targetVerification, "not_checked");
+    assert.equal(result.routeConfig?.state, "attention"); assert.equal(result.routeConfig?.targetVerification, "not_checked"); assert.deepEqual(result.routeConfig?.targets, []);
     assert.match(result.issues.join("\n"), [/目标文章未进入/, /重复映射/, /归属冲突/, /同步区未进入/][index]!);
   }
   await assert.rejects(fs.stat(path.join(path.dirname(root), "Obsidian/PersonalWiki/规范/样本.md")));
@@ -292,7 +309,7 @@ test("映射越界、凭据来源、重复字段和畸形区声明拒绝，路�
   for (const value of [routes.replaceAll("~/Obsidian/PersonalWiki/规范/样本.md", "/outside/private.md"), routes.replace("config/CLAUDE.md", "config/.env"), routes.replace("\n    sync_sections: [current]", "\n    sync_sections: []"), routes.replace("section: 沟通原则", "section: 沟通原则\n    section: 重复")]) {
     await fs.writeFile(file, value); await assert.rejects(auditEchoMatrix(root), /未核实/);
   }
-  const absolute = path.join(path.dirname(root), "Obsidian/PersonalWiki/规范/样本.md");
+  const absolute = path.join(os.homedir(), "Obsidian/PersonalWiki/规范/样本.md");
   const alias = routes.replace("mappings:\n", `  - article: "${absolute}"\n    allowed_sync_sections: [current]\nmappings:\n`);
   await fs.writeFile(file, alias); assert.match((await auditEchoMatrix(root)).issues.join("\n"), /允许页面重复/);
 });

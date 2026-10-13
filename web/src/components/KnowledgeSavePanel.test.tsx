@@ -12,6 +12,46 @@ import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.j
 import { KnowledgeSaveService, KnowledgeSaveError } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent, listProjectContents } from "../../../packages/core/src/project-content-store.js";
 
+test("章节组件只选真实章节，完整四项预览后单次确认，未授权规范不请求读取", async () => {
+  const original = { ...knowledgeApi }, originalList = projectContentApi.list;
+  const targetPath = "项目/样本/踩坑记录.md", before = "# 踩坑\r\n## 工具\r\n旧\r\n## 后文\r\n尾文";
+  const after = "# 踩坑\n## 工具\n旧\n\n新经验\n## 后文\n尾文";
+  const previews: Parameters<typeof knowledgeApi.previewSave>[0][] = [], sections: Parameters<typeof knowledgeApi.saveSections>[0][] = [];
+  let confirmations = 0;
+  knowledgeApi.status = async () => ({ configured: true, connection: { root: "/fixture/vault", allowedDirectories: ["项目/样本"], enabled: true, readonly: true }, health: { ok: true } });
+  knowledgeApi.list = async () => ({ scanned: 2, truncated: false, entries: [targetPath, "项目/样本/其他.md"].map(value => ({ path: value, name: value.split("/").at(-1)!, type: "file" as const })) });
+  projectContentApi.list = async () => [{ id: "draft", title: "踩坑草稿", kind: "text", status: "draft", path: "/fixture/project/draft.md", tool: "创作会话", timestamp: 1 }];
+  knowledgeApi.saveSections = async input => { sections.push(input); return { ...input, anchors: ["## 工具", "## 后文"] }; };
+  knowledgeApi.previewSave = async input => { previews.push(input); return { previewId: "section-preview", previewHash: "hash", expiresAt: Date.now() + 60000, targetPath, target: targetPath, title: "踩坑草稿", originalContent: before, addedContent: "新经验", content: after, diff: "+新经验", bytes: Buffer.byteLength(after), sha256: "after", sourceSha256: "draft", operation: "section_append", captureType: "pitfall", anchor: input.anchor, version: "fixture" }; };
+  knowledgeApi.confirmSave = async () => { confirmations++; return { status: "saved", path: targetPath, target: targetPath, operation: "section_append", content: after, bytes: Buffer.byteLength(after), sha256: "after" }; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text)!;
+  async function ready(predicate: () => boolean) { for (let n = 0; n < 100; n++) { if (predicate()) return; await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); } assert.fail(host.textContent!); }
+  async function select(label: string, value: string) { await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click()); const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value); assert.ok(option); await act(async () => option.click()); }
+  async function snapshot(name: string) { const dir = path.resolve(".tmp/echo-next-20261013/section-update"); await fs.mkdir(dir, { recursive: true }); await fs.writeFile(path.join(dir, name + ".html"), `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body>${host.innerHTML}</body></html>`); }
+  try {
+    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture" />)); await ready(() => !button("刷新项目草稿与目录").disabled);
+    await select("知识页保存方式", "pitfall"); await select("入库项目草稿", "draft");
+    await act(async () => (host.querySelector('button[aria-label="已有知识页"]') as HTMLButtonElement).click());
+    assert.equal(document.querySelector('[role="option"][data-value="项目/样本/其他.md"]'), null);
+    await act(async () => (document.querySelector(`[role="option"][data-value="${targetPath}"]`) as HTMLButtonElement).click());
+    await ready(() => sections.length === 1 && !button("刷新项目草稿与目录").disabled);
+    assert.equal(button("预览这篇知识页").disabled, true);
+    await select("目标章节", "## 工具"); await act(async () => button("预览这篇知识页").click()); await ready(() => !!host.querySelector('[aria-label="单篇知识页保存预览"]'));
+    assert.deepEqual(previews[0], { projectId: "fixture", contentId: "draft", targetPath, operation: "section_append", captureType: "pitfall", anchor: "## 工具" });
+    assert.equal(host.querySelector('[aria-label="章节追加前原文"]')!.textContent, before); assert.equal(host.querySelector('[aria-label="本次新增内容"]')!.textContent, "新经验");
+    assert.equal(host.querySelector('[aria-label="保存后完整正文"]')!.textContent, after); assert.equal(host.querySelector('[aria-label="章节追加差异"]')!.textContent, "+新经验");
+    await snapshot("preview"); const confirm = button("确认补充这一章节"); await act(async () => { confirm.click(); confirm.click(); }); await ready(() => !!host.querySelector('[aria-label="单篇知识页读回结果"]')); assert.equal(confirmations, 1);
+    assert.match(host.textContent!, /补充选定章节并读回核对/);
+    await select("知识页保存方式", "standard"); await ready(() => !!host.querySelector('[role="alert"]'));
+    assert.match(host.textContent!, /规范\/内容系统总规范.md 不在已授权目录内/); assert.equal(sections.length, 1); assert.equal(button("预览这篇知识页").disabled, true); await snapshot("standard-unauthorized");
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
 test("当前状态区组件：现存目标、完整预览、一次确认、切换隔离和失败不重试", async () => {
   const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
   const oldContent = "# 页面\n\n区外原文\n<!-- current:start -->\n旧状态\n<!-- current:end -->\n尾部保留";

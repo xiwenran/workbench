@@ -13,6 +13,7 @@ import { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding } from "./echo-hook-package.js";
 import { KnowledgeLibrary } from "./knowledge-library.js";
 import { KnowledgeCapturePlan } from "./knowledge-capture-plan.js";
+import { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
 import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import type { ConversationStartInput } from "./conversation-types.js";
 import { GitHubRepositoryService } from "./github-repository-service.js";
@@ -22,6 +23,7 @@ import { createConversationsRouter } from "../../../server/src/routes/conversati
 
 async function captureDraftFixture() {
   const f = await preparationFixture();
+  await f.service.dispose();
   const projectPath = path.join(f.root, "target-project"); await fs.mkdir(projectPath);
   const workbench = { loadSettings: async () => ({}), listProjects: async () => [], getProject: async (id: string) => { if (id !== "target") throw new Error("项目不存在"); return { id, path: projectPath, status: "active" }; } } as unknown as WorkbenchService;
   const makeService = () => new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, workbench, f.options);
@@ -32,6 +34,106 @@ async function captureDraftFixture() {
   const input = { projectId: "target", turnId: turn.id, itemId: "capture-item", expectedTextSha256: createHash("sha256").update(text).digest("hex"), confirmed: true };
   return { ...f, service, makeService, workbench, projectPath, text, turn, input };
 }
+
+const captureSuggestionFixture = { recordType: "operation", title: "会话知识索引", concepts: [{ name: "SQLite", reason: "会话索引用于检索" }] };
+async function sendCaptureSuggestion(f: Pick<Awaited<ReturnType<typeof preparationFixture>>, "fake">, args: unknown = captureSuggestionFixture, overrides: Record<string, unknown> = {}) {
+  const requestId = randomUUID();
+  f.fake.emit("event", { method: "item/tool/call", requestId, connectionNonce: "fixture-connection", params: { threadId: "thread-1", turnId: "turn-2", callId: "suggestion-call", tool: "suggest_capture_record", arguments: args, ...overrides } });
+  for (let index = 0; index < 100 && !f.fake.responses.some(value => value.requestId === requestId); index++) await new Promise(resolve => setTimeout(resolve, 2));
+  const response = f.fake.responses.find(value => value.requestId === requestId); assert.ok(response, "原生工具请求应有回执"); return response.result;
+}
+test("capture AI结构化建议：新会话工具、真实动态请求与成功回合绑定，GET建议与人工修订原CLI", async () => {
+  const f = await captureDraftFixture();
+  const started = await f.service.read("thread-1");
+  assert.equal(started.link?.preparation?.captureSuggestionTools, 1);
+  const declared = f.fake.calls.find(value => value.method === "thread/start")!.params.dynamicTools as { name: string }[];
+  assert.ok(declared.some(value => value.name === "suggest_capture_record"));
+  f.fake.pageTurns = [];
+  await f.service.startTurn("thread-1", { text: "记录正文" });
+  assert.equal((await sendCaptureSuggestion(f)).success, true);
+  f.turn.id = "turn-2"; f.fake.pageTurns = [{ id: "older", status: "completed", items: [] }, f.turn];
+  const identity = { turnId: "turn-2", itemId: "capture-item", expectedTextSha256: f.input.expectedTextSha256 };
+  await assert.rejects(f.service.readCaptureSuggestion("thread-1", identity), /仍在生成/);
+  f.fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: "turn-2", status: "completed" } } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const app = createConversationsRouter(f.service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  const url = `http://localhost:3722/conversations/thread-1/capture-suggestion?${new URLSearchParams(identity)}`;
+  assert.equal((await app.request(url)).status, 401);
+  const response = await app.request(url, { headers: { "X-Tuyan-Session": "fixture-token" } }); assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).suggestion, captureSuggestionFixture);
+  const rebuilt = f.makeService(); assert.deepEqual((await rebuilt.readCaptureSuggestion("thread-1", identity)).suggestion, captureSuggestionFixture);
+  (f.options as ConversationServiceOptions).knowledgeCapturePlan = new KnowledgeCapturePlan(f.appData, f.options.knowledgeLibrary!);
+  const planned = await f.service.prepareCapturePlan("thread-1", { projectId: "target", ...identity, recordType: "method", title: "人工修订标题", candidatePaths: [], concepts: [{ name: "修订概念", reason: "人工确认的内容" }] });
+  assert.deepEqual(planned.plan.concepts, [{ name: "修订概念", reason: "人工确认的内容", source: "model" }]);
+  const saved = await f.service.saveCaptureDraft("thread-1", { ...f.input, ...identity, planId: planned.planId });
+  const draft = await getProjectContent(f.projectPath, saved.contentId);
+  assert.ok(draft.text!.includes(f.text.trim())); assert.ok(draft.text!.includes("核心概念：修订概念")); assert.equal(draft.item.title, "人工修订标题");
+  f.fake.connectionNonce = "changed";
+  assert.deepEqual(await rebuilt.readCaptureSuggestion("thread-1", identity), { suggestion: null });
+});
+
+test("capture AI建议拒绝错误字段、归属、旧回合、错连接和直接客户端调用；失败回合不预填", async () => {
+  const f = await preparationFixture(); await f.service.start(f.input); await f.service.startTurn("thread-1", { text: "记录" });
+  for (const extra of ["path", "text", "command", "operation", "source"]) assert.equal((await sendCaptureSuggestion(f, { ...captureSuggestionFixture, [extra]: "不应接受" })).success, false);
+  for (const invalid of [{ ...captureSuggestionFixture, recordType: "profile" }, { ...captureSuggestionFixture, concepts: [{ name: "SQLite", reason: "理由", source: "model" }] }, { ...captureSuggestionFixture, concepts: [] }, { ...captureSuggestionFixture, title: "" }]) assert.equal((await sendCaptureSuggestion(f, invalid)).success, false);
+  for (const wrong of [{ threadId: "other" }, { turnId: "older" }, { callId: "" }]) assert.equal((await sendCaptureSuggestion(f, captureSuggestionFixture, wrong)).success, false);
+  f.fake.connectionNonce = "changed"; assert.equal((await sendCaptureSuggestion(f)).success, false); f.fake.connectionNonce = "fixture-connection";
+  await assert.rejects(f.service.runTool("thread-1", "suggest_capture_record", captureSuggestionFixture), /动态请求/);
+  assert.equal((await sendCaptureSuggestion(f)).success, true);
+  f.fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: "turn-2", status: "failed" } } });
+  await new Promise(resolve => setTimeout(resolve, 15));
+  const links = JSON.parse(await fs.readFile(path.join(f.appData, "codex-managed-conversation-links.json"), "utf8")); assert.equal(links[0].captureSuggestion, undefined);
+  assert.equal((await sendCaptureSuggestion(f)).success, false);
+});
+
+test("capture AI建议旧会话与intake/ingest均无能力，续接不伪造新工具", async () => {
+  for (const build of [intakeConversationFixture, ingestConversationFixture]) {
+    const f = await build(); const started = await f.service.start(f.input); await f.service.startTurn("thread-1", { text: "继续" });
+    assert.equal(started.link.preparation!.captureSuggestionTools, undefined);
+    const tools = f.fake.calls.find(value => value.method === "thread/start")!.params.dynamicTools as { name: string }[];
+    assert.equal(tools.some(value => value.name === "suggest_capture_record"), false);
+    assert.equal((await sendCaptureSuggestion(f)).success, false);
+  }
+  const f = await preparationFixture(); await f.service.start(f.input); await f.service.dispose();
+  const file = path.join(f.appData, "codex-managed-conversation-links.json"); const links = JSON.parse(await fs.readFile(file, "utf8")); delete links[0].preparation.captureSuggestionTools; await fs.writeFile(file, JSON.stringify(links));
+  const old = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options); await old.startTurn("thread-1", { text: "旧会话继续" });
+  const response = await sendCaptureSuggestion(f); assert.equal(response.success, false);
+  assert.ok(f.fake.calls.filter(value => value.method === "thread/resume").every(value => value.params.dynamicTools === undefined));
+});
+
+test("capture 当前读取原生工具：仅新能力所属回合，原CLI current/section/unknown与授权拒绝", async () => {
+  const f = await preparationFixture(); await f.service.dispose();
+  const reader = new KnowledgeCurrentReader(f.library, f.appData);
+  const service = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, { ...f.options, knowledgeCurrentReader: reader });
+  await fs.writeFile(path.join(f.root, "vault", "allowed", "sample.md"), '# 页面\n历史不应返回\n<!-- sync:start section="current" -->\n当前内容\n<!-- sync:end -->\n## 指定章节\n指定内容\n## 历史\n历史尾部');
+  const started = await service.start(f.input); assert.equal(started.link.preparation!.currentReadTools, 1);
+  assert.ok((f.fake.calls.find(value => value.method === "thread/start")!.params.dynamicTools as { name: string }[]).some(value => value.name === "knowledge_read_current"));
+  await service.startTurn("thread-1", { text: "只读当前" });
+  const call = (args: unknown, overrides: Record<string, unknown> = {}) => sendCaptureSuggestion(f, args, { tool: "knowledge_read_current", ...overrides });
+  const current = await call({ path: "allowed/sample.md" }); assert.equal(current.success, true);
+  const result = JSON.parse((current.contentItems as { text: string }[])[0].text);
+  assert.equal(result.status, "ok"); assert.equal(result.source_path, "allowed/sample.md"); assert.match(result.content, /当前内容/); assert.doesNotMatch(result.content, /历史/);
+  const section = await call({ path: "allowed/sample.md", section: "指定章节" }); assert.equal(section.success, true); assert.match((section.contentItems as { text: string }[])[0].text, /指定内容/);
+  const unknown = await call({ path: "allowed/sample.md", zone: "缺失" }); const absent = JSON.parse((unknown.contentItems as { text: string }[])[0].text); assert.equal(absent.status, "unknown"); assert.equal(absent.content, "");
+  for (const args of [{ path: "excluded/sample.md" }, { path: "allowed/sample.md", section: "指定章节", roadmap: true }, { path: "allowed/sample.md", file: "非法" }]) assert.equal((await call(args)).success, false);
+  for (const override of [{ threadId: "other" }, { turnId: "old" }, { callId: "" }]) assert.equal((await call({ path: "allowed/sample.md" }, override)).success, false);
+  f.fake.connectionNonce = "changed"; assert.equal((await call({ path: "allowed/sample.md" })).success, false); f.fake.connectionNonce = "fixture-connection";
+  await assert.rejects(service.runTool("thread-1", "knowledge_read_current", { path: "allowed/sample.md" }), /动态请求/);
+  assert.match(String((await service.runTool("thread-1", "knowledge_read", { path: "allowed/sample.md" })).content), /历史不应返回/);
+});
+
+test("capture 当前读取不补旧会话，也不扩大intake/ingest参考边界", async () => {
+  for (const build of [intakeConversationFixture, ingestConversationFixture]) {
+    const f = await build(); const options: ConversationServiceOptions = f.options; options.knowledgeCurrentReader = new KnowledgeCurrentReader(f.library, f.appData);
+    const started = await f.service.start(f.input); assert.equal(started.link.preparation!.currentReadTools, undefined);
+    await f.service.startTurn("thread-1", { text: "继续" });
+    assert.equal((await sendCaptureSuggestion(f, { path: "allowed/sample.md" }, { tool: "knowledge_read_current" })).success, false);
+  }
+  const f = await preparationFixture(); await f.service.start(f.input); await f.service.dispose();
+  const old = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, { ...f.options, knowledgeCurrentReader: new KnowledgeCurrentReader(f.library, f.appData) });
+  await old.startTurn("thread-1", { text: "旧会话继续" });
+  assert.equal((await sendCaptureSuggestion(f, { path: "allowed/sample.md" }, { tool: "knowledge_read_current" })).success, false);
+});
 
 test("capture plan 路由严格绑定完成稿、原 CLI 来源与候选，确认后交接原 draft，旧保存仍可用", async () => {
   const f = await captureDraftFixture();
@@ -343,6 +445,7 @@ test("普通目录失效可见且拒绝启动与技能读取，登记格式和�
 });
 
 class FakeClient extends EventEmitter {
+  connectionNonce = "fixture-connection";
   calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   status = "completed";
   cwd = "/tmp";

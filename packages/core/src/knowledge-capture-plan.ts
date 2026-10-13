@@ -12,7 +12,15 @@ export interface CapturePlan {
   concepts: { name: string; reason: string; source: string }[];
   related_pages: { path: string; title: string; score: number; reason: string }[]; next_step: string;
 }
-export interface CapturePlanPreview { planId: string; plan: CapturePlan; candidatePaths: string[]; source: "词频降级"; suggestedDirectory?: string; suggestedName?: string }
+export interface CapturePlanPreview { planId: string; plan: CapturePlan; candidatePaths: string[]; source: "词频降级" | "确认概念"; suggestedDirectory?: string; suggestedName?: string }
+export function captureConfirmedConcepts(value: unknown): { name: string; reason: string }[] {
+  if (!Array.isArray(value) || value.length > 8) throw new Error("概念需为最多 8 项的名称与理由");
+  const names = new Set<string>();
+  return value.map(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).sort().join(",") !== "name,reason" || typeof item.name !== "string" || !item.name.trim() || item.name.length > 80 || typeof item.reason !== "string" || !item.reason.trim() || item.reason.length > 240 || /[\x00-\x1f\x7f]/.test(item.name + item.reason) || names.has(item.name.trim())) throw new Error("每项概念需为唯一名称与简短理由，不接受来源或其他字段");
+    names.add(item.name.trim()); return { name: item.name.trim(), reason: item.reason.trim() };
+  });
+}
 interface PlanCase { root: string; python: string; text: string; plan: CapturePlan; connection: KnowledgeConnection; candidates: { path: string; content: string }[]; createdAt: number; files: Map<string, string>; preview: CapturePlanPreview }
 const sha = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 export function captureSuggestedName(title: string): string | undefined {
@@ -55,7 +63,7 @@ export class KnowledgeCapturePlan {
     if (value) { await this.removeRoot(value.root); this.cases.delete(planId); clearTimeout(this.timers.get(planId)); this.timers.delete(planId); }
   }
   async close() { for (const id of this.cases.keys()) await this.release(id); }
-  async prepare(text: string, connection: KnowledgeConnection, input: { recordType: string; title: string; candidatePaths: string[]; planCategory?: string }): Promise<CapturePlanPreview> {
+  async prepare(text: string, connection: KnowledgeConnection, input: { recordType: string; title: string; candidatePaths: string[]; planCategory?: string; concepts?: { name: string; reason: string }[] }): Promise<CapturePlanPreview> {
     if (this.cleanupError) throw this.cleanupError;
     for (const [id, value] of this.cases) if (Date.now() - value.createdAt > 10 * 60 * 1000) await this.release(id);
     if (this.cases.size + this.pending >= 32) throw new Error("捕获预览数量已满，请完成或取消已有预览");
@@ -63,7 +71,8 @@ export class KnowledgeCapturePlan {
     try { return await this.create(text, connection, input); }
     finally { this.pending--; }
   }
-  private async create(text: string, connection: KnowledgeConnection, input: { recordType: string; title: string; candidatePaths: string[]; planCategory?: string }): Promise<CapturePlanPreview> {
+  private async create(text: string, connection: KnowledgeConnection, input: { recordType: string; title: string; candidatePaths: string[]; planCategory?: string; concepts?: { name: string; reason: string }[] }): Promise<CapturePlanPreview> {
+    const concepts = input.concepts === undefined ? [] : captureConfirmedConcepts(input.concepts);
     if (!CAPTURE_PLAN_TYPES.includes(input.recordType as typeof CAPTURE_PLAN_TYPES[number]) || typeof input.title !== "string" || !input.title.trim() || input.title.length > 120 || !Array.isArray(input.candidatePaths) || input.candidatePaths.length > 8 || input.candidatePaths.some(value => typeof value !== "string") || new Set(input.candidatePaths).size !== input.candidatePaths.length || Buffer.byteLength(text) > 1024 * 1024) throw new Error("请选择原计划支持的记录类型、标题与最多 8 个候选页");
     if (input.recordType === "plan" && !["engineering_project", "content_product", "content_archive", "idea_or_decision", "historical_archive"].includes(input.planCategory ?? "")) throw new Error("请选择方案分类");
     await this.library.assertConnection(connection);
@@ -91,15 +100,16 @@ export class KnowledgeCapturePlan {
     await fs.mkdir(path.join(root, "mirror"));
     for (const page of candidates) await write(`mirror/${page.path}`, page.content);
     await write("content.md", text);
-    const raw = await this.execute(python, [path.join(root, "scripts/obsidian_capture/capture.py"), "plan", "--vault", path.join(root, "mirror"), "--input", path.join(root, "content.md"), "--format", "json", "--type", input.recordType, "--title", input.title, ...(input.recordType === "plan" ? ["--plan-category", input.planCategory!] : [])], root);
+    if (concepts.length) await write("concepts.json", JSON.stringify(concepts));
+    const raw = await this.execute(python, [path.join(root, "scripts/obsidian_capture/capture.py"), "plan", "--vault", path.join(root, "mirror"), "--input", path.join(root, "content.md"), "--format", "json", "--type", input.recordType, "--title", input.title, ...(concepts.length ? ["--concepts-json", path.join(root, "concepts.json")] : []), ...(input.recordType === "plan" ? ["--plan-category", input.planCategory!] : [])], root);
     const plan = JSON.parse(raw) as CapturePlan;
-    if (plan.record_type !== input.recordType || plan.title !== input.title || typeof plan.target_dir !== "string" || !Array.isArray(plan.concepts) || !Array.isArray(plan.related_pages) || plan.related_pages.some(page => !candidates.some(candidate => candidate.path === page.path)) || plan.concepts.some(concept => typeof concept.name !== "string" || typeof concept.reason !== "string" || concept.source !== "fallback")) throw new Error("原捕获计划输出不符合契约");
+    if (plan.record_type !== input.recordType || plan.title !== input.title || typeof plan.target_dir !== "string" || !Array.isArray(plan.concepts) || !Array.isArray(plan.related_pages) || plan.related_pages.some(page => !candidates.some(candidate => candidate.path === page.path)) || plan.concepts.some(concept => typeof concept.name !== "string" || typeof concept.reason !== "string" || concept.source !== (concepts.length ? "model" : "fallback") ) || concepts.length && JSON.stringify(plan.concepts.map(({ name, reason }) => ({ name, reason }))) !== JSON.stringify(concepts)) throw new Error("原捕获计划输出不符合契约");
     await write("plan.json", raw);
     const allowed = connection.allowedDirectories.some(dir => dir === "." || plan.target_dir === dir || plan.target_dir.startsWith(`${dir}/`));
     let suggestedDirectory: string | undefined;
     if (allowed) { try { await this.library.list(plan.target_dir, connection); suggestedDirectory = plan.target_dir; } catch (error) { if (!(error instanceof Error) || !("code" in error) || error.code !== "PATH_MISSING") throw error; } }
     const planId = randomUUID();
-    const preview: CapturePlanPreview = { planId, plan, candidatePaths: candidates.map(page => page.path), source: "词频降级", suggestedDirectory, suggestedName: captureSuggestedName(plan.title) };
+    const preview: CapturePlanPreview = { planId, plan, candidatePaths: candidates.map(page => page.path), source: concepts.length ? "确认概念" : "词频降级", suggestedDirectory, suggestedName: captureSuggestedName(plan.title) };
     const value: PlanCase = { root, python, text, plan, connection, candidates, createdAt: Date.now(), files, preview };
     await this.assert(value);
     this.cases.set(planId, value);

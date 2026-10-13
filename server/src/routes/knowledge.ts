@@ -74,6 +74,11 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     if (Object.keys(c.req.query()).sort().join(",") !== "projectId,runId") throw new KnowledgeIngestError("结果读取只接受项目与运行引用", "INVALID_INGEST_REQUEST");
     return c.json(await ingest.get({ projectId: c.req.query("projectId"), runId: c.req.query("runId") }));
   }));
+  app.get("/knowledge/save/sections", checked(async (c) => {
+    if (!saver) throw new KnowledgeSaveError("知识页保存服务不可用", "SAVE_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).sort().join(",") !== "captureType,targetPath") throw new KnowledgeSaveError("章节读取只接受记录类型与目标路径", "INVALID_SAVE_REQUEST");
+    return c.json(await saver.sections({ targetPath: c.req.query("targetPath"), captureType: c.req.query("captureType") }));
+  }));
   for (const operation of ["preview", "confirm"] as const) app.post(`/knowledge/save/${operation}`, checked(async (c) => {
     if (!saver) throw new KnowledgeSaveError("知识页保存服务不可用", "SAVE_UNAVAILABLE", 500);
     if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("保存不接受额外路径或范围参数", "INVALID_SAVE_REQUEST");

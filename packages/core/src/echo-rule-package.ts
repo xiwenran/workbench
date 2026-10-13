@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { auditEchoMatrix } from "./echo-matrix-audit.js";
+import { checkEchoKnowledgeTargets } from "./echo-knowledge-target-check.js";
+import type { KnowledgeLibrary } from "./knowledge-library.js";
+import type { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
 
 export type EchoRuleScope = "common-kernel" | "codex-rules";
 export type EchoBinding =
@@ -160,8 +163,12 @@ export class EchoRulePackageManager {
     if (!afterCodex.equals(codex) || !afterClaude.equals(claude)) fail("双端规则核对期间来源变化");
     return { consistent: codexKernel.equals(claudeKernel), codexSha256: sha(codex), claudeSha256: sha(claude), commonKernelSha256: sha(codexKernel) };
   }
-  async checkMatrix() {
-    try { return await auditEchoMatrix(this.#root); }
+  async checkMatrix(targets?: { library: KnowledgeLibrary; reader: KnowledgeCurrentReader }) {
+    try {
+      const matrix = await auditEchoMatrix(this.#root);
+      if (targets) matrix.targetCheck = await checkEchoKnowledgeTargets(matrix, targets.library, targets.reader, () => auditEchoMatrix(this.#root));
+      return matrix;
+    }
     catch (error) { fail(error instanceof Error ? error.message : "规则矩阵未核实"); }
   }
   setEnabled(enabled: boolean): Promise<EchoRuleStatus> { return this.#serialize(async () => {

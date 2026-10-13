@@ -53,6 +53,10 @@ test("任务规则只展示产品状态，保留显式更新、开关、规则�
     assert.equal(calls.at(-1), `package:${hash}`); assert.equal(host.querySelector('code')?.textContent, pack.commonKernel);
     assert.equal(host.querySelector('script'), null); assert.equal(host.querySelector('textarea'), null); noInternals();
     await act(async () => button("检查更新").click()); assert.match(host.textContent!, /发现规则更新/); noInternals();
+    for (const [state, reason, expected] of [["unavailable", "no_authorized_targets", /没有交集.*未读取/], ["partial", "partial_authorization", /已核验 1.*1 个区块未授权.*不代表.*已同步/], ["attention", "target_structure_failed", /缺失、重复或不可读取/]] as const) {
+      echoApi.checkMatrix = async () => ({ state: "passed", checkedRules: 1, issues: [], sources: [], coverage: "matrix-validation", targetCheck: { state, reason, authorized: 1, unauthorized: 1, checked: 1, sourceFingerprint: "a".repeat(64), targets: [] } });
+      await act(async () => button("检查更新").click()); assert.match(host.textContent!, expected); noInternals();
+    }
     assert.equal(calls.filter(item => item === "read").length, 1);
     await toggle(rulesToggle(), true); await toggle(rulesToggle(), false); assert.ok(calls.includes('enabled:true') && calls.includes('enabled:false'));
     readFailure = true; await act(async () => button("更新规则").click());

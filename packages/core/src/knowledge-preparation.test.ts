@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preparationConfig, ingestInstructions } from "./knowledge-preparation.js";
+import { preparationConfig, ingestInstructions, preparationInstructions, CAPTURE_SUGGESTION_TOOL, captureRecordSuggestion, KNOWLEDGE_CURRENT_READ_TOOL } from "./knowledge-preparation.js";
 import { KnowledgeIngestService } from "./knowledge-ingest-service.js";
 import type { KnowledgeIngestContext, KnowledgeIngestStoredRun, KnowledgeIngestSuggestion } from "./knowledge-ingest-types.js";
 
@@ -12,6 +12,24 @@ test("关闭精确声明MCP/plugin且保留Echo hooks，无法判断元数据时
   assert.equal(config["features.hooks"], undefined);
   assert.equal(config["features.codex_hooks"], undefined);
   assert.throws(() => preparationConfig({ plugins: [] }), /工具边界/);
+});
+
+test("capture AI建议schema与原流程说明只在能力登记后可用，参数不含路径正文来源", () => {
+  assert.deepEqual(Object.keys(CAPTURE_SUGGESTION_TOOL.inputSchema.properties).sort(), ["concepts", "planCategory", "recordType", "title"]);
+  const input = { recordType: "plan", title: "完整方案", planCategory: "engineering_project", concepts: [{ name: "结构化建议", reason: "保留人工确认" }] };
+  assert.deepEqual(captureRecordSuggestion(input), input);
+  assert.throws(() => captureRecordSuggestion({ ...input, path: "目标.md" }), /只接受/);
+  const binding = { captureSuggestionTools: 1, rule: { path: "fixture-skill", sha256: "a".repeat(64) }, companion: { path: "fixture-writing", sha256: "b".repeat(64), bytes: 1 } } as import("./conversation-types.js").KnowledgePreparationBinding;
+  assert.match(preparationInstructions(binding, "原规则", "写作规则"), /suggest_capture_record/);
+  assert.doesNotMatch(preparationInstructions({ ...binding, captureSuggestionTools: undefined }, "原规则", "写作规则"), /suggest_capture_record/);
+});
+
+test("capture 当前读取说明只随能力登记，默认current与互斥选择，无unknown全文回退", () => {
+  assert.deepEqual(Object.keys(KNOWLEDGE_CURRENT_READ_TOOL.inputSchema.properties).sort(), ["path", "roadmap", "section", "zone"]);
+  const binding = { currentReadTools: 1, rule: { path: "fixture-skill", sha256: "a".repeat(64) }, companion: { path: "fixture-writing", sha256: "b".repeat(64), bytes: 1 } } as import("./conversation-types.js").KnowledgePreparationBinding;
+  const instructions = preparationInstructions(binding, "规则", "写作");
+  assert.match(instructions, /优先调用 knowledge_read_current/); assert.match(instructions, /默认读取current/); assert.match(instructions, /zone、section、roadmap:true三选一/); assert.match(instructions, /不改为全文读取/);
+  assert.doesNotMatch(preparationInstructions({ ...binding, currentReadTools: undefined }, "规则", "写作"), /knowledge_read_current/);
 });
 
 test("宿主建议prompt合同直接通过核心parsePlan，输入与输出使用同一inboxSha256字段", () => {

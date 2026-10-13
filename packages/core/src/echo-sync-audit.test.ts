@@ -7,6 +7,23 @@ import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import type { CodexTurn } from "./conversation-types.js";
 const healthy = async () => ({ kernelConsistent: true, ruleSourceChanged: false, hookSourceChanged: false });
 const turn = (id: string, text: string): CodexTurn => ({ id, status: "completed", items: [{ id: "change", type: "fileChange", status: "completed", changes: [{ path: "/fixture/AGENTS.md" }] }, { id: "final", type: "agentMessage", phase: "final_answer", text }] });
+test("目标核验摘要进入新回合，旧回合记录原样保存且不报告已同步", async () => {
+  const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-target-check-20261013-audit-")));
+  const service = new EchoSyncAuditService(data);
+  const old = await service.audit("old", turn("old-turn", "Obsidian：不涉及\nGitHub：已推送"), healthy);
+  for (const state of ["passed", "partial", "unavailable", "attention"] as const) {
+    const result = await service.audit(state, turn(state, "Obsidian：未同步\nGitHub：不涉及"), async () => ({ ...await healthy(), matrix: {
+      state: "passed", checkedRules: 1, issues: [], routeConfig: { state: "passed", mappings: 1, targetVerification: "not_checked" },
+      targetCheck: { state, reason: state === "unavailable" ? "no_authorized_targets" : state === "attention" ? "target_structure_failed" : "structure_verified", authorized: 1, unauthorized: state === "partial" ? 1 : 0, checked: state === "unavailable" ? 0 : 1, sourceFingerprint: "a".repeat(64), targets: [] }
+    } }));
+    const row = result.checks.find(check => check.id === "knowledge-route-config")!;
+    assert.equal(row.state, state === "partial" ? "attention" : state);
+    if (state === "unavailable") assert.match(row.detail, /没有交集.*未读取/);
+    if (state === "passed" || state === "partial") assert.match(row.detail, /不代表.*已同步/);
+    assert.deepEqual(await new EchoSyncAuditService(data).read(state), result);
+  }
+  assert.deepEqual(await new EchoSyncAuditService(data).read("old"), old);
+});
 test("规则边界差异进入回合收尾且重开保持，不授予写入权限", async () => {
   const data = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-policy-closeout-")));
   const result = await new EchoSyncAuditService(data).audit("own", turn("policy", "Obsidian：不涉及\nGitHub：已推送"), async () => ({ ...await healthy(), matrix: { state: "attention", checkedRules: 1, issues: ["授权声明缺项"], policyChecks: [{ state: "passed" }, { state: "attention" }] } }));

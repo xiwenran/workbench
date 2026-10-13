@@ -122,6 +122,7 @@ test("记录会话只保存已展示完整终稿，冻结目标项目且迟到�
   const planned: Parameters<typeof conversationApi.prepareCapturePlan>[1][] = [];
   conversationApi.prepareCapturePlan = async (_id, input) => { planned.push(input); return { planId: "plan-fixture", plan: { record_type: "operation", title: "知识记录", target_dir: "操作", concepts: [{ name: "概念", reason: "[降级]关键词", source: "fallback" }], related_pages: [], next_step: "确认" }, candidatePaths: [], source: "词频降级" }; };
   conversationApi.cancelCapturePlan = async () => ({ cancelled: true });
+  conversationApi.readCaptureSuggestion = async () => ({ suggestion: null });
   knowledgeApi.previewSave = async () => assert.fail("不能自动预览知识库写入");
   knowledgeApi.confirmSave = async () => assert.fail("不能自动写入知识库");
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
@@ -148,6 +149,23 @@ test("记录会话只保存已展示完整终稿，冻结目标项目且迟到�
     await act(async () => confirm.click());
     assert.equal((saved[2] as { planId: string }).planId, "plan-fixture");
     await act(async () => resolveSave!({ requestId: "planned-result", projectId: "target", contentId: "planned-result", createdAt: Date.now() }));
+    conversationApi.readCaptureSuggestion = async () => ({ suggestion: { recordType: "method", title: "AI分类标题", concepts: [{ name: "AI概念", reason: "语义理由" }] } });
+    await act(async () => root.render(render("target", "suggested"))); await open();
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="知识记录标题"]')!.value, "AI分类标题");
+    assert.equal(host.querySelector('[aria-label="知识记录类型"]')!.getAttribute("value"), "method");
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="概念名称 1"]')!.value, "AI概念");
+    assert.match(host.textContent!, /AI 已提供分类/);
+    const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    for (const [label, value] of [["知识记录标题", "人工标题"], ["概念名称 1", "人工概念"], ["概念理由 1", "人工理由"]]) {
+      const field = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+      await act(async () => { inputSetter.call(field, value); field.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    }
+    await act(async () => [...host.querySelectorAll("button")].find(node => node.textContent === "生成分类与关联预览")!.click());
+    assert.equal(planned[1]!.title, "人工标题"); assert.equal(planned[1]!.recordType, "method");
+    assert.deepEqual(planned[1]!.concepts, [{ name: "人工概念", reason: "人工理由" }]);
+    await act(async () => [...host.querySelectorAll(".conversation__preview header button")][0]!.click()); await open();
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="知识记录标题"]')!.value, "人工标题");
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="概念名称 1"]')!.value, "人工概念");
     status = "failed"; await act(async () => root.render(render("target", "failed"))); await open(); assert.equal(button().disabled, true);
     status = "completed"; phase = "commentary"; await act(async () => root.render(render("target", "commentary"))); await open(); assert.equal(button().disabled, true);
     assert.equal(saved.length, 3);

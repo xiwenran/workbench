@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { EchoRulePackage, EchoRuleStatus } from "@core/echo-rule-package.js";
-import { echoApi, type EchoHookPackageStatus } from "../lib/echo-api.js";
+import { echoApi, describeEchoTargetCheck, type EchoHookPackageStatus } from "../lib/echo-api.js";
+import type { EchoKnowledgeTargetCheck } from "@core/echo-knowledge-target-check.js";
 
 export function EchoRulePanel() {
   const [status, setStatus] = useState<EchoRuleStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [checked, setChecked] = useState<{ changed: boolean; attention: boolean; hooksChanged: boolean } | null>(null);
+  const [checked, setChecked] = useState<{ changed: boolean; attention: boolean; hooksChanged: boolean; target?: EchoKnowledgeTargetCheck } | null>(null);
   const [pack, setPack] = useState<EchoRulePackage | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [hookStatus, setHookStatus] = useState<EchoHookPackageStatus | null>(null);
@@ -54,14 +55,15 @@ export function EchoRulePanel() {
         })}>{snapshot ? "更新规则" : "准备规则"}</button>
         <button type="button" className="ghost-button" disabled={busy || hookBusy} onClick={() => void run(async () => {
           setChecked(null);
-          const [source, sync, hooks] = await Promise.all([echoApi.checkSource(), echoApi.checkSynchronization(), hookStatus?.selectedSha256 ? echoApi.checkHookSource() : Promise.resolve(null), echoApi.checkMatrix()]);
-          setChecked({ changed: source.changed, attention: !sync.consistent, hooksChanged: Boolean(hooks?.changed) });
+          const [source, sync, hooks, matrix] = await Promise.all([echoApi.checkSource(), echoApi.checkSynchronization(), hookStatus?.selectedSha256 ? echoApi.checkHookSource() : Promise.resolve(null), echoApi.checkMatrix()]);
+          setChecked({ changed: source.changed, attention: !sync.consistent || matrix.state !== "passed", hooksChanged: Boolean(hooks?.changed), target: matrix.targetCheck });
         })}>检查更新</button>
       </div>
       {checked && <div className="echo-rule-panel__source-check" role="status">
         <p>{checked.changed ? "发现规则更新，可更新后用于新会话。" : "规则已是当前版本。"}</p>
         {checked.attention && <p>规则来源尚未一致，当前版本保持不变。</p>}
         {checked.hooksChanged && <p>操作检查的来源有变化，可重新准备检查。</p>}
+        <p>{checked.target ? describeEchoTargetCheck(checked.target) : "目标区块未核验。"}</p>
       </div>}
       <p className="muted">准备、更新和开关仅影响新会话，已有会话保留原版本。</p>
       {snapshot && <details className="echo-rule-panel__content" open={expanded} onToggle={event => {

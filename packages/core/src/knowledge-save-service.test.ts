@@ -9,8 +9,8 @@ import { saveProjectTextContent } from "./project-content-store.js";
 import { KnowledgeSaveService, KnowledgeSaveError, KNOWLEDGE_SAVE_TTL_MS } from "./knowledge-save-service.js";
 import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES, type CurrentCaptureCase } from "./knowledge-current-capture.js";
 
-async function currentFixture() {
-  const f = await fixture(); const echo = path.join(f.temp, "echo");
+async function currentFixture(prefix?: string) {
+  const f = await fixture(prefix); const echo = path.join(f.temp, "echo");
   for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) { const target = path.join(echo, relative); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), target); }
   const file = path.join(f.root, f.input.targetPath);
   const before = '# 页\r\n区外前文\r\n<!-- sync:start section="current" -->\r\n旧状态\r\n<!-- sync:end -->\r\n区外后文无末换行';
@@ -120,8 +120,8 @@ test("current 父路径在guard后换位或软链，fd桥只更新原目录对�
   }
 });
 
-async function fixture() {
-  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-save-")));
+async function fixture(prefix = "tuyan-knowledge-save-") {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
   const root = path.join(temp, "vault"); const project = path.join(temp, "project"); const appData = path.join(temp, "app");
   await fs.mkdir(path.join(root, "项目", "样本"), { recursive: true }); await fs.mkdir(project);
   const item = await saveProjectTextContent(project, { title: "合成知识草稿", text: "\n# 合成知识\n\n完整正文。\n" + "保留这段内容。".repeat(800) + "\n尾部标记 SYNTHETIC_END\n" });
@@ -134,6 +134,67 @@ async function fixture() {
 }
 const confirmation = (preview: Awaited<ReturnType<KnowledgeSaveService["preview"]>>) => ({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true as const });
 const code = (expected: string) => (error: unknown) => !!error && typeof error === "object" && (error as { code: string }).code === expected;
+
+async function sectionFixture() {
+  const f = await currentFixture("echo-section-update-20261013-"); const targetPath = "项目/样本/踩坑记录.md";
+  const file = path.join(f.root, targetPath); const before = "# 踩坑记录\r\n## 工具接入\r\n旧内容\r\n## 后续\r\n尾文\r\n";
+  await fs.writeFile(file, before);
+  return { ...f, file, before, input: { ...f.input, targetPath, operation: "section_append" as const, captureType: "pitfall" as const, anchor: "## 工具接入" } };
+}
+
+test("章节保存固定类型目标、授权章节清单、原 CLI 完整预览与单次确认", async () => {
+  const f = await sectionFixture();
+  assert.deepEqual(await f.service.sections({ targetPath: f.input.targetPath, captureType: "pitfall" }), { targetPath: f.input.targetPath, captureType: "pitfall", anchors: ["# 踩坑记录", "## 工具接入", "## 后续"] });
+  const p = await f.service.preview(f.input);
+  assert.equal(p.originalContent, f.before); assert.equal(p.anchor, f.input.anchor); assert.equal(p.captureType, "pitfall");
+  assert.ok(p.content.indexOf("SYNTHETIC_END") < p.content.indexOf("## 后续")); assert.equal(p.content.includes("\r"), false);
+  assert.equal(await fs.readFile(f.file, "utf8"), f.before);
+  const result = await f.service.confirm(confirmation(p)); assert.equal(result.operation, "section_append"); assert.deepEqual(await fs.readFile(f.file), Buffer.from(p.content));
+  await assert.rejects(f.service.confirm(confirmation(p)), code("PREVIEW_UNAVAILABLE"));
+});
+
+test("章节保存拒绝类型目标不符、越权、伪章节、正文协议注入和变化后重复确认", async () => {
+  const f = await sectionFixture();
+  await assert.rejects(f.service.preview({ ...f.input, targetPath: "项目/样本/知识页.md" }), code("SECTION_TARGET_INVALID"));
+  await assert.rejects(f.service.preview({ ...f.input, captureType: "profile" }), code("SECTION_TARGET_INVALID"));
+  await assert.rejects(f.service.sections({ targetPath: "规范/内容系统总规范.md", captureType: "standard" }), code("SECTION_TARGET_UNAUTHORIZED"));
+  await assert.rejects(f.service.preview({ ...f.input, captureType: "standard", targetPath: "规范/内容系统总规范.md" }), code("SECTION_TARGET_UNAUTHORIZED"));
+  await assert.rejects(f.service.preview({ ...f.input, anchor: "## 不存在" }), code("SECTION_ANCHOR_INVALID"));
+  for (const field of ["content", "protocol", "operationCommand"]) await assert.rejects(f.service.preview({ ...f.input, [field]: "注入" }), code("INVALID_SAVE_REQUEST"));
+  for (const mutation of ["target", "draft"] as const) {
+    const x = await sectionFixture(); const p = await x.service.preview(x.input);
+    await fs.appendFile(mutation === "target" ? x.file : x.item.path, "外部变化");
+    await assert.rejects(x.service.confirm(confirmation(p)), code(mutation === "target" ? "TARGET_CHANGED" : "SOURCE_CHANGED"));
+    await assert.rejects(x.service.confirm(confirmation(p)), code("PREVIEW_UNAVAILABLE"));
+    assert.equal(await fs.readFile(x.file, "utf8"), x.before + (mutation === "target" ? "外部变化" : ""));
+  }
+  await fs.writeFile(f.file, "## 重复\n旧\n## 重复\n尾部");
+  assert.deepEqual((await f.service.sections({ targetPath: f.input.targetPath, captureType: "pitfall" })).anchors, []);
+  await assert.rejects(f.service.preview({ ...f.input, anchor: "## 重复" }), code("SECTION_ANCHOR_INVALID"));
+});
+
+test("内容规范在合成授权目录中可按原章节追加，不扩大真实授权", async () => {
+  const f = await sectionFixture(); await fs.mkdir(path.join(f.root, "规范"));
+  await f.library.register({ ...f.connection, allowedDirectories: ["项目/样本", "规范"] });
+  const targetPath = "规范/内容系统总规范.md"; await fs.writeFile(path.join(f.root, targetPath), "# 规范\n## 内容\n旧\n## 其他\n尾文");
+  const p = await f.service.preview({ ...f.input, targetPath, captureType: "standard", anchor: "## 内容" });
+  await f.service.confirm(confirmation(p)); assert.deepEqual(await fs.readFile(path.join(f.root, targetPath)), Buffer.from(p.content));
+});
+
+test("章节追加写后不一致诚实标记未核实，原文备份保留，确认不自动重试", async () => {
+  const f = await sectionFixture(); let calls = 0;
+  class ReadbackMismatch extends KnowledgeCurrentCapture {
+    override async confirm(...args: Parameters<KnowledgeCurrentCapture["confirm"]>) {
+      calls++; await super.confirm(...args); await fs.appendFile(f.file, "外部写后变化");
+    }
+  }
+  const service = new KnowledgeSaveService(f.library, f.resolver, Date.now, new ReadbackMismatch(f.appData, f.echo));
+  const p = await service.preview(f.input);
+  await assert.rejects(service.confirm(confirmation(p)), error => error instanceof KnowledgeSaveError && error.stage === "update_unverified" && error.code === "READBACK_MISMATCH");
+  assert.equal(await fs.readFile(f.file, "utf8"), p.content + "外部写后变化");
+  await assert.rejects(service.confirm(confirmation(p)), code("PREVIEW_UNAVAILABLE")); assert.equal(calls, 1);
+  const cases = (await fs.readdir(f.appData)).filter(name => name.startsWith("current-capture-")); assert.equal(await fs.readFile(path.join(f.appData, cases[0]!, "backup-before.md"), "utf8"), f.before);
+});
 
 async function mocFixture(content = "# 项目\n\n## 延伸阅读\n") {
   const f = await fixture(); const saved = await f.service.confirm(confirmation(await f.service.preview(f.input)));

@@ -8,6 +8,50 @@ import { EchoRulePackageManager } from "../../../packages/core/src/echo-rule-pac
 import { createEchoRouter } from "./echo.js";
 import { EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
 import { EchoHookPackageError, type EchoHookPackageStatus } from "../../../packages/core/src/echo-hook-package.js";
+import { serve } from "@hono/node-server";
+import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
+import { KnowledgeCurrentReader } from "../../../packages/core/src/knowledge-current-reader.js";
+import { CURRENT_CAPTURE_SOURCES } from "../../../packages/core/src/knowledge-current-capture.js";
+import { checkEchoKnowledgeTargets } from "../../../packages/core/src/echo-knowledge-target-check.js";
+import type { EchoMatrixAudit } from "../../../packages/core/src/echo-matrix-audit.js";
+
+test("本机HTTP目标检查传宿主授权与原CLI，合法交集返回摘要、空交集零页面读取", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-target-check-20261013-http-")));
+  const vault = path.join(root, "vault"), source = path.join(root, "source"), appData = path.join(root, "app");
+  await fs.mkdir(path.join(vault, "项目"), { recursive: true }); await fs.mkdir(path.join(vault, "规范"));
+  const content = '<!-- sync:start section="current" -->\nHTTP正文不可泄露\n<!-- sync:end -->';
+  const page = path.join(vault, "项目/页.md"); await fs.writeFile(page, content);
+  for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) {
+    const destination = path.join(source, relative); await fs.mkdir(path.dirname(destination), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), destination);
+  }
+  const library = new KnowledgeLibrary(appData); await library.register({ root: vault, allowedDirectories: ["项目"], enabled: true, readonly: true });
+  const reader = new KnowledgeCurrentReader(library, appData, source); let reads = 0;
+  const original = reader.read.bind(reader); reader.read = async (...args) => { reads++; return original(...args); };
+  const matrix: EchoMatrixAudit = { state: "passed", checkedRules: 1, issues: [], sources: [], coverage: "matrix-validation", routeConfig: { state: "passed", approvedArticles: 1, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root: vault, targets: [{ article: "项目/页.md", zone: "current", sourceFile: "config/CLAUDE.md", section: "沟通原则" }] } };
+  const manager = new EchoRulePackageManager(appData, root);
+  // 固定合成矩阵代替外部规则来源；HTTP路由、授权库与原CLI读取走真实实现。
+  manager.checkMatrix = async targets => {
+    assert.equal(targets?.library, library); assert.equal(targets?.reader, reader);
+    return { ...matrix, targetCheck: await checkEchoKnowledgeTargets(matrix, targets!.library, targets!.reader, async () => matrix) };
+  };
+  const app = new Hono(); app.route("/api", createEchoRouter(manager, { port: 0, sessionToken: "session" }, undefined, undefined, { library, reader }));
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+  try {
+    if (!server.listening) await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address(); assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/api/echo/check-matrix`;
+    const request = (body: unknown = {}, headers: Record<string, string> = { "x-tuyan-session": "session", "content-type": "application/json" }) => fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    assert.equal((await request({}, {})).status, 401);
+    assert.equal((await request({ root: vault })).status, 400); assert.equal(reads, 0);
+    const response = await request(); assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
+    const result = await response.json(); assert.equal(result.targetCheck.state, "passed"); assert.equal(result.targetCheck.checked, 1); assert.equal(reads, 1);
+    assert.equal(JSON.stringify(result).includes("HTTP正文不可泄露"), false);
+    await library.register({ root: vault, allowedDirectories: ["规范"], enabled: true, readonly: true });
+    const empty = await request(); assert.equal(empty.status, 200); const emptyResult = await empty.json();
+    assert.equal(emptyResult.targetCheck.reason, "no_authorized_targets"); assert.equal(emptyResult.targetCheck.checked, 0); assert.equal(reads, 1);
+    assert.equal(await fs.readFile(page, "utf8"), content);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
 
 test("正式检查导入与启停只接受固定请求，沿用授权且真实错误不返回成功", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "echo-managed-router-"));

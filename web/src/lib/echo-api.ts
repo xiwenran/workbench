@@ -1,4 +1,11 @@
 import type { EchoRulePackage, EchoRuleStatus, EchoRuleSourceCheck } from "@core/echo-rule-package.js";
+import type { EchoKnowledgeTargetCheck } from "@core/echo-knowledge-target-check.js";
+export function describeEchoTargetCheck(check: EchoKnowledgeTargetCheck): string {
+  if (check.reason === "no_authorized_targets") return "同步映射与当前允许目录没有交集，未读取目标区块。";
+  if (check.state === "passed" || check.state === "partial") return `已核验 ${check.checked} 个目标区块结构，${check.unauthorized} 个区块未授权。结构核验不代表正文语义一致或已同步。`;
+  const reasons: Record<string, string> = { invalid_map: "映射配置未通过", connection_disabled: "知识库未连接或未启用", connection_unavailable: "知识库连接不可用", root_mismatch: "映射库根与连接库根不一致", mapping_source_changed: "映射来源变化，核验已失效", target_changed: "目标页面变化，核验已失效", connection_or_target_changed: "连接或页面变化，核验已失效", target_structure_failed: "目标区块缺失、重复或不可读取" };
+  return `${reasons[check.reason] ?? "目标区块未核实"}。已读取 ${check.checked} 个区块，${check.unauthorized} 个区块未授权。`;
+}
 export type { EchoRuleSourceCheck } from "@core/echo-rule-package.js";
 import type { EchoRuntimeStatus } from "@core/echo-runtime-status.js";
 export type { EchoRuntimeStatus } from "@core/echo-runtime-status.js";

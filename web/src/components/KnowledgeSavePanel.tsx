@@ -12,7 +12,8 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   const [children, setChildren] = useState<string[]>([]);
   const [files, setFiles] = useState<string[]>([]);
   const [existingPath, setExistingPath] = useState("");
-  const [operation, setOperation] = useState<"create_only" | "append" | "replace_zone">("create_only");
+  const [operation, setOperation] = useState<"create_only" | "append" | "replace_zone" | "pitfall" | "standard">("create_only");
+  const [anchors, setAnchors] = useState<string[]>([]); const [anchor, setAnchor] = useState("");
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<KnowledgeSavePreview | null>(null);
   const [result, setResult] = useState<KnowledgeSaveResult | null>(null);
@@ -48,17 +49,24 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
   const current = (id: number) => mounted.current && id === revision.current;
+  const sectionMode = operation === "pitfall" || operation === "standard";
+  async function readSections(target: string, type: "pitfall" | "standard", id: number) {
+    setAnchors([]); setAnchor("");
+    if (!directories.some(dir => dir === "." || target.startsWith(dir + "/"))) throw new Error(`目标 ${target} 不在已授权目录内，本次不会读取或写入；请先在设置中明确授权对应目录。`);
+    const value = await knowledgeApi.saveSections({ targetPath: target, captureType: type });
+    if (current(id)) { setAnchors(value.anchors); if (!value.anchors.length) throw new Error("目标页没有可唯一定位的真实章节，请核对页面结构。"); }
+  }
   async function folder(target: string, id: number) {
     const listed = await knowledgeApi.list(target);
     if (!current(id)) return;
     if (listed.truncated) throw new Error("目录清单已截断，请在设置中授权更具体的目录后重新读取。");
     setDirectory(target); setChildren(listed.entries.filter((entry) => entry.type === "directory").map((entry) => entry.path));
-    setFiles(listed.entries.filter((entry) => entry.type === "file").map((entry) => entry.path)); setExistingPath("");
+    setFiles(listed.entries.filter((entry) => entry.type === "file").map((entry) => entry.path)); setExistingPath(""); setAnchors([]); setAnchor("");
   }
   async function refresh(id: number, incoming?: KnowledgeSaveHandoff | null) {
     clearMoc();
     if (incoming) { setName(""); setOperation("create_only"); }
-    setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setExistingPath(""); setContentId(""); setConnectionNotice("");
+    setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setExistingPath(""); setAnchors([]); setAnchor(""); setContentId(""); setConnectionNotice("");
     if (incoming && incoming.projectId !== projectId) throw new Error("项目已切换，请回到原项目重新选择草稿。");
     if (incoming && (Date.now() - incoming.createdAt > 10 * 60 * 1000 || incoming.createdAt > Date.now())) throw new Error("草稿交接已过期，请重新选择项目草稿。");
     const status = await knowledgeApi.status();
@@ -101,11 +109,11 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   return <section className="knowledge-library-panel" aria-label="草稿确认入库">
     <h4>把项目草稿存为知识页</h4>
     <p>先在创作会话手动保存草稿，再选择保存位置，预览完整正文后确认这一篇。</p>
-    <p className="muted">{operation === "replace_zone" ? "本次只更新选中页面已有的当前状态区，区外内容保持。原文变化后需要重新预览；页面缺少当前状态区时无法更新。" : operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。</p>
+    <p className="muted">{sectionMode ? "本次在已有知识页的选定章节末尾补充。原记录流程可能统一行尾格式，请核对完整原文、新增内容、最终正文与差异；原文变化后需要重新预览。" : operation === "replace_zone" ? "本次只更新选中页面已有的当前状态区，区外内容保持。原文变化后需要重新预览；页面缺少当前状态区时无法更新。" : operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。</p>
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个图言项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
-      <label className="field-label">保存方式<WorkbenchSelect label="知识页保存方式" value={operation} disabled={busy} onChange={(value) => { clear(); setOperation(value as "create_only" | "append" | "replace_zone"); setExistingPath(""); }} options={[{ value: "create_only", label: "新建一篇知识页" }, { value: "append", label: "追加到已有知识页" }, { value: "replace_zone", label: "更新当前状态区" }]} /></label>
+      <label className="field-label">保存方式<WorkbenchSelect label="知识页保存方式" value={operation} disabled={busy} onChange={(value) => { clear(); setOperation(value as typeof operation); setExistingPath(""); setAnchors([]); setAnchor(""); if (value === "standard") { setExistingPath("规范/内容系统总规范.md"); void run(id => readSections("规范/内容系统总规范.md", "standard", id)); } }} options={[{ value: "create_only", label: "新建一篇知识页" }, { value: "append", label: "追加到已有知识页" }, { value: "replace_zone", label: "更新当前状态区" }, { value: "pitfall", label: "记录项目踩坑" }, { value: "standard", label: "补充内容规范" }]} /></label>
       <label className="field-label">项目草稿<WorkbenchSelect label="入库项目草稿" value={contentId} disabled={busy} onChange={(value) => { clear(); setContentId(value); }} options={[{ value: "", label: "选择已保存的文字草稿" }, ...contents.map(item => ({ value: item.id, label: item.title }))]} /></label>
       {!busy && !connectionNotice && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
       <label className="field-label">授权目录<WorkbenchSelect label="新页授权目录" value={authorizedRoot} disabled={busy} onChange={(value) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(value, id)); }} options={[{ value: "", label: "选择授权目录", disabled: true }, ...directories.map(entry => ({ value: entry, label: entry === "." ? "知识库根目录" : entry }))]} /></label>
@@ -113,11 +121,12 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
         {canGoUp && <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run((id) => folder(parent, id)); }}>返回上级目录</button>}
         {children.map((child) => <button className="ghost-button" key={child} disabled={busy} onClick={() => { clear(); void run((id) => folder(child, id)); }}>进入目录 {child.split("/").at(-1)}</button>)}
       </div>}
-      {operation !== "create_only" ? <label className="field-label">已有知识页<WorkbenchSelect label="已有知识页" value={existingPath} disabled={busy} onChange={(value) => { clear(); setExistingPath(value); }} options={[{ value: "", label: "选择当前目录中的知识页" }, ...files.map(entry => ({ value: entry, label: entry.split("/").at(-1) ?? entry }))]} /></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
-      <button className="ghost-button" disabled={busy || !contentId || !directory || (operation !== "create_only" ? !existingPath : !name.endsWith(".md") || /[/\\]/.test(name))} onClick={() => void run(async (id) => {
+      {operation === "standard" ? <p>固定目标：规范/内容系统总规范.md</p> : operation !== "create_only" ? <label className="field-label">已有知识页<WorkbenchSelect label="已有知识页" value={existingPath} disabled={busy} onChange={(value) => { clear(); setExistingPath(value); setAnchors([]); setAnchor(""); if (operation === "pitfall" && value) void run(id => readSections(value, "pitfall", id)); }} options={[{ value: "", label: "选择当前目录中的知识页" }, ...files.filter(entry => operation !== "pitfall" || /^项目\/[^/\\]+\/踩坑记录\.md$/.test(entry)).map(entry => ({ value: entry, label: entry.split("/").at(-1) ?? entry }))]} /></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
+      {sectionMode && <label className="field-label">目标章节<WorkbenchSelect label="目标章节" value={anchor} disabled={busy} onChange={value => { clear(); setAnchor(value); }} options={[{ value: "", label: "选择目标页已有的唯一章节" }, ...anchors.map(value => ({ value, label: value }))]} /></label>}
+      <button className="ghost-button" disabled={busy || !contentId || !directory || (sectionMode && !anchor) || (operation !== "create_only" ? !existingPath : !name.endsWith(".md") || /[/\\]/.test(name))} onClick={() => void run(async (id) => {
         clearMoc();
         setPreview(null); setResult(null);
-        const value = await knowledgeApi.previewSave({ projectId, contentId, targetPath, operation });
+        const value = await knowledgeApi.previewSave(sectionMode ? { projectId, contentId, targetPath, operation: "section_append", captureType: operation as "pitfall" | "standard", anchor } : { projectId, contentId, targetPath, operation: operation as "create_only" | "append" | "replace_zone" });
         if (current(id)) setPreview(value);
       })}>预览这篇知识页</button>
     </>}
@@ -127,7 +136,8 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     {saveFailure?.target && <div role="alert"><p>本次目标：{saveFailure.target}</p>{saveFailure.stage !== "update_unverified" && <p>{saveFailure.stage === "not_written" ? "本次未写入，请重新预览。" : saveFailure.stage === "append_partial" ? "可能已追加部分内容，请核对文件后再决定后续处理。" : saveFailure.stage === "appended_unverified" ? "追加已经执行，最终结果尚未核实，请核对文件。" : "保存结果尚未核实，请核对文件。"}</p>}</div>}
     {!!partial.length && <div role="alert"><p>本次创建曾到达以下目标；文件可能未完整写入或路径已变化，请核对后再决定后续处理：</p><ul>{partial.map((entry) => <li key={entry}>{entry}</li>)}</ul></div>}
     {preview && <section className="knowledge-library-panel__preview" aria-label="单篇知识页保存预览">
-      <p>本次仅{preview.operation === "replace_zone" ? "更新当前状态区" : preview.operation === "append" ? "追加到" : "新建"}：{preview.target}</p>
+      <p>本次仅{preview.operation === "section_append" ? "补充选定章节" : preview.operation === "replace_zone" ? "更新当前状态区" : preview.operation === "append" ? "追加到" : "新建"}：{preview.target}</p>
+      {preview.operation === "section_append" && <><p>目标章节：{preview.anchor}</p><p>更新前完整原文：</p><pre aria-label="章节追加前原文"><code>{preview.originalContent}</code></pre><p>本次新增内容：</p><pre aria-label="本次新增内容"><code>{preview.addedContent}</code></pre><p>最终完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>查看章节追加差异</summary><pre aria-label="章节追加差异"><code>{preview.diff}</code></pre></details></>}
       {preview.operation === "replace_zone" && <><p>更新前完整原文：</p><pre aria-label="更新前完整原文"><code>{preview.originalContent}</code></pre><p>更新后完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>查看当前状态区更新差异</summary><pre aria-label="当前状态区更新差异"><code>{preview.diff}</code></pre></details></>}
       {preview.operation === "append" && <><p>已有原文（完整保留）：</p><pre aria-label="追加前原文"><code>{preview.originalContent}</code></pre><p>本次新增内容：</p><pre aria-label="本次新增内容"><code>{preview.addedContent}</code></pre></>}
       {preview.operation === "append" ? <><details><summary>查看保存后完整正文（{preview.bytes} 字节）</summary><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre></details><details><summary>查看追加差异</summary><pre aria-label="追加差异"><code>{preview.diff}</code></pre></details></> : preview.operation === "create_only" && <><p>完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>查看新建差异</summary><pre><code>{preview.diff}</code></pre><p>正文摘要：{preview.sha256}</p></details></>}
@@ -135,10 +145,10 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
         setPreview(null);
         const saved = await knowledgeApi.confirmSave({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
         if (current(id)) setResult(saved);
-      })}>{preview.operation === "replace_zone" ? "确认只更新当前状态区" : preview.operation === "append" ? "确认只追加这一篇知识页" : "确认新建这一篇知识页"}</button>
+      })}>{preview.operation === "section_append" ? "确认补充这一章节" : preview.operation === "replace_zone" ? "确认只更新当前状态区" : preview.operation === "append" ? "确认只追加这一篇知识页" : "确认新建这一篇知识页"}</button>
       <button className="ghost-button" disabled={busy} onClick={clear}>取消本次入库</button>
     </section>}
-    {result && <section className="knowledge-library-panel__preview" aria-label="单篇知识页读回结果"><p role="status">知识页已{result.operation === "replace_zone" ? "更新当前状态区" : result.operation === "append" ? "追加" : "新建"}并读回核对：{result.target}</p><pre><code>{result.content}</code></pre><p className="muted">{result.bytes} 字节 · SHA-256：{result.sha256}</p></section>}
+    {result && <section className="knowledge-library-panel__preview" aria-label="单篇知识页读回结果"><p role="status">知识页已{result.operation === "section_append" ? "补充选定章节" : result.operation === "replace_zone" ? "更新当前状态区" : result.operation === "append" ? "追加" : "新建"}并读回核对：{result.target}</p><pre><code>{result.content}</code></pre><p className="muted">{result.bytes} 字节 · SHA-256：{result.sha256}</p></section>}
     {result && <section className="knowledge-library-panel__preview" aria-label="可选项目导航补链">
       <h4>加入已有项目导航页（可跳过）</h4>
       <p>知识页已保存。本步仅在同项目已有 MOC.md 的末尾补一条链接，预览后再确认。</p>

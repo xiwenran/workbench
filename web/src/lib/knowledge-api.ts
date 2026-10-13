@@ -77,6 +77,7 @@ export const knowledgeApi = {
   previewMoc: (input: KnowledgeMocInput) => request<KnowledgeMocPreview>("POST", "moc/preview", input),
   confirmMoc: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "moc/confirm", input),
   previewSave: (input: KnowledgeSaveInput) => request<KnowledgeSavePreview>("POST", "save/preview", input),
+  saveSections: (input: import("@core/knowledge-save-service.js").KnowledgeSectionInput) => request<{ targetPath: string; captureType: "pitfall" | "standard"; anchors: string[] }>("GET", `save/sections?targetPath=${encodeURIComponent(input.targetPath)}&captureType=${input.captureType}`),
   confirmSave: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "save/confirm", input),
   lint: () => request<KnowledgeLintResult>("POST", "lint", {}),
   planInitialization: (input: KnowledgeInitializerInput) => request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),

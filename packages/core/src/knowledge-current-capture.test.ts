@@ -3,7 +3,28 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { CURRENT_CAPTURE_SOURCES, KnowledgeCurrentCapture } from "./knowledge-current-capture.js";
+import { CURRENT_CAPTURE_SOURCES, KnowledgeCurrentCapture, captureSectionAnchors } from "./knowledge-current-capture.js";
+
+test("章节追加沿原 CLI 插在章节末尾，并真实呈现 CRLF 重新序列化与完整最终字节", async () => {
+  const f = await fixture();
+  const before = "# 页\r\n## 踩坑\r\n旧经验\r\n### 子节\r\n原内容\r\n## 下一节\r\n尾文\r\n";
+  const p = await f.runner.previewSection(Buffer.from(before), "新增经验", "页.md", "pitfall", "## 踩坑");
+  const expected = "# 页\n## 踩坑\n旧经验\n### 子节\n原内容\n\n新增经验\n## 下一节\n尾文\n";
+  assert.deepEqual(p.output, Buffer.from(expected)); assert.match(p.diff, /\+新增经验/);
+  const protocol = JSON.parse(await fs.readFile(path.join(p.root, "protocol.json"), "utf8"));
+  assert.equal(protocol.operation, "append"); assert.equal(protocol.duplicate_policy, "block"); assert.equal(protocol.no_safe_route, "block"); assert.equal(protocol.requires_user_confirmation, true);
+  await fs.writeFile(path.join(f.root, "页.md"), before); await f.runner.confirm(p, f.root, async () => undefined);
+  assert.deepEqual(await fs.readFile(path.join(f.root, "页.md")), p.output);
+  await assert.rejects(f.runner.previewSection(Buffer.from(before), "旧经验", "页.md", "pitfall", "## 踩坑"), /重复内容/);
+});
+
+test("章节定位拒绝缺失、重复、围栏示例、前置信息及原 CLI 无法安全判断的章节边界", async () => {
+  const f = await fixture();
+  for (const text of ["# 页", "## 经验\n旧\n## 经验\n重复", "```md\n## 经验\n```", "---\n## 经验\n---\n正文", "## 经验\n```\n## 伪节\n```\n## 下一节"]) {
+    await assert.rejects(f.runner.previewSection(Buffer.from(text), "新增", "页.md", "pitfall", "## 经验"));
+  }
+  assert.deepEqual(captureSectionAnchors("## 唯一\n旧\n## 重复\n## 重复"), ["## 唯一"]);
+});
 
 async function fixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "current-capture-")));

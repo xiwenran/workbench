@@ -25,6 +25,19 @@ test("捕获计划与取消路由：真实 HTTP 令牌、来源与 JSON 门禁�
   assert.deepEqual(calls, [["prepare", "thread", { title: "标题" }], ["cancel", "thread", { planId: "fixture-plan" }]]);
 });
 
+test("capture AI建议读取只传回合与正文校验身份，保留HTTP同源令牌门禁", async () => {
+  const calls: unknown[] = [];
+  const service = { readCaptureSuggestion: async (id: string, input: unknown) => { calls.push([id, input]); return { suggestion: null }; } } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  const identity = { turnId: "completed", itemId: "final", expectedTextSha256: "a".repeat(64) };
+  const url = `http://localhost:3722/conversations/thread/capture-suggestion?${new URLSearchParams(identity)}`;
+  assert.equal((await app.request(url)).status, 401);
+  assert.equal((await app.request(url, { headers: { "X-Tuyan-Session": "fixture-token", Origin: "https://external.example" } })).status, 403);
+  assert.equal(calls.length, 0);
+  const response = await app.request(url, { headers: { "X-Tuyan-Session": "fixture-token" } }); assert.equal(response.status, 200); assert.deepEqual(await response.json(), { suggestion: null });
+  assert.deepEqual(calls, [["thread", identity]]);
+});
+
 test("技能启停路由保留令牌与来源门禁并区分非法输入、只读和未生效", async () => {
   let error: Error | undefined; const calls: unknown[] = [];
   const service = { setSkillEnabled: async (input: unknown) => { calls.push(input); if (error) throw error; return { cwd: "/tmp", skills: [], errors: [], configWritable: true }; } } as unknown as ConversationService;

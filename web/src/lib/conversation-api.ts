@@ -60,7 +60,10 @@ export const conversationApi = {
   read(id: string) {
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
   },
-  prepareCapturePlan(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; recordType: string; title: string; candidatePaths: string[]; planCategory?: string }) {
+  readCaptureSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
+    return request<{ suggestion: import("@core/conversation-types.js").CaptureRecordSuggestion | null }>(`${base}/${encodeURIComponent(id)}/capture-suggestion?${new URLSearchParams(input)}`);
+  },
+  prepareCapturePlan(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; recordType: string; title: string; candidatePaths: string[]; planCategory?: string; concepts?: { name: string; reason: string }[] }) {
     return request<import("@core/knowledge-capture-plan.js").CapturePlanPreview>(`${base}/${encodeURIComponent(id)}/capture-plan`, "POST", input);
   },
   cancelCapturePlan(id: string, planId: string) { return request<{ cancelled: true }>(`${base}/${encodeURIComponent(id)}/capture-plan/cancel`, "POST", { planId }); },

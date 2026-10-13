@@ -3,8 +3,10 @@ import { EchoRulePackageError, type EchoRulePackageManager } from "../../../pack
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
 import { EchoRuntimeStatusError, EchoRuntimeStatusService } from "../../../packages/core/src/echo-runtime-status.js";
 import { EchoHookPackageError, type EchoHookPackageManager } from "../../../packages/core/src/echo-hook-package.js";
+import type { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
+import type { KnowledgeCurrentReader } from "../../../packages/core/src/knowledge-current-reader.js";
 
-export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle" | "checkSource">>) {
+export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle" | "checkSource">>, targets?: { library: KnowledgeLibrary; reader: KnowledgeCurrentReader }) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.use("*", async (c, next) => {
@@ -62,7 +64,7 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
   app.post("/echo/read-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.readSource("codex-rules")); }));
   app.post("/echo/check-source", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSource()); }));
   app.post("/echo/check-synchronization", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkSynchronization()); }));
-  app.post("/echo/check-matrix", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkMatrix()); }));
+  app.post("/echo/check-matrix", checked(async (c) => { await emptyBody(c); return c.json(await manager.checkMatrix(targets)); }));
   app.put("/echo/enabled", checked(async (c) => {
     let body: unknown; try { body = await c.req.json(); } catch { throw new EchoRulePackageError("启用参数无效"); }
     if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || typeof (body as { enabled?: unknown }).enabled !== "boolean") throw new EchoRulePackageError("启用参数必须仅包含 enabled 布尔值");
