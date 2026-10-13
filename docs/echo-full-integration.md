@@ -202,13 +202,17 @@ Echo 存量文档和脚本可能带有旧端专属约定。迁移遇到冲突时
 
 原 CLI 写入通过同目录临时文件原子替换，当前宿主只接受逐文件写白名单，不能把独立协议验收当作宿主写入已可用。保持现有权限；原脚本的真实目录执行、产品 current 更新模式和自然语言分类／关联均未由本回归证明。
 
-### 原捕获计划与保存交接（已实现，待提交安装）
+### 原捕获计划与保存交接（已安装，业务使用待本人测试）
 
 原 `capture.py` plan／draft 已接入。计划仅读取本人逐页明确选择且已授权的候选页镜像，最多 8 页、合计 2 MiB，零真实库扫描、零模型调用。原来源和候选镜像在 draft 前后复核，计划绑定当前线程、项目、回合、最终条目及完整回复摘要，并核对来源和知识连接，分类、标题、关键词概念提示与关联由本人审阅确认。draft 保留完整正文，只按原 CLI 裁去首尾空白，不解析自然语言或围栏结构。
 
 确认计划后继续完整草稿预览，保存建议仅在现存且已授权目录内预填目录和文件名，不自行写入。旧手动完整稿入口、原单篇保存预览／明确确认、intake 与 ingest 保持，未新增写权限。临时镜像只按服务记录的路径及 inode／device 回收，消费、取消、过期、生成失败和服务关闭均处理，容量满拒绝。连续交接重置上份建议与保存方式，普通刷新保留本人当前选择。
 
-定点检查 `.tmp/capture-plan-20261013/tests-focused.log` 13／13（含真实 HTTP prepare／cancel）、`tests-panel.log` 6／6，通过 `check.log` 的 npm check、`check-core-server.log` 与 `check-web.log` 的生产类型检查，diff 空白通过。实现及边界见 `.tmp/capture-plan-20261013/receipt.md`。广测旧 scan、旧 conversation 和 EventSource 环境失败保留，不扩大修复或称全套通过。提交、打包安装与真实窗口结果待主会话实际回执，未运行模型或真实知识库，业务使用由本人后续测试，本切片不代表完整 Echo 完成。
+定点检查 `.tmp/capture-plan-20261013/tests-focused.log` 13／13（含真实 HTTP prepare／cancel）、`tests-panel.log` 6／6，通过 `check.log` 的 npm check、`check-core-server.log` 与 `check-web.log` 的生产类型检查，diff 空白通过。实现及边界见 `.tmp/capture-plan-20261013/receipt.md`。广测旧 scan、旧 conversation 和 EventSource 环境失败保留，不扩大修复或称全套通过。代码已随 `85c7b42` 提交推送，准备、封装、四项固定资源字节核对及 deep strict 签名通过，正常菜单退出旧 `f3443e4` 并核对进程归零后整体安装。正式应用为 `v1.1.0 (85c7b42)`、Codex 0.160.0，主会话重开 `http://127.0.0.1:64074/`，工作台正常，AI 已连接。证据 `.tmp/capture-plan-20261013/runtime/release-85c7b42/{prepared,sealed,install-receipt}.json` 与 `runtime/startup-receipt.json`。本次仅启动检查，未发送模型、未做真实库业务或新 plan 实际视觉验收，业务使用由本人后续测试，本切片不代表完整 Echo 完成。
+
+旧 `f3443e4` 回退已校验归档到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/13-app-f3443e4.tar`，归档大小 656,821,248 字节，同目录有 `manifest-f3443e4.json` 和 `恢复说明-f3443e4.md`，校验后本机旧根已移除，当前 `85c7b42` 保持。本轮仅新增此一包，回执 `.tmp/capture-plan-20261013/runtime/f3443e4-archive-receipt-20261013T133213897027.json`。最新 df 可用 3,908,000 KiB，约 3.73 GiB，容量波动，不当作净释放量。
+
+本轮 Obsidian 补记已由原 CLI 确认写入并精确读回，current 正文、区外前后字节及旧日志保持，追加正文恰好一次，回执 `.tmp/obsidian-capture/xhsbj-plan-update-20261013/write-verified.json`。
 
 ### 已有知识页 current 区更新（已安装，业务使用待本人测试）
 
