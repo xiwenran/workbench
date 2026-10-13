@@ -204,11 +204,17 @@ Echo 存量文档和脚本可能带有旧端专属约定。迁移遇到冲突时
 
 ### 当前三条主链与存储安排
 
-同步写入、文章归档／个人简介及项目总览／任务看板三条主链的 service 与真人确认入口已接通，独立定点安全审查范围内未发现可复现阻断，当前待提交及安装，正式应用仍为 `23b8de3`。新 capture 的模型仅只读获取固定对象、准备维护建议及同步源上下文，成功回合通过 Conversation 侧区进入已有确认面板，模型没有确认写入工具。旧会话、普通聊天、intake 与 ingest 不补新能力。
+本次 `c71091d` 最终两目标候选 dry-run 成功，但确认写入在 CLI 启动前被 PreToolUse Hook 的 Obsidian 确认词识别拦截，最新补记未写，两真实目标未变，日志未尝试，不重试。候选及回执保留 `.tmp/obsidian-capture/xhsbj-three-chain-final-20261013/`，此前成功同步记录保持，这是现有 Hook 拒绝，非自动审批审查拒绝。
+
+同步写入、文章归档／个人简介及项目总览／任务看板三条主链的 service 与真人确认入口已接通，独立定点安全审查范围内未发现可复现阻断，代码已随 `c71091d` 推送 origin/main 并整体安装，prepare／seal 退出 0，四资源哈希及严格验签通过，正式版本为 `v1.1.0 (c71091d)`、Codex 0.160.0。新 capture 的模型仅只读获取固定对象、准备维护建议及同步源上下文，成功回合通过 Conversation 侧区进入已有确认面板，模型没有确认写入工具。旧会话、普通聊天、intake 与 ingest 不补新能力。
 
 同步使用固定映射与已保存会话稿，完整展示来源、稿件、原文、新文及差异，由本人核对来源／稿件关系后单次确认，再经原 CLI 命名区写入并全页读回。会话元数据只提供追溯，不证明语义关系。文章归档使用 macOS 同卷原子无覆盖移动，原 article-publish 记录流程追加个人简介现存章节；项目资料按真实现存表格行或完整任务块维护，预览每个对象完整变化。许可仍限项目/xhsbj，真实私人三页授权不足时明确禁用，未实际读写；Windows 移动不可用。部分执行或无法核验时逐对象报告，不自动重试或回滚，保留原文副本与操作记录。
 
 maintenance 主体 20／20、旧 Module 入口 1／1 通过，证据 `.tmp/knowledge-maintenance-20261013/receipt.json`；旧 Module 未在 App 挂载，该检查不作为实际产品入口证据。handoff 已补实际 KnowledgeContentModule → modal → panel 与 Conversation 侧区定点检查，冻结回执 `.tmp/knowledge-capture-handoff-20261013/receipt.md` 与 `freeze-manifest.json`。sync 首批 61／62，唯一 UI fixture 修订后受影响 1／1、共享目标锁与原 CLI 窄接口 1／1 通过，未称全批重新跑过，证据 `.tmp/echo-sync-write-20261013/verification.md`。本轮 core／server／web 生产类型检查退出 0，独立定点安全审查已核对 21／21 冻结文件哈希及字节，diff 空白通过，未发现可复现阻断，回执 `.tmp/echo-completion-20261013/review/maintenance-boundary-review.md`，不汇总虚构全批总数。真实模型、真实知识库及新 UI 业务仍由本人后续统一测试，旧工程检查未全同效与既定后置项保持，完整 Echo 继续施工。
+
+本轮安装回执 `.tmp/echo-completion-20261013/runtime/release-c71091d/install-receipt.json` 确认新版本、旧进程归零及原包保留。主会话 CUA 重开端口 53764，AI 已连接，实际知识页「归档已发布文章」「维护项目总览与任务看板」均经原 WorkbenchModal 进入正确面板；许可不足提示、预览禁用及尚未读取正文、字号对齐、选择菜单和 Esc 关闭已核对。未运行真实模型或真实库业务，这些仍由本人后续自测。
+
+仅旧 `23b8de3` 回退根经校验外置到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/15-app-23b8de3.tar`，逻辑量 653,460,100 字节，manifest 已验证，归档 SHA 与回执一致，恢复说明存在，本机源根已不在，当前 `c71091d` 保持。回执 `.tmp/echo-completion-20261013/runtime/23b8de3-archive-receipt-20261013T192747748718.json`，未做解包恢复测试，没有其他清理。
 
 51 个旧网页 build 根已归档到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/旧网页构建资源/`，唯一 tar 为 1,423,161,856 字节，附 `manifest.json` 和 `恢复说明.md`。完整成员类型、权限、链接及内容 SHA 核验后再次检查源、归档和未使用状态，copy／finish 均退出 0，51 个本机源根全部不在。源逻辑量 1,417,277,080 字节，du 1,386,452 KiB，约 1.32 GiB，项目 `.tmp` 从 1,964,040 KiB（约 1.87 GiB）降至 578,120 KiB（约 0.55 GiB），不称净释放。源码、当前应用和父日志未改，前三个旧 App tar 保持外置，archived_sessions 本机为 0，SQLite 已归档记录对应本机源为 0，本轮没有新增会话迁移。证据 `.tmp/project-cleanup-20261013/build-resources/{copy-receipt-20261013T161151673349.json,finish-receipt-20261013T163041441092.json,verified-summary.json}`。
 
