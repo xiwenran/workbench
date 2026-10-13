@@ -14,15 +14,17 @@
 
 ## 接入范围与验收
 
-2026 年 10 月 14 日，派发引用与执行能力声明的源码及定点检查完成，待提交与安装。新增 `dispatch-reference-contract`，仅核固定 30 来源的两端具体引用、共同派单正文和 9.6 能力诚实声明。明确引用按过滤后的真实唯一优先目标解析，兼容主章／未编号模板和复合父章／小节层级，同编号或同优先目标重复明确提示，不把一般用户话语视为指针，不迁入旧自动创建行为。
+2026 年 10 月 14 日，派发引用与执行能力声明已随 `c2da1f9` 推送并安装，源码及定点检查完成。新增 `dispatch-reference-contract`，仅核固定 30 来源的两端具体引用、共同派单正文和 9.6 能力诚实声明。明确引用按过滤后的真实唯一优先目标解析，兼容主章／未编号模板和复合父章／小节层级，同编号或同优先目标重复明确提示，不把一般用户话语视为指针，不迁入旧自动创建行为。
 
 首批共享 9.6 合成 fixture 缺当前声明而失败，补齐后 25／25 通过。初版真实来源解析误将两组合法标题层级当作重名，修订解析并补结构正反例后，受影响 3／3 通过，不计全批再次复跑，旧失败与误判日志保留。core 生产类型检查退出 0，最终真实 30 源两次哈希一致，policy 12／12，总体仍 `attention`，旧章节和范围外引用保持。实际 Hono → manager → Python evaluator 输出新组，合成 completed 的 12 组摘要、隔离保存及冷重开一致，基础解析失败 HTTP 400／收尾 unavailable 保持。证据 `.tmp/echo-completion-20261014/dispatch-reference/receipt.md`、`freeze-manifest.json` 与对应检查日志。
 
-最后一轮父验收发现编号与完整标题仍可能被子串碰撞，现以原始完整标题优先，显式编号的数字段必须完全一致，完整主名仅兼容合法括号副标题，短名要求唯一精确主名，最后才允许冒号右侧完整别名，重复别名不因其中一项有编号而任选。最终受影响 4／4、core 生产类型检查退出 0，fresh 固定 30 源两次哈希稳定、policy 12／12，总体旧 `attention` 保持。证据为同目录 `tests-number-subtitle-final.log`、`types-number-subtitle-final.log`、`source-number-subtitle-final.log` 与最新 `freeze-manifest.json`。此前 25／25、后续 3／3 和中间严格冒号解析误报日志均保留，不计全批再次复跑，源码完成仍待提交与安装。
+最后一轮父验收发现编号与完整标题仍可能被子串碰撞，现以原始完整标题优先，显式编号的数字段必须完全一致，完整主名仅兼容合法括号副标题，短名要求唯一精确主名，最后才允许冒号右侧完整别名，重复别名不因其中一项有编号而任选。最终受影响 4／4、core 生产类型检查退出 0，fresh 固定 30 源两次哈希稳定、policy 12／12，总体旧 `attention` 保持。证据为同目录 `tests-number-subtitle-final.log`、`types-number-subtitle-final.log`、`source-number-subtitle-final.log` 与最新 `freeze-manifest.json`。此前 25／25、后续 3／3 和中间严格冒号解析误报日志均保留，不计全批再次复跑，源码已完成并安装。
 
-本切片只完成产品来源审计，不改变权限、Hook、档位、运行角色或旧会话工具，零新模型与真实库业务，原生回放未验证状态保留、不重试，不证明机械触发或原工程全部同效。当前正式安装保持 `v1.1.0 (3b688f0)`，真实业务仍由本人自测。
+本切片只完成产品来源审计，不改变权限、Hook、档位、运行角色或旧会话工具，零新模型与真实库业务，原生回放未验证状态保留、不重试，不证明机械触发或原工程全部同效。当前正式安装为 `v1.1.0 (c2da1f9)`，真实业务仍由本人自测。
 
-本人本轮明确写入后，主会话已通过原 CLI 更新 `项目/xhsbj/README.md` 的 current 区，并向 `项目/xhsbj/changelog/2026-10-13.md` 追加「2026-10-14 补记 10 月 13 日施工结果」。current 与冻结候选一致、区外前后字节保持、旧日志保持、追加一次，5 项读回核验通过，证据 `.tmp/obsidian-capture/xhsbj-oct14-catchup/write-verified.json`。本次输入已消费冻结，13 日确认词 Hook 阻断、旧候选与短待记保留为历史，PersonalWiki 仍由本人手动推送。
+prepare／seal、四资源哈希、保护对象与严格签名通过，安装回执确认旧进程归零、原 bundle 保留。主会话实际重开窗口，端口 61668、AI 已连接，设置显示 `v1.1.0 (c2da1f9)`，安装信息确认内置 Codex 0.160.0，「检查更新」实际触发来源检查，显示来源尚未一致、当前规则保持以及同步映射与许可无交集、未读取目标区块。窗口未展示 12 项细目，不计窗口全来源通过，原规则日期、包和开关保持，零新模型及真实库业务。旧 `3b688f0` 回退经 manifest／SHA 核验外置到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/18-app-3b688f0.tar`，逻辑量 655,559,585 字节，精确本机源根已不在、当前 `c2da1f9` 保持，未做解包恢复或启动测试，逻辑量不称净释放量。证据 `.tmp/echo-completion-20261014/dispatch-reference/runtime/release-c2da1f9/install-receipt.json`、`runtime/3b688f0-archive-receipt-20261014T013803965602.json` 与 `formal-ui-receipt.md`（同切片目录）。
+
+本次派发引用切片已由主会话通过原 CLI 更新 `项目/xhsbj/README.md` 的 current 区，并向 `项目/xhsbj/changelog/2026-10-13.md` 追加「2026-10-14 派发引用审计接续结果」。current 与冻结候选一致、区外前后字节保持、旧日志保持、追加一次，5 项读回核验通过，证据 `.tmp/obsidian-capture/xhsbj-dispatch-reference-final-20261014/write-verified.json`，本次四输入已消费冻结。此前「2026-10-14 补记 10 月 13 日施工结果」及 `.tmp/obsidian-capture/xhsbj-oct14-catchup/write-verified.json` 的成功事实保持，13 日确认词 Hook 阻断、旧候选与短待记保留为历史，PersonalWiki 仍由本人手动推送。
 
 模型与独立审查新增 `model-routing-contract`、`review-routing-contract` 两组产品来源关系检查，精确核对 MODEL／CHECK／TIER／REVIEW 的 `canonical_summary`、COLD-EYE 的 `codex.skills` 与当前派发说明书、Review 唯一权威章节。当前 Sol ID 与机器常量复用已有核对，保留合法控制层、本人真实例外和可选元信息缺失说明，旧常驻自动创建措辞不作为判据。缺字段、错误端指针、错默认、未知静默继承、伪授权、风险自动升档、普通文件自动审查、围栏伪正文及重复章节按实际差异报告。
 
@@ -30,7 +32,7 @@
 
 prepare／seal、四项固定资源哈希及严格签名通过，安装回执确认旧进程归零与原包保留。主会话重开窗口端口 57415，AI 已连接，设置实际显示 `3b688f0`，创作规则「检查更新」触发现有来源核对，返回来源尚未一致、当前规则版本保持及同步映射与允许目录无交集提示，未读目标区块。未展开 11 项细目，11／11 仍仅是固定源 evaluator 证据，不计全来源窗口通过；未更新规则、操作开关或触发真实业务。证据 `.tmp/echo-completion-20261013/model-review-relation/runtime/release-3b688f0/install-receipt.json` 与该切片 `formal-ui-receipt.md`。
 
-旧 `b23d621` 回退已完整核验外置至 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/17-app-b23d621.tar`，逻辑量 654,886,359 字节，manifest 已验证、归档 SHA 与回执一致，本机旧根已不在，当前 `3b688f0` 保持，未做解包恢复测试，不称净释放量。回执 `.tmp/echo-completion-20261013/model-review-relation/runtime/b23d621-archive-receipt-20261013T214058586255.json`。本切片已纳入 14 日原 CLI 补记与读回核验，13 日确认词 Hook 阻断、旧候选及短待记保留为历史，完整 Echo 继续施工。
+旧 `b23d621` 回退已完整核验外置至 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/17-app-b23d621.tar`，逻辑量 654,886,359 字节，manifest 已验证、归档 SHA 与回执一致，本机旧根已不在，当批 `3b688f0` 保持，未做解包恢复测试，不称净释放量。回执 `.tmp/echo-completion-20261013/model-review-relation/runtime/b23d621-archive-receipt-20261013T214058586255.json`。本切片已纳入 14 日原 CLI 补记与读回核验，13 日确认词 Hook 阻断、旧候选及短待记保留为历史，完整 Echo 继续施工。
 
 原生引擎会将所选技能正文作为用户角色消息记录。图言的技能入口与派发判定需区分完整规则正文和实际请求，仅在正文与受控技能来源一致、名称及真实路径核验通过时将其识别为已加载规则。改写、截断、未知来源和错名称保留原检查，符号链接使用核验后的真实路径记录已读归属。真实只读技能已验证原脚本读取当前索引及指定章节，不扩大为全部技能业务可用。
 
