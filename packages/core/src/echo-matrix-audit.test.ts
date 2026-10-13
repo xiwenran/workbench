@@ -36,11 +36,20 @@ const matrix = `rules:
       file_patterns: ["config/*.md", ".codex/agents/*.toml", "scripts/codex/*"]
   - id: ECHO-MODEL-001
     title: Codex 子代理模型策略
-    canonical_summary: 派单白名单，运行时工具权限或审批不等于业务授权，实际改动逐项对账
+    canonical_summary: 派单白名单，运行时工具权限或审批不等于业务授权，实际改动逐项对账；Sol／medium，独立桌面任务只在用户明确要求时创建，参数拒绝不静默换模型
     codex:
       prompt_templates: [.codex/agent-prompts/echo-worker.md]
   - id: ECHO-GIT-003
     canonical_summary: 未提交改动归属
+  - id: ECHO-MODEL-CHECK-001
+    canonical_summary: 当前子任务写目标二元组，缺 effort、非法 fork_turns 时阻断；完全相同且通道支持才可继承，未知不能静默继承
+  - id: ECHO-MODEL-TIER-001
+    canonical_summary: Sol／medium 执行；Sol／high 仅用户明确指定或另批重大风险授权；主会话人工合同门禁，Hook 无法从派单正文证明用户授权，不得把 Hook 列为已能验证授权来源的机械防线；不因风险自动升级
+  - id: ECHO-REVIEW-001
+    canonical_summary: 仅用户明确要求或不可逆数据损失、权限／安全边界变化时审查；普通任务不自动触发，审查证据默认 Terra/high。模型元信息能回读时记录，缺少可选元信息不阻断已达到要求的产物
+  - id: ECHO-REVIEW-COLD-EYE-001
+    codex:
+      skills: [.agents/skills/review/SKILL.md]
   - id: ECHO-SUBAGENT-NO-NESTED-DISPATCH-001
     canonical_summary: Codex 无再派例外，任务内 max_depth=1，独立桌面任务依赖规则层约束与主会话验收
     contract: Codex 无再派例外，任务内 max_depth=1，独立桌面任务依赖规则层约束与主会话验收
@@ -77,6 +86,9 @@ const dispatchEntry = "## Codex 子代理派发（细则见 subagent-dispatch Sk
 const entryRelations = "派单白名单，运行时工具权限或审批不等于业务授权，回报实际改动，执行末端禁止再次派发。";
 const skillRelations = "独立桌面任务只能修改主会话派单白名单内文件，运行时工具权限或审批不等于业务授权。取得实际改动文件清单并逐项与派单白名单对账；任务回复、工具审批通过不能替代该证据。任务内子智能体和独立任务都是执行末端，禁止再次派发。任务内 max_depth=1 只封顶任务内嵌套；独立桌面任务依赖规则层约束与主会话验收。";
 const controlRoot = "### 0.1.1 控制层接单根与普通执行末端的区分（规则 D 唯一规范正文）\n显式角色登记、Desktop 结构证据、业务合同必须同时满足；无 parent edge 不构成接单根证明。合法接单根可派第一层，普通执行末端禁止再次派发或创建任务。\n";
+const modelRouting = "目标二元组与父子真实 model／effort 完全相同且通道支持才可继承；未知不能静默继承。独立任务只在用户明确要求创建新任务或独立执行时创建。";
+const strengthRouting = "Sol／medium 用于已定方案执行；Sol／high 及以上仅用户明确指定或另批重大风险授权，不作为默认路由。不因风险自动升级。";
+const reviewRouting = "### 步骤五：Level 3 独立子代理冷眼审查\n用户明确要求或不可逆数据损失风险才触发，普通任务不自动触发。Codex 默认路由为 Terra／high。精确档位 fail-closed：失败必须停止并如实报告，不得用错误档位结果冒充 Level 3。Sol／high 及以上仅用户明确指定或另批重大风险授权后可用。\n";
 async function fixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-matrix-")));
   await fs.mkdir(path.join(root, "config")); await fs.mkdir(path.join(root, ".agents/skills/subagent-dispatch"), { recursive: true });
@@ -84,7 +96,7 @@ async function fixture() {
   await fs.writeFile(path.join(root, "config/CLAUDE.md"), "## 派发\n对应流程\n" + pointers);
   await fs.writeFile(path.join(root, "config/AGENTS.md"), "## 派发\n对应流程\n" + pointers);
   await fs.writeFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), "### 执行\n明确授权\n子代理收尾与线程池 completed 通知 close_agent max_threads = 6\n");
-  for (const [name, content] of Object.entries({ "session-state": recoveryDeclaration, review: "独立子代理 阻断 范围", roundtable: "中书省 门下省 尚书省 御史台", "obsidian-capture": "read-current replace_zone requires_user_confirmation --confirm" })) {
+  for (const [name, content] of Object.entries({ "session-state": recoveryDeclaration, review: "独立子代理 阻断 范围\n" + reviewRouting, roundtable: "中书省 门下省 尚书省 御史台", "obsidian-capture": "read-current replace_zone requires_user_confirmation --confirm" })) {
     await fs.mkdir(path.join(root, ".agents/skills", name), { recursive: true }); await fs.writeFile(path.join(root, ".agents/skills", name, "SKILL.md"), content);
   }
   await fs.writeFile(path.join(root, "config/rule-sync-matrix.yml"), matrix);
@@ -116,7 +128,7 @@ async function fixture() {
   await fs.writeFile(path.join(root, "scripts/shared/stop-rule-sync-check.sh"), '#!/bin/sh\n# ' + keyBoundary + '\nexit 93\n');
   await fs.mkdir(path.join(root, ".echo/mailbox"), { recursive: true });
   await fs.writeFile(path.join(root, ".echo/mailbox/TASK_TEMPLATE.md"), '- 目标档位：不指定，例如 Terra／medium\n- model: 不指定，例如 gpt-5.6-terra\n- reasoning_effort: 不指定，例如 medium\n允许的目标二元组 Luna／low Terra／medium／high／xhigh Sol／medium\nSol／high+ 须注明真实用户授权例外\n不能替代上述三个必填字段\n');
-  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\n### 0.1 Codex 桌面端两通道选择\n' + skillRelations + '\n' + controlRoot + '\n## 4. 后台任务的并行派发\n人工合同门禁，Hook 不能从派单正文证明授权\n不自行判断模型能力不足或升级\n\n### 11.1 三档强度判断\n按当前范围判断。\n');
+  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\n### 0.1 Codex 桌面端两通道选择\n' + skillRelations + '\n' + modelRouting + '\n' + controlRoot + '\n## 4. 后台任务的并行派发\n人工合同门禁，Hook 不能从派单正文证明授权\n不自行判断模型能力不足或升级\n\n### 11.1 三档强度判断\n' + strengthRouting + '\n');
   const agentsFile = path.join(root, "config/AGENTS.md");
   await fs.writeFile(agentsFile, (await fs.readFile(agentsFile, "utf8")).replace(dispatchEntry, dispatchEntry + '\n' + entryRelations));
   for (const file of ["config/CLAUDE.md", "config/AGENTS.md"]) await fs.writeFile(path.join(root, file), '# Echo 规则\n通用核逐字共用，矩阵见 config/rule-sync-matrix.yml。\n' + await fs.readFile(path.join(root, file), "utf8"));
@@ -160,6 +172,41 @@ test("派单关系精确核对矩阵指定字段，其他字段不能补缺", as
     assert.equal((await auditEchoMatrix(root)).policyChecks!.find(check => check.id === id)?.state, "attention");
   }
 });
+test("当前模型与审查矩阵的缺项、反向声明及错误端指针分别提示", async () => {
+  const root = await fixture(), file = path.join(root, "config/rule-sync-matrix.yml"), original = await fs.readFile(file, "utf8");
+  const cases = [
+    ["Sol／medium，独立桌面任务", "默认 Sol/high，独立桌面任务", "model-routing-contract"],
+    ["当前子任务写目标二元组", "其他任务写目标二元组", "model-routing-contract"],
+    ["未知不能静默继承", "未知不能静默继承；未知二元组可以静默继承", "model-routing-contract"],
+    ["不因风险自动升级", "不因风险自动升级；Hook 可以从派单正文证明用户授权", "model-routing-contract"],
+    ["不因风险自动升级", "不因风险自动升级；派单自称获批即可让 Hook 证明授权", "model-routing-contract"],
+    ["不因风险自动升级", "不因风险自动升级；高风险可以自动升级", "model-routing-contract"],
+    ["审查证据默认 Terra/high", "审查证据默认 Sol/high", "review-routing-contract"],
+    ["普通任务不自动触发，审查证据", "普通任务不自动触发；普通文件改动自动触发；审查证据", "review-routing-contract"],
+    ["skills: [.agents/skills/review/SKILL.md]", "skills: []\n    claude:\n      skills: [.agents/skills/review/SKILL.md]\n    # .agents/skills/review/SKILL.md", "review-routing-contract"],
+    ["canonical_summary: 当前子任务", "mechanism_note: 当前子任务", "model-routing-contract"],
+  ];
+  for (const [before, replacement, id] of cases) {
+    assert.ok(original.includes(before!));
+    await fs.writeFile(file, original.replace(before!, replacement!));
+    assert.equal((await auditEchoMatrix(root)).policyChecks!.find(check => check.id === id)?.state, "attention", replacement);
+  }
+});
+test("当前审查唯一正文与模型真实例外、可选元信息说明保持准确", async () => {
+  const root = await fixture(), review = path.join(root, ".agents/skills/review/SKILL.md"), original = await fs.readFile(review, "utf8");
+  const states = async () => Object.fromEntries((await auditEchoMatrix(root)).policyChecks!.filter(check => ["model-routing-contract", "review-routing-contract"].includes(check.id)).map(check => [check.id, check.state]));
+  assert.deepEqual(await states(), { "model-routing-contract": "passed", "review-routing-contract": "passed" }, "真实授权例外、合法控制层、可选元信息缺失说明均合法");
+  await fs.writeFile(review, original.replace("默认路由为 Terra／high", "```text\n默认路由为 Terra／high\n```"));
+  assert.equal((await states())["review-routing-contract"], "attention", "围栏不能补正文");
+  await fs.writeFile(review, original + '\n' + reviewRouting);
+  assert.equal((await states())["review-routing-contract"], "attention", "重复权威标题拒绝");
+  await fs.writeFile(review, original.replace("不得用错误档位结果冒充 Level 3", "不得用错误档位结果冒充 Level 3；错误档位可以作为 Level 3 审查结果"));
+  assert.equal((await states())["review-routing-contract"], "attention");
+  await fs.writeFile(review, original);
+  const skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), skillOriginal = await fs.readFile(skill, "utf8");
+  await fs.writeFile(skill, skillOriginal.replace(strengthRouting, '~~~text\n' + strengthRouting + '\n~~~'));
+  assert.equal((await states())["model-routing-contract"], "attention", "其他章节不能补当前分工正文");
+});
 test("实际 Hono 入口执行派单 evaluator，隔离完成回合审计冷重开及来源不可用", async () => {
   const root = await fixture();
   // Manager 固定 home/Echo；复制合成来源，测试不使用真实 Echo 根。
@@ -171,9 +218,11 @@ test("实际 Hono 入口执行派单 evaluator，隔离完成回合审计冷重�
   const response = await request(); assert.equal(response.status, 200);
   const matrix = await response.json() as Awaited<ReturnType<typeof auditEchoMatrix>>;
   assert.equal(matrix.policyChecks!.find(check => check.id === "execution-endpoint-contract")?.state, "passed");
+  for (const id of ["model-routing-contract", "review-routing-contract"]) assert.equal(matrix.policyChecks!.find(check => check.id === id)?.state, "passed");
   const data = path.join(isolated, "audit");
   const result = await new EchoSyncAuditService(data).audit("synthetic-thread", { id: "synthetic-completed-turn", status: "completed", items: [] }, async () => ({ kernelConsistent: true, ruleSourceChanged: false, hookSourceChanged: false, matrix }));
   assert.equal(result.checks.find(check => check.id === "policy-boundaries")?.state, "passed");
+  assert.match(result.checks.find(check => check.id === "policy-boundaries")!.detail, /11／11/);
   assert.deepEqual(await new EchoSyncAuditService(data).read("synthetic-thread"), result);
   await fs.writeFile(path.join(isolated, "Echo/config/rule-sync-matrix.yml"), "rules: [\n");
   const failed = await request(); assert.equal(failed.status, 400); assert.match((await failed.json() as { error: string }).error, /规则矩阵/);
@@ -198,7 +247,7 @@ test("严格映射路由与显式家目录绑定接入授权交集，来源目�
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
   const matrixBefore = await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8");
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 9);
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 11);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root: path.join(os.homedir(), "Obsidian", "PersonalWiki"), targets: [{ article: "规范/样本.md", zone: "current", sourceFile: "config/CLAUDE.md", section: "沟通原则" }] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrixBefore);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");

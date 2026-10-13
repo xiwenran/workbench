@@ -1,6 +1,6 @@
 // 原工程来源声明断言，仅处理固定来源字节，不执行检查或读取密钥。
 export const policyFiles = [".echo/mailbox/TASK_TEMPLATE.md", "scripts/shared/stop-rule-sync-check.sh"];
-export const policyCheckIds = ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary", "shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration", "dispatch-scope-contract", "execution-endpoint-contract"] as const;
+export const policyCheckIds = ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary", "shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration", "dispatch-scope-contract", "execution-endpoint-contract", "model-routing-contract", "review-routing-contract"] as const;
 export const policyEvaluator = String.raw`
 policy = []
 def policy_check(key, label, notes):
@@ -113,5 +113,38 @@ for field in ("canonical_summary", "contract"):
 notes += relation_notes("控制层接单根", root_body, ("显式角色登记", "Desktop 结构证据", "业务合同", "必须同时满足", "无 parent edge", "禁止再次派发或创建任务"), ())
 notes += relation_notes("当前派发设计", plan_current, (), endpoint_reverse)
 policy_check("execution-endpoint-contract", "普通执行末端与控制层窄口关系", notes)
+# 当前路由的来源关系；不迁移旧常驻创建口径，不重复机器模型 ID 检查。
+def routing_text(body):
+    return None if body is None else re.sub(r"\s*/\s*", "／", authoritative(body))
+model_reverse = (
+    r"默认[^。\n]{0,20}Sol／high",
+    r"(?:未知|不同|不匹配)[^。\n]*(?:允许|可以)[^。\n]*静默继承",
+    r"Hook[^。\n]*(?:可以|允许|(?<!不)能够)[^。\n]*派单[^。\n]*证明[^。\n]*授权",
+    r"派单[^。\n]*自称[^。\n]*(?:即可|可以|允许)[^。\n]*Hook[^。\n]*证明[^。\n]*授权",
+    r"高风险[^。\n]*(?:可以|允许)[^。\n]*自动(?:升级|升档)",
+)
+model = routing_text(matrix_contract("ECHO-MODEL-001", "canonical_summary"))
+check = routing_text(matrix_contract("ECHO-MODEL-CHECK-001", "canonical_summary"))
+tier = routing_text(matrix_contract("ECHO-MODEL-TIER-001", "canonical_summary"))
+notes = relation_notes("ECHO-MODEL-001.canonical_summary", model, ("Sol／medium", "独立桌面任务只在用户明确要求", "不静默换模型"), model_reverse)
+notes += relation_notes("ECHO-MODEL-CHECK-001.canonical_summary", check, ("当前子任务", "目标二元组", "缺 effort", "非法 fork_turns", "阻断", "完全相同且通道支持才可继承", "不能静默继承"), model_reverse)
+notes += relation_notes("ECHO-MODEL-TIER-001.canonical_summary", tier, ("Sol／medium", "Sol／high", "仅用户明确指定或另批重大风险授权", "主会话人工合同门禁", "Hook 无法从派单正文证明用户授权", "不得把 Hook 列为已能验证授权来源的机械防线", "不因风险自动升级"), model_reverse)
+notes += relation_notes("Skill 当前派发", routing_text(dispatch_body), ("目标二元组", "完全相同且通道支持", "不能静默继承", "只在用户明确要求创建新任务或独立执行时"), model_reverse)
+strength = section(skill_file, "### 11.1 三档强度判断", strict=True)
+notes += relation_notes("Skill 当前分工", routing_text(strength), ("Sol／medium", "Sol／high 及以上", "仅用户明确指定或另批重大风险授权", "不作为默认路由", "不因风险自动升级"), model_reverse)
+policy_check("model-routing-contract", "当前模型路由与例外授权关系", notes)
+review_file = ".agents/skills/review/SKILL.md"
+review_body = routing_text(section(review_file, "### 步骤五：Level 3 独立子代理冷眼审查", strict=True))
+review_matrix = routing_text(matrix_contract("ECHO-REVIEW-001", "canonical_summary"))
+review_reverse = (
+    r"默认[^。\n]{0,20}Sol／high",
+    r"普通[^。\n]*(?:文件|改动)[^。\n]*(?<!不)自动触发",
+    r"(?:错误档位|错档)[^。\n]*(?:可以|允许)[^。\n]*(?:冒充|作为)[^。\n]*(?:Level 3|审查结果)",
+)
+notes = relation_notes("ECHO-REVIEW-001.canonical_summary", review_matrix, ("用户明确要求", "不可逆数据损失", "权限／安全边界", "不自动触发", "审查证据默认 Terra／high"), review_reverse)
+notes += relation_notes("Review 当前 Level 3", review_body, ("用户明确要求", "不可逆数据损失", "不自动触发", "默认路由为 Terra／high", "精确档位 fail-closed", "必须停止并如实报告", "不得用错误档位结果冒充", "Sol／high 及以上仅用户明确指定或另批重大风险授权后可用"), review_reverse)
+review_rule = rule_by_id("ECHO-REVIEW-COLD-EYE-001")
+if review_file not in registered_paths(review_rule, "skills"): notes.append("ECHO-REVIEW-COLD-EYE-001.codex.skills：缺少准确 Review 指针")
+policy_check("review-routing-contract", "独立审查触发与当前默认路由关系", notes)
 issues.extend(check["detail"] for check in policy if check["state"] == "attention")
 `;
