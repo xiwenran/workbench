@@ -184,6 +184,10 @@ export function createConversationsRouter(
     try { return c.json(await service.readCaptureSuggestion(c.req.param("id"), { turnId: c.req.query("turnId"), itemId: c.req.query("itemId"), expectedTextSha256: c.req.query("expectedTextSha256") })); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "分类建议不可读取" }, 400); }
   });
+  app.get("/conversations/:id/maintenance-suggestion", async (c) => {
+    try { return c.json(await service.readMaintenanceSuggestion(c.req.param("id"), { turnId: c.req.query("turnId"), itemId: c.req.query("itemId"), expectedTextSha256: c.req.query("expectedTextSha256") })); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "维护建议不可读取" }, 400); }
+  });
   app.post("/conversations/:id/capture-plan/cancel", async (c) => {
     try { return c.json(await service.cancelCapturePlan(c.req.param("id"), await c.req.json())); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "捕获预览释放失败" }, 400); }

@@ -1,5 +1,7 @@
 /** 图言只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  maintenanceSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; workflow: "publication" | "profile"; previewId: string; previewHash: string };
+  syncContext?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string };
   captureSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; suggestion: CaptureRecordSuggestion };
   hostTask?: import("./echo-task-service.js").EchoHostTask;
   hostTaskTools?: 1;
@@ -184,6 +186,7 @@ export interface ConversationStartInput {
 export interface KnowledgePreparationBinding {
   /** 仅宿主创建新 capture 会话时登记；续接不补工具。 */
   captureSuggestionTools?: 1;
+  maintenanceTools?: 1;
   /** 仅新建记录会话登记当前信息读取，其他准备流程保留参考快照边界。 */
   currentReadTools?: 1;
   mode: "knowledgePreparation";

@@ -6,6 +6,9 @@ import { KnowledgeIntakePanel, type KnowledgeIntakeHandoff } from "../KnowledgeI
 import { KnowledgeInitializePanel } from "../KnowledgeInitializePanel.js";
 import { KnowledgeSavePanel, type KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 import { conversationApi, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
+import { KnowledgePublicationPanel } from "../KnowledgePublicationPanel.js";
+import { KnowledgeProfilePanel } from "../KnowledgeProfilePanel.js";
+import { WorkbenchModal } from "../WorkbenchModal.js";
 
 export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPreparation, saveHandoff, onSaveHandoffConsumed, ingestHandoff, onIngestHandoffConsumed, intakeHandoff, onIntakeHandoffConsumed }: { onOpenSettings?: () => void; cwd?: string; projectId?: string; onPreparation?: (value: KnowledgePreparationHandoff) => void; saveHandoff?: KnowledgeSaveHandoff | null; onSaveHandoffConsumed?: (requestId: string) => void; ingestHandoff?: KnowledgeIngestHandoff | null; onIngestHandoffConsumed?: () => void; intakeHandoff?: KnowledgeIntakeHandoff | null; onIntakeHandoffConsumed?: () => void }) {
   const [intakeDraft, setIntakeDraft] = useState<KnowledgeSaveHandoff | null>(null);
@@ -15,6 +18,7 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
   const [document, setDocument] = useState<KnowledgeWorkflowDocument | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [maintenance, setMaintenance] = useState<"publication" | "profile" | null>(null);
   const [intents, setIntents] = useState<Partial<Record<KnowledgeWorkflowId, string>>>({});
   const requests = useRef<Partial<Record<KnowledgeWorkflowId, string>>>({});
   const mounted = useRef(true);
@@ -61,6 +65,7 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
     mounted.current = true; void load(list);
     return () => { mounted.current = false; };
   }, []);
+  useEffect(() => { setMaintenance(null); }, [projectId]);
   return <section aria-label="知识管理" className="studio-settings-main" style={{ flex: 1, minHeight: 0 }}>
     <header className="studio-settings-main__header"><h3>知识管理</h3></header>
     <div className="studio-settings-main__body">
@@ -75,6 +80,10 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
         <KnowledgeIngestPanel key={`ingest-${projectId}`} projectId={projectId} cwd={cwd} onPreparation={onPreparation} handoff={ingestHandoff} onHandoffConsumed={onIngestHandoffConsumed} />
         <KnowledgeSavePanel key={projectId} projectId={projectId} handoff={intakeDraft?.projectId === projectId ? intakeDraft : saveHandoff} onHandoffConsumed={(requestId) => { setIntakeDraft((value) => value?.requestId === requestId ? null : value); onSaveHandoffConsumed?.(requestId); }} />
         <KnowledgeInitializePanel />
+        <div className="knowledge-library-panel__actions" aria-label="已有知识页维护">
+          <button className="ghost-button" onClick={() => setMaintenance("publication")}>归档已发布文章</button>
+          <button className="ghost-button" onClick={() => setMaintenance("profile")}>维护项目总览与任务看板</button>
+        </div>
         <button className="ghost-button" disabled={busy} onClick={() => void load(list)}>刷新规则来源</button>
         {busy && <p role="status">正在读取规则…</p>}
         {error && <p role="alert">{error}</p>}
@@ -94,5 +103,8 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
         {document && <article className="knowledge-library-panel__preview" aria-label="原规则只读预览"><h4>{document.name}</h4><p className="muted">{document.sourcePath} · SHA-256：{document.sha256} · 只读</p><pre><code>{document.content}</code></pre></article>}
       </section> : <KnowledgeLibraryBrowser onOpenSettings={onOpenSettings} />}
     </div>
+    {maintenance && <WorkbenchModal label={maintenance === "publication" ? "归档已发布文章" : "维护项目总览与任务看板"} onClose={() => setMaintenance(null)}>
+      {maintenance === "publication" ? <KnowledgePublicationPanel key={`publication-${projectId}`} projectId={projectId} /> : <KnowledgeProfilePanel key={`profile-${projectId}`} projectId={projectId} />}
+    </WorkbenchModal>}
   </section>;
 }

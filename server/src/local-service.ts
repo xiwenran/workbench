@@ -35,6 +35,10 @@ import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-ser
 import { KnowledgeCurrentCapture } from "../../packages/core/src/knowledge-current-capture.js";
 import { KnowledgeCapturePlan } from "../../packages/core/src/knowledge-capture-plan.js";
 import { KnowledgeCurrentReader } from "../../packages/core/src/knowledge-current-reader.js";
+import { EchoSyncWriteService } from "../../packages/core/src/echo-sync-write-service.js";
+import { KnowledgePublicationService } from "../../packages/core/src/knowledge-publication-service.js";
+import { KnowledgeProfileService } from "../../packages/core/src/knowledge-profile-service.js";
+import { createKnowledgeMaintenanceRouter } from "./routes/knowledge-maintenance.js";
 import { KnowledgeIngestService, KnowledgeIngestError } from "../../packages/core/src/knowledge-ingest-service.js";
 import { KnowledgeIntakeService, KnowledgeIntakeError } from "../../packages/core/src/knowledge-intake-service.js";
 import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
@@ -84,6 +88,9 @@ export async function startLocalService(options: LocalServiceOptions) {
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
   const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir);
   const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir));
+  const knowledgeSync = new EchoSyncWriteService(knowledgeLibrary, knowledgeSaver, knowledgeCurrentReader);
+  const knowledgePublication = new KnowledgePublicationService(knowledgeLibrary, options.appDataDir);
+  const knowledgeProfile = new KnowledgeProfileService(knowledgeLibrary, options.appDataDir);
   const knowledgeWorkflowRules = new KnowledgeWorkflowRules();
   const larkConnection = new LarkConnectionService(options.appDataDir);
   if (options.managedCodex) {
@@ -154,7 +161,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async (override) => {
+    syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async (override) => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return account.getExecutionConfig(override);
     }
@@ -224,7 +231,8 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest, knowledgeIntake));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync));
+  api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));
   api.route("/", createWechatRouter(wechat, authorization));

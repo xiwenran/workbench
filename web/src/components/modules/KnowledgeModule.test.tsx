@@ -5,7 +5,26 @@ import { parseHTML } from "linkedom";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { KnowledgeModule } from "./KnowledgeModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
+import { knowledgeMaintenanceApi, KnowledgeMaintenanceApiError } from "../../lib/knowledge-maintenance-api.js";
 const companion = { id: "writing-methodology" as const, name: "写作规范", sourcePath: "/fixture/home/Obsidian/PersonalWiki/规范/写作方法论.md", readable: true, sha256: "c".repeat(64), bytes: 120 };
+
+test("知识模块两维护薄入口实际触发panel，无项目仍按库授权显示缺项，关闭/Esc与项目切换隔离", async () => {
+  const original = { ...knowledgeApi }, maintenanceOriginal = { ...knowledgeMaintenanceApi }; const calls: string[] = [];
+  knowledgeApi.workflowRules = async () => ({ rules: [], companion }); knowledgeApi.status = async () => ({ configured: false, connection: null, health: { ok: false } });
+  knowledgeMaintenanceApi.publicationInspect = async () => { calls.push("publication"); throw new KnowledgeMaintenanceApiError("缺少本次流程授权：分享/已发布、关于我/个人简介.md。尚未读取目标正文。", "MAINTENANCE_PERMISSION_MISSING", undefined, ["分享/已发布", "关于我/个人简介.md"]); };
+  knowledgeMaintenanceApi.profileInspect = async () => { calls.push("profile"); throw new KnowledgeMaintenanceApiError("缺少本次流程授权：关于我/项目总览.md、关于我/任务看板.md。尚未读取目标正文。", "MAINTENANCE_PERMISSION_MISSING", undefined, ["关于我/项目总览.md", "关于我/任务看板.md"]); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } }); Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text)!;
+  try {
+    await act(async () => root.render(<KnowledgeModule />)); assert.deepEqual(calls, []);
+    await act(async () => button("归档已发布文章").click()); assert.deepEqual(calls, ["publication"]); assert.ok(document.querySelector('[role="dialog"][aria-label="归档已发布文章"]')); assert.ok(document.querySelector('[aria-label="已发布文章归档"]')); assert.match(document.body.textContent!, /分享\/已发布.*个人简介.md.*尚未读取目标正文/);
+    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLButtonElement).click()); assert.equal(document.querySelector('[role="dialog"]'), null);
+    await act(async () => button("维护项目总览与任务看板").click()); assert.deepEqual(calls, ["publication", "profile"]); assert.ok(document.querySelector('[aria-label="个人项目与任务维护"]')); assert.match(document.body.textContent!, /项目总览.md.*任务看板.md.*尚未读取目标正文/);
+    const dialog = document.querySelector('[role="dialog"]')!; await act(async () => { const event = new window.Event("keydown", { bubbles: true, cancelable: true }); Object.defineProperty(event, "key", { value: "Escape" }); dialog.dispatchEvent(event); }); assert.equal(document.querySelector('[role="dialog"]'), null);
+    await act(async () => button("归档已发布文章").click()); await act(async () => root.render(<KnowledgeModule projectId="other" />)); assert.equal(document.querySelector('[role="dialog"]'), null); assert.equal(document.querySelector('[aria-label="已发布文章归档"]'), null);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); Object.assign(knowledgeMaintenanceApi, maintenanceOriginal); }
+});
 
 test("知识模块展示规则用途与来源，点击才读原文，未接入流程不伪造执行", async () => {
   const original = { ...knowledgeApi }; const reads: string[] = []; let fail = false;

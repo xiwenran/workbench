@@ -3,6 +3,8 @@ import type { KnowledgeIngestRun, KnowledgeIngestPreview, KnowledgeIngestSnapsho
 import type { KnowledgeIntakeRun, KnowledgeIntakeSnapshotInput, KnowledgeIntakeBinding, KnowledgeIntakeSaveInput, KnowledgeIntakeSaveResult } from "@core/knowledge-intake-types.js";
 export type { KnowledgeIntakeRun, KnowledgeIntakeResult } from "@core/knowledge-intake-types.js";
 import type { KnowledgePreparationHandoff } from "./conversation-api.js";
+import type { EchoSyncRoutes, EchoSyncPreview } from "@core/echo-sync-write-service.js";
+export type { EchoSyncRoutes, EchoSyncPreview } from "@core/echo-sync-write-service.js";
 export type { KnowledgeIngestRun, KnowledgeIngestPreview } from "@core/knowledge-ingest-types.js";
 import type { KnowledgeSaveInput, KnowledgeSaveConfirmInput, KnowledgeSavePreview, KnowledgeSaveResult, KnowledgeSaveError, KnowledgeMocInput, KnowledgeMocPreview } from "@core/knowledge-save-service.js";
 export type { KnowledgeMocPreview } from "@core/knowledge-save-service.js";
@@ -54,6 +56,9 @@ async function request<T>(method: string, action: string, body?: unknown, signal
   }
 }
 export const knowledgeApi = {
+  syncRoutes: () => request<EchoSyncRoutes>("GET", "sync/routes"),
+  syncPreview: (input: { projectId: string; contentId: string; routeId: string }) => request<EchoSyncPreview>("POST", "sync/preview", input),
+  syncConfirm: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "sync/confirm", input),
   usageRules: (source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("GET", `usage-rules?source=${source}`),
   saveUsageRules: (rules: string, source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("PUT", "usage-rules", { rules, source }),
   intakeSnapshot: (input: KnowledgeIntakeSnapshotInput) => request<KnowledgeIntakeRun>("POST", "intake/snapshot", input),

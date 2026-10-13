@@ -202,6 +202,18 @@ Echo 存量文档和脚本可能带有旧端专属约定。迁移遇到冲突时
 
 原 CLI 写入通过同目录临时文件原子替换，当前宿主只接受逐文件写白名单，不能把独立协议验收当作宿主写入已可用。保持现有权限；原脚本的真实目录执行、产品 current 更新模式和自然语言分类／关联均未由本回归证明。
 
+### 当前三条主链与存储安排
+
+同步写入、文章归档／个人简介及项目总览／任务看板三条主链的 service 与真人确认入口已接通，独立定点安全审查范围内未发现可复现阻断，当前待提交及安装，正式应用仍为 `23b8de3`。新 capture 的模型仅只读获取固定对象、准备维护建议及同步源上下文，成功回合通过 Conversation 侧区进入已有确认面板，模型没有确认写入工具。旧会话、普通聊天、intake 与 ingest 不补新能力。
+
+同步使用固定映射与已保存会话稿，完整展示来源、稿件、原文、新文及差异，由本人核对来源／稿件关系后单次确认，再经原 CLI 命名区写入并全页读回。会话元数据只提供追溯，不证明语义关系。文章归档使用 macOS 同卷原子无覆盖移动，原 article-publish 记录流程追加个人简介现存章节；项目资料按真实现存表格行或完整任务块维护，预览每个对象完整变化。许可仍限项目/xhsbj，真实私人三页授权不足时明确禁用，未实际读写；Windows 移动不可用。部分执行或无法核验时逐对象报告，不自动重试或回滚，保留原文副本与操作记录。
+
+maintenance 主体 20／20、旧 Module 入口 1／1 通过，证据 `.tmp/knowledge-maintenance-20261013/receipt.json`；旧 Module 未在 App 挂载，该检查不作为实际产品入口证据。handoff 已补实际 KnowledgeContentModule → modal → panel 与 Conversation 侧区定点检查，冻结回执 `.tmp/knowledge-capture-handoff-20261013/receipt.md` 与 `freeze-manifest.json`。sync 首批 61／62，唯一 UI fixture 修订后受影响 1／1、共享目标锁与原 CLI 窄接口 1／1 通过，未称全批重新跑过，证据 `.tmp/echo-sync-write-20261013/verification.md`。本轮 core／server／web 生产类型检查退出 0，独立定点安全审查已核对 21／21 冻结文件哈希及字节，diff 空白通过，未发现可复现阻断，回执 `.tmp/echo-completion-20261013/review/maintenance-boundary-review.md`，不汇总虚构全批总数。真实模型、真实知识库及新 UI 业务仍由本人后续统一测试，旧工程检查未全同效与既定后置项保持，完整 Echo 继续施工。
+
+51 个旧网页 build 根已归档到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/旧网页构建资源/`，唯一 tar 为 1,423,161,856 字节，附 `manifest.json` 和 `恢复说明.md`。完整成员类型、权限、链接及内容 SHA 核验后再次检查源、归档和未使用状态，copy／finish 均退出 0，51 个本机源根全部不在。源逻辑量 1,417,277,080 字节，du 1,386,452 KiB，约 1.32 GiB，项目 `.tmp` 从 1,964,040 KiB（约 1.87 GiB）降至 578,120 KiB（约 0.55 GiB），不称净释放。源码、当前应用和父日志未改，前三个旧 App tar 保持外置，archived_sessions 本机为 0，SQLite 已归档记录对应本机源为 0，本轮没有新增会话迁移。证据 `.tmp/project-cleanup-20261013/build-resources/{copy-receipt-20261013T161151673349.json,finish-receipt-20261013T163041441092.json,verified-summary.json}`。
+
+只读大项为 Codex sessions 55,044,044 KiB（约 52.5 GiB），绝大多数未归档不动，教师 worktrees 12,504,304 KiB（约 11.9 GiB），其他项目不动。16 GiB RAM 的查询 free 约 40%，swapused 为 12,050.19 MiB（约 11.8 GiB），不和项目逻辑量相加。df 在清理前已从约 276 MiB 自行回升约 6.9／12 GiB，finish 后默认可用读数 43,600,000 KiB（约 41.6 GiB），同期大幅波动，不全部归因本次归档，不称释放 40 GB 或找到全部增长原因。
+
 ### 结构建议、受控读取与章节追加（已安装，真实使用待本人测试）
 
 本轮四个已批准切片已合流，39 文件随 `23b8de3` 提交推送并安装。AI 建议仅进入新 capture 会话的结构化建议工具，分类、标题和概念由本人修改确认，再交原 CLI concepts，工具参数不接收路径、正文或命令，不新增写权限，旧会话及 intake／ingest 不补。`.tmp/echo-next-20261013/capture-suggestions/tests-final.log` 定点 21 项通过，早期失败日志保留，不代表所有旧测试通过。
@@ -212,13 +224,13 @@ pitfall／standard 沿用原协议向固定目标的指定章节追加，48 项�
 
 同步目标检查仅读取合法映射与当前知识连接授权交集内的区结构，41 项检查通过，`.tmp/echo-next-20261013/target-check/receipt.json` 保留验证与边界；设置 API 和回合审计已接线，Echo 路由 4 项定点检查通过。检查不返回页面或区正文，不执行同步写入，不证明规则语义一致，空交集不等于同步完成。
 
-真实模型、真实库与新功能实际使用仍由本人统一测试，未验收项保留。已有技能管理、依赖检查和原生历史恢复有实现，不重复施工；article-publish 的草稿移动及个人简介双目标、profile 的项目总览行与任务看板移动缺具体对象，且目标在当前授权外，完整对象操作仍未接入。同步写入与语义同步、旧工程剩余断言和旧章节提示保持未完成，微信低频、语音、Windows、融景、知发与完整备份按既定安排后置，本轮不称完整 Echo 完成。
+真实模型、真实库与新功能实际使用仍由本人统一测试，未验收项保留。已有技能管理、依赖检查和原生历史恢复有实现，不重复施工；article-publish、profile 和同步写入已完成当前源码接入，见三条主链现行说明，真实私人目标仍在当前授权外不可用，语义关系由本人核对。旧工程剩余断言和旧章节提示保持未完成，微信低频、语音、Windows、融景、知发与完整备份按既定安排后置，本轮不称完整 Echo 完成。
 
 最终建议／读取 21 项、reader 4 项、章节 48 项及 capture 5 项窄复核、目标结构 41 项与 Echo 路由 4 项检查通过，core／server／web 生产类型检查全部通过。准备、封装、四项固定资源哈希及 deep strict 核对通过，旧 `85c7b42` 正常菜单退出并确认进程归零后整体安装。正式版本 `v1.1.0 (23b8de3)`、Codex 0.160.0，主会话重开 `http://127.0.0.1:57085/`，工作台与 AI 连接正常，仅启动检查，零模型，未做真实库或新 UI 业务。证据 `.tmp/echo-next-20261013/runtime/release-23b8de3/{prepared,sealed,install-receipt}.json` 与 `runtime/startup-receipt.json`。
 
 旧 `85c7b42` 回退经全成员及哈希核验归档到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/14-app-85c7b42.tar`，同目录有 `manifest-85c7b42.json` 与恢复说明，精确本机重复根已移除，当前 `23b8de3` 保持。回执 `.tmp/echo-next-20261013/runtime/85c7b42-archive-receipt-20261013T150329552467.json`。最新 df 可用 1,920,000 KiB，约 1.83 GiB，同期波动较大，不归因本轮或称净释放。
 
-本次 Obsidian 补记两份预演成功，但 README 确认写入被现有 Hook 的 Obsidian 确认词检查阻断，未识别此前同会话授权，README 未写，日志未尝试，候选保留 `.tmp/obsidian-capture/xhsbj-integration-update-20261013/`，前批已同步事实保持。
+本人本轮再次明确写入后，23b 补记已由原 CLI 写入并核验，current、区外前后字节及旧日志保持，追加恰好一次，回执 `.tmp/obsidian-capture/xhsbj-integration-update-20261013/write-verified.json`。前批同步与历史阻断记录保持，PersonalWiki 由本人手动推送。
 
 ### 原捕获计划与保存交接（已安装，业务使用待本人测试）
 

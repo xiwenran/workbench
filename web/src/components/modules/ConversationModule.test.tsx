@@ -12,6 +12,37 @@ import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("维护建议只在展开侧区交现有panel，无项目草稿保存；选择变化隔离迟到建议", async () => {
+  const original = { ...conversationApi }, account = codexAccountApi.subscribe; codexAccountApi.subscribe = () => () => undefined;
+  const preparation: KnowledgePreparationHandoff = { requestId: "maintenance-request", intent: "维护合成项目", thread: { id: "maintenance-thread", cwd: "/prepare" }, link: { threadId: "maintenance-thread", cwd: "/prepare", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "maintenance-request", workflowId: "obsidian-capture", maintenanceTools: 1, connection: { root: "/wiki", allowedDirectories: ["关于我"], readonly: true, enabled: true }, rule: { name: "obsidian-capture", path: "/capture", sha256: "a".repeat(64) }, companion: { id: "writing-methodology", path: "/writing", sha256: "b".repeat(64), bytes: 20 } } } };
+  const preview = { previewId: "prepared", previewHash: "hash", expiresAt: Date.now() + 60000, version: "fixture", changes: [{ path: "关于我/项目总览.md", before: "完整旧项目", after: "完整新项目", diff: "完整差异", action: "更新项目" }] };
+  let reads = 0, saved = 0, delayed = false;
+  const releases: ((value: Awaited<ReturnType<typeof conversationApi.readMaintenanceSuggestion>>) => void)[] = [];
+  const handoffs: import("../../lib/conversation-api.js").KnowledgeMaintenanceHandoff[] = [];
+  conversationApi.list = async () => ({ threads: [], nextCursor: null }); conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async value => value; conversationApi.events = () => () => undefined;
+  conversationApi.readPage = async () => ({ thread: { ...preparation.thread, status: { type: "idle" } }, link: preparation.link, turns: [{ id: "success-turn", status: "completed", items: [{ id: "final", type: "agentMessage", phase: "final_answer", text: "完整终稿" }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "maintenance" });
+  conversationApi.readItemDetail = async () => ({ text: JSON.stringify({ id: "final", type: "agentMessage", phase: "final_answer", text: "完整终稿" }), nextOffset: null, detailMode: "fullThreadRead" }); conversationApi.readCaptureSuggestion = async () => ({ suggestion: null });
+  conversationApi.readMaintenanceSuggestion = async () => { reads++; return delayed ? new Promise(resolve => { releases.push(resolve); }) : { suggestion: { workflow: "profile", preview } }; };
+  conversationApi.saveCaptureDraft = async () => { saved++; assert.fail("维护交接不保存无关项目文稿"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"); let root = createRoot(host);
+  const render = (selectedProjectId = "target", active = true) => <ConversationModule bootstrap={{ settings: { projectRoot: "/prepare" }, projects: [{ id: "target", name: "目标项目", path: "/target", status: "active" }, { id: "other", name: "其他项目", path: "/other", status: "active" }] } as unknown as BootstrapState} selectedProjectId={selectedProjectId} active={active} preparationHandoff={preparation} onReviewKnowledgeMaintenance={value => handoffs.push(value)} />;
+  async function ready(predicate: () => boolean) { for (let i = 0; i < 80; i++) { if (predicate()) return; await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); }); } assert.fail(host.textContent!); }
+  const suggestion = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "查看资料更新建议");
+  try {
+    await act(async () => root.render(render())); assert.equal(reads, 0); assert.equal(suggestion(), undefined);
+    await act(async () => host.querySelector<HTMLButtonElement>(".conversation__preview-toggle")!.click()); await ready(() => !!suggestion());
+    assert.ok(suggestion()!.closest("aside.conversation__preview")); await act(async () => suggestion()!.click()); assert.equal(handoffs.length, 1); assert.equal(saved, 0); assert.deepEqual(handoffs[0], { requestId: "prepared", projectId: "target", workflow: "profile", preview });
+    await act(async () => root.unmount()); root = createRoot(host); delayed = true;
+    await act(async () => root.render(render())); await act(async () => host.querySelector<HTMLButtonElement>(".conversation__preview-toggle")!.click()); await ready(() => releases.length === 1);
+    await act(async () => root.render(render("other"))); await act(async () => releases[0]!({ suggestion: { workflow: "profile", preview } })); assert.equal(suggestion(), undefined); assert.equal(handoffs.length, 1);
+    await act(async () => root.unmount()); root = createRoot(host); const previous = releases.length;
+    await act(async () => root.render(render())); await act(async () => host.querySelector<HTMLButtonElement>(".conversation__preview-toggle")!.click()); await ready(() => releases.length > previous);
+    const pending = releases[previous]!; await act(async () => root.render(render("target", false))); await act(async () => pending({ suggestion: { workflow: "profile", preview } })); assert.equal(suggestion(), undefined); assert.equal(saved, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); codexAccountApi.subscribe = account; }
+});
+
 test("查看子任务只按点击读取，不改变父线程输入或订阅", async () => {
   const original = { ...conversationApi };
   const reads: string[] = []; const subscriptions: string[] = [];

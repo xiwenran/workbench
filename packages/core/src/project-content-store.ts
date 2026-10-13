@@ -19,7 +19,7 @@ export interface ProjectContentItem {
   tool: string;
   timestamp: number;
   artifactId?: string;
-  source?: { threadId?: string; turnId?: string; itemId?: string };
+  source?: { threadId?: string; turnId?: string; itemId?: string; hostSyncContext?: { routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string } };
 }
 
 interface SavedMetadata {
@@ -153,7 +153,7 @@ export async function saveProjectTextContent(projectPath: string, input: {
     throw new Error("标题和正文不能为空");
   }
   if (Object.keys(input).some((key) => !["title", "text", "source"].includes(key))) throw new Error("正文保存不接受业务状态或额外字段");
-  if (input.source && (typeof input.source !== "object" || Object.values(input.source).some((value) => value !== undefined && typeof value !== "string"))) {
+  if (input.source && (typeof input.source !== "object" || Object.keys(input.source).some(key => !["threadId", "turnId", "itemId"].includes(key)) || Object.values(input.source).some((value) => value !== undefined && typeof value !== "string"))) {
     throw new Error("来源信息无效");
   }
   const root = await fs.realpath(projectPath);

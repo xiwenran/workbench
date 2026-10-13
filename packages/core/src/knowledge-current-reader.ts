@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { CURRENT_CAPTURE_SOURCES } from "./knowledge-current-capture.js";
+import { CURRENT_CAPTURE_SOURCES, captureSectionAnchors } from "./knowledge-current-capture.js";
 import { KnowledgeLibrary, KnowledgeLibraryError, type KnowledgeConnection, type KnowledgeAppendTarget } from "./knowledge-library.js";
 
 export interface KnowledgeCurrentReadInput { path: string; zone?: string; section?: string; roadmap?: true }
@@ -73,28 +73,60 @@ export class KnowledgeCurrentReader {
     const connection = expected ?? (await this.library.status()).connection;
     if (!connection) throw new KnowledgeLibraryError("尚未登记知识库", "NOT_CONFIGURED", 403);
     const original = await this.library.snapshotAppendTarget(input.path, connection);
-    const originalSha = sha(original.bytes);
+    return this.readMirror(original.bytes, original.path, selector, () => this.unchanged(original, connection));
+  }
+
+  /** 固定规则来源入口，复用单页原 CLI 镜像；不读取知识库目标。 */
+  async ruleSource(sourceFile: string, section: string): Promise<{ read: KnowledgeCurrentReadResult; identity: { dev: number; ino: number }; sha256: string }> {
+    if (!["config/CLAUDE.md", "config/AGENTS.md"].includes(sourceFile)) return fail("规则来源不在固定文件范围内", "SYNC_SOURCE_INVALID");
+    const file = path.join(this.sourceRoot, sourceFile);
+    const snapshot = async () => {
+      if (await fs.realpath(file) !== file) return fail("规则来源含符号链接", "SYNC_SOURCE_INVALID");
+      const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const before = await handle.stat();
+        if (!before.isFile() || before.size > 1024 * 1024) return fail("规则来源不是有效普通文件", "SYNC_SOURCE_INVALID");
+        const bytes = Buffer.alloc(before.size + 1); let total = 0;
+        while (total < bytes.length) { const result = await handle.read(bytes, total, bytes.length - total, null); if (!result.bytesRead) break; total += result.bytesRead; }
+        const after = await handle.stat(); const current = await fs.lstat(file);
+        if (!identityMatches(before, after) || !identityMatches(after, current) || total !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) return fail("规则读取期间变化", "SYNC_SOURCE_CHANGED");
+        const raw = bytes.subarray(0, total); let text: string;
+        try { text = new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { return fail("规则来源不是 UTF-8", "SYNC_SOURCE_INVALID"); }
+        return { raw, text, identity: { dev: after.dev, ino: after.ino }, sha256: sha(raw) };
+      } finally { await handle.close(); }
+    };
+    const original = await snapshot();
+    const headings = captureSectionAnchors(original.text).filter(title => title.replace(/^#+\s+/, "") === section || title === section);
+    if (headings.length !== 1) return fail("规则来源章节缺失、重复或无法精确定位", "SYNC_SECTION_INVALID");
+    const guard = async () => { const fresh = await snapshot(); if (!identityMatches(fresh.identity, original.identity) || fresh.sha256 !== original.sha256) return fail("规则来源已变化", "SYNC_SOURCE_CHANGED"); };
+    const read = await this.readMirror(original.raw, sourceFile, { type: "section", value: headings[0]! }, guard);
+    if (read.status !== "ok") return fail("原流程无法精确定位来源章节", "SYNC_SECTION_INVALID");
+    return { read, identity: original.identity, sha256: original.sha256 };
+  }
+
+  private async readMirror(originalBytes: Buffer, sourcePath: string, selector: KnowledgeCurrentReadResult["selector"], unchanged: () => Promise<void>): Promise<KnowledgeCurrentReadResult> {
+    const originalSha = sha(originalBytes);
     const sources = await this.sources(this.sourceRoot);
     await fs.mkdir(this.appDataDir, { recursive: true });
     if (await fs.realpath(this.appDataDir) !== this.appDataDir) return fail("当前信息读取临时目录不安全", "CURRENT_CASE_INVALID");
     const root = await fs.mkdtemp(path.join(this.appDataDir, "current-reader-")); const identity = await fs.lstat(root);
     try {
       for (const [relative, value] of sources) { const file = path.join(root, relative); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, value, { flag: "wx", mode: 0o600 }); }
-      const mirrorFile = path.join(root, "page.md"); await fs.writeFile(mirrorFile, original.bytes, { flag: "wx", mode: 0o600 });
+      const mirrorFile = path.join(root, "page.md"); await fs.writeFile(mirrorFile, originalBytes, { flag: "wx", mode: 0o600 });
       let python: string | undefined;
       for (const candidate of this.pythonCandidates) {
         try { const result = await this.execute(candidate, ["-c", "import sys,yaml,fcntl; assert sys.version_info >= (3,10); print('current-ready')"], root, 4096); if (result.exit === 0 && result.stdout.trim() === "current-ready") { python = candidate; break; } }
         catch (error) { if (!(error instanceof KnowledgeLibraryError) || error.code !== "CURRENT_EXECUTION_FAILED") throw error; }
       }
       if (!python) return fail("读取当前信息需要本机 Python 3.10+、PyYAML 和文件协作锁支持", "CURRENT_DEPENDENCY_UNAVAILABLE");
-      await this.sources(this.sourceRoot); await this.sources(root); await this.unchanged(original, connection);
+      await this.sources(this.sourceRoot); await this.sources(root); await unchanged();
       const args = selector.type === "roadmap" ? ["--roadmap"] : [`--${selector.type}`, selector.value];
       const result = await this.execute(python, [path.join(root, "scripts/obsidian_capture/capture.py"), "read-current", "--file", mirrorFile, ...args], root);
-      await this.sources(this.sourceRoot); await this.unchanged(original, connection);
+      await this.sources(this.sourceRoot); await unchanged();
       let parsed: KnowledgeCurrentReadResult;
       try { parsed = JSON.parse(result.stdout) as KnowledgeCurrentReadResult; } catch { return fail("当前信息读取结果无法核对", "CURRENT_RESULT_INVALID"); }
       if (!parsed || !["ok", "unknown"].includes(parsed.status) || result.exit !== (parsed.status === "ok" ? 0 : 1) || parsed.source_path !== mirrorFile || parsed.source_sha256 !== originalSha || JSON.stringify(parsed.selector) !== JSON.stringify(selector) || typeof parsed.content !== "string" || typeof parsed.reason !== "string" || !Number.isSafeInteger(parsed.unknown_count) || parsed.unknown_count < 0 || (parsed.status === "unknown" && parsed.content !== "")) return fail("当前信息读取结果与原页不一致", "CURRENT_RESULT_INVALID");
-      return { status: parsed.status, source_path: original.path, selector, content: parsed.content, source_sha256: originalSha, reason: parsed.reason, unknown_count: parsed.unknown_count };
+      return { status: parsed.status, source_path: sourcePath, selector, content: parsed.content, source_sha256: originalSha, reason: parsed.reason, unknown_count: parsed.unknown_count };
     } finally {
       const current = await fs.lstat(root);
       if (!current.isDirectory() || current.isSymbolicLink() || !identityMatches(current, identity) || await fs.realpath(root) !== root) return fail("当前信息读取临时目录已变化，无法安全回收", "CURRENT_CASE_CHANGED");

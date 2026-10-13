@@ -90,7 +90,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   workflow?: ConversationWorkflow;
@@ -111,6 +111,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
   onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
   onPrepareKnowledge?: (kind: "intake" | "ingest") => void;
+  onReviewKnowledgeMaintenance?: (value: import("../../lib/conversation-api.js").KnowledgeMaintenanceHandoff) => void;
   onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
@@ -228,6 +229,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [captureTitle, setCaptureTitle] = useState("知识记录");
   const [captureCategory, setCaptureCategory] = useState("engineering_project");
   const [captureConcepts, setCaptureConcepts] = useState<{ name: string; reason: string }[]>([]);
+  const [maintenanceSuggestion, setMaintenanceSuggestion] = useState<{ key: string; workflow: "publication" | "profile"; preview: import("../../lib/knowledge-maintenance-api.js").MaintenancePreview } | null>(null);
+  const [maintenanceNotice, setMaintenanceNotice] = useState("");
   const [captureSuggestionNotice, setCaptureSuggestionNotice] = useState("");
   const captureFieldsEdited = useRef(false);
   const [captureCandidates, setCaptureCandidates] = useState<string[]>([]);
@@ -249,7 +252,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { void conversationApi.cancelCapturePlan(ownerThread, id).catch(cause => setCaptureError(`预览释放未核实：${conversationError(cause)}`)); };
   }, [capturePlan, threadId]);
   useEffect(() => {
-    let cancelled = false; setCaptureDraft(null); setCaptureError("");
+    let cancelled = false; setCaptureDraft(null); setCaptureError(""); setMaintenanceSuggestion(null); setMaintenanceNotice("");
     if (captureKey && previewOpen) void (async () => {
       try {
         let offset = 0; let serialized = "";
@@ -266,6 +269,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(item.text));
         const sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
         if (!cancelled) setCaptureDraft({ key: captureKey, text: item.text, sha256 });
+        if (!cancelled && preparation?.maintenanceTools === 1) {
+          try {
+            const { suggestion } = await conversationApi.readMaintenanceSuggestion(threadId, { turnId: lastTurn!.id, itemId: String(captureItem!.id), expectedTextSha256: sha256 });
+            if (!cancelled && suggestion) setMaintenanceSuggestion({ key: captureViewKey, ...suggestion });
+          } catch (cause) { if (!cancelled) setMaintenanceNotice(conversationError(cause)); }
+        }
         if (!cancelled) {
           try {
             const { suggestion } = await conversationApi.readCaptureSuggestion(threadId, { turnId: lastTurn!.id, itemId: String(captureItem!.id), expectedTextSha256: sha256 });
@@ -279,7 +288,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       } catch (cause) { if (!cancelled) setCaptureError(conversationError(cause)); }
     })();
     return () => { cancelled = true; };
-  }, [captureKey, previewOpen]);
+  }, [captureViewKey, previewOpen]);
   async function saveCaptureDraft() {
     if (captureLock.current || sendLock.current || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave) return;
     const view = captureView.current; const projectId = captureTarget.id;
@@ -1088,7 +1097,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 </div></details>{(running || !!activeTurn) && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送">{workflow ? (threadId ? "发送消息" : workflow.kind === "visual" ? "生成图片" : "开始处理") : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>}</button></div>
       </div>
 {manageOpen && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}
-{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <><div className="conversation__item-text">{capture ? captureDraft?.key === captureKey ? captureDraft.text : captureKey ? "正在读取完整稿…" : "最新回合完成后，完整稿会显示在这里。" : preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div>{capture && <><section aria-label="项目文稿保存"><section aria-label="捕获计划">
+{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <><div className="conversation__item-text">{capture ? captureDraft?.key === captureKey ? captureDraft.text : captureKey ? "正在读取完整稿…" : "最新回合完成后，完整稿会显示在这里。" : preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div>{capture && <>{maintenanceNotice && <p role="alert">{maintenanceNotice}</p>}{maintenanceSuggestion?.key === captureViewKey && onReviewKnowledgeMaintenance && <button className="ghost-button" disabled={working || !captureDraft || captureDraft.key !== captureKey} onClick={() => { const value = maintenanceSuggestion; setMaintenanceSuggestion(null); onReviewKnowledgeMaintenance({ requestId: value.preview.previewId, projectId: selectedProjectId, workflow: value.workflow, preview: value.preview }); }}>{maintenanceSuggestion.workflow === "publication" ? "查看归档建议" : "查看资料更新建议"}</button>}<section aria-label="项目文稿保存"><section aria-label="捕获计划">
 <label className="field-label">记录类型<WorkbenchSelect label="知识记录类型" value={captureType} onChange={value => { captureFieldsEdited.current = true; setCaptureType(value); }} disabled={captureSaving} options={[["idea","想法"],["topic","选题"],["product-research","商品资料"],["project","项目记录"],["method","方法论"],["insight","认知"],["decision","决策"],["standard-doc","独立规范"],["plan","方案"],["review","复盘"],["operation","工作学习记录"],["article","文章草稿"]].map(([value,label]) => ({ value, label }))} /></label>
 <label className="field-label">标题<input type="text" className="field-input" aria-label="知识记录标题" value={captureTitle} maxLength={120} disabled={captureSaving} onChange={event => { captureFieldsEdited.current = true; setCaptureTitle(event.target.value); }} /></label>
 {captureType === "plan" && <label className="field-label">方案分类<WorkbenchSelect label="知识方案分类" value={captureCategory} onChange={value => { captureFieldsEdited.current = true; setCaptureCategory(value); }} disabled={captureSaving} options={[["engineering_project","工程项目"],["content_product","内容产品"],["content_archive","内容档案"],["idea_or_decision","暂缓决策"],["historical_archive","历史归档"]].map(([value,label]) => ({ value, label }))} /></label>}

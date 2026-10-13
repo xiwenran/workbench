@@ -92,7 +92,15 @@ export class KnowledgeCurrentCapture {
     if ((type !== "pitfall" && type !== "standard") || !captureSectionAnchors(original.toString("utf8")).includes(anchor)) throw new KnowledgeCurrentCaptureError("目标章节不存在、重复或不是可定位的真实标题", "SECTION_ANCHOR_INVALID");
     return this.preview(original, content, targetName, { type, anchor });
   }
-  async preview(original: Buffer, content: string, targetName: string, section?: { type: SectionCaptureType; anchor: string }): Promise<CurrentCaptureCase> {
+  async previewZone(original: Buffer, content: string, targetName: string, zone: string): Promise<CurrentCaptureCase> {
+    if (!zone.trim() || zone.length > 200 || /[\x00-\x1f\x7f]/.test(zone)) throw new KnowledgeCurrentCaptureError("同步区名称无效", "CURRENT_ZONE_INVALID");
+    return this.preview(original, content, targetName, undefined, zone);
+  }
+  async previewPublicationRecord(original: Buffer, content: string, targetName: string, anchor: string): Promise<CurrentCaptureCase> {
+    if (targetName !== "个人简介.md" || !captureSectionAnchors(original.toString("utf8")).includes(anchor)) throw new KnowledgeCurrentCaptureError("发布记录目标或真实章节无效", "SECTION_ANCHOR_INVALID");
+    return this.preview(original, content, targetName, { type: "article-publish", anchor });
+  }
+  async preview(original: Buffer, content: string, targetName: string, section?: { type: SectionCaptureType | "article-publish"; anchor: string }, zone = "current"): Promise<CurrentCaptureCase> {
     if (path.basename(targetName) !== targetName || !targetName.toLowerCase().endsWith(".md")) throw new KnowledgeCurrentCaptureError("当前区目标文件名无效", "CURRENT_TARGET_INVALID");
     await fs.mkdir(this.appDataDir, { recursive: true });
     if (await fs.realpath(this.appDataDir) !== this.appDataDir) throw new KnowledgeCurrentCaptureError("记录流程临时目录不安全", "CURRENT_CASE_INVALID");
@@ -101,7 +109,7 @@ export class KnowledgeCurrentCapture {
     for (const [relative, value] of originals) {
       const file = path.join(root, relative); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, value, { flag: "wx", mode: 0o600 });
     }
-    const originalSha = sha(original); const protocol = JSON.stringify({ route_id: section ? section.type === "pitfall" ? "project-pitfall" : "standard" : "project_current_update", template_id: section?.type ?? "project-current", target_file: targetName, allowed_anchor: section?.anchor ?? "current", operation: section ? "append" : "replace_zone", duplicate_policy: section ? "block" : "replace", no_safe_route: "block", requires_user_confirmation: true, expected_source_sha256: originalSha });
+    const originalSha = sha(original); const protocol = JSON.stringify({ route_id: section ? section.type === "pitfall" ? "project-pitfall" : section.type : "project_current_update", template_id: section?.type ?? "project-current", target_file: targetName, allowed_anchor: section?.anchor ?? zone, operation: section ? "append" : "replace_zone", duplicate_policy: section ? "block" : "replace", no_safe_route: "block", requires_user_confirmation: true, expected_source_sha256: originalSha });
     await fs.writeFile(path.join(root, "backup-before.md"), original, { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(root, "content.md"), content, { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(root, "protocol.json"), protocol, { flag: "wx", mode: 0o600 });

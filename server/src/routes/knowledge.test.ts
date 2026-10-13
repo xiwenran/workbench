@@ -16,6 +16,36 @@ import { KnowledgeIngestService } from "../../../packages/core/src/knowledge-ing
 import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
 import type { CodexThread, ConversationLink } from "../../../packages/core/src/conversation-types.js";
 import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES } from "../../../packages/core/src/knowledge-current-capture.js";
+import { KnowledgeCurrentReader } from "../../../packages/core/src/knowledge-current-reader.js";
+import { EchoSyncWriteService } from "../../../packages/core/src/echo-sync-write-service.js";
+
+test("同步HTTP会话gate与严格宿主参数、原CLI命名区保存、普通入口不能消费", async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-sync-write-20261013-http-")));
+  const echo = path.join(temp, "echo"), appData = path.join(temp, "app"), root = path.join(temp, "vault"), project = path.join(temp, "project");
+  for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) { const target = path.join(echo, relative); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), target); }
+  await fs.mkdir(path.join(echo, "config")); await fs.mkdir(path.join(echo, "docs")); await fs.writeFile(path.join(echo, "config/CLAUDE.md"), "## 规则\n来源\n"); await fs.writeFile(path.join(echo, "docs/obsidian-sync-map.yml"), "fixture\n");
+  await fs.mkdir(path.join(root, "规范"), { recursive: true }); await fs.mkdir(project);
+  const target = path.join(root, "规范/页.md"), before = '<!-- sync:start section="rules" -->\n旧\n<!-- sync:end -->\n外文'; await fs.writeFile(target, before);
+  const library = new KnowledgeLibrary(appData); await library.register({ root, allowedDirectories: ["规范"], enabled: true, readonly: true });
+  const item = await saveProjectTextContent(project, { title: "稿", text: "人读稿" });
+  const saver = new KnowledgeSaveService(library, async () => ({ path: project }), Date.now, new KnowledgeCurrentCapture(appData, echo));
+  const sync = new EchoSyncWriteService(library, saver, new KnowledgeCurrentReader(library, appData, echo), echo, async () => ({ state: "attention", checkedRules: 0, coverage: "matrix-validation", issues: [], sources: [], routeConfig: { state: "passed", approvedArticles: 1, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root, targets: [{ article: "规范/页.md", zone: "rules", sourceFile: "config/CLAUDE.md", section: "规则" }] } }));
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver, undefined, undefined, sync);
+  const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const post = (action: string, body: unknown) => app.request(`http://localhost/knowledge/${action}`, { method: "POST", headers, body: JSON.stringify(body) });
+  assert.equal((await app.request("http://localhost/knowledge/sync/routes")).status, 401);
+  assert.equal((await app.request("http://localhost/knowledge/sync/routes?zone=bad", { headers })).status, 400);
+  const routes = await (await app.request("http://localhost/knowledge/sync/routes", { headers })).json(); const input = { projectId: "p", contentId: item.id, routeId: routes.routes[0].routeId };
+  assert.equal((await post("sync/preview", { ...input, zone: "rules" })).status, 400);
+  const response = await post("sync/preview", input); assert.equal(response.status, 200); const preview = await response.json();
+  const confirmation = { previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true };
+  assert.equal((await post("save/confirm", confirmation)).status, 403);
+  assert.equal(await fs.readFile(target, "utf8"), before);
+  assert.equal((await post("sync/confirm", { ...confirmation, confirmed: false })).status, 400);
+  assert.equal((await post("sync/confirm", confirmation)).status, 200);
+  assert.equal((await post("sync/confirm", confirmation)).status, 409);
+  assert.equal(await fs.readFile(target, "utf8"), preview.content);
+});
 
 test("章节追加真实 HTTP 授权读取、唯一章节、完整预览、显式确认与拒绝重复", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-section-update-20261013-http-")));

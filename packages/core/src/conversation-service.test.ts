@@ -14,6 +14,11 @@ import type { EchoHookBinding } from "./echo-hook-package.js";
 import { KnowledgeLibrary } from "./knowledge-library.js";
 import { KnowledgeCapturePlan } from "./knowledge-capture-plan.js";
 import { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
+import { KnowledgeProfileService } from "./knowledge-profile-service.js";
+import { KnowledgePublicationService } from "./knowledge-publication-service.js";
+import { KnowledgeSaveService } from "./knowledge-save-service.js";
+import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES } from "./knowledge-current-capture.js";
+import { EchoSyncWriteService } from "./echo-sync-write-service.js";
 import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import type { ConversationStartInput } from "./conversation-types.js";
 import { GitHubRepositoryService } from "./github-repository-service.js";
@@ -36,6 +41,164 @@ async function captureDraftFixture() {
 }
 
 const captureSuggestionFixture = { recordType: "operation", title: "会话知识索引", concepts: [{ name: "SQLite", reason: "会话索引用于检索" }] };
+async function maintenanceCaptureFixture() {
+  const f = await preparationFixture("knowledge-capture-handoff-20261013-"); await f.service.dispose();
+  const vault = f.input.preparation!.connection.root, echo = path.join(f.root, "echo");
+  for (const directory of ["关于我", "分享/草稿", "分享/已发布", "规范"]) await fs.mkdir(path.join(vault, directory), { recursive: true });
+  const overview = "# 项目\n\n| 项目 | 状态 |\n| --- | --- |\n| 样本 | 旧状态 |\n\n原末尾";
+  await fs.writeFile(path.join(vault, "关于我/项目总览.md"), overview);
+  await fs.writeFile(path.join(vault, "关于我/任务看板.md"), "# 看板\n## 进行中\n- [ ] 合成任务\n  完整说明\n## 完成\n末尾\n");
+  await fs.writeFile(path.join(vault, "关于我/个人简介.md"), "# 简介\n## 发布记录\n原记录\n");
+  await fs.writeFile(path.join(vault, "分享/草稿/样本.md"), "# 合成文章\n完整全文\n");
+  const target = path.join(vault, "规范/样本.md"); await fs.writeFile(target, '# 页\n<!-- sync:start section="communication" -->\n目标旧区\n<!-- sync:end -->\n区外\n');
+  for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) { const destination = path.join(echo, relative); await fs.mkdir(path.dirname(destination), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), destination); }
+  await fs.mkdir(path.join(echo, "config")); await fs.mkdir(path.join(echo, "docs"));
+  const source = path.join(echo, "config/CLAUDE.md"); await fs.writeFile(source, "# 来源\n## 沟通原则\n精确来源章节\n## 其他\n历史不带入\n");
+  await fs.writeFile(path.join(echo, "docs/obsidian-sync-map.yml"), "fixture-map\n");
+  await f.library.register({ ...f.input.preparation!.connection, allowedDirectories: ["allowed", "关于我", "分享", "规范"] });
+  const connection = (await f.library.status()).connection!; f.input.preparation!.connection = connection;
+  const capture = new KnowledgeCurrentCapture(f.appData, echo), reader = new KnowledgeCurrentReader(f.library, f.appData, echo);
+  const workbench = { loadSettings: async () => ({}), listProjects: async () => [], getProject: async (id: string) => { if (id !== "target") throw new Error("未知项目"); return { id, path: f.cwd, status: "active" }; } } as unknown as WorkbenchService;
+  const saver = new KnowledgeSaveService(f.library, async () => ({ path: f.cwd }), Date.now, capture);
+  const sync = new EchoSyncWriteService(f.library, saver, reader, echo, async () => ({ state: "passed", checkedRules: 0, coverage: "matrix-validation", issues: [], sources: [], routeConfig: { state: "passed", approvedArticles: 1, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root: vault, targets: [{ article: "规范/样本.md", zone: "communication", sourceFile: "config/CLAUDE.md", section: "沟通原则" }] } }));
+  const profile = new KnowledgeProfileService(f.library, f.appData, async () => "fixture-version");
+  const publication = new KnowledgePublicationService(f.library, f.appData, capture, undefined, async () => "fixture-version");
+  const options: ConversationServiceOptions = { ...f.options, knowledgePublication: publication, knowledgeProfile: profile, knowledgeSyncWrite: sync };
+  const service = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, workbench, options);
+  const started = await service.start(f.input); await service.startTurn("thread-1", { text: "明确更新合成项目状态" });
+  const text = "# 人工审阅说明\n合成项目改为新状态。", final = { id: "turn-2", status: "completed", items: [{ id: "handoff-final", type: "agentMessage", phase: "final_answer", text }] };
+  const identity = { turnId: final.id, itemId: "handoff-final", expectedTextSha256: createHash("sha256").update(text).digest("hex") };
+  const call = async (tool: string, args: unknown, overrides: Record<string, unknown> = {}) => {
+    const requestId = randomUUID(); f.fake.emit("event", { method: "item/tool/call", requestId, connectionNonce: "fixture-connection", params: { threadId: "thread-1", turnId: "turn-2", callId: requestId, tool, arguments: args, ...overrides } });
+    for (let n = 0; n < 1000; n++) { const response = f.fake.responses.find(value => value.requestId === requestId); if (response) return response.result; await new Promise(resolve => setTimeout(resolve, 5)); }
+    assert.fail("维护RPC未在5秒内返回");
+  };
+  const finish = async (status = "completed") => { final.status = status; f.fake.pageTurns = [{ id: "older", status: "completed", items: [] }, final]; f.fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: "turn-2", status } } }); await new Promise(resolve => setTimeout(resolve, 30)); };
+  return { ...f, service, options, workbench, profile, publication, sync, connection, vault, overview, target, source, started, identity, call, finish, final };
+}
+function maintenanceResult(value: Record<string, unknown>) { assert.equal(value.success, true, JSON.stringify(value)); return JSON.parse((value.contentItems as { text: string }[])[0]!.text); }
+
+test("维护会话链：真实RPC→成功最终稿→真实服务全预览→现有UI人工确认，native零写", async () => {
+  const f = await maintenanceCaptureFixture();
+  assert.equal(f.started.link.preparation!.maintenanceTools, 1);
+  const context = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "profile" }));
+  const table = context.tables[0], row = table.rows[0];
+  const prepared = maintenanceResult(await f.call("prepare_knowledge_maintenance", { workflow: "profile", value: { inspectId: context.inspectId, operation: "table_update", tableId: table.id, rowId: row.id, cellValues: ["样本", "新状态"] } }));
+  assert.deepEqual(Object.keys(prepared).sort(), ["previewId", "summary"]); assert.equal(await fs.readFile(path.join(f.vault, "关于我/项目总览.md"), "utf8"), f.overview);
+  await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity), /仍在生成/);
+  await f.finish();
+  const router = createConversationsRouter(f.service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  const url = `http://localhost:3722/conversations/thread-1/maintenance-suggestion?${new URLSearchParams(f.identity)}`;
+  assert.equal((await router.request(url)).status, 401);
+  const response = await router.request(url, { headers: { "X-Tuyan-Session": "fixture-token" } }); assert.equal(response.status, 200);
+  const suggestion = (await response.json()).suggestion; assert.equal(suggestion.workflow, "profile"); assert.equal(suggestion.preview.changes[0].before, f.overview); assert.equal(suggestion.preview.changes[0].after, f.overview.replace("旧状态", "新状态"));
+  const links = await fs.readFile(path.join(f.appData, "codex-managed-conversation-links.json"), "utf8"); assert.ok(!links.includes("原末尾")); assert.ok(!links.includes("新状态"));
+  const { parseHTML } = await import("linkedom"), React = await import("react"), { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const { KnowledgeProfilePanel } = await import("../../../web/src/components/KnowledgeProfilePanel.js"), { knowledgeMaintenanceApi } = await import("../../../web/src/lib/knowledge-maintenance-api.js"), original = { ...knowledgeMaintenanceApi };
+  let writes = 0, reads = 0, confirmation: ReturnType<typeof f.profile.confirm> | undefined; knowledgeMaintenanceApi.profileInspect = async () => { reads++; throw new Error("不应自动重读"); }; knowledgeMaintenanceApi.profileConfirm = async input => { writes++; return confirmation = f.profile.confirm(input); };
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  try {
+    await React.act(async () => root.render(React.createElement(KnowledgeProfilePanel, { projectId: "target", preparedPreview: suggestion.preview })));
+    assert.equal(reads, 0); assert.ok(host.textContent!.includes(f.overview)); assert.equal(writes, 0);
+    const confirm = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "确认这次个人资料变更")!;
+    await React.act(async () => { confirm.click(); confirm.click(); await confirmation; });
+    assert.equal(writes, 1); assert.equal(await fs.readFile(path.join(f.vault, "关于我/项目总览.md"), "utf8"), f.overview.replace("旧状态", "新状态"));
+  } finally { await React.act(async () => root.unmount()); Object.assign(knowledgeMaintenanceApi, original); await f.service.dispose(); }
+});
+
+test("维护会话拒绝错归属/旧回合/nonce/直接tool/伪确认，失败回合及冷恢复不交建议", async () => {
+  const f = await maintenanceCaptureFixture();
+  for (const overrides of [{ threadId: "other" }, { turnId: "old" }, { callId: "" }]) assert.equal((await f.call("get_knowledge_maintenance_context", { workflow: "profile" }, overrides)).success, false);
+  f.fake.connectionNonce = "changed"; assert.equal((await f.call("get_knowledge_maintenance_context", { workflow: "profile" })).success, false); f.fake.connectionNonce = "fixture-connection";
+  for (const tool of ["get_knowledge_maintenance_context", "prepare_knowledge_maintenance", "read_knowledge_sync_context"]) await assert.rejects(f.service.runTool("thread-1", tool, {}), /动态请求/);
+  const i = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "profile" })), value = { inspectId: i.inspectId, operation: "table_update", tableId: i.tables[0].id, rowId: i.tables[0].rows[0].id, cellValues: ["样本", "新状态"] };
+  for (const extra of ["confirmed", "targetPath", "protocol"]) assert.equal((await f.call("prepare_knowledge_maintenance", { workflow: "profile", value: { ...value, [extra]: true } })).success, false);
+  assert.equal((await f.call("prepare_knowledge_maintenance", { workflow: "profile", value })).success, true); await f.finish("failed");
+  await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity), /尚未完成/);
+  assert.equal(await fs.readFile(path.join(f.vault, "关于我/项目总览.md"), "utf8"), f.overview);
+  await f.service.startTurn("thread-1", { text: "重新明确提议" });
+  assert.equal((await f.call("prepare_knowledge_maintenance", { workflow: "profile", value })).success, true); await f.finish();
+  f.fake.connectionNonce = "fresh-connection"; await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity), /过期/);
+  await f.service.dispose();
+});
+
+test("维护会话旧连接拓宽不读新增目标；publication双对象预览只交完整人工面板", async () => {
+  const f = await maintenanceCaptureFixture();
+  const i = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "publication" }));
+  assert.equal((await f.call("prepare_knowledge_maintenance", { workflow: "publication", value: { inspectId: i.inspectId, sourceId: i.sources[0].id, sectionId: i.sections[0].id, date: "2026-10-13", title: "合成文章", platform: "合成平台" } })).success, true);
+  await f.finish(); const value = await f.service.readMaintenanceSuggestion("thread-1", f.identity); assert.equal(value.suggestion!.preview.changes.length, 2);
+  assert.equal(await fs.readFile(path.join(f.vault, "分享/草稿/样本.md"), "utf8"), "# 合成文章\n完整全文\n");
+  let reads = 0; const snapshot = f.library.snapshotAppendTarget.bind(f.library); f.library.snapshotAppendTarget = async (...args) => { reads++; return snapshot(...args); };
+  await f.library.register({ ...f.connection, allowedDirectories: ["."] });
+  await assert.rejects(f.profile.inspectBound(f.connection)); assert.equal(reads, 0);
+  await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity)); assert.equal(reads, 0);
+  await f.service.dispose();
+});
+
+test("维护同步宿主精确上下文→成功稿→明确项目保存→来源小引用；源或目标变更拒绝", async () => {
+  const f = await maintenanceCaptureFixture(), routes = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "sync" }));
+  const routeId = routes.routes[0].routeId, context = maintenanceResult(await f.call("read_knowledge_sync_context", { routeId }));
+  assert.match(context.sourceContent, /精确来源章节/); assert.doesNotMatch(context.sourceContent, /历史不带入/); assert.match(context.targetContent, /目标旧区/);
+  assert.equal((await f.call("read_knowledge_sync_context", { routeId, sourceRoot: "/other" })).success, false);
+  await f.finish(); const input = { projectId: "target", ...f.identity, confirmed: true };
+  await assert.rejects(f.service.saveCaptureDraft("thread-1", { ...input, hostSyncContext: context }));
+  const saved = await f.service.saveCaptureDraft("thread-1", input), draft = await getProjectContent(f.cwd, saved.contentId);
+  assert.equal(saved.hostSyncRouteId, routeId); assert.deepEqual(draft.item.source?.hostSyncContext, { routeId, sourceFileSha256: context.sourceFileSha256, mapFingerprint: context.mapFingerprint, targetZoneSha256: context.targetZoneSha256 });
+  const preview = await f.sync.preview({ projectId: "target", contentId: saved.contentId, routeId }); assert.equal(preview.draftContent, f.final.items[0]!.text);
+  await fs.appendFile(f.source, "来源变化\n"); await assert.rejects(f.service.saveCaptureDraft("thread-1", input), /来源或目标区已变化/); await assert.rejects(f.sync.preview({ projectId: "target", contentId: saved.contentId, routeId }), /同步来源或目标区已变化/);
+  await f.service.dispose();
+});
+test("维护混合同回合保留同步材料和维护建议各自真实callId，最新最终稿变化拒绝", async () => {
+  const f = await maintenanceCaptureFixture(); const routes = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "sync" }));
+  maintenanceResult(await f.call("read_knowledge_sync_context", { routeId: routes.routes[0].routeId }, { callId: "sync-source-call" }));
+  const i = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "profile" }));
+  maintenanceResult(await f.call("prepare_knowledge_maintenance", { workflow: "profile", value: { inspectId: i.inspectId, operation: "table_update", tableId: i.tables[0].id, rowId: i.tables[0].rows[0].id, cellValues: ["样本", "新状态"] } }, { callId: "profile-preview-call" }));
+  await f.finish(); await f.service.readMaintenanceSuggestion("thread-1", f.identity);
+  const links = JSON.parse(await fs.readFile(path.join(f.appData, "codex-managed-conversation-links.json"), "utf8"));
+  assert.equal(links[0].syncContext.callId, "sync-source-call"); assert.equal(links[0].maintenanceSuggestion.callId, "profile-preview-call");
+  f.final.items[0]!.text += "新最终正文"; await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity), /完成稿已变化/);
+  await f.service.dispose();
+});
+test("维护同步目标区变化不复用稿；保存后材料变化明确报告已落盘未核验", async () => {
+  for (const mutation of ["target-before-preview", "during-post-save"] as const) {
+    const f = await maintenanceCaptureFixture(), routes = maintenanceResult(await f.call("get_knowledge_maintenance_context", { workflow: "sync" })), routeId = routes.routes[0].routeId;
+    maintenanceResult(await f.call("read_knowledge_sync_context", { routeId })); await f.finish();
+    const input = { projectId: "target", ...f.identity, confirmed: true };
+    if (mutation === "target-before-preview") {
+      const saved = await f.service.saveCaptureDraft("thread-1", input);
+      const old = await fs.readFile(f.target, "utf8"); await fs.writeFile(f.target, old.replace("目标旧区", "外部新目标区"));
+      await assert.rejects(f.sync.preview({ projectId: "target", contentId: saved.contentId, routeId }), /同步来源或目标区已变化/);
+      await assert.rejects(f.service.saveCaptureDraft("thread-1", input), /来源或目标区已变化/);
+    } else {
+      const read = f.sync.readContextBound.bind(f.sync); let checks = 0;
+      f.sync.readContextBound = async (...args) => { if (++checks === 2) await fs.appendFile(f.source, "保存后外部来源变更\n"); return read(...args); };
+      await assert.rejects(f.service.saveCaptureDraft("thread-1", input), /项目文稿已生成，但同步交接未核验/);
+      const drafts = await listProjectContents(f.cwd); assert.equal(drafts.length, 1); assert.equal((await getProjectContent(f.cwd, drafts[0]!.id)).text, f.final.items[0]!.text);
+      assert.equal(drafts[0]!.source?.hostSyncContext?.routeId, routeId);
+    }
+    await f.service.dispose();
+  }
+});
+
+test("维护工具旧capture、普通chat与intake/ingest均不增能力且目标零读", async () => {
+  const f = await maintenanceCaptureFixture(); await f.service.dispose();
+  const file = path.join(f.appData, "codex-managed-conversation-links.json"), links = JSON.parse(await fs.readFile(file, "utf8")); delete links[0].preparation.maintenanceTools; await fs.writeFile(file, JSON.stringify(links));
+  let reads = 0; f.profile.inspectBound = async () => { reads++; assert.fail("旧会话不得读维护对象"); };
+  const old = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, f.workbench, f.options); await old.startTurn("thread-1", { text: "旧capture继续" }); assert.equal((await f.call("get_knowledge_maintenance_context", { workflow: "profile" })).success, false); await old.dispose();
+  f.fake.env = [{ id: "ordinary-environment" }]; f.fake.policy = { sandbox: { type: "workspaceWrite", networkAccess: false }, approvalPolicy: "on-request", approvalsReviewer: "user" };
+  const ordinary = new ConversationService(path.join(f.root, "ordinary"), f.fake as unknown as CodexConversationClient, f.workbench, f.options); const started = await ordinary.start({ cwd: f.cwd });
+  assert.equal(started.link.preparation, undefined); await ordinary.startTurn("thread-1", { text: "普通消息" }); assert.equal((await f.call("get_knowledge_maintenance_context", { workflow: "profile" })).success, false); await ordinary.dispose();
+  for (const build of [intakeConversationFixture, ingestConversationFixture]) {
+    const other = await build(); await other.service.dispose();
+    const service = new ConversationService(other.appData, other.fake as unknown as CodexConversationClient, undefined, { ...other.options, ...(other.input.preparation?.ingest ? { knowledgeIngestContext: async () => structuredClone(other.context as import("./knowledge-ingest-types.js").KnowledgeIngestContext) } : {}), knowledgePublication: f.publication, knowledgeProfile: f.profile, knowledgeSyncWrite: f.sync });
+    const created = await service.start(other.input); assert.equal(created.link.preparation!.maintenanceTools, undefined);
+    assert.equal((other.fake.calls.find(value => value.method === "thread/start")!.params.dynamicTools as { name: string }[]).some(value => value.name === "get_knowledge_maintenance_context"), false);
+    await service.startTurn("thread-1", { text: "原流程" }); assert.equal((await sendCaptureSuggestion(other, { workflow: "profile" }, { tool: "get_knowledge_maintenance_context" })).success, false); await service.dispose();
+  }
+  assert.equal(reads, 0);
+});
 async function sendCaptureSuggestion(f: Pick<Awaited<ReturnType<typeof preparationFixture>>, "fake">, args: unknown = captureSuggestionFixture, overrides: Record<string, unknown> = {}) {
   const requestId = randomUUID();
   f.fake.emit("event", { method: "item/tool/call", requestId, connectionNonce: "fixture-connection", params: { threadId: "thread-1", turnId: "turn-2", callId: "suggestion-call", tool: "suggest_capture_record", arguments: args, ...overrides } });
@@ -487,8 +650,8 @@ class FakeClient extends EventEmitter {
   dispose() {}
 }
 
-async function preparationFixture() {
-  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-preparation-")));
+async function preparationFixture(prefix = "tuyan-preparation-") {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
   const skillRoot = path.join(root, "skills"); const cwd = path.join(root, "workspace"); const vault = path.join(root, "vault");
   await fs.mkdir(path.join(skillRoot, "obsidian-capture"), { recursive: true });
   await fs.mkdir(cwd); await fs.mkdir(path.join(vault, "allowed"), { recursive: true });

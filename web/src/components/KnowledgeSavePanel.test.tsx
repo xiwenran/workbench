@@ -12,6 +12,67 @@ import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.j
 import { KnowledgeSaveService, KnowledgeSaveError } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent, listProjectContents } from "../../../packages/core/src/project-content-store.js";
 
+test("宿主同步route交接只从已保存source元数据预填，客户端声明不能伪造；无自动预览写入", async () => {
+  const original = { ...knowledgeApi }, originalList = projectContentApi.list;
+  const route = { routeId: "fixed-host", sourceFile: "config/CLAUDE.md", section: "沟通原则", article: "规范/样本.md", zone: "communication" };
+  let bound = true, previews = 0, writes = 0;
+  knowledgeApi.status = async () => ({ configured: true, connection: { root: "/fixture", allowedDirectories: ["规范"], enabled: true, readonly: true }, health: { ok: true } }); knowledgeApi.list = async () => ({ scanned: 0, truncated: false, entries: [] }); knowledgeApi.syncRoutes = async () => ({ routes: [route], reason: "授权映射", unauthorized: 0 });
+  projectContentApi.list = async () => [{ id: "draft", title: "同步完整终稿", kind: "text", status: "draft", path: "/fixture/project/draft.md", tool: "创作会话", timestamp: Date.now(), ...(bound ? { source: { threadId: "host-thread", turnId: "host-turn", itemId: "host-final", hostSyncContext: { routeId: route.routeId, sourceFileSha256: "a".repeat(64), mapFingerprint: "b".repeat(64), targetZoneSha256: "c".repeat(64) } } } : {}) }];
+  knowledgeApi.syncPreview = async () => { previews++; assert.fail("交接不能自动预览或声明语义一致"); }; knowledgeApi.syncConfirm = async () => { writes++; assert.fail("交接不能自动写入"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const render = (requestId: string) => <KnowledgeSavePanel projectId="p" handoff={{ requestId, projectId: "p", contentId: "draft", createdAt: Date.now(), hostSyncRouteId: route.routeId }} />;
+  async function ready(predicate: () => boolean) { for (let n = 0; n < 80; n++) { if (predicate()) return; await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); }); } assert.fail(host.textContent!); }
+  try {
+    await act(async () => root.render(render("host-bound"))); await ready(() => !!host.querySelector('[aria-label="固定同步关系"]'));
+    assert.equal(host.querySelector('[aria-label="知识页保存方式"]')!.getAttribute("value"), "sync"); assert.equal(host.querySelector('[aria-label="固定同步关系"]')!.getAttribute("value"), route.routeId); assert.equal(host.querySelector('[aria-label="入库项目草稿"]')!.getAttribute("value"), "draft"); assert.equal(previews, 0); assert.equal(writes, 0);
+    bound = false; await act(async () => root.render(render("forged-client"))); await ready(() => host.textContent!.includes("同步稿件缺少真实宿主来源")); assert.equal(host.querySelector('[aria-label="固定同步关系"]'), null); assert.equal(previews, 0); assert.equal(writes, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
+test("同步组件来源稿件diff完整审阅、关系确认门与取消清空、空授权禁写", async () => {
+  const original = { ...knowledgeApi }, originalList = projectContentApi.list; let confirmations = 0;
+  knowledgeApi.status = async () => ({ configured: true, connection: { root: "/fixture/vault", allowedDirectories: ["规范"], enabled: true, readonly: true }, health: { ok: true } });
+  knowledgeApi.list = async () => ({ scanned: 0, truncated: false, entries: [] });
+  projectContentApi.list = async () => [{ id: "draft", title: "沟通稿", kind: "text", status: "draft", path: "/fixture/draft.md", tool: "创作会话", timestamp: 1 }];
+  const route = { routeId: "fixed", sourceFile: "config/CLAUDE.md", section: "沟通原则", article: "规范/沟通.md", zone: "communication" };
+  knowledgeApi.syncRoutes = async () => ({ routes: [route], reason: "已授权", unauthorized: 0 });
+  knowledgeApi.syncPreview = async input => { assert.deepEqual(input, { projectId: "p", contentId: "draft", routeId: "fixed" }); return { previewId: "preview", previewHash: "hash", expiresAt: Date.now() + 60000, targetPath: route.article, target: route.article, title: "沟通稿", originalContent: "原文", addedContent: "完整稿", content: "最终文", diff: "原CLI差异", bytes: 9, sha256: "sha", sourceSha256: "draft", operation: "replace_zone", version: "fixture", route, sourceContent: "来源规则", sourceFileSha256: "source", draftContent: "完整稿", draftProjectId: "p", draftContentId: "draft", draftSource: { threadId: "thread", turnId: "turn" } }; };
+  knowledgeApi.syncConfirm = async input => { assert.deepEqual(input, { previewId: "preview", expectedPreviewHash: "hash", confirmed: true }); confirmations++; return { status: "saved", path: route.article, target: route.article, operation: "replace_zone", content: "最终文", bytes: 9, sha256: "sha" }; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text)!;
+  async function ready(predicate: () => boolean) { for (let n = 0; n < 100; n++) { if (predicate()) return; await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); } assert.fail(host.textContent!); }
+  async function select(label: string, value: string) { await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click()); const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value); assert.ok(option); await act(async () => option.click()); }
+  try {
+    await act(async () => root.render(<KnowledgeSavePanel projectId="p" />)); await ready(() => !button("刷新项目草稿与目录").disabled);
+    await select("知识页保存方式", "sync"); await ready(() => !button("刷新项目草稿与目录").disabled);
+    await select("入库项目草稿", "draft"); await select("固定同步关系", "fixed");
+    await act(async () => button("预览固定同步区").click()); await ready(() => !!host.querySelector('[aria-label="规则来源正文"]'));
+    for (const [label, content] of [["规则来源正文", "来源规则"], ["同步稿件完整正文", "完整稿"], ["更新前完整原文", "原文"], ["保存后完整正文", "最终文"], ["当前状态区更新差异", "原CLI差异"]]) assert.equal(host.querySelector(`[aria-label="${label}"]`)!.textContent, content);
+    assert.equal(button("确认只写入这个固定同步区").disabled, true); assert.match(host.textContent!, /thread/);
+    const checkbox = host.querySelector('input[type="checkbox"]') as HTMLInputElement; await act(async () => { checkbox.checked = true; checkbox.dispatchEvent(new window.Event("click", { bubbles: true })); });
+    await act(async () => { button("确认只写入这个固定同步区").click(); button("确认只写入这个固定同步区").click(); }); await ready(() => confirmations === 1);
+    await select("入库项目草稿", ""); assert.equal(host.querySelector('[aria-label="同步来源与草稿关系"]'), null);
+    knowledgeApi.syncRoutes = async () => ({ routes: [], reason: "当前授权没有交集，没有读取正文", unauthorized: 1 });
+    await select("知识页保存方式", "create_only"); await select("知识页保存方式", "sync"); await ready(() => host.textContent!.includes("当前授权没有交集"));
+    assert.equal(button("预览固定同步区").disabled, true); assert.equal((host.querySelector('button[aria-label="固定同步关系"]') as HTMLButtonElement).disabled, true);
+    const dir = path.resolve(".tmp/echo-sync-write-20261013"); await fs.mkdir(dir, { recursive: true }); await fs.writeFile(path.join(dir, "ui-empty-intersection.html"), host.innerHTML);
+    knowledgeApi.syncRoutes = async () => ({ routes: [route], reason: "已授权", unauthorized: 0 });
+    await select("知识页保存方式", "create_only"); await select("知识页保存方式", "sync"); await ready(() => !button("刷新项目草稿与目录").disabled);
+    await select("入库项目草稿", "draft"); await select("固定同步关系", "fixed");
+    const provider = knowledgeApi.syncPreview; let resolve!: () => void; const gate = new Promise<void>(done => { resolve = done; });
+    knowledgeApi.syncPreview = async input => { await gate; return provider(input); };
+    await act(async () => button("预览固定同步区").click()); await act(async () => root.render(<KnowledgeSavePanel projectId="other" />));
+    await act(async () => resolve()); await ready(() => !button("刷新项目草稿与目录").disabled);
+    assert.equal(host.querySelector('[aria-label="同步来源与草稿关系"]'), null);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
 test("章节组件只选真实章节，完整四项预览后单次确认，未授权规范不请求读取", async () => {
   const original = { ...knowledgeApi }, originalList = projectContentApi.list;
   const targetPath = "项目/样本/踩坑记录.md", before = "# 踩坑\r\n## 工具\r\n旧\r\n## 后文\r\n尾文";

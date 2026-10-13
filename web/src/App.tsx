@@ -46,6 +46,9 @@ import { WorkbenchModal } from "./components/WorkbenchModal.js";
 import { KnowledgeIntakePanel } from "./components/KnowledgeIntakePanel.js";
 import { KnowledgeIngestPanel } from "./components/KnowledgeIngestPanel.js";
 import { KnowledgeSavePanel } from "./components/KnowledgeSavePanel.js";
+import { KnowledgePublicationPanel } from "./components/KnowledgePublicationPanel.js";
+import { KnowledgeProfilePanel } from "./components/KnowledgeProfilePanel.js";
+import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
 import "./conversation.css";
 import "./history.css";
@@ -91,9 +94,10 @@ export function App() {
   const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
   const [workflowHistory, setWorkflowHistory] = useState<WorkflowHistoryHandoff | null>(null);
-  const [knowledgeDialog, setKnowledgeDialog] = useState<"capture" | "intake" | "ingest" | "save" | null>(null);
+  const [knowledgeDialog, setKnowledgeDialog] = useState<"capture" | "intake" | "ingest" | "save" | "publication" | "profile" | null>(null);
   const [knowledgeSettingsRequested, setKnowledgeSettingsRequested] = useState(false);
   const [knowledgePreparation, setKnowledgePreparation] = useState<KnowledgePreparationHandoff | null>(null);
+  const [knowledgeMaintenanceHandoff, setKnowledgeMaintenanceHandoff] = useState<KnowledgeMaintenanceHandoff | null>(null);
   const [knowledgeSaveHandoff, setKnowledgeSaveHandoff] = useState<KnowledgeSaveHandoff | null>(null);
   const [knowledgeIngestHandoff, setKnowledgeIngestHandoff] = useState<KnowledgeIngestHandoff | null>(null);
   const [knowledgeIntakeHandoff, setKnowledgeIntakeHandoff] = useState<KnowledgeIntakeHandoff | null>(null);
@@ -882,10 +886,12 @@ export function App() {
         </div>
       </nav>
 
-      {knowledgeDialog && <WorkbenchModal label={knowledgeDialog === "capture" ? "记录信息" : knowledgeDialog === "save" ? "保存到知识库" : "审阅知识整理建议"} onClose={() => setKnowledgeDialog(null)}>
+      {knowledgeDialog && <WorkbenchModal label={knowledgeDialog === "capture" ? "记录信息" : knowledgeDialog === "save" ? "保存到知识库" : "审阅知识整理建议"} onClose={() => { setKnowledgeDialog(null); setKnowledgeMaintenanceHandoff(null); }}>
         {knowledgeDialog === "capture" && <KnowledgeCapturePanel directories={[...new Set([...workspaceDirectories.map(value => value.cwd), ...(bootstrap?.projects.filter(value => value.status !== "missing").map(value => value.path) ?? [])])]} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
         {knowledgeDialog === "intake" && <KnowledgeIntakePanel projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? ""} handoff={knowledgeIntakeHandoff} onHandoffConsumed={() => setKnowledgeIntakeHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} onContinueSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} />}
         {knowledgeDialog === "ingest" && <KnowledgeIngestPanel projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? ""} handoff={knowledgeIngestHandoff} onHandoffConsumed={() => setKnowledgeIngestHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
+        {knowledgeDialog === "publication" && <KnowledgePublicationPanel projectId={selectedProjectId} preparedPreview={knowledgeMaintenanceHandoff?.projectId === selectedProjectId ? knowledgeMaintenanceHandoff.preview : undefined} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
+        {knowledgeDialog === "profile" && <KnowledgeProfilePanel projectId={selectedProjectId} preparedPreview={knowledgeMaintenanceHandoff?.projectId === selectedProjectId ? knowledgeMaintenanceHandoff.preview : undefined} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
         {knowledgeDialog === "save" && <KnowledgeSavePanel projectId={selectedProjectId} handoff={knowledgeSaveHandoff} onHandoffConsumed={() => setKnowledgeSaveHandoff(null)} />}
       </WorkbenchModal>}
 
@@ -911,7 +917,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
+          <ConversationModule onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         <div className="main-stage__content" style={{ display: activeModule === "text-tools" ? undefined : "none" }}><NativeWorkflowModule kind="text" tool={textToolKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "text-tools"} /></div>
@@ -919,7 +925,7 @@ export function App() {
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeContentModule onCapture={() => setKnowledgeDialog("capture")} onSettings={() => { setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
+          {activeModule === "knowledge" && <KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => setKnowledgeDialog("capture")} onSettings={() => { setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}

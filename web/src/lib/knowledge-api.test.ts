@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { knowledgeApi, KnowledgeApiError } from "./knowledge-api.js";
 
+test("同步API只发送固定route与保存稿引用，确认不携带正文或zone", async () => {
+  const original = globalThis.fetch; const calls: { url: string; body: unknown }[] = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined }); return new Response("{}"); };
+  try {
+    const input = { projectId: "p", contentId: "c", routeId: "route" }, confirmation = { previewId: "preview", expectedPreviewHash: "hash", confirmed: true as const };
+    await knowledgeApi.syncRoutes(); await knowledgeApi.syncPreview(input); await knowledgeApi.syncConfirm(confirmation);
+    assert.deepEqual(calls, [{ url: "/api/knowledge/sync/routes", body: undefined }, { url: "/api/knowledge/sync/preview", body: input }, { url: "/api/knowledge/sync/confirm", body: confirmation }]);
+  } finally { globalThis.fetch = original; }
+});
+
 test("只读知识请求可取消且超时如实报错，写入不附读取超时且不自动重试", async () => {
   const original = globalThis.fetch; let calls = 0;
   globalThis.fetch = async (_url, init) => {

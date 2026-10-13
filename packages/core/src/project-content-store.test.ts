@@ -6,6 +6,17 @@ import path from "node:path";
 import { confirmProjectContent, getProjectContent, listProjectContents, listProjectKnowledgeIngest, listProjectKnowledgeIntake, saveProjectTextContent, saveProjectIntakeDraft, trashSavedProjectContent } from "./project-content-store.js";
 import { createHash, randomUUID } from "node:crypto";
 
+test("公共项目保存拒绝伪造hostSyncContext，只有内部草稿保存可保留已核验宿主小引用", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "knowledge-capture-handoff-20261013-store-")));
+  const hostSyncContext = { routeId: "fixed", sourceFileSha256: "a".repeat(64), mapFingerprint: "b".repeat(64), targetZoneSha256: "c".repeat(64) };
+  await assert.rejects(saveProjectTextContent(root, { title: "伪来源", text: "正文", source: { threadId: "thread", hostSyncContext } }), /来源信息无效/);
+  await assert.rejects(saveProjectTextContent(root, { title: "伪来源", text: "正文", source: { hostSyncContext: "伪JSON" } as never }), /来源信息无效/);
+  assert.deepEqual(await fs.readdir(root), []);
+  const text = "完整同步项目稿", input = { id: randomUUID(), title: "合成同步稿", text, expectedSha256: createHash("sha256").update(text).digest("hex"), source: { threadId: "thread", turnId: "turn", itemId: "final", hostSyncContext } };
+  const saved = await saveProjectIntakeDraft(root, input); assert.equal((await getProjectContent(root, saved.id)).text, text); assert.deepEqual((await listProjectContents(root))[0]!.source, input.source);
+  await assert.rejects(saveProjectIntakeDraft(root, { ...input, source: { ...input.source, hostSyncContext: { ...hostSyncContext, routeId: "other" } } }, true), /来源未核验/);
+});
+
 test("可靠草稿首次安全初始化、恢复不补半份文件、符号链接拒绝", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "capture-store-")));
   const input = { id: randomUUID(), title: "知识记录草稿", text: "  正文\n", expectedSha256: createHash("sha256").update("  正文\n").digest("hex"), source: { threadId: "thread", turnId: "turn", itemId: "item" } };

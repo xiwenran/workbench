@@ -7,8 +7,9 @@ import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-
 import { KnowledgeSaveError, type KnowledgeSaveService } from "../../../packages/core/src/knowledge-save-service.js";
 import { KnowledgeIngestError, type KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
 import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
+import type { EchoSyncWriteService } from "../../../packages/core/src/echo-sync-write-service.js";
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService) {
   const app = new Hono();
   app.use("*", localSessionGuard(options));
   app.get("/knowledge/usage-rules", async (c) => {
@@ -34,6 +35,17 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
       return c.json({ error: "知识库操作失败，请检查本机存储权限", code: "KNOWLEDGE_IO_ERROR" }, 500);
     }
   };
+  app.get("/knowledge/sync/routes", checked(async c => {
+    if (!sync) throw new KnowledgeSaveError("同步服务不可用", "SYNC_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("同步关系不接受额外参数", "SYNC_REQUEST_INVALID");
+    return c.json(await sync.routes());
+  }));
+  for (const operation of ["preview", "confirm"] as const) app.post(`/knowledge/sync/${operation}`, checked(async c => {
+    if (!sync) throw new KnowledgeSaveError("同步服务不可用", "SYNC_UNAVAILABLE", 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("同步不接受额外参数", "SYNC_REQUEST_INVALID");
+    const body = await c.req.json().catch(() => { throw new KnowledgeSaveError("同步请求必须为 JSON 对象", "SYNC_REQUEST_INVALID"); });
+    return c.json(await sync[operation](body));
+  }));
   const intakeFields = {
     snapshot: ["projectId", "sourceText", "sourceUrl", "intent", "requestFeishuSuggestion", "referencePaths"],
     start: ["projectId", "runId", "cwd"], review: ["projectId", "runId", "threadId"],

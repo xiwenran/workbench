@@ -30,6 +30,7 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
   return response.json() as Promise<T>;
 }
 
+export interface KnowledgeMaintenanceHandoff { requestId: string; projectId: string; workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview }
 export const conversationApi = {
   sources(cursor?: string) {
     return request<SourceCodexListResult>(`${base}/sources${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
@@ -62,6 +63,9 @@ export const conversationApi = {
   },
   readCaptureSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
     return request<{ suggestion: import("@core/conversation-types.js").CaptureRecordSuggestion | null }>(`${base}/${encodeURIComponent(id)}/capture-suggestion?${new URLSearchParams(input)}`);
+  },
+  readMaintenanceSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
+    return request<{ suggestion: { workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview } | null }>(`${base}/${encodeURIComponent(id)}/maintenance-suggestion?${new URLSearchParams(input)}`);
   },
   prepareCapturePlan(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; recordType: string; title: string; candidatePaths: string[]; planCategory?: string; concepts?: { name: string; reason: string }[] }) {
     return request<import("@core/knowledge-capture-plan.js").CapturePlanPreview>(`${base}/${encodeURIComponent(id)}/capture-plan`, "POST", input);

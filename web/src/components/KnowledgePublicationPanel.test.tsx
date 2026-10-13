@@ -1,0 +1,26 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React, { act } from "react";
+import { parseHTML } from "linkedom";
+import { knowledgeMaintenanceApi, KnowledgeMaintenanceApiError } from "../lib/knowledge-maintenance-api.js";
+
+test("publication面板精确源/目标/章节与双对象全差异，变更清预览、单次确认、partial和迟到隔离", async () => {
+  const original = { ...knowledgeMaintenanceApi }, { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null; Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const { KnowledgePublicationPanel } = await import("./KnowledgePublicationPanel.js");
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const calls: Parameters<typeof knowledgeMaintenanceApi.publicationPreview>[0][] = []; let confirms = 0, gate: Promise<void> | undefined, release!: () => void;
+  knowledgeMaintenanceApi.publicationInspect = async () => ({ inspectId: "inspection", expiresAt: Date.now() + 60000, sources: [{ id: "source", path: "分享/草稿/样本.md" }], sections: [{ id: "section", title: "## 真实发布记录" }], unavailable: [] });
+  knowledgeMaintenanceApi.publicationPreview = async input => { calls.push(input); await gate; return { previewId: "preview", previewHash: "hash", expiresAt: Date.now() + 60000, version: "fixture", changes: [{ path: "分享/已发布/样本.md", sourcePath: "分享/草稿/样本.md", before: "文章全文", after: "文章全文", diff: "文章字节保持", action: "移动文章" }, { path: "关于我/个人简介.md", section: "## 真实发布记录", before: "简介原全文", after: "简介新全文", diff: "简介完整差异", action: "追加记录" }] }; };
+  knowledgeMaintenanceApi.publicationConfirm = async () => { confirms++; throw new KnowledgeMaintenanceApiError("合成部分失败", "PARTIAL", { status: "partial", changed: ["分享/已发布/样本.md"], unverified: ["关于我/个人简介.md"], unchanged: [], backupPaths: ["/fixture/article-before.md", "/fixture/bio-before.md"], journalPath: "/fixture/journal.json" }); };
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text)!;
+  async function ready(predicate: () => boolean) { for (let n = 0; n < 80; n++) { if (predicate()) return; await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); } assert.fail(host.textContent!); }
+  async function select(label: string, value: string) { await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click()); const node = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value); assert.ok(node); await act(async () => node.click()); }
+  async function input(label: string, value: string) { const field = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!; field.type = field.getAttribute("type") || "text"; await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value); field.dispatchEvent(new window.Event("input", { bubbles: true })); }); }
+  try {
+    await act(async () => root.render(<KnowledgePublicationPanel projectId="fixture" />)); await ready(() => !button("读取授权草稿与现存章节").disabled); await select("归档源文章", "source"); await select("发布记录章节", "section"); await input("文章发布日期", "2026-10-13"); await input("归档文章标题", "合成文章"); await input("文章发布平台", "合成平台"); await act(async () => button("预览文章归档与发布记录").click()); await ready(() => !!host.querySelector('[aria-label="文章归档完整预览"]'));
+    assert.deepEqual(calls[0], { inspectId: "inspection", sourceId: "source", sectionId: "section", date: "2026-10-13", title: "合成文章", platform: "合成平台" }); for (const text of ["分享/草稿/样本.md", "分享/已发布/样本.md", "## 真实发布记录", "简介原全文", "简介新全文", "简介完整差异"]) assert.ok(host.textContent!.includes(text));
+    await input("归档文章标题", "其它标题"); assert.equal(host.querySelector('[aria-label="文章归档完整预览"]'), null); await act(async () => button("预览文章归档与发布记录").click()); await ready(() => !!host.querySelector('[aria-label="文章归档完整预览"]')); const confirm = button("确认归档并追加这条发布记录"); await act(async () => { confirm.click(); confirm.click(); }); await ready(() => !!host.querySelector('[aria-label="文章归档结果"]')); assert.equal(confirms, 1); assert.ok(host.textContent!.includes("可能已变动，待核对：关于我/个人简介.md")); assert.ok(host.textContent!.includes("/fixture/journal.json"));
+    gate = new Promise(resolve => { release = resolve; }); await input("归档文章标题", "迟到标题"); await act(async () => button("预览文章归档与发布记录").click()); await act(async () => root.render(<KnowledgePublicationPanel projectId="other" />)); await act(async () => release()); await ready(() => !button("读取授权草稿与现存章节").disabled); assert.equal(host.querySelector('[aria-label="文章归档完整预览"]'), null); assert.equal(host.querySelector('[aria-label="文章归档结果"]'), null);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeMaintenanceApi, original); }
+});
