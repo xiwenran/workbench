@@ -17,6 +17,7 @@ import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
+import type { KnowledgeCapturePlan, CapturePlanPreview } from "./knowledge-capture-plan.js";
 import type { KnowledgeWorkflowRules, KnowledgeRuleCompanionDocument } from "./knowledge-workflow-rules.js";
 import { preparationConfig, preparationInstructions, ingestInstructions, intakeInstructions, ingestReferenceTool, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy } from "./knowledge-preparation.js";
 import type { KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestFinalMessage } from "./knowledge-ingest-types.js";
@@ -229,6 +230,7 @@ export interface ConversationServiceOptions {
   knowledgeIntakeContext?: (binding: KnowledgeIntakeBinding) => Promise<KnowledgeIntakeContext>;
   knowledgeWorkflowRules?: KnowledgeWorkflowRules;
   knowledgeLibrary?: KnowledgeLibrary;
+  knowledgeCapturePlan?: KnowledgeCapturePlan;
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
   echoRulePackages?: EchoRulePackageManager;
@@ -1355,8 +1357,36 @@ export class ConversationService {
     return this.#readPreparationFinalMessage(input, "intake");
   }
 
-  async saveCaptureDraft(threadId: string, value: unknown): Promise<{ requestId: string; projectId: string; contentId: string; createdAt: number }> {
-    const input = objectArgs(value, ["projectId", "turnId", "itemId", "expectedTextSha256", "confirmed"]);
+  #capturePlans = new Map<string, { threadId: string; turnId: string; itemId: string; projectId: string; hash: string }>();
+  async cancelCapturePlan(threadId: string, value: unknown): Promise<{ cancelled: true }> {
+    const input = objectArgs(value, ["planId"]); const id = requiredString(input.planId, "捕获计划");
+    const owner = this.#capturePlans.get(id);
+    if (owner && owner.threadId !== threadId) throw new Error("捕获计划不属于当前会话");
+    if (owner) { await this.options.knowledgeCapturePlan?.release(id); this.#capturePlans.delete(id); }
+    return { cancelled: true };
+  }
+  async prepareCapturePlan(threadId: string, value: unknown): Promise<CapturePlanPreview> {
+    const input = objectArgs(value, ["projectId", "turnId", "itemId", "expectedTextSha256", "recordType", "title", "candidatePaths", "planCategory"]);
+    const projectId = requiredString(input.projectId, "目标项目");
+    const final = await this.#readPreparationFinalMessage({ threadId, projectId, runId: "" }, "capture");
+    const hash = createHash("sha256").update(final.text).digest("hex");
+    if (final.turnId !== input.turnId || final.itemId !== input.itemId || hash !== input.expectedTextSha256) throw new Error("完成稿已变化，请重新读取");
+    if (!this.options.knowledgeCapturePlan) throw new Error("原捕获计划服务不可用");
+    for (const [id, owner] of this.#capturePlans) {
+      if (owner.threadId === threadId) { await this.options.knowledgeCapturePlan.release(id); this.#capturePlans.delete(id); }
+      else if (!this.options.knowledgeCapturePlan.has(id)) this.#capturePlans.delete(id);
+    }
+    const binding = this.#links.get(threadId)!.preparation!;
+    const preview = await this.options.knowledgeCapturePlan.prepare(final.text, binding.connection, { recordType: input.recordType as string, title: input.title as string, candidatePaths: input.candidatePaths as string[], planCategory: input.planCategory as string | undefined });
+    try {
+      const current = await this.#readPreparationFinalMessage({ threadId, projectId, runId: "" }, "capture");
+      if (JSON.stringify(current) !== JSON.stringify(final)) throw new Error("计划生成期间完成稿已变化");
+    } catch (error) { await this.options.knowledgeCapturePlan.release(preview.planId); throw error; }
+    this.#capturePlans.set(preview.planId, { threadId, projectId, turnId: final.turnId, itemId: final.itemId, hash });
+    return preview;
+  }
+  async saveCaptureDraft(threadId: string, value: unknown): Promise<{ requestId: string; projectId: string; contentId: string; createdAt: number; suggestedDirectory?: string; suggestedName?: string; directorySuggestion?: string }> {
+    const input = objectArgs(value, ["projectId", "turnId", "itemId", "expectedTextSha256", "confirmed", "planId"]);
     const projectId = requiredString(input.projectId, "目标项目");
     const turnId = requiredString(input.turnId, "回合标识");
     const itemId = requiredString(input.itemId, "完成稿标识");
@@ -1372,12 +1402,22 @@ export class ConversationService {
       const final = await read();
       const hash = createHash("sha256").update(final.text).digest("hex");
       if (final.turnId !== turnId || final.itemId !== itemId || hash !== input.expectedTextSha256) throw new Error("草稿回合、完成稿或正文已变化，请重新确认");
+      let draftText = final.text;
+      let capturePreview: CapturePlanPreview | undefined;
+      if (input.planId !== undefined) {
+        const planId = requiredString(input.planId, "捕获计划");
+        const expected = this.#capturePlans.get(planId);
+        if (!expected || JSON.stringify(expected) !== JSON.stringify({ threadId, projectId, turnId, itemId, hash }) || !this.options.knowledgeCapturePlan) throw new Error("捕获计划归属已变化，请重新生成");
+        const draft = await this.options.knowledgeCapturePlan.draft(planId, final.text);
+        draftText = draft.text; capturePreview = draft.preview;
+      }
       if (Buffer.byteLength(final.text) > 1024 * 1024) throw new Error("草稿超过 1 MiB 上限");
       const project = await this.#workbench.getProject(projectId);
       if (project.status === "missing" || !path.isAbsolute(project.path) || await fs.realpath(project.path) !== project.path || !(await fs.stat(project.path)).isDirectory()) throw new Error("目标项目不存在或包含符号链接");
       await fs.access(project.path, fsConstants.W_OK);
       const identity = await fs.stat(project.path);
-      const digest = createHash("sha256").update(JSON.stringify([projectId, threadId, turnId, itemId, hash])).digest("hex");
+      const draftHash = createHash("sha256").update(draftText).digest("hex");
+      const digest = createHash("sha256").update(JSON.stringify([projectId, threadId, turnId, itemId, hash, ...(capturePreview ? [capturePreview.planId] : [])])).digest("hex");
       const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
       const files = ["md", "json"].map(ext => path.join(project.path, "content", "items", `${id}.${ext}`));
       const exists = await Promise.all(files.map(async file => {
@@ -1388,8 +1428,12 @@ export class ConversationService {
       const target = await this.#workbench.getProject(projectId);
       const currentIdentity = await fs.stat(target.path);
       if (JSON.stringify(current) !== JSON.stringify(final) || target.path !== project.path || target.status === "missing" || await fs.realpath(target.path) !== target.path || identity.dev !== currentIdentity.dev || identity.ino !== currentIdentity.ino) throw new Error("保存前会话或目标项目已变化");
-      const item = await saveProjectIntakeDraft(project.path, { id, title: "知识记录草稿", text: final.text, expectedSha256: hash, source: { threadId, turnId, itemId } }, exists[0]);
-      return { requestId: id, projectId, contentId: item.id, createdAt: item.timestamp };
+      const item = await saveProjectIntakeDraft(project.path, { id, title: capturePreview?.plan.title ?? "知识记录草稿", text: draftText, expectedSha256: draftHash, source: { threadId, turnId, itemId } }, exists[0]);
+      if (capturePreview) { await this.options.knowledgeCapturePlan!.release(capturePreview.planId); this.#capturePlans.delete(capturePreview.planId); }
+      return { requestId: id, projectId, contentId: item.id, createdAt: item.timestamp, ...(capturePreview ? { suggestedDirectory: capturePreview.suggestedDirectory, suggestedName: capturePreview.suggestedName, directorySuggestion: capturePreview.plan.target_dir } : {}) };
+    } catch (error) {
+      if (typeof input.planId === "string" && this.#capturePlans.get(input.planId)?.threadId === threadId) { await this.options.knowledgeCapturePlan?.release(input.planId); this.#capturePlans.delete(input.planId); }
+      throw error;
     } finally { unlock(); if (this.#turnLocks.get(threadId) === lock) this.#turnLocks.delete(threadId); }
   }
 
@@ -2036,6 +2080,7 @@ export class ConversationService {
   }
 
   async dispose(): Promise<void> {
+    await this.options.knowledgeCapturePlan?.close(); this.#capturePlans.clear();
     this.#disposed = true;
     await Promise.all(this.#turnLocks.values());
     for (const threadId of [...this.#ownTurns.keys()]) {

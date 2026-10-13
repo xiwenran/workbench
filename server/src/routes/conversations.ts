@@ -176,6 +176,14 @@ export function createConversationsRouter(
     try { return c.json(await service.saveCaptureDraft(c.req.param("id"), await c.req.json())); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "项目草稿交接失败" }, 400); }
   });
+  app.post("/conversations/:id/capture-plan", async (c) => {
+    try { return c.json(await service.prepareCapturePlan(c.req.param("id"), await c.req.json())); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "捕获计划生成失败" }, 400); }
+  });
+  app.post("/conversations/:id/capture-plan/cancel", async (c) => {
+    try { return c.json(await service.cancelCapturePlan(c.req.param("id"), await c.req.json())); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "捕获预览释放失败" }, 400); }
+  });
   app.get("/conversations/:id/usage", async (c) => {
     try { return c.json(await service.readUsage(c.req.param("id"))); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "本地用量不可读取" }, 409); }

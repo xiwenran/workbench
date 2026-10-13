@@ -186,12 +186,19 @@ test("草稿交接核对项目、有效期和真实清单，无连接与异步�
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
   const host = window.document.createElement("div"); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
-  const render = async (requestId: string, projectId = "project", createdAt = Date.now()) => {
-    await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId={projectId} handoff={{ requestId, projectId: "project", contentId: item.id, createdAt }} onHandoffConsumed={(id) => consumed.push(id)} /></React.StrictMode>));
+  const render = async (requestId: string, projectId = "project", createdAt = Date.now(), suggestion: { suggestedName?: string; suggestedDirectory?: string; directorySuggestion?: string } = {}) => {
+    await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId={projectId} handoff={{ requestId, projectId: "project", contentId: item.id, createdAt, ...suggestion }} onHandoffConsumed={(id) => consumed.push(id)} /></React.StrictMode>));
   };
   const selection = () => host.querySelector('[aria-label="入库项目草稿"]')?.getAttribute("value") || "";
   try {
     await render("valid"); assert.equal(selection(), item.id); assert.deepEqual(consumed, ["valid"]);
+    await render("suggested", "project", Date.now(), { suggestedName: "建议标题.md", suggestedDirectory: "项目/样本" });
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="新知识页文件名"]')!.value, "建议标题.md");
+    await render("outside-suggestion", "project", Date.now(), { suggestedName: "../非法.md", suggestedDirectory: "决策", directorySuggestion: "决策" });
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="新知识页文件名"]')!.value, "");
+    assert.match(host.textContent!, /计划建议目录：决策/); assert.match(host.textContent!, /现存父目录：项目\/样本/);
+    await render("without-suggestion");
+    assert.equal(host.querySelector<HTMLInputElement>('[aria-label="新知识页文件名"]')!.value, ""); assert.doesNotMatch(host.textContent!, /计划建议目录/);
     await render("changed", "other"); assert.equal(selection(), ""); assert.match(host.textContent!, /项目已切换/);
     await render("expired", "project", Date.now() - 11 * 60 * 1000); assert.equal(selection(), ""); assert.match(host.textContent!, /交接已过期/);
     present = false; await render("missing"); assert.equal(selection(), ""); assert.match(host.textContent!, /草稿已不存在/);

@@ -119,6 +119,9 @@ test("记录会话只保存已展示完整终稿，冻结目标项目且迟到�
   conversationApi.readItemDetail = async () => { details++; return { text: JSON.stringify({ id: "final", type: "agentMessage", phase: "final_answer", text: complete }), nextOffset: null, detailMode: "fullThreadRead" }; };
   conversationApi.send = async () => { sends++; return { turnId: "sent" }; };
   conversationApi.saveCaptureDraft = async (id, input) => { assert.equal(id, "capture-thread"); saved.push(input); return new Promise(resolve => { resolveSave = resolve; }); };
+  const planned: Parameters<typeof conversationApi.prepareCapturePlan>[1][] = [];
+  conversationApi.prepareCapturePlan = async (_id, input) => { planned.push(input); return { planId: "plan-fixture", plan: { record_type: "operation", title: "知识记录", target_dir: "操作", concepts: [{ name: "概念", reason: "[降级]关键词", source: "fallback" }], related_pages: [], next_step: "确认" }, candidatePaths: [], source: "词频降级" }; };
+  conversationApi.cancelCapturePlan = async () => ({ cancelled: true });
   knowledgeApi.previewSave = async () => assert.fail("不能自动预览知识库写入");
   knowledgeApi.confirmSave = async () => assert.fail("不能自动写入知识库");
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
@@ -138,9 +141,16 @@ test("记录会话只保存已展示完整终稿，冻结目标项目且迟到�
     await act(async () => root.render(render("other"))); await act(async () => root.render(render())); await act(async () => resolveSave!({ requestId: "e92ef22e-5389-58ba-89cf-086942c81533", projectId: "target", contentId: "e92ef22e-5389-58ba-89cf-086942c81533", createdAt: Date.now() })); assert.deepEqual(received, []);
     await act(async () => root.render(render())); await act(async () => button().click());
     await act(async () => root.render(render())); await act(async () => resolveSave!({ requestId: "e92ef22e-5389-58ba-89cf-086942c81533", projectId: "target", contentId: "e92ef22e-5389-58ba-89cf-086942c81533", createdAt: Date.now() })); assert.equal(received.length, 1);
+    await act(async () => [...host.querySelectorAll("button")].find(node => node.textContent === "生成分类与关联预览")!.click());
+    assert.equal(planned.length, 1); assert.deepEqual(planned[0]!.candidatePaths, []);
+    assert.match(host.textContent!, /分类：工作学习记录/); assert.match(host.textContent!, /概念按正文关键词整理/); assert.doesNotMatch(host.textContent!, /\[降级\]/);
+    const confirm = [...host.querySelectorAll("button")].find(node => node.textContent === "确认计划，生成草稿并继续")!;
+    await act(async () => confirm.click());
+    assert.equal((saved[2] as { planId: string }).planId, "plan-fixture");
+    await act(async () => resolveSave!({ requestId: "planned-result", projectId: "target", contentId: "planned-result", createdAt: Date.now() }));
     status = "failed"; await act(async () => root.render(render("target", "failed"))); await open(); assert.equal(button().disabled, true);
     status = "completed"; phase = "commentary"; await act(async () => root.render(render("target", "commentary"))); await open(); assert.equal(button().disabled, true);
-    assert.equal(saved.length, 2);
+    assert.equal(saved.length, 3);
   } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(knowledgeApi, originalKnowledge); codexAccountApi.subscribe = subscribe; }
 });
 

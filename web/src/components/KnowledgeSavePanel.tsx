@@ -3,7 +3,7 @@ import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { KnowledgeApiError, knowledgeApi, type KnowledgeSavePreview, type KnowledgeSaveResult, type KnowledgeMocPreview } from "../lib/knowledge-api.js";
 import { projectContentApi, type ProjectContentItem } from "../lib/project-content-api.js";
 
-export interface KnowledgeSaveHandoff { requestId: string; projectId: string; contentId: string; createdAt: number }
+export interface KnowledgeSaveHandoff { requestId: string; projectId: string; contentId: string; createdAt: number; suggestedDirectory?: string; suggestedName?: string; directorySuggestion?: string }
 export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { projectId: string; handoff?: KnowledgeSaveHandoff | null; onHandoffConsumed?: (requestId: string) => void }) {
   const [contents, setContents] = useState<ProjectContentItem[]>([]);
   const [contentId, setContentId] = useState("");
@@ -57,6 +57,7 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   }
   async function refresh(id: number, incoming?: KnowledgeSaveHandoff | null) {
     clearMoc();
+    if (incoming) { setName(""); setOperation("create_only"); }
     setPreview(null); setResult(null); setContents([]); setDirectories([]); setDirectory(""); setChildren([]); setFiles([]); setExistingPath(""); setContentId(""); setConnectionNotice("");
     if (incoming && incoming.projectId !== projectId) throw new Error("项目已切换，请回到原项目重新选择草稿。");
     if (incoming && (Date.now() - incoming.createdAt > 10 * 60 * 1000 || incoming.createdAt > Date.now())) throw new Error("草稿交接已过期，请重新选择项目草稿。");
@@ -76,6 +77,9 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     if (incoming && current(id)) {
       if (Date.now() - incoming.createdAt > 10 * 60 * 1000) throw new Error("草稿交接已过期，请重新选择项目草稿。");
       setContentId(incoming.contentId);
+      if (incoming.suggestedName && /^[^\x00-\x1f\x7f/\\<>:"|?*]+\.md$/.test(incoming.suggestedName) && !/^\s|[.\s]$/.test(incoming.suggestedName) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(incoming.suggestedName)) setName(incoming.suggestedName);
+      if (incoming.suggestedDirectory && !incoming.suggestedDirectory.split("/").some(part => part === ".." || part === "") && status.connection.allowedDirectories.some(dir => dir === "." || incoming.suggestedDirectory === dir || incoming.suggestedDirectory!.startsWith(`${dir}/`))) await folder(incoming.suggestedDirectory, id);
+      else if (incoming.directorySuggestion) setConnectionNotice(`计划建议目录：${incoming.directorySuggestion}。请在已授权目录中选择保存位置。`);
     }
   }
   useEffect(() => {

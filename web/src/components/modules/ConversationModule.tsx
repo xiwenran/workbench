@@ -9,6 +9,8 @@ import { ConversationSubtaskViewer } from "../ConversationSubtaskViewer.js";
 import { ConversationTaskSummary, conversationMediaUrl, currentTaskTurnId, newestTaskPlan, taskPlanView } from "../ConversationTaskSummary.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
+import type { CapturePlanPreview } from "@core/knowledge-capture-plan.js";
+import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContextMenu.js";
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
@@ -22,6 +24,7 @@ import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, tur
 
 type Item = { id?: string; type: string; [key: string]: unknown };
 const EMPTY_CONTROLS: ConversationControls = {};
+const CAPTURE_TYPE_LABELS: Record<string, string> = { idea: "想法", topic: "选题", "product-research": "商品资料", project: "项目记录", method: "方法论", insight: "认知", decision: "决策", "standard-doc": "独立规范", plan: "方案", review: "复盘", operation: "工作学习记录", article: "文章草稿" };
 
 export function conversationError(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -220,12 +223,27 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     ? lastTurn.items?.filter(item => item.type === "agentMessage" && item.phase === "final_answer").at(-1) : undefined;
   const captureKey = captureItem?.phase === "final_answer" && typeof captureItem.id === "string" ? `${threadId}:${lastTurn!.id}:${captureItem.id}` : "";
   const [captureDraft, setCaptureDraft] = useState<{ key: string; text: string; sha256: string } | null>(null);
+  const [capturePlan, setCapturePlan] = useState<{ key: string; preview: CapturePlanPreview } | null>(null);
+  const [captureType, setCaptureType] = useState("operation");
+  const [captureTitle, setCaptureTitle] = useState("知识记录");
+  const [captureCategory, setCaptureCategory] = useState("engineering_project");
+  const [captureCandidates, setCaptureCandidates] = useState<string[]>([]);
+  const [captureDirectory, setCaptureDirectory] = useState("");
+  const [captureRoots, setCaptureRoots] = useState<string[]>([]);
+  const [captureEntries, setCaptureEntries] = useState<{ path: string; type: "file" | "directory"; name: string }[]>([]);
   const [captureError, setCaptureError] = useState(""); const [captureSaving, setCaptureSaving] = useState(false);
   const captureLock = useRef(false); const captureView = useRef({ key: "", epoch: 0 });
   const captureViewKey = `${captureKey}:${selectedProjectId}:${active}`;
   if (captureView.current.key !== captureViewKey) captureView.current = { key: captureViewKey, epoch: captureView.current.epoch + 1 };
   useEffect(() => () => { captureView.current = { key: "", epoch: captureView.current.epoch + 1 }; }, []);
   const captureTarget = projects.find(value => value.id === selectedProjectId && value.status !== "missing");
+  useEffect(() => { setCapturePlan(null); setCaptureCandidates([]); setCaptureEntries([]); setCaptureDirectory(""); }, [captureViewKey]);
+  useEffect(() => { setCapturePlan(null); }, [captureType, captureTitle, captureCategory, captureCandidates]);
+  useEffect(() => {
+    if (!capturePlan) return;
+    const ownerThread = threadId; const id = capturePlan.preview.planId;
+    return () => { void conversationApi.cancelCapturePlan(ownerThread, id).catch(cause => setCaptureError(`预览释放未核实：${conversationError(cause)}`)); };
+  }, [capturePlan, threadId]);
   useEffect(() => {
     let cancelled = false; setCaptureDraft(null); setCaptureError("");
     if (captureKey && previewOpen) void (async () => {
@@ -251,7 +269,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function saveCaptureDraft() {
     if (captureLock.current || sendLock.current || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave) return;
     const view = captureView.current; const projectId = captureTarget.id;
-    const input = { projectId, turnId: lastTurn!.id, itemId: String(captureItem!.id), expectedTextSha256: captureDraft.sha256, confirmed: true as const };
+    const input = { projectId, turnId: lastTurn!.id, itemId: String(captureItem!.id), expectedTextSha256: captureDraft.sha256, confirmed: true as const, ...(capturePlan?.key === captureViewKey ? { planId: capturePlan.preview.planId } : {}) };
     captureLock.current = true; setCaptureSaving(true); setCaptureError("");
     try {
       const result = await conversationApi.saveCaptureDraft(threadId, input);
@@ -259,6 +277,27 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (result.projectId !== projectId || !validId(result.requestId) || !validId(result.contentId) || !Number.isFinite(result.createdAt)) throw new Error("保存结果归属未核实，请到原项目核对文稿。");
       if (captureView.current === view) onContinueKnowledgeSave(result);
     } catch (cause) { if (captureView.current === view) setCaptureError(`保存未核实：${conversationError(cause)}。请先核对原项目文稿，不会自动重试。`); }
+    finally { captureLock.current = false; setCaptureSaving(false); }
+  }
+  async function captureFolder(directory?: string) {
+    const view = captureView.current;
+    try {
+      const status = await knowledgeApi.status();
+      const selected = directory ?? status.connection?.allowedDirectories[0];
+      if (!selected) throw new Error("请先连接知识库并选择允许目录");
+      const listed = await knowledgeApi.list(selected);
+      if (listed.truncated) throw new Error("目录清单已截断，请选择更具体的允许目录");
+      if (captureView.current === view) { setCaptureRoots(status.connection!.allowedDirectories); setCaptureDirectory(selected); setCaptureEntries(listed.entries); }
+    } catch (cause) { if (captureView.current === view) setCaptureError(conversationError(cause)); }
+  }
+  async function prepareCapturePlan() {
+    if (captureLock.current || !captureTarget || !captureDraft || captureDraft.key !== captureKey || working) return;
+    const view = captureView.current;
+    captureLock.current = true; setCaptureSaving(true); setCaptureError(""); setCapturePlan(null);
+    try {
+      const preview = await conversationApi.prepareCapturePlan(threadId, { projectId: captureTarget.id, turnId: lastTurn!.id, itemId: String(captureItem!.id), expectedTextSha256: captureDraft.sha256, recordType: captureType, title: captureTitle, candidatePaths: captureCandidates, ...(captureType === "plan" ? { planCategory: captureCategory } : {}) });
+      if (captureView.current === view) setCapturePlan({ key: captureViewKey, preview });
+    } catch (cause) { if (captureView.current === view) setCaptureError(conversationError(cause)); }
     finally { captureLock.current = false; setCaptureSaving(false); }
   }
 
@@ -1035,7 +1074,20 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 </div></details>{(running || !!activeTurn) && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<small>Enter 发送 · Shift+Enter 换行</small><button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label="发送" title="发送">{workflow ? (threadId ? "发送消息" : workflow.kind === "visual" ? "生成图片" : "开始处理") : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>}</button></div>
       </div>
 {manageOpen && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}
-{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <><div className="conversation__item-text">{capture ? captureDraft?.key === captureKey ? captureDraft.text : captureKey ? "正在读取完整稿…" : "最新回合完成后，完整稿会显示在这里。" : preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div>{capture && <section aria-label="项目文稿保存"><p>保存到项目：{captureTarget?.name || "请先选择目标项目"}</p><p className="muted">保存后继续选择知识库去向，本步只保存项目文稿。</p><button className="ghost-button" disabled={captureSaving || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave} onClick={() => void saveCaptureDraft()}>{captureSaving ? "正在保存…" : "保存为项目文稿并继续"}</button>{captureError && <p role="alert">{captureError}</p>}</section>}</> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && <aside className="conversation__preview"><header><strong>{preparation ? "草稿预览" : "结果预览"}</strong><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{preparation ? <><div className="conversation__item-text">{capture ? captureDraft?.key === captureKey ? captureDraft.text : captureKey ? "正在读取完整稿…" : "最新回合完成后，完整稿会显示在这里。" : preparationDraft || "发送整理意图后，草稿会显示在这里。"}</div>{capture && <><section aria-label="项目文稿保存"><section aria-label="捕获计划">
+<label className="field-label">记录类型<WorkbenchSelect label="知识记录类型" value={captureType} onChange={setCaptureType} disabled={captureSaving} options={[["idea","想法"],["topic","选题"],["product-research","商品资料"],["project","项目记录"],["method","方法论"],["insight","认知"],["decision","决策"],["standard-doc","独立规范"],["plan","方案"],["review","复盘"],["operation","工作学习记录"],["article","文章草稿"]].map(([value,label]) => ({ value, label }))} /></label>
+<label className="field-label">标题<input className="field-input" aria-label="知识记录标题" value={captureTitle} maxLength={120} disabled={captureSaving} onChange={event => setCaptureTitle(event.target.value)} /></label>
+{captureType === "plan" && <label className="field-label">方案分类<WorkbenchSelect label="知识方案分类" value={captureCategory} onChange={setCaptureCategory} disabled={captureSaving} options={[["engineering_project","工程项目"],["content_product","内容产品"],["content_archive","内容档案"],["idea_or_decision","暂缓决策"],["historical_archive","历史归档"]].map(([value,label]) => ({ value, label }))} /></label>}
+<p className="muted">更新既有页可直接沿用手动保存。新页面可先确认分类与关联；正文保持完整。</p>
+<button className="ghost-button" disabled={captureSaving} onClick={() => void captureFolder()}>选择关联候选页（可选）</button>
+{captureRoots.length > 0 && <label className="field-label">参考目录<WorkbenchSelect label="关联页授权目录" value={captureRoots.find(dir => dir === "." || captureDirectory === dir || captureDirectory.startsWith(dir + "/")) ?? ""} disabled={captureSaving} onChange={value => void captureFolder(value)} options={captureRoots.map(value => ({ value, label: value === "." ? "知识库根目录" : value }))} /></label>}
+{captureDirectory && <p>{captureDirectory}</p>}
+{captureDirectory && !captureRoots.includes(captureDirectory) && <button className="ghost-button" disabled={captureSaving} onClick={() => void captureFolder(captureDirectory.includes("/") ? captureDirectory.slice(0, captureDirectory.lastIndexOf("/")) : ".")}>返回上级目录</button>}
+{captureEntries.map(entry => entry.type === "directory" ? <button className="ghost-button" key={entry.path} disabled={captureSaving} onClick={() => void captureFolder(entry.path)}>{entry.name}</button> : <label className="field-label checkbox-field" key={entry.path}><input type="checkbox" disabled={captureSaving || (!captureCandidates.includes(entry.path) && captureCandidates.length >= 8)} checked={captureCandidates.includes(entry.path)} onChange={event => setCaptureCandidates(old => event.target.checked ? [...old, entry.path] : old.filter(value => value !== entry.path))} />{entry.name}</label>)}
+<p>关联范围：{captureCandidates.length ? captureCandidates.join("、") : "未选择候选页，不读取库内页面"}。</p>
+<button className="ghost-button" disabled={captureSaving || working || !captureDraft || !captureTarget || !captureTitle.trim()} onClick={() => void prepareCapturePlan()}>生成分类与关联预览</button>
+{capturePlan?.key === captureViewKey && <><p>分类：{CAPTURE_TYPE_LABELS[capturePlan.preview.plan.record_type] ?? "知识记录"}；建议目录：{capturePlan.preview.plan.target_dir}</p><p className="muted">概念按正文关键词整理，可能不够准确；仅参考所选页面。保存位置仍需确认。</p>{capturePlan.preview.plan.concepts.map(concept => <p key={concept.name}>{concept.name}：{concept.reason.replace("[降级]", "").trim()}</p>)}{capturePlan.preview.plan.related_pages.length ? capturePlan.preview.plan.related_pages.map(page => <p key={page.path}>{page.path}：{page.reason}</p>) : <p>未找到明确关联页。</p>}<p>需要纠正概念或正文时，可在会话中说明并重新生成；确认后进入完整草稿预览。</p></>}
+</section><p>保存到项目：{captureTarget?.name || "请先选择目标项目"}</p><p className="muted">保存后继续选择知识库去向，本步只保存项目文稿。</p><button className="ghost-button" disabled={captureSaving || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave} onClick={() => void saveCaptureDraft()}>{captureSaving ? "正在保存…" : capturePlan?.key === captureViewKey ? "确认计划，生成草稿并继续" : "保存为项目文稿并继续"}</button>{captureError && <p role="alert">{captureError}</p>}</section></>}</> : <>{selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
     </section>
   </div>;
 }

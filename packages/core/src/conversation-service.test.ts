@@ -5,13 +5,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ConversationService } from "./conversation-service.js";
+import { ConversationService, type ConversationServiceOptions } from "./conversation-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import { SourceCodexSessionStore } from "./source-codex-session-store.js";
 import { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding } from "./echo-hook-package.js";
 import { KnowledgeLibrary } from "./knowledge-library.js";
+import { KnowledgeCapturePlan } from "./knowledge-capture-plan.js";
 import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import type { ConversationStartInput } from "./conversation-types.js";
 import { GitHubRepositoryService } from "./github-repository-service.js";
@@ -31,6 +32,32 @@ async function captureDraftFixture() {
   const input = { projectId: "target", turnId: turn.id, itemId: "capture-item", expectedTextSha256: createHash("sha256").update(text).digest("hex"), confirmed: true };
   return { ...f, service, makeService, workbench, projectPath, text, turn, input };
 }
+
+test("capture plan 路由严格绑定完成稿、原 CLI 来源与候选，确认后交接原 draft，旧保存仍可用", async () => {
+  const f = await captureDraftFixture();
+  (f.options as ConversationServiceOptions).knowledgeCapturePlan = new KnowledgeCapturePlan(f.appData, f.options.knowledgeLibrary!);
+  const service = f.makeService();
+  const app = createConversationsRouter(service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  const input = { projectId: "target", turnId: f.input.turnId, itemId: f.input.itemId, expectedTextSha256: f.input.expectedTextSha256, recordType: "operation", title: "合成记录", candidatePaths: ["allowed/sample.md"] };
+  const request = (body: unknown, token = true) => app.request("http://localhost:3722/conversations/thread-1/capture-plan", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "X-Tuyan-Session": "fixture-token" } : {}) }, body: JSON.stringify(body) });
+  assert.equal((await request(input, false)).status, 401);
+  assert.equal((await request({ ...input, text: "伪正文" })).status, 400);
+  assert.equal((await request({ ...input, expectedTextSha256: "0".repeat(64) })).status, 400);
+  assert.equal((await request({ ...input, candidatePaths: ["outside.md"] })).status, 400);
+  const response = await request(input); assert.equal(response.status, 200);
+  const preview = await response.json();
+  assert.equal(preview.suggestedDirectory, undefined);
+  assert.deepEqual(await fs.readdir(f.projectPath), []);
+  await assert.rejects(service.saveCaptureDraft("thread-1", { ...f.input, planId: "wrong" }), /归属/);
+  await assert.rejects(service.saveCaptureDraft("thread-1", { ...f.input, planId: preview.planId, confirmed: false }), /未确认/);
+  const handoff = await service.saveCaptureDraft("thread-1", { ...f.input, planId: preview.planId });
+  const saved = await getProjectContent(f.projectPath, handoff.contentId);
+  assert.ok(saved.text!.includes(f.text.trim())); assert.ok(saved.text!.startsWith("---\n"));
+  assert.equal(saved.item.title, "合成记录"); assert.equal(handoff.suggestedName, "合成记录.md");
+  assert.equal(handoff.directorySuggestion, "操作");
+  const old = await service.saveCaptureDraft("thread-1", f.input);
+  assert.equal((await getProjectContent(f.projectPath, old.contentId)).text, f.text);
+});
 
 test("capture 项目草稿：原生读取 fixture 全文、独立 cwd、跨服务重建重试同唯一文稿；真实 Hono 鉴权及严格请求", async () => {
   const f = await captureDraftFixture();

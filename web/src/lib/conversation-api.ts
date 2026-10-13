@@ -60,7 +60,11 @@ export const conversationApi = {
   read(id: string) {
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
   },
-  saveCaptureDraft(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; confirmed: true }) {
+  prepareCapturePlan(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; recordType: string; title: string; candidatePaths: string[]; planCategory?: string }) {
+    return request<import("@core/knowledge-capture-plan.js").CapturePlanPreview>(`${base}/${encodeURIComponent(id)}/capture-plan`, "POST", input);
+  },
+  cancelCapturePlan(id: string, planId: string) { return request<{ cancelled: true }>(`${base}/${encodeURIComponent(id)}/capture-plan/cancel`, "POST", { planId }); },
+  saveCaptureDraft(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; confirmed: true; planId?: string }) {
     return request<import("../components/KnowledgeSavePanel.js").KnowledgeSaveHandoff>(`${base}/${encodeURIComponent(id)}/capture-draft`, "POST", input);
   },
   usage(id: string, signal?: AbortSignal) {

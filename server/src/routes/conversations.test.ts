@@ -8,6 +8,23 @@ import { createConversationsRouter } from "./conversations.js";
 import { ConversationService, InvalidSkillConfigError, SkillConfigReadOnlyError, SkillConfigVerificationError } from "../../../packages/core/src/conversation-service.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
+test("捕获计划与取消路由：真实 HTTP 令牌、来源与 JSON 门禁，显式取消归属透传", async () => {
+  const calls: unknown[] = [];
+  const service = { prepareCapturePlan: async (id: string, input: unknown) => { calls.push(["prepare", id, input]); return { planId: "fixture-plan" }; }, cancelCapturePlan: async (id: string, input: unknown) => { calls.push(["cancel", id, input]); return { cancelled: true }; } } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  const headers = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
+  for (const suffix of ["capture-plan", "capture-plan/cancel"]) {
+    const url = `http://localhost:3722/conversations/thread/${suffix}`;
+    assert.equal((await app.request(url, { method: "POST", body: "{}" })).status, 401);
+    assert.equal((await app.request(url, { method: "POST", body: "{}", headers: { ...headers, Origin: "https://external.example" } })).status, 403);
+    assert.equal((await app.request(url, { method: "POST", body: "{", headers })).status, 400);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await app.request("http://localhost:3722/conversations/thread/capture-plan", { method: "POST", headers, body: JSON.stringify({ title: "标题" }) })).status, 200);
+  assert.equal((await app.request("http://localhost:3722/conversations/thread/capture-plan/cancel", { method: "POST", headers, body: JSON.stringify({ planId: "fixture-plan" }) })).status, 200);
+  assert.deepEqual(calls, [["prepare", "thread", { title: "标题" }], ["cancel", "thread", { planId: "fixture-plan" }]]);
+});
+
 test("技能启停路由保留令牌与来源门禁并区分非法输入、只读和未生效", async () => {
   let error: Error | undefined; const calls: unknown[] = [];
   const service = { setSkillEnabled: async (input: unknown) => { calls.push(input); if (error) throw error; return { cwd: "/tmp", skills: [], errors: [], configWritable: true }; } } as unknown as ConversationService;
