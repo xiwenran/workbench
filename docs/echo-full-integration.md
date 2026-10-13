@@ -16,7 +16,11 @@
 
 模型与独立审查新增 `model-routing-contract`、`review-routing-contract` 两组产品来源关系检查，精确核对 MODEL／CHECK／TIER／REVIEW 的 `canonical_summary`、COLD-EYE 的 `codex.skills` 与当前派发说明书、Review 唯一权威章节。当前 Sol ID 与机器常量复用已有核对，保留合法控制层、本人真实例外和可选元信息缺失说明，旧常驻自动创建措辞不作为判据。缺字段、错误端指针、错默认、未知静默继承、伪授权、风险自动升档、普通文件自动审查、围栏伪正文及重复章节按实际差异报告。
 
-本切片源码与验证已完成，待提交安装，正式应用仍为 `b23d621`。首批 23／23 通过，补充合同伪授权反例后受影响 3／3 通过，不计全批重跑，core 生产类型检查退出 0。真实固定 30 源两次哈希一致，policy 11／11 通过，总体仍 `attention`，旧来源差异保持。真实 Hono → manager → evaluator 与合成 completed 的 11 组审计摘要、隔离保存及冷重开已验证，基础解析失败仍明确返回错误或 `unavailable`。零新增模型、真实知识正文或生产索引写入，权限、运行档位、审查触发、Hook 与旧会话工具保持。来源关系通过不证明真实模型档位或 Hook 已机械生效，前批原生回放未验证状态保持、不重试，原工程其余断言及既定后置项保持。证据 `.tmp/echo-completion-20261013/model-review-relation/receipt.md`、`freeze-manifest.json` 与对应检查日志。
+本切片源码与验证已完成，`3b688f0` 已推送 origin/main 并整体安装 `v1.1.0 (3b688f0)`，Codex 0.160.0。首批 23／23 通过，补充合同伪授权反例后受影响 3／3 通过，不计全批重跑，core 生产类型检查退出 0。真实固定 30 源两次哈希一致，policy 11／11 通过，总体仍 `attention`，旧来源差异保持。真实 Hono → manager → evaluator 与合成 completed 的 11 组审计摘要、隔离保存及冷重开已验证，基础解析失败仍明确返回错误或 `unavailable`。零新增模型、真实知识正文或生产索引写入，权限、运行档位、审查触发、Hook 与旧会话工具保持。来源关系通过不证明真实模型档位或 Hook 已机械生效，前批原生回放未验证状态保持、不重试，原工程其余断言及既定后置项保持。证据 `.tmp/echo-completion-20261013/model-review-relation/receipt.md`、`freeze-manifest.json` 与对应检查日志。
+
+prepare／seal、四项固定资源哈希及严格签名通过，安装回执确认旧进程归零与原包保留。主会话重开窗口端口 57415，AI 已连接，设置实际显示 `3b688f0`，创作规则「检查更新」触发现有来源核对，返回来源尚未一致、当前规则版本保持及同步映射与允许目录无交集提示，未读目标区块。未展开 11 项细目，11／11 仍仅是固定源 evaluator 证据，不计全来源窗口通过；未更新规则、操作开关或触发真实业务。证据 `.tmp/echo-completion-20261013/model-review-relation/runtime/release-3b688f0/install-receipt.json` 与该切片 `formal-ui-receipt.md`。
+
+旧 `b23d621` 回退已完整核验外置至 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/17-app-b23d621.tar`，逻辑量 654,886,359 字节，manifest 已验证、归档 SHA 与回执一致，本机旧根已不在，当前 `3b688f0` 保持，未做解包恢复测试，不称净释放量。回执 `.tmp/echo-completion-20261013/model-review-relation/runtime/b23d621-archive-receipt-20261013T214058586255.json`。本切片 Obsidian 尚需补记，真实写入仍受 Hook 阻断未改，旧候选不覆盖、不重试，仅保留本项目短待记，完整 Echo 继续施工。
 
 原生引擎会将所选技能正文作为用户角色消息记录。图言的技能入口与派发判定需区分完整规则正文和实际请求，仅在正文与受控技能来源一致、名称及真实路径核验通过时将其识别为已加载规则。改写、截断、未知来源和错名称保留原检查，符号链接使用核验后的真实路径记录已读归属。真实只读技能已验证原脚本读取当前索引及指定章节，不扩大为全部技能业务可用。
 
