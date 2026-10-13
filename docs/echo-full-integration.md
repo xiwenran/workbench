@@ -202,17 +202,23 @@ Echo 存量文档和脚本可能带有旧端专属约定。迁移遇到冲突时
 
 原 CLI 写入通过同目录临时文件原子替换，当前宿主只接受逐文件写白名单，不能把独立协议验收当作宿主写入已可用。保持现有权限；原脚本的真实目录执行、产品 current 更新模式和自然语言分类／关联均未由本回归证明。
 
-### 结构建议、受控读取与章节追加（已实现，待合流安装）
+### 结构建议、受控读取与章节追加（已安装，真实使用待本人测试）
 
-本轮四个已批准切片均有实现，当前待合流、提交及安装。AI 建议仅进入新 capture 会话的结构化建议工具，分类、标题和概念由本人修改确认，再交原 CLI concepts，工具参数不接收路径、正文或命令，不新增写权限，旧会话及 intake／ingest 不补。`.tmp/echo-next-20261013/capture-suggestions/tests-final.log` 定点 21 项通过，早期失败日志保留，不代表所有旧测试通过。
+本轮四个已批准切片已合流，39 文件随 `23b8de3` 提交推送并安装。AI 建议仅进入新 capture 会话的结构化建议工具，分类、标题和概念由本人修改确认，再交原 CLI concepts，工具参数不接收路径、正文或命令，不新增写权限，旧会话及 intake／ingest 不补。`.tmp/echo-next-20261013/capture-suggestions/tests-final.log` 定点 21 项通过，早期失败日志保留，不代表所有旧测试通过。
 
-准备会话的 current／命名 zone／section／roadmap 读取使用原 CLI 与授权单页镜像，目标、原文、父目录及连接变化均重新核对，缺失、重复、畸形区或错误 selector 明确失败，没有全文兜底。`.tmp/echo-next-20261013/current-reader/receipt.json` 的 4 项核心检查通过，模块回执仍标接线待合流，早期 npm check 的其他 owner 诊断保留，不据此称全套类型检查通过。
+仅新 capture 准备会话的 current／命名 zone／section／roadmap 读取使用原 CLI 与授权单页镜像，目标、原文、父目录及连接变化均重新核对，缺失、重复、畸形区或错误 selector 明确失败，没有全文兜底。`.tmp/echo-next-20261013/current-reader/receipt.json` 的 4 项核心检查通过，早期模块回执的接线待合流与其他 owner 诊断保留为当时记录，最终接线及生产类型检查已完成，旧会话及 intake／ingest 不补此新能力。
 
 pitfall／standard 沿用原协议向固定目标的指定章节追加，48 项定点／回归及最新 capture 5 项窄复核通过，证据归属 `.tmp/echo-next-20261013/section-update/`。原文副本、完整更新页预览和写后读回保持，章节追加可能规范化行尾，不将此操作称为区外字节恒定。真实规范目录不在现有授权内，未读取或写入。
 
-同步目标检查仅读取合法映射与当前知识连接授权交集内的区结构，41 项检查通过，`.tmp/echo-next-20261013/target-check/receipt.json` 保留验证与边界；设置 API 和回合审计接线待最后合流。检查不返回页面或区正文，不执行同步写入，不证明规则语义一致，空交集不等于同步完成。
+同步目标检查仅读取合法映射与当前知识连接授权交集内的区结构，41 项检查通过，`.tmp/echo-next-20261013/target-check/receipt.json` 保留验证与边界；设置 API 和回合审计已接线，Echo 路由 4 项定点检查通过。检查不返回页面或区正文，不执行同步写入，不证明规则语义一致，空交集不等于同步完成。
 
 真实模型、真实库与新功能实际使用仍由本人统一测试，未验收项保留。已有技能管理、依赖检查和原生历史恢复有实现，不重复施工；article-publish 的草稿移动及个人简介双目标、profile 的项目总览行与任务看板移动缺具体对象，且目标在当前授权外，完整对象操作仍未接入。同步写入与语义同步、旧工程剩余断言和旧章节提示保持未完成，微信低频、语音、Windows、融景、知发与完整备份按既定安排后置，本轮不称完整 Echo 完成。
+
+最终建议／读取 21 项、reader 4 项、章节 48 项及 capture 5 项窄复核、目标结构 41 项与 Echo 路由 4 项检查通过，core／server／web 生产类型检查全部通过。准备、封装、四项固定资源哈希及 deep strict 核对通过，旧 `85c7b42` 正常菜单退出并确认进程归零后整体安装。正式版本 `v1.1.0 (23b8de3)`、Codex 0.160.0，主会话重开 `http://127.0.0.1:57085/`，工作台与 AI 连接正常，仅启动检查，零模型，未做真实库或新 UI 业务。证据 `.tmp/echo-next-20261013/runtime/release-23b8de3/{prepared,sealed,install-receipt}.json` 与 `runtime/startup-receipt.json`。
+
+旧 `85c7b42` 回退经全成员及哈希核验归档到 `/Volumes/西里/项目中间文件归档/xhsbj/20261013/构建回退补充/14-app-85c7b42.tar`，同目录有 `manifest-85c7b42.json` 与恢复说明，精确本机重复根已移除，当前 `23b8de3` 保持。回执 `.tmp/echo-next-20261013/runtime/85c7b42-archive-receipt-20261013T150329552467.json`。最新 df 可用 1,920,000 KiB，约 1.83 GiB，同期波动较大，不归因本轮或称净释放。
+
+本次 Obsidian 补记两份预演成功，但 README 确认写入被现有 Hook 的 Obsidian 确认词检查阻断，未识别此前同会话授权，README 未写，日志未尝试，候选保留 `.tmp/obsidian-capture/xhsbj-integration-update-20261013/`，前批已同步事实保持。
 
 ### 原捕获计划与保存交接（已安装，业务使用待本人测试）
 
