@@ -15,6 +15,31 @@ import { createHash } from "node:crypto";
 import { KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
 import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
 import type { CodexThread, ConversationLink } from "../../../packages/core/src/conversation-types.js";
+import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES } from "../../../packages/core/src/knowledge-current-capture.js";
+
+test("current 实际HTTP沿原保存路由：鉴权、严格字段、预览零目标写入和原CLI确认", async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "current-save-http-")));
+  const root = path.join(temp, "vault"); const project = path.join(temp, "project"); const appData = path.join(temp, "app"); const echo = path.join(temp, "echo");
+  await fs.mkdir(path.join(root, "allowed"), { recursive: true }); await fs.mkdir(project);
+  for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) { const target = path.join(echo, relative); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), target); }
+  const target = path.join(root, "allowed/page.md"); const before = '# page\n<!-- sync:start section="current" -->\n旧\n<!-- sync:end -->\n尾文'; await fs.writeFile(target, before);
+  const library = new KnowledgeLibrary(appData); await library.register({ root, allowedDirectories: ["allowed"], enabled: true, readonly: true });
+  const item = await saveProjectTextContent(project, { title: "current HTTP fixture", text: "新状态\n下一步" });
+  const saver = new KnowledgeSaveService(library, async () => ({ path: project }), Date.now, new KnowledgeCurrentCapture(appData, echo));
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  const headers: Record<string, string> = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
+  const request = (action: string, body: unknown, h = headers) => app.request(`http://localhost:1234/knowledge/save/${action}`, { method: "POST", headers: h, body: JSON.stringify(body) });
+  const input = { projectId: "fixture", contentId: item.id, targetPath: "allowed/page.md", operation: "replace_zone" };
+  assert.equal((await request("preview", input, {})).status, 401); assert.equal((await request("preview", input, { ...headers, origin: "https://other.example" })).status, 403);
+  for (const field of ["content", "selector", "sourceRoot", "backupPath", "protocol"]) assert.equal((await request("preview", { ...input, [field]: "injected" })).status, 400);
+  assert.equal((await request("preview", { ...input, targetPath: "../outside.md" })).status, 403);
+  const response = await request("preview", input); assert.equal(response.status, 200); const p = await response.json();
+  assert.equal(p.operation, "replace_zone"); assert.equal(p.originalContent, before); assert.equal(await fs.readFile(target, "utf8"), before);
+  const confirm = { previewId: p.previewId, expectedPreviewHash: p.previewHash, confirmed: true };
+  assert.equal((await request("confirm", { ...confirm, confirmed: false })).status, 400);
+  const saved = await request("confirm", confirm); assert.equal(saved.status, 200); assert.equal((await saved.json()).operation, "replace_zone"); assert.equal(await fs.readFile(target, "utf8"), p.content);
+  assert.equal((await request("confirm", confirm)).status, 409);
+});
 
 test("资料收件路由沿本机会话鉴权、严格引用字段与显式保存确认，客户端不能传草稿正文", async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-intake-api-"));

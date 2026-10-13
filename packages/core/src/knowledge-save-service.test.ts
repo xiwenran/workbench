@@ -7,6 +7,118 @@ import { createHash } from "node:crypto";
 import { KnowledgeLibrary, type KnowledgeConnection } from "./knowledge-library.js";
 import { saveProjectTextContent } from "./project-content-store.js";
 import { KnowledgeSaveService, KnowledgeSaveError, KNOWLEDGE_SAVE_TTL_MS } from "./knowledge-save-service.js";
+import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES, type CurrentCaptureCase } from "./knowledge-current-capture.js";
+
+async function currentFixture() {
+  const f = await fixture(); const echo = path.join(f.temp, "echo");
+  for (const relative of Object.keys(CURRENT_CAPTURE_SOURCES)) { const target = path.join(echo, relative); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(path.join(os.homedir(), "Echo", relative), target); }
+  const file = path.join(f.root, f.input.targetPath);
+  const before = '# 页\r\n区外前文\r\n<!-- sync:start section="current" -->\r\n旧状态\r\n<!-- sync:end -->\r\n区外后文无末换行';
+  await fs.writeFile(file, before);
+  const runner = new KnowledgeCurrentCapture(f.appData, echo); let now = 1000;
+  const service = new KnowledgeSaveService(f.library, f.resolver, () => now, runner);
+  const input = { ...f.input, operation: "replace_zone" as const };
+  return { ...f, file, before, echo, runner, service, input, expire: () => { now += KNOWLEDGE_SAVE_TTL_MS; } };
+}
+
+test("current 保存使用原 CLI、完整预览与确认读回，单次消费和目标锁保留", async () => {
+  const f = await currentFixture(); const oldIdentity = await fs.stat(f.file);
+  const preview = await f.service.preview(f.input);
+  assert.equal(preview.operation, "replace_zone"); assert.equal(preview.originalContent, f.before); assert.equal(preview.originalSha256, createHash("sha256").update(f.before).digest("hex"));
+  assert.equal(await fs.readFile(f.file, "utf8"), f.before); assert.match(preview.diff, /-旧状态/); assert.match(preview.content, /^# 页\r\n区外前文\r\n/); assert.ok(preview.content.endsWith("区外后文无末换行"));
+  const result = await f.service.confirm(confirmation(preview)); assert.equal(result.operation, "replace_zone"); assert.equal(result.content, preview.content); assert.equal(await fs.readFile(f.file, "utf8"), preview.content);
+  assert.notEqual((await fs.stat(f.file)).ino, oldIdentity.ino);
+  await assert.rejects(f.service.confirm(confirmation(preview)), code("PREVIEW_UNAVAILABLE"));
+  const cases = (await fs.readdir(f.appData)).filter(name => name.startsWith("current-capture-")); assert.equal(cases.length, 1);
+  assert.equal(await fs.readFile(path.join(f.appData, cases[0]!, "backup-before.md"), "utf8"), f.before);
+});
+
+test("current 确认拒绝源稿/连接/原页/来源副本变化、过期和额外字段；目标未写", async () => {
+  for (const mutation of ["draft", "connection", "target", "source", "protocol", "expired"] as const) {
+    const f = await currentFixture(); const p = await f.service.preview(f.input);
+    if (mutation === "draft") await fs.appendFile(f.item.path, "changed");
+    if (mutation === "connection") await f.library.register({ ...f.connection, enabled: false });
+    if (mutation === "target") await fs.appendFile(f.file, "changed");
+    if (mutation === "source") await fs.appendFile(path.join(f.echo, "scripts/obsidian_capture/types.yml"), "changed");
+    if (mutation === "protocol") { const folder = (await fs.readdir(f.appData)).find(name => name.startsWith("current-capture-"))!; await fs.appendFile(path.join(f.appData, folder, "protocol.json"), "changed"); }
+    if (mutation === "expired") f.expire();
+    const before = await fs.readFile(f.file); await assert.rejects(f.service.confirm(confirmation(p))); assert.deepEqual(await fs.readFile(f.file), before);
+    await assert.rejects(f.service.confirm(confirmation(p)), code("PREVIEW_UNAVAILABLE"));
+  }
+  const f = await currentFixture(); await assert.rejects(f.service.preview({ ...f.input, selector: "other" }), code("INVALID_SAVE_REQUEST"));
+  for (const targetPath of ["../outside.md", "其他/页.md", "项目/样本/missing.md"]) await assert.rejects(f.service.preview({ ...f.input, targetPath }));
+  const outside = path.join(f.temp, "outside.md"); await fs.writeFile(outside, f.before); await fs.symlink(outside, path.join(f.root, "项目/样本/link.md"));
+  await assert.rejects(f.service.preview({ ...f.input, targetPath: "项目/样本/link.md" }));
+  await fs.link(outside, path.join(f.root, "项目/样本/hard.md")); await assert.rejects(f.service.preview({ ...f.input, targetPath: "项目/样本/hard.md" }));
+  assert.equal(await fs.readFile(outside, "utf8"), f.before);
+});
+
+test("current 实际 CLI 拒绝后标记 update_unverified，重复确认不再调用", async () => {
+  const f = await currentFixture(); let calls = 0;
+  class ConcurrentChangeFixture extends KnowledgeCurrentCapture {
+    override async confirm(value: CurrentCaptureCase, parent: string, guard: () => Promise<void>) {
+      calls++;
+      return super.confirm(value, parent, async () => { await guard(); await fs.appendFile(f.file, "fixture 外部并发修改"); });
+    }
+  }
+  const service = new KnowledgeSaveService(f.library, f.resolver, Date.now, new ConcurrentChangeFixture(f.appData, f.echo));
+  const p = await service.preview(f.input);
+  await assert.rejects(service.confirm(confirmation(p)), error => error instanceof KnowledgeSaveError && error.stage === "update_unverified");
+  assert.equal(await fs.readFile(f.file, "utf8"), f.before + "fixture 外部并发修改");
+  await assert.rejects(service.confirm(confirmation(p)), code("PREVIEW_UNAVAILABLE")); assert.equal(calls, 1);
+  const folder = (await fs.readdir(f.appData)).find(name => name.startsWith("current-capture-"))!;
+  assert.equal(await fs.readFile(path.join(f.appData, folder, "backup-before.md"), "utf8"), f.before);
+});
+
+test("current 预览32容量包含异步占位，已满不生成镜像；同目标确认互斥", async () => {
+  const f = await currentFixture(); let release!: () => void; let entered!: () => void; let generated = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; }); const ready = new Promise<void>(resolve => { entered = resolve; });
+  class PreviewGate extends KnowledgeCurrentCapture {
+    override async preview(original: Buffer, content: string, name: string) { generated++; entered(); await gate; return super.preview(original, content, name); }
+  }
+  const service = new KnowledgeSaveService(f.library, f.resolver, Date.now, new PreviewGate(f.appData, f.echo));
+  const first = service.preview(f.input); await ready;
+  await Promise.all(Array.from({ length: 31 }, (_, n) => service.preview({ ...f.input, operation: "create_only", targetPath: `项目/样本/new-${n}.md` })));
+  await assert.rejects(service.preview(f.input), code("PREVIEW_LIMIT")); assert.equal(generated, 1);
+  assert.equal((await fs.readdir(f.appData)).filter(name => name.startsWith("current-capture-")).length, 0);
+  release(); await first;
+  await assert.rejects(service.preview(f.input), code("PREVIEW_LIMIT")); assert.equal(generated, 1);
+  assert.equal((await fs.readdir(f.appData)).filter(name => name.startsWith("current-capture-")).length, 1);
+
+  const target = await currentFixture(); let unlock!: () => void; let reached!: () => void;
+  const wait = new Promise<void>(resolve => { unlock = resolve; }); const started = new Promise<void>(resolve => { reached = resolve; });
+  class ConfirmGate extends KnowledgeCurrentCapture {
+    override async confirm(value: CurrentCaptureCase, parent: string, guard: () => Promise<void>) { reached(); await wait; return super.confirm(value, parent, guard); }
+  }
+  const locked = new KnowledgeSaveService(target.library, target.resolver, Date.now, new ConfirmGate(target.appData, target.echo));
+  const a = await locked.preview(target.input); const b = await locked.preview(target.input); const saving = locked.confirm(confirmation(a)); await started;
+  await assert.rejects(locked.confirm(confirmation(b)), code("TARGET_BUSY")); unlock(); await saving;
+  await assert.rejects(locked.confirm(confirmation(b)), code("PREVIEW_UNAVAILABLE"));
+});
+
+test("current 父路径在guard后换位或软链，fd桥只更新原目录对象，替代与外部目录不写", async () => {
+  for (const mode of ["replacement", "symlink"] as const) {
+    const f = await currentFixture(); const parent = path.dirname(f.file); const name = path.basename(f.file);
+    const moved = path.join(f.temp, "original-parent-moved"); const outside = path.join(f.temp, "outside-parent");
+    await fs.mkdir(outside); await fs.writeFile(path.join(outside, name), f.before);
+    class ParentSwapFixture extends KnowledgeCurrentCapture {
+      override async confirm(value: CurrentCaptureCase, directory: string, guard: () => Promise<void>, expectedParent?: { dev: number; ino: number }) {
+        return super.confirm(value, directory, async () => {
+          await guard(); await fs.rename(parent, moved);
+          if (mode === "symlink") await fs.symlink(outside, parent);
+          else { await fs.mkdir(parent); await fs.writeFile(path.join(parent, name), f.before); }
+        }, expectedParent);
+      }
+    }
+    const service = new KnowledgeSaveService(f.library, f.resolver, Date.now, new ParentSwapFixture(f.appData, f.echo));
+    const p = await service.preview(f.input);
+    await assert.rejects(service.confirm(confirmation(p)), error => error instanceof KnowledgeSaveError && error.stage === "update_unverified");
+    assert.equal(await fs.readFile(path.join(moved, name), "utf8"), p.content);
+    assert.equal(await fs.readFile(path.join(parent, name), "utf8"), f.before);
+    assert.equal(await fs.readFile(path.join(outside, name), "utf8"), f.before);
+    await assert.rejects(service.confirm(confirmation(p)), code("PREVIEW_UNAVAILABLE"));
+  }
+});
 
 async function fixture() {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-knowledge-save-")));

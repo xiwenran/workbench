@@ -12,6 +12,119 @@ import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.j
 import { KnowledgeSaveService, KnowledgeSaveError } from "../../../packages/core/src/knowledge-save-service.js";
 import { saveProjectTextContent, listProjectContents } from "../../../packages/core/src/project-content-store.js";
 
+test("当前状态区组件：现存目标、完整预览、一次确认、切换隔离和失败不重试", async () => {
+  const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
+  const oldContent = "# 页面\n\n区外原文\n<!-- current:start -->\n旧状态\n<!-- current:end -->\n尾部保留";
+  const newContent = oldContent.replace("旧状态", "新状态");
+  const diff = "-旧状态\n+新状态";
+  const requests: Parameters<typeof knowledgeApi.previewSave>[0][] = [];
+  const confirmations: Parameters<typeof knowledgeApi.confirmSave>[0][] = [];
+  let gate: Promise<void> | undefined; let release!: () => void;
+  let previewError = false; let confirmError: "none" | "not_written" | "update_unverified" = "none";
+  knowledgeApi.status = async () => ({ configured: true, connection: { root: "/fixture/vault", allowedDirectories: ["项目/样本", "项目/另一项"], enabled: true, readonly: true }, health: { ok: true } });
+  knowledgeApi.list = async (directory) => ({ scanned: 2, truncated: false, entries: ["当前.md", "另一页.md"].map((name) => ({ path: `${directory}/${name}`, name, type: "file" as const })) });
+  projectContentApi.list = async () => ["draft-a", "draft-b"].map(id => ({ id, title: id, kind: "text" as const, status: "draft" as const, path: `/fixture/project/${id}.md`, tool: "创作会话", timestamp: 1 }));
+  knowledgeApi.previewSave = async (input) => {
+    requests.push(input); await gate;
+    if (previewError) throw new KnowledgeApiError("页面缺少当前状态区，请核对目标文件。", "CURRENT_ZONE_MISSING", [], input.targetPath, "not_written");
+    return { previewId: "preview-current", previewHash: "preview-hash", expiresAt: Date.now() + 60000, targetPath: input.targetPath, target: input.targetPath,
+      title: "状态草稿", content: newContent, originalContent: oldContent, addedContent: "新状态", diff, bytes: 128, sha256: "after-hash", originalSha256: "before-hash", sourceSha256: "draft-hash", operation: input.operation, version: "fixture" };
+  };
+  knowledgeApi.confirmSave = async (input) => {
+    confirmations.push(input); await gate;
+    if (confirmError !== "none") throw new KnowledgeApiError(confirmError === "not_written" ? "原文已变化，请重新预览。" : "读回核对失败。", "UPDATE_FAILED", [], "项目/样本/当前.md", confirmError);
+    return { status: "saved", operation: "replace_zone", path: "项目/样本/当前.md", target: "项目/样本/当前.md", content: newContent, bytes: 128, sha256: "after-hash" };
+  };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = window.document.createElement("div"); window.document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  const shownPreview = () => host.querySelector('[aria-label="单篇知识页保存预览"]');
+  async function ready(predicate: () => boolean) {
+    for (let n = 0; n < 100; n++) { if (predicate()) return; await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); }); }
+    assert.fail("当前状态区组件异步读取未完成：" + host.textContent);
+  }
+  async function select(label: string, value: string) {
+    await act(async () => (host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value)!.click());
+  }
+  async function preview() { await act(async () => button("预览这篇知识页").click()); await ready(() => !!shownPreview()); }
+  async function snapshot(name: string) {
+    const evidence = path.resolve(".tmp/knowledge-current-20261013/ui"); await fs.mkdir(evidence, { recursive: true });
+    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图言当前状态区组件隔离渲染</title></head><body>${host.innerHTML}</body></html>`);
+  }
+  try {
+    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture-a" />));
+    await ready(() => !button("刷新项目草稿与目录").disabled);
+    await select("知识页保存方式", "replace_zone");
+    assert.equal(host.querySelector('[aria-label="新知识页文件名"]'), null);
+    assert.match(host.textContent!, /只更新选中页面已有的当前状态区，区外内容保持/);
+    assert.match(host.textContent!, /原文变化后需要重新预览/);
+    await select("入库项目草稿", "draft-a"); await select("已有知识页", "项目/样本/当前.md"); await preview();
+    assert.deepEqual(requests[0], { projectId: "fixture-a", contentId: "draft-a", targetPath: "项目/样本/当前.md", operation: "replace_zone" });
+    assert.equal(host.querySelector('[aria-label="更新前完整原文"]')!.textContent, oldContent);
+    assert.equal(host.querySelector('[aria-label="保存后完整正文"]')!.textContent, newContent);
+    assert.equal(host.querySelector('[aria-label="当前状态区更新差异"]')!.textContent, diff);
+    assert.equal(confirmations.length, 0); await snapshot("preview");
+    await select("入库项目草稿", "draft-b"); assert.equal(shownPreview(), null); await preview();
+    await select("已有知识页", "项目/样本/另一页.md"); assert.equal(shownPreview(), null); await preview();
+    await select("新页授权目录", "项目/另一项"); await ready(() => !button("刷新项目草稿与目录").disabled);
+    assert.equal(shownPreview(), null); assert.equal(button("预览这篇知识页").disabled, true);
+    await select("已有知识页", "项目/另一项/当前.md"); await preview();
+    await select("知识页保存方式", "append"); assert.equal(shownPreview(), null);
+    await select("知识页保存方式", "replace_zone"); await select("已有知识页", "项目/另一项/当前.md");
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => button("预览这篇知识页").click());
+    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture-b" />));
+    await ready(() => !button("刷新项目草稿与目录").disabled);
+    await act(async () => release()); gate = undefined;
+    assert.equal(shownPreview(), null); assert.equal(host.querySelector('[aria-label="单篇知识页读回结果"]'), null);
+    await select("入库项目草稿", "draft-a"); await select("已有知识页", "项目/样本/当前.md"); await preview();
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => { const confirm = button("确认只更新当前状态区"); confirm.click(); confirm.click(); });
+    assert.deepEqual(confirmations, [{ previewId: "preview-current", expectedPreviewHash: "preview-hash", confirmed: true }]);
+    assert.equal(shownPreview(), null);
+    await act(async () => release()); gate = undefined;
+    await ready(() => !!host.querySelector('[aria-label="单篇知识页读回结果"]'));
+    assert.match(host.textContent!, /已更新当前状态区并读回核对/); await snapshot("saved");
+    await select("入库项目草稿", "draft-b"); await preview();
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => button("确认只更新当前状态区").click());
+    await act(async () => root.render(<KnowledgeSavePanel projectId="fixture-c" />));
+    await ready(() => !button("刷新项目草稿与目录").disabled);
+    await act(async () => release()); gate = undefined;
+    assert.equal(shownPreview(), null); assert.equal(host.querySelector('[aria-label="单篇知识页读回结果"]'), null);
+    await select("已有知识页", "项目/样本/当前.md");
+    await select("入库项目草稿", "draft-b"); confirmError = "not_written"; await preview();
+    await act(async () => button("确认只更新当前状态区").click());
+    assert.match(host.textContent!, /原文已变化，请重新预览/); assert.match(host.textContent!, /本次未写入/);
+    assert.equal(shownPreview(), null); assert.equal(host.querySelector('[aria-label="单篇知识页读回结果"]'), null);
+    confirmError = "update_unverified"; await preview(); await act(async () => button("确认只更新当前状态区").click());
+    assert.match(host.textContent!, /更新结果尚未核实，请核对文件，本次不会自动重试/);
+    assert.doesNotMatch(host.textContent!, /已更新当前状态区并读回核对|本次未写入/); await snapshot("update-unverified");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); assert.equal(confirmations.length, 4);
+    previewError = true; const beforeRequests = requests.length;
+    await act(async () => button("预览这篇知识页").click());
+    assert.match(host.textContent!, /页面缺少当前状态区/); assert.equal(shownPreview(), null);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); assert.equal(requests.length, beforeRequests + 1);
+    previewError = false; await select("知识页保存方式", "append");
+    await select("已有知识页", "项目/样本/当前.md"); await preview();
+    assert.deepEqual(requests.at(-1), { projectId: "fixture-c", contentId: "draft-b", targetPath: "项目/样本/当前.md", operation: "append" });
+    assert.equal(host.querySelector('[aria-label="追加前原文"]')!.textContent, oldContent);
+    assert.ok(button("确认只追加这一篇知识页"));
+    await select("知识页保存方式", "create_only");
+    const field = host.querySelector('[aria-label="新知识页文件名"]') as HTMLInputElement; field.type = "text";
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "新页.md"); field.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await preview();
+    assert.deepEqual(requests.at(-1), { projectId: "fixture-c", contentId: "draft-b", targetPath: "项目/样本/新页.md", operation: "create_only" });
+    assert.ok(button("确认新建这一篇知识页")); assert.equal(confirmations.length, 4);
+  } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); projectContentApi.list = originalList; }
+});
+
 test("MOC 可选流程显式预览确认，重复/缺页/结构失败保留知识页成功，实际追加读回", async () => {
   const original = { ...knowledgeApi }; const originalList = projectContentApi.list;
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-moc-component-"))); const project = path.join(temp, "project"); const vault = path.join(temp, "vault");

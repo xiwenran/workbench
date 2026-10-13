@@ -32,6 +32,7 @@ import { EchoSyncAuditService } from "../../packages/core/src/echo-sync-audit.js
 import { exposeImportedSkills, importedSkillInventory } from "../../packages/core/src/isolated-skill-import.js";
 import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
 import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-service.js";
+import { KnowledgeCurrentCapture } from "../../packages/core/src/knowledge-current-capture.js";
 import { KnowledgeIngestService, KnowledgeIngestError } from "../../packages/core/src/knowledge-ingest-service.js";
 import { KnowledgeIntakeService, KnowledgeIntakeError } from "../../packages/core/src/knowledge-intake-service.js";
 import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
@@ -79,7 +80,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     }
   }) : undefined;
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
-  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id));
+  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir));
   const knowledgeWorkflowRules = new KnowledgeWorkflowRules();
   const larkConnection = new LarkConnectionService(options.appDataDir);
   if (options.managedCodex) {

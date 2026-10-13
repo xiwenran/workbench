@@ -5,12 +5,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { KnowledgeLibrary, KnowledgeLibraryError, KNOWLEDGE_LIMITS, type KnowledgeConnection, type KnowledgeCreateTarget, type KnowledgeAppendTarget } from "./knowledge-library.js";
 import { getProjectContent } from "./project-content-store.js";
 import MarkdownIt from "markdown-it";
+import { KnowledgeCurrentCapture, KnowledgeCurrentCaptureError, type CurrentCaptureCase } from "./knowledge-current-capture.js";
 
-// 参考 obsidian-capture 的 create_only 确认合同。图言自带单页执行器，不运行原 CLI，
-// 不接完整摄入、current 区、目录初始化或其他页面/索引更新。
+// 新页与追加使用单页执行器；current 区仅由固定原 capture CLI 执行。
 export const KNOWLEDGE_SAVE_VERSION = "tuyan-single-page-v2";
 export const KNOWLEDGE_SAVE_TTL_MS = 10 * 60 * 1000;
-export interface KnowledgeSaveInput { projectId: string; contentId: string; targetPath: string; operation: "create_only" | "append" }
+export interface KnowledgeSaveInput { projectId: string; contentId: string; targetPath: string; operation: "create_only" | "append" | "replace_zone" }
 export interface KnowledgeSaveConfirmInput { previewId: string; expectedPreviewHash: string; confirmed: true }
 export interface KnowledgeMocInput { sourcePath: string; expectedSourceSha: string; mocPath: string }
 export interface KnowledgeBoundSaveOwner { authority: object; runId: string; entryId: string; action: "entry" | "moc" }
@@ -24,10 +24,10 @@ export interface KnowledgeSavePreview {
 export interface KnowledgeSaveResult { status: "saved"; path: string; target: string; content: string; bytes: number; sha256: string; operation: KnowledgeSaveInput["operation"] }
 export class KnowledgeSaveError extends Error {
   constructor(message: string, readonly code: string, readonly status: 400 | 403 | 409 | 413 | 500 = 400,
-    readonly partialCreatedPaths: string[] = [], readonly target?: string, readonly stage?: "not_written" | "partial" | "created_unverified" | "append_partial" | "appended_unverified") { super(message); }
+    readonly partialCreatedPaths: string[] = [], readonly target?: string, readonly stage?: "not_written" | "partial" | "created_unverified" | "append_partial" | "appended_unverified" | "update_unverified") { super(message); }
 }
 type ProjectResolver = (id: string) => Promise<{ path: string; status?: string }>;
-type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; mocSource?: KnowledgeAppendTarget; sourceGuard?: () => Promise<void>; boundOwner?: KnowledgeBoundSaveOwner };
+type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; current?: CurrentCaptureCase; mocSource?: KnowledgeAppendTarget; sourceGuard?: () => Promise<void>; boundOwner?: KnowledgeBoundSaveOwner };
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const fail = (message: string, code: string, status: 400 | 403 | 409 | 413 | 500 = 400): never => { throw new KnowledgeSaveError(message, code, status); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,7 +74,8 @@ export function knowledgeHasWikiLink(content: string, targetPath: string): boole
 export class KnowledgeSaveService {
   private previews = new Map<string, Binding>();
   private targets = new Set<string>();
-  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now) {}
+  private pendingPreviews = 0;
+  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now, private currentCapture?: KnowledgeCurrentCapture) {}
   private async source(input: KnowledgeSaveInput) {
     const project = await this.project(input.projectId);
     if (project.status === "missing" || !path.isAbsolute(project.path) || await fs.realpath(project.path) !== project.path) return fail("草稿项目不存在或包含符号链接", "SOURCE_FORBIDDEN", 403);
@@ -98,32 +99,45 @@ export class KnowledgeSaveService {
     } finally { await handle.close(); }
   }
   async preview(value: unknown): Promise<KnowledgeSavePreview> {
+    for (const [id, saved] of this.previews) if (saved.preview.expiresAt <= this.now()) this.previews.delete(id);
+    if (this.previews.size + this.pendingPreviews >= 32) return fail("待确认预览过多，请稍后重试", "PREVIEW_LIMIT", 409);
+    this.pendingPreviews++;
+    try { return await this.previewReserved(value); }
+    finally { this.pendingPreviews--; }
+  }
+  private async previewReserved(value: unknown): Promise<KnowledgeSavePreview> {
     const body = fields(value, ["projectId", "contentId", "targetPath", "operation"]);
-    if (typeof body.projectId !== "string" || !body.projectId || body.projectId.length > 200 || typeof body.contentId !== "string" || !uuid.test(body.contentId) || typeof body.targetPath !== "string" || body.targetPath.length > 500 || (body.operation !== "create_only" && body.operation !== "append")) return fail("请明确选择保存方式、项目草稿与单篇目标", "INVALID_SAVE_REQUEST");
+    if (typeof body.projectId !== "string" || !body.projectId || body.projectId.length > 200 || typeof body.contentId !== "string" || !uuid.test(body.contentId) || typeof body.targetPath !== "string" || body.targetPath.length > 500 || (body.operation !== "create_only" && body.operation !== "append" && body.operation !== "replace_zone")) return fail("请明确选择保存方式、项目草稿与单篇目标", "INVALID_SAVE_REQUEST");
     const input = body as unknown as KnowledgeSaveInput;
     const status = await this.library.status();
     if (!status.connection?.enabled || !status.health.ok) return fail(status.health.error || "知识库连接不可用", "KNOWLEDGE_UNAVAILABLE", 403);
     const connection = status.connection;
-    const original = input.operation === "append" ? await this.library.snapshotAppendTarget(input.targetPath, connection) : undefined;
+    const original = input.operation !== "create_only" ? await this.library.snapshotAppendTarget(input.targetPath, connection) : undefined;
     const location = original ?? await this.library.validateCreateTarget(input.targetPath, connection);
     const source = await this.source(input);
     await this.library.assertConnection(connection);
     // 最终字节在预览时冻结，不在确认时重新排版。
     const originalContent = original?.content ?? "";
     const separator = !originalContent || /\n\r?\n$/.test(originalContent) ? "" : originalContent.endsWith("\n") ? "\n" : "\n\n";
-    const addedContent = (original ? separator : "") + source.content.trim() + "\n";
-    const content = originalContent + addedContent;
+    let current: CurrentCaptureCase | undefined;
+    if (input.operation === "replace_zone") {
+      if (!this.currentCapture) return fail("当前环境未接入当前区更新，请检查记录流程依赖", "CURRENT_UNAVAILABLE", 500);
+      try { current = await this.currentCapture.preview(original!.bytes, source.content, path.basename(location.target)); }
+      catch (error) { if (error instanceof KnowledgeCurrentCaptureError) throw new KnowledgeSaveError(error.message, error.code, 409, [], location.target, "not_written"); throw error; }
+    }
+    const addedContent = current ? source.content : (original ? separator : "") + source.content.trim() + "\n";
+    const content = current ? current.output.toString("utf8") : originalContent + addedContent;
     const bytes = Buffer.byteLength(content); const sha256 = hash(content);
     if (bytes > KNOWLEDGE_LIMITS.fileBytes) return fail("最终知识页超过 1 MiB 上限", "TARGET_TOO_LARGE", 413);
     const previewId = randomUUID(); const expiresAt = this.now() + KNOWLEDGE_SAVE_TTL_MS;
     const details = { previewId, expiresAt, targetPath: location.path, target: location.target, title: source.title,
       content, originalContent, addedContent, ...(original ? { originalSha256: hash(original.bytes) } : {}),
-      diff: original ? `--- ${location.path}\n+++ ${location.path}\n原文完整保留（${original.bytes.length} 字节）；仅在文件末尾追加以下内容：\n${addedContent.split("\n").map((line) => "+" + line).join("\n")}\n` : `--- /dev/null\n+++ ${location.path}\n@@ -0,0 +1,${content.split("\n").length - 1} @@\n${content.slice(0, -1).split("\n").map((line) => "+" + line).join("\n")}\n`, bytes, sha256, sourceSha256: source.sha256,
+      diff: current ? current.diff : original ? `--- ${location.path}\n+++ ${location.path}\n原文完整保留（${original.bytes.length} 字节）；仅在文件末尾追加以下内容：\n${addedContent.split("\n").map((line) => "+" + line).join("\n")}\n` : `--- /dev/null\n+++ ${location.path}\n@@ -0,0 +1,${content.split("\n").length - 1} @@\n${content.slice(0, -1).split("\n").map((line) => "+" + line).join("\n")}\n`, bytes, sha256, sourceSha256: source.sha256,
       operation: input.operation, version: KNOWLEDGE_SAVE_VERSION };
     const preview = { ...details, previewHash: hash(JSON.stringify({ ...details, input, connection, location: { ...location, bytes: undefined }, sourcePath: source.sourcePath, sourceIdentity: source.identity })) };
     for (const [id, saved] of this.previews) if (saved.preview.expiresAt <= this.now()) this.previews.delete(id);
     if (this.previews.size >= 32) return fail("待确认预览过多，请稍后重试", "PREVIEW_LIMIT", 409);
-    this.previews.set(previewId, { input: { ...input }, connection, location, sourcePath: source.sourcePath, sourceIdentity: source.identity, sourceBytes: source.bytes, original, preview });
+    this.previews.set(previewId, { input: { ...input }, connection, location, sourcePath: source.sourcePath, sourceIdentity: source.identity, sourceBytes: source.bytes, original, preview, current });
     return { ...preview };
   }
   protected async writeContent(handle: FileHandle, content: string) { await handle.writeFile(content, "utf8"); await handle.sync(); }
@@ -163,7 +177,7 @@ export class KnowledgeSaveService {
     const details: KnowledgeSavePreview = { previewId: randomUUID(), previewHash: "", expiresAt: this.now() + KNOWLEDGE_SAVE_TTL_MS, targetPath: original.path, target: original.target, title: "加入项目导航页", content, originalContent: original.content, addedContent, bytes, sha256: hash(content), sourceSha256: hash(source.bytes), originalSha256: hash(original.bytes), operation: "append", version: KNOWLEDGE_SAVE_VERSION, diff: `--- ${original.path}\n+++ ${original.path}\n仅末尾追加：\n${addedContent.split("\n").map((line) => "+" + line).join("\n")}\n` };
     details.previewHash = hash(JSON.stringify({ ...details, connection, sourcePath: source.path, sourceIdentity: source.identity, targetIdentity: original.identity, rootIdentity: original.rootIdentity, parentIdentity: original.parentIdentity }));
     for (const [id, saved] of this.previews) if (saved.preview.expiresAt <= this.now()) this.previews.delete(id);
-    if (this.previews.size >= 32) return fail("待确认预览过多，请稍后重试", "PREVIEW_LIMIT", 409);
+    if (this.previews.size + this.pendingPreviews >= 32) return fail("待确认预览过多，请稍后重试", "PREVIEW_LIMIT", 409);
     this.previews.set(details.previewId, { input: { projectId: "", contentId: "", targetPath: original.path, operation: "append" }, connection, location: original, sourcePath: source.target, sourceIdentity: source.identity, sourceBytes: source.bytes, original, preview: details, mocSource: source });
     return { ...details, status: "preview", sourcePath: source.path };
   }
@@ -216,6 +230,7 @@ export class KnowledgeSaveService {
     try {
     await this.assertSource(binding);
     await this.assertLocation(binding);
+    if (binding.current) return await this.replaceCurrent(binding);
     if (binding.original) return await this.append(binding);
     let handle: FileHandle;
     try { handle = await fs.open(binding.location.target, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600); }
@@ -241,6 +256,24 @@ export class KnowledgeSaveService {
       if (error instanceof KnowledgeSaveError && error.stage) throw error;
       throw new KnowledgeSaveError(error instanceof Error ? error.message : "保存前校验失败", error instanceof KnowledgeSaveError || error instanceof KnowledgeLibraryError ? error.code : "VALIDATION_FAILED", error instanceof KnowledgeSaveError ? error.status : 409, [], preview.target, "not_written");
     } finally { this.targets.delete(binding.location.target); }
+  }
+  private async replaceCurrent(binding: Binding): Promise<KnowledgeSaveResult> {
+    const preview = binding.preview; let attempted = false;
+    try {
+      await this.currentCapture!.assertCase(binding.current!);
+      await this.currentCapture!.confirm(binding.current!, binding.location.parent, async () => {
+        await this.assertSource(binding); await this.assertLocation(binding);
+        attempted = true;
+      }, binding.location.parentIdentity);
+      await this.assertSource(binding);
+      await this.currentCapture!.assertCase(binding.current!);
+      const read = await this.library.snapshotAppendTarget(preview.targetPath, binding.connection);
+      if (!sameIdentity(read.rootIdentity, binding.location.rootIdentity) || !sameIdentity(read.parentIdentity, binding.location.parentIdentity) || !read.bytes.equals(binding.current!.output) || read.content !== preview.content || hash(read.bytes) !== preview.sha256 || read.bytes.length !== preview.bytes) return fail("当前区更新后正文或路径与预览不一致", "READBACK_MISMATCH", 500);
+      return { status: "saved", path: preview.targetPath, target: preview.target, content: read.content, bytes: read.bytes.length, sha256: preview.sha256, operation: "replace_zone" };
+    } catch (error) {
+      throw new KnowledgeSaveError(attempted ? "当前区更新结果未完全核验，请核对目标页；原文副本已保留，不会自动重试或回滚" : error instanceof Error ? error.message : "当前区更新前检查未通过",
+        error instanceof KnowledgeCurrentCaptureError || error instanceof KnowledgeSaveError || error instanceof KnowledgeLibraryError ? error.code : "CURRENT_UPDATE_FAILED", attempted ? 500 : 409, [], preview.target, attempted ? "update_unverified" : "not_written");
+    }
   }
   private async append(binding: Binding): Promise<KnowledgeSaveResult> {
     const preview = binding.preview; const original = binding.original!;
