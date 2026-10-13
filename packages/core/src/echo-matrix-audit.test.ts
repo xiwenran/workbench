@@ -131,6 +131,17 @@ async function fixture() {
   await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\n### 0.1 Codex 桌面端两通道选择\n' + skillRelations + '\n' + modelRouting + '\n' + controlRoot + '\n## 4. 后台任务的并行派发\n人工合同门禁，Hook 不能从派单正文证明授权\n不自行判断模型能力不足或升级\n\n### 11.1 三档强度判断\n' + strengthRouting + '\n');
   const agentsFile = path.join(root, "config/AGENTS.md");
   await fs.writeFile(agentsFile, (await fs.readFile(agentsFile, "utf8")).replace(dispatchEntry, dispatchEntry + '\n' + entryRelations));
+  // 两端入口采用现行共享引用；不把旧快照的普通引号当作新合同。
+  for (const [file, title] of [["config/AGENTS.md", dispatchEntry], ["config/CLAUDE.md", "## 子代理派发（细则见 subagent-dispatch Skill）"]]) {
+    const target = path.join(root, file!), text = await fs.readFile(target, "utf8");
+    const start = text.indexOf(title!), next = text.indexOf('\n## ', start + title!.length);
+    assert.ok(start >= 0 && next > start);
+    const current = title + '\n' + entryRelations + '\n普通查询和单件小任务不因缺 Roadmap 阻断。成本型动作见 subagent-dispatch Skill。\n主会话动态派发拓扑以 subagent-dispatch Skill「主会话动态派发拓扑」为唯一正文。\n执行闭环与验证责任见同 Skill「执行闭环与验证责任」；派单见同 Skill「派单格式（Codex 三段式／Claude 两段式）」；控制层见同 Skill「0.1.1 控制层接单根与普通执行末端的区分」。\n';
+    await fs.writeFile(target, text.slice(0, start) + current + text.slice(next));
+  }
+  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\n## 1. 派单格式（Codex 三段式／Claude 两段式）\n派单含需求关键语义、验收要点和简体中文要求。\n');
+  const skillFile = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
+  await fs.writeFile(skillFile, (await fs.readFile(skillFile, "utf8")).replace("### 9.6 执行闭环与验证责任", "### 9.6 执行闭环与验证责任\n固定命令的实际识别范围：该分支没有通用脚本或转换命令的副作用证明能力；源码与注册不能替代当前环境真实触发证据。"));
   for (const file of ["config/CLAUDE.md", "config/AGENTS.md"]) await fs.writeFile(path.join(root, file), '# Echo 规则\n通用核逐字共用，矩阵见 config/rule-sync-matrix.yml。\n' + await fs.readFile(path.join(root, file), "utf8"));
   await fs.writeFile(path.join(root, ".agents/skills/roundtable/SKILL.md"), '中书省 门下省 尚书省 御史台\n' + roundtableDeclaration);
   return root;
@@ -171,6 +182,69 @@ test("派单关系精确核对矩阵指定字段，其他字段不能补缺", as
     await fs.writeFile(file, original.replace(before!, replacement!));
     assert.equal((await auditEchoMatrix(root)).policyChecks!.find(check => check.id === id)?.state, "attention");
   }
+});
+test("派发具体引用只认唯一真实标题，编号副标题及用户话语保持合法", async () => {
+  const root = await fixture(), agents = path.join(root, "config/AGENTS.md"), original = await fs.readFile(agents, "utf8");
+  const state = async () => (await auditEchoMatrix(root)).policyChecks!.find(check => check.id === "dispatch-reference-contract")!.state;
+  assert.equal(await state(), "passed", "现行编号副标题、控制层及普通小任务边界合法");
+  const skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), text = await fs.readFile(skill, "utf8");
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n细则见同 Skill「范围锁条款模板」「子代理收尾与线程池」。'));
+  const layered = text + '\n## 3. 范围锁条款模板（直接抄进派单）\n正文\n### 范围锁条款模板（直接复制，执行末端档）\n模板\n## 7. Worktree 隔离 + 子代理收尾与线程池\n概览\n### 7.2 子代理收尾与线程池\n正文\n';
+  await fs.writeFile(skill, layered);
+  assert.equal(await state(), "passed", "短名准确落在编号主章／小节，不误报复合父章与未编号模板");
+  await fs.writeFile(skill, layered + '\n### 7.2 子代理收尾与线程池\n重复');
+  assert.equal(await state(), "attention", "同编号真实目标重复拒绝");
+  await fs.writeFile(skill, layered + '\n## 4. 范围锁条款模板（另一主章）\n重复');
+  assert.equal(await state(), "attention", "相同优先级的编号主名重复拒绝");
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n细则见同 Skill「3. 范围锁条款模板（直接抄进派单）」「7.2 子代理收尾与线程池」。'));
+  assert.equal(await state(), "passed", "明确完整标题可以定位真实唯一目标");
+  await fs.writeFile(skill, text);
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n用户说「不是一个章节的普通话语」。'));
+  assert.equal(await state(), "passed", "一般引号不是引用");
+  await fs.writeFile(agents, original.replace('Skill「执行闭环与验证责任」', 'Skill「不存在的执行章节」'));
+  assert.equal(await state(), "attention", "泛 Skill 指向不能补具体目标");
+  await fs.writeFile(agents, original);
+  const title = "### 9.6 执行闭环与验证责任";
+  await fs.writeFile(skill, text.replace(title, "### 9.6 其他章节") + '\n~~~text\n' + title + '\n~~~\n<!-- ' + title + ' -->');
+  assert.equal(await state(), "attention", "围栏与注释标题不能补缺");
+  await fs.writeFile(skill, text + '\n' + title + '\n重复');
+  assert.equal(await state(), "attention", "重复真实目标拒绝");
+});
+test("明确章节编号不接受数字前后缀，完整标题不由其他标题子串补缺", async () => {
+  const root = await fixture(), agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");
+  const original = await fs.readFile(agents, "utf8"), text = await fs.readFile(skill, "utf8");
+  const state = async () => (await auditEchoMatrix(root)).policyChecks!.find(check => check.id === "dispatch-reference-contract")!.state;
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n细则见同 Skill「0.1 同名标题」。'));
+  const siblings = '\n### 10.1 同名标题\n正文\n### 0.1.1 同名标题\n正文\n';
+  await fs.writeFile(skill, text + '\n### 0.1 同名标题（必要副标题）\n正文\n' + siblings);
+  assert.equal(await state(), "passed", "0.1与10.1及0.1.1同名合法共存");
+  await fs.writeFile(skill, text + siblings);
+  assert.equal(await state(), "attention", "缺0.1不能由10.1或0.1.1补缺");
+  await fs.writeFile(skill, text + '\n### 0.1 同名标题\n正文\n### 0.1 同名标题\n重复\n' + siblings);
+  assert.equal(await state(), "attention", "同编号真实标题重复拒绝");
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n细则见同 Skill「0.1 同名标题（精确副标题）」。'));
+  await fs.writeFile(skill, text + '\n### 0.1 同名标题（另一副标题）\n正文\n');
+  assert.equal(await state(), "attention", "完整副标题必须准确一致");
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n细则见同 Skill「完整目标」。'));
+  await fs.writeFile(skill, text + '\n### 其他完整目标\n正文\n');
+  assert.equal(await state(), "attention", "完整目标不能由另一标题子串补缺");
+  await fs.writeFile(agents, original.replace(entryRelations, entryRelations + '\n细则见同 Skill「守候模式」。'));
+  await fs.writeFile(skill, text + '\n### 独立后台任务：守候模式\n正文\n');
+  assert.equal(await state(), "passed", "明确冒号副标题完整短名可定位唯一目标");
+  await fs.writeFile(skill, text + '\n### 独立后台任务：守候模式\n正文\n### 另一后台任务：守候模式\n重复\n');
+  assert.equal(await state(), "attention", "冒号副标题重名仍拒绝");
+  await fs.writeFile(skill, text + '\n### 独立后台任务：守候模式\n正文\n### 8. 另一后台任务：守候模式\n重复\n');
+  assert.equal(await state(), "attention", "别名候选不能仅因另有编号就任选一份");
+});
+test("执行识别能力保留关键字也不能由来源声明扩大为通用机械防线", async () => {
+  const root = await fixture(), file = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), original = await fs.readFile(file, "utf8");
+  const state = async () => (await auditEchoMatrix(root)).policyChecks!.find(check => check.id === "dispatch-reference-contract")!.state;
+  for (const reverse of ["任意脚本或转换命令均可证明无副作用。", "源码与注册即可替代当前环境真实触发证据。"] ) {
+    await fs.writeFile(file, original.replace("### 9.6 执行闭环与验证责任", "### 9.6 执行闭环与验证责任\n" + reverse));
+    assert.equal(await state(), "attention", reverse);
+  }
+  await fs.writeFile(file, original.replace("派单含需求关键语义、验收要点和简体中文要求。", '~~~text\n派单含需求关键语义、验收要点和简体中文要求。\n~~~'));
+  assert.equal(await state(), "attention", "示例不能补共同派单正文");
 });
 test("当前模型与审查矩阵的缺项、反向声明及错误端指针分别提示", async () => {
   const root = await fixture(), file = path.join(root, "config/rule-sync-matrix.yml"), original = await fs.readFile(file, "utf8");
@@ -218,11 +292,11 @@ test("实际 Hono 入口执行派单 evaluator，隔离完成回合审计冷重�
   const response = await request(); assert.equal(response.status, 200);
   const matrix = await response.json() as Awaited<ReturnType<typeof auditEchoMatrix>>;
   assert.equal(matrix.policyChecks!.find(check => check.id === "execution-endpoint-contract")?.state, "passed");
-  for (const id of ["model-routing-contract", "review-routing-contract"]) assert.equal(matrix.policyChecks!.find(check => check.id === id)?.state, "passed");
+  for (const id of ["model-routing-contract", "review-routing-contract", "dispatch-reference-contract"]) assert.equal(matrix.policyChecks!.find(check => check.id === id)?.state, "passed");
   const data = path.join(isolated, "audit");
   const result = await new EchoSyncAuditService(data).audit("synthetic-thread", { id: "synthetic-completed-turn", status: "completed", items: [] }, async () => ({ kernelConsistent: true, ruleSourceChanged: false, hookSourceChanged: false, matrix }));
   assert.equal(result.checks.find(check => check.id === "policy-boundaries")?.state, "passed");
-  assert.match(result.checks.find(check => check.id === "policy-boundaries")!.detail, /11／11/);
+  assert.match(result.checks.find(check => check.id === "policy-boundaries")!.detail, /12／12/);
   assert.deepEqual(await new EchoSyncAuditService(data).read("synthetic-thread"), result);
   await fs.writeFile(path.join(isolated, "Echo/config/rule-sync-matrix.yml"), "rules: [\n");
   const failed = await request(); assert.equal(failed.status, 400); assert.match((await failed.json() as { error: string }).error, /规则矩阵/);
@@ -247,7 +321,7 @@ test("严格映射路由与显式家目录绑定接入授权交集，来源目�
 test("实际矩阵声明通过，缺指针、语义和相反约定明确提示；核对不写来源", async () => {
   const root = await fixture();
   const matrixBefore = await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8");
-  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 11);
+  const passed = await auditEchoMatrix(root); assert.equal(passed.state, "passed", JSON.stringify(passed.issues)); assert.equal(passed.checkedRules, 1); assert.equal(passed.sources.length, 30); assert.equal(passed.relationshipChecks?.length, 6); assert.equal(passed.engineeringChecks?.length, 7); assert.equal(passed.workflowChecks?.length, 6); assert.equal(passed.policyChecks?.length, 12);
   assert.deepEqual(passed.routeConfig, { state: "passed", approvedArticles: 2, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root: path.join(os.homedir(), "Obsidian", "PersonalWiki"), targets: [{ article: "规范/样本.md", zone: "current", sourceFile: "config/CLAUDE.md", section: "沟通原则" }] });
   assert.equal(await fs.readFile(path.join(root, "config/rule-sync-matrix.yml"), "utf8"), matrixBefore);
   const agents = path.join(root, "config/AGENTS.md"), skill = path.join(root, ".agents/skills/subagent-dispatch/SKILL.md");

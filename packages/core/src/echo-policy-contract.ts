@@ -1,6 +1,6 @@
 // 原工程来源声明断言，仅处理固定来源字节，不执行检查或读取密钥。
 export const policyFiles = [".echo/mailbox/TASK_TEMPLATE.md", "scripts/shared/stop-rule-sync-check.sh"];
-export const policyCheckIds = ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary", "shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration", "dispatch-scope-contract", "execution-endpoint-contract", "model-routing-contract", "review-routing-contract"] as const;
+export const policyCheckIds = ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary", "shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration", "dispatch-scope-contract", "execution-endpoint-contract", "model-routing-contract", "review-routing-contract", "dispatch-reference-contract"] as const;
 export const policyEvaluator = String.raw`
 policy = []
 def policy_check(key, label, notes):
@@ -146,5 +146,46 @@ notes += relation_notes("Review 当前 Level 3", review_body, ("用户明确要�
 review_rule = rule_by_id("ECHO-REVIEW-COLD-EYE-001")
 if review_file not in registered_paths(review_rule, "skills"): notes.append("ECHO-REVIEW-COLD-EYE-001.codex.skills：缺少准确 Review 指针")
 policy_check("review-routing-contract", "独立审查触发与当前默认路由关系", notes)
+# 只解释明确的引用语句；用户话语与一般中文引号不充当章节指针。
+headings = re.findall(r"(?m)^#{2,4}[ \t]+(.+?)[ \t]*$", authoritative(data[skill_file]))
+def reference_targets(pointer):
+    exact = [heading for heading in headings if heading == pointer]
+    if exact: return exact
+    number_pattern = r"^(\d+(?:\.\d+)*)(?:\.)?[ \t]+(.+)$"
+    requested = re.match(number_pattern, pointer)
+    name = requested[2] if requested else pointer
+    precise, numbered, aliases = [], [], []
+    for heading in headings:
+        found = re.match(number_pattern, heading)
+        if requested and (not found or found[1] != requested[1]): continue
+        body = found[2] if found else heading
+        # 主名只允许完整相同或接一个括号副标题；别名只认冒号右侧完整名。
+        if body == name or re.fullmatch(re.escape(name) + r"[ \t]*[（(][^（）()]*[）)]", body):
+            precise.append(heading)
+            if found: numbered.append(heading)
+        elif not requested and re.search(r"[：:]", body) and re.split(r"[：:]", body)[-1].strip() == name:
+            aliases.append(heading)
+    # 短名引用编号主章／小节；复合父章和未编号模板标题不冒充它。
+    return numbered or precise or aliases
+notes = []
+for file, title in (("config/CLAUDE.md", "## 子代理派发（细则见 subagent-dispatch Skill）"), (entry_file, "## Codex 子代理派发（细则见 subagent-dispatch Skill）")):
+    body = section(file, title, strict=True)
+    if body is None:
+        notes.append(file + "：派发入口缺失或重复")
+        continue
+    refs = re.findall(r"(?:subagent-dispatch[ \t]+Skill|同[ \t]+Skill|详?见)[^。；\n「]{0,40}((?:「[^」]+」[、 \t]*)+)", authoritative(body))
+    pointers = list(dict.fromkeys(pointer for group in refs for pointer in re.findall(r"「([^」]+)」", group)))
+    if not pointers: notes.append(file + "：缺少具体节名指针")
+    for pointer in pointers:
+        matches = reference_targets(pointer)
+        if len(matches) != 1: notes.append(file + "：指针「" + pointer + "」目标缺失或不唯一")
+format_body = section(skill_file, "## 1. 派单格式（Codex 三段式／Claude 两段式）", strict=True)
+notes += relation_notes("共同派单正文", format_body, ("需求关键语义", "验收", "简体中文"), ())
+evidence_body = section(skill_file, "### 9.6 执行闭环与验证责任", strict=True)
+notes += relation_notes("执行识别能力声明", evidence_body, ("固定命令的实际识别范围", "没有通用脚本或转换命令的副作用证明能力", "源码与注册不能替代当前环境真实触发证据"), (
+    r"(?:任意|通用)脚本[^。\n]*(?:均可|可以|能够)[^。\n]*证明[^。\n]*(?:无副作用|副作用)",
+    r"(?:源码|注册)[^。\n]*(?:即可|可以|能够)[^。\n]*(?:替代|代替)[^。\n]*真实触发",
+))
+policy_check("dispatch-reference-contract", "派发章节引用与执行能力边界", notes)
 issues.extend(check["detail"] for check in policy if check["state"] == "attention")
 `;
