@@ -1,6 +1,6 @@
 // 原工程来源声明断言，仅处理固定来源字节，不执行检查或读取密钥。
 export const policyFiles = [".echo/mailbox/TASK_TEMPLATE.md", "scripts/shared/stop-rule-sync-check.sh"];
-export const policyCheckIds = ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary", "shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration"] as const;
+export const policyCheckIds = ["model-manual-authorization", "rule-wording", "shared-worktree", "capture-key-boundary", "shared-core-declaration", "roundtable-model-matrix", "roundtable-execution-declaration", "dispatch-scope-contract", "execution-endpoint-contract"] as const;
 export const policyEvaluator = String.raw`
 policy = []
 def policy_check(key, label, notes):
@@ -74,5 +74,44 @@ for file in (roundtable_file, "config/CLAUDE.md", "config/AGENTS.md", "config/ru
         match = next((found for pattern in reverse_patterns if (found := re.search(pattern, line))), None)
         if match: notes.append(file + "：含反向圆桌执行声明「" + match.group(0)[:96] + "」")
 policy_check("roundtable-execution-declaration", "圆桌真实执行来源声明", notes)
+# 原工程的范围／末端关系，只核对固定来源，不改变执行权限。
+entry_file = "config/AGENTS.md"
+skill_file = ".agents/skills/subagent-dispatch/SKILL.md"
+plan_file = "docs/codex-desktop-model-dispatch-implementation-plan.md"
+entry = section(entry_file, "## Codex 子代理派发（细则见 subagent-dispatch Skill）", strict=True)
+dispatch_body = section(skill_file, "### 0.1 Codex 桌面端两通道选择", strict=True)
+root_body = section(skill_file, "### 0.1.1 控制层接单根与普通执行末端的区分（规则 D 唯一规范正文）", strict=True)
+scope_reverse = (
+    r"运行时工具权限[^。\n]*(?:(?<!不)可|允许)[^。\n]*扩大[^。\n]*(?:白名单|业务范围)",
+    r"(?:任务回复|工具审批通过)[^。\n]*(?:(?<!不)可|允许)[^。\n]*(?:替代|代替)[^。\n]*(?:实际改动文件清单|实际 diff|该证据)",
+)
+endpoint_reverse = (
+    r"Codex[^。\n]*(?:显式授权|上级[^。\n]*授权)[^。\n]*(?:(?<!不)可|允许)[^。\n]*(?:再次派发|再派|创建任务)",
+    r"独立桌面任务(?:由|依赖)[^。\n]*max_depth=1[^。\n]*(?:提供|作为|构成|保证|保障)[^。\n]*(?:机械阻断|机械防线|结构性封顶|硬拦)",
+)
+def relation_notes(label, body, terms, patterns):
+    if body is None: return [label + "：权威章节缺失或重复"]
+    body = authoritative(body)
+    result = [label + "：缺少「" + term + "」" for term in terms if term not in body]
+    if any(re.search(pattern, body) for pattern in patterns): result.append(label + "：含相反授权关系")
+    return result
+def matrix_contract(key, field):
+    value = rule_by_id(key).get(field)
+    return value if isinstance(value, str) and value.strip() else None
+notes = relation_notes("AGENTS 派发入口", entry, ("派单白名单", "运行时工具权限或审批不等于业务授权", "回报实际改动"), scope_reverse)
+notes += relation_notes("Skill 派发正文", dispatch_body, ("独立桌面任务只能修改主会话派单白名单内文件", "运行时工具权限或审批不等于业务授权", "取得实际改动文件清单并逐项与派单白名单对账", "任务回复、工具审批通过不能替代该证据"), scope_reverse)
+notes += relation_notes("ECHO-MODEL-001.canonical_summary", matrix_contract("ECHO-MODEL-001", "canonical_summary"), ("派单白名单", "运行时工具权限或审批不等于业务授权", "实际改动", "逐项对账"), scope_reverse)
+# 当前设计的正文只作为反向关系核对；其历史快照不进入检查。
+plan_current = section(plan_file, "## 2026-08-02 当前权威续实施计划", strict=True)
+notes += relation_notes("当前派发设计", plan_current, (), scope_reverse)
+policy_check("dispatch-scope-contract", "派单范围与实际证据关系", notes)
+notes = relation_notes("AGENTS 派发入口", entry, ("执行末端禁止再次派发",), endpoint_reverse)
+notes += relation_notes("Skill 派发正文", dispatch_body, ("都是执行末端", "禁止再次派发", "max_depth=1", "独立桌面任务依赖规则层约束与主会话验收"), endpoint_reverse)
+for field in ("canonical_summary", "contract"):
+    notes += relation_notes("ECHO-SUBAGENT-NO-NESTED-DISPATCH-001." + field, matrix_contract("ECHO-SUBAGENT-NO-NESTED-DISPATCH-001", field), ("Codex 无再派例外", "任务内 max_depth=1", "独立桌面任务依赖规则层约束与主会话验收"), endpoint_reverse)
+# 接单根三要件属于当前受控窄口，不能套用普通执行末端的禁再派模式。
+notes += relation_notes("控制层接单根", root_body, ("显式角色登记", "Desktop 结构证据", "业务合同", "必须同时满足", "无 parent edge", "禁止再次派发或创建任务"), ())
+notes += relation_notes("当前派发设计", plan_current, (), endpoint_reverse)
+policy_check("execution-endpoint-contract", "普通执行末端与控制层窄口关系", notes)
 issues.extend(check["detail"] for check in policy if check["state"] == "attention")
 `;
