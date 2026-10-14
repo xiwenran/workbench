@@ -8,12 +8,12 @@
 
 ## 当前主线状态
 
-### [代码保护-第一阶段] 隔离候选施工 🚧
-- 当前阶段（2026-10-14）：按已确认白名单增加显式保护构建，保留普通入口；候选只进入 `.tmp/protection/<run_id>/`，不替换现有安装。
+### [代码保护-第一阶段] macOS 候选基础实测，原生界面未验 🚧
+- 当前阶段（2026-10-15）：源码 `d83e237` 与资源物化修复 `87c40b2` 已推私有 upstream，隔离候选为 `.tmp/protection/phase1-87c40b2-20261015/`。Git archive 冻结输入逐文件核对，构建未读取其他会话 dirty 源；不替换现有安装，不标整体保护验收完成。
 - 范围：自有应用 bundle 保守混淆、主壳 ASAR 完整性、必要 fuses、第三方可执行资源外置与最终 ad-hoc 签名。微信 worker、环境探测和 Skill CLI 仍依赖 Node 执行，RunAsNode 保持开启。
-- 验证：待定点检查、独立审查、隔离候选启动及篡改拒绝实测；不以构建和 flags 回读标完成。
-- 后置：正式证书、公证、Windows 实机、关闭 Node 入口和融景／知发整合保持原后置范围。
-
+- 验证：独立审查放行，14 项定点检查及桌面类型检查通过。候选打包、严格签名、ASAR header 与真实 plist 条目、fuses 和 42 个官方资源 SHA 均通过；过滤凭据环境的隔离实例真实 READY，health／空白 bootstrap／静态页 200，线程与项目为零，原始鉴权保留，官方引擎仅 `--help`／`--version` 退出 0。新篡改副本只改 header 一字节，native 明确拒绝 `<header>` 并退出 -5，原候选未变。证据见本 run `work/{source-provenance,package-verified,runtime-empty-context,runtime-filtered-health,engine-readonly-verified,tamper-runtime}.json`。
+- 原生界面与退出边界：独立浏览器仅看到「图言会话未授权」，不能代替主界面验收。CUA 按候选完整路径仍出现未带隔离参数的实例，实际使用默认数据路径；已按 exact argv 与 listener 父 PID 核对后只对该候选温和 SIGTERM，端口关闭，不读取或回滚默认消息／配置，默认数据是否变化未核验。过滤后的 owned 候选也已 SIGTERM，真实退出 0 且监听关闭；首次实例自然退出 0 的原因未建立。父不再用该工具打开候选，原生 GUI 保持未验。停止证据 `work/{runtime-first-exit,runtime-filtered-exit,unisolated-candidate-stopped}.json`。
+- 后置：正式证书、公证、Windows 实机、关闭 Node 入口和融景／知发整合保持原后置范围。第一次符号链接导致签名失败的候选与篡改副本保留，不自行清理。
 
 ### [Echo-完整接入] 源码与约定检查完成，待本人使用验收 🚧
 - 当前阶段判定（2026-10-14）：本人明确批准按图言自身必要接入收口，源码接线与约定检查阶段完成，当时安装 `v1.1.0 (c2da1f9)`，现已更新为 `v1.1.0 (3839b35)`。当前在役状态只表示使用验收待确认，不继续按原工程未迁数量推导缺少实现，不标全部功能或整个 V7 已完成。依据 `.tmp/echo-completion-20261014/product-scope/decision.md`，该范围判定批次未新开发、构建或安装。

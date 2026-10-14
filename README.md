@@ -151,6 +151,8 @@ npm run package:desktop:protected -- darwin arm64 --run-id="$run_id" --source-ro
 node scripts/check-protected.mjs "$run_root/dist/图言-darwin-arm64/图言.app"
 ```
 
+构建目录隔离不自动隔离运行数据。直接打开候选会使用现有个人数据，验收应通过完整可执行路径启动，并同时传入 `--protection-check-root="$run_root/work/runtime-check"` 与 `--user-data-dir="$run_root/work/runtime-check/userData"`，在独立子进程中移除服务凭据环境变量，保留原 HOME。仅按应用名称或路径调用查看工具可能另起未带参数的实例。
+
 保护包提高直接读取、复制和修改应用代码的成本，不能保证本地代码无法逆向。官方引擎和第三方技能保持原资源与许可证。现有脚本能力仍需 Electron 的 Node 执行入口，该入口保持开启。首阶段仅生成 macOS 个人 ad-hoc 签名候选，未提供 Apple 公证或 Windows 实机验证。
 
 ## V7 早期迁移记录（历史）
