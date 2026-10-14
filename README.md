@@ -134,6 +134,25 @@ npm run package:desktop:mac
 npm run package:desktop:win
 ```
 
+## 隔离保护构建
+
+普通开发与打包命令继续保留。保护候选使用单独目录，不替换已安装应用，每轮须使用新的 `run-id`。
+
+```bash
+run_id=sample-20261014
+run_root="$PWD/.tmp/protection/$run_id"
+source_commit=$(git rev-parse HEAD)
+mkdir -p "$run_root/work/source"
+git archive "$source_commit" | tar -x -C "$run_root/work/source"
+ln -s "$PWD/node_modules" "$run_root/work/source/node_modules"
+ln -s "$PWD/vendor/codex/darwin-arm64" "$run_root/work/source/vendor/codex/darwin-arm64"
+npm run build:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
+npm run package:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
+node scripts/check-protected.mjs "$run_root/dist/图言-darwin-arm64/图言.app"
+```
+
+保护包提高直接读取、复制和修改应用代码的成本，不能保证本地代码无法逆向。官方引擎和第三方技能保持原资源与许可证。现有脚本能力仍需 Electron 的 Node 执行入口，该入口保持开启。首阶段仅生成 macOS 个人 ad-hoc 签名候选，未提供 Apple 公证或 Windows 实机验证。
+
 ## V7 早期迁移记录（历史）
 
 以下保留早期迁移与安装时的证据，旧版本、备份和施工状态不作为当前状态；现行范围见上方介绍与路线图。

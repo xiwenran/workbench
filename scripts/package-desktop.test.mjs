@@ -28,3 +28,54 @@ test("本机候选保持默认入口，另一平台使用独立候选目录", ()
   assert.equal(desktopRuntimeDirectory(root, otherPlatform, "x64"), path.join(root, `apps/desktop/dist/package-${otherPlatform}-x64`));
   assert.notEqual(desktopRuntimeDirectory(root, "darwin", "arm64"), desktopRuntimeDirectory(root, "win32", "x64"));
 });
+
+
+import fs from "node:fs/promises";
+import { protectedFuses } from "./protection-config.mjs";
+import { FuseV1Options } from "@electron/fuses";
+import { validateArchiveEntries, validatePlistIntegrity } from "./check-protected.mjs";
+
+test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
+  const app = path.resolve(".tmp/图言.app");
+  const ignore = macSigningOptions(app).ignore[0];
+  assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/vendor/codex/darwin-arm64/bin/codex")), true);
+  assert.equal(ignore(path.join(app, "Contents/Resources/app.asar")), false);
+  assert.equal(ignore(path.join(app, "Contents/Frameworks/Electron Framework.framework")), false);
+});
+
+test("ASAR 允许清单拒绝源码、外置脚本和缺失入口", () => {
+  const valid = ["/package.json", "/build-info.json", "/dist/main.mjs", "/dist/preload.cjs", "/dist/server.mjs", "/resources/web/dist/index.html"];
+  assert.equal(validateArchiveEntries(valid).length, valid.length);
+  for (const extra of ["/src/main.ts", "/resources/vendor/codex/bin/codex", "/resources/web/dist/index.js.map", "/resources/web/dist/tests/debug.js"]) assert.throws(() => validateArchiveEntries([...valid, extra]));
+  assert.throws(() => validateArchiveEntries(valid.slice(1)), /缺少入口/);
+});
+
+test("fuses 保留真实 Node 执行依赖，启用主壳完整性，签名发生在 fuse 改写后", async () => {
+  assert.equal(protectedFuses[FuseV1Options.RunAsNode], true);
+  assert.equal(protectedFuses[FuseV1Options.EnableNodeOptionsEnvironmentVariable], false);
+  assert.equal(protectedFuses[FuseV1Options.EnableNodeCliInspectArguments], false);
+  assert.equal(protectedFuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation], true);
+  assert.equal(protectedFuses[FuseV1Options.OnlyLoadAppFromAsar], true);
+  const source = await fs.readFile(new URL("./package-desktop.mjs", import.meta.url), "utf8");
+  assert.ok(source.indexOf("await flipFuses(appPath") < source.indexOf("await finalizeMacBundle(appPath"));
+  assert.ok(source.indexOf("await finalizeMacBundle(appPath") < source.indexOf("await inspectProtectedPackage(appPath"));
+});
+
+
+import os from "node:os";
+import { createHash } from "node:crypto";
+import { createPackage, getRawHeader } from "@electron/asar";
+test("macOS 完整性核对真实 ASAR header，缺条目与错误摘要必须拒绝", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integrity-"));
+  const stage = path.join(root, "stage");
+  await fs.mkdir(stage);
+  await fs.writeFile(path.join(stage, "package.json"), JSON.stringify({ main: "main.js" }));
+  await fs.writeFile(path.join(stage, "main.js"), "console.log('fixture');");
+  const archive = path.join(root, "app.asar");
+  await createPackage(stage, archive);
+  const { headerString } = getRawHeader(archive);
+  const hash = createHash("sha256").update(headerString).digest("hex");
+  const valid = { ElectronAsarIntegrity: { "Resources/app.asar": { algorithm: "SHA256", hash } } };
+  assert.equal(validatePlistIntegrity(headerString, valid).hash, hash);
+  for (const plist of [{}, { ElectronAsarIntegrity: {} }, { ElectronAsarIntegrity: { "Resources/app.asar": { algorithm: "SHA256", hash: "0".repeat(64) } } }, { ElectronAsarIntegrity: { "Resources/app.asar": { algorithm: "SHA256", hash: createHash("sha256").update(await fs.readFile(archive)).digest("hex") } } }]) assert.throws(() => validatePlistIntegrity(headerString, plist), /完整性/);
+});

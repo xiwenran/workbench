@@ -8,7 +8,10 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import JSZip from "jszip";
 import { sign } from "@electron/osx-sign";
-import { manifest as codexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
+import { flipFuses } from "@electron/fuses";
+import { desktopBuildMode, protectedFuses, verifyFrozenSource } from "./protection-config.mjs";
+import { inspectProtectedPackage } from "./check-protected.mjs";
+import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export async function archiveDirectory(directory, archive) {
@@ -32,12 +35,12 @@ export async function archiveDirectory(directory, archive) {
 }
 
 export function macSigningOptions(appPath) {
-  const nativeResources = path.join(appPath, "Contents/Resources/app/resources/vendor/codex");
+  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex"].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
     app: appPath, platform: "darwin", identity: "-", identityValidation: false,
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
     // 官方引擎及其动态库保留原签名；Electron 内层先签，最后封外层应用。
-    ignore: [(filePath) => filePath === nativeResources || filePath.startsWith(nativeResources + path.sep)],
+    ignore: [(filePath) => nativeResources.some((directory) => filePath === directory || filePath.startsWith(directory + path.sep))],
     optionsForFile: () => ({ timestamp: "none", hardenedRuntime: false }),
   };
 }
@@ -51,40 +54,49 @@ export async function finalizeMacBundle(appPath) {
 }
 
 async function main() {
-  const platform = process.argv[2] ?? process.platform;
-  const arch = process.argv[3] ?? (platform === "win32" ? "x64" : process.arch);
+  const mode = desktopBuildMode(root);
+  const { platform, arch } = mode;
+  if (mode.protectedMode) await verifyFrozenSource(root, mode);
   if (!["darwin", "win32"].includes(platform)) throw new Error("桌面包仅支持 macOS 和 Windows");
   if (platform === "darwin" && process.platform !== "darwin") throw new Error("macOS 打包及临时签名须在 Mac 上执行");
+  const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(mode.sourceRoot, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
   const codexTarget = codexManifest.targets[`${platform}-${arch}`];
   if (!codexTarget) throw new Error(`未固定内置引擎平台：${platform}-${arch}`);
-  const runtime = desktopRuntimeDirectory(root, platform, arch);
-  await verifyCodexResources(path.join(runtime, "resources/vendor/codex", `${platform}-${arch}`), codexTarget);
+  const runtime = mode.protectedMode ? mode.stage : desktopRuntimeDirectory(root, platform, arch);
+  const runtimeResources = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+  await verifyCodexResources(path.join(runtimeResources, "vendor/codex", `${platform}-${arch}`), codexTarget);
   const electronVersion = JSON.parse(await fs.readFile(path.join(root, "node_modules/electron/package.json"), "utf8")).version;
   const buildInfo = JSON.parse(await fs.readFile(path.join(runtime, "build-info.json"), "utf8"));
   if (buildInfo.codexTarget !== `${platform}-${arch}`) throw new Error("桌面候选与打包目标平台不一致，请重新构建该平台候选。");
+  if (mode.protectedMode && (buildInfo.protection !== "phase1" || buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error("保护候选归属不一致，请核对 run-id。");
+  if (mode.protectedMode && platform !== "darwin") throw new Error("首阶段保护包仅验证 macOS，Windows 保护打包尚未验收。");
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
-    dir: runtime, out: path.join(root, "dist/electron", runId),
+    dir: runtime, out: mode.protectedMode ? mode.output : path.join(root, "dist/electron", runId),
     name: "图言", appBundleId: "com.xili.contentworkbench", executableName: "Tuyan",
-    platform, arch, electronVersion, overwrite: false, asar: false, prune: false,
+    platform, arch, electronVersion, overwrite: false, asar: mode.protectedMode, asarIntegrityDigest: true, prune: false,
+    extraResource: mode.protectedMode ? mode.external : undefined,
     ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
-    icon: path.join(root, "web/public/branding", platform === "darwin" ? "tuyan-icon.icns" : "tuyan-icon.ico"),
-    download: { cacheRoot: path.join(root, ".tmp/electron-phase1/electron-cache") },
-    tmpdir: path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
+    icon: path.join(mode.protectedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "tuyan-icon.icns" : "tuyan-icon.ico"),
+    download: { cacheRoot: mode.protectedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },
+    tmpdir: mode.protectedMode ? path.join(mode.work, "packager") : path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
     darwinDarkModeSupport: true,
     win32metadata: { CompanyName: "Xili", ProductName: "图言", FileDescription: "图言内容工作台" },
   });
   const archives = [];
   for (const packagePath of packagePaths) {
     const archive = `${packagePath}.zip`;
-    if (platform === "darwin") await finalizeMacBundle(path.join(packagePath, "图言.app"));
+    const appPath = path.join(packagePath, "图言.app");
+    if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
+    if (platform === "darwin") await finalizeMacBundle(appPath);
+    if (mode.protectedMode) await inspectProtectedPackage(appPath);
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
-    const packagedApp = platform === "darwin" ? path.join(packagePath, "图言.app/Contents/Resources/app") : path.join(packagePath, "resources/app");
-    await verifyCodexResources(path.join(packagedApp, "resources/vendor/codex", `${platform}-${arch}`), codexTarget);
+    const packagedResources = platform === "darwin" ? path.join(packagePath, "图言.app/Contents/Resources") : path.join(packagePath, "resources");
+    await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }
-  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? "adhoc-verified" : "unsigned", notarized: false, installer: false }));
+  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? "adhoc-verified" : "unsigned", notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

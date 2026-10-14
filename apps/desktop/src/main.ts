@@ -22,6 +22,33 @@ const snapshotConsent = new SnapshotConsent();
 let snapshotRevision = 0;
 
 app.setName("图言");
+async function prepareProtectionCheck(appPath: string, resourcesPath: string, argument: string | undefined, protectedPackage: boolean): Promise<string | undefined> {
+  if (!argument) return undefined;
+  if (!protectedPackage) throw new Error("隔离检查仅适用于保护候选包");
+  const checkRoot = argument.slice("--protection-check-root=".length);
+  const candidateRoot = path.resolve(resourcesPath, "../../../../..");
+  const info = JSON.parse(await fs.readFile(path.join(appPath, "build-info.json"), "utf8"));
+  if (!path.isAbsolute(checkRoot) || info.protection !== "phase1" || path.basename(candidateRoot) !== info.runId ||
+      path.basename(path.dirname(candidateRoot)) !== "protection" || path.basename(path.dirname(path.dirname(candidateRoot))) !== ".tmp" ||
+      checkRoot !== path.join(candidateRoot, "work/runtime-check") || await fs.realpath(candidateRoot) !== candidateRoot) throw new Error("隔离检查目录必须属于本保护候选 run-id");
+  await fs.mkdir(checkRoot, { recursive: true });
+  if (await fs.realpath(checkRoot) !== checkRoot) throw new Error("隔离检查目录不能通过链接指向其他目录");
+  for (const directory of ["userData", "appData", "projects"]) {
+    const target = path.join(checkRoot, directory);
+    await fs.mkdir(target, { recursive: true });
+    if (await fs.realpath(target) !== target) throw new Error("隔离检查子目录不能通过链接指向其他目录");
+  }
+  const codexHome = path.join(checkRoot, "appData/codex");
+  await fs.mkdir(codexHome, { recursive: true });
+  if (await fs.realpath(codexHome) !== codexHome) throw new Error("隔离引擎目录不能通过链接指向其他目录");
+  return checkRoot;
+}
+const protectedPackage = app.isPackaged && app.getAppPath().endsWith(".asar");
+const checkRoot = await prepareProtectionCheck(app.getAppPath(), process.resourcesPath, process.argv.find((value) => value.startsWith("--protection-check-root=")), protectedPackage);
+if (checkRoot) {
+  app.setPath("userData", path.join(checkRoot, "userData"));
+  app.setPath("sessionData", path.join(checkRoot, "userData"));
+}
 function errorPage(message: string): void {
   origin = undefined;
   nonce = "";
@@ -94,10 +121,11 @@ ipcMain.handle("tuyan:request-microphone", async (event) => {
 ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender(event); shell.showItemInFolder(absoluteFilePath(filePath)); });
 
 async function start(): Promise<void> {
-  const resourceRoot = path.join(app.getAppPath(), "resources");
-  const appData = process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
+  const resourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
+  const webRoot = path.join(app.getAppPath(), "resources/web/dist");
+  const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
   window = new BrowserWindow({ title: "图言", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
-    icon: path.join(resourceRoot, "web/dist/branding/tuyan-icon.png"),
+    icon: path.join(webRoot, "branding/tuyan-icon.png"),
     webPreferences: { preload: path.join(dist, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, partition: "tuyan-workbench" },
   });
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
@@ -127,9 +155,9 @@ async function start(): Promise<void> {
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
     CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_CODEX_HOME: path.join(appData, "codex"),
-    CONTENT_WORKBENCH_PROJECTS_ROOT: path.join(app.getPath("documents"), "内容工作台"),
+    CONTENT_WORKBENCH_PROJECTS_ROOT: checkRoot ? path.join(checkRoot, "projects") : path.join(app.getPath("documents"), "内容工作台"),
     CONTENT_WORKBENCH_WORKSPACE_ROOT: resourceRoot,
-    CONTENT_WORKBENCH_WEB_ROOT: path.join(resourceRoot, "web/dist"),
+    CONTENT_WORKBENCH_WEB_ROOT: webRoot,
   } });
   service.stdout?.on("data", (chunk) => console.log(String(chunk).trimEnd()));
   service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));

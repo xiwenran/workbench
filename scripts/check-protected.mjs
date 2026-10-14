@@ -1,0 +1,75 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { listPackage, extractFile, getRawHeader } from "@electron/asar";
+import { getCurrentFuseWire, FuseState } from "@electron/fuses";
+import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry } from "./protection-config.mjs";
+import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
+
+export function validateArchiveEntries(entries) {
+  const names = entries.map((name) => name.replace(/^\//, ""));
+  const required = ["package.json", "build-info.json", ...ownBundles, "resources/web/dist/index.html"];
+  for (const file of required) if (!names.includes(file)) throw new Error(`ASAR 缺少入口：${file}`);
+  for (const file of names) {
+    if (!required.includes(file) && file !== "dist" && file !== "resources" && file !== "resources/web" && file !== "resources/web/dist" && !file.startsWith("resources/web/dist/")) throw new Error(`ASAR 含未允许资源：${file}`);
+    if (file.endsWith(".map") || /\.(?:ts|tsx|bak|orig)$/.test(file) || file.split("/").some((name) => !allowedVendorEntry(name))) throw new Error(`ASAR 含开发资源：${file}`);
+  }
+  return names;
+}
+export function validatePlistIntegrity(headerString, plist) {
+  const integrity = plist?.ElectronAsarIntegrity;
+  const entry = integrity?.["Resources/app.asar"];
+  const expectedHash = createHash("sha256").update(headerString).digest("hex");
+  if (!integrity || typeof integrity !== "object" || Object.keys(integrity).length !== 1 ||
+      entry?.algorithm !== "SHA256" || entry?.hash !== expectedHash) throw new Error("macOS ASAR 完整性条目缺失或 header 摘要不符");
+  return { algorithm: entry.algorithm, hash: expectedHash, archive: "Resources/app.asar" };
+}
+export async function inspectProtectedPackage(appPath) {
+  if (!appPath.endsWith(".app")) throw new Error("首阶段检查仅支持 macOS .app");
+  const resources = path.join(appPath, "Contents/Resources");
+  const archive = path.join(resources, "app.asar");
+  const entries = validateArchiveEntries(listPackage(archive));
+  const plist = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", path.join(appPath, "Contents/Info.plist")], { encoding: "utf8" }));
+  const plistIntegrity = validatePlistIntegrity(getRawHeader(archive).headerString, plist);
+  for (const forbidden of ["app", "app.asar.unpacked"]) {
+    try { await fs.access(path.join(resources, forbidden)); }
+    catch (error) { if (error.code === "ENOENT") continue; throw error; }
+    throw new Error(`保护包含多余应用目录：${forbidden}`);
+  }
+  const info = JSON.parse(extractFile(archive, "build-info.json").toString());
+  if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
+  const external = path.join(resources, "runtime-resources");
+  const roots = ["wechat", "echo", "vendor"];
+  const actualRoots = (await fs.readdir(external)).sort();
+  if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
+  const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
+  if (JSON.stringify(vendorRoots) !== JSON.stringify(["baoyu-skills", "codex"])) throw new Error("外置 vendor 不符合允许清单");
+  const externalEntries = [];
+  async function walk(directory, prefix = "") {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const relative = path.posix.join(prefix, entry.name);
+      if (!allowedVendorEntry(entry.name) || /\.(?:ts|tsx)$/.test(entry.name)) throw new Error(`外置资源含开发文件：${relative}`);
+      if (entry.isSymbolicLink()) throw new Error(`外置资源含未允许符号链接：${relative}`);
+      if (entry.isDirectory()) await walk(path.join(directory, entry.name), relative);
+      else externalEntries.push(relative);
+    }
+  }
+  await walk(external);
+  for (const prefix of externalRuntimeRoots) if (!externalEntries.some((file) => file.startsWith(prefix + "/"))) throw new Error(`外置资源缺项：${prefix}`);
+  await verifyCodexResources(path.join(external, "vendor/codex", info.codexTarget), manifest.targets[info.codexTarget]);
+  const fuseWire = await getCurrentFuseWire(appPath);
+  for (const [key, expected] of Object.entries(protectedFuses)) {
+    if (key === "version") continue;
+    if (fuseWire[key] !== (expected ? FuseState.ENABLE : FuseState.DISABLE)) throw new Error(`Electron fuse 不符：${key}`);
+  }
+  // 语法检查只解析入口，不运行服务、不访问用户数据或模型。
+  for (const file of ownBundles) execFileSync(process.execPath, ["--check", `--input-type=${file.endsWith(".cjs") ? "commonjs" : "module"}`], { input: extractFile(archive, file) });
+  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], { stdio: "pipe" });
+  return { status: "ok", appPath, buildInfo: info, asarSha256: createHash("sha256").update(await fs.readFile(archive)).digest("hex"), plistIntegrity, archiveEntryCount: entries.length, externalEntryCount: externalEntries.length, fuses: fuseWire, signature: "adhoc-verified", runtimeValidation: "not-run", tamperRejection: "not-run", notarized: false, windowsValidated: false };
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!process.argv[2]) throw new Error("用法：node scripts/check-protected.mjs <隔离候选.app>");
+  console.log(JSON.stringify(await inspectProtectedPackage(path.resolve(process.argv[2])), null, 2));
+}

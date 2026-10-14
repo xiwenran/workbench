@@ -8,14 +8,117 @@ import { fileURLToPath } from "node:url";
 test("桌面正式资源只复制静态Echo适配器，与源码字节一致", async () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
-  const start = source.indexOf('const resourceRoot = path.join(runtime, "resources");');
-  const end = source.indexOf('await fs.cp(path.join(root, "web/dist")', start);
+  const start = source.indexOf('const resourceRoot = mode.protectedMode ? mode.external');
+  const end = source.indexOf('await fs.cp(mode.protectedMode', start);
   assert.ok(start >= 0 && end > start);
   // 执行实际构建脚本的纯资源步骤，避免启动引擎准备、打包或下载。
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-build-"));
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  await new AsyncFunction("fs", "path", "runtime", "root", source.slice(start, end))(fs, path, runtime, root);
+  await new AsyncFunction("fs", "path", "runtime", "root", "mode", "build", "options", source.slice(start, end))(fs, path, runtime, root, { protectedMode: false }, async () => {}, {});
   const destination = path.join(runtime, "resources/echo");
   assert.deepEqual(await fs.readdir(destination), ["echo-hook-runner.py"]);
   assert.deepEqual(await fs.readFile(path.join(destination, "echo-hook-runner.py")), await fs.readFile(path.join(root, "packages/core/src/echo-hook-runner.py")));
+});
+
+
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource } from "./protection-config.mjs";
+import JavaScriptObfuscator from "javascript-obfuscator";
+
+test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
+  assert.throws(() => desktopBuildMode("/repo", ["--protected"]), /run-id/);
+  assert.throws(() => desktopBuildMode("/repo", ["--protected", "--run-id=../outside"]), /run-id/);
+  assert.throws(() => desktopBuildMode("/repo", ["--run-id=sample"]), /仅用于/);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-protection-"));
+  const mode = desktopBuildMode(root, ["darwin", "arm64", "--protected", "--run-id=sample"]);
+  assert.equal(mode.stage, path.join(root, ".tmp/protection/sample/stage"));
+  await requireFreshStage(mode);
+  await fs.mkdir(mode.stage, { recursive: true });
+  await assert.rejects(requireFreshStage(mode), /已存在/);
+  assert.equal(desktopBuildMode(root, []).protectedMode, false);
+});
+
+test("保护对象只含应用 bundles，第三方脚本与知识说明保持外置", () => {
+  assert.deepEqual(ownBundles, ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"]);
+  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "vendor/baoyu-skills"]);
+  for (const file of ["scripts", "main.ts", "SKILL.md", "LICENSE", "assets"]) assert.equal(allowedVendorEntry(file), true);
+  for (const file of ["node_modules", "tests", "docs", "index.js.map", "old.js.bak", "index.test.ts", ".env"]) assert.equal(allowedVendorEntry(file), false);
+});
+
+test("保守混淆保持公开导出、属性和动态环境变量名称", async () => {
+  const code = 'export function describe(input) { return {title: input.title, state: input["state"], root: process.env.PROTECTION_SAMPLE}; }';
+  const transformed = JavaScriptObfuscator.obfuscate(code, obfuscationOptions).getObfuscatedCode();
+  const module = await import(`data:text/javascript;base64,${Buffer.from(transformed).toString("base64")}`);
+  assert.deepEqual(module.describe({ title: "示例", state: "ready" }), { title: "示例", state: "ready", root: process.env.PROTECTION_SAMPLE });
+});
+
+
+import { transform } from "esbuild";
+async function isolationFunction() {
+  const source = await fs.readFile(new URL("../apps/desktop/src/main.ts", import.meta.url), "utf8");
+  const start = source.indexOf("async function prepareProtectionCheck(");
+  const end = source.indexOf("const protectedPackage =", start);
+  assert.ok(start >= 0 && end > start);
+  const { code } = await transform(source.slice(start, end), { loader: "ts", target: "node24" });
+  return new Function("fs", "path", `${code}; return prepareProtectionCheck;`)(fs, path);
+}
+async function isolationFixture() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-isolation-")));
+  const candidate = path.join(root, ".tmp/protection/current-run");
+  const resources = path.join(candidate, "dist/图言-darwin-arm64/图言.app/Contents/Resources");
+  const appPath = path.join(resources, "app.asar");
+  await fs.mkdir(appPath, { recursive: true });
+  await fs.writeFile(path.join(appPath, "build-info.json"), JSON.stringify({ protection: "phase1", runId: "current-run" }));
+  const checkRoot = path.join(candidate, "work/runtime-check");
+  return { root, candidate, resources, appPath, checkRoot, argument: `--protection-check-root=${checkRoot}` };
+}
+
+test("隔离入口执行真实逻辑：当前 run 路径、目录缺失与普通模式", async () => {
+  const prepare = await isolationFunction();
+  assert.equal(await prepare("/not-read", "/not-read", undefined, false), undefined);
+  const fixture = await isolationFixture();
+  assert.equal(await prepare(fixture.appPath, fixture.resources, fixture.argument, true), fixture.checkRoot);
+  for (const relative of ["userData", "appData", "appData/codex", "projects"]) assert.equal((await fs.stat(path.join(fixture.checkRoot, relative))).isDirectory(), true);
+  await assert.rejects(prepare(fixture.appPath, fixture.resources, fixture.argument, false), /仅适用于/);
+  await assert.rejects(prepare(fixture.appPath, fixture.resources, "--protection-check-root=", true), /run-id/);
+  await assert.rejects(prepare(fixture.appPath, fixture.resources, "--protection-check-root=relative", true), /run-id/);
+  await assert.rejects(prepare(fixture.appPath, fixture.resources, `--protection-check-root=${path.join(fixture.candidate, "other")}`, true), /run-id/);
+  await fs.writeFile(path.join(fixture.appPath, "build-info.json"), JSON.stringify({ protection: "phase1", runId: "other-run" }));
+  await assert.rejects(prepare(fixture.appPath, fixture.resources, fixture.argument, true), /run-id/);
+  await assert.rejects(prepare(path.join(fixture.root, "missing"), fixture.resources, fixture.argument, true), { code: "ENOENT" });
+});
+
+test("隔离入口拒绝 root 与用户数据子目录符号链接", async () => {
+  const prepare = await isolationFunction();
+  for (const relative of ["", "userData", "appData", "appData/codex", "projects"]) {
+    const fixture = await isolationFixture();
+    const target = path.join(fixture.checkRoot, relative);
+    const outside = path.join(fixture.root, "outside");
+    await fs.mkdir(outside);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.symlink(outside, target);
+    await assert.rejects(prepare(fixture.appPath, fixture.resources, fixture.argument, true), /链接/);
+    assert.deepEqual(await fs.readdir(outside), []);
+  }
+});
+
+
+import { execFileSync } from "node:child_process";
+test("冻结输入逐文件匹配 commit，当前工作树 dirty 不进入构建", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-frozen-")));
+  const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  git(["init", "--quiet"]);
+  await fs.writeFile(path.join(root, "input.js"), "export const value = 'frozen';");
+  git(["add", "input.js"]);
+  git(["-c", "user.name=Protection fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "fixture"]);
+  const commit = git(["rev-parse", "HEAD"]).trim();
+  const source = path.join(root, ".tmp/protection/frozen/work/source");
+  await fs.mkdir(source, { recursive: true });
+  await fs.copyFile(path.join(root, "input.js"), path.join(source, "input.js"));
+  await fs.writeFile(path.join(root, "input.js"), "export const value = 'dirty';");
+  const mode = desktopBuildMode(root, ["--protected", "--run-id=frozen", `--source-root=${source}`, `--source-commit=${commit}`]);
+  assert.deepEqual(await verifyFrozenSource(root, mode), { commit, trackedFiles: 1 });
+  await fs.writeFile(path.join(source, "input.js"), "export const value = 'tampered';");
+  await assert.rejects(verifyFrozenSource(root, mode), /不一致/);
+  await assert.rejects(verifyFrozenSource(root, { ...mode, sourceRoot: undefined }), /Git 冻结输入/);
+  assert.throws(() => desktopBuildMode(root, ["--protected", "--run-id=frozen", "--source-root=/outside"]), /work\/source/);
 });
