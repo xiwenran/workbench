@@ -5602,7 +5602,7 @@ details pre {
 
 .project-selector__name-input {
   flex: 1;
-  border: 1px solid var(--studio-border-subtle);
+  border: 0;
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 12px;
@@ -5612,8 +5612,7 @@ details pre {
 }
 
 .project-selector__name-input:focus {
-  border-color: var(--studio-accent);
-  box-shadow: 0 0 0 2px var(--studio-accent-tint);
+  box-shadow: var(--ui-shadow-focus);
 }
 
 .project-selector__confirm-btn {
@@ -5636,7 +5635,7 @@ details pre {
   gap: 7px;
   width: 100%;
   padding: 7px 8px;
-  border: 1px solid var(--studio-border-subtle);
+  border: 0;
   border-radius: 8px;
   background: white;
   color: var(--studio-text-primary);
@@ -5648,8 +5647,8 @@ details pre {
 }
 
 .project-selector__current:hover {
-  border-color: var(--studio-accent);
-  box-shadow: 0 0 0 2px var(--studio-accent-tint);
+  background: var(--ui-white);
+  box-shadow: var(--ui-shadow-selected);
 }
 
 .project-selector__current-dot {
@@ -5693,7 +5692,7 @@ details pre {
 
 .project-selector__dropdown {
   margin-top: 4px;
-  border: 1px solid var(--studio-border-subtle);
+  border: 0;
   border-radius: 8px;
   background: white;
   overflow: hidden;
@@ -5713,14 +5712,16 @@ details pre {
 }
 
 .project-selector__item:hover {
-  background: var(--studio-accent-tint);
+  background: var(--ui-white);
   color: var(--studio-accent);
+  box-shadow: var(--ui-shadow-selected);
 }
 
 .project-selector__item.is-active {
-  background: var(--studio-accent-tint);
+  background: var(--ui-white);
   color: var(--studio-accent);
   font-weight: 500;
+  box-shadow: var(--ui-shadow-selected);
 }
 
 .project-selector__item.is-missing {
@@ -5834,14 +5835,14 @@ details pre {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  border: 1px solid var(--studio-border-subtle);
+  border: 0;
   border-radius: 10px;
   background: white;
 }
 
 .project-selector--flat .project-selector__item.is-active {
-  border-color: var(--studio-accent);
-  background: var(--studio-accent-tint);
+  background: var(--ui-white);
+  box-shadow: var(--ui-shadow-selected);
 }
 
 .project-selector--flat .project-selector__item-main {
