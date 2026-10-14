@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
+import time
 
 
 def digest(data):
@@ -21,6 +23,28 @@ def checked_file(file):
         if part.is_symlink():
             raise ValueError("symlink rejected")
     return file.read_bytes()
+
+
+def remaining_budget(deadline, stage):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("hook " + stage + " deadline exceeded")
+    return remaining
+
+
+def read_hook_input(deadline):
+    chunks, size = [], 0
+    fd = sys.stdin.fileno()
+    while True:
+        if not select.select([fd], [], [], remaining_budget(deadline, "input"))[0]:
+            raise TimeoutError("hook input deadline exceeded")
+        chunk = os.read(fd, min(65_536, 3_000_001 - size))
+        if not chunk:
+            return b"".join(chunks)
+        size += len(chunk)
+        if size > 3_000_000:
+            raise ValueError("hook input size exceeded")
+        chunks.append(chunk)
 
 
 def workflow_context(app_data, link, event, context, sha):
@@ -108,6 +132,7 @@ def managed_execution_context(app_data, event, rows, sha):
 
 
 def main():
+    deadline = time.monotonic() + 25
     if len(sys.argv) != 4:
         raise ValueError("fixed bundle, SHA and check ID required")
     root, sha, check_id = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -123,9 +148,7 @@ def main():
     check = next((c for c in manifest["checks"] if c["id"] == check_id), None)
     if not check:
         raise ValueError("unknown check ID")
-    raw_input = sys.stdin.buffer.read(3_000_001)
-    if len(raw_input) > 3_000_000:
-        raise ValueError("hook input size exceeded")
+    raw_input = read_hook_input(deadline)
     event = json.loads(raw_input)
     # 输入自述及继承环境均不能授予宿主身份。
     event.pop("tuyan_host_task_context", None)
@@ -202,7 +225,7 @@ def main():
     bash = shutil.which("bash")
     if not bash or not shutil.which("python3"):
         raise ValueError("Bash/Python dependency unavailable")
-    result = subprocess.run([bash, str(root / "adapted" / check["script"])], input=json.dumps(event, ensure_ascii=False), text=True, capture_output=True, cwd=cwd, env=env, timeout=25)
+    result = subprocess.run([bash, str(root / "adapted" / check["script"])], input=json.dumps(event, ensure_ascii=False), text=True, capture_output=True, cwd=cwd, env=env, timeout=remaining_budget(deadline, "execution"))
     if len(result.stdout) + len(result.stderr) > 1_000_000:
         raise ValueError("hook output size exceeded")
     if check["event"] == "Stop":

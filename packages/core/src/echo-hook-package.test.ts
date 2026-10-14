@@ -7,11 +7,109 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
 import { EchoHookPackageManager, type EchoHookBinding } from "./echo-hook-package.js";
+import { createHash } from "node:crypto";
 
 const adapterSourcePath = fileURLToPath(new URL("./echo-hook-runner.py", import.meta.url));
 // These are the already audited read-only source snapshots, never real user config.
 const sourceRoot = process.env.ECHO_HOOK_TEST_SOURCE_ROOT;
 const frozen = { skip: !sourceRoot ? "需要显式注入已审只读源快照，不读取真实 Echo" : false };
+
+async function inputBudgetFixture(script = "printf CHECK_OK", eventName = "UserPromptSubmit", checkId = "correction") {
+  const evidenceRoot = path.resolve(".tmp/echo-completion-20261014/input-timeout");
+  await fs.mkdir(evidenceRoot, { recursive: true });
+  const root = await fs.realpath(await fs.mkdtemp(path.join(evidenceRoot, "budget-")));
+  const manifest = JSON.stringify({ adapterVersion: 2, files: { "adapted/check.sh": createHash("sha256").update(script).digest("hex") }, checks: [{ id: checkId, event: eventName, script: "check.sh" }] });
+  const sha = createHash("sha256").update(manifest).digest("hex"), directory = path.join(root, "echo-hook-packages", sha);
+  await fs.mkdir(path.join(directory, "adapted"), { recursive: true });
+  await fs.writeFile(path.join(directory, "manifest.json"), manifest);
+  await fs.writeFile(path.join(directory, "adapted/check.sh"), script);
+  await fs.copyFile(adapterSourcePath, path.join(directory, "runner.py"));
+  const event = { hook_event_name: eventName, session_id: "budget", cwd: root, prompt: "synthetic" };
+  if (eventName !== "UserPromptSubmit") {
+    const transcript = path.join(root, "codex/sessions/budget.jsonl");
+    await fs.mkdir(path.dirname(transcript), { recursive: true });
+    await fs.writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id: "budget" } }) + "\n" + JSON.stringify({ type: "turn_context", payload: { turn_id: "synthetic-turn" } }) + "\n");
+    Object.assign(event, { transcript_path: transcript });
+  }
+  if (eventName === "PreToolUse") Object.assign(event, { tool_name: "Bash", tool_input: { command: "printf synthetic" } });
+  const launch = () => {
+    let child: ReturnType<typeof execFile>;
+    const done = new Promise<{ code: number | string; stdout: string; stderr: string; killed: boolean }>(resolve => {
+      child = execFile("python3", ["-I", "-S", "-B", path.join(directory, "runner.py"), directory, sha, checkId], { timeout: 28_000, killSignal: "SIGKILL" }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr, killed: error?.killed ?? false }));
+      child.stdin!.on("error", () => {}); // An over-limit stream may be rejected before the producer finishes.
+    });
+    return { child: child!, done };
+  };
+  return { root, sha, event, launch };
+}
+
+test("运行器输入预算：无EOF明确失败且不执行业务脚本", async () => {
+  const f = await inputBudgetFixture('printf SHOULD_NOT_RUN');
+  const { child, done } = f.launch(), started = performance.now();
+  child.stdin!.write(JSON.stringify(f.event));
+  const result = await done;
+  assert.equal(result.killed, false);
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /hook input deadline exceeded/);
+  assert.equal(result.stdout, "");
+  assert.ok(performance.now() - started < 27_000);
+  await assert.rejects(fs.stat(path.join(f.root, "echo-hook-state", f.sha, "budget")), { code: "ENOENT" });
+});
+
+test("运行器输入预算：完整EOF与严格整块JSON和3MB边界", async () => {
+  const f = await inputBudgetFixture();
+  const valid = JSON.stringify(f.event);
+  const empty = JSON.stringify({ ...f.event, prompt: "" });
+  const atLimit = JSON.stringify({ ...f.event, prompt: "x".repeat(3_000_000 - Buffer.byteLength(empty)) });
+  for (const [name, input, code] of [["valid", valid + "\n ", 0], ["truncated", valid.slice(0, -1), 2], ["trailing", valid + " garbage", 2], ["double", valid + valid, 2], ["boundary", atLimit, 0], ["over", atLimit + " ", 2]] as const) {
+    const { child, done } = f.launch(); child.stdin!.end(input);
+    const result = await done;
+    assert.equal(result.code, code, name); assert.equal(result.killed, false, name);
+    assert.equal(result.stdout, code === 0 ? "CHECK_OK" : "", name);
+  }
+  const { child, done } = f.launch();
+  child.stdin!.write(valid.slice(0, 30));
+  await new Promise(resolve => setTimeout(resolve, 50)); child.stdin!.end(valid.slice(30));
+  assert.equal((await done).stdout, "CHECK_OK");
+});
+
+test("运行器输入预算：PreTool拒绝、耗尽预算及Stop异常沿原协议", async () => {
+  const f = await inputBudgetFixture('printf \'{"decision":"block","reason":"synthetic pretool rejection"}\'; exit 2', "PreToolUse", "cross-project");
+  const rejected = f.launch(); rejected.child.stdin!.end(JSON.stringify(f.event));
+  const result = await rejected.done;
+  assert.equal(result.code, 2); assert.equal(JSON.parse(result.stdout).decision, "block");
+  assert.match(result.stderr, /synthetic pretool rejection/);
+  const stop = await inputBudgetFixture("printf SHOULD_NOT_RUN", "Stop", "source");
+  const invalid = stop.launch(); invalid.child.stdin!.end("{");
+  const audited = await invalid.done;
+  assert.equal(audited.code, 0); assert.deepEqual(JSON.parse(audited.stdout), { continue: true });
+  assert.match(audited.stderr, /Echo runtime unavailable/);
+  const program = `import importlib.util,time\nspec=importlib.util.spec_from_file_location("runner",${JSON.stringify(adapterSourcePath)})\nm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\nfor operation in (lambda: m.remaining_budget(time.monotonic()-1,"execution"),lambda: m.read_hook_input(time.monotonic()-1)):\n try: operation()\n except TimeoutError: pass\n else: raise AssertionError("expired budget accepted")\nprint("BUDGET_EXHAUSTED_REJECTED")`;
+  const checked = await promisify(execFile)("python3", ["-I", "-S", "-B", "-c", program]);
+  assert.match(checked.stdout, /BUDGET_EXHAUSTED_REJECTED/);
+});
+
+test("运行器输入预算：延迟输入减少脚本余量且错误与Stop协议保持", async () => {
+  const slow = await inputBudgetFixture('exec sleep 30');
+  const { child, done } = slow.launch(), started = performance.now();
+  child.stdin!.write(JSON.stringify(slow.event));
+  await new Promise(resolve => setTimeout(resolve, 1_500)); child.stdin!.end();
+  const result = await done;
+  assert.equal(result.code, 2); assert.equal(result.killed, false);
+  assert.match(result.stderr, /timed out/); assert.equal(result.stdout, "");
+  assert.ok(performance.now() - started < 26_500, "输入等待与脚本不得累计为两个25秒预算");
+  const rejected = await inputBudgetFixture('printf \'{"decision":"block","reason":"synthetic rejection"}\'; exit 2');
+  const rejection = rejected.launch(); rejection.child.stdin!.end(JSON.stringify(rejected.event));
+  const rejectedResult = await rejection.done;
+  assert.equal(rejectedResult.code, 2); assert.equal(JSON.parse(rejectedResult.stdout).decision, "block");
+  assert.match(rejectedResult.stderr, /synthetic rejection/);
+  const stop = await inputBudgetFixture('printf BROKEN; printf DETAILS >&2; exit 7', "Stop", "source");
+  const audit = stop.launch(); audit.child.stdin!.end(JSON.stringify(stop.event));
+  const audited = await audit.done;
+  assert.equal(audited.code, 0); assert.deepEqual(JSON.parse(audited.stdout), { continue: true }); assert.match(audited.stderr, /DETAILS/);
+  const rows = await fs.readFile(path.join(stop.root, "echo-hook-state", stop.sha, "budget/audit/source.jsonl"), "utf8");
+  assert.equal(JSON.parse(rows).exitCode, 7);
+});
 test("技能正文逐字核对后不污染任务意图，真实请求与伪造正文仍阻断", frozen, async () => {
   const f = await fixture(); const selected = await f.manager.importWorkflowBundle();
   const script = path.join(f.appData, "echo-hook-packages", selected.selectedSha256!, "adapted/scripts/shared/pretool-skill-entry-check.sh");
