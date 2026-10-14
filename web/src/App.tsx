@@ -794,7 +794,7 @@ export function App() {
           {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
           <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
             <ModuleIcon kind="knowledge" />
-            <span className="nav-rail__group-label">知识管理</span>
+            <span className="nav-rail__group-label">知识库内容</span>
           </button>
           <div className="cc-sidebar__section">
             <button className="nav-rail__group-btn conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span><span aria-hidden="true">{visualNavOpen ? "⌄" : "›"}</span></button>
@@ -876,12 +876,12 @@ export function App() {
             </span>
           </div>
           <button
-            className={`nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
+            className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
             onClick={() => setActiveModule("settings")}
             title="设置"
           >
             <ModuleIcon kind="settings" />
-            <span className="nav-rail__settings-label">设置</span>
+            <span className="nav-rail__group-label">设置</span>
           </button>
         </div>
       </nav>

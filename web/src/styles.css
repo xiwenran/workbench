@@ -17,8 +17,8 @@
   /* === 背景色系 (Notion) === */
   --bg-body:    #ffffff;
   --bg-sidebar: #f6f5f4;   /* Notion 暖白 */
-  --bg-hover:   rgba(0, 0, 0, 0.04);
-  --bg-active:  rgba(0, 0, 0, 0.06);
+  --bg-hover:   var(--ui-hover);
+  --bg-active:  var(--ui-white);
   --bg-input:   #ffffff;
   --bg-code:    #f1f0ef;
 
@@ -32,14 +32,14 @@
   /* === 边框 (Notion whisper border) === */
   --border-subtle:  rgba(0, 0, 0, 0.1);
   --border-default: rgba(0, 0, 0, 0.15);
-  --border-focus:   #0075de;
+  --border-focus:   var(--ui-ink);
 
   /* === 强调色 (Notion Blue) === */
-  --accent:            #0075de;
-  --accent-hover:      #005bab;
+  --accent:            var(--ui-ink);
+  --accent-hover:      #242424;
   --accent-light:      #f2f9ff;
-  --accent-light-text: #097fe8;
-  --accent-text:       #0075de;
+  --accent-light-text: var(--ui-ink);
+  --accent-text:       var(--ui-ink);
 
   /* === 功能色 === */
   --green:        #1aae39;
@@ -89,11 +89,11 @@
 
   /* === STUDIO V4 TOKENS (新) =========================== */
   /* 主色紫（偏蓝柔 lavender，奶油感） */
-  --studio-accent:           #7C6FF2;
-  --studio-accent-hover:     #6D5FE6;
-  --studio-accent-active:    #5E50D6;
-  --studio-accent-tint:      #F3F0FF;
-  --studio-accent-outline:   #DDD6FF;
+  --studio-accent:           var(--ui-ink);
+  --studio-accent-hover:     #242424;
+  --studio-accent-active:    #242424;
+  --studio-accent-tint:      var(--ui-white);
+  --studio-accent-outline:   transparent;
   --studio-primary:          var(--studio-accent);
   --studio-primary-tint:     var(--studio-accent-tint);
   --studio-primary-outline:  var(--studio-accent-outline);
@@ -104,9 +104,9 @@
 
   /* 背景（暖白偏灰） */
   --studio-bg-app:           #F7F5F2;
-  --studio-bg-panel:         rgba(255, 253, 250, 0.72);
-  --studio-bg-stage:         linear-gradient(180deg, rgba(7, 193, 96, 0.03), rgba(7, 193, 96, 0.015));
-  --studio-border-subtle:    rgba(7, 193, 96, 0.12);
+  --studio-bg-panel:         var(--ui-white);
+  --studio-bg-stage:         var(--ui-white);
+  --studio-border-subtle:    var(--ui-white);
   --studio-bg:               var(--studio-bg-app);
 
   /* 文本（暖灰系） */
@@ -126,10 +126,10 @@
   --studio-shadow-strong:    0 16px 40px rgba(94, 80, 214, 0.08);
 
   /* 玻璃 */
-  --studio-glass-bg-light:   rgba(255, 253, 250, 0.62);
-  --studio-glass-bg-medium:  rgba(255, 253, 250, 0.48);
-  --studio-glass-blur-light: 8px;
-  --studio-glass-blur-medium: 16px;
+  --studio-glass-bg-light:   var(--ui-white);
+  --studio-glass-bg-medium:  var(--ui-white);
+  --studio-glass-blur-light: 0px;
+  --studio-glass-blur-medium: 0px;
   --studio-sidebar-width:    82px;
   --studio-font-size-xs:     12px;
   --studio-font-size-sm:     13px;
@@ -516,7 +516,7 @@ select {
   overflow-y: auto;
   /* 清除旧样式 */
   border-radius: 0 !important;
-  backdrop-filter: none !important;
+  backdrop-filter: none;
   box-shadow: none !important;
   border-top: none;
   border-bottom: none;
@@ -573,7 +573,7 @@ select {
   /* 清除旧样式 */
   border-radius: 0 !important;
   border: none !important;
-  backdrop-filter: none !important;
+  backdrop-filter: none;
   box-shadow: none !important;
   background: transparent !important;
 }
@@ -659,7 +659,7 @@ select {
   gap: 12px;
   box-shadow: var(--shadow-xs);
   /* 清除旧样式 */
-  backdrop-filter: none !important;
+  backdrop-filter: none;
 }
 
 .panel-card h3 {
@@ -1582,7 +1582,7 @@ details pre {
   padding: 40px 32px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 253, 250, 0.92);
+  background: var(--ui-white);
   box-shadow: var(--shadow-md);
 }
 
@@ -1896,8 +1896,8 @@ details pre {
   padding: 12px 5px 12px;
   gap: 2px;
   overflow: hidden;
-  backdrop-filter: blur(var(--studio-glass-blur-light));
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .module-btn {
@@ -2010,8 +2010,8 @@ details pre {
   border-radius: var(--studio-radius-xl);
   box-shadow: var(--studio-shadow-medium);
   overflow: hidden;
-  backdrop-filter: blur(var(--studio-glass-blur-light));
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .module-content {
@@ -2310,7 +2310,7 @@ details pre {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: all 160ms ease;
+  transition: background-color 120ms, color 120ms, box-shadow 120ms;
 }
 .visual-preset-card:hover {
   border-color: var(--accent, #3b82f6);
@@ -2518,7 +2518,7 @@ details pre {
   display: flex;
   align-items: center;
   gap: 6px;
-  transition: all 0.15s;
+  transition: background-color 120ms, color 120ms, box-shadow 120ms;
 }
 
 .platform-btn:hover:not(.coming):not(:disabled) {
@@ -3875,8 +3875,8 @@ details pre {
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-lg);
   box-shadow: var(--studio-shadow-soft);
-  backdrop-filter: blur(var(--studio-glass-blur-light));
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   flex-shrink: 0;
 }
 
@@ -3961,7 +3961,7 @@ details pre {
     box-shadow: 0 0 0 4px var(--studio-accent-tint);
   }
   50% {
-    box-shadow: 0 0 0 7px rgba(7, 193, 96, 0.12);
+    box-shadow: 0 0 0 7px var(--ui-white);
   }
 }
 
@@ -4055,8 +4055,8 @@ details pre {
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-md);
   box-shadow: var(--studio-shadow-soft);
-  backdrop-filter: blur(var(--studio-glass-blur-light));
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .studio-summary-card__name {
@@ -4122,8 +4122,8 @@ details pre {
   overflow-y: auto;
   background: var(--studio-glass-bg-light);
   border-left: 1px solid var(--studio-border-subtle);
-  backdrop-filter: blur(var(--studio-glass-blur-light));
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   height: 100vh;
 }
 
@@ -4163,7 +4163,7 @@ details pre {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--ui-white);
   border: 1px solid transparent;
   border-left: 3px solid transparent;
   border-radius: var(--studio-radius-sm);
@@ -4344,7 +4344,7 @@ details pre {
 }
 
 .studio-btn-ghost-sm:hover:not(:disabled) {
-  background: rgba(7, 193, 96, 0.06);
+  background: var(--ui-white);
   color: var(--studio-text-primary);
 }
 
@@ -4450,7 +4450,7 @@ details pre {
   padding: 2px 8px;
   border-radius: 999px;
   line-height: 1.4;
-  background: rgba(7, 193, 96, 0.1);
+  background: var(--ui-white);
   color: var(--studio-accent);
 }
 .studio-library-card__status--missing {
@@ -4482,8 +4482,8 @@ details pre {
   border-radius: var(--studio-radius-md);
   border: 1px solid var(--studio-border-subtle);
   background: var(--studio-glass-bg-light);
-  backdrop-filter: blur(var(--studio-glass-blur-light));
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur-light));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: var(--studio-text-primary);
   font-size: 13px;
   cursor: pointer;
@@ -4528,7 +4528,7 @@ details pre {
   padding: 14px 16px;
   border-radius: var(--studio-radius-md);
   border: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.9);
+  background: var(--ui-white);
   color: var(--studio-text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
     "Helvetica Neue", sans-serif;
@@ -4671,7 +4671,7 @@ details pre {
 }
 
 .studio-import-tab:hover:not(.is-active) {
-  background: rgba(7, 193, 96, 0.06);
+  background: var(--ui-white);
   color: var(--studio-text-primary);
 }
 
@@ -5062,7 +5062,7 @@ details pre {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  animation: fadeInUp var(--dur-normal) var(--ease-out);
+  animation: fadeIn 180ms var(--ease-out);
 }
 
 /* 中列：设置分区列表，复用 cc-tool-card 的图标+名称+说明视觉语言 */
@@ -5074,7 +5074,7 @@ details pre {
   overflow-y: auto;
   padding: 16px 12px;
   border-right: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.68);
+  background: var(--ui-white);
 }
 
 .studio-settings-nav__item {
@@ -5111,7 +5111,7 @@ details pre {
   padding: 16px 24px 12px;
   border-bottom: 1px solid var(--studio-border-subtle);
   flex-shrink: 0;
-  background: rgba(255, 253, 250, 0.75);
+  background: var(--ui-white);
 }
 
 .studio-settings-main__icon {
@@ -5176,7 +5176,7 @@ details pre {
   padding: 10px 14px;
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-md);
-  background: rgba(255, 255, 255, 0.74);
+  background: var(--ui-white);
 }
 
 .studio-settings-status.is-ok {
@@ -5215,7 +5215,7 @@ details pre {
   padding: 16px;
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-md);
-  background: rgba(255, 255, 255, 0.74);
+  background: var(--ui-white);
 }
 
 .studio-settings-test textarea {
@@ -5238,7 +5238,7 @@ details pre {
   gap: 10px;
   padding: 12px 24px 18px;
   border-top: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.82);
+  background: var(--ui-white);
 }
 
 .studio-settings-version {
@@ -5280,8 +5280,8 @@ details pre {
   position: absolute;
   inset: 0;
   background: rgba(36, 32, 52, 0.28);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .studio-confirm-dialog__panel {
@@ -5291,7 +5291,7 @@ details pre {
   flex-direction: column;
   gap: 14px;
   padding: 24px;
-  background: rgba(255, 253, 250, 0.96);
+  background: var(--ui-white);
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-lg);
   box-shadow: var(--studio-shadow-strong);
@@ -5340,9 +5340,9 @@ details pre {
 .nav-rail {
   display: flex;
   flex-direction: column;
-  background: rgba(255, 253, 250, 0.90);
+  background: var(--ui-white);
   border-right: 1px solid var(--studio-border-subtle);
-  backdrop-filter: blur(12px);
+  backdrop-filter: none;
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -5410,7 +5410,7 @@ details pre {
 }
 
 .nav-rail__group-btn:hover {
-  background: rgba(7, 193, 96, 0.07);
+  background: var(--ui-white);
   color: var(--studio-text-primary);
 }
 
@@ -5445,7 +5445,7 @@ details pre {
   font-size: 10px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(7, 193, 96, 0.1);
+  background: var(--ui-white);
   color: var(--studio-accent);
   white-space: nowrap;
 }
@@ -5513,7 +5513,7 @@ details pre {
 }
 
 .nav-rail__settings-btn:hover {
-  background: rgba(7, 193, 96, 0.07);
+  background: var(--ui-white);
   color: var(--studio-text-primary);
 }
 
@@ -5964,7 +5964,7 @@ details pre {
   padding: 10px 14px;
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-sm);
-  background: rgba(255, 253, 250, 0.7);
+  background: var(--ui-white);
 }
 
 .history-row__thumb {
@@ -6076,7 +6076,7 @@ details pre {
 }
 
 .cc-tool-card:hover {
-  background: rgba(7, 193, 96, 0.07);
+  background: var(--ui-white);
   color: var(--studio-text-primary);
 }
 
@@ -6136,7 +6136,7 @@ details pre {
   padding: 16px 20px 12px;
   border-bottom: 1px solid var(--studio-border-subtle);
   flex-shrink: 0;
-  background: rgba(255, 253, 250, 0.75);
+  background: var(--ui-white);
 }
 
 .cc-stage__header-main {
@@ -6189,7 +6189,7 @@ details pre {
   padding: 0;
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-md);
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--ui-white);
   overflow: hidden;
   cursor: pointer;
   text-align: left;
@@ -6231,7 +6231,7 @@ details pre {
   align-items: center;
   justify-content: center;
   aspect-ratio: 4 / 3;
-  background: rgba(7, 193, 96, 0.08);
+  background: var(--ui-white);
   overflow: hidden;
 }
 
@@ -6404,7 +6404,7 @@ details pre {
   flex-shrink: 0;
   padding: 12px 20px 18px;
   border-top: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.82);
+  background: var(--ui-white);
 }
 
 .cc-stage__action-bar-main {
@@ -6415,7 +6415,7 @@ details pre {
   padding: 14px 16px;
   border: 1px solid var(--studio-border-subtle);
   border-radius: var(--studio-radius-md);
-  background: rgba(255, 255, 255, 0.74);
+  background: var(--ui-white);
   box-shadow: var(--studio-shadow-soft);
 }
 
@@ -6440,7 +6440,7 @@ details pre {
   min-height: 0;
   overflow: hidden;
   border-right: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.68);
+  background: var(--ui-white);
 }
 
 .cc-paramcol__presets {
@@ -6493,7 +6493,7 @@ details pre {
   margin: 0 20px;
   border-radius: var(--studio-radius-sm);
   border: 1px solid var(--studio-border-subtle);
-  background: rgba(255, 253, 250, 0.7);
+  background: var(--ui-white);
   overflow: hidden;
 }
 
@@ -6563,7 +6563,7 @@ details pre {
   font-size: 12px;
   color: var(--studio-text-muted);
   padding: 8px 10px;
-  background: rgba(7, 193, 96, 0.05);
+  background: var(--ui-white);
   border-radius: 8px;
 }
 

@@ -12,6 +12,48 @@ import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("搜索下方的新聊天入口取消旧会话读取并隔离迟到结果", async () => {
+  const original = { ...conversationApi }, accountSubscribe = codexAccountApi.subscribe;
+  let resolveRead!: (value: Awaited<ReturnType<typeof conversationApi.readPage>>) => void;
+  let readSignal: AbortSignal | undefined;
+  let activations = 0;
+  codexAccountApi.subscribe = () => () => undefined;
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async value => value;
+  conversationApi.list = async () => ({ threads: [{ id: "old-thread", cwd: "/fixture", name: "已有会话" }], nextCursor: null });
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] });
+  conversationApi.events = () => () => undefined;
+  conversationApi.readPage = (_id, options) => { readSignal = options?.signal; return new Promise(resolve => { resolveRead = resolve; }); };
+  const { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/fixture" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" onActivate={() => { activations++; }} />));
+    const nav = host.querySelector(".conversation__nav")!;
+    assert.equal(nav.firstElementChild?.className, "conversation__search");
+    const newChat = nav.firstElementChild!.nextElementSibling as HTMLButtonElement;
+    assert.equal(newChat.className, "conversation__new-chat");
+    assert.equal(newChat.getAttribute("aria-label"), "新聊天");
+    assert.equal(nav.querySelector(".conversation__nav-heading button"), null);
+    await act(async () => (nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement).click());
+    assert.ok(resolveRead);
+    assert.equal(readSignal?.aborted, false);
+    const before = activations;
+    await act(async () => newChat.click());
+    assert.equal(activations, before + 1);
+    assert.equal(readSignal?.aborted, true);
+    await act(async () => resolveRead({ thread: { id: "old-thread", cwd: "/fixture" }, turns: [{ id: "old-turn", status: "completed", items: [{ id: "old-message", type: "agentMessage", text: "旧会话迟到正文" }] }], nextCursor: null, eventCursor: 0, eventEpoch: "old", historyMode: "native" }));
+    assert.doesNotMatch(host.querySelector(".conversation__main")!.textContent!, /旧会话迟到正文/);
+    assert.equal(nav.querySelector(".conversation__nav-thread-main.is-active"), null);
+  } finally {
+    await act(async () => root.unmount()); Object.assign(conversationApi, original); codexAccountApi.subscribe = accountSubscribe;
+  }
+});
+
 test("维护建议只在展开侧区交现有panel，无项目草稿保存；选择变化隔离迟到建议", async () => {
   const original = { ...conversationApi }, account = codexAccountApi.subscribe; codexAccountApi.subscribe = () => () => undefined;
   const preparation: KnowledgePreparationHandoff = { requestId: "maintenance-request", intent: "维护合成项目", thread: { id: "maintenance-thread", cwd: "/prepare" }, link: { threadId: "maintenance-thread", cwd: "/prepare", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "maintenance-request", workflowId: "obsidian-capture", maintenanceTools: 1, connection: { root: "/wiki", allowedDirectories: ["关于我"], readonly: true, enabled: true }, rule: { name: "obsidian-capture", path: "/capture", sha256: "a".repeat(64) }, companion: { id: "writing-methodology", path: "/writing", sha256: "b".repeat(64), bytes: 20 } } } };
@@ -580,7 +622,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     assert.match(host.textContent ?? "", /发送失败/);
     assert.equal(host.querySelector(".conversation__running"), null);
     const oldCallback = onEvent;
-    await act(async () => (host.querySelector('button[aria-label="新建会话"]') as HTMLButtonElement).click());
+    await act(async () => (host.querySelector('button[aria-label="新聊天"]') as HTMLButtonElement).click());
     assert.doesNotMatch(host.textContent ?? "", /真实检查原因|已阻止/);
     await act(async () => oldCallback?.(hookDone));
     assert.doesNotMatch(host.textContent ?? "", /真实检查原因|已阻止/);
