@@ -21,7 +21,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
 });
 
 
-import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory } from "./protection-config.mjs";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
@@ -121,4 +121,19 @@ test("冻结输入逐文件匹配 commit，当前工作树 dirty 不进入构建
   await assert.rejects(verifyFrozenSource(root, mode), /不一致/);
   await assert.rejects(verifyFrozenSource(root, { ...mode, sourceRoot: undefined }), /Git 冻结输入/);
   assert.throws(() => desktopBuildMode(root, ["--protected", "--run-id=frozen", "--source-root=/outside"]), /work\/source/);
+});
+
+
+test("官方 runtime 只读来源链接最终物化为真实候选目录", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-native-copy-"));
+  const original = path.join(root, "original");
+  await fs.mkdir(path.join(original, "bin"), { recursive: true });
+  await fs.writeFile(path.join(original, "bin/codex"), "fixed native fixture");
+  const linked = path.join(root, "source-link");
+  await fs.symlink(original, linked);
+  const destination = path.join(root, "runtime");
+  await copyRuntimeDirectory(linked, destination);
+  assert.equal((await fs.lstat(destination)).isDirectory(), true);
+  assert.equal((await fs.lstat(destination)).isSymbolicLink(), false);
+  assert.deepEqual(await fs.readFile(path.join(destination, "bin/codex")), await fs.readFile(path.join(original, "bin/codex")));
 });

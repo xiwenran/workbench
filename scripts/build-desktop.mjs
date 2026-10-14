@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, allowedVendorEntry, verifyFrozenSource } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, allowedVendorEntry, verifyFrozenSource, copyRuntimeDirectory } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = desktopBuildMode(repositoryRoot);
@@ -53,7 +53,7 @@ await fs.mkdir(echoResourceRoot, { recursive: true });
 await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
 await fs.cp(mode.protectedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"), { recursive: true });
 const codexDestination = path.join(resourceRoot, "vendor/codex", `${codexPlatform}-${codexArch}`);
-await fs.cp(codexSource, codexDestination, { recursive: true });
+await copyRuntimeDirectory(codexSource, codexDestination);
 await verifyCodexResources(codexDestination, codexManifest.targets[`${codexPlatform}-${codexArch}`]);
 for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
   await fs.copyFile(path.join(root, "vendor/codex", file), path.join(resourceRoot, "vendor/codex", file));

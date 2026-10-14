@@ -74,3 +74,8 @@ export async function verifyFrozenSource(repositoryRoot, mode) {
   }
   return { commit: mode.sourceCommit, trackedFiles: count };
 }
+
+// 冻结输入可只读链接到固定 native 资源；候选包必须包含真实目录。
+export async function copyRuntimeDirectory(source, destination) {
+  await fs.cp(await fs.realpath(source), destination, { recursive: true });
+}
