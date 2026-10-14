@@ -44,8 +44,7 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
   if (!bootstrap?.managedCodex) return <section className="native-workflow__unavailable"><h2>{entry?.name}</h2><p>此会话入口需要图言内置 AI。请在桌面版连接账号后使用。</p></section>;
   return <div className={`native-workflow native-workflow--${kind}`}>
     {catalog && <aside className="native-workflow__settings" aria-label="做图样式与设置">
-      <h2>{entry?.name}</h2><p>选择样式，随消息一起发送。</p>
-      <section><h3>样式参考</h3><p>可查看大图</p><div className="native-workflow__references">
+      <section><div className="native-workflow__references">
         {references.map((option) => {
           const imagePath = `${bootstrap.screenshotBase}/${screenshotDimension!.screenshotDir}/${option.value}.webp`;
           return <article key={option.value} className={reference?.path === imagePath ? "is-selected" : ""}>

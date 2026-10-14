@@ -63,6 +63,7 @@ export class EchoRulePackageManager {
   readonly sourcePath: string;
   #root: string; #packages: string; #settings: string;
   #queue: Promise<unknown> = Promise.resolve();
+  #initializationError: Error | null = null;
   constructor(appDataDir: string, home = os.homedir()) {
     this.#root = path.join(home, "Echo");
     this.sourcePath = path.join(this.#root, "config", "AGENTS.md");
@@ -119,6 +120,7 @@ export class EchoRulePackageManager {
   async status(): Promise<EchoRuleStatus> {
     let enabled = false;
     try {
+      if (this.#initializationError) throw this.#initializationError;
       const state = await this.#state();
       enabled = state.enabled;
       return { enabled: state.enabled, sourcePath: this.sourcePath, scope: state.ruleScope ?? "common-kernel", snapshot: state.snapshotSha256 ? metadata(await this.readPackage(state.snapshotSha256)) : null };
@@ -126,7 +128,8 @@ export class EchoRulePackageManager {
       return { enabled, sourcePath: this.sourcePath, snapshot: null, error: (error as Error).message };
     }
   }
-  readSource(scope: EchoRuleScope = "common-kernel"): Promise<EchoRuleStatus> { return this.#serialize(async () => {
+  readSource(scope: EchoRuleScope = "common-kernel"): Promise<EchoRuleStatus> { return this.#serialize(() => this.#prepareSource(scope)); }
+  async #prepareSource(scope: EchoRuleScope, enable = false): Promise<EchoRuleStatus> {
     if (scope !== "common-kernel" && scope !== "codex-rules") fail("Echo 加载范围无效");
     const bytes = await this.#readSourceBytes(); const content = bytes.toString("utf8");
     if (!Buffer.from(content).equals(bytes)) fail("Echo 来源不是有效 UTF-8 文本");
@@ -135,7 +138,22 @@ export class EchoRulePackageManager {
     await fs.mkdir(this.#packages, { recursive: true });
     try { await fs.writeFile(path.join(this.#packages, `${hash}.json`), JSON.stringify(pack), { flag: "wx", mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; await this.readPackage(hash); }
-    const state = await this.#state(); await this.#writeState({ enabled: state.enabled, snapshotSha256: hash, ...(scope === "codex-rules" ? { ruleScope: scope } : {}) }); return this.status();
+    const state = await this.#state(); await this.#writeState({ enabled: enable || state.enabled, snapshotSha256: hash, ...(scope === "codex-rules" ? { ruleScope: scope } : {}) }); return this.status();
+  }
+  ensureDefault(): Promise<EchoRuleStatus> { return this.#serialize(async () => {
+    this.#initializationError = null;
+    try {
+      let exists = true;
+      try { await fs.stat(this.#settings); } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") exists = false; else throw cause; }
+      if (!exists) return await this.#prepareSource("codex-rules", true);
+      const state = await this.#state();
+      // 同一不可变快照扩为完整 Codex 规则；已关闭配置和旧会话绑定不变。
+      if (state.enabled && state.snapshotSha256 && state.ruleScope !== "codex-rules") {
+        await this.readPackage(state.snapshotSha256);
+        await this.#writeState({ ...state, ruleScope: "codex-rules" });
+      }
+      const result = await this.status(); if (result.error) throw new Error(result.error); return result;
+    } catch (cause) { this.#initializationError = cause instanceof Error ? cause : new Error(String(cause)); throw this.#initializationError; }
   }); }
   async checkSource(): Promise<EchoRuleSourceCheck> {
     const bytes = await this.#readSourceBytes(); const state = await this.#state(); const hash = sha(bytes);
@@ -178,6 +196,7 @@ export class EchoRulePackageManager {
     await this.#writeState({ ...state, enabled }); return this.status();
   }); }
   async instructionsForNew(): Promise<{ binding: EchoBinding; developerInstructions: string } | undefined> {
+    if (this.#initializationError) throw this.#initializationError;
     const state = await this.#state(); if (!state.enabled) return undefined;
     if (!state.snapshotSha256) fail("已启用 Echo 但缺少版本包，拒绝创建无规则会话");
     return this.instructionsForBinding(state.ruleScope === "codex-rules"

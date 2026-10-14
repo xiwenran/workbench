@@ -196,8 +196,6 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   </div>;
   return <article ref={rowRef} className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}${attention ? " conversation__timeline-row--attention" : ""}`} data-entry-key={entry.key}>
     {isMessage ? <>
-      {item.type === "userMessage" && <div className="conversation__item-label">{label(item)}</div>}
-      {item.type === "agentMessage" && item.phase === "final_answer" && <div className="conversation__result-label">结果</div>}
       {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
       {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}

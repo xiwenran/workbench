@@ -6,16 +6,16 @@ import type { EchoRulePackage, EchoRuleStatus } from "@core/echo-rule-package.js
 import { echoApi } from "../lib/echo-api.js";
 import { EchoRulePanel } from "./EchoRulePanel.js";
 
-test("任务规则只展示产品状态，保留显式更新、开关、规则阅读和失败保护", async () => {
+test("任务规则只读状态，不调用规则正文或启停接口，读取失败保持异常", async () => {
   const original = { ...echoApi }, calls: string[] = [], hash = "a".repeat(64);
   const pack: EchoRulePackage = { adapterVersion: 1, scope: "common-kernel", sourcePath: "/fixture/Echo/config/AGENTS.md", sha256: hash, bytes: 100, readAt: "2026-10-04T01:00:00.000Z", sections: { commonKernel: { startByte: 10, endByte: 60 }, desktopMechanism: { startByte: 60, endByte: 100 } }, content: "内部机制不进入个人规则展示", commonKernel: "<script>fixture</script>\n# 个人规则\n个人约定" };
-  let status: EchoRuleStatus = { enabled: false, sourcePath: pack.sourcePath, snapshot: null }, readFailure = false, hookFailure = false;
+  let status: EchoRuleStatus = { enabled: false, sourcePath: pack.sourcePath, snapshot: null };
   let hooks: Awaited<ReturnType<typeof echoApi.hookStatus>> = { enabled: false, available: false, registeredChecks: 0, engineVersion: "0.160.0", limitation: "内部施工说明", checks: [{ id: "internal", label: "内部检查标识", state: "pending", reason: "原生字段差异" }] };
   echoApi.status = async () => { calls.push("status"); return status; };
   echoApi.hookStatus = async () => hooks;
-  echoApi.readSource = async () => { calls.push("read"); if (readFailure) throw new Error("/fixture/private-source 读取失败"); return status = { ...status, snapshot: pack }; };
+  echoApi.readSource = async () => { calls.push("read"); return status = { ...status, snapshot: pack }; };
   echoApi.setEnabled = async enabled => { calls.push(`enabled:${enabled}`); return status = { ...status, enabled }; };
-  echoApi.importHooks = async () => { if (hookFailure) throw new Error("internal-script 失败"); return hooks = { ...hooks, available: true, selectedSha256: hash, registeredChecks: 11 }; };
+  echoApi.importHooks = async () => { calls.push("import"); return hooks = { ...hooks, available: true, selectedSha256: hash, registeredChecks: 11 }; };
   echoApi.setHooksEnabled = async enabled => { calls.push(`hooks:${enabled}`); return hooks = { ...hooks, enabled }; };
   echoApi.package = async value => { calls.push(`package:${value}`); return pack; };
   echoApi.checkSource = async () => { calls.push("check"); return { sourcePath: pack.sourcePath, sha256: "b".repeat(64), bytes: 120, changed: true, snapshotSha256: hash }; };
@@ -32,45 +32,21 @@ test("任务规则只展示产品状态，保留显式更新、开关、规则�
   globalThis.React = React; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const host = window.document.createElement("div"); window.document.body.append(host);
   const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
-  const button = (text: string) => [...host.querySelectorAll("button")].find(item => item.textContent === text)!;
-  const rulesToggle = () => host.querySelector('input[aria-label="在新会话使用规则"]') as HTMLInputElement;
-  const checksToggle = () => host.querySelector('input[aria-label="在新会话使用操作检查"]') as HTMLInputElement;
   const noInternals = () => assert.doesNotMatch(host.textContent!, /SHA-256|通用核|Codex 机制|Hooks|原生|施工|内部|83 个|工程诊断|\/fixture\/|aaaaaaaaaaaa|T01:00/);
-  const toggle = async (input: HTMLInputElement, checked: boolean) => act(async () => { input.checked = checked; input.dispatchEvent(new window.Event("click", { bubbles: true })); });
   try {
     await act(async () => root.render(<EchoRulePanel />));
-    assert.deepEqual(calls, ["status"]); assert.equal(host.querySelectorAll('.studio-settings-ai-block.echo-rule-panel__card').length, 2);
-    assert.equal(rulesToggle().disabled, true); assert.equal(checksToggle().disabled, true); noInternals();
-    await act(async () => button("准备检查").click()); assert.equal(checksToggle().disabled, false);
-    await toggle(checksToggle(), true); assert.ok(calls.includes("hooks:true")); assert.equal(rulesToggle().checked, false);
-    hookFailure = true; await act(async () => button("准备检查").click());
-    assert.match(host.querySelector('[role="alert"]')!.textContent!, /操作检查未能更新/); assert.equal(checksToggle().disabled, true); noInternals();
-    await act(async () => button("刷新状态").click()); assert.equal(checksToggle().disabled, false);
-    await act(async () => button("准备规则").click()); assert.equal(rulesToggle().disabled, false);
-    assert.match(host.textContent!, /2026/); noInternals();
-    const details = host.querySelector('details')!; assert.equal(details.hasAttribute('open'), false);
-    await act(async () => { details.open = true; details.setAttribute("open", ""); details.dispatchEvent(new window.Event("toggle")); });
-    assert.equal(calls.at(-1), `package:${hash}`); assert.equal(host.querySelector('code')?.textContent, pack.commonKernel);
-    assert.equal(host.querySelector('script'), null); assert.equal(host.querySelector('textarea'), null); noInternals();
-    await act(async () => button("检查更新").click()); assert.match(host.textContent!, /发现规则更新/); noInternals();
-    for (const [state, reason, expected] of [["unavailable", "no_authorized_targets", /没有交集.*未读取/], ["partial", "partial_authorization", /已核验 1.*1 个区块未授权.*不代表.*已同步/], ["attention", "target_structure_failed", /缺失、重复或不可读取/]] as const) {
-      echoApi.checkMatrix = async () => ({ state: "passed", checkedRules: 1, issues: [], sources: [], coverage: "matrix-validation", targetCheck: { state, reason, authorized: 1, unauthorized: 1, checked: 1, sourceFingerprint: "a".repeat(64), targets: [] } });
-      await act(async () => button("检查更新").click()); assert.match(host.textContent!, expected); noInternals();
-    }
-    assert.equal(calls.filter(item => item === "read").length, 1);
-    await toggle(rulesToggle(), true); await toggle(rulesToggle(), false); assert.ok(calls.includes('enabled:true') && calls.includes('enabled:false'));
-    readFailure = true; await act(async () => button("更新规则").click());
-    assert.match(host.querySelector('[role="alert"]')!.textContent!, /规则读取或更新失败.*上次保存/); noInternals();
-    status = { enabled: false, sourcePath: pack.sourcePath, snapshot: null, error: "internal-package-damaged" };
-    await act(async () => root.render(<EchoRulePanel key="damaged" />));
-    assert.match(host.querySelector('[role="alert"]')!.textContent!, /尚无可用版本/); assert.equal(rulesToggle().disabled, true); assert.equal(host.querySelector('details'), null); noInternals();
-    echoApi.status = async () => { throw new Error('internal-connection'); };
-    await act(async () => root.render(<EchoRulePanel key="disconnected" />));
-    assert.match(host.querySelector('[role="alert"]')!.textContent!, /规则读取或更新失败/); noInternals();
-    let resolveOld!: (result: typeof hooks) => void;
-    echoApi.hookStatus = async () => new Promise(resolve => { resolveOld = resolve; }); hookFailure = false;
-    await act(async () => root.render(<EchoRulePanel key="slow-status" />));
-    await act(async () => button("准备检查").click()); await act(async () => resolveOld({ ...hooks, available: false }));
-    assert.equal(checksToggle().disabled, false); assert.match(host.textContent!, /已准备/); noInternals();
+    assert.deepEqual(calls, ["status"]);
+    assert.match(host.textContent!, /状态需要核对/);
+    assert.equal(host.querySelector("input,textarea,pre,code,button"), null);
+    noInternals();
+    status = { ...status, enabled: true, snapshot: pack }; hooks = { ...hooks, available: true, enabled: true };
+    await act(async () => root.render(<EchoRulePanel key="ready" />));
+    assert.match(host.textContent!, /规则与检查可用/);
+    assert.equal(host.querySelector("input,textarea,pre,code,button"), null);
+    assert.deepEqual(calls, ["status", "status"], "查看状态不修改规则、不读取正文");
+    echoApi.status = async () => { throw new Error("private-source"); };
+    await act(async () => root.render(<EchoRulePanel key="failed" />));
+    assert.match(host.querySelector('[role="alert"]')!.textContent!, /无法确认/);
+    noInternals();
   } finally { await act(async () => root.unmount()); Object.assign(echoApi, original); }
 });

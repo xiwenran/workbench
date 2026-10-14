@@ -38,14 +38,14 @@ test("四种认证状态与权限保留，连接页不依赖目标登记，读�
     assert.equal(host.querySelectorAll("details")[1].querySelector("summary")!.textContent, "授权信息");
     assert.equal(host.querySelectorAll("details")[1].hasAttribute("open"), false);
     assert.match(host.querySelectorAll("details")[1].textContent!, /暂未取得授权记录/);
-    assert.equal([...host.querySelectorAll("button")].some((entry) => /登录|授权|上传/.test(entry.textContent!)), false);
+    assert.ok(button("开始连接"));
     for (const [userAuthState, text] of [["needsAuthorization", /请重新授权/], ["needsRefresh", /登录需要更新/], ["unknown", /登录状态暂不可用/], ["ready", /已登录飞书/]] as const) {
       status = { toolAvailable: true, version: "1.0", userAuthState, scopes: ["docx:document:readonly"] };
       await act(async () => button("刷新状态").click());
       assert.match(host.textContent!, text);
       assert.match(host.textContent!, /已记录 1 项授权/);
       assert.doesNotMatch(host.textContent!, /docx:document:readonly|lark-cli|版本 1.0/);
-      assert.match(host.querySelector("details")!.textContent!, /目前不能在图言中发起飞书登录/);
+      assert.match(host.querySelector("details")!.textContent!, /按步骤准备应用、复制登录命令/);
       assert.equal(host.querySelectorAll("details")[1].querySelector("summary")!.textContent, "授权信息");
       assert.equal(host.querySelectorAll("details")[1].hasAttribute("open"), false);
     }

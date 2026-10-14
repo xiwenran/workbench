@@ -128,8 +128,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   queryIdentity.current = searchTerm;
   const [recentThreads, setRecentThreads] = useState<CodexThread[]>([]);
   const [recentCursor, setRecentCursor] = useState<string | null>(null);
-  const [scanMode, setScanMode] = useState(false);
-  const [scanBusy, setScanBusy] = useState(false);
   const [directoryPages, setDirectoryPages] = useState<Record<string, DirectoryPage>>({});
   const [openDirectories, setOpenDirectories] = useState<Record<string, boolean>>({});
   const [pinnedThreads, setPinnedThreads] = useState<Record<string, { cwd: string; title: string }>>({});
@@ -440,7 +438,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => {
     let active = true;
     setThreadsLoading(true);
-    setScanMode(false);
     void conversationApi.list(undefined, undefined, false, { searchTerm, archived: false }).then((result) => {
       if (active) { setRecentThreads(result.threads); setRecentCursor(result.nextCursor); setThreadsError(""); }
     }).catch((cause: unknown) => { if (active) setThreadsError(conversationError(cause)); })
@@ -846,23 +843,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function loadMore() {
     if (!recentCursor) return;
     try {
-      const result = await conversationApi.list(undefined, recentCursor, scanMode, { searchTerm, archived: false });
+      const result = await conversationApi.list(undefined, recentCursor, false, { searchTerm, archived: false });
       setRecentThreads((current) => [...current, ...result.threads.filter((entry) => !current.some((old) => old.id === entry.id))]);
       setRecentCursor(result.nextCursor);
     } catch (cause) { setError(conversationError(cause)); }
-  }
-
-  async function scanOlderThreads() {
-    if (scanBusy) return;
-    setScanBusy(true);
-    try {
-      const result = await conversationApi.list(undefined, undefined, true, { searchTerm, archived: false });
-      setRecentThreads(result.threads);
-      setRecentCursor(result.nextCursor);
-      setScanMode(true);
-      setThreadsError("");
-    } catch (cause) { setThreadsError(conversationError(cause)); }
-    finally { setScanBusy(false); }
   }
 
   async function loadDirectory(directory: string, cursor?: string) {
@@ -979,7 +963,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       </div>;
     })}
     {recentCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多最近会话</button>}
-    <button className="conversation__scan" disabled={scanBusy} onClick={() => void scanOlderThreads()}>{scanBusy ? "正在补齐旧会话…" : "补齐旧会话（较慢）"}</button>
   </aside>;
 
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };

@@ -20,13 +20,16 @@ test("设置归档面板按需读取、使用原生分页，恢复后打开原�
   conversationApi.native = async (id, action) => { assert.equal(action, "restore"); restored.push(id); return { thread: { id, cwd: "/work" } }; };
   const host = window.document.createElement("div"); window.document.body.append(host);
   const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
-  const click = async (label: string) => act(async () => { const button = [...host.querySelectorAll("button")].find((node) => node.textContent === label); assert.ok(button); button.click(); });
+  const click = async (label: string) => act(async () => { const button = [...window.document.querySelectorAll("button")].find((node) => node.textContent === label); assert.ok(button); button.click(); });
   try {
     await act(async () => root.render(<ArchivedConversationsPanel onOpen={(id, cwd) => opened.push([id, cwd])} />));
     assert.equal(requests.length, 0, "设置初始化不自动加载归档历史");
     await click("查看归档记录"); assert.deepEqual(requests, [undefined]);
     await click("读取更多归档会话"); assert.deepEqual(requests, [undefined, "page2"]);
-    assert.match(host.textContent!, /归档一/); assert.match(host.textContent!, /归档二/);
+    assert.match(window.document.body.textContent!, /归档一/); assert.match(window.document.body.textContent!, /归档二/);
+    await act(async () => window.document.querySelector<HTMLButtonElement>('[aria-label="关闭弹窗"]')!.click());
+    assert.equal(window.document.querySelector('[role="dialog"]'), null);
+    await click("查看归档记录");
     await click("恢复并打开"); assert.deepEqual(restored, ["a"]); assert.deepEqual(opened, [["a", "/work"]]);
   } finally {
     await act(async () => root.unmount()); Object.assign(conversationApi, api);

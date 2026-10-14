@@ -14,7 +14,6 @@ import { APP_VERSION } from "../../lib/app-version.js";
 import { EchoRulePanel } from "../EchoRulePanel.js";
 import { KnowledgeSettings } from "../KnowledgeSettings.js";
 import { ConversationDataSettings } from "../ConversationDataSettings.js";
-import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { GitHubRepositoryPanel } from "../GitHubRepositoryPanel.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { WechatSettings } from "../WechatSettings.js";
@@ -25,9 +24,9 @@ type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
   { id: "echo", icon: "📖", name: "任务规则", desc: "创作规则与操作检查" },
-  { id: "knowledge", icon: "📚", name: "知识库", desc: "飞书与 Obsidian 的连接、规则和新建" },
+  { id: "knowledge", icon: "📚", name: "知识库", desc: "连接飞书或本地知识库" },
   { id: "data", icon: "", name: "会话与数据", desc: "独立保存与主动导入" },
-  { id: "connections", icon: "", name: "外部连接", desc: "应用、工具、GitHub 与飞书" },
+  { id: "connections", icon: "", name: "外部连接", desc: "GitHub 与飞书账号连接" },
   { id: "wechat", icon: "💬", name: "微信", desc: "独立绑定图言会话" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
@@ -200,7 +199,7 @@ export function SettingsModule(props: {
           ) : navSection === "data" ? (
             <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
           ) : navSection === "connections" ? (
-            <div className="settings-page-stack"><section className="studio-settings-ai-block settings-service-card"><div className="studio-settings-ai-block__head"><h4>工具与应用</h4><p className="muted">查看和管理可用于会话的连接。</p></div><p className="muted">应用授权属于当前账号，同一账号的其他客户端也可能使用。</p><ConversationNativePanel threadId="" initialAction="mcp" groups={["工具连接", "应用"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} /></section><GitHubRepositoryPanel /><LarkConnectionPanel /></div>
+            <div className="settings-page-stack"><GitHubRepositoryPanel /><LarkConnectionPanel /></div>
           ) : navSection === "github" ? (
             <GitHubRepositoryPanel />
           ) : navSection === "lark" ? (

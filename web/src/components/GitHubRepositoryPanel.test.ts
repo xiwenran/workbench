@@ -16,6 +16,8 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
   githubApi.repositories = async (page = 1) => { calls.push(`repositories:${page}`); if (fail) throw new GitHubApiError("GitHub 尚未登录。请先在本机登录，再点击刷新重试。", "AUTH_REQUIRED"); return { repositories: [{ id: page, name: "repo", fullName: `owner/repo-${page}`, description: page === 1 ? null : "<script>文本</script>", url: page === 1 ? "https://github.com/owner/repo-1" : "javascript:alert(1)", visibility: "private" }], page, nextPage: page === 1 ? 2 : null }; };
   githubApi.saveMapping = async (mapping) => { saved.push(mapping); return { ...data, mappings: [{ ...mapping, url: "https://github.com/owner/repo-2", updatedAt: "2026-10-05" }] }; };
   const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   globalThis.window = window as typeof globalThis.window; globalThis.document = window.document;
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });

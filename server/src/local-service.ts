@@ -166,6 +166,10 @@ export async function startLocalService(options: LocalServiceOptions) {
       return account.getExecutionConfig(override);
     }
   } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection });
+  if (options.managedCodex && runtimeAvailable) {
+    const defaults = await Promise.allSettled([echoRulePackages.ensureDefault(), echoHooks!.ensureDefault()]);
+    for (const result of defaults) if (result.status === "rejected") console.error("图言默认任务规则准备失败：", result.reason instanceof Error ? result.reason.message : String(result.reason));
+  }
   const wechat = new WechatService(options.appDataDir, conversations, options.managedCodex && runtimeAvailable
     ? path.join(options.managedCodex.resourceRoot, "wechat/worker.mjs") : undefined);
   knowledgeIngest = new KnowledgeIngestService(knowledgeLibrary, knowledgeSaver, (id) => svc.getProject(id), {

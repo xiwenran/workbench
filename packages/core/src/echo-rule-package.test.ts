@@ -31,6 +31,26 @@ test("Echo 初次不读取来源，显式读取保存原字节 SHA 并启用通�
   assert.equal((await f.manager.instructionsForBinding(old.binding)).developerInstructions, old.developerInstructions);
   assert.equal(await fs.readFile(f.source, "utf8"), echoFixtureContent + "变更\n");
 });
+test("首次默认准备完整规则，并发不重复，重开不更新源，既有关闭与旧绑定保持", async () => {
+  const fresh = await fixture();
+  const results = await Promise.all([fresh.manager.ensureDefault(), fresh.manager.ensureDefault()]);
+  assert.ok(results.every(result => result.enabled && result.scope === "codex-rules"));
+  const full = await fresh.manager.instructionsForNew(); assert.match(full!.developerInstructions, /桌面约定/);
+  await fs.appendFile(fresh.source, "新来源");
+  await fresh.manager.ensureDefault(); assert.equal((await fresh.manager.instructionsForNew())!.binding.sha256, full!.binding.sha256);
+  const existing = await fixture(); await existing.manager.readSource(); await existing.manager.setEnabled(true);
+  const old = await existing.manager.instructionsForNew(); await existing.manager.ensureDefault();
+  assert.equal((await existing.manager.instructionsForNew())!.binding.scope, "codex-rules");
+  assert.deepEqual(await existing.manager.instructionsForBinding(old!.binding), old);
+  await existing.manager.setEnabled(false); await existing.manager.ensureDefault(); assert.equal(await existing.manager.instructionsForNew(), undefined);
+});
+test("首次准备失败明确阻止新会话，修复来源后可恢复", async () => {
+  const f = await fixture(); await fs.writeFile(f.source, "坏章节");
+  await assert.rejects(f.manager.ensureDefault(), /章节/);
+  assert.match((await f.manager.status()).error!, /章节/);
+  await assert.rejects(f.manager.instructionsForNew(), /章节/);
+  await fs.writeFile(f.source, echoFixtureContent); await f.manager.ensureDefault(); assert.equal((await f.manager.status()).enabled, true);
+});
 test("Echo 来源异常、未知章节、无效UTF8及版本损坏均明确失败，不无规则降级", async () => {
   const f = await fixture(); await f.manager.readSource(); await f.manager.setEnabled(true);
   const selected = (await f.manager.status()).snapshot!;

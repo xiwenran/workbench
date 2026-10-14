@@ -183,7 +183,6 @@
 .conversation__controls select, .conversation__controls button:not(.workbench-select), .conversation__composer-footer select, .conversation__attach { border: 0; border-radius: 7px; background: #FFFFFF; color: var(--studio-text-primary); padding: 8px 12px; font-size: 14px; max-width: 190px; }
 .conversation__controls small, .conversation__execution-config { color: var(--muted); font-size: 11px; }
 .conversation__context { position: relative; font-size: 11px; color: var(--muted); }
-.conversation__context[open] { flex-basis: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
 .conversation__context button { margin-right: 10px; }
 .conversation__queued { display: flex; align-items: center; gap: 8px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
 .conversation__checks--quiet { margin-top: 12px; color: var(--muted); font-size: 12px; }

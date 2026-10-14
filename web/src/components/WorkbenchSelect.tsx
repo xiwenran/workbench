@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { CSSProperties } from "react";
 
 export type SelectChoice = { value: string; label: string; disabled?: boolean; description?: string };
 export function WorkbenchSelect({ label, value, options, disabled, onChange, title }: {
@@ -9,20 +10,32 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLElement>(null);
+  const [position, setPosition] = useState<CSSProperties>({ left: 0, top: 0, width: 280, maxHeight: 360 });
+  function place() {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(340, window.innerWidth - 24);
+    const above = rect.top > window.innerHeight - rect.bottom;
+    setPosition({ left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)), ...(above ? { bottom: window.innerHeight - rect.top + 8, top: "auto" } : { top: rect.bottom + 8, bottom: "auto" }), width, maxHeight: Math.max(80, Math.min(360, above ? rect.top - 20 : window.innerHeight - rect.bottom - 20)) });
+  }
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled), button:not(:disabled)')?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
+    const close = () => setOpen(false);
+    const scroll = (event: Event) => { if (!dialog.current?.contains(event.target as Node)) close(); };
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", scroll, true);
+    return () => { window.removeEventListener("resize", close); window.removeEventListener("scroll", scroll, true); if (previous?.isConnected) previous.focus(); };
   }, [open]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   const selected = options.find((option) => option.value === value);
   return <>
-    <button ref={trigger} className="workbench-select" type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => setOpen(true)}>
+    <button ref={trigger} className="workbench-select" type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => { place(); setOpen(value => !value); }}>
       <span>{selected?.label ?? "尚未取得"}</span><span aria-hidden="true">⌄</span>
     </button>
-    {open && createPortal(<div className="workbench-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
-      <section ref={dialog} role="dialog" aria-modal="true" aria-label={`选择${label}`} className="workbench-choice" onKeyDown={(event) => {
+    {open && createPortal(<div className="workbench-choice-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+      <section ref={dialog} role="dialog" aria-modal="true" aria-label={`选择${label}`} className="workbench-choice workbench-choice--anchored" style={position} onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); setOpen(false); return; }
         const buttons = [...(dialog.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);

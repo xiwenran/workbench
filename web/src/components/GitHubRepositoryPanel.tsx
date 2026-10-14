@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { GitHubApiError, githubApi, type GitHubMappings, type GitHubRepository, type GitHubStatus } from "../lib/github-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { ConnectionGuide } from "./ConnectionGuide.js";
 
 const errorText = (cause: unknown) => cause instanceof GitHubApiError ? cause.message : "GitHub 操作失败，请刷新状态后重试。";
 function repositoryUrl(value: string): string | undefined {
@@ -34,11 +35,11 @@ export function GitHubRepositoryPanel() {
   }, []);
 
   async function run(operation: () => Promise<void>) {
-    if (busy) return;
+    if (busy) return false;
     const id = ++sequence.current;
     setBusy(true); setError(""); setNotice("");
-    try { await operation(); }
-    catch (cause) { if (id === sequence.current) setError(errorText(cause)); }
+    try { await operation(); return true; }
+    catch (cause) { if (id === sequence.current) setError(errorText(cause)); return false; }
     finally { if (id === sequence.current) setBusy(false); }
   }
   async function loadRepositories(requestedPage: number) {
@@ -50,9 +51,10 @@ export function GitHubRepositoryPanel() {
   const selectedRepository = repositories.find((entry) => String(entry.id) === repositoryId);
   const selectedProject = data?.localProjects.find((entry) => entry.id === localProjectId);
   return <section className="github-repository-panel studio-settings-ai-block settings-service-card" aria-label="GitHub 仓库设置">
-    <div className="studio-settings-ai-block__head"><h4>GitHub</h4><p className="muted">关联本地项目与 GitHub 仓库，方便查看和继续工作。</p></div>
+    <div className="studio-settings-ai-block__head"><h4>GitHub</h4><p className="muted">读取仓库并关联本地项目，不上传或备份文件。</p></div>
     <p role="status">{status ? status.available ? page > 0 ? "已连接，可选择仓库。" : "准备就绪，点击「查看仓库」继续。" : "GitHub 连接尚未准备，请先完成电脑上的连接准备。" : busy ? "正在读取连接状态…" : "连接状态暂不可用。"}</p>
     <div className="github-repository-panel__actions">
+      <ConnectionGuide service="GitHub" available={Boolean(status?.available)} onCheck={() => run(() => loadRepositories(1))} />
       <button className="ghost-button" disabled={busy || status?.available === false} onClick={() => void run(() => loadRepositories(1))}>{page ? "刷新仓库" : "查看仓库"}</button>
       <button className="ghost-button" disabled={busy} onClick={() => void run(async () => { const [nextStatus, nextData] = await Promise.all([githubApi.status(), githubApi.mappings()]); setStatus(nextStatus); setData(nextData); })}>刷新状态</button>
     </div>
@@ -81,7 +83,6 @@ export function GitHubRepositoryPanel() {
     <section aria-label="本地项目仓库关联" className="github-repository-panel__list"><h4>已保存的关联</h4>
       {data?.mappings.map((mapping) => <div key={mapping.localProjectId} className="github-repository-panel__card"><strong>{data.localProjects.find(project => project.id === mapping.localProjectId)?.name || "未登记项目"}</strong><span>{mapping.fullName}</span>{repositoryUrl(mapping.url) && <a href={repositoryUrl(mapping.url)} target="_blank" rel="noopener noreferrer">查看仓库</a>}</div>)}
       {data && !data.mappings.length && <p className="muted">尚未关联仓库。</p>}
-      <p className="muted">这里只保存项目与仓库的关联，不上传或备份文件。</p>
     </section>
   </section>;
 }

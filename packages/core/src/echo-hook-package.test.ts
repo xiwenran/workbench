@@ -165,6 +165,27 @@ async function fixture() {
   const manager = new EchoHookPackageManager({ appDataDir: appData, adapterSourcePath, sourceRoot, getClient: () => client });
   return { root, appData, cwd, target, manager, client, untouched, calls };
 }
+test("默认准备完整工作流程检查，并发幂等及既有关闭状态保持", frozen, async () => {
+  const f = await fixture();
+  const results = await Promise.all([f.manager.ensureDefault(), f.manager.ensureDefault()]);
+  assert.ok(results.every(result => result.enabled && result.registeredChecks === 11));
+  const before = await fs.readFile(f.target, "utf8"); const sha = results[0]!.selectedSha256;
+  await f.manager.ensureDefault(); assert.equal(await fs.readFile(f.target, "utf8"), before);
+  await f.manager.setEnabled(false); const disabled = await f.manager.ensureDefault(); assert.equal(disabled.enabled, false); assert.equal(disabled.selectedSha256, sha);
+});
+test("默认检查首次失败后，同进程重试可恢复，失败期间新会话被阻止", frozen, async () => {
+  const f = await fixture(); let ready = false;
+  const manager = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot, getClient: () => { if (!ready) throw new Error("示例引擎尚未准备"); return f.client; } });
+  await assert.rejects(manager.ensureDefault(), /尚未准备/); await assert.rejects(manager.configForNew(f.cwd), /尚未准备/);
+  ready = true; const recovered = await manager.ensureDefault(); assert.equal(recovered.enabled, true); assert.equal(recovered.registeredChecks, 11);
+});
+test("默认检查准备失败阻止无检查新会话，异常保留", async () => {
+  const f = await fixture();
+  const manager = new EchoHookPackageManager({ appDataDir: path.join(f.root, "missing"), adapterSourcePath, getClient: () => f.client });
+  await assert.rejects(manager.ensureDefault(), /受控目录/);
+  await assert.rejects(manager.status(), /受控目录/);
+  await assert.rejects(manager.configForNew(f.cwd), /受控目录/);
+});
 
 test("固定包重复导入不重排非图言项，会话只绑定当前包并关闭旧无绑定", frozen, async () => {
   const f = await fixture();

@@ -81,34 +81,13 @@ export function SettingsEditor(props: {
             </div>
           </label>
           <p className="muted">建议选择常用文件夹，例如「文稿」，或专门新建一个文件夹。</p>
-          <label className="field-label settings-editor__repo-field">
-            旧版工作流配置地址（GitHub 链接）
-            <input
-              value={props.settingsDraft.skillsRepoUrl ?? ""}
-              onChange={(event) =>
-                props.onSettingsChange((current) => ({
-                  ...current,
-                  skillsRepoUrl: event.target.value
-                }))
-              }
-              placeholder="https://github.com/your-account/your-skills"
-            />
-          </label>
-          <p className="muted">此地址用于旧版 JSON 工作流配置同步。Codex 原生技能请在「技能管理」中按工作目录查看；登记来源不会安装技能。</p>
-          <article className="panel-card compact-panel">
-            <p className="eyebrow">当前状态</p>
-            <h3>当前准备情况</h3>
-            <p>
-              {props.bootstrap?.environment.tools.node.installed
-                ? "电脑已经装好了跑程序需要的组件（Node.js）。"
-                : "电脑还没装好跑程序需要的组件（Node.js），部分功能可能无法使用。"}
-            </p>
-            <p>
-              {props.bootstrap?.environment.tools.chrome.installed
-              ? "浏览器已经连接好，可以正常抓取网页内容。"
-              : "浏览器还没连接上，暂时无法抓取网页内容，部分工具会受影响。"}
-            </p>
-          </article>
+          <section className="settings-service-card"><h4>需要处理的问题</h4>
+            {!props.bootstrap ? <p>准备情况尚未读取，请重新打开图言。</p> : <>
+              {!props.bootstrap.environment.tools.node.installed && <p role="alert">运行组件尚未准备，请重新安装图言。</p>}
+              {!props.bootstrap.environment.tools.chrome.installed && <p role="alert">网页读取需要浏览器，请安装 Chrome 后重新打开图言。</p>}
+              {props.bootstrap.environment.tools.node.installed && props.bootstrap.environment.tools.chrome.installed && <details><summary>查看准备状态</summary><p>当前运行组件与浏览器已准备。</p></details>}
+            </>}
+          </section>
         </div>
       ) : null}
 

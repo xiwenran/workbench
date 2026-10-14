@@ -180,6 +180,7 @@ export class EchoHookPackageManager {
   readonly root: string;
   readonly managedHome: string;
   readonly settingsPath: string;
+  #initializationError: Error | null = null;
   constructor(private options: EchoHookPackageOptions) {
     for (const target of [options.appDataDir, options.adapterSourcePath, ...(options.sourceRoot ? [options.sourceRoot] : [])]) {
       if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes("\0")) throw new EchoHookPackageError("必须使用规范绝对路径");
@@ -226,6 +227,7 @@ export class EchoHookPackageManager {
     return manifest;
   }
   async status(): Promise<EchoHookPackageStatus> {
+    if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
     let selectedChecks = checks;
     if (settings.selectedSha256) {
@@ -266,7 +268,8 @@ export class EchoHookPackageManager {
   }
   importFixedBundle(): Promise<EchoHookPackageStatus> { return this.#importBundle(1); }
   importWorkflowBundle(): Promise<EchoHookPackageStatus> { return this.#importBundle(2); }
-  #importBundle(version: 1 | 2): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
+  #importBundle(version: 1 | 2): Promise<EchoHookPackageStatus> { return this.#serial(() => this.#prepareBundle(version)); }
+  async #prepareBundle(version: 1 | 2, enable = false): Promise<EchoHookPackageStatus> {
     await this.#client();
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
     const sourceRoot = this.options.sourceRoot ?? path.join(os.homedir(), "Echo");
@@ -302,8 +305,15 @@ export class EchoHookPackageManager {
     }
     const settings = await this.#settings();
     await this.#register(sha, settings);
-    settings.selectedSha256 = sha; await this.#save(settings);
+    settings.selectedSha256 = sha; if (enable) settings.enabled = true; await this.#save(settings);
     return this.status();
+  }
+  ensureDefault(): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
+    this.#initializationError = null;
+    try {
+      if (!(await optional(this.settingsPath))) return await this.#prepareBundle(2, true);
+      return await this.status();
+    } catch (cause) { this.#initializationError = cause instanceof Error ? cause : new Error(String(cause)); throw this.#initializationError; }
   }); }
   async #register(sha: string, settings: Settings) {
     const target = path.join(this.managedHome, "hooks.json"), original = await optional(target);
@@ -361,6 +371,7 @@ export class EchoHookPackageManager {
     settings.enabled = enabled; await this.#save(settings); return this.status();
   }); }
   async configForNew(cwd: string) {
+    if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
     const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: (await this.#package(settings.selectedSha256)).adapterVersion, engineVersion: "0.160.0" } : undefined;
     return this.configForBinding(binding, cwd);

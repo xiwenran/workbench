@@ -783,19 +783,6 @@ export function App() {
             <span className="nav-rail__group-label">创作会话</span>
           </button>
 
-          <button
-            className={`nav-rail__group-btn${activeModule === "skills" ? " is-active" : ""}`}
-            onClick={() => setActiveModule("skills")}
-          >
-            <ModuleIcon kind="skills" />
-            <span className="nav-rail__group-label">技能管理</span>
-          </button>
-
-          {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
-          <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
-            <ModuleIcon kind="knowledge" />
-            <span className="nav-rail__group-label">知识库内容</span>
-          </button>
           <div className="cc-sidebar__section">
             <button className="nav-rail__group-btn conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span><span aria-hidden="true">{visualNavOpen ? "⌄" : "›"}</span></button>
             {visualNavOpen && <div className="cc-sidebar__tools">
@@ -851,6 +838,19 @@ export function App() {
           </div>
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
+          <button
+            className={`nav-rail__group-btn${activeModule === "skills" ? " is-active" : ""}`}
+            onClick={() => setActiveModule("skills")}
+          >
+            <ModuleIcon kind="skills" />
+            <span className="nav-rail__group-label">技能管理</span>
+          </button>
+
+          {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
+          <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
+            <ModuleIcon kind="knowledge" />
+            <span className="nav-rail__group-label">知识库内容</span>
+          </button>
           <button
             className={`nav-rail__group-btn${activeModule === "history" ? " is-active" : ""}`}
             onClick={() => setActiveModule("history")}
