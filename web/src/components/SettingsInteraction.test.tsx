@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import React, { act } from "react";
+import React, { act, useState } from "react";
 import { parseHTML } from "linkedom";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { ConnectionGuide } from "./ConnectionGuide.js";
 import { ConversationDataSettings } from "./ConversationDataSettings.js";
 import { conversationApi } from "../lib/conversation-api.js";
+import { codexAccountApi } from "../lib/codex-account-api.js";
+import { ConversationControlBar } from "./ConversationControlBar.js";
+import { emptyRuntime, type ConversationControls } from "../lib/conversation-controls.js";
 
 async function render(element: React.ReactNode) {
   const { window } = parseHTML("<html><body></body></html>");
@@ -20,6 +23,8 @@ async function render(element: React.ReactNode) {
   const host = document.createElement("div"); document.body.append(host);
   const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
   await act(async () => root.render(element));
+  // Linkedom 没有浏览器原生 details.open，补反射属性以检查真实展开语义。
+  for (const details of host.querySelectorAll("details")) if (typeof details.open !== "boolean") Object.defineProperty(details, "open", { configurable: true, get() { return this.hasAttribute("open"); }, set(value: boolean) { if (value) this.setAttribute("open", ""); else this.removeAttribute("open"); } });
   return {
     window, host,
     click: async (label: string) => act(async () => { const button = [...document.querySelectorAll("button")].find(node => node.textContent === label); assert.ok(button, label); button.click(); }),
@@ -42,6 +47,43 @@ test("短选项靠近触发器上方，小窗口不越界，选择、Esc、空�
     await open(); await act(async () => document.querySelector(".workbench-choice-backdrop")!.dispatchEvent(new view.window.Event("mousedown", { bubbles: true }))); assert.equal(document.querySelector('[role="dialog"]'), null);
     await open(); await act(async () => view.window.dispatchEvent(new view.window.Event("resize"))); assert.equal(document.querySelector('[role="dialog"]'), null);
   } finally { await view.close(); }
+});
+
+test("会话短浮层互斥并单击切换，嵌套选择关闭回到可见入口，草稿及审批保持", async () => {
+  const api = { ...conversationApi }, accountApi = { ...codexAccountApi };
+  codexAccountApi.status = async () => ({ engine: { managed: true, available: true, source: "bundled", runtimeVersion: "0.160.0", platform: "darwin", arch: "arm64" }, state: "ready", account: null, requiresOpenaiAuth: false, models: [{ id: "sample", model: "sample", displayName: "示例模型", isDefault: true, defaultReasoningEffort: "medium", supportedReasoningEfforts: ["medium"], serviceTiers: [{ id: "fast", name: "快速" }] }], preference: { model: "sample", effort: "medium" }, rateLimits: [], imageGeneration: "unverified" });
+  codexAccountApi.subscribe = () => () => {};
+  conversationApi.modes = async () => ({ data: [{ name: "默认", mode: "default" }, { name: "计划", mode: "plan" }] });
+  conversationApi.native = async () => ({ data: [{ id: ":workspace", allowed: true }] });
+  conversationApi.approvalRequirements = async () => ({ allowedApprovalPolicies: ["on-request"], allowedApprovalsReviewers: ["user", "auto_review"] });
+  let controls: ConversationControls = { model: "sample", effort: "medium", mode: "default", approvalMode: "request", permissions: ":workspace" };
+  function Harness() {
+    const [value, setValue] = useState(controls);
+    return <><input aria-label="草稿" defaultValue="保留当前草稿" /><ConversationControlBar value={value} onChange={next => { controls = next; setValue(next); }} runtime={emptyRuntime()} busy={false} locked={false} onCompact={() => {}} onManage={() => {}} /></>;
+  }
+  const view = await render(<Harness />);
+  const more = view.host.querySelector<HTMLDetailsElement>(".conversation__advanced-controls")!;
+  const context = view.host.querySelector<HTMLDetailsElement>(".conversation__context")!;
+  const click = async (node: HTMLElement) => act(async () => { node.focus(); node.dispatchEvent(new view.window.Event("mousedown", { bubbles: true })); node.click(); });
+  const trigger = (label: string) => view.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const openCount = () => document.querySelectorAll(".workbench-choice").length + Number(more.open) + Number(context.open);
+  try {
+    await click(more.querySelector("summary")!); assert.equal(openCount(), 1);
+    await click(trigger("审批方式")); assert.equal(more.open, false); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择审批方式"]'));
+    await click(trigger("会话模型")); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择会话模型"]'));
+    await click(trigger("会话模式")); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择会话模式"]')); assert.notEqual(document.activeElement, trigger("会话模型"));
+    await view.click("计划"); assert.equal(openCount(), 0); assert.equal(document.activeElement, trigger("会话模式"));
+    await click(more.querySelector("summary")!); await click(trigger("公开思考摘要")); assert.equal(more.open, false); assert.equal(openCount(), 1);
+    const panel = document.querySelector<HTMLElement>(".workbench-choice")!;
+    await act(async () => panel.dispatchEvent(new view.window.Event("scroll", { bubbles: true }))); assert.equal(openCount(), 1);
+    await view.click("简洁"); assert.equal(openCount(), 0); assert.equal(document.activeElement, more.querySelector("summary"));
+    await click(context.querySelector("summary")!); assert.equal(openCount(), 1);
+    await click(more.querySelector("summary")!); assert.equal(context.open, false); assert.equal(openCount(), 1);
+    await act(async () => document.body.dispatchEvent(new view.window.Event("mousedown", { bubbles: true }))); assert.equal(openCount(), 0);
+    await click(more.querySelector("summary")!); const escape = new view.window.Event("keydown", { bubbles: true }); Object.defineProperty(escape, "key", { value: "Escape" });
+    await act(async () => document.dispatchEvent(escape)); assert.equal(openCount(), 0);
+    assert.equal(view.host.querySelector<HTMLInputElement>('[aria-label="草稿"]')!.value, "保留当前草稿"); assert.equal(controls.approvalMode, "request"); assert.equal(controls.permissions, ":workspace");
+  } finally { await view.close(); Object.assign(conversationApi, api); Object.assign(codexAccountApi, accountApi); }
 });
 
 test("连接向导保留失败提示，检查成功才显示通过，不执行实际登录", async () => {

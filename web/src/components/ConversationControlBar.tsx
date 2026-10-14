@@ -3,7 +3,7 @@ import { codexAccountApi, accountPreference, remainingPercent, resetTime } from 
 import { conversationApi } from "../lib/conversation-api.js";
 import { contextLabel, type ConversationControls, type RuntimeState } from "../lib/conversation-controls.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
-import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { WorkbenchSelect, requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupRequest } from "./WorkbenchSelect.js";
 import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements } from "@core/conversation-permissions.js";
 
@@ -20,13 +20,34 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const [modeError, setModeError] = useState("");
   const [revision, setRevision] = useState(0);
   const context = useRef<HTMLDetailsElement>(null);
-  const [contextOpen, setContextOpen] = useState(false);
+  const more = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    if (!contextOpen) return;
-    const close = (event: Event) => { if (!context.current?.contains(event.target as Node) && context.current) context.current.open = false; };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [contextOpen]);
+    const coordinate = (event: Event) => {
+      const next = (event as CustomEvent<ShortPopupRequest>).detail;
+      for (const panel of [more.current, context.current]) {
+        const summary = panel?.querySelector<HTMLElement>("summary");
+        if (!panel?.open || summary === next.trigger) continue;
+        panel.open = false;
+        if (!next.trigger && next.restoreFocus) summary?.focus();
+      }
+    };
+    const outside = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      const opened = [more.current, context.current].filter(panel => panel?.open);
+      if (!opened.length || opened.some(panel => panel?.contains(target))) return;
+      requestShortPopup(null, !target?.closest?.("button,input,textarea,select,summary,a,[tabindex]"));
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && (more.current?.open || context.current?.open)) { event.preventDefault(); requestShortPopup(null); }
+    };
+    document.addEventListener(SHORT_POPUP_EVENT, coordinate); document.addEventListener("mousedown", outside); document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener(SHORT_POPUP_EVENT, coordinate); document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
+  }, []);
+  function toggleDetails(panel: HTMLDetailsElement | null) {
+    if (!panel) return;
+    if (panel.open) requestShortPopup(null);
+    else { requestShortPopup(panel.querySelector<HTMLElement>("summary"), false); panel.open = true; }
+  }
   useEffect(() => {
     let active = true;
     setRequirements(null);
@@ -62,7 +83,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       if (!preset || !requirements || !allowedApprovalMode(mode, requirements) || !profiles.some((profile) => profile.id === preset.permissions && profile.allowed)) return;
       if (window.confirm(`下轮使用「${preset.label}」：${preset.description}`)) onChange({ ...value, approvalMode: mode, permissions: preset.permissions });
     }} title="审批与访问范围从下一轮生效。帮我批准不扩大当前项目范围。" />
-    <details className="conversation__advanced-controls"><summary>更多设置</summary><div>
+    <details ref={more} className="conversation__advanced-controls"><summary onClick={event => { event.preventDefault(); toggleDetails(more.current); }}>更多设置</summary><div>
       {!!model?.serviceTiers?.length && <WorkbenchSelect label="运行速度" value={value.serviceTier ?? ""} options={[{ value: "", label: "默认速度" }, ...model.serviceTiers.map((tier) => ({ value: tier.id, label: tier.name }))]} onChange={(serviceTier) => onChange({ ...value, serviceTier: serviceTier || undefined })} />}
       {!!profiles.length && <WorkbenchSelect label="会话权限" value={value.permissions ?? ""} disabled={locked} options={[{ value: "", label: "当前访问范围", disabled: Boolean(value.approvalMode) }, ...profiles.map((profile) => ({ value: profile.id, label: permissionLabel(profile.id), disabled: !profile.allowed, description: profile.description }))]} onChange={(id) => {
         const profile = profiles.find((entry) => entry.id === id);
@@ -75,8 +96,8 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     <div className="conversation__quota" aria-label="账号额度" title={bucket ? [bucket.limitName ?? bucket.limitId, ...windows.map(resetTime)].join(" · ") : "尚未取得账户额度"}>
       <span>剩余</span>{windows.length ? windows.map((period, index) => <span key={index}>{period.windowDurationMins === 10080 ? "每周" : period.windowDurationMins === null ? "额度窗口" : period.windowDurationMins % 60 === 0 ? `${period.windowDurationMins / 60} 小时` : `${period.windowDurationMins} 分钟`} <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}
     </div>
-      <details ref={context} className="conversation__context" onToggle={event => setContextOpen(event.currentTarget.open)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
-        <summary title={contextLabel(runtime.usage)}>{contextLabel(runtime.usage)}</summary>
+      <details ref={context} className="conversation__context">
+        <summary title={contextLabel(runtime.usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}>{contextLabel(runtime.usage)}</summary>
         <div className="conversation__context-content">
         {runtime.usage?.total && <p>会话累计 {runtime.usage.total.totalTokens.toLocaleString()} tokens。取自图言原生会话记录，与账号套餐额度分别统计。</p>}
         {typeof runtime.usage?.last.inputTokens === "number" && typeof runtime.usage.last.outputTokens === "number" && <p>最近回合输入 {runtime.usage.last.inputTokens.toLocaleString()}{typeof runtime.usage.last.cachedInputTokens === "number" && `（其中缓存 ${runtime.usage.last.cachedInputTokens.toLocaleString()}）`} · 输出 {runtime.usage.last.outputTokens.toLocaleString()} tokens</p>}
