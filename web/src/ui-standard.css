@@ -236,7 +236,7 @@
 .knowledge-content-empty details p { margin-top: 12px; }
 .knowledge-content-empty .ghost-button { padding: 10px 16px; min-height: 40px; cursor: pointer; }
 .nav-rail .nav-rail__group-btn { gap: 7px; justify-content: center; padding: 9px 0; min-height: 46px; }
-.nav-rail .cc-sidebar__tools { padding: 4px 0 8px 28px; gap: 2px; }
+.nav-rail .cc-sidebar__tools { padding: 4px 0 0 28px; gap: 2px; }
 .nav-rail .cc-tool-card { width: 100%; min-height: 32px; padding: 5px 6px; }
 .nav-rail .cc-tool-card__name { font-size: 14px; line-height: 22px; font-weight: 500; }
 .nav-rail__group-btn:hover, .nav-rail .cc-tool-card:hover, .nav-rail__settings-btn:hover { background: var(--ui-white); color: var(--ui-ink); }
@@ -282,6 +282,7 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .conversation__composer:focus-within { box-shadow: var(--ui-shadow-focus); }
 .conversation__composer textarea:focus-visible { outline: 0; box-shadow: none; }
 .nav-rail__groups { gap: 9px; padding-inline: 7px; }
+.nav-rail__groups > .cc-sidebar__section { padding: 0; min-width: 0; }
 .nav-rail__group-btn, .nav-rail__settings-btn { display: grid; grid-template-columns: 28px 65px; justify-content: center; align-items: center; text-align: left; font-family: var(--font-title); color: var(--ui-ink); }
 .nav-rail__group-btn > svg:last-child { position: absolute; right: 2px; width: 9px; }
 .nav-rail__group-btn > span[aria-hidden="true"]:last-child { position: absolute; right: 2px; font-size: 11px; }

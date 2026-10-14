@@ -993,7 +993,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}
         {olderCursor && <button className="conversation__timeline-more" disabled={olderLoading} onClick={() => void loadOlder()}>{olderLoading ? "正在读取更早记录…" : "读取更早记录"}</button>}
         {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
-        {!items.length && !threadId && <div className="conversation__empty"><span aria-hidden="true">✦</span><h2>{workflow ? workflow.kind === "visual" ? "开始制作图片" : "开始处理内容" : "从一句话开始"}</h2><p>{workflow ? "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div>}
+        {!items.length && !threadId && <div className="conversation__empty"><span aria-hidden="true">✦</span><h2>{workflow ? workflow.kind === "visual" ? "开始制作图片" : "开始处理内容" : "从一句话开始"}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div>}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
         <ConversationTimeline key={threadId} entries={items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
           const generated = items.filter((entry) => entry.turnId === turnId && entry.item.type === "imageGeneration" && entry.item.status === "completed").filter((entry) => conversationMediaUrl(entry.item.mediaUrl) || artifactPaths(entry.item).some(isImage));
@@ -1066,7 +1066,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (selectableSkillChoices[skillFocus]?.path) chooseSkill(selectableSkillChoices[skillFocus]); return; }
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
-        }} placeholder={preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? "例如：把这份 Word 生成 2 张小红书卡片…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "描述要做什么，输入 / 选择技能…"} rows={3} />
+        }} placeholder={preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? "例如：把这份 Word 生成 2 张小红书卡片…" : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "描述要做什么，输入 / 选择技能…"} rows={3} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer"><details className="conversation__input-menu"><summary>＋ 添加</summary><div>
   <button disabled={!!preparation} onClick={() => void chooseAttachments("files")}>文件和图片</button>

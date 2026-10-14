@@ -77,6 +77,9 @@ type AppModule =
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
 
 // ── 导航配置 ────────────────────────────────────────────────────
+const TEXT_NAV_LABELS: Record<TextToolKind, string> = {
+  translate: "翻译", format: "排版", html: "转网页", url2md: "提取网页", youtube: "字幕提取", compress: "图片压缩"
+};
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -823,13 +826,15 @@ export function App() {
                   <button
                     key={tool.kind}
                     className={`cc-tool-card${active ? " is-active" : ""}`}
+                    title={tool.name}
+                    aria-label={tool.name}
                     onClick={() => {
                       setActiveModule("text-tools");
                       setTextToolKind(tool.kind);
                     }}
                   >
                     <span className="cc-tool-card__body">
-                      <span className="cc-tool-card__name">{tool.name}</span>
+                      <span className="cc-tool-card__name">{TEXT_NAV_LABELS[tool.kind]}</span>
                     </span>
                   </button>
                 );
