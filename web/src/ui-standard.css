@@ -75,7 +75,7 @@
 .workbench-choice header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .workbench-choice h2 { font-size: 17px; margin: 0; }
 .workbench-choice header button { min-width: 36px; min-height: 36px; border: 0; border-radius: 7px; background: transparent; color: var(--ui-muted); font-size: 24px; cursor: pointer; }
-.workbench-choice__option { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 44px; padding: 12px; border: 0; border-radius: 7px; background: var(--ui-white); color: var(--ui-ink); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.workbench-choice__option { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 44px; padding: 12px; border: 0; border-radius: 7px; background: var(--ui-white); color: var(--ui-ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .workbench-choice__option[aria-selected="true"] { background: var(--ui-white); color: var(--ui-ink); }
 .workbench-choice__option:disabled { color: var(--ui-muted); cursor: not-allowed; }
 .workbench-choice__option small { display: block; color: var(--ui-muted); font-size: 13px; margin-top: 5px; }
@@ -93,9 +93,9 @@
 .studio-settings-main { background: var(--ui-white); }
 .studio-settings-main__header { border: 0; min-height: 68px; padding: 18px 24px; }
 .studio-settings-main__header h2, .studio-settings-main__header h3 { font-size: 17px; margin: 0; font-weight: 500; }
-.studio-settings-main__body { font-size: 14px; }
+.studio-settings-main__body { font-size: 13px; }
 .studio-settings-main__body h3, .studio-settings-main__body h4 { font-size: 16px; font-weight: 500; line-height: 1.4; }
-.studio-settings-main__body p { font-size: 14px; line-height: 1.6; }
+.studio-settings-main__body p { font-size: 13px; line-height: 1.6; }
 .studio-settings-main__body .muted, .studio-settings-main__body small { font-size: 13px; line-height: 1.6; }
 .studio-settings-main__body button { font-family: var(--font-title); font-size: 14px; }
 .studio-settings-main__body .ghost-button, .studio-settings-main__body .primary-button { min-height: 36px; padding: 7px 14px; border: 0; border-radius: 7px; font-weight: 500; box-shadow: none; cursor: pointer; }
