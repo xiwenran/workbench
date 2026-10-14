@@ -181,11 +181,12 @@
 .native-workflow__settings h2 { font-size: 17px; margin: 0 0 10px; }
 .native-workflow__settings h3 { font-size: 17px; margin: 24px 0 10px; }
 .native-workflow__settings p { font-size: 14px; color: var(--ui-muted); }
-.native-workflow__references { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.native-workflow__references { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .native-workflow__references article { background: var(--ui-hover); border-radius: 9px; overflow: hidden; }
 .native-workflow__references article.is-selected { background: var(--ui-white); }
-.native-workflow__references button { display: block; width: 100%; background: transparent; border: 0; border-radius: 7px; padding: 8px; font: inherit; font-size: 14px; color: var(--ui-muted); cursor: pointer; }
-.native-workflow__references img { display: block; width: 100%; height: 210px; object-fit: contain; background: var(--ui-white); border-radius: 5px; margin-bottom: 10px; }
+.native-workflow__references button { display: block; width: 100%; background: transparent; border: 0; border-radius: 7px; padding: 6px; font: inherit; font-size: 14px; line-height: 20px; color: var(--ui-muted); cursor: pointer; }
+.native-workflow__references button + button { padding: 2px 6px 6px; }
+.native-workflow__references img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; background: var(--ui-white); border-radius: 5px; margin-bottom: 4px; }
 .native-workflow__field { margin: 18px 0; }
 .native-workflow__field > label { display: block; font-size: 15px; font-weight: 500; margin-bottom: 8px; }
 .native-workflow__options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
