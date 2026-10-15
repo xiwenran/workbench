@@ -13,6 +13,7 @@ export function validateArchiveEntries(entries) {
   const required = ["package.json", "build-info.json", ...ownBundles, "resources/web/dist/index.html"];
   for (const file of required) if (!names.includes(file)) throw new Error(`ASAR 缺少入口：${file}`);
   for (const file of names) {
+    if (file === "resources/web/dist/previews" || file.startsWith("resources/web/dist/previews/")) throw new Error("ASAR 含已退出的旧预览目录");
     if (!required.includes(file) && file !== "dist" && file !== "resources" && file !== "resources/web" && file !== "resources/web/dist" && !file.startsWith("resources/web/dist/")) throw new Error(`ASAR 含未允许资源：${file}`);
     if (file.endsWith(".map") || /\.(?:ts|tsx|bak|orig)$/.test(file) || file.split("/").some((name) => !allowedVendorEntry(name))) throw new Error(`ASAR 含开发资源：${file}`);
   }

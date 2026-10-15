@@ -426,7 +426,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                           <img
                             src={previewPath}
                             alt={`${preset.label} 预览`}
-                            style={previewPath.startsWith("/previews/") ? { objectFit: "contain" } : undefined}
+                            style={previewPath.startsWith("/workflow-previews/") ? { objectFit: "contain" } : undefined}
                           />
                         ) : (
                           <span className="cc-preset-card__preview-placeholder">{currentTool.icon}</span>

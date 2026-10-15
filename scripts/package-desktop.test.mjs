@@ -46,7 +46,8 @@ test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
 test("ASAR 允许清单拒绝源码、外置脚本和缺失入口", () => {
   const valid = ["/package.json", "/build-info.json", "/dist/main.mjs", "/dist/preload.cjs", "/dist/server.mjs", "/resources/web/dist/index.html"];
   assert.equal(validateArchiveEntries(valid).length, valid.length);
-  for (const extra of ["/src/main.ts", "/resources/vendor/codex/bin/codex", "/resources/web/dist/index.js.map", "/resources/web/dist/tests/debug.js"]) assert.throws(() => validateArchiveEntries([...valid, extra]));
+  for (const extra of ["/src/main.ts", "/resources/vendor/codex/bin/codex", "/resources/web/dist/index.js.map", "/resources/web/dist/tests/debug.js", "/resources/web/dist/previews/baoyu-cover-image/blueprint-tech.png", "/resources/web/dist/previews/preview-prompts-other.json"]) assert.throws(() => validateArchiveEntries([...valid, extra]));
+  assert.equal(validateArchiveEntries([...valid,"/resources/web/dist/workflow-previews/cards-list.svg"]).length,valid.length+1);
   assert.throws(() => validateArchiveEntries(valid.slice(1)), /缺少入口/);
 });
 
