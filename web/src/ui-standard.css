@@ -175,6 +175,21 @@
 .native-workflow__references { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .native-workflow__references article { background: var(--ui-hover); border-radius: 9px; overflow: hidden; }
 .native-workflow__references article.is-selected { background: var(--ui-white); }
+.native-workflow__thumbnail { position: relative; margin: 6px 6px 0; }
+.native-workflow__thumbnail.is-set { box-shadow: 2px -2px 0 var(--ui-white), 4px -4px 0 #dfe1e3; border-radius: 5px; }
+.native-workflow__page-count { position: absolute; top: 10px; right: 10px; background: #ffffffeb; color: var(--ui-ink); padding: 0 5px; border-radius: 4px; font-size: 11px; }
+.native-workflow__selected-mark { color: var(--green); }
+.native-workflow__image-error { display: flex; min-height: 100px; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--ui-muted); }
+.native-workflow__image-error button { width: auto; border: 0; border-radius: 5px; background: var(--ui-hover); padding: 4px 10px; cursor: pointer; }
+.native-workflow__image-error-retry { text-align: center; }
+.native-workflow__preview-controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 12px 0; font-size: 13px; }
+.native-workflow__preview-controls button { border: 0; border-radius: 6px; padding: 6px 10px; background: var(--ui-hover); color: var(--ui-ink); cursor: pointer; }
+.native-workflow__preview-controls button:disabled { opacity: .4; cursor: default; }
+.native-workflow__preview-pages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.native-workflow__preview-pages > div { border: 1px solid transparent; border-radius: 6px; background: var(--ui-hover); padding: 5px; }
+.native-workflow__preview-pages > div.is-selected { background: var(--green-bg); border-color: var(--green); }
+.native-workflow__preview-pages button { border: 0; width: 100%; background: transparent; font-size: 12px; color: var(--ui-ink); cursor: pointer; }
+.native-workflow__preview-pages img { height: 66px; width: 100%; margin: 0 0 4px; }
 .native-workflow__references button { display: block; width: 100%; background: transparent; border: 0; border-radius: 7px; padding: 6px; font: inherit; font-size: var(--studio-font-size-sm); line-height: 20px; color: var(--ui-muted); cursor: pointer; }
 .native-workflow__references button + button { padding: 2px 6px 6px; }
 .native-workflow__references img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; background: var(--ui-white); border-radius: 5px; margin-bottom: 4px; }
@@ -189,6 +204,17 @@
 .native-workflow__image-preview header { display: flex; justify-content: space-between; align-items: center; }
 .native-workflow__image-preview header button { border: 0; background: var(--ui-hover); border-radius: 7px; min-height: 36px; min-width: 36px; }
 .native-workflow__image-preview img { display: block; max-width: 100%; max-height: 70vh; margin: 16px auto 0; object-fit: contain; }
+.native-workflow__image-preview--set { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 16px; height: min(510px, calc(85vh - 108px)); max-height: none; overflow: hidden; padding: 0; }
+.native-workflow__image-preview--set .native-workflow__preview-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.native-workflow__image-preview--set .native-workflow__preview-picture { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; }
+.native-workflow__image-preview--set .native-workflow__preview-picture > img { width: 100%; height: 100%; max-height: 100%; margin: 0; object-fit: contain; }
+.native-workflow__image-preview--set .native-workflow__preview-controls { margin: 10px 0 0; gap: 10px; white-space: nowrap; }
+.native-workflow__image-preview--set .native-workflow__preview-pages { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(4, minmax(0, 1fr)); min-height: 0; }
+.native-workflow__image-preview--set .native-workflow__preview-pages > div { min-height: 0; overflow: hidden; }
+.native-workflow__image-preview--set .native-workflow__preview-pages .native-workflow__style-choice { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; padding: 0; }
+.native-workflow__image-preview--set .native-workflow__preview-pages img { flex: 1; min-height: 0; height: 0; max-height: 100%; margin: 0; object-fit: contain; }
+.native-workflow__image-preview--set .native-workflow__preview-pages .native-workflow__image-error { min-height: 30px; }
+.native-workflow__image-preview--set .native-workflow__preview-pages > div:has(.native-workflow__image-error-retry) .native-workflow__style-choice { height: calc(100% - 24px); }
 .workbench-modal { width: min(820px, 100%); max-height: 85vh; overflow: auto; background: var(--ui-white); border-radius: 14px; padding: 20px; overscroll-behavior: contain; }
 .workbench-modal--compact { width: min(560px, 100%); }
 .workbench-modal .conversation__native-panel { padding: 0; }

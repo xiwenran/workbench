@@ -6,6 +6,7 @@ import { act } from "react";
 import { parseHTML } from "linkedom";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { registerHooks } from "node:module";
 
 import { ContentCreationModule } from "./ContentCreationModule.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
@@ -23,7 +24,7 @@ const catalog: SkillCatalog = {
       key: "style",
       label: "风格快捷",
       required: false,
-      options: [{ value: "warm", label: "温暖", previewUrl: "/workflow-previews/cover-focus.svg" }]
+      options: [{ value: "warm", label: "温暖", previewUrl: "/workflow-previews/cover-editorial.png" }]
     },
     {
       key: "type",
@@ -236,7 +237,7 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
 
   // 有专属真图（style: warm 命中 cover-image-styles/warm.webp）的预设显示真实缩略图
   assert.ok(presetCard?.querySelector("img"));
-  assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /workflow-previews\/cover-focus\.svg/);
+  assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /workflow-previews\/cover-editorial\.png/);
   assert.match(presetCard?.textContent ?? "", /课堂氛围/);
 
   // 没有专属真图的预设：禁止兜底复用别的图，显示统一占位样式而不是 img
@@ -270,7 +271,7 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   assert.ok(canvasPresetPreview);
   assert.match(
     canvasPresetPreview?.querySelector("img")?.getAttribute("src") ?? "",
-    /workflow-previews\/cover-focus\.svg/
+    /workflow-previews\/cover-editorial\.png/
   );
   assert.match(canvasPresetPreview?.textContent ?? "", /版式示意 · 仅说明信息结构，实际结果由生成内容决定/);
 
@@ -346,13 +347,56 @@ test("ContentCreationModule 可选择项目中的具体文本和确认成品", a
   }
 });
 
-test("原创目录的所有版式示意都存在于静态资源目录", async () => {
+test("原创目录的风格样张及小红书整套页面都存在于静态资源目录", async () => {
   const { listVisualCatalogs } = await import("@core/skill-catalog-registry.js");
   for (const item of listVisualCatalogs()) {
     for (const option of item.dimensions.flatMap((dimension) => dimension.options)) {
       if (option.previewUrl) assert.ok(existsSync(join(process.cwd(), "web/public", option.previewUrl.slice(1))));
+      for (const page of option.previewPages ?? []) assert.ok(existsSync(join(process.cwd(), "web/public", page.url.slice(1))), page.url);
     }
   }
+});
+
+test("原生做图可点击样张选风格、翻看整套及重试失败图片，参考不进入附件", async () => {
+  const hook = registerHooks({ load(url, context, nextLoad) {
+    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow)}); }' };
+    return nextLoad(url, context);
+  } });
+  const { host, window } = setupDom();
+  const root = createRoot(host);
+  try {
+    const { NativeWorkflowModule } = await import("./NativeWorkflowModule.js");
+    const { conversationWorkflowContext } = await import("@core/conversation-workflow.js");
+    await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
+    assert.equal(host.querySelectorAll(".native-workflow__references article").length, 2);
+    const bold = host.querySelector('img[alt="醒目大字风格参考"]')!;
+    await act(async () => (bold.closest("button") as HTMLButtonElement).click());
+    assert.equal(bold.closest("button")!.getAttribute("aria-pressed"), "true");
+    const workflow = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
+    assert.deepEqual(workflow.dimensions, { style: "cards-bold" });
+    assert.equal(workflow.aspectRatio, "3:4");
+    assert.deepEqual(conversationWorkflowContext(workflow).referenceFiles, []);
+    const open = [...host.querySelectorAll("button")].find((button) => button.textContent === "查看整套")!;
+    await act(async () => open.click());
+    assert.match(document.body.textContent!, /1 \/ 4 · 封面/);
+    const next = [...document.querySelectorAll("button")].find((button) => button.textContent === "下一页")!;
+    await act(async () => next.click());
+    assert.match(document.body.textContent!, /2 \/ 4 · 内容 1/);
+    assert.ok(document.querySelector('.native-workflow__preview-picture > img[src="/workflow-previews/cards-journal-structure.png"]'));
+    assert.equal(JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!).dimensions.style, "cards-bold");
+    const pageButtons = document.querySelectorAll<HTMLButtonElement>(".native-workflow__preview-pages .native-workflow__style-choice");
+    await act(async () => pageButtons[3]!.click());
+    assert.match(document.body.textContent!, /4 \/ 4 · 收尾/);
+    assert.equal(next.disabled, true);
+    await act(async () => pageButtons[1]!.click());
+    const failedImage = document.querySelector('.native-workflow__preview-picture > img')!;
+    await act(async () => failedImage.dispatchEvent(new window.Event("error")));
+    assert.match(document.querySelector(".native-workflow__image-preview")!.textContent!, /图片加载失败/);
+    const retry = document.querySelector(".native-workflow__image-preview .native-workflow__image-error-retry button") as HTMLButtonElement;
+    await act(async () => retry.click());
+    assert.match(document.querySelector('.native-workflow__preview-picture > img')!.getAttribute("src")!, /retry=1/);
+    assert.equal(document.querySelectorAll("button button").length, 0);
+  } finally { await act(async () => root.unmount()); hook.deregister(); }
 });
 
 test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提示切换项目", async () => {

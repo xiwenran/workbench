@@ -36,7 +36,6 @@ import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { ImportModule } from "./components/modules/ImportModule.js";
 import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
-import { TEXT_TOOLS, type TextToolKind } from "./components/modules/TextToolsModule.js";
 import { PublishToolsModule, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { AiImageModule } from "./components/modules/AiImageModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
@@ -74,15 +73,11 @@ type AppModule =
   | "content-creation"   // 内容做图（新）
   | "history"            // 历史记录（新，P4-6 第二单）
   | "ai-image"           // AI 出图
-  | "text-tools"         // 文字工具（占位）
   | "publish-tools";     // 发布（占位）
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
 
 // ── 导航配置 ────────────────────────────────────────────────────
-const TEXT_NAV_LABELS: Record<TextToolKind, string> = {
-  translate: "翻译", format: "排版", html: "转网页", url2md: "提取网页", youtube: "字幕提取", compress: "图片压缩"
-};
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -99,7 +94,6 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
   const [visualNavOpen, setVisualNavOpen] = useState(false);
-  const [textNavOpen, setTextNavOpen] = useState(false);
   const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
   const [workflowHistory, setWorkflowHistory] = useState<WorkflowHistoryHandoff | null>(null);
@@ -140,7 +134,6 @@ export function App() {
   const [visualPromptPreview, setVisualPromptPreview] = useState("");
   const [visualPreviewPath, setVisualPreviewPath] = useState("");
   const [visualKind, setVisualKind] = useState<VisualKind>("xhs");
-  const [textToolKind, setTextToolKind] = useState<TextToolKind>("translate");
   const [publishPlatform, setPublishPlatform] = useState<PublishPlatform>("xiaohongshu");
   const [visualProviderId, setVisualProviderId] = useState("");
   const [visualImagePath, setVisualImagePath] = useState("");
@@ -823,31 +816,6 @@ export function App() {
             </div>}
           </div>
 
-          {/* 文字工具：分组标题 + 直接展开 6 个工具项（P4-3，做实，去掉「即将上线」占位） */}
-          <div className="cc-sidebar__section">
-            <button className="nav-rail__group-btn conversation__nav-toggle" onClick={() => setTextNavOpen((value) => !value)} aria-expanded={textNavOpen}><ModuleIcon kind="text" /><span className="nav-rail__group-label">文字工具</span><span aria-hidden="true">{textNavOpen ? "⌄" : "›"}</span></button>
-            {textNavOpen && <div className="cc-sidebar__tools">
-              {TEXT_TOOLS.map((tool) => {
-                const active = activeModule === "text-tools" && textToolKind === tool.kind;
-                return (
-                  <button
-                    key={tool.kind}
-                    className={`cc-tool-card${active ? " is-active" : ""}`}
-                    title={tool.name}
-                    aria-label={tool.name}
-                    onClick={() => {
-                      setActiveModule("text-tools");
-                      setTextToolKind(tool.kind);
-                    }}
-                  >
-                    <span className="cc-tool-card__body">
-                      <span className="cc-tool-card__name">{TEXT_NAV_LABELS[tool.kind]}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>}
-          </div>
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
           <button
@@ -919,7 +887,7 @@ export function App() {
           </div>
         )}
 
-          {managedCodex && !accountPending && ["conversation", "content-creation", "ai-image", "text-tools"].includes(activeModule) &&
+          {managedCodex && !accountPending && ["conversation", "content-creation", "ai-image"].includes(activeModule) &&
             !remoteTextReady && (
               <div role="status" className="studio-settings-status">
                 <span>{defaultDeepSeek ? '请在 AI 服务中配置并测试 DeepSeek 连接。本地工具仍可使用。' : codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
@@ -932,8 +900,7 @@ export function App() {
           <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
-        <div className="main-stage__content" style={{ display: activeModule === "text-tools" ? undefined : "none" }}><NativeWorkflowModule kind="text" tool={textToolKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "text-tools"} /></div>
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "text-tools"].includes(activeModule) ? "none" : undefined }}>
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}

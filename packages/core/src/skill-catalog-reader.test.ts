@@ -9,6 +9,14 @@ test("六个原创目录不依赖外部目录且未知入口明确失败", async
     assert.equal(await readSkillCatalog(item.skillName), item);
     assert.ok(item.inlineBasePrompt);
     assert.equal("basePromptFile" in item, false);
+    const visible = item.dimensions.filter((dimension) => !["count", "slides"].includes(dimension.key));
+    assert.deepEqual(visible.map((dimension) => dimension.key), ["style"]);
+    assert.equal(visible[0]!.options.length, 2);
+    for (const option of visible[0]!.options) {
+      assert.match(option.previewUrl!, /\.png$/);
+      assert.ok(option.description && option.description.length > 30);
+      assert.equal(option.previewPages?.length ?? 1, item.skillName === "tuyan-cards" ? 4 : 1);
+    }
   }
   await assert.rejects(readSkillCatalog("obsolete-workflow"), /重新选择/);
 });

@@ -4,6 +4,7 @@ export interface SkillCatalogOption {
   value: string;
   label: string;
   previewUrl?: string;
+  previewPages?: Array<{ url: string; label: string }>;
   description?: string;
 }
 

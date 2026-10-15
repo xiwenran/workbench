@@ -38,14 +38,23 @@ test("visual catalog dimension defaults reference valid options", () => {
   }
 });
 
-test("原创版式说明使用静态 SVG，参数不引用外部参考文件", () => {
+test("风格使用真实 PNG，小红书整套四页且参数不引用参考文件", () => {
   for (const catalog of listVisualCatalogs()) {
     for (const dimension of catalog.dimensions) {
       assert.equal("screenshotDir" in dimension, false);
       for (const option of dimension.options) {
         assert.equal("referenceFile" in option, false);
         assert.ok(option.description);
-        if (option.previewUrl) assert.match(option.previewUrl, /^\/workflow-previews\/[a-z-]+\.svg$/);
+        if (option.previewUrl) {
+          assert.match(option.previewUrl, /^\/workflow-previews\/[a-z-]+\.png$/);
+          if (catalog.skillName === "tuyan-cards") {
+            assert.equal(option.previewPages?.length, 4);
+            assert.deepEqual(option.previewPages!.map((page) => page.label), ["封面", "内容 1", "内容 2", "收尾"]);
+            assert.equal(option.previewPages![0]!.url, option.previewUrl);
+            assert.equal(new Set(option.previewPages!.map((page) => page.url)).size, 4);
+            for (const page of option.previewPages!) assert.match(page.url, /^\/workflow-previews\/[a-z-]+\.png$/);
+          } else assert.equal(option.previewPages, undefined);
+        }
       }
     }
   }

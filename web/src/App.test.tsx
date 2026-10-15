@@ -52,6 +52,7 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     for (let i = 0; i < 100 && !host.querySelector(".app-shell-v2"); i++) await new Promise((resolve) => setTimeout(resolve, 1));
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     assert.ok(host.querySelector(".app-shell-v2"));
+    assert.equal([...host.querySelectorAll(".nav-rail button")].some((button) => button.textContent?.includes("文字工具")), false);
     assert.equal(frames.some((frame) => frame.includes("图言暂时无法连接")), false, frames.join("\n"));
     await act(async () => root.unmount()); frames.length = 0;
     workbenchApi.bootstrap = async () => { throw new Error("启动读取连接中断"); };

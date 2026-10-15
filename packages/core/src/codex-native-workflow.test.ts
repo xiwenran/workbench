@@ -199,7 +199,7 @@ test("managed目录视觉只走native，线程关联实际task/project且不复�
   try {
     const project = await service.createProject({ name: "Catalog", primaryLanguage: "zh" });
     await service.ingestSource({ projectId: project.id, type: "text", content: "# 标题\n\n## 一\n正文" });
-    const result = await service.runCatalogVisualSkill({ projectId: project.id, skillName: "tuyan-illustration", dimensions: { composition: "article-metaphor", treatment: "diagram", color: "paper-green", count: "1" } });
+    const result = await service.runCatalogVisualSkill({ projectId: project.id, skillName: "tuyan-illustration", dimensions: { style: "article-flat", count: "1" } });
     assert.ok(result.imagePaths.length);
     assert.ok(links.length);
     assert.ok(links.every((link) => link.taskId === result.task.id && link.projectId === project.id && link.kind === "image"));

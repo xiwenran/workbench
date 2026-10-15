@@ -11,7 +11,11 @@ test("六视觉入口自包含且版式示意不作为附件", () => {
   assert.throws(() => conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", reference: { path: "/workflow-previews/cards-list.svg", name: "示意" } }), /版式示意/);
 });
 test("真实用户图片继续受控传入，旧参数与错误比例提示重新选择", () => {
-  const context = conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { composition: "cards-list" }, reference: { path: "/project/input/photo.png", name: "用户图片" } });
+  const context = conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { style: "cards-journal" }, aspectRatio: "3:4", reference: { path: "/project/input/photo.png", name: "用户图片" } });
+  assert.match(context.text, /纸感手记/);
+  assert.match(context.text, /细腻纸张肌理/);
+  assert.match(context.text, /画幅比例：3:4/);
+  assert.throws(() => conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { composition: "cards-list" } }), /个性选项/);
   assert.deepEqual(context.referenceFiles, [{ path: "/project/input/photo.png", name: "用户图片", type: "localImage" }]);
   assert.throws(() => conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { style: "unknown" } }), /个性选项/);
   assert.throws(() => conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { count: "5" } }), /数量/);

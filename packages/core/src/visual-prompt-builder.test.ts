@@ -15,7 +15,7 @@ test("六入口都构造自包含说明与合法默认参数", async () => {
 test("拒绝未知旧参数、错误取值和不支持的画幅", async () => {
   const catalog = getCatalog("tuyan-cover");
   await assert.rejects(buildVisualPrompt({ catalog, dimensions: { obsolete: "value" } }), /重新选择/);
-  await assert.rejects(buildVisualPrompt({ catalog, dimensions: { composition: "unknown" } }), /Invalid option/);
+  await assert.rejects(buildVisualPrompt({ catalog, dimensions: { style: "unknown" } }), /Invalid option/);
   await assert.rejects(buildVisualPrompt({ catalog, dimensions: {}, aspectRatio: "99:1" }), /Unsupported aspect/);
 });
 test("材料完整保留且多图逐张编号", async () => {
