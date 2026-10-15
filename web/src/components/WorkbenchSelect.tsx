@@ -8,10 +8,11 @@ export type ShortPopupRequest = { trigger: HTMLElement | null; restoreFocus: boo
 export function requestShortPopup(trigger: HTMLElement | null, restoreFocus = true) {
   document.dispatchEvent(new window.CustomEvent<ShortPopupRequest>(SHORT_POPUP_EVENT, { detail: { trigger, restoreFocus } }));
 }
-export function WorkbenchSelect({ label, value, options, disabled, onChange, title, displayLabel, footer }: {
+export function WorkbenchSelect({ label, value, options, disabled, onChange, title, displayLabel, footer, variant, icon }: {
   label: string; value: string; options: SelectChoice[]; disabled?: boolean; title?: string;
   onChange: (value: string) => void;
   displayLabel?: string; footer?: ReactNode;
+  variant?: "toolbar"; icon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -21,7 +22,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
   function place() {
     const rect = trigger.current?.getBoundingClientRect();
     if (!rect) return;
-    const width = Math.min(340, window.innerWidth - 24);
+    const width = Math.min(variant === "toolbar" ? 300 : 340, window.innerWidth - 24);
     const above = rect.top > window.innerHeight - rect.bottom;
     setPosition({ left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)), ...(above ? { bottom: window.innerHeight - rect.top + 8, top: "auto" } : { top: rect.bottom + 8, bottom: "auto" }), width, maxHeight: Math.max(80, Math.min(360, above ? rect.top - 20 : window.innerHeight - rect.bottom - 20)) });
   }
@@ -59,14 +60,14 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   const selected = options.find((option) => option.value === value);
   return <>
-    <button ref={trigger} className="workbench-select" type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => {
+    <button ref={trigger} className={`workbench-select${variant === "toolbar" ? " workbench-select--toolbar" : ""}`} type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => {
       if (open) { requestShortPopup(null); return; }
       place(); requestShortPopup(trigger.current, false); restoreFocus.current = true; setOpen(true);
     }}>
-      <span>{displayLabel ?? selected?.label ?? "尚未取得"}</span><span aria-hidden="true">⌄</span>
+      {icon && <span className="workbench-select__icon" aria-hidden="true">{icon}</span>}<span className="workbench-select__label">{displayLabel ?? selected?.label ?? "尚未取得"}</span><svg className="workbench-select__chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
     {open && createPortal(<div className="workbench-choice-backdrop">
-      <section ref={dialog} role="dialog" aria-label={`选择${label}`} className="workbench-choice workbench-choice--anchored" style={position} onKeyDown={(event) => {
+      <section ref={dialog} role="dialog" aria-label={`选择${label}`} className={`workbench-choice workbench-choice--anchored${variant === "toolbar" ? " workbench-choice--toolbar" : ""}`} style={position} onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); requestShortPopup(null); return; }
         const buttons = [...(dialog.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
+  platform: process.platform,
   selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("tuyan:select-directory"),
   selectConversationFiles: (kind: "files" | "folders" = "files"): Promise<string[]> => ipcRenderer.invoke("tuyan:select-conversation-files", kind),
   saveConversationImage: (dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null> => ipcRenderer.invoke("tuyan:save-conversation-image", dataUrl, kind),

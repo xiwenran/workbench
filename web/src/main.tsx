@@ -6,6 +6,7 @@ import "./ui-standard.css";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) throw new Error("Root element not found");
+document.documentElement.dataset.desktopPlatform = window.tuyanDesktop?.platform ?? "";
 createRoot(rootEl).render(
   <StrictMode>
     <App />

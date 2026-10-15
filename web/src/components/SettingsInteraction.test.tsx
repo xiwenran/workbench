@@ -49,12 +49,12 @@ test("短选项靠近触发器上方，小窗口不越界，选择、Esc、空�
   } finally { await view.close(); }
 });
 
-test("会话短浮层互斥并单击切换，嵌套选择关闭回到可见入口，草稿及审批保持", async () => {
+test("会话菜单直接展示访问范围，互斥关闭后保持草稿及审批", async () => {
   const api = { ...conversationApi }, accountApi = { ...codexAccountApi };
   codexAccountApi.status = async () => ({ engine: { managed: true, available: true, source: "bundled", runtimeVersion: "0.160.0", platform: "darwin", arch: "arm64" }, state: "ready", account: null, requiresOpenaiAuth: false, models: [{ id: "sample", model: "sample", displayName: "示例模型", isDefault: true, defaultReasoningEffort: "medium", supportedReasoningEfforts: ["medium"], serviceTiers: [{ id: "fast", name: "快速" }] }], preference: { model: "sample", effort: "medium" }, rateLimits: [], imageGeneration: "unverified" });
   codexAccountApi.subscribe = () => () => {};
   conversationApi.modes = async () => ({ data: [{ name: "默认", mode: "default" }, { name: "计划", mode: "plan" }] });
-  conversationApi.native = async () => ({ data: [{ id: ":workspace", allowed: true }] });
+  conversationApi.native = async () => ({ data: [{ id: ":workspace", allowed: true },{id:":read-only",allowed:true}] });
   conversationApi.approvalRequirements = async () => ({ allowedApprovalPolicies: ["on-request"], allowedApprovalsReviewers: ["user", "auto_review"] });
   let controls: ConversationControls = { model: "sample", effort: "medium", mode: "default", approvalMode: "request", permissions: ":workspace" };
   function Harness() {
@@ -62,27 +62,34 @@ test("会话短浮层互斥并单击切换，嵌套选择关闭回到可见入�
     return <><input aria-label="草稿" defaultValue="保留当前草稿" /><ConversationControlBar value={value} onChange={next => { controls = next; setValue(next); }} runtime={emptyRuntime()} busy={false} locked={false} onCompact={() => {}} onManage={() => {}} /></>;
   }
   const view = await render(<Harness />);
-  const more = view.host.querySelector<HTMLDetailsElement>(".conversation__advanced-controls")!;
+  const add = view.host.querySelector<HTMLDetailsElement>(".conversation__input-menu")!;
   const context = view.host.querySelector<HTMLDetailsElement>(".conversation__context")!;
   const click = async (node: HTMLElement) => act(async () => { node.focus(); node.dispatchEvent(new view.window.Event("mousedown", { bubbles: true })); node.click(); });
   const trigger = (label: string) => view.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-  const openCount = () => document.querySelectorAll(".workbench-choice").length + Number(more.open) + Number(context.open);
+  const openCount = () => document.querySelectorAll(".workbench-choice").length + Number(add.open) + Number(context.open);
   try {
-    await click(more.querySelector("summary")!); assert.equal(openCount(), 1);
-    await click(trigger("审批方式")); assert.equal(more.open, false); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择审批方式"]'));
+    assert.equal(view.host.querySelector('[aria-label="更多会话设置"]'),null);
+    await click(add.querySelector("summary")!); assert.equal(openCount(), 1);
+    await click(trigger("审批方式")); assert.equal(add.open, false); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择审批方式"]'));
+    assert.equal(document.querySelector('[aria-label="会话权限"]'),null);
+    assert.equal(document.querySelector('[role="dialog"] [aria-haspopup]'),null);
+    assert.equal(document.querySelector<HTMLButtonElement>('[data-value="full"]')!.disabled,true);
     await click(trigger("会话模型")); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择会话模型"]'));
-    await click(trigger("会话模式")); assert.equal(openCount(), 1); assert.ok(document.querySelector('[aria-label="选择会话模式"]')); assert.notEqual(document.activeElement, trigger("会话模型"));
-    await view.click("计划"); assert.equal(openCount(), 0); assert.equal(document.activeElement, trigger("会话模式"));
-    await click(more.querySelector("summary")!); await click(trigger("公开思考摘要")); assert.equal(more.open, false); assert.equal(openCount(), 1);
     const panel = document.querySelector<HTMLElement>(".workbench-choice")!;
     await act(async () => panel.dispatchEvent(new view.window.Event("scroll", { bubbles: true }))); assert.equal(openCount(), 1);
-    await view.click("简洁"); assert.equal(openCount(), 0); assert.equal(document.activeElement, more.querySelector("summary"));
+    await view.click("简洁"); assert.equal(openCount(), 0); assert.equal(document.activeElement, trigger("会话模型")); assert.equal(controls.summary,"concise");
     await click(context.querySelector("summary")!); assert.equal(openCount(), 1);
-    await click(more.querySelector("summary")!); assert.equal(context.open, false); assert.equal(openCount(), 1);
+    await click(trigger("审批方式")); assert.equal(context.open, false); assert.equal(openCount(), 1);
     await act(async () => document.body.dispatchEvent(new view.window.Event("mousedown", { bubbles: true }))); assert.equal(openCount(), 0);
-    await click(more.querySelector("summary")!); const escape = new view.window.Event("keydown", { bubbles: true }); Object.defineProperty(escape, "key", { value: "Escape" });
+    await click(add.querySelector("summary")!); const escape = new view.window.Event("keydown", { bubbles: true }); Object.defineProperty(escape, "key", { value: "Escape" });
     await act(async () => document.dispatchEvent(escape)); assert.equal(openCount(), 0);
     assert.equal(view.host.querySelector<HTMLInputElement>('[aria-label="草稿"]')!.value, "保留当前草稿"); assert.equal(controls.approvalMode, "request"); assert.equal(controls.permissions, ":workspace");
+    view.window.confirm=()=>false;
+    await click(trigger("审批方式")); await click(document.querySelector<HTMLButtonElement>('[data-value="permission::read-only"]')!);
+    assert.equal(controls.permissions,":workspace");
+    view.window.confirm=()=>true;
+    await click(trigger("审批方式")); await click(document.querySelector<HTMLButtonElement>('[data-value="permission::read-only"]')!);
+    assert.equal(controls.permissions,":read-only"); assert.equal(controls.approvalMode,"request"); assert.equal(openCount(),0);
   } finally { await view.close(); Object.assign(conversationApi, api); Object.assign(codexAccountApi, accountApi); }
 });
 

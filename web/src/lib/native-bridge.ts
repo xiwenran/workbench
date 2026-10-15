@@ -1,5 +1,6 @@
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
+  readonly platform?: string;
   selectDirectory(): Promise<string | null>;
   selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
   saveConversationImage?(dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null>;

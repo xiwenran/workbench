@@ -127,6 +127,7 @@ async function start(): Promise<void> {
   const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
   const providerVault = new ProviderSecretStore(appData, safeStorage);
   window = new BrowserWindow({ title: "图言", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 15 } } : {}),
     icon: path.join(webRoot, "branding/tuyan-icon.png"),
     webPreferences: { preload: path.join(dist, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, partition: "tuyan-workbench" },
   });

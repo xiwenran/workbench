@@ -85,7 +85,7 @@ test("每轮工具仅聚合一次，正文可见、原始工具顺序和跨轮�
   assert.match(doc.querySelector('[data-entry-key="unknown"]')!.textContent!, /futureEvent/);
 });
 
-test("操作检查轮末聚合保留重复记录、完整时间和阻止原因", () => {
+test("检查只显示异常和显式定位的记录，保留完整时间与阻止原因", () => {
   const doc = render([
     entry("check-a", "hookRun", { status: "completed", startedAt: "2026-10-15T01:02:03Z", entries: [{ text: "重复正文" }] }),
     entry("reply", "agentMessage", { text: "结果" }),
@@ -95,12 +95,21 @@ test("操作检查轮末聚合保留重复记录、完整时间和阻止原因",
   ], { focusedEntryKey: "check-a" });
   const groups = doc.querySelectorAll(".conversation__check-group");
   assert.equal(groups.length, 2);
-  assert.match(groups[0].querySelector("summary")!.textContent!, /3 次.*已阻止 1 次/);
+  assert.match(groups[0].querySelector("summary")!.textContent!, /2 次.*已阻止 1 次/);
   assert.equal(groups[0].querySelector("details")!.hasAttribute("open"), false);
   assert.match(groups[0].querySelector(".conversation__check-reason")!.textContent!, /目标未授权/);
-  assert.equal(groups[0].querySelectorAll("article").length, 3);
+  assert.equal(groups[0].querySelectorAll("article").length, 2);
   assert.match(doc.querySelector('[data-entry-key="check-a"]')!.textContent!, /2026-10-15T01:02:03Z/);
   assert.equal(doc.querySelector('[data-turn-id="turn"]')!.lastElementChild, groups[0]);
+});
+
+test("多条通过检查不占正文或分页，原始输入记录保持",()=>{
+  const checks=Array.from({length:34},(_,index)=>entry(`passed-${index}`,"hookRun",{status:"completed",entries:[{text:"已通过"}]}));
+  const entries=[entry("answer","agentMessage",{text:"最终正文"}),...checks];
+  const doc=render(entries,{initialCount:2});
+  assert.equal(doc.querySelector(".conversation__check-group,.conversation__timeline-more"),null);
+  assert.match(doc.querySelector('[data-entry-key="answer"]')!.textContent!,/最终正文/);assert.equal(doc.querySelector('[data-entry-key="passed-0"]'),null);
+  assert.equal(entries.length,35);assert.equal(checks[0].item.status,"completed");
 });
 
 test("Markdown表格、任务、代码语言与复制按钮，HTML和协议边界保持", () => {

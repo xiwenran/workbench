@@ -26,6 +26,20 @@ import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, tur
 
 type Item = { id?: string; type: string; [key: string]: unknown };
 const EMPTY_CONTROLS: ConversationControls = {};
+const COMPOSER_ICONS = {
+  file: "M8 12v5a4 4 0 0 0 8 0V7a3 3 0 0 0-6 0v10a1 1 0 0 0 2 0V8",
+  folder: "M3 7V5h6l2 2h10v13H3V7Z",
+  draft: "M5 3h10l4 4v14H5V3Zm10 0v5h4M8 12h8M8 16h6",
+  inbox: "M4 4h16v16H4V4Zm0 10h5l1 3h4l1-3h5",
+  quote: "M4 5h6v7H6v5H3v-6l1-6Zm11 0h6v7h-4v5h-3v-6l1-6Z",
+  sketch: "m4 17 10-10a3 3 0 0 1 4 4L8 21H3v-5l9-9M14 7l4 4",
+  snapshot: "M3 4h18v16H3V4Zm0 4h18M7 6h.1M10 6h.1M9 16l3-3 3 3",
+  goal: "M21 12a9 9 0 1 1-9-9M17 12a5 5 0 1 1-5-5M12 12l9-9M16 3h5v5",
+  skill: "M9 3H4v6a3 3 0 1 1 0 6v5h5a3 3 0 1 1 6 0h5v-5a3 3 0 1 1 0-6V4h-5a3 3 0 1 0-6-1Z"
+};
+function ComposerMenuIcon({ kind }: {kind:keyof typeof COMPOSER_ICONS}) {
+  return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={COMPOSER_ICONS[kind]}/></svg>;
+}
 const CAPTURE_TYPE_LABELS: Record<string, string> = { idea: "想法", topic: "选题", "product-research": "商品资料", project: "项目记录", method: "方法论", insight: "认知", decision: "决策", "standard-doc": "独立规范", plan: "方案", review: "复盘", operation: "工作学习记录", article: "文章草稿" };
 
 export function conversationError(cause: unknown): string {
@@ -1176,14 +1190,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer">
 <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId) || workflow?.kind === "visual"} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={<>
-  <button disabled={!!preparation} onClick={() => void chooseAttachments("files")}>文件和图片</button>
-  <button disabled={!!preparation} onClick={() => void chooseAttachments("folders")}>参考文件夹</button>
-  {!embedded && onPrepareKnowledge && <><button disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}>整理资料</button><button disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}>处理收件箱</button></>}
-  {project && <button onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}>引用项目正文</button>}
-  <button disabled={!!preparation} onClick={() => setVisualInput("sketch")}>绘制草图</button>
-  <button disabled={!!preparation} onClick={() => setVisualInput("snapshot")}>附加应用快照</button>
-  <button disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}>持续目标</button>
-  <button disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}>选择技能</button>
+  <button aria-label="文件和图片" disabled={!!preparation} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
+  <button aria-label="参考文件夹" disabled={!!preparation} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
+  {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}
+  {project && <button aria-label="引用项目正文" onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}><ComposerMenuIcon kind="quote"/><span>引用项目正文</span></button>}
+  <button aria-label="绘制草图" disabled={!!preparation} onClick={() => setVisualInput("sketch")}><ComposerMenuIcon kind="sketch"/><span>绘图</span><small>绘制草图</small></button>
+  <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
+  <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>
+  <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
 </>} sendAction={<>{(running || !!activeTurn) && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label={sendLabel} title={`${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></>} />
 </div>
       </div>

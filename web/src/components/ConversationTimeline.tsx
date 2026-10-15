@@ -332,7 +332,10 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
     const index = entries.findIndex((entry) => entry.key === focusedEntryKey);
     if (index >= 0) setVisibleCount((count) => Math.max(count, entries.length - index));
   }, [focusedEntryKey, entries]);
-  const mainEntries = entries.filter((entry) => !["reasoning", "reasoningSummary"].includes(entry.item.type) || timelineItemText(entry.item).trim());
+  const mainEntries = entries.filter((entry) => {
+    if(entry.item.type === "hookRun" && !needsAttention(entry.item) && entry.key !== focusedEntryKey)return false;
+    return !["reasoning", "reasoningSummary"].includes(entry.item.type) || timelineItemText(entry.item).trim();
+  });
   const hidden = Math.max(0, mainEntries.length - visibleCount);
   const turns = new Map<string, TimelineEntry[]>();
   for (const entry of mainEntries.slice(-visibleCount)) {
