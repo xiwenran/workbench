@@ -8,12 +8,12 @@
 
 ## 当前主线状态
 
-### [代码保护-第一阶段] macOS 候选基础实测，原生界面未验 🚧
-- 当前阶段（2026-10-15）：源码 `d83e237` 与资源物化修复 `87c40b2` 已推私有 upstream，隔离候选为 `.tmp/protection/phase1-87c40b2-20261015/`。Git archive 冻结输入逐文件核对，构建未读取其他会话 dirty 源；不替换现有安装，不标整体保护验收完成。
-- 范围：自有应用 bundle 保守混淆、主壳 ASAR 完整性、必要 fuses、第三方可执行资源外置与最终 ad-hoc 签名。微信 worker、环境探测和 Skill CLI 仍依赖 Node 执行，RunAsNode 保持开启。
-- 验证：独立审查放行，14 项定点检查及桌面类型检查通过。候选打包、严格签名、ASAR header 与真实 plist 条目、fuses 和 42 个官方资源 SHA 均通过；过滤凭据环境的隔离实例真实 READY，health／空白 bootstrap／静态页 200，线程与项目为零，原始鉴权保留，官方引擎仅 `--help`／`--version` 退出 0。新篡改副本只改 header 一字节，native 明确拒绝 `<header>` 并退出 -5，原候选未变。证据见本 run `work/{source-provenance,package-verified,runtime-empty-context,runtime-filtered-health,engine-readonly-verified,tamper-runtime}.json`。
-- 原生界面与退出边界：独立浏览器仅看到「图言会话未授权」，不能代替主界面验收。CUA 按候选完整路径仍出现未带隔离参数的实例，实际使用默认数据路径；已按 exact argv 与 listener 父 PID 核对后只对该候选温和 SIGTERM，端口关闭，不读取或回滚默认消息／配置，默认数据是否变化未核验。过滤后的 owned 候选也已 SIGTERM，真实退出 0 且监听关闭；首次实例自然退出 0 的原因未建立。父不再用该工具打开候选，原生 GUI 保持未验。停止证据 `work/{runtime-first-exit,runtime-filtered-exit,unisolated-candidate-stopped}.json`。
-- 后置：正式证书、公证、Windows 实机、关闭 Node 入口和融景／知发整合保持原后置范围。第一次符号链接导致签名失败的候选与篡改副本保留，不自行清理。
+### [代码保护-第一阶段] macOS 保护版本机安装完成 ✅
+- 当前阶段（2026-10-15）：按本轮安装授权，以 clean `a562e84` 导出冻结源码构建保护版，保留已安装 `55b00da` 的导航与文字工具更新；现已安装至 `/Applications/图言.app`，底部实际显示 `v1.1.0 (a562e84)`。旧 `55b00da` 完整保留在 `.tmp/protection/install-a562e84-20261015/backup/图言.app`，未删除、未回滚个人数据。本项只表示本机安装与基本界面验收完成，不表示工作台全部功能完成。
+- 范围与构建验证：自有 bundle 保守混淆、主壳 ASAR 完整性、必要 fuses、第三方可执行资源外置与个人 ad-hoc 签名保持。已有源码 `d83e237`、资源物化修复 `87c40b2` 及 14 项检查、桌面类型检查和独立审查依据继续有效；本次只编译已冻结新 UI 并核新包，1594 项安装文件／权限／链接与候选一致，严格签名、真实 plist／ASAR header、fuses、42 个官方资源 SHA 全通过。安装证据 `.tmp/protection/install-a562e84-20261015/work/{source-provenance,package-verified,staging-verified,installation-verified}.json`。
+- 实际运行验证：原生启动端口 64614，主进程及 renderer 确认来自新 `/Applications/图言.app`／ASAR，sandbox 保持；health、HTML 与实际 JS／CSS 均 200。父实际看到完整主界面、原有项目列表、创作输入与 AI 已连接，设置项目管理、底部版本和文字工具六入口正常；YouTube 空表单的仅支持 YouTube 提示、输入占位、空输入与发送禁用均已原生确认。未执行工具、模型任务或修改配置／项目，不称完整业务验收。首轮差分 AX 曾只见加载占位，后续完整快照与原生界面已正常，原因未建立，本轮未修保护代码。证据同 run `work/{installed-startup-basic,runtime-gui-parent-verified}.json`。
+- 原机制证据与历史边界：`87c40b2` 隔离实例空上下文、服务、官方引擎 `--help`／`--version` 已实测，受控新副本 header 一字节篡改被 native 明确拒绝并退出 -5；本次同保护代码不重复该测试。候选阶段 CUA 按路径出现过未带隔离参数的实例，已按完整 argv 与监听父 PID 核对后温和退出，默认数据是否变化未核验；不再用该方式启动隔离候选，正常安装后使用现有数据属本轮明确授权。旧证据仍在 `.tmp/protection/phase1-87c40b2-20261015/work/`。
+- 后置与保留：RunAsNode 仍因微信 worker、环境探测和 Skill CLI 保持开启，正式证书、公证、Windows 实机及融景／知发整合不纳本轮完成范围；首次失败包、篡改副本、成功包和旧版备份均保留，未擅自清理。其他会话当前未提交代码不纳本次冻结安装或文档提交。
 
 ### [Echo-完整接入] 源码与约定检查完成，待本人使用验收 🚧
 - 当前阶段判定（2026-10-14）：本人明确批准按图言自身必要接入收口，源码接线与约定检查阶段完成，当时安装 `v1.1.0 (c2da1f9)`，现已更新为 `v1.1.0 (3839b35)`。当前在役状态只表示使用验收待确认，不继续按原工程未迁数量推导缺少实现，不标全部功能或整个 V7 已完成。依据 `.tmp/echo-completion-20261014/product-scope/decision.md`，该范围判定批次未新开发、构建或安装。

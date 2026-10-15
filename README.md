@@ -136,6 +136,8 @@ npm run package:desktop:win
 
 ## 隔离保护构建
 
+本机已安装 `v1.1.0 (a562e84)` 的 macOS 保护版，保留已有导航与文字工具更新。实际窗口已核对主界面、设置版本、文字工具及 YouTube 提示；本次未执行业务任务。旧版应用完整保留作回退，回退应用不回滚个人数据。
+
 普通开发与打包命令继续保留。保护候选使用单独目录，不替换已安装应用，每轮须使用新的 `run-id`。
 
 ```bash
@@ -153,7 +155,7 @@ node scripts/check-protected.mjs "$run_root/dist/图言-darwin-arm64/图言.app"
 
 构建目录隔离不自动隔离运行数据。直接打开候选会使用现有个人数据，验收应通过完整可执行路径启动，并同时传入 `--protection-check-root="$run_root/work/runtime-check"` 与 `--user-data-dir="$run_root/work/runtime-check/userData"`，在独立子进程中移除服务凭据环境变量，保留原 HOME。仅按应用名称或路径调用查看工具可能另起未带参数的实例。
 
-保护包提高直接读取、复制和修改应用代码的成本，不能保证本地代码无法逆向。官方引擎和第三方技能保持原资源与许可证。现有脚本能力仍需 Electron 的 Node 执行入口，该入口保持开启。首阶段仅生成 macOS 个人 ad-hoc 签名候选，未提供 Apple 公证或 Windows 实机验证。
+保护包提高直接读取、复制和修改应用代码的成本，不能保证本地代码无法逆向。官方引擎和第三方技能保持原资源与许可证。现有脚本能力仍需 Electron 的 Node 执行入口，该入口保持开启。当前本机安装采用个人 ad-hoc 签名，未提供 Apple 公证或 Windows 实机验证。
 
 ## V7 早期迁移记录（历史）
 
