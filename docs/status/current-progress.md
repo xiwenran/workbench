@@ -6,11 +6,11 @@ Updated: 2026-10-15
 
 最新真实复验：正式 `85a5162` 的 DeepSeek 父会话已实际读取合成输入、用 Python 得到 8、通过 apply_patch 新建 parent-result-v2.txt 并读回；只读子任务实际 cat input.txt、返回 LIVE_CHILD_8，父会话等待并回收真实结果。原生 provider、模型、子任务 read-only／never、工具参数及文件内容已核对，证据 `.tmp/ui-polish-20261015-validate/deepseek-live-v2-receipt.json`。这组有界任务通过，不表示全部工程能力或审批分支已验收。
 
-最新 UI 纠偏施工：正式窗口已读到 `85a5162` 的顶部、原列表与输入栏，前次窗口超时不再作为当前阻塞。按新截图合并审批和访问范围、移除底部省略号、统一控件图标，添加列表与输入框同宽；通过检查不占正文和分页，异常及明确定位保持。macOS 双层标题栏改为一层，原生系统按钮和窗口拖动保持。本批尚待打包安装，具体检查以路线图最新条目为准。
+最新 UI 纠偏已安装：`v1.1.0 (e9a2c4b)` 已推送、安装并正常重开。正式窗口已核对单层顶栏、底部矢量控件和原会话恢复，不再堆叠通过检查；同宽添加列表、菜单互斥和异常保留有同源码界面与组件检查依据。标准打包曾遇空间不足，复用候选漏同步 Electron 原生完整性摘要导致启动终止；已回退保留，再按官方 packager 同步摘要、重签，通过隔离 TUYAN_DESKTOP_READY 和正式窗口验证。完整性保护保持。安装、修复和截图证据见 `.tmp/ui-polish-20261015-validate/{menu-install-receipt.json,menu-candidate-digest-fixed.json,menu-isolated-startup-fixed.log,menu-formal-final.png}`。重启后尚未再次验证 DeepSeek 时状态仍显示未连接，不声称本版重开即连接通过。
 
-当前保护版 `85a5162` 已安装，安装资源、ASAR 完整性及签名校验通过，旧 `1549586` 完整保留。同源码隔离界面已核对统一 44px 顶栏、居中消息和底部控件；正式应用重开后在运行清单中，但窗口读取超时，尚未确认本版正式窗口与连接状态。前版正式窗口曾核对版本、原会话、AI 连接及本人配置后的 DeepSeek「连接可用」。真实 DeepSeek 已读取合成文件、写入 parent-result.txt 并完成只读子任务；Python 命令被额外派发检查挡住，主会话也越出测试目录读取规则脚本，首轮只算部分通过。
+前批 `85a5162` 的资源、ASAR 完整性及签名校验通过，正式窗口后续已读回原会话和 AI 连接。旧 `1549586` 保留。首轮真实 DeepSeek 曾因额外派发检查挡住 Python，且父会话越出测试目录读取规则脚本，首轮仍仅部分通过；修补后新会话的有界复验结果见上方。
 
-本次修补让普通会话按宿主和原生回合身份承担执行，不靠授权关键词判断；知识准备和子任务保持原约束。新会话使用从冻结来源派生的应用适配包，保留选中版本、显式关闭与旧会话绑定。已保存 DeepSeek 配置重启后首次调用自动验证。相关回归、独立复核及保护版安装已完成。官方 0.160.0 引擎配合本地合成 Responses 实际执行 Python 输出 8；只读沙箱基线命令成功后拒绝 touch，目标文件未生成。探针在代理外层沙箱之外运行，保留 Codex 自身只读沙箱，不采用先前 sandbox_apply 失败作为证据。真实 DeepSeek 修补后的完整任务仍需新聊天复验，旧会话保持旧规则绑定。证据 `.tmp/ui-polish-20261015-validate/{codex-ui-install-receipt.json,native-normal-proof.log,native-boundary-proof.log}`。
+本次修补让普通会话按宿主和原生回合身份承担执行，不靠授权关键词判断；知识准备和子任务保持原约束。新会话使用从冻结来源派生的应用适配包，保留选中版本、显式关闭与旧会话绑定。已保存 DeepSeek 配置重启后首次调用自动验证。相关回归、独立复核及保护版安装已完成。官方 0.160.0 引擎配合本地合成 Responses 实际执行 Python 输出 8；只读沙箱基线命令成功后拒绝 touch，目标文件未生成。探针在代理外层沙箱之外运行，保留 Codex 自身只读沙箱，不采用先前 sandbox_apply 失败作为证据。真实 DeepSeek 修补后的有界新会话复验已通过，旧会话保持旧规则绑定。证据 `.tmp/ui-polish-20261015-validate/{codex-ui-install-receipt.json,native-normal-proof.log,native-boundary-proof.log}`。
 
 界面已包含系统字体／图标、项目草稿、工具与检查汇总、Markdown 排版、子任务拖宽、短选择和 PPT 参考图。最新同源码隔离交互验证与正式窗口启动验证分开记录。未写 Obsidian。
 
