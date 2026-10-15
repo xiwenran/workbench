@@ -1,5 +1,8 @@
 import type { AiProviderId, AiProvidersSnapshot, AiProviderStatus } from "@core/ai-provider-types.js";
 
+const subscribers = new Set<{ onStatus: (snapshot: AiProvidersSnapshot) => void; onError: () => void }>();
+let statusSource: EventSource | undefined;
+
 async function request(method: string, action = "", body?: unknown): Promise<AiProvidersSnapshot> {
   const response = await fetch(`/api/ai/providers${action}`, {
     method, credentials: "same-origin", cache: "no-store",
@@ -18,13 +21,21 @@ export const aiProviderApi = {
   test: () => request("POST", "/deepseek/test"),
   preference: (provider: AiProviderId, model: string, effort: string) => request("PUT", `/${provider}/preference`, { model, effort }),
   subscribe(onStatus: (snapshot: AiProvidersSnapshot) => void, onError: () => void) {
-    const source = new EventSource("/api/ai/providers/events");
-    source.addEventListener("status", (event) => {
-      try { onStatus(JSON.parse((event as MessageEvent<string>).data) as AiProvidersSnapshot); }
-      catch { onError(); }
-    });
-    source.onerror = onError;
-    return () => source.close();
+    const subscriber = { onStatus, onError }; subscribers.add(subscriber);
+    if (!statusSource) {
+      statusSource = new EventSource("/api/ai/providers/events");
+      statusSource.addEventListener("status", event => {
+        let snapshot: AiProvidersSnapshot;
+        try { snapshot = JSON.parse((event as MessageEvent<string>).data); }
+        catch { for (const listener of subscribers) listener.onError(); return; }
+        for (const listener of subscribers) listener.onStatus(snapshot);
+      });
+      statusSource.onerror = () => { for (const listener of subscribers) listener.onError(); };
+    }
+    return () => {
+      subscribers.delete(subscriber);
+      if (!subscribers.size) { statusSource?.close(); statusSource = undefined; }
+    };
   }
 };
 export function providerPreference(status?: AiProviderStatus | null) {
