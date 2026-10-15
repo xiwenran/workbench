@@ -1,6 +1,6 @@
 import type { ConversationEvent } from "@core/conversation-types.js";
 
-export type ConversationControls = { model?: string; effort?: string; mode?: "default" | "plan"; serviceTier?: string; permissions?: string; approvalMode?: import("@core/conversation-permissions.js").ApprovalMode; summary?: "auto" | "concise" | "detailed" | "none" };
+export type ConversationControls = { provider?: import("@core/ai-provider-types.js").AiProviderId; model?: string; effort?: string; mode?: "default" | "plan"; serviceTier?: string; permissions?: string; approvalMode?: import("@core/conversation-permissions.js").ApprovalMode; summary?: "auto" | "concise" | "detailed" | "none" };
 export type Usage = { last: { totalTokens: number; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }; total?: { totalTokens: number }; modelContextWindow?: number | null };
 export type RuntimeState = { threadId: string; turnId: string; busy: boolean; usage: Usage | null; usageError?: string; compaction: "idle" | "requested" | "running" | "completed" | "failed"; compactionTurnId: string; rerouted: { from: string; to: string; reason: string } | null };
 export const emptyRuntime = (threadId = ""): RuntimeState => ({ threadId, turnId: "", busy: false, usage: null, compaction: "idle", compactionTurnId: "", rerouted: null });

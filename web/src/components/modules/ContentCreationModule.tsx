@@ -39,6 +39,7 @@ export const CONTENT_CREATION_TOOLS: {
 // 才认为「有专属真图」。禁止用同义词 / 模糊匹配猜测文件名（宁可无图不可错图）。
 // 来源：vendor/baoyu-skills/screenshots/<dir>/*.webp（该目录只读，不在此增删图片）。
 export const SCREENSHOT_MANIFEST: Record<string, ReadonlySet<string>> = {
+  "slide-deck-styles": new Set(["blueprint", "corporate", "sketch-notes", "minimal"]),
   "cover-image-styles": new Set([
     "blueprint", "bold-editorial", "chalkboard", "dark-atmospheric", "editorial-infographic",
     "elegant", "fantasy-animation", "flat-doodle", "intuition-machine", "minimal", "nature",

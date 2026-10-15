@@ -52,6 +52,10 @@ export function createConversationsRouter(
     try { return c.json(await service.modes()); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "模式目录不可用" }, 503); }
   });
+  app.get('/conversations/:id/file-preview',async c=>{
+    try{return c.json(await service.readFilePreview(c.req.param('id'),c.req.query('path')??''));}
+    catch{return c.json({error:'文件无法预览，请确认它是当前项目内可读取的普通文本，且不超过 512 KB。'},400);}
+  });
   app.get("/conversations/native-capabilities", (c) => c.json({ actions: service.nativeCapabilities() }));
   app.get("/conversations/approval-requirements", async (c) => {
     try { return c.json(await service.approvalRequirements()); }

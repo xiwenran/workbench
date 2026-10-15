@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { AiProviderService, AiProviderError } from './ai-provider-service.js';
+import { CodexConversationClient } from './codex-conversation-client.js';
+class Client extends CodexConversationClient { restarts=0; override async restart(){this.restarts++;} }
+test('DeepSeek保存未验证、鉴权测试、忙时拒绝与非敏感持久化',async()=>{
+ const dir=await fs.mkdtemp(path.resolve('.tmp/ai-provider-test-'));const client=new Client();let key:string|null=null,busy=false,valid=true;
+ const service=new AiProviderService({appDataDir:dir,client,busy:()=>busy,vault:{read:async()=>key,has:async()=>!!key,write:async value=>{key=value;}},fetch:async(input,init)=>{assert.equal(input,'https://api.deepseek.com/models');assert.equal(new Headers(init?.headers).get('Authorization'),['Bearer',key].join(' '));return Response.json(valid?{data:[{id:'deepseek-flash'}]}:{error:'private error'},{status:valid?200:401});}});
+ await service.saveKey('synthetic-key-123456');assert.equal(client.restarts,1);assert.equal((await service.status()).providers[1].state,'unconfigured');await assert.rejects(service.execution(undefined,'deepseek'),/测试/);
+ await service.test();assert.equal((await service.execution(undefined,'deepseek')).model,'deepseek-flash');await service.setDefault('deepseek');await service.setPreference('deepseek',{model:'deepseek-v4-pro',effort:'max'});assert.equal((await service.execution(undefined,'deepseek')).effort,'max');
+ await assert.rejects(service.execution({model:'gpt-6-sol',effort:'medium'},'deepseek'),/支持/);
+ busy=true;await assert.rejects(service.disconnect(),e=>e instanceof AiProviderError&&e.status===409);assert.ok(key);assert.equal(client.restarts,1);busy=false;
+ const state=await fs.readFile(service.statePath,'utf8');assert.doesNotMatch(state,/synthetic-key|Bearer/);assert.doesNotMatch(JSON.stringify(await service.status()),/synthetic-key|Bearer/);
+ const config=await service.config('deepseek');assert.equal((config.model_providers as any).deepseek.base_url,'https://api.deepseek.com/');assert.doesNotMatch(JSON.stringify(config),/synthetic-key/);
+ valid=false;await assert.rejects(service.test(),/连接验证失败/);assert.equal((await service.status()).providers[1].state,'error');
+ await service.disconnect();assert.equal(key,null);
+});

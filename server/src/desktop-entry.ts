@@ -1,5 +1,6 @@
 import { startLocalService } from "./local-service.js";
 import { localServiceOptionsFromEnvironment } from "./service-options.js";
+import { randomUUID } from 'node:crypto';
 
 interface ParentPort {
   postMessage(message: unknown): void;
@@ -12,6 +13,8 @@ if (!parentPort) throw new Error("桌面服务必须由宿主启动");
 let service: Awaited<ReturnType<typeof startLocalService>> | undefined;
 let startup: Promise<Awaited<ReturnType<typeof startLocalService>>> | undefined;
 let stopping = false;
+const vaultRequests = new Map<string,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout}>();
+function vaultRequest(action:'read'|'write'|'has',key?:string|null):Promise<any>{const id=randomUUID();return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{vaultRequests.delete(id);reject(new Error('系统安全存储响应超时。'));},10000);vaultRequests.set(id,{resolve,reject,timer});parentPort!.postMessage({type:'ai-provider-secret',id,action,...(action==='write'?{key}:{})});});}
 async function stop() {
   if (stopping) return;
   stopping = true;
@@ -27,13 +30,18 @@ async function stop() {
 }
 try {
   parentPort.on("message", ({ data }) => {
+    if(data && typeof data==='object' && 'type' in data && data.type==='ai-provider-secret-result'){
+      const result=data as {id?:unknown;error?:unknown;value?:unknown};const pending=typeof result.id==='string'?vaultRequests.get(result.id):undefined;
+      if(pending){clearTimeout(pending.timer);vaultRequests.delete(result.id as string);result.error?pending.reject(new Error('系统安全存储操作失败。')):pending.resolve(result.value);}
+      return;
+    }
     if (data && typeof data === "object" && "type" in data && data.type === "stop") void stop();
   });
   parentPort.on("close", () => { void stop(); });
   process.once("SIGINT", () => { void stop(); });
   process.once("SIGTERM", () => { void stop(); });
   process.once("disconnect", () => { void stop(); });
-  startup = startLocalService(localServiceOptionsFromEnvironment());
+  startup = startLocalService({...localServiceOptionsFromEnvironment(),providerVault:{read:()=>vaultRequest('read'),has:()=>vaultRequest('has'),write:key=>vaultRequest('write',key)}});
   service = await startup;
   if (!stopping) parentPort.postMessage({ type: "ready", origin: service.origin, sessionToken: service.sessionToken });
 } catch (error) {

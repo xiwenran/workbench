@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { codexAccountApi, accountPreference, remainingPercent, resetTime } from "../lib/codex-account-api.js";
+import { rateLimitPeriodLabel } from "../lib/codex-rate-limit-format.js";
 import { conversationApi } from "../lib/conversation-api.js";
 import { contextLabel, type ConversationControls, type RuntimeState } from "../lib/conversation-controls.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { WorkbenchSelect, requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupRequest } from "./WorkbenchSelect.js";
 import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements } from "@core/conversation-permissions.js";
+import { aiProviderApi, providerPreference } from "../lib/ai-provider-client.js";
+import type { AiProviderId, AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
-export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact }: {
+export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact, providerLocked=false }: {
   value: ConversationControls; onChange: (value: ConversationControls) => void; runtime: RuntimeState;
   busy: boolean; locked: boolean; onCompact: () => void; onManage: () => void;
+  providerLocked?: boolean;
 }) {
   const [account, setAccount] = useState<CodexAccountStatus | null>(null);
+  const [providers, setProviders] = useState<AiProvidersSnapshot | null>(null);
   const [modes, setModes] = useState<Array<{ name: string; mode?: "default" | "plan" | null }>>([]);
   const [profiles, setProfiles] = useState<Array<{ id: string; allowed: boolean; description?: string }>>([]);
   const [requirements, setRequirements] = useState<ApprovalRequirements | null>(null);
@@ -50,6 +55,8 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   }
   useEffect(() => {
     let active = true;
+    void aiProviderApi.status().then(snapshot => { if (active) setProviders(snapshot); }).catch(() => { if (active) setError("AI 服务状态读取失败。"); });
+    const unsubscribeProviders = typeof EventSource === "undefined" ? () => {} : aiProviderApi.subscribe(snapshot => { if (active) setProviders(snapshot); }, () => { if (active) setError("AI 服务连接中断，请刷新状态。"); });
     setRequirements(null);
     void codexAccountApi.status().then((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } })
       .catch((cause) => { if (active) setError(`模型目录读取失败：${String(cause)}`); });
@@ -60,10 +67,14 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     void conversationApi.approvalRequirements().then((result) => { if (active) { setRequirements(result); setApprovalError(""); } })
       .catch((cause) => { if (active) { setRequirements(null); setApprovalError(`审批方式不可用：${String(cause)}`); } });
     const unsubscribe = codexAccountApi.subscribe((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } }, () => { if (active) setError("账号连接中断，可刷新目录重试。"); });
-    return () => { active = false; unsubscribe(); };
+    return () => { active = false; unsubscribe(); unsubscribeProviders(); };
   }, [revision]);
-  const chosen = value.model ? value : { ...accountPreference(account), ...value };
-  const model = account?.models.find((entry) => entry.model === chosen.model);
+  const provider = value.provider ?? "openai";
+  const providerStatus = providers?.providers.find(entry => entry.id === provider);
+  const models = providerStatus?.models ?? (provider === "openai" ? account?.models : []);
+  const preferred=provider === 'openai' ? accountPreference(account) : providerPreference(providerStatus);
+  const chosen = {...value,model:value.model??preferred?.model,effort:value.effort??preferred?.effort};
+  const model = models?.find((entry) => entry.model === chosen.model);
   useEffect(() => {
     if (value.model && !value.effort && model?.defaultReasoningEffort) onChange({ ...value, effort: model.defaultReasoningEffort });
   }, [value.model, value.effort, model?.defaultReasoningEffort]);
@@ -72,8 +83,13 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const bucket = buckets.find((entry) => entry.limitId === "codex") ?? buckets[0];
   const windows = [bucket?.primary, bucket?.secondary].filter((window): window is NonNullable<typeof window> => Boolean(window));
   return <div className="conversation__controls" aria-label="会话控制">
-    <WorkbenchSelect label="会话模型" value={chosen.model ?? ""} disabled={!account?.models.length} options={[{ value: "", label: "默认模型" }, ...(account?.models.map((entry) => ({ value: entry.model, label: entry.displayName })) ?? [])]} onChange={(id) => {
-      const next = account?.models.find((entry) => entry.model === id);
+    <WorkbenchSelect label="会话 AI 服务" value={provider} disabled={locked || providerLocked || Boolean(runtime.threadId)} title={runtime.threadId ? "已有会话绑定原服务，切换服务请新建聊天。" : "选择新聊天使用的 AI 服务。"} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }]} onChange={id => {
+      if (runtime.threadId || locked || providerLocked) return;
+      const preference = providerPreference(providers?.providers.find(entry => entry.id === id));
+      onChange({ ...value, provider: id as AiProviderId, model: preference?.model, effort: preference?.effort, serviceTier: undefined });
+    }} />
+    <WorkbenchSelect label="会话模型" value={chosen.model ?? ""} disabled={!models?.length} options={[{ value: "", label: "默认模型" }, ...(models?.map((entry) => ({ value: entry.model, label: entry.displayName })) ?? [])]} onChange={(id) => {
+      const next = models?.find((entry) => entry.model === id);
       if (next) onChange({ ...value, model: next.model, effort: next.defaultReasoningEffort ?? next.supportedReasoningEfforts[0], serviceTier: undefined });
     }} />
     <WorkbenchSelect label="思考等级" value={chosen.effort ?? ""} disabled={!model?.supportedReasoningEfforts.length} options={[{ value: "", label: "默认强度" }, ...(model?.supportedReasoningEfforts.map((effort) => ({ value: effort, label: ({ minimal: "极简", low: "轻量", medium: "标准", high: "深入", xhigh: "更深入", max: "最高", ultra: "Ultra" } as Record<string, string>)[effort] ?? effort })) ?? [])]} onChange={(effort) => onChange({ ...value, model: chosen.model, effort })} />
@@ -90,11 +106,11 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
         if (!id && !value.approvalMode) onChange({ ...value, permissions: undefined });
         else if (profile?.allowed && window.confirm(`下轮使用访问范围「${permissionLabel(profile.id)}」：${profile.description ?? "按当前配置执行。"}`)) onChange({ ...value, permissions: id, approvalMode: value.approvalMode === "full" && id !== ":danger-full-access" ? "request" : value.approvalMode });
       }} />}
-      <WorkbenchSelect label="公开思考摘要" value={value.summary ?? "auto"} options={[{ value: "auto", label: "自动" }, { value: "concise", label: "简洁" }, { value: "detailed", label: "详细" }, { value: "none", label: "不请求摘要" }]} onChange={(summary) => onChange({ ...value, summary: summary as ConversationControls["summary"] })} />
+      {provider==='openai'&&<WorkbenchSelect label="公开思考摘要" value={value.summary ?? "auto"} options={[{ value: "auto", label: "自动" }, { value: "concise", label: "简洁" }, { value: "detailed", label: "详细" }, { value: "none", label: "不请求摘要" }]} onChange={(summary) => onChange({ ...value, summary: summary as ConversationControls["summary"] })} />}
     </div></details>
     <div className="conversation__status-group" aria-label="额度、上下文与语音">
     <div className="conversation__quota" aria-label="账号额度" title={bucket ? [bucket.limitName ?? bucket.limitId, ...windows.map(resetTime)].join(" · ") : "尚未取得账户额度"}>
-      <span>剩余</span>{windows.length ? windows.map((period, index) => <span key={index}>{period.windowDurationMins === 10080 ? "每周" : period.windowDurationMins === null ? "额度窗口" : period.windowDurationMins % 60 === 0 ? `${period.windowDurationMins / 60} 小时` : `${period.windowDurationMins} 分钟`} <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}
+      {provider==='deepseek'?<span>DeepSeek API · 按量计费</span>:<><span>额度</span>{windows.length ? windows.map((period, index) => <span key={index}>{rateLimitPeriodLabel(period)}剩余 <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}</>}
     </div>
       <details ref={context} className="conversation__context">
         <summary title={contextLabel(runtime.usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}>{contextLabel(runtime.usage)}</summary>
@@ -106,7 +122,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
         <button aria-label="压缩上下文" className="ghost-button" disabled={!runtime.threadId || busy || runtime.compaction === "requested" || runtime.compaction === "running"} onClick={onCompact}>压缩上下文</button>
         </div>
       </details>
-    <ConversationVoice threadId={runtime.threadId} disabled={locked} />
+    {(provider === "openai" || providerStatus?.capabilities.realtime) && <ConversationVoice threadId={runtime.threadId} disabled={locked} />}
     </div>
     {busy && <small>设置从下一轮生效</small>}
     {runtime.rerouted && <small role="status">本轮已切换到 {runtime.rerouted.to}</small>}

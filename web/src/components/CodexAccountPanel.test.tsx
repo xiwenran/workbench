@@ -19,9 +19,22 @@ test("已登录仍提示选择模型与出图未验证，多桶保留名称与ID
   ready.rateLimits = [{ limitId: "codex", limitName: "Codex", primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: null }, secondary: null },
     { limitId: "work", limitName: "Work", primary: { usedPercent: null, windowDurationMins: null, resetsAt: null }, secondary: null }];
   const html = renderToStaticMarkup(<CodexAccountPanel status={ready} disconnected={false} refresh={async () => {}} />);
-  assert.match(html, /test-engine/); assert.match(html, /没有有效模型选择/);
-  assert.match(html, /尚未验证/); assert.match(html, /80%/); assert.match(html, /Work/); assert.match(html, /暂不可用/);
-  assert.doesNotMatch(html, /API Key|使用本机/);
+  assert.match(html, /没有有效模型选择/);
+  assert.match(html, /状态待确认/); assert.match(html, /5 小时额度 · 剩余 80%/); assert.match(html, /Work/); assert.match(html, /暂不可用/);
+  assert.doesNotMatch(html, /使用本机/);
+});
+
+test("每周额度显示本地时区重置时间，空额度保留不可用状态", () => {
+  globalThis.React = React;
+  const ready = status("ready");
+  const resetsAt = 1800000000;
+  ready.rateLimits = [{ limitId: "codex", limitName: "Codex", primary: { usedPercent: 25, windowDurationMins: 10080, resetsAt }, secondary: null }];
+  const html = renderToStaticMarkup(<CodexAccountPanel status={ready} disconnected={false} refresh={async () => {}} />);
+  assert.match(html, /每周额度 · 剩余 75%/);
+  assert.ok(html.includes(`${new Date(resetsAt * 1000).toLocaleString("zh-CN")} 重置`));
+  assert.doesNotMatch(html, /10080 分钟/);
+  ready.rateLimits = [];
+  assert.match(renderToStaticMarkup(<CodexAccountPanel status={ready} disconnected={false} refresh={async () => {}} />), /当前额度暂不可用/);
 });
 
 test("登录连击只发一次，授权地址立即交原生桥；等待时取消且释放pending", async () => {

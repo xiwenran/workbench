@@ -1,5 +1,6 @@
 /** 图言只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  provider?: import('./ai-provider-types.js').AiProviderId;
   maintenanceSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; workflow: "publication" | "profile"; previewId: string; previewHash: string };
   syncContext?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string };
   captureSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; suggestion: CaptureRecordSuggestion };
@@ -51,12 +52,14 @@ export interface SourceCodexPageResult {
   readOnly: true;
 }
 export interface SourceCodexImportInput {
+  provider?: import('./ai-provider-types.js').AiProviderId;
   revision: string;
   cwd: string;
   projectId?: string;
 }
 
 export interface WorkflowThreadRegistration {
+  provider?: import('./ai-provider-types.js').AiProviderId;
   execution?: { model: string; effort: string };
   echo?: import("./echo-rule-package.js").EchoBinding;
   echoHooks?: import("./echo-hook-package.js").EchoHookBinding;
@@ -169,6 +172,8 @@ export interface ConversationPageResult extends ConversationReadResult {
 }
 
 export interface ConversationStartInput {
+  provider?: import('./ai-provider-types.js').AiProviderId;
+  effort?: string;
   mode?: "knowledgePreparation";
   preparation?: {
     requestId: string;

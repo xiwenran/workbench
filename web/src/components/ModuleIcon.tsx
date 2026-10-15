@@ -8,5 +8,5 @@ const paths = {
   settings: <><circle cx="12" cy="12" r="4"/><path d="m9 3-.7 3L5 7l-2 3 2 2-.2 3 3 2 1 4h5l1-3 3-1 3-3-2-2 .2-3-3-2-1-4Z"/></>
 };
 export function ModuleIcon({ kind }: { kind: keyof typeof paths }) {
-  return <span className={`module-icon module-icon--${kind}${kind !== "history" ? " module-icon--sprite" : ""}`} aria-hidden="true"><svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{paths[kind]}</svg></span>;
+  return <span className={`module-icon module-icon--${kind}`} aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[kind]}</svg></span>;
 }

@@ -29,6 +29,8 @@ import {
 } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
 import { useCodexAccount } from "./lib/use-codex-account.js";
+import { aiProviderApi } from './lib/ai-provider-client.js';
+import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
 import { validPreference } from "./lib/codex-account-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { ImportModule } from "./components/modules/ImportModule.js";
@@ -51,6 +53,7 @@ import { KnowledgeProfilePanel } from "./components/KnowledgeProfilePanel.js";
 import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
 import "./conversation.css";
+import "./components/ConversationTimeline.css";
 import "./history.css";
 import "./settings.css";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
@@ -86,6 +89,9 @@ export function App() {
   const [workspaceDirectories, setWorkspaceDirectories] = useState<WorkspaceDirectory[]>([]);
   const managedCodex = bootstrap?.managedCodex === true;
   const codexAccount = useCodexAccount(managedCodex);
+  const [aiProviders,setAiProviders]=useState<AiProvidersSnapshot|null>(null);
+  const [aiProvidersDisconnected,setAiProvidersDisconnected]=useState(false);
+  useEffect(()=>{if(!managedCodex)return;let active=true;const receive=(snapshot:AiProvidersSnapshot)=>{if(active){setAiProviders(snapshot);setAiProvidersDisconnected(false);}};void aiProviderApi.status().then(receive).catch(()=>{if(active)setAiProvidersDisconnected(true);});const stop=typeof EventSource==='undefined'?()=>{}:aiProviderApi.subscribe(receive,()=>{if(active)setAiProvidersDisconnected(true);});return()=>{active=false;stop();};},[managedCodex]);
   const [groups, setGroups] = useState<ProjectGroup[]>([]);
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(
     defaultSettingsDraft(EMPTY_SETTINGS, "")
@@ -560,13 +566,16 @@ export function App() {
     setSettingsDraft((current) => ({ ...current, projectRoot: picked.path }));
   }
 
+  async function addPickedWorkspaceDirectory(): Promise<string | null> {
+    const picked = await getWorkbenchApi().pickProjectDirectory();
+    if (!picked) return null;
+    setWorkspaceDirectories(await getWorkbenchApi().addWorkspaceDirectory({ cwd: picked.path }));
+    showToast("文件夹已登记，可在会话中选择工作目录");
+    return picked.path;
+  }
+
   async function handleAddWorkspaceDirectory() {
-    await withBusy("正在添加已有文件夹", async () => {
-      const picked = await getWorkbenchApi().pickProjectDirectory();
-      if (!picked) return;
-      setWorkspaceDirectories(await getWorkbenchApi().addWorkspaceDirectory({ cwd: picked.path }));
-      showToast("文件夹已登记，可在会话中选择工作目录");
-    });
+    await withBusy("正在添加已有文件夹", addPickedWorkspaceDirectory);
   }
 
   async function handleRemoveWorkspaceDirectory(cwd: string) {
@@ -732,9 +741,10 @@ export function App() {
 
   const usesLocalCodex = !managedCodex && Boolean(bootstrap?.settings.providers.some((provider) => provider.kind === "codex-cli") ||
     bootstrap?.settings.imageProviders.some((provider) => provider.kind === "codex-cli"));
-  const remoteTextReady = managedCodex ? codexAccount.status?.state === "ready" && !codexAccount.disconnected && validPreference(codexAccount.status) : Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
+  const defaultDeepSeek=aiProviders?.defaultProvider==='deepseek';
+  const remoteTextReady = managedCodex ? defaultDeepSeek ? !aiProvidersDisconnected && aiProviders.providers.find(p=>p.id==='deepseek')?.state==='ready' : codexAccount.status?.state === "ready" && !codexAccount.disconnected && validPreference(codexAccount.status) : Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
   const remoteImageReady = managedCodex ? codexAccount.status?.imageGeneration === "available" && codexAccount.status.state === "ready" && !codexAccount.disconnected : Boolean(bootstrap?.environment.imageProviders.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
-  const accountPending = managedCodex && codexAccount.status === null && !codexAccount.disconnected;
+  const accountPending = managedCodex && !defaultDeepSeek && codexAccount.status === null && !codexAccount.disconnected;
   const accountNeedsLogin = codexAccount.status?.state === "signed-out" || codexAccount.status?.state === "logging-in";
 
   // splash screen
@@ -913,16 +923,16 @@ export function App() {
         )}
 
           {managedCodex && !accountPending && ["conversation", "content-creation", "ai-image", "text-tools"].includes(activeModule) &&
-            (codexAccount.disconnected || codexAccount.status?.state !== "ready" || !validPreference(codexAccount.status)) && (
+            !remoteTextReady && (
               <div role="status" className="studio-settings-status">
-                <span>{codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
+                <span>{defaultDeepSeek ? '请在 AI 服务中配置并测试 DeepSeek 连接。本地工具仍可使用。' : codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
                 <button className="ghost-button" onClick={() => { setActiveModule("settings"); setActiveSettingsSection("llm"); }}>设置账号</button>
               </div>
             )}
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
+          <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         <div className="main-stage__content" style={{ display: activeModule === "text-tools" ? undefined : "none" }}><NativeWorkflowModule kind="text" tool={textToolKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "text-tools"} /></div>

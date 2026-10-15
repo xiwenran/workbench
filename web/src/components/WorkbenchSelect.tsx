@@ -75,7 +75,6 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
           else if (!event.shiftKey && index === buttons.length - 1) { event.preventDefault(); buttons[0]?.focus(); }
         }
       }}>
-        <header><h2>{label}</h2><button type="button" aria-label="关闭选择" onClick={() => requestShortPopup(null)}>×</button></header>
         <div role="listbox" aria-label={label}>{options.map((option) => <button type="button" className="workbench-choice__option" key={option.value} role="option" data-value={option.value} aria-selected={option.value === value} disabled={option.disabled} onClick={() => { if (option.disabled) return; onChange(option.value); requestShortPopup(null); }}>
           <span>{option.label}{option.description && <small>{option.description}</small>}</span><span aria-hidden="true">{option.value === value ? "✓" : ""}</span>
         </button>)}</div>

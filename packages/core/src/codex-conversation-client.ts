@@ -56,7 +56,7 @@ export class CodexRpcError extends Error {
 }
 
 export class CodexConversationClient extends EventEmitter {
-  constructor(readonly runtime?: CodexRuntimeDescription) { super(); }
+  constructor(readonly runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void> } = {}) { super(); }
   get connectionNonce(): string | undefined { return this.#connectionNonce; }
   #child?: ChildProcessWithoutNullStreams;
   #connecting?: Promise<void>;
@@ -77,9 +77,11 @@ export class CodexConversationClient extends EventEmitter {
   }
 
   async #open(): Promise<void> {
+    await this.launchOptions.beforeConnect?.();
     const childEnv = { ...process.env };
     delete childEnv["TUYAN_SESSION_TOKEN"];
-    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
+    const deepseekApiKey = await this.launchOptions.getDeepSeekKey?.();
+    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime, { ...(deepseekApiKey ? { deepseekApiKey } : {}), ...(this.launchOptions.deepseekCatalogPath?{deepseekCatalogPath:this.launchOptions.deepseekCatalogPath}:{}) }) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
       stdio: ["pipe", "pipe", "pipe"], env: childEnv, detached: process.platform !== "win32", windowsHide: true
     });
     this.#owned.add(child);
@@ -257,6 +259,15 @@ export class CodexConversationClient extends EventEmitter {
       throw new Error("审批决定无效");
     }
     this.respond(threadId, requestId, result, connectionNonce);
+  }
+
+  async restart(): Promise<void> {
+    if (this.#disposed) throw new Error("原生引擎已关闭");
+    if (this.#connecting) await this.#connecting;
+    const children = [...this.#owned];
+    this.#fail(new Error("AI 服务连接已更新"));
+    await Promise.all(children.map(stopOwnedProcess));
+    for (const child of children) this.#owned.delete(child);
   }
 
   dispose(): Promise<void> {

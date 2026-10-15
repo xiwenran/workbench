@@ -64,7 +64,7 @@ export async function resolveBundledCodexRuntime(options: {
 export function codexChildEnv(runtime: CodexRuntimeDescription, inherited: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(inherited)) {
-    if (/^(CODEX_|OPENAI_|CHATGPT_|AZURE_OPENAI_|TUYAN_|CONTENT_WORKBENCH_)/i.test(key) ||
+    if (/^(CODEX_|OPENAI_|DEEPSEEK_|CHATGPT_|AZURE_OPENAI_|TUYAN_|CONTENT_WORKBENCH_)/i.test(key) ||
       /SESSION.*TOKEN|TOKEN.*SESSION/i.test(key) || /^(ELECTRON_RUN_AS_NODE|NODE_OPTIONS)$/i.test(key)) continue;
     env[key] = value;
   }
@@ -82,10 +82,14 @@ export const codexAppServerArgs = ["-c", 'model_provider="openai"', "-c", 'cli_a
   "-c", 'forced_login_method="chatgpt"', "-c", "features.remote_plugin=false", "app-server", "--listen", "stdio://"];
 
 export function spawnBundledCodexAppServer(runtime: CodexRuntimeDescription, options: {
-  cwd?: string; env?: NodeJS.ProcessEnv;
+  cwd?: string; env?: NodeJS.ProcessEnv; deepseekApiKey?: string; deepseekCatalogPath?: string;
 } = {}): ChildProcessWithoutNullStreams {
-  return spawn(runtime.executablePath, codexAppServerArgs, { cwd: options.cwd,
-    env: codexChildEnv(runtime, options.env ?? process.env), stdio: ["pipe", "pipe", "pipe"],
+  const args=options.deepseekCatalogPath ? ['-c','model_provider="deepseek"','-c',`model_catalog_json=${JSON.stringify(options.deepseekCatalogPath)}`,
+    '-c','model_providers.deepseek.name="DeepSeek"','-c','model_providers.deepseek.base_url="https://api.deepseek.com/"','-c','model_providers.deepseek.wire_api="responses"',
+    '-c','model_providers.deepseek.env_key="DEEPSEEK_API_KEY"','-c','model_providers.deepseek.requires_openai_auth=false','-c','model_providers.deepseek.supports_websockets=false',
+    '-c','web_search="disabled"','-c','shell_environment_policy.set.DEEPSEEK_API_KEY=""','-c','features.remote_plugin=false','app-server','--listen','stdio://'] : codexAppServerArgs;
+  return spawn(runtime.executablePath, args, { cwd: options.cwd,
+    env: { ...codexChildEnv(runtime, options.env ?? process.env), ...(options.deepseekApiKey ? { DEEPSEEK_API_KEY: options.deepseekApiKey } : {}) }, stdio: ["pipe", "pipe", "pipe"],
     detached: process.platform !== "win32", windowsHide: true });
 }
 

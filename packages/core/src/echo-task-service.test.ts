@@ -8,16 +8,17 @@ import { EchoTaskService } from "./echo-task-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { ConversationLink, CodexThread } from "./conversation-types.js";
 
-async function fixture() {
+async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
+  const selectedModel = provider === 'deepseek' ? 'deepseek-flash' : 'gpt-6.1-sol', selectedEffort = provider === 'deepseek' ? 'high' : 'medium';
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-host-task-")));
   const home = path.join(root, "managed"); const cwd = path.join(root, "work");
   await fs.mkdir(path.join(home, "sessions"), { recursive: true }); await fs.mkdir(cwd);
-  const links: ConversationLink[] = [{ threadId: "parent", cwd, createdAt: "now" }];
+  const links: ConversationLink[] = [{ threadId: "parent", provider, cwd, createdAt: "now" }];
   const threads = new Map<string, CodexThread>();
-  const log = async (id: string, turn: string, policy = "workspace-write", model = "gpt-6.1-sol", effort = "medium") => {
+  const log = async (id: string, turn: string, policy = "workspace-write", model = selectedModel, effort = selectedEffort) => {
     const file = path.join(home, "sessions", `rollout-${id}.jsonl`);
-    await fs.writeFile(file, [{ type: "session_meta", payload: { id } }, { type: "turn_context", payload: { turn_id: turn, cwd, sandbox_policy: { type: policy }, model, effort } }].map((row) => JSON.stringify(row)).join("\n") + "\n");
-    threads.set(id, { id, cwd, path: file, environments: [{ environmentId: "local", cwd, runtimeWorkspaceRoots: [cwd] }], turns: [] });
+    await fs.writeFile(file, [{ type: "session_meta", payload: { id, model_provider: provider } }, { type: "turn_context", payload: { turn_id: turn, cwd, sandbox_policy: { type: policy }, model, effort } }].map((row) => JSON.stringify(row)).join("\n") + "\n");
+    threads.set(id, { id, cwd, modelProvider: provider, path: file, environments: [{ environmentId: "local", cwd, runtimeWorkspaceRoots: [cwd] }], turns: [] });
   };
   await log("parent", "parent-turn");
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -31,7 +32,7 @@ async function fixture() {
         await log("child", "child-turn");
         const config = params.config as { permissions?: Record<string, { filesystem: Record<string, string> }> };
         const profile = config.permissions ? Object.values(config.permissions)[0] : undefined;
-        return { thread: threads.get("child"), model: wrongModel ? "other" : "gpt-6.1-sol", reasoningEffort: "medium", approvalPolicy: "never",
+        return { thread: threads.get("child"), model: wrongModel ? "other" : selectedModel, reasoningEffort: selectedEffort, approvalPolicy: "never",
           activePermissionProfile: { id: params.permissions, extends: ":read-only" }, sandbox: profile ? { type: "workspaceWrite", writableRoots: broad ? [cwd] : Object.keys(profile.filesystem), networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: "readOnly", networkAccess: false } } as T;
       }
       if (method === "turn/start") return { turn: { id: "child-turn" } } as T;
@@ -45,7 +46,7 @@ async function fixture() {
   const service = new EchoTaskService({ home, client: client as unknown as CodexConversationClient,
     parent: async () => { if (!parentValid) throw new Error("父回合失效"); return links[0]!; },
     links: async () => structuredClone(links), save: async (link) => { const index = links.findIndex((entry) => entry.threadId === link.threadId); if (index < 0) links.push(structuredClone(link)); else links[index] = structuredClone(link); },
-    instructions: async () => ({ instructions: "固定规则", config: {} }), execution: async () => ({ model: "gpt-6.1-sol", effort: "medium" }), publish: () => {}
+    instructions: async () => ({ instructions: "固定规则", config: {} }), execution: async () => ({ model: selectedModel, effort: selectedEffort, provider }), publish: () => {}
   });
   const spawn = (files: string[] = [], id = "call") => service.spawn("parent", "parent-turn", id, "nonce", { name: "测试", message: "只完成合同", writableFiles: files });
   return { root, home, cwd, links, log, calls, service, spawn, invalidate: () => { parentValid = false; }, broaden: () => { broad = true; }, wrongModel: () => { wrongModel = true; }, external: () => { externalTool = true; }, running: () => { turnStatus = "inProgress"; } };
@@ -60,6 +61,16 @@ test("宿主默认只读，准确回读子回合与真实模型；不输出过�
   assert.equal(start.permissions, ":read-only"); assert.equal(start.approvalPolicy, "never"); assert.deepEqual(start.dynamicTools, []);
   assert.equal((start.config as Record<string, unknown>)["features.multi_agent"], false);
   await assert.rejects(f.service.read("other-parent", task.id), /不属于/);
+});
+test('DeepSeek 子任务继承服务和实际模型并保留只读、禁再次派发权限', async () => {
+  const f = await fixture('deepseek'), task = await f.spawn();
+  const result = await f.service.read('parent', task.id);
+  assert.equal(result.task.provider, 'deepseek'); assert.equal(result.task.status, 'completed');
+  assert.deepEqual(result.task.execution, { model: 'deepseek-flash', effort: 'high', evidence: 'turn_context' });
+  const start = f.calls.find(call => call.method === 'thread/start')!.params;
+  assert.equal(start.modelProvider, 'deepseek'); assert.equal(start.allowProviderModelFallback, false);
+  assert.equal(start.permissions, ':read-only'); assert.equal(start.approvalPolicy, 'never'); assert.deepEqual(start.dynamicTools, []);
+  assert.match(String(start.developerInstructions), /deepseek-flash/); assert.doesNotMatch(String(start.developerInstructions), /目标档位：Sol/);
 });
 
 test("写入收窄到指定文件，父只读及保护路径拒绝，目录权限扩大拒绝实际启动", async () => {

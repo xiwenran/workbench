@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import { artifactPaths, conversationError, toolResult, threadTitle } from "./ConversationModule.js";
@@ -11,6 +11,76 @@ import type { KnowledgePreparationHandoff } from "../../lib/conversation-api.js"
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
+
+beforeEach(context => { context.mock.method(codexAccountApi, "subscribe", () => () => {}); });
+
+test("新聊天目录选择保留未发送内容，取消和登记失败不改目标，已有会话草稿隔离", async () => {
+  const original = { ...conversationApi }, subscribe = codexAccountApi.subscribe;
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
+  conversationApi.savePreferences = async value => value;
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] });
+  conversationApi.list = async () => ({ threads: [{ id: "existing", cwd: "/one", name: "已有草稿" }], nextCursor: null });
+  conversationApi.clientState = async () => ({ "new:/one": { draft: "新聊天草稿", controls: { effort: "high" }, attachments: [{ type: "mention", path: "/one/a.txt", name: "a.txt" }] }, existing: { draft: "旧会话草稿", attachments: [{ type: "mention", path: "/one/b.txt", name: "b.txt" }] } });
+  conversationApi.saveClientState = async () => ({});
+  conversationApi.readPage = async id => ({ thread: { id, cwd: "/one" }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  let receive: Parameters<typeof conversationApi.events>[1] | undefined;
+  conversationApi.events = (_id, callback) => { receive = callback; return () => {}; };
+  codexAccountApi.subscribe = () => () => {};
+  let starts = 0; conversationApi.start = async () => { starts++; throw new Error("本例不发送"); };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  const storage = new Map([["tuyan.conversation.panelWidth", "620"]]);
+  Object.defineProperty(window, "localStorage", { value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  let selection: string | null = null; let fail = false;
+  const render = async () => act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/one" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" onAddWorkspaceDirectory={async () => { if (fail) throw new Error("登记失败"); return selection; }} />));
+  const click = async (selector: string) => act(async () => { const button = host.querySelector(selector) as HTMLButtonElement; assert.ok(button, selector); button.click(); });
+  const pick = async () => { await click(".conversation__cwd-trigger"); const button = [...host.querySelectorAll<HTMLButtonElement>(".conversation__cwd-menu > button")].find(node => node.textContent === "选择新文件夹…"); assert.ok(button); await act(async () => button.click()); };
+  try {
+    await render(); assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "新聊天草稿");
+    const main = host.querySelector(".conversation__main") as HTMLElement;
+    let measuredWidth = 1400;
+    main.getBoundingClientRect = () => ({ width: measuredWidth } as DOMRect);
+    await act(async () => window.dispatchEvent(new window.Event("resize")));
+    assert.equal(main.style.getPropertyValue("--conversation-panel-width"), "620px", "恢复本机上次宽度");
+    assert.match(main.className, /conversation__main--split/);
+    measuredWidth = 900; await act(async () => window.dispatchEvent(new window.Event("resize")));
+    assert.equal(main.style.getPropertyValue("--conversation-panel-width"), "380px", "主聊天至少保留520px");
+    measuredWidth = 700; await act(async () => window.dispatchEvent(new window.Event("resize")));
+    assert.doesNotMatch(main.className, /conversation__main--split/, "窄窗切换覆盖栏");
+    await click('[aria-label="新聊天"]'); await click('[aria-label="新聊天"]');
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "新聊天草稿"); assert.match(host.querySelector(".conversation__composer")!.textContent!, /a.txt/);
+    await click(".conversation__cwd-trigger");
+    await act(async () => host.dispatchEvent(new window.Event("mousedown", { bubbles: true })));
+    assert.equal(host.querySelector(".conversation__cwd-menu"), null);
+    await click(".conversation__cwd-trigger");
+    await act(async () => { const event = new window.Event("keydown", { bubbles: true }); Object.defineProperty(event, "key", { value: "Escape" }); document.dispatchEvent(event); });
+    assert.equal(host.querySelector(".conversation__cwd-menu"), null);
+    await pick(); assert.equal(host.querySelector(".conversation__cwd-trigger")!.getAttribute("title"), "/one");
+    await click(".conversation__cwd-trigger"); fail = true; await pick(); assert.match(host.textContent!, /文件夹未登记：登记失败/);
+    assert.equal(host.querySelector(".conversation__cwd-trigger")!.getAttribute("title"), "/one");
+    await click(".conversation__cwd-trigger"); fail = false; selection = "/two"; await pick();
+    assert.equal(host.querySelector(".conversation__cwd-trigger")!.getAttribute("title"), "/two");
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "新聊天草稿"); assert.match(host.querySelector(".conversation__composer")!.textContent!, /a.txt/);
+    await click(".conversation__nav-thread-main"); assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "旧会话草稿");
+    assert.match(host.querySelector(".conversation__composer")!.textContent!, /b.txt/); assert.doesNotMatch(host.querySelector(".conversation__composer")!.textContent!, /a.txt/);
+    const messages = host.querySelector(".conversation__messages") as HTMLElement;
+    Object.defineProperties(messages, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 400 }, scrollTop: { configurable: true, writable: true, value: 0 } });
+    await act(async () => messages.dispatchEvent(new window.Event("scroll", { bubbles: true })));
+    await act(async () => receive?.({ method: "item/agentMessage/delta", params: { threadId: "existing", turnId: "live", itemId: "answer", delta: "最新回复" } }));
+    assert.equal(messages.scrollTop, 0, "上翻时流式回复不拉回");
+    await click(".conversation__latest"); assert.equal(messages.scrollTop, 1000);
+    await act(async () => receive?.({ method: "item/agentMessage/delta", params: { threadId: "existing", turnId: "live", itemId: "answer", delta: "继续回复" } }));
+    assert.equal(messages.scrollTop, 1000);
+    await click('[aria-label="新聊天"]'); assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "新聊天草稿");
+    assert.equal(host.querySelector('.conversation__cwd-trigger')!.getAttribute('title'),'/two');
+    assert.match(host.querySelector('.conversation__composer')!.textContent!,/a.txt/);
+    assert.equal(starts, 0, "目录与草稿操作均未创建线程");
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); codexAccountApi.subscribe = subscribe; }
+});
 
 test("搜索下方的新聊天入口取消旧会话读取并隔离迟到结果", async () => {
   const original = { ...conversationApi }, accountSubscribe = codexAccountApi.subscribe;
@@ -452,20 +522,26 @@ test("侧栏先加载全局最近会话，展开目录时才加载该目录", as
     const recentTitle = nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement;
     assert.equal(recentTitle.title, longPreview);
     assert.equal(recentTitle.textContent, threadTitle({ id: "recent", preview: longPreview }));
-    await act(async () => (nav.querySelector('button[title="置顶"]') as HTMLButtonElement).click());
+    const selectRowMenu = async (row: Element, label: string) => {
+      Object.defineProperties(window, { innerWidth: { configurable: true, value: 1280 }, innerHeight: { configurable: true, value: 800 } });
+      await act(async () => row.dispatchEvent(new window.Event("contextmenu", { bubbles: true, cancelable: true })));
+      const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === label);
+      assert.ok(item, label); await act(async () => item.click());
+    };
+    await selectRowMenu(recentTitle.closest(".conversation__nav-thread")!, "置顶");
     const pinnedTitle = nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement;
     assert.equal(pinnedTitle.textContent, threadTitle({ id: "recent", preview: longPreview }));
     assert.equal(pinnedTitle.title, longPreview);
     assert.equal(savedPreferences.at(-1)?.pinnedThreads[0]?.title, longPreview.slice(0, 160));
-    await act(async () => (nav.querySelector('button[title="取消置顶"]') as HTMLButtonElement).click());
+    await selectRowMenu(pinnedTitle.closest(".conversation__nav-thread")!, "取消置顶");
     assert.match(nav.textContent ?? "", /项目/);
     const load = Array.from(nav.querySelectorAll("button")).find((button) => button.textContent === "加载此目录会话");
     assert.ok(load);
     await act(async () => load.click());
     assert.deepEqual(calls, [undefined, "/workspace/project"]);
     assert.match(nav.textContent ?? "", /目录内会话/);
-    const pin = nav.querySelector('button[aria-label="置顶目录内会话"]') as HTMLButtonElement;
-    await act(async () => pin.click());
+    const directoryRow = [...nav.querySelectorAll(".conversation__nav-thread")].find(row => row.textContent === "目录内会话");
+    assert.ok(directoryRow); await selectRowMenu(directoryRow, "置顶");
     assert.deepEqual(savedPreferences.at(-1)?.pinnedThreads, [{ id: "directory-thread", title: "目录内会话", cwd: "/workspace/project" }]);
     const toggle = nav.querySelector(".conversation__nav-project-toggle") as HTMLButtonElement;
     await act(async () => toggle.click());
@@ -574,7 +650,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => onEvent?.({ method: "conversation/connectionLost", connectionNonce: "new", params: { threadId: thread.id, connectionNonce: "new" } }));
     assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 0);
     assert.equal(reads, 0);
-    assert.equal((host.querySelector(".conversation__composer-footer button") as HTMLButtonElement).disabled, true);
+    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, true);
     const stop = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "停止");
     assert.ok(stop);
     assert.equal((stop as HTMLButtonElement).disabled, false);

@@ -6,6 +6,31 @@ import { conversationApi } from "../lib/conversation-api.js";
 import { ConversationSubtaskViewer } from "./ConversationSubtaskViewer.js";
 import type { ConversationPageResult } from "@core/conversation-types.js";
 
+test("子任务拖动和键盘宽度有边界，卸载释放捕获且保持只读", async () => {
+  const original = { ...conversationApi };
+  conversationApi.readPage = async () => ({ thread: { id: "child", parentThreadId: "parent" }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  conversationApi.events = () => () => {};
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, Event: window.Event, IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div"); document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const widths: number[] = []; let captured = false; let released = 0;
+  try {
+    await act(async () => root.render(<ConversationSubtaskViewer childId="child" parentId="parent" width={400} maxWidth={600} onResize={value => widths.push(value)} onClose={() => {}} />));
+    const handle = host.querySelector('[role="separator"]') as HTMLElement;
+    assert.ok(handle); assert.equal(handle.getAttribute("aria-valuenow"), "400");
+    Object.assign(handle, { setPointerCapture: () => { captured = true; }, hasPointerCapture: () => captured, releasePointerCapture: () => { captured = false; released++; } });
+    const dispatch = async (type: string, fields: Record<string, unknown>) => act(async () => { const event = new window.Event(type, { bubbles: true, cancelable: true }); for (const [key, value] of Object.entries(fields)) Object.defineProperty(event, key, { value }); handle.dispatchEvent(event); });
+    await dispatch("keydown", { key: "ArrowLeft" }); await dispatch("keydown", { key: "Home" }); await dispatch("keydown", { key: "End" });
+    assert.deepEqual(widths, [420, 320, 600]);
+    await dispatch("pointerdown", { button: 0, pointerId: 1, clientX: 500 }); assert.equal(captured, true);
+    await dispatch("pointermove", { pointerId: 1, clientX: -500 }); await dispatch("pointermove", { pointerId: 1, clientX: 1500 });
+    assert.deepEqual(widths.slice(-2), [600, 320]);
+    assert.equal(host.querySelector("textarea,input,select"), null);
+    await act(async () => root.unmount()); assert.equal(released, 1);
+  } finally { Object.assign(conversationApi, original); }
+});
+
 test("子任务按需页只读、归属拒绝、分页刷新重试和切换迟到隔离", async () => {
   const original = { ...conversationApi };
   const { window } = parseHTML("<html><body></body></html>");

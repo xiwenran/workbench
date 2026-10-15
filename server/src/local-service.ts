@@ -49,6 +49,9 @@ import { LarkConnectionService } from "../../packages/core/src/lark-connection-s
 import { createLarkRouter } from "./routes/lark.js";
 import { WechatService } from "../../packages/core/src/wechat-service.js";
 import { createWechatRouter } from "./routes/wechat.js";
+import { AiProviderService, deepseekCatalogPath, type ProviderKeyVault } from '../../packages/core/src/ai-provider-service.js';
+import { ProviderConversationClient } from '../../packages/core/src/provider-conversation-client.js';
+import { createAiProvidersRouter } from './routes/ai-providers.js';
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -58,6 +61,7 @@ export interface LocalServiceOptions {
   port?: number;
   sessionToken?: string;
   managedCodex?: { resourceRoot: string; codexHome: string };
+  providerVault?: ProviderKeyVault;
 }
 
 /** 源码测试采用模块固定路径；桌面开发与安装版均采用构建后的资源目录。 */
@@ -70,8 +74,10 @@ export function echoAdapterSourcePath(resourceRoot?: string): string {
 export async function startLocalService(options: LocalServiceOptions) {
   const authorization = { port: options.port ?? 3722, sessionToken: options.sessionToken ?? randomBytes(32).toString("hex") };
   let client: CodexConversationClient | undefined;
+  let conversationClient: CodexConversationClient | undefined;
   let account: CodexAccountService | undefined;
   let nativeWorkflow: CodexNativeWorkflow | undefined;
+  let aiProviders: AiProviderService | undefined;
   let conversations!: ConversationService;
   let knowledgeIngest!: KnowledgeIngestService;
   let knowledgeIntake!: KnowledgeIntakeService;
@@ -98,27 +104,34 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
       const runtime = await resolveBundledCodexRuntime(options.managedCodex);
       client = new CodexConversationClient(runtime);
+      const deepseek = new CodexConversationClient(runtime,{deepseekCatalogPath:deepseekCatalogPath(options.appDataDir),
+        beforeConnect:async()=>{await client!.connect();await aiProviders!.prepare();},getDeepSeekKey:()=>options.providerVault?.read()??Promise.resolve(null)});
+      conversationClient = new ProviderConversationClient(client,deepseek);
       account = new CodexAccountService(client, options.appDataDir, {
         getImageCapability: () => nativeWorkflow?.imageCapability ?? "unverified"
       });
       runtimeAvailable = true;
+      aiProviders = new AiProviderService({ appDataDir: options.appDataDir, client:deepseek, account, vault: options.providerVault,
+        busy: () => Boolean(conversations?.hasActiveWork() || nativeWorkflow?.hasActiveWork()) });
     } catch {
       // 明确失败客户端确保任何 managed 工作流都不会落到 PATH 旧 CLI。
       class UnavailableClient extends CodexConversationClient {
         override async connect(): Promise<void> { throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" }); }
       }
       client = new UnavailableClient();
+      conversationClient = client;
     }
     const cwd = path.join(options.appDataDir, "codex-workflows");
     await fs.mkdir(cwd, { recursive: true });
-    nativeWorkflow = new CodexNativeWorkflow({ client, cwd, generatedRoots: [cwd],
+    nativeWorkflow = new CodexNativeWorkflow({ client: conversationClient!, cwd, generatedRoots: [cwd],
       echoRules: echoRulePackages, echoHooks,
       onImageCapabilityChanged: () => account?.notifyImageCapabilityChanged(),
       onThreadStarted: async (link, started) => { await conversations.registerWorkflowThread(link, started); },
       onTurnStarted: (input, started) => conversations.registerWorkflowTurn(input, started),
-      getExecutionConfig: async () => {
+      getProviderConfig: provider => aiProviders?.config(provider) ?? Promise.resolve({}),
+      getExecutionConfig: async (kind) => {
         if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
-        return account.getExecutionConfig();
+        return aiProviders ? aiProviders.execution(undefined, kind === 'image' ? 'openai' : await aiProviders.defaultProvider()) : account.getExecutionConfig();
       } });
   }
   // ── 初始化 WorkbenchService ────────────────────────────────────────────
@@ -160,15 +173,20 @@ export async function startLocalService(options: LocalServiceOptions) {
       ...directories.filter((directory) => directory.status === "available").map((directory) => ({ id: `directory:${directory.cwd}`, name: directory.name, path: directory.cwd, kind: "directory" as const }))
     ];
   } });
-  conversations = new ConversationService(options.appDataDir, client, svc, options.managedCodex ? {
-    syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks, getExecutionConfig: async (override) => {
+  conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
+    syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks,
+    getDefaultProvider: () => aiProviders?.defaultProvider() ?? Promise.resolve('openai'),
+    providerConfig: provider => aiProviders?.config(provider) ?? Promise.resolve({}),
+    getExecutionConfig: async (override, provider = 'openai') => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
-      return account.getExecutionConfig(override);
+      return aiProviders ? aiProviders.execution(override, provider) : account.getExecutionConfig(override);
     }
   } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection });
   if (options.managedCodex && runtimeAvailable) {
     const defaults = await Promise.allSettled([echoRulePackages.ensureDefault(), echoHooks!.ensureDefault()]);
     for (const result of defaults) if (result.status === "rejected") console.error("图言默认任务规则准备失败：", result.reason instanceof Error ? result.reason.message : String(result.reason));
+    try { await echoHooks!.prepareProviderAdapter(); }
+    catch (cause) { console.error('图言任务检查适配准备失败：', cause instanceof Error ? cause.message : String(cause)); }
   }
   const wechat = new WechatService(options.appDataDir, conversations, options.managedCodex && runtimeAvailable
     ? path.join(options.managedCodex.resourceRoot, "wechat/worker.mjs") : undefined);
@@ -241,6 +259,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createLarkRouter(larkConnection, authorization));
   api.route("/", createWechatRouter(wechat, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
+  api.route('/', createAiProvidersRouter(aiProviders, authorization));
 
   app.route("/api", api);
 
@@ -306,7 +325,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     await nativeWorkflow?.dispose();
     account?.dispose();
     await conversations.dispose();
-    await client?.dispose();
+    await (conversationClient??client)?.dispose();
     await svc.dispose();
     throw error;
   }
@@ -332,7 +351,7 @@ export async function startLocalService(options: LocalServiceOptions) {
         await larkConnection.dispose();
         account?.dispose();
         await conversations.dispose();
-        await client?.dispose();
+        await (conversationClient??client)?.dispose();
         await closed;
         await svc.dispose();
       })();

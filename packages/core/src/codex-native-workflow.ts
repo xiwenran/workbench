@@ -6,6 +6,7 @@ import type { CodexThread, ConversationEvent, WorkflowThreadRegistration } from 
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookPackageManager } from "./echo-hook-package.js";
 import type { ChatProvider, ImageProvider, ImageGenerateResult } from "./types.js";
+import { ProviderConversationClient } from './provider-conversation-client.js';
 
 export interface NativeWorkflowClient {
   request<T>(method: string, params?: object, timeoutMs?: number): Promise<T>;
@@ -18,11 +19,12 @@ export interface NativeWorkflowThreadLink extends WorkflowThreadRegistration { c
 export type NativeWorkflowScopeReader = () => NativeWorkflowScope;
 export interface CodexNativeWorkflowOptions {
   client: NativeWorkflowClient;
-  getExecutionConfig(): Promise<{ model: string; effort: string }>;
+  getExecutionConfig(kind?: 'text' | 'image'): Promise<{ model: string; effort: string; provider?: import('./ai-provider-types.js').AiProviderId }>;
+  getProviderConfig?: (provider: import('./ai-provider-types.js').AiProviderId) => Promise<Record<string, unknown>>;
   cwd: string;
   generatedRoots: string[];
   timeoutMs?: number;
-  echoHooks?: Pick<EchoHookPackageManager, "configForNew">;
+  echoHooks?: Pick<EchoHookPackageManager, "configForNew"> & Partial<Pick<EchoHookPackageManager, "configForProviderNew">>;
   echoRules?: Pick<EchoRulePackageManager, "instructionsForNew">;
   onThreadStarted?(link: NativeWorkflowThreadLink, started: { thread: CodexThread; model: string; reasoningEffort: string }): Promise<void> | void;
   onTurnStarted?(input: { threadId: string; turnId: string }, started: { id: string; status: string }): Promise<void> | void;
@@ -45,6 +47,8 @@ export class CodexNativeWorkflow {
   imageCapability: "unverified" | "supported" | "unsupported" = "unverified";
   #active = new Map<string, { turnId?: string; cancel: (error: Error) => void }>();
   #disposed = false;
+  #starting = 0;
+  hasActiveWork() { return this.#starting > 0 || this.#active.size > 0; }
   constructor(readonly options: CodexNativeWorkflowOptions) {}
 
   #setImageCapability(capability: CodexNativeWorkflow["imageCapability"]): void {
@@ -54,20 +58,31 @@ export class CodexNativeWorkflow {
   }
 
   async #run(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
+    ++this.#starting;
+    try { return await this.#runConfigured(prompt, kind, scope); } finally { --this.#starting; }
+  }
+  async #runConfigured(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
     if (this.#disposed) throw new Error("原生工作流已关闭");
-    const config = await this.options.getExecutionConfig();
+    const config = await this.options.getExecutionConfig(kind);
+    const run=()=>this.#runNative(prompt,kind,scope,config);
+    return this.options.client instanceof ProviderConversationClient?this.options.client.run(config.provider??'openai',run):run();
+  }
+  async #runNative(prompt:string,kind:'text'|'image',scope:NativeWorkflowScope,config:{model:string;effort:string;provider?:import('./ai-provider-types.js').AiProviderId}):Promise<Item[]>{
+    const provider = config.provider ?? 'openai';
+    if(kind === 'image' && provider !== 'openai') throw new Error('生成图片需要连接 OpenAI 出图服务。');
+    const providerConfig = await this.options.getProviderConfig?.(provider);
     const echo = await this.options.echoRules?.instructionsForNew();
-    const hooks = await this.options.echoHooks?.configForNew(this.options.cwd);
+    const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, this.options.cwd) : this.options.echoHooks?.configForNew(this.options.cwd));
     const started = await this.options.client.request<{ thread: CodexThread; model: string; reasoningEffort: string }>("thread/start", {
       ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
-      config: { model_reasoning_effort: config.effort, ...hooks?.config, "features.multi_agent": false, "features.multi_agent_v2": false },
-      model: config.model, cwd: this.options.cwd, approvalPolicy: "never", sandbox: "read-only"
+      config: { ...providerConfig, model_reasoning_effort: config.effort, ...hooks?.config, "features.multi_agent": false, "features.multi_agent_v2": false },
+      model: config.model, modelProvider: provider, cwd: this.options.cwd, approvalPolicy: "never", sandbox: "read-only"
     });
     const { thread } = started;
     if (!thread?.id) throw new Error("Codex 未返回工作流线程");
     if (started.model !== config.model || started.reasoningEffort !== config.effort) throw new Error("工作流实际模型与已确认配置不一致");
     const threadId = thread.id;
-    await this.options.onThreadStarted?.({ threadId, taskId: scope.taskId ?? randomUUID(), kind,
+    await this.options.onThreadStarted?.({ threadId, provider, taskId: scope.taskId ?? randomUUID(), kind,
       execution: { model: started.model, effort: started.reasoningEffort },
       ...(echo ? { echo: echo.binding } : {}), ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
       ...(scope.projectId ? { projectId: scope.projectId } : {}), cwd: this.options.cwd }, started);

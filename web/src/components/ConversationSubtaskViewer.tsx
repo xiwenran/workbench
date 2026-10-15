@@ -5,7 +5,10 @@ import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntrie
 import { verifiedSubtask } from "../lib/conversation-subtasks.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 
-export function ConversationSubtaskViewer({ childId, parentId, parentCwd, onOpen, onClose }: { childId: string; parentId: string; parentCwd?: string; onOpen?: (id: string) => void; onClose: () => void }) {
+export function ConversationSubtaskViewer({ childId, parentId, parentCwd, onOpen, onClose, width = 400, maxWidth = 720, onResize }: { childId: string; parentId: string; parentCwd?: string; onOpen?: (id: string) => void; onClose: () => void; width?: number; maxWidth?: number; onResize?: (width: number) => void }) {
+  const drag = useRef<{ node: HTMLElement; pointerId: number; start: number; width: number } | null>(null);
+  const resize = (next: number) => onResize?.(Math.max(320, Math.min(maxWidth, next)));
+  useEffect(() => () => { const current = drag.current; if (current?.node.hasPointerCapture?.(current.pointerId)) current.node.releasePointerCapture(current.pointerId); drag.current = null; }, []);
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -71,6 +74,12 @@ export function ConversationSubtaskViewer({ childId, parentId, parentCwd, onOpen
   }, [childId, parentId]);
   const entries = timelineEntries(turns, live);
   return <aside className="conversation__preview conversation__subtask-viewer" aria-label="只读子任务详情">
+    {onResize && <div className="conversation__panel-resize" role="separator" tabIndex={0} aria-label="调整子任务详情宽度" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={maxWidth} aria-valuenow={Math.round(width)}
+      onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); drag.current = { node: event.currentTarget, pointerId: event.pointerId, start: event.clientX, width }; }}
+      onPointerMove={event => { const current = drag.current; if (current?.pointerId === event.pointerId) resize(current.width + current.start - event.clientX); }}
+      onPointerUp={event => { if (drag.current?.pointerId === event.pointerId) { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); drag.current = null; } }}
+      onLostPointerCapture={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+      onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); resize(event.key === "Home" ? 320 : event.key === "End" ? maxWidth : width + (event.key === "ArrowLeft" ? 20 : -20)); } }} />}
     <header><strong>{name || `子任务 ${childId.slice(0, 8)}`}</strong><button type="button" onClick={onClose}>关闭</button></header>
     <p className="conversation__load-state">只读 · 截至本次读取{readAt ? ` ${readAt}` : ""}，{connected ? "实时更新已连接。" : "状态可能继续变化。"}</p>
     <button className="conversation__timeline-more" type="button" disabled={busy} onClick={() => void read()}>刷新子任务</button>

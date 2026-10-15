@@ -33,7 +33,7 @@ export class EchoHookPackageError extends Error {
 type Owned = { sha256: string; event: string; index: number; definitionSha256: string; command: string };
 type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[] };
 type Check = { id: string; event: string; script: string; matcher?: string };
-type Manifest = { adapterVersion: 1 | 2; engineVersion: "0.160.0"; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[] };
+type Manifest = { adapterVersion: 1 | 2; engineVersion: "0.160.0"; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[]; derivedFrom?: string };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const queues = new Map<string, Promise<unknown>>();
@@ -181,6 +181,7 @@ export class EchoHookPackageManager {
   readonly managedHome: string;
   readonly settingsPath: string;
   #initializationError: Error | null = null;
+  #providerAdapter?: { selected: string; binding: EchoHookBinding };
   constructor(private options: EchoHookPackageOptions) {
     for (const target of [options.appDataDir, options.adapterSourcePath, ...(options.sourceRoot ? [options.sourceRoot] : [])]) {
       if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes("\0")) throw new EchoHookPackageError("必须使用规范绝对路径");
@@ -375,6 +376,41 @@ export class EchoHookPackageManager {
     const settings = await this.#settings();
     const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: (await this.#package(settings.selectedSha256)).adapterVersion, engineVersion: "0.160.0" } : undefined;
     return this.configForBinding(binding, cwd);
+  }
+  /** Startup-only adapter: preserve the selected rules and all prior bindings. */
+  prepareProviderAdapter(): Promise<void> { return this.#serial(async () => {
+    this.#providerAdapter = undefined;
+    const settings = await this.#settings();
+    if (!settings.enabled || !settings.selectedSha256) return;
+    const selected = settings.selectedSha256, original = await this.#package(selected);
+    const runner = await read(this.options.adapterSourcePath);
+    let sha = selected;
+    if (original.files['runner.py'] !== hash(runner)) {
+      const bytes: Record<string, Buffer> = {};
+      for (const relative of Object.keys(original.files)) bytes[relative] = relative === 'runner.py' ? runner : await read(path.join(this.root, selected, relative));
+      const manifest: Manifest = { ...original, derivedFrom: selected, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])) };
+      const raw = Buffer.from(JSON.stringify(manifest, null, 2)); sha = hash(raw);
+      const directory = path.join(this.root, sha); await safePath(directory, true);
+      if (!await optional(path.join(directory, 'manifest.json'))) {
+        for (const [relative, value] of Object.entries(bytes)) {
+          const target = path.join(directory, relative); await safePath(target, true); await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+          const existing = await optional(target);
+          if (existing && !existing.equals(value)) throw new Error('不可变运行包冲突');
+          if (!existing) await fs.writeFile(target, value, { flag: 'wx', mode: relative === 'bin/python3' || relative.startsWith('adapted/') && relative.endsWith('.sh') ? 0o500 : 0o400 });
+        }
+        await fs.writeFile(path.join(directory, 'manifest.json'), raw, { flag: 'wx', mode: 0o400 });
+      }
+      await this.#package(sha); await this.#register(sha, settings); await this.#save(settings);
+    }
+    this.#providerAdapter = { selected, binding: { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: '0.160.0' } };
+  }); }
+  async configForProviderNew(provider: 'openai' | 'deepseek', cwd: string) {
+    if (provider === 'openai') return this.configForNew(cwd);
+    if (this.#initializationError) throw this.#initializationError;
+    const settings = await this.#settings();
+    if (!settings.enabled || !settings.selectedSha256) return this.configForBinding(undefined, cwd);
+    if (!this.#providerAdapter || this.#providerAdapter.selected !== settings.selectedSha256) throw new Error('任务检查适配尚未准备，请重新打开图言。');
+    return this.configForBinding(this.#providerAdapter.binding, cwd);
   }
   async validateBinding(binding: EchoHookBinding, cwd: string): Promise<void> {
     if (![1, 2].includes(binding.adapterVersion) || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");

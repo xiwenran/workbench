@@ -90,6 +90,10 @@ def managed_execution_context(app_data, event, rows, sha):
     link = matched[0]
     context = next((row.get("payload", {}) for row in reversed(rows) if row.get("type") == "turn_context"), {})
     if not link.get("hostTask"):
+        if link.get("workflowExecution"):
+            native = next((row.get("payload", {}) for row in rows if row.get("type") == "session_meta"), {})
+            if link.get("provider", "openai") not in ("openai", "deepseek") or native.get("model_provider", "openai") != link.get("provider", "openai") or link.get("workflowKind") == "image" and link.get("provider", "openai") != "openai":
+                raise ValueError("controlled workflow provider mismatch")
         return workflow_context(app_data, link, event, context, sha) if link.get("workflowExecution") else None
     task = link["hostTask"]
     if not isinstance(task, dict):
@@ -109,7 +113,12 @@ def managed_execution_context(app_data, event, rows, sha):
         raise ValueError("host task cwd mismatch")
     if not isinstance(event.get("turn_id"), str) or not event["turn_id"]:
         raise ValueError("host tool turn identity missing")
-    if context.get("turn_id") != task["turnId"] or event["turn_id"] != task["turnId"] or task.get("model") != "gpt-6.1-sol" or task.get("effort") != "medium" or context.get("model") != task["model"] or context.get("effort") != task["effort"]:
+    provider = task.get("provider", "openai")
+    native = next((row.get("payload", {}) for row in rows if row.get("type") == "session_meta"), {})
+    if provider not in ("openai", "deepseek") or link.get("provider", "openai") != provider or parent[0].get("provider", "openai") != provider or native.get("model_provider", "openai") != provider:
+        raise ValueError("host task provider mismatch")
+    supported = (task.get("model") == "gpt-6.1-sol" and task.get("effort") == "medium") if provider == "openai" else (task.get("model") in ("deepseek-flash", "deepseek-v4-pro") and task.get("effort") in ("low", "high", "max"))
+    if context.get("turn_id") != task["turnId"] or event["turn_id"] != task["turnId"] or not supported or context.get("model") != task["model"] or context.get("effort") != task["effort"]:
         raise ValueError("host task actual execution mismatch")
     policy = context.get("sandbox_policy", {})
     if context.get("approval_policy") != "never":
@@ -219,7 +228,7 @@ def main():
             if part.is_symlink():
                 raise ValueError("state symlink rejected")
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "PRETOOL_", "STOP_", "CROSS_PROJECT_", "LANG_DRIFT_", "BASH_FUNC_", "PYTHON")) and k not in ("BASH_ENV", "ENV", "CDPATH", "SHELLOPTS", "BASHOPTS")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "PRETOOL_", "STOP_", "CROSS_PROJECT_", "LANG_DRIFT_", "BASH_FUNC_", "PYTHON")) and k not in ("BASH_ENV", "ENV", "CDPATH", "SHELLOPTS", "BASHOPTS", "DEEPSEEK_API_KEY")}
     env.update(CODEX="1", PWD=str(cwd), TMPDIR=str(state / "tmp"), ECHO_RUNTIME_STATE_ROOT=str(state), ECHO_WRITE_AUTH_DIR=str(state / "auth"), ECHO_CORRECTION_STATE_DIR=str(state / "correction-log"), ECHO_SOURCE_DEDUPE_DIR=str(state / "source-dedupe"), STOP_CLOSEOUT_DEDUPE_DIR=str(state / "closeout-dedupe"), ECHO_AUDIT_ROOT=str(state / "audit"), ECHO_ACTIVE_CHECK=check_id)
     env["PATH"] = str(root / "bin") + os.pathsep + env.get("PATH", "")
     bash = shutil.which("bash")

@@ -9,15 +9,45 @@ const OUTPUT_PREVIEW = 800;
 // Raw HTML stays text. Images keep using the authenticated media/preview path.
 const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true }).disable("image");
 const validateMarkdownLink = markdown.validateLink.bind(markdown);
+function localFilePath(value: string): boolean {
+  try { value = decodeURIComponent(value); } catch { return false; }
+  return !/[\u0000-\u001f\u007f]/.test(value) && !value.startsWith("//") &&
+    (/^\/(?!\/)/.test(value) || /^[A-Za-z]:[\\/]/.test(value)) &&
+    !value.split(/[\\/]/).includes("..");
+}
 // External links reuse the desktop document handler; local paths stay text.
-markdown.validateLink = (url) => /^https?:\/\//i.test(url) && validateMarkdownLink(url);
-markdown.renderer.rules.link_open = (tokens, index, options, _env, self) => {
+markdown.validateLink = (url) => localFilePath(url) || /^https?:\/\//i.test(url) && validateMarkdownLink(url);
+markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
+  const href = tokens[index].attrGet("href") ?? "";
+  if (localFilePath(href)) return env?.fileLinks ? `<button type="button" class="conversation__file-link" data-file-path="${markdown.utils.escapeHtml(decodeURIComponent(href))}">` : "<span>";
   tokens[index].attrSet("target", "_blank");
   tokens[index].attrSet("rel", "noopener noreferrer");
   return self.renderToken(tokens, index, options);
 };
+markdown.renderer.rules.link_close = (tokens, index, options, env, self) => {
+  for (let previous = index - 1; previous >= 0; previous--) {
+    if (tokens[previous].type === "link_open") return localFilePath(tokens[previous].attrGet("href") ?? "") ? env?.fileLinks ? "</button>" : "</span>" : self.renderToken(tokens, index, options);
+  }
+  return self.renderToken(tokens, index, options);
+};
+markdown.renderer.rules.fence = (tokens, index) => {
+  const token = tokens[index];
+  const language = token.info.trim().split(/\s+/, 1)[0] || "代码";
+  return `<div class="conversation__code"><div class="conversation__code-toolbar"><span>${markdown.utils.escapeHtml(language)}</span><button type="button" data-copy-code>复制代码</button></div><pre><code>${markdown.utils.escapeHtml(token.content)}</code></pre></div>`;
+};
+markdown.renderer.rules.list_item_open = (tokens, index, options, _env, self) => {
+  const inline = tokens[index + 2];
+  const marker = inline?.type === "inline" && /^\[([ xX])\] /.exec(inline.content);
+  if (!marker || inline.children?.[0]?.type !== "text") return self.renderToken(tokens, index, options);
+  inline.children[0].content = inline.children[0].content.slice(4);
+  return `<li class="conversation__task-item"><input type="checkbox" disabled aria-label="${marker[1] === " " ? "未完成" : "已完成"}"${marker[1] === " " ? "" : " checked"}>`;
+};
 
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
+function errorText(value: unknown): string { return typeof value === "string" ? value : value && typeof value === "object" ? text((value as Record<string, unknown>).message) : ""; }
+function failureReason(item: TimelineItem): string {
+  return [errorText(item.error), errorText(item.failure), text(item.statusMessage)].filter(Boolean).join(" · ");
+}
 function activitySummary(value: string): string {
   let summary = value;
   try {
@@ -33,13 +63,10 @@ function reportedFailure(item: TimelineItem): boolean {
   const result = item.result && typeof item.result === "object" ? item.result as Record<string, unknown> : {};
   return item.success === false || item.isError === true || result.isError === true || result.success === false;
 }
-function routineCheck(entry: TimelineEntry): boolean {
-  return entry.item.type === "hookRun" && !needsAttention(entry.item);
-}
 function needsAttention(item: TimelineItem): boolean {
   return ["failed", "blocked", "declined", "error", "waitingForApproval", "waitingForUserInput"].includes(text(item.status)) || Boolean(item.failure || item.error) || reportedFailure(item) || typeof item.exitCode === "number" && item.exitCode !== 0;
 }
-const activity = (entry: TimelineEntry) => ["commandExecution", "mcpToolCall", "dynamicToolCall", "fileChange"].includes(entry.item.type);
+const activity = (entry: TimelineEntry) => ["commandExecution", "mcpToolCall", "dynamicToolCall", "fileChange", "collabAgentToolCall", "collabToolCall", "subAgentActivity", "imageGeneration", "imageView"].includes(entry.item.type);
 function status(item: TimelineItem): string {
   if (item.type === "hookPrompt") return "";
   const value = text(item.status) || (item.failure || item.error ? "failed" : "");
@@ -58,7 +85,7 @@ function label(item: TimelineItem): string {
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
     reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "操作检查", hookPrompt: "操作提示", contextCompaction: "压缩上下文"
   };
-  return labels[item.type] ?? "任务进度";
+  return labels[item.type] ?? `任务进度 · ${item.type}`;
 }
 function title(item: TimelineItem): string {
   switch (item.type) {
@@ -95,23 +122,36 @@ function title(item: TimelineItem): string {
   }
 }
 
-function TruncatedText({ value, output = false, partial = false, prose = false }: { value: string; output?: boolean; partial?: boolean; prose?: boolean }) {
+function TruncatedText({ value, output = false, partial = false, prose = false, onFileLink, outputLabel = '结果' }: { value: string; output?: boolean; partial?: boolean; prose?: boolean; onFileLink?: (path: string) => void; outputLabel?: string }) {
   const [expanded, setExpanded] = useState(false);
+  const [copyState, setCopyState] = useState("");
   const limit = output ? OUTPUT_PREVIEW : TEXT_PREVIEW;
   const long = value.length > limit;
   const shown = long && !expanded ? value.slice(0, limit) : value;
-  const html = useMemo(() => prose ? markdown.render(shown) : "", [prose, shown]);
-  return <div className="conversation__timeline-text">
-    {prose ? <div className="conversation__prose" dangerouslySetInnerHTML={{ __html: html }} />
-      : <pre>{shown}</pre>}
+  const html = useMemo(() => prose ? markdown.render(shown, { fileLinks: Boolean(onFileLink) }) : "", [prose, shown, onFileLink]);
+  async function copy(value: string, button?: HTMLButtonElement) {
+    try { await navigator.clipboard.writeText(value); if (button) button.textContent = "已复制"; else setCopyState("已复制"); }
+    catch { if (button) button.textContent = "复制失败"; else setCopyState("复制失败"); }
+  }
+  return <div className={`conversation__timeline-text${output && !prose ? " conversation__output" : ""}`}>
+    {prose ? <div className="conversation__prose" onClick={(event) => {
+      const target = event.target as HTMLElement;
+      const file = target.closest<HTMLButtonElement>("button[data-file-path]");
+      const path = file?.getAttribute("data-file-path") ?? "";
+      if (file && event.currentTarget.contains(file) && localFilePath(path)) { event.preventDefault(); onFileLink?.(path); return; }
+      const button = target.closest<HTMLButtonElement>("button[data-copy-code]");
+      if (button && event.currentTarget.contains(button)) void copy(button.closest(".conversation__code")?.querySelector("code")?.textContent ?? "", button);
+    }} dangerouslySetInnerHTML={{ __html: html }} />
+      : <>{output && <div className="conversation__code-toolbar"><span>{outputLabel}</span><button type="button" onClick={() => void copy(value)}>{copyState || "复制"}</button></div>}<pre>{shown}</pre></>}
     {long && <button type="button" onClick={() => setExpanded((current) => !current)}>{expanded ? "收起内容" : `${partial ? "展开本页保留的内容" : "展开完整内容"}（共 ${value.length.toLocaleString()} 字符）`}</button>}
     {long && !expanded && <small>仅显示前 {limit.toLocaleString()} 字符；点击展开查看本页已加载的完整内容。</small>}
   </div>;
 }
 
-function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", subtasks, onSubtask }: {
+function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", subtasks, onSubtask }: {
   entry: TimelineEntry;
   onArtifact: (path: string) => void;
+  onFileLink?: (path: string) => void;
   onSaveAgent?: (entry: TimelineEntry) => void;
   onLoadDetail?: (entry: TimelineEntry, offset: number) => Promise<{ text: string; nextOffset: number | null }>;
   focused?: boolean;
@@ -143,8 +183,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState("");
   const displayItem = fullItem ?? item;
-  const checkError = (value: unknown) => typeof value === "string" ? value : value && typeof value === "object" ? text((value as Record<string, unknown>).message) : "";
-  const body = item.type === "hookRun" ? [text(item.statusMessage), checkError(item.error), checkError(item.failure), ...(Array.isArray(item.entries) ? item.entries.map(part => part && typeof part === "object" ? text((part as Record<string, unknown>).text) : "") : [])].filter(Boolean).join("\n\n") : timelineItemText(item);
+  const body = item.type === "hookRun" ? [timelineItemText(item), errorText(item.error), errorText(item.failure)].filter(Boolean).join("\n\n") : timelineItemText(item);
   const messageBody = fullItem ? timelineItemText(fullItem) : body;
   const configSeparator = "\n\n本轮内容要求与参考：\n";
   const configIndex = item.type === "userMessage" ? messageBody.lastIndexOf(configSeparator) : -1;
@@ -196,7 +235,7 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
   </div>;
   return <article ref={rowRef} className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}${attention ? " conversation__timeline-row--attention" : ""}`} data-entry-key={entry.key}>
     {isMessage ? <>
-      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} /> : <p className="conversation__timeline-muted">处理中…</p>}
+      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} onFileLink={readOnly ? undefined : onFileLink} /> : <p className="conversation__timeline-muted">处理中…</p>}
       {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}
       {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && onSaveAgent &&
@@ -217,8 +256,10 @@ function TimelineRow({ entry, onArtifact, onSaveAgent, onLoadDetail, focused = f
       {!open && (activity(entry) || isSummary) && (isSummary ? body : result || text(item.aggregatedOutput) || text(item.output) || body) && <p className="conversation__activity-result">{activitySummary(isSummary ? body : result || text(item.aggregatedOutput) || text(item.output) || body)}</p>}
       {!open && attention && item.type === "hookRun" && <p role="alert">此操作未能继续，可展开查看原因。</p>}
       {open && <div className="conversation__timeline-detail">
-        {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output />}
-        {detail || fullItem ? <TruncatedText value={detail} output prose={isSummary} partial={Number(item.outputOmittedChars) > 0 && !fullItem} /> : <p className="conversation__timeline-muted">{summaryRunning ? "正在整理思路…" : "暂无公开结果。"}</p>}
+        {failureReason(displayItem) && item.type !== "hookRun" && <p className="conversation__event-failure" role="alert">{failureReason(displayItem)}</p>}
+        {item.type === "hookRun" && <small>{[["开始", item.startedAt], ["结束", item.completedAt ?? item.finishedAt]].map(([name, value]) => typeof value === "string" || typeof value === "number" ? `${name}：${value}` : "").concat(text(item.eventName)).filter(Boolean).join(" · ")}</small>}
+        {item.type === "commandExecution" && (text(item.command) || text(item.cmd)) && <TruncatedText value={text(item.command) || text(item.cmd)} output outputLabel="命令" />}
+        {detail || fullItem ? <TruncatedText value={detail} output outputLabel={item.type === 'commandExecution' ? '输出' : '结果'} prose={isSummary} partial={Number(item.outputOmittedChars) > 0 && !fullItem} /> : <p className="conversation__timeline-muted">{summaryRunning ? "正在整理思路…" : "暂无公开结果。"}</p>}
         {Number(item.outputOmittedChars) > 0 && <small>当前显示最近的内容，任务结束后可查看完整详情。</small>}
         {(item.type === "mcpToolCall" || item.type === "dynamicToolCall") && item.arguments !== undefined && <><small>调用参数</small><TruncatedText value={typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments, null, 2)} output /></>}
         {detailControl}
@@ -245,15 +286,33 @@ function ActivityGroup({ entries, focusedEntryKey, focusRequest, children }: { e
   const attention = entries.some((entry) => needsAttention(entry.item));
   const running = entries.some((entry) => ["running", "inProgress"].includes(text(entry.item.status)));
   const focused = entries.some((entry) => entry.key === focusedEntryKey);
-  useLayoutEffect(() => { if (ref.current && (attention || running || focused)) ref.current.open = true; }, [attention, running, focused, focusRequest]);
-  return <details ref={ref} className="conversation__activities" open={attention || running}>
-    <summary>{running ? "正在做" : "工具活动"} · {entries.length} 项{attention ? " · 需要留意" : ""}</summary>{children}
+  useLayoutEffect(() => { if (ref.current && focused) ref.current.open = true; }, [focused, focusRequest]);
+  return <details ref={ref} className="conversation__activities">
+    <summary>{running ? "工具活动进行中" : "工具活动"} · {entries.length} 项{attention ? " · 需要留意" : ""}</summary>
+    {attention && <p className="conversation__event-failure">{entries.filter((entry) => needsAttention(entry.item)).map((entry) => `${title(entry.item)}：${failureReason(entry.item) || status(entry.item)}`).join("；")}</p>}
+    {children}
   </details>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn }: {
+function CheckGroup({ entries, children, focusedEntryKey, focusRequest }: { entries: TimelineEntry[]; children: ReactNode; focusedEntryKey: string; focusRequest: number }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const focused = entries.some((entry) => entry.key === focusedEntryKey);
+  useLayoutEffect(() => { if (ref.current && focused) ref.current.open = true; }, [focused, focusRequest]);
+  const blocked = entries.filter((entry) => text(entry.item.status) === "blocked");
+  const otherFailures = entries.filter((entry) => needsAttention(entry.item) && text(entry.item.status) !== "blocked");
+  return <div className="conversation__check-group">
+    <details ref={ref} className="conversation__checks">
+      <summary>操作检查 · {entries.length} 次 · {blocked.length ? `已阻止 ${blocked.length} 次` : "未阻止"}{otherFailures.length ? ` · ${otherFailures.length} 次异常` : ""}</summary>
+      {children}
+    </details>
+    {blocked.length > 0 && <p className="conversation__check-reason" role="alert">{blocked.map((entry) => failureReason(entry.item) || activitySummary(timelineItemText(entry.item)) || "此操作已阻止，可展开查看记录。").join("；")}</p>}
+  </div>;
+}
+
+export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
+  onFileLink?: (path: string) => void;
   onSaveAgent?: (entry: TimelineEntry) => void;
   onLoadDetail?: (entry: TimelineEntry, offset: number) => Promise<{ text: string; nextOffset: number | null }>;
   initialCount?: number;
@@ -273,23 +332,26 @@ export function ConversationTimeline({ entries, onArtifact, onSaveAgent, onLoadD
     const index = entries.findIndex((entry) => entry.key === focusedEntryKey);
     if (index >= 0) setVisibleCount((count) => Math.max(count, entries.length - index));
   }, [focusedEntryKey, entries]);
-  const mainEntries = entries.filter((entry) => !routineCheck(entry));
+  const mainEntries = entries.filter((entry) => !["reasoning", "reasoningSummary"].includes(entry.item.type) || timelineItemText(entry.item).trim());
   const hidden = Math.max(0, mainEntries.length - visibleCount);
-  const groups: TimelineEntry[][] = [];
+  const turns = new Map<string, TimelineEntry[]>();
   for (const entry of mainEntries.slice(-visibleCount)) {
-    const previous = groups[groups.length - 1];
-    if (activity(entry) && previous?.every(activity) && previous[0]?.turnId === entry.turnId) previous.push(entry);
-    else groups.push([entry]);
+    const turn = turns.get(entry.turnId) ?? [];
+    turn.push(entry);
+    turns.set(entry.turnId, turn);
   }
-  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
+  const groups = [...turns.values()];
+  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
   return <>
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
-    {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].key}>
+    {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].turnId || group[0].key} data-turn-id={group[0].turnId}>
       {index === summaryIndex && taskSummary}
-      {activity(group[0]) ? <ActivityGroup entries={group} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.map(row)}</ActivityGroup>
-        : taskTurnId && group[0].turnId === taskTurnId && ["plan", "turnPlan"].includes(group[0].item.type)
-        ? <details className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(group[0])}</details> : row(group[0])}
+      {group.map((entry) => entry.item.type === "hookRun" ? null : activity(entry)
+        ? entry === group.find(activity) && <ActivityGroup key="activities" entries={group.filter(activity)} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter(activity).map(row)}</ActivityGroup>
+        : taskTurnId && entry.turnId === taskTurnId && ["plan", "turnPlan"].includes(entry.item.type)
+        ? <details key={entry.key} className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(entry)}</details> : row(entry))}
+      {group.some((entry) => entry.item.type === "hookRun") && <CheckGroup entries={group.filter((entry) => entry.item.type === "hookRun")} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter((entry) => entry.item.type === "hookRun").map(row)}</CheckGroup>}
       {!groups.slice(index + 1).some((later) => later[0].turnId === group[0].turnId) && afterTurn?.(group[0].turnId)}
     </div>)}
     {summaryIndex < 0 && taskSummary}

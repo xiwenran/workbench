@@ -3,6 +3,9 @@ import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { accountPreference, codexAccountApi, remainingPercent, resetTime, validPreference } from "../lib/codex-account-api.js";
 import { workbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { rateLimitPeriodLabel } from "../lib/codex-rate-limit-format.js";
+import { aiProviderApi, providerPreference, providerStateLabel } from "../lib/ai-provider-client.js";
+import type { AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
 const STATE_LABEL = {
   unavailable: "AI 服务暂不可用，请重新打开图言。", disconnected: "AI 连接中断，请刷新状态。", "signed-out": "尚未登录",
@@ -34,7 +37,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const selected = status?.models.find((item) => item.model === model);
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
-  return <section className="studio-settings-ai-block settings-service-card" aria-label="ChatGPT 账号">
+  return <><AiProviderPanel /><section className="studio-settings-ai-block settings-service-card" aria-label="ChatGPT 账号">
     <div className="studio-settings-ai-block__head"><h4>ChatGPT 账号</h4>
       <p className="muted">在系统浏览器登录个人账号。本地导入、格式转换与历史记录可继续使用。</p></div>
     <p role="status">{disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</p>
@@ -68,10 +71,58 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       {status.account?.type === "apiKey" ? <p className="muted">API 用量与费用请查看 OpenAI 账户账单。</p> : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="provider-card">
         <strong>{bucket.limitName ?? "账号额度"}</strong>
         {([bucket.primary, bucket.secondary] as const).map((window, index) => <p key={index}>{window
-          ? `${window.windowDurationMins === null ? "时间窗未知" : `${window.windowDurationMins} 分钟`} · 剩余 ${remainingPercent(window)} · ${resetTime(window)}`
+          ? `${rateLimitPeriodLabel(window)}${rateLimitPeriodLabel(window) === "额度窗口" ? "" : "额度"} · 剩余 ${remainingPercent(window)} · ${window.resetsAt === null ? resetTime(window) : `${resetTime(window)} 重置`}`
           : `${index === 0 ? "主要" : "次要"}额度暂不可用`}</p>)}
       </article>) : <p className="muted">当前额度暂不可用。</p>}
     </>}
     <p className="muted">生成图片：{status?.imageGeneration === "available" ? "可用" : status?.imageGeneration === "failed" ? "最近一次生成未成功" : "状态待确认"}</p>
+  </section></>;
+}
+
+function AiProviderPanel() {
+  const [snapshot, setSnapshot] = useState<AiProvidersSnapshot | null>(null);
+  const [key, setKey] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const lock = useRef(false);
+  const status = snapshot?.providers.find(entry => entry.id === "deepseek");
+  const preference = providerPreference(status);
+  useEffect(() => { setModel(preference?.model ?? ""); setEffort(preference?.effort ?? ""); }, [preference?.model, preference?.effort]);
+  useEffect(() => {
+    let active = true;
+    const receive = (next: AiProvidersSnapshot) => { if (active) setSnapshot(next); };
+    void aiProviderApi.status().then(receive).catch(() => { if (active) setError("AI 服务状态读取失败，请刷新页面重试。"); });
+    const unsubscribe = typeof EventSource === "undefined" ? () => {} : aiProviderApi.subscribe(receive, () => { if (active) setError("AI 服务连接中断，请刷新页面重试。"); });
+    return () => { active = false; unsubscribe(); };
+  }, []);
+  async function act(action: () => Promise<AiProvidersSnapshot>) {
+    if (lock.current) return;
+    lock.current = true; setPending(true); setError("");
+    try { setSnapshot(await action()); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "AI 服务操作失败，请重试。"); }
+    finally { lock.current = false; setPending(false); }
+  }
+  const selected = status?.models.find(entry => entry.model === model);
+  return <section className="studio-settings-ai-block settings-service-card" aria-label="AI 服务">
+    <div className="studio-settings-ai-block__head"><h4>新聊天默认服务</h4><p className="muted">已有会话继续使用原服务。生成图片使用 OpenAI。</p></div>
+    <WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek"))} />
+    <h4>DeepSeek</h4>
+    <p className="muted">按 API 用量计费，与 ChatGPT 套餐额度分开。</p>
+    <ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol>
+    <p role="status">{providerStateLabel(status)}</p>
+    <label className="field-label">DeepSeek API 密钥<input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" value={key} onChange={event => setKey(event.target.value)} /></label>
+    <div className="settings-service-actions">
+      <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted)); }}>安全保存密钥</button>
+      <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => void act(aiProviderApi.test)}>测试连接</button>
+      <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => { setKey(""); void act(aiProviderApi.disconnect); }}>断开 DeepSeek</button>
+    </div>
+    <div className="provider-form-grid">
+      <label className="field-label">模型<WorkbenchSelect label="DeepSeek 默认模型" value={model} disabled={pending || !status?.models.length} options={status?.models.map(entry => ({ value: entry.model, label: entry.displayName })) ?? []} onChange={value => { const entry = status?.models.find(item => item.model === value); setModel(value); setEffort(entry?.defaultReasoningEffort ?? entry?.supportedReasoningEfforts[0] ?? ""); }} /></label>
+      <label className="field-label">思考强度<WorkbenchSelect label="DeepSeek 思考强度" value={effort} disabled={pending || !selected} options={selected?.supportedReasoningEfforts.map(value => ({ value, label: ({none:'关闭',low:'轻量',high:'深入',max:'最高'} as Record<string,string>)[value]??value })) ?? []} onChange={setEffort} /></label>
+    </div>
+    <button className="ghost-button" disabled={pending || !selected?.supportedReasoningEfforts.includes(effort)} onClick={() => void act(() => aiProviderApi.preference("deepseek", model, effort))}>保存 DeepSeek 模型选择</button>
+    {error && <p role="alert">{error}</p>}
   </section>;
 }

@@ -696,7 +696,7 @@ const SLIDE_DECK_CATALOG: SkillCatalog = {
       option("sketch-notes", "手绘笔记"),
       option("minimal", "极简简报"),
       option("hand-drawn-edu", "教学手绘")
-    ], "blueprint"),
+    ], "blueprint", "slide-deck-styles"),
     dimension("slides", "页数", true, countOptions(8).slice(2), "5")
   ],
   basePromptFile: "references/base-prompt.md",

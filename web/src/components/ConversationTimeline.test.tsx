@@ -2,201 +2,184 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
+import { renderToStaticMarkup } from "react-dom/server";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
-import { renderToStaticMarkup } from "react-dom/server";
 
-test("子任务卡逐个真实线程展示，动作完成与最后已知状态分离", () => {
-  Object.assign(globalThis, { React });
-  const html = renderToStaticMarkup(<ConversationTimeline entries={[
-    { key: "spawn", turnId: "turn", item: { id: "action-only-id", type: "collabAgentToolCall", status: "completed", receiverThreadIds: ["child-a", "child-b"], agentsStates: { "child-a": { status: "running" } } } },
-    { key: "wait", turnId: "turn", item: { id: "wait-action", type: "collabAgentToolCall", status: "completed", agentsStates: { "child-a": { status: "completed" } } } },
-    { key: "no-target", turnId: "turn", item: { id: "missing-target-action", type: "collabAgentToolCall", status: "completed" } }
-  ]} onArtifact={() => {}} onSubtask={() => {}} />);
-  const document = parseHTML(html).document;
-  assert.deepEqual([...document.querySelectorAll(".conversation__subtask-card")].map((node) => node.getAttribute("data-child-id")), ["child-a", "child-b"]);
-  assert.match(document.querySelector('[data-child-id="child-a"]')!.textContent!, /最后已知状态：已完成/);
-  assert.match(document.querySelector('[data-child-id="child-b"]')!.textContent!, /状态未取得/);
-  assert.equal(document.querySelector('[data-entry-key="no-target"]')!.querySelector(".conversation__subtask-card"), null);
+test("子任务保持逐线程卡片，完成动作与线程状态分离", () => {
+  const doc = render([
+    entry("spawn", "collabAgentToolCall", { status: "completed", receiverThreadIds: ["child-a", "child-b"], agentsStates: { "child-a": { status: "running" } } }),
+    entry("wait", "collabAgentToolCall", { status: "completed", agentsStates: { "child-a": { status: "completed" } } })
+    ,entry("no-receiver", "collabAgentToolCall", { status: "completed" })
+  ], { onSubtask: () => {} });
+  assert.deepEqual([...doc.querySelectorAll(".conversation__subtask-card")].map(n => n.getAttribute("data-child-id")), ["child-a", "child-b"]);
+  assert.match(doc.querySelector('[data-child-id="child-a"]')!.textContent!, /最后已知状态：已完成/);
+  assert.match(doc.querySelector('[data-child-id="child-b"]')!.textContent!, /状态未取得/);
+  assert.equal(doc.querySelector('[data-entry-key="no-receiver"] .conversation__subtask-card'), null);
 });
 
-test("本轮连续工具分组保留正文顺序，失败详情可见且命令标题来自真实元信息", () => {
-  Object.assign(globalThis, { React });
-  const entry = (key: string, type: string, extra = {}): TimelineEntry => ({ key, turnId: "turn", item: { id: key, type, ...extra } });
-  const originalResult = JSON.stringify({ summary: "GitHub 仓库元数据", artifactPaths: ["/workspace/result.json"], other: "完整工具正文" });
-  const summaryEntry = entry("summary", "dynamicToolCall", { tool: "github_list_repositories", status: "completed", contentItems: [{ text: originalResult }] });
-  const html = renderToStaticMarkup(<ConversationTimeline entries={[
-    entry("user", "userMessage", { text: "检查资料" }),
-    entry("before", "agentMessage", { text: "先读取资料。" }),
-    entry("read", "commandExecution", { command: "cat roadmap.md", parsedCmd: [{ type: "read", name: "roadmap.md" }], status: "completed", aggregatedOutput: "实际目录信息" }),
-    entry("compound", "commandExecution", { command: "cat roadmap.md && other-command", parsedCmd: [{ type: "read", name: "roadmap.md" }, { type: "unknown" }], status: "completed" }),
-    summaryEntry,
-    entry("failed", "mcpToolCall", { server: "本地", tool: "inspect", status: "failed", contentItems: [{ text: "真实读取失败" }] }),
-    entry("after", "agentMessage", { text: "已收到读取结果。" }),
-    entry("check", "hookRun", { status: "completed" })
-  ]} onArtifact={() => {}} />);
-  const doc = parseHTML(html).document;
-  assert.deepEqual([...doc.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["user", "before", "read", "compound", "summary", "failed", "after"]);
-  assert.equal(doc.querySelectorAll(".conversation__activities").length, 1);
-  assert.equal(doc.querySelector(".conversation__activities")?.hasAttribute("open"), true);
-  assert.match(doc.querySelector('[data-entry-key="read"]')!.textContent!, /读取 · roadmap.md.*实际目录信息/s);
-  assert.match(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /cat roadmap.md && other-command/);
-  assert.doesNotMatch(doc.querySelector('[data-entry-key="compound"] .conversation__timeline-name')!.textContent!, /读取 ·/);
-  assert.match(doc.querySelector('[data-entry-key="failed"] .conversation__timeline-detail')!.textContent!, /真实读取失败/);
-  assert.equal(doc.querySelector(".conversation__checks"), null);
-  assert.equal(doc.querySelector('[data-entry-key="summary"] .conversation__activity-result')?.textContent, "GitHub 仓库元数据");
-  const expanded = parseHTML(renderToStaticMarkup(<ConversationTimeline entries={[summaryEntry]} focusedEntryKey="summary" onArtifact={() => {}} />)).document;
-  assert.equal(expanded.querySelector(".conversation__timeline-detail pre")?.textContent, originalResult, "展开后保留完整JSON工具正文");
-});
-
-test("公开摘要按正文展开，普通检查隐藏且错误原因可查看", () => {
-  Object.assign(globalThis, { React });
-  const html = renderToStaticMarkup(<ConversationTimeline entries={[
-    { key: "summary", item: { type: "reasoning", status: "inProgress", summary: [{ text: "先核对 **来源**，再整理内容。" }], rawContent: "内部推理不展示" } },
-    { key: "silent", item: { type: "hookRun", status: "completed", entries: [{ text: "内部例行检查" }] } },
-    { key: "blocked", item: { type: "hookRun", status: "blocked", error: { message: "目标目录尚未授权" } } }
-  ]} onArtifact={() => {}} focusedEntryKey="blocked" />);
-  assert.match(html, /先核对 <strong>来源<\/strong>/);
-  assert.match(html, /目标目录尚未授权/);
-  assert.doesNotMatch(html, /内部推理不展示|内部例行检查/);
-});
-
-test("conversation keeps public prose and activity order, hides routine checks, and renders safe Markdown", () => {
-  (globalThis as typeof globalThis & { React: typeof React }).React = React;
-  const entry = (id: string, type: string, extra = {}): TimelineEntry => ({ key: id, turnId: "turn", item: { id, type, ...extra } });
-  const html = renderToStaticMarkup(<ConversationTimeline entries={[
-    entry("a", "agentMessage", { text: "先读取 **资料**。" }),
-    entry("h", "hookRun", { status: "completed" }),
-    entry("c", "commandExecution", { command: "pwd", status: "completed" }),
-    entry("b", "agentMessage", { text: "## 结果\n\n<script>bad()</script>\n\n[危险](javascript:bad())\n\n![远程图片](https://example.invalid/test.png)\n\n[来源](https://example.invalid/source)\n\n[本地](/api/bootstrap)\n\n[邮件](mailto:example@example.invalid)" }),
-    entry("f", "hookRun", { status: "failed", entries: [{ text: "检查超时" }] })
-  ]} onArtifact={() => undefined} />);
-  assert.doesNotMatch(html, /Codex|正在回复/);
-  assert.match(html, /<strong>资料<\/strong>/);
-  assert.match(html, /<h2>结果<\/h2>/);
-  assert.doesNotMatch(html, /<script>|<img|href="javascript:/);
-  assert.match(html, /href="https:\/\/example.invalid\/source" target="_blank" rel="noopener noreferrer"/);
-  assert.doesNotMatch(html, /href="\/api\/bootstrap"|href="mailto:/);
-  assert.ok(html.indexOf("先读取") < html.indexOf("pwd"));
-  assert.ok(html.indexOf("pwd") < html.indexOf("<h2>结果"));
-  assert.match(html, /conversation__timeline-row--attention/);
-  assert.match(html, /失败/);
-  assert.doesNotMatch(html, /conversation__checks/);
-  const failure = renderToStaticMarkup(<ConversationTimeline entries={[
-    entry("error-only", "hookRun", { error: { message: "失败原文" } }),
-    entry("normal", "hookRun", { status: "completed" })
-  ]} onArtifact={() => undefined} />);
-  assert.match(failure, /此操作未能继续/);
-});
-
-test("truncated agent message can be saved only after complete validated detail", async () => {
+test("截断正文分段验证完整身份后才允许保存", async () => {
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   window.document.oninput = null;
-  globalThis.window = window as typeof globalThis.window;
-  globalThis.document = window.document;
-  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
-  globalThis.HTMLElement = window.HTMLElement;
-  globalThis.Event = window.Event;
-  (globalThis as typeof globalThis & { React: typeof React }).React = React;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  const host = window.document.createElement("div");
-  window.document.body.append(host);
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Event: window.Event, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "node" } });
+  const host = document.createElement("div");
+  document.body.append(host);
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
-  const entry: TimelineEntry = { key: "turn-1:agent-1", turnId: "turn-1", turnStatus: "completed",
-    item: { id: "agent-1", type: "agentMessage", text: "摘要", truncated: true } };
-  const complete = JSON.stringify({ id: "agent-1", type: "agentMessage", text: "完整正文".repeat(3_000) });
   const saved: TimelineEntry[] = [];
+  const partial = { ...entry("partial", "agentMessage", { text: "摘要", truncated: true }), turnStatus: "completed" };
+  const complete = JSON.stringify({ id: "partial", type: "agentMessage", text: "完整正文".repeat(1000) });
   try {
-    await act(async () => root.render(<ConversationTimeline entries={[entry]} onArtifact={() => undefined}
-      onSaveAgent={(value) => saved.push(value)} onLoadDetail={async (_value, offset) => ({
-        text: complete.slice(offset, offset + 16_000), nextOffset: offset + 16_000 < complete.length ? offset + 16_000 : null
-      })} />));
-    assert.equal(host.textContent?.includes("保存这段文字"), false);
-    while (host.textContent?.includes("读取完整详情") || host.textContent?.includes("继续读取详情")) {
-      const button = Array.from(host.querySelectorAll("button")).find((node) => /读取完整详情|继续读取详情/.test(node.textContent ?? ""));
-      if (!button) break;
-      await act(async () => (button as HTMLButtonElement).click());
-    }
-    const save = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "保存这段文字");
+    await act(async () => root.render(<ConversationTimeline entries={[partial]} onArtifact={() => {}} onSaveAgent={value => saved.push(value)}
+      onLoadDetail={async (_entry, offset) => ({ text: complete.slice(offset, offset + 2000), nextOffset: offset + 2000 < complete.length ? offset + 2000 : null })} />));
+    assert.equal([...host.querySelectorAll("button")].some(n => n.textContent === "保存这段文字"), false);
+    let button: HTMLButtonElement | undefined;
+    while ((button = [...host.querySelectorAll("button")].find(n => /读取完整详情|继续读取详情/.test(n.textContent ?? "")))) await act(async () => button!.click());
+    const save = [...host.querySelectorAll("button")].find(n => n.textContent === "保存这段文字");
     assert.ok(save);
-    await act(async () => (save as HTMLButtonElement).click());
-    assert.equal(saved[0].item.text, "完整正文".repeat(3_000));
-    const command = "node scripts/检查课堂资料.ts " + "--课堂内容=原始参数 ".repeat(30) + "\nprintf '下一条命令原文'";
-    await act(async () => root.render(<ConversationTimeline entries={[{
-      key: "command-long", item: { id: "command-long", type: "commandExecution", command, aggregatedOutput: "执行结果", status: "completed" }
-    }]} onArtifact={() => undefined} />));
-    const toggle = host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement;
-    assert.equal(toggle.getAttribute("aria-expanded"), "false");
-    assert.ok((toggle.querySelector(".conversation__timeline-name > span")!.textContent ?? "").length <= 65);
-    assert.doesNotMatch(toggle.textContent ?? "", /下一条命令原文/);
-    assert.equal(host.querySelector("pre"), null);
-    await act(async () => toggle.click());
-    assert.equal(host.querySelector("pre")!.textContent, command);
-    await act(async () => root.render(<ConversationTimeline entries={[{
-      key: "cmd-fallback", item: { id: "cmd-fallback", type: "commandExecution", cmd: "printf 'cmd 字段保留原文'", status: "completed" }
-    }]} onArtifact={() => undefined} />));
-    await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
-    assert.equal(host.querySelector("pre")!.textContent, "printf 'cmd 字段保留原文'");
-    const rawReason = '<script>window.bad = true</script><img src=x onerror="bad()">原始原因';
-    const hooks: TimelineEntry[] = [
-      { key: "hook-blocked", turnId: "", live: true, item: { type: "hookRun", turnId: null, eventName: "preToolUse",
-        status: "blocked", statusMessage: null, entries: [{ kind: "feedback", text: rawReason }], source: "project", sourcePath: "/workspace/hooks.json" } },
-      { key: "hook-failed", turnId: "turn-1", item: { type: "hookRun", status: "failed" } },
-      { key: "hook-running", turnId: "turn-1", item: { type: "hookRun", status: "running" } },
-      { key: "hook-completed", turnId: "turn-1", item: { type: "hookRun", status: "completed" } },
-      { key: "hook-stopped", turnId: "turn-1", item: { type: "hookRun", status: "stopped" } },
-      { key: "prompt", turnId: "turn-1", item: { type: "hookPrompt", fragments: [{ hookRunId: "actual-run-id", text: "原生提示原文" }] } }
-    ];
-    await act(async () => root.render(<ConversationTimeline entries={hooks} onArtifact={() => undefined} />));
-    const toggles = [...host.querySelectorAll<HTMLButtonElement>(".conversation__timeline-toggle")];
-    assert.equal(toggles.length, 3);
-    assert.ok(toggles.every((button) => button.getAttribute("aria-expanded") === "false"));
-    assert.match(toggles[0].textContent ?? "", /已阻止/);
-    assert.match(toggles[0].textContent ?? "", /操作检查/);
-    assert.match(toggles[1].textContent ?? "", /失败/);
-    assert.doesNotMatch(toggles[1].textContent ?? "", /已阻止|已拦截/);
-    assert.match(toggles[2].textContent ?? "", /操作提示/);
-    assert.doesNotMatch(toggles[2].textContent ?? "", /已完成|已阻止|你/);
-    assert.equal(host.querySelector("pre"), null);
-    await act(async () => { toggles[0].click(); toggles[2].click(); });
-    assert.match(host.textContent ?? "", /原生提示原文/);
-    assert.doesNotMatch(host.textContent ?? "", /actual-run-id|sourcePath|hooks.json/);
-    assert.match(host.textContent ?? "", /原始原因/);
-    assert.equal(host.querySelector("script"), null);
-    assert.equal(host.querySelector("img"), null);
-    assert.equal((window as unknown as { bad?: boolean }).bad, undefined);
-    assert.ok(host.querySelector("pre")!.textContent?.includes(rawReason));
-    await act(async () => toggles[0].click());
-    assert.equal(toggles[0].getAttribute("aria-expanded"), "false");
+    await act(async () => save.click());
+    assert.equal(saved[0].item.text, "完整正文".repeat(1000));
+    for (const payload of ["invalid json", JSON.stringify({ id: "different", type: "agentMessage", text: "不可保存" })]) {
+      await act(async () => root.render(<ConversationTimeline key={payload} entries={[partial]} onArtifact={() => {}} onSaveAgent={value => saved.push(value)} onLoadDetail={async () => ({ text: payload, nextOffset: null })} />));
+      const load = [...host.querySelectorAll("button")].find(n => n.textContent === "读取完整详情")!;
+      await act(async () => load.click());
+      assert.match(host.textContent ?? "", /完整内容暂不可用/);
+      assert.equal([...host.querySelectorAll("button")].some(n => n.textContent === "保存这段文字"), false);
+    }
+    await act(async () => root.render(<ConversationTimeline key="running" entries={[{ ...partial, live: true, turnStatus: "running" }]} onArtifact={() => {}} onSaveAgent={value => saved.push(value)} />));
+    assert.equal([...host.querySelectorAll("button")].some(n => /保存这段文字|读取完整详情/.test(n.textContent ?? "")), false);
+  } finally { await act(async () => root.unmount()); }
+});
 
-    const message: TimelineEntry = { key: "live:message", turnId: "turn-2", live: true,
-      item: { id: "message", type: "agentMessage", text: "正在读取" } };
-    const commandEntry: TimelineEntry = { key: "live:command", turnId: "turn-2", live: true,
-      item: { id: "command", type: "commandExecution", command: "pwd", status: "inProgress", aggregatedOutput: "开始" } };
-    await act(async () => root.render(<ConversationTimeline entries={[message, commandEntry]} onArtifact={() => undefined} />));
-    const agentRow = host.querySelector('[data-entry-key="live:message"]');
-    const commandToggle = host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement;
-    await act(async () => commandToggle.click());
-    await act(async () => root.render(<ConversationTimeline entries={[
-      { ...message, item: { ...message.item, text: "正在读取 **资料**。" } },
-      { ...commandEntry, item: { ...commandEntry.item, status: "completed", aggregatedOutput: "当前目录" } },
-      { key: "live:result", turnId: "turn-2", live: true, item: { id: "result", type: "agentMessage", text: "## 完成\n\n已读取。" } }
-    ]} onArtifact={() => undefined} />));
-    assert.equal(host.querySelector('[data-entry-key="live:message"]'), agentRow);
-    assert.equal(host.querySelectorAll('[data-entry-key="live:command"]').length, 1);
-    assert.equal(commandToggle.getAttribute("aria-expanded"), "true");
-    assert.match(host.textContent ?? "", /当前目录/);
-    assert.deepEqual([...host.querySelectorAll("article")].map((node) => node.getAttribute("data-entry-key")), ["live:message", "live:command", "live:result"]);
+Object.assign(globalThis, { React });
+const entry = (key: string, type: string, extra = {}, turnId = "turn"): TimelineEntry => ({ key, turnId, item: { id: key, type, ...extra } });
+const render = (entries: TimelineEntry[], props = {}) => parseHTML(renderToStaticMarkup(<ConversationTimeline entries={entries} onArtifact={() => {}} {...props} />)).document;
+
+test("空思考摘要不显示，真实摘要保留Markdown", () => {
+  const doc = render([entry("empty", "reasoning", { status: "inProgress", summary: [] }), entry("space", "reasoningSummary", { summaryText: "  " }), entry("real", "reasoning", { status: "running", summary: [{ text: "核对 **来源**" }], rawContent: "内部正文" })]);
+  assert.equal(doc.querySelector('[data-entry-key="empty"]'), null);
+  assert.equal(doc.querySelector('[data-entry-key="space"]'), null);
+  assert.match(doc.querySelector('[data-entry-key="real"]')!.textContent!, /核对 来源/);
+  assert.equal(doc.querySelector("strong")?.textContent, "思考摘要");
+  assert.doesNotMatch(doc.textContent ?? "", /内部正文|正在整理思路/);
+});
+
+test("每轮工具仅聚合一次，正文可见、原始工具顺序和跨轮隔离", () => {
+  const doc = render([
+    entry("before", "agentMessage", { text: "准备读取" }),
+    entry("cmd", "commandExecution", { command: "pwd", status: "completed" }),
+    entry("middle", "agentMessage", { text: "读取完成，继续检查" }),
+    entry("tool", "dynamicToolCall", { tool: "inspect", status: "completed" }),
+    entry("last", "agentMessage", { text: "最终结果" }),
+    entry("second", "commandExecution", { command: "ls", status: "completed" }, "turn-2"),
+    entry("unknown", "futureEvent", { text: "未知事件正文" }, "turn-2")
+  ]);
+  assert.equal(doc.querySelectorAll(".conversation__activities").length, 2);
+  const first = doc.querySelector(".conversation__activities")!;
+  assert.equal(first.hasAttribute("open"), false);
+  assert.deepEqual([...first.querySelectorAll("article")].map(n => n.getAttribute("data-entry-key")), ["cmd", "tool"]);
+  assert.equal(first.querySelector('[data-entry-key="middle"]'), null);
+  assert.equal(doc.querySelector('[data-entry-key="middle"]')!.closest("details"), null);
+  assert.match(doc.querySelector('[data-entry-key="unknown"]')!.textContent!, /futureEvent/);
+});
+
+test("操作检查轮末聚合保留重复记录、完整时间和阻止原因", () => {
+  const doc = render([
+    entry("check-a", "hookRun", { status: "completed", startedAt: "2026-10-15T01:02:03Z", entries: [{ text: "重复正文" }] }),
+    entry("reply", "agentMessage", { text: "结果" }),
+    entry("check-other", "hookRun", { status: "failed" }, "turn-2"),
+    entry("check-b", "hookRun", { status: "completed", entries: [{ text: "重复正文" }] }),
+    entry("blocked", "hookRun", { status: "blocked", error: { message: "目标未授权" } })
+  ], { focusedEntryKey: "check-a" });
+  const groups = doc.querySelectorAll(".conversation__check-group");
+  assert.equal(groups.length, 2);
+  assert.match(groups[0].querySelector("summary")!.textContent!, /3 次.*已阻止 1 次/);
+  assert.equal(groups[0].querySelector("details")!.hasAttribute("open"), false);
+  assert.match(groups[0].querySelector(".conversation__check-reason")!.textContent!, /目标未授权/);
+  assert.equal(groups[0].querySelectorAll("article").length, 3);
+  assert.match(doc.querySelector('[data-entry-key="check-a"]')!.textContent!, /2026-10-15T01:02:03Z/);
+  assert.equal(doc.querySelector('[data-turn-id="turn"]')!.lastElementChild, groups[0]);
+});
+
+test("Markdown表格、任务、代码语言与复制按钮，HTML和协议边界保持", () => {
+  const body = '# 标题\n\n> 引用\n\n- [x] 完成\n- [ ] 待办\n\n| 左 | 右 |\n| :--- | ---: |\n| 内容 | 10 |\n\n~~~ts\nconst value = "<script>";\n~~~\n\n<script>bad()</script>\n\n[危险](javascript:bad()) [文件](file:///tmp/a) [邮件](mailto:a@b.c) [来源](https://example.com)\n\n![远程](https://example.com/a.png)';
+  const doc = render([entry("md", "agentMessage", { text: body })]);
+  assert.equal(doc.querySelector("h1")?.textContent, "标题");
+  assert.equal(doc.querySelectorAll('input[type="checkbox"]').length, 2);
+  assert.equal(doc.querySelectorAll("th").length, 2);
+  assert.equal(doc.querySelector("th:last-child")?.getAttribute("style"), "text-align:right");
+  assert.equal(doc.querySelector(".conversation__code-toolbar span")?.textContent, "ts");
+  assert.equal(doc.querySelector("[data-copy-code]")?.textContent, "复制代码");
+  assert.equal(doc.querySelector("code")?.textContent, 'const value = "<script>";\n');
+  assert.equal(doc.querySelector("script, img"), null);
+  assert.deepEqual([...doc.querySelectorAll("a")].map(n => n.getAttribute("href")), ["https://example.com", "https://example.com/a.png"]);
+  assert.equal(doc.querySelector("a")?.getAttribute("rel"), "noopener noreferrer");
+});
+
+test("本地文件链接仅显式回调可点击，路径与协议边界保留", () => {
+  const body = '[本地](/workspace/My%20File.md) [Windows](C:/docs/report.md) [相对](docs/a.md) [上层](/workspace/%2e%2e/secret) [协议](file:///tmp/a) [网络](//example.com/a) [危险](javascript:alert) <button data-file-path="/tmp/evil" onclick="bad()">HTML</button>';
+  const doc = render([entry("links", "agentMessage", { text: body })], { onFileLink: () => {} });
+  assert.deepEqual([...doc.querySelectorAll("[data-file-path]")].map(n => n.getAttribute("data-file-path")), ["/workspace/My File.md", "C:/docs/report.md"]);
+  assert.equal(doc.querySelector("[onclick], script, a[href^='file:']"), null);
+  assert.equal(render([entry("links", "agentMessage", { text: body })]).querySelector("[data-file-path]"), null);
+  assert.equal(render([entry("links", "agentMessage", { text: body })], { onFileLink: () => {}, readOnly: true }).querySelector("[data-file-path]"), null);
+});
+
+test("工具失败保留原因、退出码和原始命令输出；受控图片校验", () => {
+  const doc = render([
+    entry("fail", "commandExecution", { command: "run original", aggregatedOutput: "原始输出".repeat(300), status: "failed", exitCode: 7, error: { message: "无法读取文件" } }),
+    entry("unsafe", "imageView", { mediaUrl: "javascript:bad()" }),
+    entry("image", "imageView", { mediaUrl: "/api/conversations/thread/media/image-1" })
+  ], { focusedEntryKey: "fail" });
+  assert.match(doc.textContent ?? doc.querySelector("body")?.textContent ?? doc.toString(), /退出码 7/);
+  assert.match(doc.toString(), /无法读取文件/);
+  assert.equal(doc.querySelector('[data-entry-key="fail"] pre')?.textContent, "run original");
+  const preview = render([entry("image", "imageView", { mediaUrl: "/api/conversations/thread/media/image-1" })], { focusedEntryKey: "image", readOnly: true, mediaThreadId: "other" });
+  assert.equal(preview.querySelector("img"), null);
+});
+
+test("流式增量保留行身份和展开状态，复制完整输出与代码", async () => {
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Event: window.Event, IS_REACT_ACT_ENVIRONMENT: true });
+  const copied: string[] = [];
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "node", clipboard: { writeText: async (value: string) => { copied.push(value); } } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  const command = entry("live-cmd", "commandExecution", { command: "pwd", status: "running", aggregatedOutput: "开始" });
+  const reply = entry("live-reply", "agentMessage", { text: "正在读取" });
+  try {
+    await act(async () => root.render(<ConversationTimeline entries={[reply, command]} onArtifact={() => {}} />));
+    const row = host.querySelector('[data-entry-key="live-cmd"]');
+    const toggle = row!.querySelector("button") as HTMLButtonElement;
+    await act(async () => toggle.click());
+    const fullOutput = "完整输出".repeat(500);
+    await act(async () => root.render(<ConversationTimeline entries={[{ ...reply, item: { ...reply.item, text: "正在读取 **资料**" } }, { ...command, item: { ...command.item, status: "completed", aggregatedOutput: fullOutput } }]} onArtifact={() => {}} />));
+    assert.equal(host.querySelector('[data-entry-key="live-cmd"]'), row);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    const copy = row!.querySelectorAll<HTMLButtonElement>(".conversation__code-toolbar button")[1];
+    await act(async () => copy.click());
+    assert.equal(copied[0], fullOutput);
     assert.equal(host.querySelector(".conversation__prose strong")?.textContent, "资料");
-    assert.doesNotMatch(host.textContent ?? "", /Codex|正在回复/);
-    await act(async () => root.render(<ConversationTimeline entries={[
-      { key: "history", turnId: "old-turn", turnStatus: "completed", item: { id: "history", type: "agentMessage", text: "旧记录".repeat(1000) } }
-    ]} onArtifact={() => undefined} />));
-    assert.equal(host.querySelector(".conversation__prose")!.textContent!.trim().length, 2400);
-    assert.match(host.textContent ?? "", /展开完整内容/);
-    await act(async () => (host.querySelector(".conversation__timeline-text button") as HTMLButtonElement).click());
-    assert.equal(host.querySelector(".conversation__prose")!.textContent!.trim().length, 3000);
+    await act(async () => root.render(<ConversationTimeline entries={[entry("code", "agentMessage", { text: "~~~js\nhello();\n~~~" })]} onArtifact={() => {}} />));
+    await act(async () => (host.querySelector("[data-copy-code]") as HTMLButtonElement).click());
+    assert.equal(copied[1], "hello();\n");
+    const json = JSON.stringify({ summary: "摘要", actual: "完整工具正文".repeat(300) });
+    await act(async () => root.render(<ConversationTimeline entries={[entry("dynamic", "dynamicToolCall", { status: "completed", contentItems: [{ text: json }] })]} focusedEntryKey="dynamic" onArtifact={() => {}} />));
+    await act(async () => (host.querySelector(".conversation__code-toolbar button") as HTMLButtonElement).click());
+    assert.equal(copied[2], json);
+    const opened: string[] = [];
+    await act(async () => root.render(<ConversationTimeline entries={[entry("file", "agentMessage", { text: "[文稿](/workspace/report.md)" })]} onArtifact={() => {}} onFileLink={path => opened.push(path)} />));
+    assert.deepEqual(opened, []);
+    await act(async () => (host.querySelector("[data-file-path]") as HTMLButtonElement).click());
+    assert.deepEqual(opened, ["/workspace/report.md"]);
+    await act(async () => root.render(<ConversationTimeline entries={[entry("focused-check", "hookRun", { status: "completed", entries: [{ text: "定位检查原文" }] })]} focusedEntryKey="focused-check" onArtifact={() => {}} />));
+    assert.equal((host.querySelector(".conversation__checks") as HTMLDetailsElement).open, true);
+    assert.equal(host.querySelector('[data-entry-key="focused-check"] button')?.getAttribute("aria-expanded"), "true");
   } finally { await act(async () => root.unmount()); }
 });

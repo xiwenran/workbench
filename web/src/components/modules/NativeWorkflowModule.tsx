@@ -53,7 +53,7 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
           </article>;
         })}
       </div>{!references.length && <p>此入口暂无对应参考图，可直接设置风格。</p>}</section>
-      <section><h3>个性设置</h3>{catalog.dimensions.filter((dimension) => !["count", "slides"].includes(dimension.key)).map((dimension) => <div className="native-workflow__field" key={dimension.key}>
+      <section>{catalog.dimensions.filter((dimension) => !["count", "slides"].includes(dimension.key)).map((dimension) => <div className="native-workflow__field" key={dimension.key}>
         <label>{dimension.label}</label>{["style", "layout", "art-style"].includes(dimension.key) ? <div className="native-workflow__options">{dimension.options.map((option) => <button type="button" key={option.value} aria-pressed={dimensions[dimension.key] === option.value} className={dimensions[dimension.key] === option.value ? "is-selected" : ""} onClick={() => choose(dimension.key, option.value)}>{option.label}</button>)}</div> : <WorkbenchSelect label={dimension.label} value={dimensions[dimension.key]!} options={dimension.options.map((option) => ({ value: option.value, label: option.label }))} onChange={(value) => choose(dimension.key, value)} />}
       </div>)}</section>
       <section><h3>画幅比例</h3><WorkbenchSelect label="画幅比例" value={aspectRatio ?? ""} options={catalog.aspectRatios.map((ratio) => ({ value: ratio.value, label: ratio.label }))} onChange={(value) => setRatios((current) => ({ ...current, [tool]: value }))} /></section>

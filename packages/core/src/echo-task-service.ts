@@ -14,7 +14,8 @@ export interface EchoHostTask {
   cwd: string;
   writableFiles: string[];
   model: string;
-  effort: "medium";
+  effort: string;
+  provider?: import('./ai-provider-types.js').AiProviderId;
   turnId?: string;
   status: "pendingInit" | "running" | "completed" | "errored" | "interrupted";
   error?: string;
@@ -35,7 +36,7 @@ export const ECHO_TASK_TOOL_SPECS = [
     type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: { type: "string" } }
   } }
 ];
-export const ECHO_TASK_INSTRUCTIONS = "图言宿主子任务使用 tuyan_spawn_task、tuyan_read_task、tuyan_stop_task，默认 Sol／medium。任务正文明确目标、必要引用、范围和验收，writableFiles 只填用户已授权文件，空列表表示只读。宿主会核对实际执行身份与权限。子任务记录为 tuyan-host，不是官方原生 source.subagent；原生加密派发不能核对合同，继续受限。";
+export const ECHO_TASK_INSTRUCTIONS = "图言宿主子任务使用 tuyan_spawn_task、tuyan_read_task、tuyan_stop_task。子任务继承父会话的 AI 服务；OpenAI 使用 Sol／medium，DeepSeek 使用该服务中已保存的模型与思考强度。任务正文明确目标、必要引用、范围和验收，writableFiles 只填用户已授权文件，空列表表示只读。宿主会核对实际执行身份与权限。子任务记录为 tuyan-host，不是官方原生 source.subagent；原生加密派发不能核对合同，继续受限。";
 
 type NativeSession = { thread: CodexThread; model: string; reasoningEffort: string; approvalPolicy: string; sandbox: {
   type: string; networkAccess?: boolean; writableRoots?: string[]; excludeTmpdirEnvVar?: boolean; excludeSlashTmp?: boolean;
@@ -47,7 +48,8 @@ type TaskHost = {
   links: () => Promise<ConversationLink[]>;
   save: (link: ConversationLink) => Promise<void>;
   instructions: (link: ConversationLink) => Promise<{ instructions: string; config: Record<string, unknown> }>;
-  execution: () => Promise<{ model: string; effort: string }>;
+  execution: (parent: ConversationLink) => Promise<{ model: string; effort: string; provider?: import('./ai-provider-types.js').AiProviderId }>;
+  providerConfig?: (provider: import('./ai-provider-types.js').AiProviderId) => Promise<Record<string, unknown>>;
   publish: (task: EchoHostTask) => void;
 };
 const inside = (root: string, file: string) => { const relative = path.relative(root, file); return relative === "" || relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); };
@@ -56,6 +58,7 @@ const record = (v: unknown): Record<string, unknown> => v && typeof v === "objec
 
 /** 宿主关联与原生执行记录分别保存；不构造官方 subagent 来源。 */
 export class EchoTaskService {
+  hasPendingStarts(){return this.#starting.size>0;}
   #launches = new Map<string, Promise<EchoHostTask>>();
   #starting = new Set<string>();
   constructor(readonly host: TaskHost) {}
@@ -122,24 +125,26 @@ export class EchoTaskService {
         const roots = [cwd, ...(Array.isArray(policy.writable_roots) ? policy.writable_roots.filter((p): p is string => typeof p === "string") : [])];
         if (!writableFiles.every((file) => roots.some((root) => inside(root, file)))) throw new Error("子任务写入超出父会话实际权限");
       }
-      const target = await this.host.execution();
-      if (target.model !== "gpt-6.1-sol" || target.effort !== "medium") throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
+      const provider = parent.provider ?? 'openai';
+      const target = await this.host.execution(parent);
+      if (provider === 'openai' && (target.model !== "gpt-6.1-sol" || target.effort !== "medium")) throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
+      if (provider === 'deepseek' && target.provider !== 'deepseek') throw new Error('子任务 AI 服务与父会话不一致。');
       const fixed = await this.host.instructions(parent);
       const taskId = randomUUID(); const profileId = `tuyan-task-${taskId}`;
       const profile = { extends: ":read-only", filesystem: Object.fromEntries(writableFiles.map((file) => [file, "write"])), network: { enabled: false } };
-      const config = { ...fixed.config, "features.apps": false, "features.plugins": false, web_search: "disabled",
-        "features.multi_agent": false, "features.multi_agent_v2": false, "features.multi_agent_v2_dynamic_tools": false, "features.remote_plugin": false, model_reasoning_effort: "medium",
+      const config = { ...await this.host.providerConfig?.(provider), ...fixed.config, "features.apps": false, "features.plugins": false, web_search: "disabled",
+        "features.multi_agent": false, "features.multi_agent_v2": false, "features.multi_agent_v2_dynamic_tools": false, "features.remote_plugin": false, model_reasoning_effort: target.effort,
         ...(writableFiles.length ? { default_permissions: profileId, permissions: { [profileId]: profile } } : {}) };
       // 创建前再次确认父回合与连接，防止长读取期间原请求失效。
       await this.host.parent(parentThreadId, parentTurnId, nonce);
       const started = await this.host.client.request<NativeSession>("thread/start", {
-        cwd, model: target.model, allowProviderModelFallback: false, historyMode: "paginated", environments: childEnvironment,
+        cwd, model: target.model, modelProvider: provider, allowProviderModelFallback: false, historyMode: "paginated", environments: childEnvironment,
         approvalPolicy: "never", approvalsReviewer: "user", permissions: writableFiles.length ? profileId : ":read-only", config,
-        dynamicTools: [], developerInstructions: `${fixed.instructions}\n\n图言宿主管理执行末端。目标档位：Sol／medium。只执行以下合同，不派子代理或创建新任务，不删除文件，不改 Git 历史或远端。网络与权限提升关闭。可写文件：${JSON.stringify(writableFiles)}。其他文件只读。材料不足、范围冲突或权限失败时停止并报告。\n任务：${args.message}`
+        dynamicTools: [], developerInstructions: `${fixed.instructions}\n\n图言宿主管理执行末端。执行模型：${target.model}，思考强度：${target.effort}。只执行以下合同，不派子代理或创建新任务，不删除文件，不改 Git 历史或远端。网络与权限提升关闭。可写文件：${JSON.stringify(writableFiles)}。其他文件只读。材料不足、范围冲突或权限失败时停止并报告。\n任务：${args.message}`
       });
       const task: EchoHostTask = { kind: "tuyan-host", id: taskId, requestId, parentThreadId, parentTurnId, name: args.name.trim(), cwd,
-        writableFiles, model: target.model, effort: "medium", status: "pendingInit" };
-      child = { threadId: started.thread.id, cwd, createdAt: new Date().toISOString(), hostTask: task,
+        writableFiles, provider, model: target.model, effort: target.effort, status: "pendingInit" };
+      child = { threadId: started.thread.id, provider, cwd, createdAt: new Date().toISOString(), hostTask: task,
         ...(parent.echo ? { echo: parent.echo } : {}), ...(parent.echoHooks ? { echoHooks: parent.echoHooks } : {}) };
       await this.host.save(child);
       this.#assertSession(started, task, profileId);
@@ -147,7 +152,7 @@ export class EchoTaskService {
       if (tools.nextCursor || tools.data.some((server) => Object.keys(server.tools).length > 0)) throw new Error("执行末端仍有外部工具入口，拒绝启动");
       await this.host.parent(parentThreadId, parentTurnId, nonce);
       const turn = await this.host.client.request<{ turn: { id: string } }>("turn/start", {
-        threadId: child.threadId, model: target.model, effort: "medium", environments: childEnvironment, approvalPolicy: "never", approvalsReviewer: "user",
+        threadId: child.threadId, model: target.model, effort: target.effort, environments: childEnvironment, approvalPolicy: "never", approvalsReviewer: "user",
         input: [{ type: "text", text: args.message }]
       });
       task.turnId = turn.turn.id; task.status = "running"; await this.host.save(child); this.host.publish(task);
@@ -161,6 +166,7 @@ export class EchoTaskService {
   }
 
   #assertSession(session: NativeSession, task: EchoHostTask, profileId: string) {
+    if(task.provider==='deepseek'&&session.thread.modelProvider!=='deepseek')throw new Error('子任务实际 AI 服务与父会话不一致。');
     if (session.model !== task.model || session.reasoningEffort !== task.effort || session.approvalPolicy !== "never" || session.thread.cwd !== task.cwd || session.sandbox.networkAccess !== false ||
       !Array.isArray(session.thread.environments) || session.thread.environments.length !== 1 || record(session.thread.environments[0]).environmentId !== "local" || record(session.thread.environments[0]).cwd !== task.cwd) throw new Error("子任务实际模型、权限或环境与合同不一致");
     const sandbox = session.sandbox;

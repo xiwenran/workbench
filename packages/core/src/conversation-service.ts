@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import { conversationFilePreview } from './conversation-file-preview.js';
+import { ProviderConversationClient } from './provider-conversation-client.js';
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -245,12 +247,14 @@ export interface ConversationServiceOptions {
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
   echoRulePackages?: EchoRulePackageManager;
-  echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding"> & Partial<Pick<EchoHookPackageManager, "checkSource">>;
+  echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding"> & Partial<Pick<EchoHookPackageManager, "checkSource" | "configForProviderNew">>;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
   ownsClient?: boolean;
   namespace?: "codex-managed";
-  getExecutionConfig?: (override?: { model: string; effort: string }) => Promise<{ model: string; effort: string }>;
+  getExecutionConfig?: (override?: { model: string; effort: string }, provider?: import('./ai-provider-types.js').AiProviderId) => Promise<{ model: string; effort: string; provider?: import('./ai-provider-types.js').AiProviderId }>;
+  getDefaultProvider?: () => Promise<import('./ai-provider-types.js').AiProviderId>;
+  providerConfig?: (provider: import('./ai-provider-types.js').AiProviderId) => Promise<Record<string, unknown>>;
 }
 
 const PROJECT_TOOL_NAMES = ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image"] as const;
@@ -352,9 +356,11 @@ export class ConversationService {
   #sourceTemporaryRoot: string;
   #workbench?: ToolWorkbench;
   #disposed = false;
+  #pendingStarts = 0;
   #eventHandler: (event: ConversationEvent) => void;
-  #disconnectHandler: () => void;
+  #disconnectHandler: (error?:Error,provider?:import('./ai-provider-types.js').AiProviderId) => void;
   #hostTasks?: EchoTaskService;
+  #liveHostTasks = new Set<string>();
   #syncAudit?: EchoSyncAuditService;
   #syncAuditing = new Map<string, Promise<void>>();
 
@@ -378,14 +384,17 @@ export class ConversationService {
         return structuredClone(link);
       },
       links: async () => { await this.#loadLinks(); return [...this.#links.values()].map((link) => structuredClone(link)); },
-      save: async (link) => { await this.#loadLinks(); this.#links.set(link.threadId, structuredClone(link)); this.#threadCwds.set(link.threadId, link.cwd); await this.#saveLinks(); },
+      save: async (link) => { await this.#loadLinks(); if(link.hostTask&&!this.#links.has(link.threadId))this.#liveHostTasks.add(link.threadId);if(link.hostTask&&!['pendingInit','running'].includes(link.hostTask.status))this.#liveHostTasks.delete(link.threadId);this.#links.set(link.threadId, structuredClone(link)); this.#threadCwds.set(link.threadId, link.cwd); await this.#saveLinks(); },
       instructions: async (link) => {
         if (!link.echo || !this.options.echoRulePackages) throw new Error("宿主派发需要已绑定的 Echo 规则，拒绝无规则执行");
         const rules = await this.options.echoRulePackages.instructionsForBinding(link.echo);
         const hooks = await this.options.echoHooks?.configForBinding(link.echoHooks, link.cwd);
         return { instructions: rules.developerInstructions, config: hooks?.config ?? {} };
       },
-      execution: () => options.getExecutionConfig!({ model: "gpt-6.1-sol", effort: "medium" }),
+      execution: (parent) => (parent.provider ?? 'openai') === 'deepseek'
+        ? options.getExecutionConfig!(undefined, 'deepseek')
+        : options.getExecutionConfig!({ model: "gpt-6.1-sol", effort: "medium" }, 'openai'),
+      providerConfig: options.providerConfig,
       publish: (task) => this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId,
         item: this.#hostTaskItem(task) } })
     });
@@ -470,8 +479,15 @@ export class ConversationService {
       if (event.method === "thread/status/changed" && (event.params.status as { type?: string } | undefined)?.type === "idle") void this.#drainQueue(threadId);
     };
     this.client.on("event", this.#eventHandler);
-    this.#disconnectHandler = () => {
+    this.#disconnectHandler = (_error,provider) => {
+      if(provider){
+        const owns=(id:string)=>(this.#links.get(id)?.provider??'openai')===provider;
+        for(const entries of [this.#preparationSupplemented,this.#loadedThreads,this.#pendingCompact,this.#goalThreads,this.#realtimeThreads,this.#liveHostTasks])for(const id of entries)if(owns(id))entries.delete(id);
+        for(const entries of [this.#newThreads,this.#turnMetadata,this.#ownTurns,this.#captureSuggestionPending,this.#maintenancePending,this.#maintenanceContexts,this.#queuedTurns] as Array<Map<string,unknown>>)for(const id of entries.keys())if(owns(id))entries.delete(id);
+        return;
+      }
       this.#preparationSupplemented.clear();
+      this.#liveHostTasks.clear();
       this.#loadedThreads.clear();
       this.#newThreads.clear();
       this.#turnMetadata.clear();
@@ -485,6 +501,17 @@ export class ConversationService {
       this.#realtimeThreads.clear();
     };
     this.client.on("disconnect", this.#disconnectHandler);
+    if(client instanceof ProviderConversationClient){
+      // Only known thread entry points switch context; global preferences/registries retain one owner.
+      const api=this as unknown as Record<string,(...args:any[])=>any>;
+      const threadMethods=['read','readPage','readUsage','readSyncAudit','readMedia','readFilePreview','readBridgeTurnResult','readItemDetail','startTurn','steer','compact','queue','interrupt','approve','nativeAction','review','realtime','runTool','readMaintenanceSuggestion','readCaptureSuggestion','cancelCapturePlan','prepareCapturePlan','saveCaptureDraft'];
+      for(const name of threadMethods){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0],()=>original(...args));}
+      for(const name of ['readIngestFinalMessage','readIntakeFinalMessage','registerWorkflowTurn']){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0].threadId,()=>original(...args));}
+      const start=this.start.bind(this);this.start=async input=>client.run(input.provider??await options.getDefaultProvider?.()??'openai',()=>start(input));
+      const importSource=this.importSource.bind(this);this.importSource=(key,input)=>client.run(input.provider??'openai',()=>importSource(key,input));
+      const register=this.registerWorkflowThread.bind(this);this.registerWorkflowThread=(input,started)=>client.run(input.provider??'openai',()=>register(input,started));
+      const inventory=this.skillInventory.bind(this);this.skillInventory=(cwd,force,id)=>id?client.forThread(id,()=>inventory(cwd,force,id)):inventory(cwd,force,id);
+    }
   }
 
   #hostTaskItem(task: EchoHostTask) {
@@ -558,6 +585,7 @@ export class ConversationService {
           limit: 30 - threads.length,
           sortKey: "recency_at",
           sourceKinds: ["cli", "vscode", "appServer"],
+          ...(this.options.providerConfig ? { modelProviders: ['openai', 'deepseek'] } : {}),
           useStateDbOnly: !scan
         });
         threads.push(...response.data.filter((thread) => !managed || this.#links.has(thread.id) && !this.#links.get(thread.id)?.hostTask));
@@ -582,7 +610,8 @@ export class ConversationService {
   }
   async saveClientState(key: string, value: { draft: string; controls?: Record<string, unknown>; attachments?: Array<{ path: string; name: string; type: string }> }) {
     if (typeof key !== "string" || !key || key.length > 4096 || !value || typeof value.draft !== "string" || value.draft.length > 250_000) throw new Error("会话草稿或选择无效");
-    if (value.controls && Object.keys(value.controls).some((field) => !["model", "effort", "mode", "serviceTier", "permissions", "approvalMode", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
+    if (value.controls && Object.keys(value.controls).some((field) => !["provider", "model", "effort", "mode", "serviceTier", "permissions", "approvalMode", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
+    if(value.controls?.provider!==undefined&&!['openai','deepseek'].includes(String(value.controls.provider)))throw new Error('草稿中的 AI 服务无效。');
     const write = this.#clientStateSaving.catch(() => {}).then(async () => {
       const state = await this.clientState();
       if (!Object.hasOwn(state, key) && Object.keys(state).length >= MAX_PREFERENCES) throw new Error("已保存草稿达到上限，请整理后再保存");
@@ -691,7 +720,10 @@ export class ConversationService {
       }
     }
     if (actionId === "fork") {
-      const response = await this.client.request<{ thread: CodexThread }>(action.method, { ...params, excludeTurns: true, deferGoalContinuation: true });
+      const provider=this.#links.get(threadId)?.provider??'openai';
+      const execution=await this.options.getExecutionConfig?.(undefined,provider);
+      const config=await this.options.providerConfig?.(provider);
+      const response = await this.client.request<{ thread: CodexThread }>(action.method, { ...params, modelProvider:provider, ...(execution?{model:execution.model}:{}), ...(config||execution?{config:{...config,...(execution?{model_reasoning_effort:execution.effort}:{})}}:{}), excludeTurns: true, deferGoalContinuation: true });
       if (!response.thread?.id || response.thread.id === threadId || response.thread.forkedFromId !== threadId) throw new Error("分支返回身份不匹配，请核对列表，不自动重试");
       const link = this.#links.get(threadId);
       if (link) { this.#links.set(response.thread.id, { ...link, ...(link.source ? { source: { ...link.source, forkParentId: threadId } } : {}), threadId: response.thread.id, createdAt: new Date().toISOString() }); await this.#saveLinks(); }
@@ -750,7 +782,7 @@ export class ConversationService {
     if (this.options.namespace !== "codex-managed" || !this.options.managedCodexHome) {
       throw new SourceCodexSessionError("来源导入仅供内置独立引擎使用", 503);
     }
-    if (!input || typeof input !== "object" || Object.keys(input).some((key) => !["revision", "cwd", "projectId"].includes(key)) ||
+    if (!input || typeof input !== "object" || Object.keys(input).some((key) => !["revision", "cwd", "projectId", "provider"].includes(key)) ||
         typeof input.revision !== "string" || typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) ||
         (input.projectId !== undefined && (typeof input.projectId !== "string" || !input.projectId.trim()))) {
       throw new SourceCodexSessionError("来源导入参数无效");
@@ -761,7 +793,9 @@ export class ConversationService {
     try {
       await requireDirectory(input.cwd);
       const cwd = await fs.realpath(input.cwd);
-      const execution = await this.options.getExecutionConfig?.();
+      const provider=input.provider??'openai';
+      if(provider!=='openai'&&provider!=='deepseek')throw new SourceCodexSessionError('AI 服务无效');
+      const execution = await this.options.getExecutionConfig?.(undefined,provider);
       if (!execution) throw new SourceCodexSessionError("当前账户执行设置不可用", 503);
       await this.#loadLinks();
       return await this.#sourceStore.withSnapshot(sourceKey, input.revision, this.#sourceTemporaryRoot, async (snapshot) => {
@@ -770,13 +804,13 @@ export class ConversationService {
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
         if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从图言会话列表继续", 409);
         const echo = await this.options.echoRulePackages?.instructionsForNew();
-        const hooks = await this.options.echoHooks?.configForNew(cwd);
+        const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, cwd) : this.options.echoHooks?.configForNew(cwd));
         const response = await this.client.request<{ thread: CodexThread }>("thread/fork", {
           ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
           threadId: snapshot.source.threadId, path: snapshot.path, cwd,
-          runtimeWorkspaceRoots: [cwd], model: execution.model, modelProvider: "openai",
+          runtimeWorkspaceRoots: [cwd], model: execution.model, modelProvider: provider,
           approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write",
-          config: { model_reasoning_effort: execution.effort, ...hooks?.config }, excludeTurns: true,
+          config: { ...await this.options.providerConfig?.(provider), model_reasoning_effort: execution.effort, ...hooks?.config }, excludeTurns: true,
           deferGoalContinuation: true, ephemeral: false
         });
         const thread = response.thread;
@@ -789,7 +823,7 @@ export class ConversationService {
           throw new SourceCodexSessionError("新会话返回信息不匹配；请检查图言会话列表，不要自动重复导入", 409);
         }
         const importedAt = new Date().toISOString();
-        const link: ConversationLink = { threadId: thread.id, cwd, createdAt: importedAt,
+        const link: ConversationLink = { threadId: thread.id, provider, cwd, createdAt: importedAt,
           ...(echo ? { echo: echo.binding } : {}),
           ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
           ...(input.projectId ? { projectId: input.projectId } : {}),
@@ -895,6 +929,12 @@ export class ConversationService {
   }
 
   async start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
+    if (input.provider !== undefined && input.provider !== 'openai' && input.provider !== 'deepseek') throw new Error('AI 服务无效');
+    ++this.#pendingStarts;
+    try { return await this.#startValidated(input); } finally { --this.#pendingStarts; }
+  }
+  hasActiveWork(): boolean { return this.#pendingStarts > 0 || this.#ownTurns.size > 0 || this.#startingTurns.size > 0 || this.#queuedTurns.size > 0 || this.#goalThreads.size > 0 || this.#realtimeThreads.size > 0 || this.#liveHostTasks.size > 0 || Boolean(this.#hostTasks?.hasPendingStarts()); }
+  async #startValidated(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
     if (input.mode !== undefined && input.mode !== "knowledgePreparation") throw new Error("未知会话模式");
     if (!input.mode && input.preparation) throw new Error("准备绑定需指定只读准备模式");
     if (input.mode) {
@@ -1050,10 +1090,12 @@ export class ConversationService {
       preparationDocument = await this.#validatePreparation(preparation, input.cwd);
       constraints = await this.#preparationConfig(input.cwd);
     }
-    const execution = await this.options.getExecutionConfig?.();
-    if (execution && input.model && input.model !== execution.model) throw new Error("请先保存当前账户支持的模型选择");
+    const provider = input.provider ?? await this.options.getDefaultProvider?.() ?? 'openai';
+    const execution = await this.options.getExecutionConfig?.(input.model && input.effort ? { model: input.model, effort: input.effort } : undefined, provider);
+    if (execution && input.model && input.model !== execution.model) throw new Error("请选择当前服务支持的模型与思考强度");
+    const providerConfig = await this.options.providerConfig?.(provider);
     const echo = await this.options.echoRulePackages?.instructionsForNew();
-    const hooks = await this.options.echoHooks?.configForNew(input.cwd);
+    const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, input.cwd) : this.options.echoHooks?.configForNew(input.cwd));
     const knowledge = await this.options.knowledgeLibrary?.status();
     const knowledgeRules = knowledge?.configured && knowledge.connection?.enabled && knowledge.health.ok ? await this.options.knowledgeLibrary?.usageRules() : "";
     const developerInstructions = preparation && preparationDocument
@@ -1070,9 +1112,9 @@ export class ConversationService {
       ...(developerInstructions ? { developerInstructions } : {}),
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
-      historyMode: "paginated",
+      historyMode: "paginated", modelProvider: provider,
       ...(preparation ? { ...PREPARATION_POLICY, environments: [] } : { sandbox: "workspace-write", approvalPolicy: "on-request" }),
-      config: { model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config, ...constraints },
+      config: { ...providerConfig, model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config, ...constraints },
       ...(dynamicTools.length ? { dynamicTools } : {})
     });
     if (preparation) assertEmptyEnvironments(response.thread);
@@ -1081,7 +1123,7 @@ export class ConversationService {
       ...(!preparation && this.#hostTasks && echo ? { hostTaskTools: 1 as const } : {}),
       ...(echo ? { echo: echo.binding } : {}),
       ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
-      threadId: response.thread.id,
+      threadId: response.thread.id, provider,
       cwd: input.cwd,
       ...(input.projectId ? { projectId: input.projectId } : {}),
       createdAt: new Date().toISOString()
@@ -1121,7 +1163,7 @@ export class ConversationService {
         JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo) || JSON.stringify(existing.workflowExecution) !== JSON.stringify(input.execution))) {
       throw new Error("此原生会话已属于其他关联，拒绝覆盖");
     }
-    const link: ConversationLink = existing ?? { threadId: thread.id, cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
+    const link: ConversationLink = existing ?? { threadId: thread.id, provider: input.provider ?? (thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai'), cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
       ...(input.echo ? { echo: input.echo } : {}), ...(input.echoHooks ? { echoHooks: input.echoHooks } : {}),
       ...(input.execution ? { workflowExecution: { ...input.execution } } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}), createdAt: new Date().toISOString() };
@@ -1186,6 +1228,13 @@ export class ConversationService {
     const turns = (await this.#fillImportedText(response.thread, response.thread.turns ?? [])).map((turn) => publicValue(turn) as CodexTurn);
     const { turns: _nativeTurns, ...metadata } = response.thread;
     return { thread: { ...publicValue(metadata) as CodexThread, turns }, turns, link: this.#links.get(threadId) };
+  }
+  async readFilePreview(threadId:string,filePath:string){
+    await this.#loadLinks();const link=this.#links.get(threadId);
+    if(!link)throw new Error('此会话没有可确认的项目目录。');
+    const {thread}=await this.client.request<{thread:CodexThread}>('thread/read',{threadId,includeTurns:false});
+    if(thread.id!==threadId||typeof thread.cwd!=='string'||await fs.realpath(thread.cwd)!==await fs.realpath(link.cwd))throw new Error('会话目录归属不一致。');
+    return conversationFilePreview(link.cwd,filePath);
   }
 
   async #fillImportedText(thread: CodexThread, turns: CodexTurn[]): Promise<CodexTurn[]> {
@@ -1751,10 +1800,13 @@ export class ConversationService {
               ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
               ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : undefined
           : [echo?.developerInstructions, this.#hostTasks && preparationLink?.hostTaskTools === 1 ? ECHO_TASK_INSTRUCTIONS : ""].filter(Boolean).join("\n\n") || undefined;
-        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, ...(developerInstructions ? { developerInstructions } : {}),
+        const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
+        if (current.thread.modelProvider && current.thread.modelProvider !== provider) throw new Error('会话服务归属不一致，已拒绝继续。');
+        const providerConfig = await this.options.providerConfig?.(provider);
+        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, modelProvider: provider, ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),
           ...(!preparation && !knownWorkflow ? { excludeTurns: true } : {}),
-          ...(hooks || constraints ? { config: { ...hooks?.config, ...constraints } } : {}) });
+          ...(hooks || constraints || providerConfig ? { config: { ...providerConfig, ...hooks?.config, ...constraints } } : {}) });
         if (preparation) assertPreparationPolicy(resumed);
         if (preparation && supplementPreparation) this.#preparationSupplemented.add(threadId);
         if (!preparation && !knownWorkflow && resumed.sandbox?.type === "readOnly" && resumed.approvalPolicy === "never") {
@@ -1791,7 +1843,9 @@ export class ConversationService {
       }
       this.#startingTurns.add(threadId);
       try {
-        const execution = await this.options.getExecutionConfig?.(hasOverride ? { model: input.model!, effort: input.effort! } : undefined);
+        const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
+        if ((input as unknown as { provider?: unknown }).provider !== undefined && (input as unknown as { provider?: unknown }).provider !== provider) throw new Error('已有会话不能切换 AI 服务，请新建聊天。');
+        const execution = await this.options.getExecutionConfig?.(hasOverride ? { model: input.model!, effort: input.effort! } : undefined, provider);
         if (input.mode && !["default", "plan"].includes(input.mode)) throw new Error("会话模式不可用");
         if (input.summary && !["auto", "concise", "detailed", "none"].includes(input.summary)) throw new Error("公开摘要设置无效");
         if (input.mode && !execution) throw new Error("无法确认模式所用模型");
