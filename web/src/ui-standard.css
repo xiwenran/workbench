@@ -397,6 +397,7 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .app-shell-v2 .conversation__header { position: fixed; inset: 0 0 auto 128px; z-index: 30; }
 .app-shell-v2 .conversation__main { padding-top: 44px; }
 .app-shell-v2 .conversation__nav { padding-top: 54px; }
+.app-shell-v2 .native-workflow__settings { padding-top: 54px; }
 .app-shell-v2 .conversation__preview, .app-shell-v2 .conversation__subtask-viewer { top: 44px; height: calc(100% - 44px); }
 .nav-rail { padding-top: 0; }
 .nav-rail__toolbar { display: flex; align-items: center; flex: none; height: 44px; padding-inline: 14px; background: #F7F8FA; }

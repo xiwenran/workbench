@@ -4,25 +4,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { VisualEditMetadata } from "./artifact-store.js";
 
-import { htmlToMarkdown, markdownToHtml, normalizeMarkdown } from "./content-workflows.js";
-import {
-  buildBaoyuImagineSmokeCommand,
-  createBaoyuImagineRunner
-} from "./baoyu-imagine-runner.js";
-import {
-  getVendoredBaoyuImageGenStatus,
-  getVendoredBaoyuImagineStatus
-} from "./baoyu-skill-vendor.js";
+import { htmlToMarkdown, normalizeMarkdown } from "./content-workflows.js";
+import { renderSafeHtml, assertYoutubeUrl, assertWebUrl, fetchWebpageText, MAX_WEBPAGE_BYTES } from "./tuyan-text-workflows.js";
 import { inspectEnvironment } from "./environment.js";
 import { ExtensionRegistry } from "./extension-registry.js";
 import { createImageProvider } from "./image-provider-factory.js";
 import { createChatProvider } from "./provider-factory.js";
 import { CodexNativeWorkflow } from "./codex-native-workflow.js";
 import { ProjectStore } from "./project-store.js";
-import type { EnvMappingRule } from "./skill-param-schema.js";
-import { createSkillCliRunner, shellQuote } from "./skill-cli-runner.js";
+import { shellQuote } from "./skill-cli-runner.js";
 import { listVisualCatalogs as listVisualCatalogDescriptors } from "./skill-catalog-registry.js";
-import { SKILL_SCHEMAS } from "./skill-schemas/index.js";
 import { SettingsStore } from "./settings-store.js";
 import { createShellExecutor, executeShellCommand } from "./system-shell.js";
 import { TaskEngine } from "./task-engine.js";
@@ -33,7 +24,6 @@ import type {
   EnvironmentSnapshot,
   ExtensionManifest,
   ImageProvider,
-  ImagineRunner,
   ProjectGroup,
   ProjectRecord,
   ProviderConfig,
@@ -41,7 +31,6 @@ import type {
 } from "./types.js";
 import { buildVisualPrompt, splitContentPanels } from "./visual-workflow.js";
 import { runCatalogVisual } from "./visual-skill-runner.js";
-import { importIsolatedBaoyuSkills } from "./isolated-skill-import.js";
 import { mergeSlideImagesToPptx } from "./slide-deck-runner.js";
 import {
   listProjectArtifacts as listProjectArtifactEntries,
@@ -52,7 +41,6 @@ import {
 } from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
-  onSkillsImported?: (result: import("./isolated-skill-import.js").IsolatedSkillImport) => Promise<void>;
   nativeWorkflow?: CodexNativeWorkflow;
   appDataDir: string;
   projectsRoot: string;
@@ -60,7 +48,6 @@ interface WorkbenchServiceOptions {
   fetchUrl?: (url: string) => Promise<string>;
   chatProviders?: Record<string, ChatProvider>;
   imageProviders?: Record<string, ImageProvider>;
-  imagineRunner?: ImagineRunner;
   shellExec?: typeof executeShellCommand;
   /** 解密 apiKey —— main process 传入 safeStorage 解密回调，测试环境可省略 */
   decryptApiKey?: (encrypted: string) => string;
@@ -219,49 +206,6 @@ function escapeXml(input: string) {
     .replaceAll("'", "&apos;");
 }
 
-function buildImagineRunnerEnv(imageProvider: {
-  kind: "openai-images" | "google-images" | "codex-cli";
-  apiKey?: string;
-  endpoint?: string;
-  model?: string;
-  useChatEndpoint?: boolean;
-}) {
-  // codex-cli 直接由 codex-image-provider 处理，不经 imagineRunner CLI，无需注入环境变量
-  if (imageProvider.kind === "codex-cli") {
-    return {};
-  }
-
-  if (imageProvider.kind === "google-images") {
-    return {
-      GOOGLE_API_KEY: imageProvider.apiKey,
-      GEMINI_API_KEY: imageProvider.apiKey,
-      GOOGLE_BASE_URL: imageProvider.endpoint,
-      GOOGLE_IMAGE_MODEL: imageProvider.model
-    };
-  }
-
-  return {
-    OPENAI_API_KEY: imageProvider.apiKey,
-    OPENAI_BASE_URL: imageProvider.endpoint,
-    OPENAI_IMAGE_MODEL: imageProvider.model,
-    ...(imageProvider.useChatEndpoint ? { OPENAI_IMAGE_USE_CHAT: "true" } : {})
-  };
-}
-
-function mapSkillCategoryToTaskType(category: "visual" | "text" | "export" | "import" | "publish") {
-  switch (category) {
-    case "import":
-      return "import" as const;
-    case "export":
-    case "publish":
-      return "export" as const;
-    case "visual":
-      return "generate" as const;
-    case "text":
-      return "transform" as const;
-  }
-}
-
 function buildDemoMarkdown() {
   return `# 内容工作台演示项目
 
@@ -293,7 +237,6 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
 export class WorkbenchService {
   #projectStore: ProjectStore;
   #appDataDir: string;
-  #onSkillsImported?: WorkbenchServiceOptions["onSkillsImported"];
   #defaultProjectsRoot: string;
   #projectStoreRoot: string;
   #workspaceRoot: string;
@@ -303,7 +246,6 @@ export class WorkbenchService {
   #fetchUrl?: (url: string) => Promise<string>;
   #chatProviders: Record<string, ChatProvider>;
   #imageProviders: Record<string, ImageProvider>;
-  #imagineRunner?: ImagineRunner;
   #shellExec: typeof executeShellCommand;
   #disposeShell?: () => Promise<void>;
   #providers = new Set<ChatProvider | ImageProvider>();
@@ -316,7 +258,6 @@ export class WorkbenchService {
   constructor(options: WorkbenchServiceOptions) {
     this.#nativeWorkflow = options.nativeWorkflow;
     this.#appDataDir = options.appDataDir;
-    this.#onSkillsImported = options.onSkillsImported;
     this.#defaultProjectsRoot = options.projectsRoot;
     this.#projectStoreRoot = options.projectsRoot;
     this.#workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -335,7 +276,6 @@ export class WorkbenchService {
     for (const provider of [...Object.values(this.#chatProviders), ...Object.values(this.#imageProviders)]) {
       if (provider.dispose) this.#providers.add(provider);
     }
-    this.#imagineRunner = options.imagineRunner;
     const executor = options.shellExec ? undefined : createShellExecutor();
     this.#shellExec = options.shellExec ?? executor!.execute;
     this.#disposeShell = executor?.dispose;
@@ -446,7 +386,7 @@ export class WorkbenchService {
     return { ...settings,
       providers: [{ id: "provider-codex", kind: "codex-cli", label: "内置 Codex" }],
       imageProviders: [{ id: "image-provider-codex", kind: "codex-cli", label: "内置 Codex 出图" }],
-      defaultImageProviderId: "image-provider-codex", imagineRunner: undefined
+      defaultImageProviderId: "image-provider-codex"
     };
   }
 
@@ -458,7 +398,7 @@ export class WorkbenchService {
       }
       const prior = await this.#settingsStore.load();
       persist = { ...input, providers: prior.providers, imageProviders: prior.imageProviders,
-        defaultImageProviderId: prior.defaultImageProviderId, imagineRunner: prior.imagineRunner };
+        defaultImageProviderId: prior.defaultImageProviderId };
     }
     const saved = await this.#settingsStore.save(persist);
     await this.#resolveProjectStore(saved.projectRoot);
@@ -494,6 +434,7 @@ export class WorkbenchService {
     let sourceMarkdown = "";
 
     if (input.type === "youtube") {
+      assertYoutubeUrl(input.url);
       const { extractYoutubeTranscript } = await import("./youtube-transcript.js");
       const result = await extractYoutubeTranscript(input.url, (u) => this.#loadUrl(u));
       const titleLine = result.title ? `# ${result.title}\n\n` : "";
@@ -599,50 +540,8 @@ export class WorkbenchService {
       run: async () => {
         await fs.mkdir(path.join(project.path, "exports"), { recursive: true });
 
-        // Primary path: baoyu-markdown-to-html CLI
-        try {
-          const schema = SKILL_SCHEMAS["baoyu-markdown-to-html"];
-          if (schema) {
-            const runner = createSkillCliRunner({
-              workspaceRoot: this.#workspaceRoot,
-              execLike: (shellInput) => this.#shellExec(shellInput)
-            });
-            // CLI outputs {basename}.html next to the input file; we point outputDir
-            // at the exports directory so the file lands there directly.
-            await runner.run({
-              schema,
-              projectId: input.projectId,
-              outputDir: path.join(project.path, "exports"),
-              params: {
-                filePath: markdownPath,
-                "--theme": "default"
-              }
-            });
-            // Runner may produce normalized.html or translation.html; rename to article.html
-            const basename = path.basename(markdownPath, ".md");
-            const runnerOutput = path.join(project.path, "exports", `${basename}.html`);
-            if (runnerOutput !== outputPath) {
-              try {
-                await fs.rename(runnerOutput, outputPath);
-              } catch (err) {
-                // already at outputPath or file named differently
-                console.warn("[exportHtml] rename failed:", err instanceof Error ? err.message : err);
-              }
-            }
-            if (await fs.stat(outputPath).then(() => true).catch(() => false)) {
-              return {
-                summary: "HTML export ready",
-                artifacts: [{ label: "HTML export", path: outputPath }]
-              };
-            }
-          }
-        } catch {
-          // fall through to legacy path
-        }
-
-        // Fallback: built-in markdownToHtml
         const markdown = await fs.readFile(markdownPath, "utf8");
-        const html = markdownToHtml(markdown);
+        const html = renderSafeHtml(markdown);
         await fs.writeFile(outputPath, html, "utf8");
         return {
           summary: "HTML export ready",
@@ -651,8 +550,9 @@ export class WorkbenchService {
       }
     });
 
+    if (task.status !== "completed" || !task.artifacts[0]) throw new Error(task.error ?? "导出失败");
     return {
-      outputPath: task.artifacts[0]!.path,
+      outputPath: task.artifacts[0].path,
       task
     };
   }
@@ -686,8 +586,9 @@ export class WorkbenchService {
       }
     });
 
+    if (task.status !== "completed" || !task.artifacts[0]) throw new Error(task.error ?? "导出失败");
     return {
-      outputPath: task.artifacts[0]!.path,
+      outputPath: task.artifacts[0].path,
       task
     };
   }
@@ -770,10 +671,6 @@ export class WorkbenchService {
     const imagePaths: string[] = [];
     let prompt = "";
     const isMultiImage = input.kind === "illustrator" || input.kind === "comic";
-    const configuredRunner = settings.imagineRunner?.enabled
-      ? this.#imagineRunner ??
-        createBaoyuImagineRunner(settings.imagineRunner, this.#shellExec)
-      : undefined;
     const resolvedProviderId = resolveImageProviderId(settings, input.providerId);
     const resolvedImageProviderConfig = settings.imageProviders.find(
       (item) => item.id === resolvedProviderId
@@ -789,7 +686,7 @@ export class WorkbenchService {
           : undefined;
       })();
 
-    if (!configuredRunner && (!imageProvider || !resolvedProviderId)) {
+    if (!imageProvider || !resolvedProviderId) {
       throw new Error("Unknown image provider");
     }
 
@@ -807,23 +704,6 @@ export class WorkbenchService {
         );
 
         const generateOne = async (p: string, stem: string): Promise<string> => {
-          if (configuredRunner) {
-            const runner = this.#imagineRunner ??
-              createBaoyuImagineRunner(
-                settings.imagineRunner!,
-                (shellInput) =>
-                  this.#shellExec({
-                    ...shellInput,
-                    env: resolvedImageProviderConfig
-                      ? buildImagineRunnerEnv(resolvedImageProviderConfig)
-                      : shellInput.env
-                  })
-              );
-            const generated = await runner.generate({ prompt: p, promptPath: path.join(outputDir, `${stem}-prompt.txt`), outputDir, stem });
-            const out = generated.outputPath;
-            await fs.writeFile(out, generated.binary);
-            return out;
-          } else {
             const generated = await imageProvider!.generate({
               prompt: p,
               size: input.kind === "xhs" ? "1024x1536" : "1536x1024"
@@ -831,7 +711,6 @@ export class WorkbenchService {
             const out = path.join(outputDir, `${stem}.${generated.extension}`);
             await fs.writeFile(out, generated.binary);
             return out;
-          }
         };
 
         if (isMultiImage) {
@@ -881,6 +760,7 @@ export class WorkbenchService {
       }
     });
 
+    if (task.status !== "completed") throw new Error(task.error ?? "图片生成失败");
     return {
       promptPath,
       previewPath,
@@ -899,19 +779,6 @@ export class WorkbenchService {
     const resolvedImageProviderConfig = settings.imageProviders.find(
       (item) => item.id === input.providerId
     );
-    const configuredRunner = settings.imagineRunner?.enabled
-      ? this.#imagineRunner ??
-        createBaoyuImagineRunner(
-          settings.imagineRunner,
-          (shellInput) =>
-            this.#shellExec({
-              ...shellInput,
-              env: resolvedImageProviderConfig
-                ? buildImagineRunnerEnv(resolvedImageProviderConfig)
-                : shellInput.env
-            })
-        )
-      : undefined;
     const imageProvider =
       this.#imageProviders[input.providerId] ??
       (resolvedImageProviderConfig
@@ -921,7 +788,7 @@ export class WorkbenchService {
           })
         : undefined);
 
-    if (!configuredRunner && !imageProvider) {
+    if (!imageProvider) {
       throw new Error(`Unknown image provider: ${input.providerId}`);
     }
 
@@ -929,21 +796,6 @@ export class WorkbenchService {
     await fs.mkdir(outputDir, { recursive: true });
     const promptPath = path.join(outputDir, "prompt.txt");
     await fs.writeFile(promptPath, `${input.prompt.trim()}\n`, "utf8");
-
-    if (configuredRunner) {
-      const generated = await configuredRunner.generate({
-        prompt: input.prompt,
-        promptPath,
-        outputDir,
-        stem: "generated"
-      });
-      await fs.writeFile(generated.outputPath, generated.binary);
-      return {
-        outputPath: generated.outputPath,
-        providerId: input.providerId,
-        prompt: input.prompt
-      };
-    }
 
     const generated = await imageProvider!.generate({
       prompt: input.prompt,
@@ -1048,7 +900,7 @@ export class WorkbenchService {
   }
 
   /**
-   * baoyu-slide-deck 接入：读取 normalized.md，逐页调用当前图片服务，最后把已落盘图片
+   * tuyan-slides 接入：读取 normalized.md，逐页调用当前图片服务，最后把已落盘图片
    * 合并为 PPTX。这里不复用旧的 exportPptx 内容排版路径。
    */
   async generateSlideDeck(input: GenerateSlideDeckInput): Promise<{
@@ -1083,7 +935,7 @@ export class WorkbenchService {
     const sections = markdown.split(/^##\s+/m).map((part) => part.trim()).filter(Boolean);
     const timestamp = Date.now();
     const visualsDir = path.join(project.path, "visuals");
-    const pptxPath = path.join(visualsDir, `baoyu-slide-deck-${timestamp}-1.pptx`);
+    const pptxPath = path.join(visualsDir, `tuyan-slides-${timestamp}-1.pptx`);
     const imagePaths: string[] = [];
     const promptFilePaths: string[] = [];
 
@@ -1095,7 +947,7 @@ export class WorkbenchService {
         const stagedPaths: string[] = [];
         const stagedImagePaths: string[] = [];
         const stagedPromptPaths: string[] = [];
-        const stagedPptxPath = path.join(visualsDir, `.staging-baoyu-slide-deck-${timestamp}-1.pptx`);
+        const stagedPptxPath = path.join(visualsDir, `.staging-tuyan-slides-${timestamp}-1.pptx`);
         try {
         for (let index = 1; index <= input.slides; index += 1) {
           const source = index === 1 ? `${frontmatter.title}\n${frontmatter.summary}` : sections[(index - 2) % Math.max(sections.length, 1)] ?? frontmatter.body;
@@ -1112,10 +964,10 @@ export class WorkbenchService {
           if (!["png", "jpg", "jpeg"].includes(extension)) {
             throw new Error(`第 ${index} 页出图服务返回 .${extension || "未知"}，PPT 幻灯片只支持 PNG、JPG 或 JPEG 图片。请在设置中选择支持这些格式的出图服务。`);
           }
-          const imagePath = path.join(visualsDir, `baoyu-slide-deck-${timestamp}-${index}.${generated.extension}`);
-          const promptPath = path.join(visualsDir, `prompt-baoyu-slide-deck-${timestamp}-${index}.md`);
-          const stagedImagePath = path.join(visualsDir, `.staging-baoyu-slide-deck-${timestamp}-${index}.${generated.extension}`);
-          const stagedPromptPath = path.join(visualsDir, `.staging-prompt-baoyu-slide-deck-${timestamp}-${index}.md`);
+          const imagePath = path.join(visualsDir, `tuyan-slides-${timestamp}-${index}.${generated.extension}`);
+          const promptPath = path.join(visualsDir, `prompt-tuyan-slides-${timestamp}-${index}.md`);
+          const stagedImagePath = path.join(visualsDir, `.staging-tuyan-slides-${timestamp}-${index}.${generated.extension}`);
+          const stagedPromptPath = path.join(visualsDir, `.staging-prompt-tuyan-slides-${timestamp}-${index}.md`);
           await fs.writeFile(stagedImagePath, generated.binary);
           await fs.writeFile(stagedPromptPath, `${prompt}\n`, "utf8");
           stagedPaths.push(stagedImagePath, stagedPromptPath);
@@ -1163,69 +1015,21 @@ export class WorkbenchService {
     const project = await this.getProject(input.projectId);
     const normalizedPath = path.join(project.path, "content", "normalized.md");
     const outputPath = path.join(project.path, "content", "enhanced-format.md");
-    const schema = SKILL_SCHEMAS["baoyu-format-markdown"];
-
-    if (!schema) {
-      throw new Error("Missing vendored skill schema: baoyu-format-markdown");
-    }
-
-    await fs.copyFile(normalizedPath, outputPath);
-
-    const runner = createSkillCliRunner({
-      workspaceRoot: this.#workspaceRoot,
-      execLike: (shellInput) => this.#shellExec(shellInput)
-    });
-
-    try {
-      await runner.run({
-        schema,
-        projectId: input.projectId,
-        outputDir: path.dirname(outputPath),
-        params: {
-          filePath: outputPath,
-          "--quotes": input.quotes ?? false,
-          "--spacing": input.spacing ?? true,
-          "--emphasis": input.emphasis ?? true
-        }
-      });
-
-      const text = (await fs.readFile(outputPath, "utf8")).trim();
-      return { outputPath, text };
-    } catch (cause) {
-      const settings = await this.loadSettings();
-      const sourceContent = await fs.readFile(normalizedPath, "utf8");
-      const providerId = input.providerId;
-      const provider =
-        providerId
-          ? this.#chatProviders[providerId] ??
-            (() => {
-              const config = settings.providers.find((item) => item.id === providerId);
-              return config
-                ? this.#createChatProvider({ ...config, apiKey: this.#resolveKey(config.apiKey) }, input.projectId)
-                : undefined;
-            })()
-          : undefined;
-
-      if (!provider || !providerId) {
-        throw cause;
-      }
-
-      const fallbackMode = input.mode ?? "polish";
-      const modePrompts = {
-        polish: "请对以下内容进行语言润色：修正表达不通顺的地方，使文字更流畅自然，保持原有结构和意思不变。",
-        summarize: "请将以下内容提炼为一份简洁的摘要，保留核心观点和关键信息，长度控制在原文的 30% 以内。",
-        expand: "请在保持原有逻辑框架的基础上，对以下内容进行适当扩展：补充细节、案例或说明，使内容更丰富充实。"
-      };
-
-      const result = await provider.chat({
-        content: `${modePrompts[fallbackMode]}\n\n---\n\n${sourceContent}`,
-        targetLanguage: project.primaryLanguage,
-        mode: "standard"
-      });
-
-      await fs.writeFile(outputPath, `${result.text.trim()}\n`, "utf8");
-      return { outputPath, text: result.text.trim() };
-    }
+    const settings = await this.loadSettings();
+    const providerId = input.providerId ?? settings.providers[0]?.id;
+    if (!providerId) throw new Error("请选择文字处理连接");
+    const source = await fs.readFile(normalizedPath, "utf8");
+    const provider = this.#resolveChatProvider(providerId, settings, input.projectId);
+    const instruction = {
+      polish: "润色表达，保留事实、名称、数字、引用和原意。",
+      summarize: "整理简洁摘要，保留核心观点和关键事实，不补造信息。",
+      expand: "补充解释，保留事实，新增假设与示例明确标出。"
+    }[input.mode ?? "polish"];
+    const result = await provider.chat({ content: source, targetLanguage: project.primaryLanguage, mode: "standard", extraRequirements: instruction });
+    const text = result.text.trim();
+    if (!text) throw new Error("文字服务未返回内容");
+    await fs.writeFile(outputPath, text + "\n", "utf8");
+    return { outputPath, text };
   }
 
   async compressImage(input: { imagePath: string; maxDimension?: number }): Promise<{
@@ -1234,6 +1038,10 @@ export class WorkbenchService {
     compressedSize: number;
   }> {
     const maxDim = input.maxDimension ?? 1200;
+    if (!Number.isInteger(maxDim) || maxDim < 1 || maxDim > 16384) throw new Error("图片尺寸必须为 1 到 16384 的整数");
+    try { await fs.access("/usr/bin/sips"); } catch {
+      throw new Error("本机缺少 sips 图片处理工具，当前系统暂不支持本地图片压缩");
+    }
     const ext = path.extname(input.imagePath).toLowerCase();
     const stem = path.basename(input.imagePath, ext);
     const dir = path.dirname(input.imagePath);
@@ -1242,12 +1050,14 @@ export class WorkbenchService {
     // macOS 内置 sips 工具压缩（用 shellQuote 避免路径注入）
     await this.#shellExec({
       cmd: `sips -Z ${maxDim} ${shellQuote(input.imagePath)} --out ${shellQuote(outputPath)}`,
+      executable: "/usr/bin/sips", args: ["-Z", String(maxDim), input.imagePath, "--out", outputPath],
     });
 
     const [origStat, compStat] = await Promise.all([
       fs.stat(input.imagePath),
       fs.stat(outputPath)
     ]);
+    if (!origStat.isFile() || !compStat.isFile() || compStat.size === 0) throw new Error("图片压缩未生成有效文件");
 
     return {
       outputPath,
@@ -1274,94 +1084,15 @@ export class WorkbenchService {
     content: string;
     imagePath?: string;
   }): Promise<{ mode: "cli" | "fallback" }> {
-    try {
-      const project = await this.getProject(input.projectId);
-      const normalizedPath = path.join(project.path, "content", "normalized.md");
-      const visualsDir = path.join(project.path, "visuals");
-
-      const skillName =
-        input.platform === "x"
-          ? "baoyu-post-to-x"
-          : input.platform === "wechat"
-            ? "baoyu-post-to-wechat"
-            : "baoyu-post-to-weibo";
-
-      const schema = SKILL_SCHEMAS[skillName];
-      if (!schema) throw new Error(`Schema not found: ${skillName}`);
-
-      const runner = createSkillCliRunner({
-        workspaceRoot: this.#workspaceRoot,
-        execLike: (inv) => this.#shellExec({ cmd: inv.cmd, env: inv.env })
-      });
-
-      let params: Record<string, string | number | boolean>;
-
-      if (input.platform === "wechat") {
-        // WeChat needs a markdown file path
-        await fs.access(normalizedPath);
-        params = { "--markdown": normalizedPath };
-        if (input.imagePath) {
-          params["--image"] = input.imagePath;
-        } else {
-          // Try to use visuals dir if it exists
-          const visualsStat = await fs.stat(visualsDir).catch(() => null);
-          if (visualsStat?.isDirectory()) {
-            params["--images"] = visualsDir;
-          }
-        }
-      } else {
-        // X and Weibo: text as positional arg
-        const text =
-          input.platform === "x"
-            ? input.content.slice(0, 280)
-            : input.content.slice(0, 2000);
-        params = { filePath: text };
-        if (input.imagePath) {
-          params["--image"] = input.imagePath;
-        }
-      }
-
-      await runner.run({
-        schema,
-        params,
-        projectId: input.projectId,
-        outputDir: path.join(project.path, "exports")
-      });
-
-      return { mode: "cli" };
-    } catch {
-      return { mode: "fallback" };
-    }
-  }
-
-  async smokeTestImagineRunner() {
-    const settings = await this.loadSettings();
-    const config = settings.imagineRunner;
-
-    if (!config?.enabled) {
-      throw new Error("Imagine runner is not enabled");
-    }
-
-    const command = buildBaoyuImagineSmokeCommand(config);
-    const output = await this.#shellExec({
-      cmd: command,
-      cwd: config.workingDirectory
-    });
-
-    return {
-      command,
-      output
-    };
+    return { mode: "fallback" };
   }
 
   async getBootstrapState() {
-    const [settings, environment, projects, groups, baoyuImageGen, baoyuImagine] = await Promise.all([
+    const [settings, environment, projects, groups] = await Promise.all([
       this.loadSettings(),
       this.inspectEnvironment(),
       this.listProjects(),
-      this.listProjectGroups(),
-      getVendoredBaoyuImageGenStatus(this.#workspaceRoot),
-      getVendoredBaoyuImagineStatus(this.#workspaceRoot)
+      this.listProjectGroups()
     ]);
 
     return {
@@ -1371,13 +1102,8 @@ export class WorkbenchService {
       environment,
       projects,
       groups,
-      screenshotBase: path.join(this.#workspaceRoot, "vendor", "baoyu-skills", "screenshots"),
       tasks: this.listTasks(),
-      extensions: this.listExtensions(),
-      vendoredSkills: {
-        baoyuImageGen,
-        baoyuImagine
-      }
+      extensions: this.listExtensions()
     };
   }
 
@@ -1401,39 +1127,13 @@ export class WorkbenchService {
   }
 
   async #loadUrl(url: string): Promise<string> {
-    if (this.#fetchUrl) {
-      return this.#fetchUrl(url);
-    }
-
-    // 带浏览器 UA：Node 默认 fetch 不带 UA 时，YouTube/部分站点会返回精简版页面
-    // （缺 captionTracks 等内嵌 JSON），导致字幕/正文提取拿不到数据。
-    // 这是 ingestSource(url/youtube/x) 与本轮新增文字工具共用的同一处网络入口，
-    // 修复对两边都生效（P4-3 验收时发现，非本轮新增能力的回归）。
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-      }
-    });
-    if (!response.ok) {
-      throw new Error(`Failed to fetch URL: ${response.status}`);
-    }
-
-    return response.text();
+    assertWebUrl(url);
+    const text = this.#fetchUrl ? await this.#fetchUrl(url) : await fetchWebpageText(url);
+    if (Buffer.byteLength(text, "utf8") > MAX_WEBPAGE_BYTES) throw new Error("网页内容超过 10 MiB 大小限制");
+    return text;
   }
 
   // ── Skill 方法 ────────────────────────────────────────────────
-  async importVendoredBaoyuSkills(sourceRoot: unknown) {
-    const result = await importIsolatedBaoyuSkills(sourceRoot, this.#appDataDir, ["baoyu-image-gen", "baoyu-imagine"]);
-    await this.#onSkillsImported?.(result); return result;
-  }
-
-  async importVendoredBaoyuImageGen(sourceRoot: unknown) {
-    const result = await importIsolatedBaoyuSkills(sourceRoot, this.#appDataDir, ["baoyu-image-gen"]);
-    await this.#onSkillsImported?.(result);
-    return { vendorRoot: path.join(result.vendorRoot, "skills/baoyu-image-gen"), importedFiles: result.importedFiles };
-  }
-
   get #skillsCacheDir(): string {
     return path.join(this.#appDataDir, "skills");
   }
@@ -1479,8 +1179,8 @@ export class WorkbenchService {
       },
       exportHtml: (i) => self.exportHtml(i),
       exportPptx: (i) => self.exportPptx(i),
-      runVendoredSkill: async (i) => {
-        const result = await self.runVendoredSkill(i);
+      runContentTool: async (i) => {
+        const result = await self.runContentTool(i);
         return {
           outputPath: result.outputPath,
           outputPaths: result.outputPaths
@@ -1621,7 +1321,7 @@ export class WorkbenchService {
       sourceMode: input.sourceMode ?? "project",
       sourceText
     };
-    if (input.skillName === "baoyu-slide-deck") {
+    if (input.skillName === "tuyan-slides") {
       const result = await this.generateSlideDeck({
         projectId: input.projectId,
         providerId: input.providerId,
@@ -1655,10 +1355,7 @@ export class WorkbenchService {
           nativeScope: () => this.#nativeScope(input.projectId),
           providerId: resolveImageProviderId(settings, input.providerId),
           projectPath: project.path,
-          vendorRoot: path.join(this.#workspaceRoot, "vendor", "baoyu-skills", "skills"),
-          workspaceRoot: this.#workspaceRoot,
           settings,
-          shellExec: (shellInput) => this.#shellExec(shellInput),
           resolveKey: (value) => this.#resolveKey(value)
         });
         const editPath = await writeVisualEditMetadata(project.path, {
@@ -1695,69 +1392,41 @@ export class WorkbenchService {
     };
   }
 
-  async runVendoredSkill(input: {
+  async runContentTool(input: {
     skillName: string;
     projectId: string;
     params: Record<string, string | number | boolean>;
     providerId?: string;
   }): Promise<{ outputPath?: string; outputPaths?: string[]; task: TaskRecord }> {
-    const schema = SKILL_SCHEMAS[input.skillName];
-    if (!schema) {
-      throw new Error(`Unknown vendored skill: ${input.skillName}`);
-    }
-    if (this.#nativeWorkflow && schema.envMapping?.length) {
-      throw new Error("内置 Codex 模式请使用原生出图工具；旧 API 技能路径不可用");
-    }
-
-    const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
-    const outputDir = path.join(project.path, "skills", input.skillName);
-    const runner = createSkillCliRunner({
-      workspaceRoot: this.#workspaceRoot,
-      execLike: (shellInput) => this.#shellExec(shellInput)
-    });
-    let result:
-      | {
-          outputPath?: string;
-          outputPaths?: string[];
-          stdout: string;
-          parsed: unknown;
-        }
-      | undefined;
-
+    const providerId = input.providerId ?? settings.providers[0]?.id ?? "";
+    const text = String(input.params.text ?? "");
+    const url = String(input.params.url ?? "");
+    let outputPath: string | undefined;
     const task = await this.#enqueueTask({
-      type: mapSkillCategoryToTaskType(schema.category),
-      title: `Run ${schema.displayName} for ${project.name}`,
+      type: "transform", title: "处理文字与资料",
       run: async () => {
-        await fs.mkdir(outputDir, { recursive: true });
-        result = await runner.run({
-          schema,
-          params: input.params,
-          projectId: input.projectId,
-          outputDir,
-          env: this.#buildVendoredSkillEnv(schema.envMapping, settings, input.providerId)
-        });
-
-        const artifactPaths = result.outputPaths ?? (result.outputPath ? [result.outputPath] : []);
-        return {
-          summary: `${schema.displayName} ready`,
-          artifacts: artifactPaths.map((artifactPath, index) => ({
-            label: index === 0 ? schema.displayName : `${schema.displayName} ${index + 1}`,
-            path: artifactPath
-          }))
-        };
+        switch (input.skillName) {
+          case "tuyan-translate": outputPath = (await this.translateStandaloneText({ projectId: input.projectId, text, providerId, targetLanguage: String(input.params.targetLanguage ?? "zh-CN") })).outputPath; break;
+          case "tuyan-format": outputPath = (await this.formatStandaloneText({ projectId: input.projectId, text, providerId })).outputPath; break;
+          case "tuyan-html": outputPath = (await this.convertMarkdownToHtmlStandalone({ projectId: input.projectId, markdown: String(input.params.markdown ?? text) })).outputPath; break;
+          case "tuyan-webpage": outputPath = (await this.convertUrlToMarkdownStandalone({ projectId: input.projectId, url })).outputPath; break;
+          case "tuyan-youtube": outputPath = (await this.extractYoutubeSubtitleStandalone({ projectId: input.projectId, url })).outputPath; break;
+          case "tuyan-compress": {
+            const project = await this.getProject(input.projectId);
+            const candidate = await fs.realpath(String(input.params.imagePath ?? ""));
+            const relative = path.relative(await fs.realpath(project.path), candidate);
+            if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("只能压缩当前项目图片");
+            outputPath = (await this.compressImage({ imagePath: candidate, maxDimension: input.params.maxDimension === undefined ? undefined : Number(input.params.maxDimension) })).outputPath;
+            break;
+          }
+          default: throw new Error("不支持的内容工具：" + input.skillName);
+        }
+        return { summary: "处理完成", artifacts: [{ label: "处理结果", path: outputPath! }] };
       }
     });
-
-    if (!result) {
-      throw new Error(task.error ?? "技能执行任务失败");
-    }
-
-    return {
-      outputPath: result.outputPath ?? task.artifacts[0]?.path,
-      outputPaths: result.outputPaths ?? task.artifacts.map((artifact) => artifact.path),
-      task
-    };
+    if (task.status !== "completed" || !outputPath) throw new Error(task.error ?? "内容处理失败");
+    return { outputPath, outputPaths: [outputPath], task };
   }
 
   // ── 文字工具（P4-3）── 独立于项目已导入正文，直接处理用户粘贴/上传的内容 ──
@@ -1788,6 +1457,7 @@ export class WorkbenchService {
     mode?: "quick" | "standard" | "refined";
     extraRequirements?: string;
   }): Promise<{ outputPath: string; text: string }> {
+    if (!input.text.trim()) throw new Error("请输入需要处理的文字");
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
     const provider = this.#resolveChatProvider(input.providerId, settings, input.projectId);
@@ -1796,9 +1466,10 @@ export class WorkbenchService {
       content: input.text,
       targetLanguage: input.targetLanguage,
       mode: input.mode ?? "standard",
-      extraRequirements: input.extraRequirements
+      extraRequirements: ["保留事实、专有名词、数字、引用和 Markdown 结构，术语前后一致。", input.extraRequirements].filter(Boolean).join("\n")
     });
 
+    if (!result.text.trim()) throw new Error("文字服务未返回内容");
     const dir = path.join(project.path, "text-tools", "translate");
     await fs.mkdir(dir, { recursive: true });
     const outputPath = path.join(dir, `translate-${Date.now()}.md`);
@@ -1807,14 +1478,14 @@ export class WorkbenchService {
   }
 
   /**
-   * 整理排版：走 chat provider 提示词方案，不使用 vendored baoyu-format-markdown
-   * （其 unified 依赖缺失，此路已废弃，见 enhanceContent 里遇到的坑）。
+   * 使用当前文字连接整理 Markdown，保持事实与原意。
    */
   async formatStandaloneText(input: {
     projectId: string;
     text: string;
     providerId: string;
   }): Promise<{ outputPath: string; text: string }> {
+    if (!input.text.trim()) throw new Error("请输入需要处理的文字");
     const project = await this.getProject(input.projectId);
     const settings = await this.loadSettings();
     const provider = this.#resolveChatProvider(input.providerId, settings, input.projectId);
@@ -1824,13 +1495,15 @@ export class WorkbenchService {
 
     // 注意：chat provider 的系统提示词是为翻译场景写死的（targetLanguage 会被拼进
     // "Translate into ${targetLanguage}"）。这里把 targetLanguage 设为项目原语言，
-    // 让模型实质上是同语言转写；真正的格式化指令通过 content 前缀传入。
+    // 让模型保持原文语言，格式化要求通过额外指令传入。
     const result = await provider.chat({
-      content: `${instruction}\n\n---\n\n${input.text}`,
+      content: input.text,
+      extraRequirements: instruction,
       targetLanguage: project.primaryLanguage || "zh-CN",
       mode: "standard"
     });
 
+    if (!result.text.trim()) throw new Error("文字服务未返回内容");
     const dir = path.join(project.path, "text-tools", "format");
     await fs.mkdir(dir, { recursive: true });
     const outputPath = path.join(dir, `format-${Date.now()}.md`);
@@ -1844,7 +1517,7 @@ export class WorkbenchService {
     markdown: string;
   }): Promise<{ outputPath: string; html: string }> {
     const project = await this.getProject(input.projectId);
-    const html = markdownToHtml(input.markdown);
+    const html = renderSafeHtml(input.markdown);
     const dir = path.join(project.path, "text-tools", "html");
     await fs.mkdir(dir, { recursive: true });
     const outputPath = path.join(dir, `page-${Date.now()}.html`);
@@ -1860,6 +1533,7 @@ export class WorkbenchService {
     const project = await this.getProject(input.projectId);
     const html = await this.#loadUrl(input.url);
     const markdown = htmlToMarkdown(html).trim();
+    if (!markdown) throw new Error("网页没有可提取的正文");
     const dir = path.join(project.path, "text-tools", "url-to-markdown");
     await fs.mkdir(dir, { recursive: true });
     const outputPath = path.join(dir, `page-${Date.now()}.md`);
@@ -1873,6 +1547,7 @@ export class WorkbenchService {
     url: string;
   }): Promise<{ outputPath: string; text: string; title: string }> {
     const project = await this.getProject(input.projectId);
+    assertYoutubeUrl(input.url);
     const { extractYoutubeTranscript } = await import("./youtube-transcript.js");
     const result = await extractYoutubeTranscript(input.url, (u) => this.#loadUrl(u));
     const dir = path.join(project.path, "text-tools", "youtube");
@@ -1901,48 +1576,4 @@ export class WorkbenchService {
     return this.compressImage({ imagePath: savedPath, maxDimension: input.maxDimension });
   }
 
-  #buildVendoredSkillEnv(
-    mappings: EnvMappingRule[] | undefined,
-    settings: AppSettings,
-    providerId?: string
-  ) {
-    if (!mappings || mappings.length === 0) {
-      return undefined;
-    }
-
-    const imageProvider = settings.imageProviders.find(
-      (item) => item.id === resolveImageProviderId(settings, providerId)
-    );
-    const llmProvider = providerId
-      ? settings.providers.find((item) => item.id === providerId)
-      : settings.providers[0];
-
-    if (providerId && !imageProvider && !llmProvider) {
-      throw new Error(`Unknown provider: ${providerId}`);
-    }
-
-    const env: Record<string, string | undefined> = {};
-
-    for (const rule of mappings) {
-      if (rule.source.from === "literal") {
-        env[rule.envKey] = rule.source.value;
-        continue;
-      }
-
-      const provider = rule.source.from === "imageProvider" ? imageProvider : llmProvider;
-      if (!provider) {
-        continue;
-      }
-
-      if (rule.when && rule.when.kind !== provider.kind) {
-        continue;
-      }
-
-      const fieldValue = provider[rule.source.field];
-      env[rule.envKey] =
-        rule.source.field === "apiKey" ? this.#resolveKey(fieldValue) : fieldValue;
-    }
-
-    return env;
-  }
 }

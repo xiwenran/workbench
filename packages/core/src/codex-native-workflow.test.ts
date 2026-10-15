@@ -176,11 +176,11 @@ test("managed设置有效投影保留磁盘旧凭据，本地非AI工具无需�
   try {
     const effective = await service.loadSettings();
     assert.equal(effective.providers[0]?.id, "provider-codex"); assert.equal(effective.providers[0]?.apiKey, undefined);
-    assert.equal(effective.imagineRunner, undefined);
+    assert.equal("imagineRunner" in effective, false);
     await service.saveSettings({ ...effective, autoPublish: false });
     const saved = JSON.parse(await fs.readFile(path.join(state, "settings.json"), "utf8"));
     assert.deepEqual(saved.providers, prior.providers); assert.deepEqual(saved.imageProviders, prior.imageProviders);
-    assert.deepEqual(saved.imagineRunner, prior.imagineRunner);
+    assert.equal("imagineRunner" in saved, false);
     await assert.rejects(service.saveSettings({ ...effective, providers: [{ ...effective.providers[0]!, apiKey: "reject" }] }), /不接受/);
     const project = await service.createProject({ name: "Local", primaryLanguage: "zh" });
     const source = await service.ingestSource({ projectId: project.id, type: "text", content: "# local\n\n正文" });
@@ -199,7 +199,7 @@ test("managed目录视觉只走native，线程关联实际task/project且不复�
   try {
     const project = await service.createProject({ name: "Catalog", primaryLanguage: "zh" });
     await service.ingestSource({ projectId: project.id, type: "text", content: "# 标题\n\n## 一\n正文" });
-    const result = await service.runCatalogVisualSkill({ projectId: project.id, skillName: "baoyu-article-illustrator", dimensions: { style: "notion", palette: "warm" } });
+    const result = await service.runCatalogVisualSkill({ projectId: project.id, skillName: "tuyan-illustration", dimensions: { composition: "article-metaphor", treatment: "diagram", color: "paper-green", count: "1" } });
     assert.ok(result.imagePaths.length);
     assert.ok(links.length);
     assert.ok(links.every((link) => link.taskId === result.task.id && link.projectId === project.id && link.kind === "image"));

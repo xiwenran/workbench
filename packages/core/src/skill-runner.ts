@@ -50,7 +50,7 @@ export interface SkillServiceAdapter {
 
   exportPptx(input: { projectId: string }): Promise<{ outputPath: string }>;
 
-  runVendoredSkill(input: {
+  runContentTool(input: {
     skillName: string;
     params: Record<string, string | number | boolean>;
     projectId: string;
@@ -148,7 +148,7 @@ export class SkillRunner {
         await this.runCatalogVisual(step, projectId);
         break;
       case "skill":
-        await this.runVendoredSkill(step, projectId);
+        await this.runContentTool(step, projectId);
         break;
     }
   }
@@ -198,11 +198,11 @@ export class SkillRunner {
     });
   }
 
-  private async runVendoredSkill(
+  private async runContentTool(
     step: Extract<SkillStep, { type: "skill" }>,
     projectId: string
   ): Promise<void> {
-    await this.service.runVendoredSkill({
+    await this.service.runContentTool({
       skillName: step.name,
       params: step.params,
       projectId,

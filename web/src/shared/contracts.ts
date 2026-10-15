@@ -6,7 +6,6 @@ import type {
   ProjectRecord,
   SkillCatalog,
   TaskRecord,
-  VendoredSkillStatus,
   ProjectArtifactEntry
 } from "@core/index.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
@@ -19,13 +18,8 @@ export interface BootstrapState {
   environment: EnvironmentSnapshot;
   projects: ProjectRecord[];
   groups: ProjectGroup[];
-  screenshotBase: string;
   tasks: TaskRecord[];
   extensions: Array<ExtensionManifest & { url: string }>;
-  vendoredSkills: {
-    baoyuImageGen: VendoredSkillStatus;
-    baoyuImagine: VendoredSkillStatus;
-  };
 }
 
 export interface PickedSourceFile {
@@ -126,7 +120,7 @@ export interface WorkbenchApi {
     imagePaths: string[];
     task: TaskRecord;
   }>;
-  runVendoredSkill(input: {
+  runContentTool(input: {
     skillName: string;
     projectId: string;
     params: Record<string, string | number | boolean>;
@@ -197,10 +191,6 @@ export interface WorkbenchApi {
     originalSize: number;
     compressedSize: number;
   }>;
-  smokeTestImagineRunner(): Promise<{
-    command: string;
-    output: string;
-  }>;
   registerExtension(url: string): Promise<void>;
   pickMarkdownFile(): Promise<PickedSourceFile | null>;
   pickProjectDirectory(): Promise<PickedDirectory | null>;
@@ -208,15 +198,6 @@ export interface WorkbenchApi {
   readProjectTextToolArtifact(projectId: string, filePath: string): Promise<string>;
   revealPath(filePath: string): Promise<void>;
   openExternal(url: string): Promise<void>;
-  importVendoredBaoyuSkills(sourceRoot: string): Promise<{
-    vendorRoot: string;
-    importedSkills: string[];
-    importedFiles: string[];
-  }>;
-  importVendoredBaoyuImageGen(sourceRoot: string): Promise<{
-    vendorRoot: string;
-    importedFiles: string[];
-  }>;
   // ── Skill 系统 ─────────────────────────────────────────────────
   syncSkills(): Promise<{ skills: WorkbenchSkill[]; count: number }>;
   listSkills(): Promise<WorkbenchSkill[]>;

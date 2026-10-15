@@ -38,38 +38,15 @@ test("visual catalog dimension defaults reference valid options", () => {
   }
 });
 
-test("visual catalogs expose screenshot directories for thumbnail-backed dimensions", () => {
-  const catalogs = new Map(listVisualCatalogs().map((catalog) => [catalog.skillName, catalog]));
-
-  assert.equal(
-    catalogs.get("baoyu-xhs-images")?.dimensions.find((dim) => dim.key === "style")?.screenshotDir,
-    "xhs-images-styles"
-  );
-  assert.equal(
-    catalogs.get("baoyu-xhs-images")?.dimensions.find((dim) => dim.key === "layout")?.screenshotDir,
-    "xhs-images-layouts"
-  );
-  assert.equal(
-    catalogs.get("baoyu-infographic")?.dimensions.find((dim) => dim.key === "layout")
-      ?.screenshotDir,
-    "infographic-layouts"
-  );
-  assert.equal(
-    catalogs.get("baoyu-infographic")?.dimensions.find((dim) => dim.key === "style")
-      ?.screenshotDir,
-    "infographic-styles"
-  );
-  assert.equal(
-    catalogs.get("baoyu-comic")?.dimensions.find((dim) => dim.key === "layout")?.screenshotDir,
-    "comic-layouts"
-  );
-  assert.equal(
-    catalogs.get("baoyu-comic")?.dimensions.find((dim) => dim.key === "art-style")?.screenshotDir,
-    undefined
-  );
-  assert.equal(
-    catalogs.get("baoyu-article-illustrator")?.dimensions.find((dim) => dim.key === "style")
-      ?.screenshotDir,
-    "article-illustrator-styles"
-  );
+test("原创版式说明使用静态 SVG，参数不引用外部参考文件", () => {
+  for (const catalog of listVisualCatalogs()) {
+    for (const dimension of catalog.dimensions) {
+      assert.equal("screenshotDir" in dimension, false);
+      for (const option of dimension.options) {
+        assert.equal("referenceFile" in option, false);
+        assert.ok(option.description);
+        if (option.previewUrl) assert.match(option.previewUrl, /^\/workflow-previews\/[a-z-]+\.svg$/);
+      }
+    }
+  }
 });

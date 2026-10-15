@@ -393,9 +393,6 @@ export const workbenchApi = {
     );
   },
 
-  async smokeTestImagineRunner() {
-    return api<{ command: string; output: string }>("POST", "/api/system/smoke-runner");
-  },
 
   async compressImage(input: { imagePath: string; maxDimension?: number }) {
     return api<{ outputPath: string; originalSize: number; compressedSize: number }>(
@@ -502,24 +499,15 @@ export const workbenchApi = {
     await api<{ ok: boolean }>("POST", "/api/system/extensions/register", { url });
   },
 
-  // ── Vendor import ──────────────────────────────────────────────────
-
-  async importVendoredBaoyuSkills(sourceRoot: string) {
-    return api<{ vendorRoot: string; importedSkills: string[]; importedFiles: string[] }>(
-      "POST", "/api/system/vendor/import-baoyu-skills", { sourceRoot }
-    );
-  },
-
-  async importVendoredBaoyuImageGen(sourceRoot: string) {
-    return api<{ vendorRoot: string; importedFiles: string[] }>(
-      "POST", "/api/system/vendor/import-baoyu-image-gen", { sourceRoot }
-    );
-  },
-
   // ── Skills ─────────────────────────────────────────────────────────
 
   async syncSkills(): Promise<{ skills: WorkbenchSkill[]; count: number }> {
     return api<{ skills: WorkbenchSkill[]; count: number }>("POST", "/api/skills/sync");
+  },
+
+  async runContentTool(input: { skillName: string; projectId: string; params: Record<string, string | number | boolean>; providerId?: string }) {
+    const {projectId,...body}=input;
+    return api<{outputPath?:string;outputPaths?:string[];task:import("@core/types.js").TaskRecord}>("POST",`/api/projects/${projectId}/run-skill`,body);
   },
 
   async listSkills(): Promise<WorkbenchSkill[]> {

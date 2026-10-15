@@ -1,11 +1,11 @@
-import { build, transform } from "esbuild";
+import { build } from "esbuild";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, allowedVendorEntry, verifyFrozenSource, copyRuntimeDirectory } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = desktopBuildMode(repositoryRoot);
@@ -59,29 +59,6 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
   await fs.copyFile(path.join(root, "vendor/codex", file), path.join(resourceRoot, "vendor/codex", file));
 }
 
-// Vendor 的知识文件和运行资源保留；脚本转为 JS，不复制开发依赖树。
-async function copyVendor(source, destination) {
-  await fs.mkdir(destination, { recursive: true });
-  for (const entry of await fs.readdir(source, { withFileTypes: true })) {
-    if (mode.protectedMode ? !allowedVendorEntry(entry.name) : ["node_modules", ".git", ".DS_Store", "package-lock.json", "bun.lock"].includes(entry.name) || /\.test\.[cm]?tsx?$/.test(entry.name)) continue;
-    const from = path.join(source, entry.name);
-    const to = path.join(destination, entry.name);
-    if (entry.isDirectory()) await copyVendor(from, to);
-    else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) {
-      const sourceText = await fs.readFile(from, "utf8");
-      const result = await transform(sourceText, { loader: "ts", target: "node24", format: "esm" });
-      const js = result.code.replace(/(from\s+["']|import\(\s*["'])(\.[^"']+)(["'])/g, (match, prefix, relative, quote) => {
-        if (relative.endsWith(".ts")) return `${prefix}${relative.slice(0, -3)}.js${quote}`;
-        if (!path.extname(relative)) return `${prefix}${relative}.js${quote}`;
-        return match;
-      });
-      await fs.writeFile(to.slice(0, -3) + ".js", js);
-    } else if (entry.isFile() && !entry.name.endsWith(".d.ts")) await fs.copyFile(from, to);
-  }
-}
-await copyVendor(path.join(root, "vendor/baoyu-skills"), path.join(resourceRoot, "vendor/baoyu-skills"));
-// 翻译脚本使用项目已安装的 markdown-it，将其直接打入可执行 JS。
-await build({ ...options, entryPoints: [path.join(root, "vendor/baoyu-skills/skills/baoyu-translate/scripts/main.ts")], outfile: path.join(resourceRoot, "vendor/baoyu-skills/skills/baoyu-translate/scripts/main.js"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "图言", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));

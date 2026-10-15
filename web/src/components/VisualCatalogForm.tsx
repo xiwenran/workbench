@@ -7,7 +7,6 @@ export interface VisualCatalogFormProps {
   catalog: SkillCatalog;
   values: Record<string, string>;
   aspectRatio: string;
-  screenshotBase?: string;
   onValueChange: (key: string, value: string) => void;
   onAspectRatioChange: (value: string) => void;
   disabled?: boolean;
@@ -18,7 +17,6 @@ export function VisualCatalogForm({
   catalog,
   values,
   aspectRatio,
-  screenshotBase,
   onValueChange,
   onAspectRatioChange,
   disabled,
@@ -46,12 +44,10 @@ export function VisualCatalogForm({
               {dim.label}
               {dim.required ? <span className="field-required"> *</span> : null}
             </label>
-            {dim.screenshotDir && screenshotBase ? (
+            {dim.options.some((option) => option.previewUrl) ? (
               <VisualOptionPicker
                 options={dim.options}
                 value={rawValue}
-                screenshotBase={screenshotBase}
-                screenshotDir={dim.screenshotDir}
                 disabled={disabled}
                 onChange={(value) => onValueChange(dim.key, value)}
               />
@@ -68,7 +64,7 @@ export function VisualCatalogForm({
                   <option
                     key={opt.value}
                     value={opt.value}
-                    title={opt.description ?? opt.referenceFile ?? ""}
+                    title={opt.description ?? ""}
                   >
                     {opt.label}
                   </option>

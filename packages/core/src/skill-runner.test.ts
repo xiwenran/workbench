@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { SkillRunner, type SkillServiceAdapter } from "./skill-runner.js";
 import type { WorkbenchSkill } from "./skill-types.js";
 
-test("SkillRunner executes vendored skill steps through the service adapter", async () => {
+test("SkillRunner executes built-in content tools through the service adapter", async () => {
   const calls: Array<{
     skillName: string;
     params: Record<string, string | number | boolean>;
@@ -20,7 +20,7 @@ test("SkillRunner executes vendored skill steps through the service adapter", as
     runCatalogVisualSkill: async () => ({ imagePaths: [], promptFilePaths: [] }),
     exportHtml: async () => ({ outputPath: "" }),
     exportPptx: async () => ({ outputPath: "" }),
-    runVendoredSkill: async (input) => {
+    runContentTool: async (input) => {
       calls.push(input);
       return { outputPath: "/tmp/generated.png", outputPaths: ["/tmp/generated.png"] };
     },
@@ -35,11 +35,10 @@ test("SkillRunner executes vendored skill steps through the service adapter", as
     steps: [
       {
         type: "skill",
-        name: "baoyu-imagine",
+        name: "tuyan-html",
         providerId: "image-1",
         params: {
-          "--prompt-file": "/tmp/prompt.txt",
-          "--output-stem": "generated"
+          markdown: "# 测试正文"
         }
       }
     ]
@@ -52,18 +51,17 @@ test("SkillRunner executes vendored skill steps through the service adapter", as
 
   assert.deepEqual(calls, [
     {
-      skillName: "baoyu-imagine",
+      skillName: "tuyan-html",
       providerId: "image-1",
       projectId: "project-1",
       params: {
-        "--prompt-file": "/tmp/prompt.txt",
-        "--output-stem": "generated"
+        markdown: "# 测试正文"
       }
     }
   ]);
   assert.deepEqual(progress, [
-    "baoyu-imagine:running",
-    "baoyu-imagine:done"
+    "tuyan-html:running",
+    "tuyan-html:done"
   ]);
 });
 
@@ -87,7 +85,7 @@ test("SkillRunner executes catalog visual steps through the service adapter", as
     },
     exportHtml: async () => ({ outputPath: "" }),
     exportPptx: async () => ({ outputPath: "" }),
-    runVendoredSkill: async () => ({ outputPath: "/tmp/generated.png", outputPaths: ["/tmp/generated.png"] }),
+    runContentTool: async () => ({ outputPath: "/tmp/generated.png", outputPaths: ["/tmp/generated.png"] }),
     getDefaultProviderId: () => "llm-1",
     getDefaultImageProviderId: () => "image-1"
   };
@@ -99,7 +97,7 @@ test("SkillRunner executes catalog visual steps through the service adapter", as
     steps: [
       {
         type: "catalog-visual",
-        skillName: "baoyu-cover-image",
+        skillName: "tuyan-cover",
         providerId: "image-1",
         aspectRatio: "1:1",
         dimensions: {
@@ -121,7 +119,7 @@ test("SkillRunner executes catalog visual steps through the service adapter", as
 
   assert.deepEqual(calls, [
     {
-      skillName: "baoyu-cover-image",
+      skillName: "tuyan-cover",
       providerId: "image-1",
       aspectRatio: "1:1",
       projectId: "project-2",
@@ -136,7 +134,7 @@ test("SkillRunner executes catalog visual steps through the service adapter", as
     }
   ]);
   assert.deepEqual(progress, [
-    "运行 baoyu-cover-image:running",
-    "运行 baoyu-cover-image:done"
+    "运行 tuyan-cover:running",
+    "运行 tuyan-cover:done"
   ]);
 });

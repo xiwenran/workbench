@@ -16,7 +16,7 @@ export interface SlideDeckPptxInput {
 }
 
 /**
- * 用已落盘的幻灯片图片合并 PPTX。语义与 baoyu-slide-deck 的 merge-to-pptx 一致：
+ * 用已落盘的幻灯片图片合并 PPTX：
  * 每页整图铺满 16:9 画布，并把同页 prompt 写入讲者备注。
  */
 export async function mergeSlideImagesToPptx(input: SlideDeckPptxInput): Promise<void> {
@@ -26,7 +26,7 @@ export async function mergeSlideImagesToPptx(input: SlideDeckPptxInput): Promise
 
   const pptx = new (pptxgen as any)();
   pptx.layout = "LAYOUT_16x9";
-  pptx.author = "baoyu-slide-deck";
+  pptx.author = "图言";
   pptx.subject = "Generated Slide Deck";
 
   for (let index = 0; index < input.imagePaths.length; index += 1) {

@@ -3,7 +3,7 @@ export type SkillCatalogKind = "visual";
 export interface SkillCatalogOption {
   value: string;
   label: string;
-  referenceFile?: string;
+  previewUrl?: string;
   description?: string;
 }
 
@@ -13,7 +13,6 @@ export interface SkillDimension {
   required: boolean;
   default?: string;
   options: SkillCatalogOption[];
-  screenshotDir?: string;
 }
 
 export interface SkillAspectRatio {
@@ -44,7 +43,6 @@ export interface SkillCatalog {
   multiImage: boolean;
   multiImageSpec?: SkillMultiImageSpec;
   dimensions: SkillDimension[];
-  basePromptFile: string;
   inlineBasePrompt?: string;
   quickPresets: SkillQuickPreset[];
 }

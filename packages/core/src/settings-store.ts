@@ -12,7 +12,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   providers: [],
   imageProviders: [{ id: "image-provider-codex", kind: "codex-cli", label: "Codex 本机订阅", model: "" }],
   defaultImageProviderId: "image-provider-codex",
-  imagineRunner: undefined,
   extensions: []
 };
 
@@ -33,7 +32,6 @@ export class SettingsStore {
         imageProviders: parsed.imageProviders ?? DEFAULT_SETTINGS.imageProviders,
         defaultImageProviderId: parsed.defaultImageProviderId,
         visualPresetPrefs: parsed.visualPresetPrefs,
-        imagineRunner: parsed.imagineRunner ?? DEFAULT_SETTINGS.imagineRunner,
         extensions: parsed.extensions ?? DEFAULT_SETTINGS.extensions,
         skillsRepoUrl: parsed.skillsRepoUrl,
         autoPublish: parsed.autoPublish
@@ -48,8 +46,13 @@ export class SettingsStore {
   }
 
   async save(input: AppSettings): Promise<AppSettings> {
+    const settings: AppSettings = {
+      projectRoot: input.projectRoot, providers: input.providers, imageProviders: input.imageProviders,
+      defaultImageProviderId: input.defaultImageProviderId, visualPresetPrefs: input.visualPresetPrefs,
+      extensions: input.extensions, skillsRepoUrl: input.skillsRepoUrl, autoPublish: input.autoPublish
+    };
     await fs.mkdir(path.dirname(this.#settingsPath), { recursive: true });
-    await fs.writeFile(this.#settingsPath, JSON.stringify(input, null, 2), "utf8");
-    return input;
+    await fs.writeFile(this.#settingsPath, JSON.stringify(settings, null, 2), "utf8");
+    return settings;
   }
 }

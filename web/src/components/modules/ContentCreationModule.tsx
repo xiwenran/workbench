@@ -27,89 +27,13 @@ export const CONTENT_CREATION_TOOLS: {
   name: string;
   desc: string;
 }[] = [
-  { kind: "xhs", skillName: "baoyu-xhs-images", icon: "📱", name: "小红书卡片", desc: "多图卡片，直接发布" },
-  { kind: "infographic", skillName: "baoyu-infographic", icon: "📊", name: "信息图", desc: "数据可视化，长图" },
-  { kind: "cover", skillName: "baoyu-cover-image", icon: "🎨", name: "封面图", desc: "公众号、文章封面" },
-  { kind: "comic", skillName: "baoyu-comic", icon: "🎭", name: "知识漫画", desc: "漫画式知识卡" },
-  { kind: "illustrator", skillName: "baoyu-article-illustrator", icon: "🖼", name: "文章配图", desc: "正文配图，风格统一" },
-  { kind: "slides", skillName: "baoyu-slide-deck", icon: "📑", name: "PPT 幻灯片", desc: "按文章生成图片型演示文稿" },
+  { kind: "xhs", skillName: "tuyan-cards", icon: "📱", name: "小红书卡片", desc: "多图卡片，直接发布" },
+  { kind: "infographic", skillName: "tuyan-infographic", icon: "📊", name: "信息图", desc: "数据可视化，长图" },
+  { kind: "cover", skillName: "tuyan-cover", icon: "🎨", name: "封面图", desc: "公众号、文章封面" },
+  { kind: "comic", skillName: "tuyan-comic", icon: "🎭", name: "知识漫画", desc: "漫画式知识卡" },
+  { kind: "illustrator", skillName: "tuyan-illustration", icon: "🖼", name: "文章配图", desc: "正文配图，风格统一" },
+  { kind: "slides", skillName: "tuyan-slides", icon: "📑", name: "PPT 幻灯片", desc: "按文章生成图片型演示文稿" },
 ];
-
-// 预设缩略图真实存在性清单：仅当预设的维度取值命中这里列出的文件名，
-// 才认为「有专属真图」。禁止用同义词 / 模糊匹配猜测文件名（宁可无图不可错图）。
-// 来源：vendor/baoyu-skills/screenshots/<dir>/*.webp（该目录只读，不在此增删图片）。
-export const SCREENSHOT_MANIFEST: Record<string, ReadonlySet<string>> = {
-  "slide-deck-styles": new Set(["blueprint", "corporate", "sketch-notes", "minimal"]),
-  "cover-image-styles": new Set([
-    "blueprint", "bold-editorial", "chalkboard", "dark-atmospheric", "editorial-infographic",
-    "elegant", "fantasy-animation", "flat-doodle", "intuition-machine", "minimal", "nature",
-    "notion", "pixel-art", "playful", "retro", "sketch-notes", "vector-illustration", "vintage",
-    "warm", "watercolor"
-  ]),
-  "infographic-layouts": new Set([
-    "bridge", "circular-flow", "comparison-table", "do-dont", "equation", "feature-list",
-    "fishbone", "funnel", "grid-cards", "iceberg", "journey-path", "layers-stack", "mind-map",
-    "nested-circles", "priority-quadrants", "pyramid", "scale-balance", "timeline-horizontal",
-    "tree-hierarchy", "venn"
-  ]),
-  "infographic-styles": new Set([
-    "aged-academia", "bold-graphic", "chalkboard", "claymation", "corporate-memphis",
-    "craft-handmade", "cyberpunk-neon", "ikea-manual", "kawaii", "knolling", "lego-brick",
-    "origami", "pixel-art", "storybook-watercolor", "subway-map", "technical-schematic",
-    "ui-wireframe"
-  ]),
-  "xhs-images-styles": new Set([
-    "bold", "chalkboard", "cute", "fresh", "minimal", "notion", "pop", "retro", "warm"
-  ]),
-  "xhs-images-layouts": new Set(["balanced", "comparison", "dense", "flow", "list", "sparse"]),
-  "comic-layouts": new Set(["cinematic", "dense", "mixed", "splash", "standard", "webtoon"]),
-  "comic-styles": new Set([
-    "classic", "dramatic", "ohmsha", "realistic", "sepia", "shoujo", "vibrant", "warm", "wuxia"
-  ]),
-  "article-illustrator-styles": new Set([
-    "blueprint", "chalkboard", "editorial", "elegant", "fantasy-animation", "flat-doodle", "flat",
-    "intuition-machine", "minimal", "nature", "notion", "pixel-art", "playful", "retro",
-    "scientific", "sketch-notes", "sketch", "vector-illustration", "vintage", "warm", "watercolor"
-  ])
-};
-
-// 封面图预设没有专属截图，但预设参数里的「色调」（palette）维度和 style 维度共用同一批
-// 真实截图目录（cover-image-styles/）。这里只登记「色调取值 → 真实存在的截图文件名」里
-// 语义确实对应的那几个（如 warm→暖调、dark→暗调，dark-atmospheric.webp 本身就标注「暗调氛围」），
-// 没有真实对应的色调（cool/earth/vivid/pastel/mono/duotone/macaron 等）留空，交给占位样式——
-// 延续「宁可无图不可错图」，禁止用视觉相近但语义不对的图片顶替。
-const PALETTE_ALIAS_MANIFEST: Record<string, Record<string, string>> = {
-  "baoyu-cover-image:palette": {
-    warm: "warm",
-    elegant: "elegant",
-    dark: "dark-atmospheric",
-    retro: "retro"
-  }
-};
-
-const GENERATED_PRESET_PREVIEWS: Record<string, Record<string, string>> = {
-  "baoyu-cover-image": {
-    "minimal-typography": "/previews/baoyu-cover-image/minimal-typography.png",
-    "blueprint-tech": "/previews/baoyu-cover-image/blueprint-tech.png",
-    "nature-scene": "/previews/baoyu-cover-image/nature-scene.png",
-    "playful-doodle": "/previews/baoyu-cover-image/playful-doodle.png",
-    "cinematic-duotone": "/previews/baoyu-cover-image/cinematic-duotone.png",
-    "pixel-art-cover": "/previews/baoyu-cover-image/pixel-art-cover.png"
-  },
-  "baoyu-infographic": {
-    "dense-guide": "/previews/baoyu-infographic/dense-guide.png",
-    "linear-tutorial": "/previews/baoyu-infographic/linear-tutorial.png",
-    "winding-roadmap": "/previews/baoyu-infographic/winding-roadmap.png"
-  },
-  "baoyu-comic": {
-    "four-panel": "/previews/baoyu-comic/four-panel.png"
-  },
-  "baoyu-slide-deck": {
-    briefing: "/previews/baoyu-slide-deck/briefing.png",
-    teaching: "/previews/baoyu-slide-deck/teaching.png",
-    minimal: "/previews/baoyu-slide-deck/minimal.png"
-  }
-};
 
 // ── 辅助函数 ────────────────────────────────────────────────────
 
@@ -126,42 +50,9 @@ function defaultDimensions(catalog: SkillCatalog): Record<string, string> {
   return out;
 }
 
-/**
- * 找预设的专属真实截图路径。
- *
- * 只做直接匹配：预设某个维度的取值必须命中 SCREENSHOT_MANIFEST 里真实存在的文件名，
- * 才算「专属真图」。任何维度都没有真实命中时返回空字符串，交给调用方显示统一占位样式——
- * 禁止同义词 / 模糊猜测，避免把不相关的图错误复用到别的预设上。
- */
-function buildPresetPreviewPath(
-  catalog: SkillCatalog | null,
-  screenshotBase: string,
-  preset: SkillQuickPreset | undefined
-): string {
+function buildPresetPreviewPath(catalog: SkillCatalog | null, preset: SkillQuickPreset | undefined): string {
   if (!catalog || !preset) return "";
-  const generatedPreview = GENERATED_PRESET_PREVIEWS[catalog.skillName]?.[preset.id];
-  if (generatedPreview) return generatedPreview;
-  if (!screenshotBase) return "";
-  for (const dim of catalog.dimensions) {
-    if (!dim.screenshotDir) continue;
-    const value = preset.dimensions[dim.key];
-    if (!value) continue;
-    if (!SCREENSHOT_MANIFEST[dim.screenshotDir]?.has(value)) continue;
-    return toFileUrl(`${screenshotBase}/${dim.screenshotDir}/${value}.webp`);
-  }
-  // 兜底：预设自身维度没有专属截图目录时（如封面图的「色调」palette），
-  // 按「维度真实对应」的别名表匹配同一 skill 下真实存在的风格截图。
-  for (const dim of catalog.dimensions) {
-    const alias = PALETTE_ALIAS_MANIFEST[`${catalog.skillName}:${dim.key}`];
-    if (!alias) continue;
-    const value = preset.dimensions[dim.key];
-    if (!value) continue;
-    const fileName = alias[value];
-    if (!fileName) continue;
-    if (!SCREENSHOT_MANIFEST["cover-image-styles"]?.has(fileName)) continue;
-    return toFileUrl(`${screenshotBase}/cover-image-styles/${fileName}.webp`);
-  }
-  return "";
+  return catalog.dimensions.flatMap((dimension) => dimension.options.filter((option) => option.value === preset.dimensions[dimension.key])).find((option) => option.previewUrl)?.previewUrl ?? "";
 }
 
 function validate(catalog: SkillCatalog, values: Record<string, string>): string[] {
@@ -198,12 +89,12 @@ function PresetCanvasPreview({ path }: { path: string }) {
       ) : (
         <>
           <div className="cc-art-frame">
-            <img src={imageSrc} alt="预设效果预览" onLoad={() => setStatus("ready")} onError={() => setStatus("error")} />
+            <img src={imageSrc} alt="版式示意" onLoad={() => setStatus("ready")} onError={() => setStatus("error")} />
           </div>
-          {status === "loading" && <p className="cc-canvas-preset-preview__caption" role="status">正在加载预设效果…</p>}
+          {status === "loading" && <p className="cc-canvas-preset-preview__caption" role="status">正在加载版式示意…</p>}
         </>
       )}
-      <p className="cc-canvas-preset-preview__caption">预设效果预览 · 生成后这里显示你的结果</p>
+      <p className="cc-canvas-preset-preview__caption">版式示意 · 仅说明信息结构，实际结果由生成内容决定</p>
     </div>
   );
 }
@@ -365,7 +256,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
 
   const presetPreviewPath = buildPresetPreviewPath(
     currentCatalog,
-    props.bootstrap?.screenshotBase ?? "",
     visiblePresets.find((preset) => preset.id === activePresetId)
   );
 
@@ -502,7 +392,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           <div className="cc-stage__section-head">
             <div>
               <h3>预设选择</h3>
-              <p>先选一个接近的样式，再看预览效果。</p>
+              <p>选择内容结构，查看版式示意。</p>
             </div>
           </div>
 
@@ -520,8 +410,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                     .join(" · ");
                   const previewPath = buildPresetPreviewPath(
                     currentCatalog,
-                    props.bootstrap?.screenshotBase ?? "",
-                    preset
+                                    preset
                   );
                   return (
                     <button
@@ -572,7 +461,6 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
                 catalog={currentCatalog}
                 values={dimensionValues}
                 aspectRatio={aspectRatio}
-                screenshotBase={props.bootstrap?.screenshotBase ?? ""}
                 onValueChange={handleDimensionChange}
                 onAspectRatioChange={handleAspectRatioChange}
                 disabled={generating}

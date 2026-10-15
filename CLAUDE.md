@@ -93,7 +93,7 @@ npm start
 - Project-folder-first model must stay（项目文件夹优先）
 - Chinese-first UX, English field names and filesystem naming
 - `packages/core` is the source of workflow truth — never put business logic in server routes
-- `vendor/baoyu-skills` is a focused vendored subset of baoyu-skills
+- 内容做图与文字处理使用图言内置工作流；第三方运行资源仅保留明确授权的独立依赖。
 
 ## 历史阶段记录
 

@@ -155,30 +155,6 @@ export interface ImageProvider {
   generate(input: ImageGenerateRequest): Promise<ImageGenerateResult>;
 }
 
-export interface ImagineRunnerConfig {
-  enabled: boolean;
-  command: string;
-  args: string[];
-  workingDirectory?: string;
-  outputFormat?: "png" | "svg";
-  contract?: "generic" | "baoyu-image-gen";
-}
-
-export interface ImagineRunnerGenerateRequest {
-  prompt: string;
-  promptPath: string;
-  outputDir: string;
-  stem: string;
-}
-
-export interface ImagineRunnerGenerateResult extends ImageGenerateResult {
-  outputPath: string;
-}
-
-export interface ImagineRunner {
-  generate(input: ImagineRunnerGenerateRequest): Promise<ImagineRunnerGenerateResult>;
-}
-
 export interface AppSettings {
   projectRoot: string;
   providers: ProviderSecretConfig[];
@@ -190,42 +166,9 @@ export interface AppSettings {
     hiddenBuiltinIds: string[];
     customPresets: Array<{ id: string; label: string; description?: string; dimensions: Record<string, string> }>;
   }>;
-  imagineRunner?: ImagineRunnerConfig;
   extensions: ExtensionEndpoint[];
   /** GitHub 技能仓库地址，如 https://github.com/owner/my-skills */
   skillsRepoUrl?: string;
   /** 实验性：用 Chrome CDP 自动填写平台发布表单（不自动提交） */
   autoPublish?: boolean;
-}
-
-export type VendoredSkillKind = "cli" | "knowledge";
-
-export type VendoredSkillName =
-  | "baoyu-image-gen"
-  | "baoyu-imagine"
-  | "baoyu-cover-image"
-  | "baoyu-infographic"
-  | "baoyu-xhs-images"
-  | "baoyu-comic"
-  | "baoyu-article-illustrator"
-  | "baoyu-translate"
-  | "baoyu-markdown-to-html"
-  | "baoyu-slide-deck"
-  | "baoyu-url-to-markdown"
-  | "baoyu-youtube-transcript"
-  | "baoyu-compress-image"
-  | "baoyu-post-to-x"
-  | "baoyu-post-to-wechat"
-  | "baoyu-post-to-weibo";
-
-export interface VendoredSkillStatus {
-  available: boolean;
-  kind: VendoredSkillKind;
-  entryPath: string;
-  isStub: boolean;
-  layout: {
-    scripts: boolean;
-    prompts: boolean;
-    references: boolean;
-  };
 }

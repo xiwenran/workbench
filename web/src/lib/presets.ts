@@ -1,6 +1,5 @@
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
 import type { SkillCatalog, SkillQuickPreset } from "@core/skill-catalog-types.js";
-import { createImagineRunnerPreset } from "./imagine-runner-preset.js";
 
 export type VisualPreset = "editorial" | "social" | "clean" | "dramatic";
 
@@ -8,7 +7,6 @@ export const EMPTY_SETTINGS: AppSettings = {
   projectRoot: "",
   providers: [],
   imageProviders: [],
-  imagineRunner: undefined,
   extensions: []
 };
 
@@ -51,18 +49,13 @@ export function codexImageProviderTemplate(): ImageProviderSecretConfig {
   return { id: "image-provider-codex", kind: "codex-cli", label: "Codex 本机订阅", model: "" };
 }
 
-export function imagineRunnerTemplate(workspaceRoot: string) {
-  return createImagineRunnerPreset(workspaceRoot);
-}
-
-export function defaultSettingsDraft(settings: AppSettings, workspaceRoot: string): AppSettings {
+export function defaultSettingsDraft(settings: AppSettings, _workspaceRoot: string): AppSettings {
   return {
     projectRoot: settings.projectRoot,
     providers: settings.providers.length > 0 ? settings.providers : [providerTemplate(1)],
     imageProviders: settings.imageProviders.length > 0 ? settings.imageProviders : [codexImageProviderTemplate()],
     defaultImageProviderId: settings.defaultImageProviderId,
     visualPresetPrefs: settings.visualPresetPrefs,
-    imagineRunner: settings.imagineRunner ?? imagineRunnerTemplate(workspaceRoot),
     extensions: settings.extensions.length > 0 ? settings.extensions : [extensionTemplate(1)],
     skillsRepoUrl: settings.skillsRepoUrl,
     autoPublish: settings.autoPublish

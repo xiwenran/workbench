@@ -45,7 +45,7 @@ export async function inspectProtectedPackage(appPath) {
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
-  if (JSON.stringify(vendorRoots) !== JSON.stringify(["baoyu-skills", "codex"])) throw new Error("外置 vendor 不符合允许清单");
+  if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex"])) throw new Error("外置 vendor 不符合允许清单");
   const externalEntries = [];
   async function walk(directory, prefix = "") {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {

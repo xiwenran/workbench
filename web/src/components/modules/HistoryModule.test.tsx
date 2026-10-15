@@ -28,12 +28,12 @@ function setupDom() {
 }
 
 const bootstrap = { projects: [{ id: "p1", name: "项目一" }] } as BootstrapState;
-const visualPath = "/tmp/projects/one/visuals/baoyu-cover-image-1000-1.png";
+const visualPath = "/tmp/projects/one/visuals/tuyan-cover-1000-1.png";
 const items: ProjectContentItem[] = [
-  { id: "visual:baoyu-cover-image::1000", title: "封面", kind: "image", status: "draft", path: visualPath, preview: visualPath, tool: "baoyu-cover-image", timestamp: 1000, artifactId: "baoyu-cover-image::1000" },
+  { id: "visual:tuyan-cover::1000", title: "封面", kind: "image", status: "draft", path: visualPath, preview: visualPath, tool: "tuyan-cover", timestamp: 1000, artifactId: "tuyan-cover::1000" },
   { id: "saved-1", title: "正文", kind: "text", status: "confirmed", path: "/tmp/projects/one/content/items/saved-1.md", tool: "创作会话", timestamp: 900 }
 ];
-const artifact = { kind: "visual" as const, id: "baoyu-cover-image::1000", skillName: "baoyu-cover-image", timestamp: 1000, imagePaths: [visualPath], promptPaths: [], pptxPaths: [] };
+const artifact = { kind: "visual" as const, id: "tuyan-cover::1000", skillName: "tuyan-cover", timestamp: 1000, imagePaths: [visualPath], promptPaths: [], pptxPaths: [] };
 
 function button(host: HTMLElement, label: string): HTMLButtonElement {
   const found = Array.from(host.querySelectorAll("button")).find((entry) => entry.textContent?.includes(label));

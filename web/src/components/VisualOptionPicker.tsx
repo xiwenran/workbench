@@ -19,15 +19,13 @@ function OptionThumb({ src }: { src: string }) {
 export function VisualOptionPicker(props: {
   options: SkillCatalogOption[];
   value: string;
-  screenshotBase: string;
-  screenshotDir: string;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
     <div className="visual-option-picker">
       {props.options.map((opt) => {
-        const imgSrc = `file://${props.screenshotBase}/${props.screenshotDir}/${opt.value}.webp`;
+        const imgSrc = opt.previewUrl;
         const isActive = opt.value === props.value;
 
         return (
@@ -39,8 +37,8 @@ export function VisualOptionPicker(props: {
             onClick={() => props.onChange(opt.value)}
             title={opt.description ?? opt.label}
           >
-            <OptionThumb src={imgSrc} />
-            <span className="visual-option-label">{opt.label}</span>
+            {imgSrc && <OptionThumb src={imgSrc} />}
+            <span className="visual-option-label">{opt.label}{imgSrc ? " · 版式示意" : ""}</span>
           </button>
         );
       })}

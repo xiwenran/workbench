@@ -39,7 +39,7 @@ test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
 
 test("保护对象只含应用 bundles，第三方脚本与知识说明保持外置", () => {
   assert.deepEqual(ownBundles, ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"]);
-  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "vendor/baoyu-skills"]);
+  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex"]);
   for (const file of ["scripts", "main.ts", "SKILL.md", "LICENSE", "assets"]) assert.equal(allowedVendorEntry(file), true);
   for (const file of ["node_modules", "tests", "docs", "index.js.map", "old.js.bak", "index.test.ts", ".env"]) assert.equal(allowedVendorEntry(file), false);
 });

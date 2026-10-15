@@ -38,7 +38,7 @@ export interface CatalogVisualStep {
   aspectRatio?: string;
 }
 
-export interface VendoredSkillStep {
+export interface ContentToolStep {
   type: "skill";
   name: string;
   params: Record<string, string | number | boolean>;
@@ -51,7 +51,7 @@ export type SkillStep =
   | VisualStep
   | ExportStep
   | CatalogVisualStep
-  | VendoredSkillStep;
+  | ContentToolStep;
 
 // ── Skill 定义 ──────────────────────────────────────────────────
 

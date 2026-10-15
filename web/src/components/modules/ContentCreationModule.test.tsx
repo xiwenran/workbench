@@ -13,7 +13,7 @@ import type { BootstrapState } from "../../shared/contracts.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 
 const catalog: SkillCatalog = {
-  skillName: "baoyu-cover-image",
+  skillName: "tuyan-cover",
   displayName: "封面图",
   kind: "visual",
   aspectRatios: [{ value: "4:3", label: "4:3", default: true }],
@@ -23,8 +23,7 @@ const catalog: SkillCatalog = {
       key: "style",
       label: "风格快捷",
       required: false,
-      options: [{ value: "warm", label: "温暖" }],
-      screenshotDir: "cover-image-styles"
+      options: [{ value: "warm", label: "温暖", previewUrl: "/workflow-previews/cover-focus.svg" }]
     },
     {
       key: "type",
@@ -44,7 +43,6 @@ const catalog: SkillCatalog = {
       ]
     }
   ],
-  basePromptFile: "prompt.md",
   quickPresets: [
     {
       id: "preset-study",
@@ -104,25 +102,9 @@ function createBootstrap(): BootstrapState {
       }
     ],
     groups: [],
-    screenshotBase: "/tmp/screenshots",
     tasks: [],
     extensions: [],
-    vendoredSkills: {
-      baoyuImageGen: {
-        available: true,
-        kind: "cli",
-        entryPath: "",
-        isStub: false,
-        layout: { scripts: true, prompts: true, references: true }
-      },
-      baoyuImagine: {
-        available: true,
-        kind: "cli",
-        entryPath: "",
-        isStub: false,
-        layout: { scripts: true, prompts: true, references: true }
-      }
-    }
+
   };
 }
 
@@ -254,7 +236,7 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
 
   // 有专属真图（style: warm 命中 cover-image-styles/warm.webp）的预设显示真实缩略图
   assert.ok(presetCard?.querySelector("img"));
-  assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /cover-image-styles%2Fwarm\.webp/);
+  assert.match(presetCard?.querySelector("img")?.getAttribute("src") ?? "", /workflow-previews\/cover-focus\.svg/);
   assert.match(presetCard?.textContent ?? "", /课堂氛围/);
 
   // 没有专属真图的预设：禁止兜底复用别的图，显示统一占位样式而不是 img
@@ -288,9 +270,9 @@ test("ContentCreationModule 两列布局：预设+预览与个性设置位于画
   assert.ok(canvasPresetPreview);
   assert.match(
     canvasPresetPreview?.querySelector("img")?.getAttribute("src") ?? "",
-    /cover-image-styles%2Fwarm\.webp/
+    /workflow-previews\/cover-focus\.svg/
   );
-  assert.match(canvasPresetPreview?.textContent ?? "", /预设效果预览 · 生成后这里显示你的结果/);
+  assert.match(canvasPresetPreview?.textContent ?? "", /版式示意 · 仅说明信息结构，实际结果由生成内容决定/);
 
   // 切换到选中没有专属真图的预设：画布回到原空态引导，不显示错误 / 空白图
   await act(async () => {
@@ -364,97 +346,12 @@ test("ContentCreationModule 可选择项目中的具体文本和确认成品", a
   }
 });
 
-test("ContentCreationModule 将 13 个补图预设接到各自静态预览", async () => {
-  const originalListVisualCatalogs = workbenchApi.listVisualCatalogs;
-  const groups = [
-    { kind: "cover", skillName: "baoyu-cover-image", ids: ["minimal-typography", "blueprint-tech", "nature-scene", "playful-doodle", "cinematic-duotone", "pixel-art-cover"] },
-    { kind: "infographic", skillName: "baoyu-infographic", ids: ["dense-guide", "linear-tutorial", "winding-roadmap"] },
-    { kind: "comic", skillName: "baoyu-comic", ids: ["four-panel"] },
-    { kind: "slides", skillName: "baoyu-slide-deck", ids: ["briefing", "teaching", "minimal"] }
-  ] as const;
-
-  try {
-    for (const group of groups) {
-      const previewCatalog: SkillCatalog = {
-        ...catalog,
-        skillName: group.skillName,
-        quickPresets: group.ids.map((id) => ({ id, label: id, dimensions: {} }))
-      };
-      workbenchApi.listVisualCatalogs = async () => [previewCatalog];
-      const bootstrap = createBootstrap();
-      bootstrap.screenshotBase = "";
-      const view = await render(
-        <ContentCreationModule
-          bootstrap={bootstrap}
-          selectedProjectId="p1"
-          visualKind={group.kind}
-          visualProviderId="img-1"
-          visualImagePath=""
-          visualImagePaths={[]}
-          visualPreviewPath=""
-          visualPromptPreview=""
-          articleContext=""
-          catalogDimensions={{}}
-          catalogAspectRatios={{}}
-          onSelectProject={() => undefined}
-          onVisualKindChange={() => undefined}
-          onCatalogDimensionChange={() => undefined}
-          onCatalogDimensionsBulkSet={() => undefined}
-          onCatalogAspectRatioChange={() => undefined}
-          onClearCatalogDimensions={() => undefined}
-          onCatalogVisualGenerated={() => undefined}
-          onShowToast={() => undefined}
-          onError={() => undefined}
-          onBusyChange={() => undefined}
-          onCompressImage={() => undefined}
-        />
-      );
-      await flush();
-      await flush();
-
-      const cards = view.host.querySelectorAll(".cc-preset-card");
-      assert.equal(cards.length, group.ids.length);
-      group.ids.forEach((id, index) => {
-        const image = cards[index]?.querySelector("img");
-        const path = `/previews/${group.skillName}/${id}.png`;
-        assert.equal(image?.getAttribute("src"), path);
-        assert.match(image?.getAttribute("style") ?? "", /object-fit:\s*contain/);
-        assert.ok(existsSync(join(process.cwd(), "web/public", path.slice(1))), path);
-      });
-
-      await act(async () => {
-        cards[0]!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
-      });
-      assert.equal(
-        view.host.querySelector(".cc-canvas-preset-preview img")?.getAttribute("src"),
-        `/previews/${group.skillName}/${group.ids[0]}.png`
-      );
-      if (group.kind === "cover") {
-        assert.match(view.host.querySelector('.cc-canvas-preset-preview [role="status"]')?.textContent ?? "", /正在加载预设效果/);
-        await act(async () => {
-          view.host.querySelector(".cc-canvas-preset-preview img")!.dispatchEvent(new view.window.Event("error"));
-        });
-        assert.match(view.host.querySelector('.cc-canvas-preset-preview [role="alert"]')?.textContent ?? "", /预设图片加载失败/);
-        assert.equal(view.host.querySelector(".cc-canvas-preset-preview img"), null);
-        await act(async () => {
-          view.host.querySelector(".cc-canvas-preset-preview button")!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
-        });
-        const retriedImage = view.host.querySelector(".cc-canvas-preset-preview img");
-        assert.equal(retriedImage?.getAttribute("src"), `/previews/${group.skillName}/${group.ids[0]}.png?retry=1`);
-        await act(async () => {
-          retriedImage!.dispatchEvent(new view.window.Event("load"));
-        });
-        assert.equal(view.host.querySelector('.cc-canvas-preset-preview [role="status"]'), null);
-        await act(async () => {
-          cards[1]!.dispatchEvent(new view.window.Event("click", { bubbles: true }));
-        });
-        assert.equal(view.host.querySelector(".cc-canvas-preset-preview img")?.getAttribute("src"), `/previews/${group.skillName}/${group.ids[1]}.png`);
-        assert.match(view.host.querySelector('.cc-canvas-preset-preview [role="status"]')?.textContent ?? "", /正在加载预设效果/);
-      }
-      await view.cleanup();
+test("原创目录的所有版式示意都存在于静态资源目录", async () => {
+  const { listVisualCatalogs } = await import("@core/skill-catalog-registry.js");
+  for (const item of listVisualCatalogs()) {
+    for (const option of item.dimensions.flatMap((dimension) => dimension.options)) {
+      if (option.previewUrl) assert.ok(existsSync(join(process.cwd(), "web/public", option.previewUrl.slice(1))));
     }
-  } finally {
-    workbenchApi.listVisualCatalogs = originalListVisualCatalogs;
   }
 });
 
@@ -518,7 +415,7 @@ test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提�
 test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async () => {
   const slidesCatalog: SkillCatalog = {
     ...catalog,
-    skillName: "baoyu-slide-deck",
+    skillName: "tuyan-slides",
     displayName: "PPT 幻灯片",
     dimensions: [{ key: "slides", label: "页数", required: true, default: "3", options: [{ value: "3", label: "3 页" }] }]
   };
@@ -534,7 +431,7 @@ test("ContentCreationModule 对 PPT 结果显示文件状态而非图片", async
   } as Response)) as typeof fetch;
   workbenchApi.listVisualCatalogs = async () => [slidesCatalog];
   workbenchApi.runCatalogVisualSkill = async () => ({
-    imagePaths: [], promptFilePaths: [], pptxPath: "/tmp/projects/one/visuals/baoyu-slide-deck-2000-1.pptx", task: {} as never
+    imagePaths: [], promptFilePaths: [], pptxPath: "/tmp/projects/one/visuals/tuyan-slides-2000-1.pptx", task: {} as never
   });
   workbenchApi.revealPath = async () => undefined;
   let cleared = 0;

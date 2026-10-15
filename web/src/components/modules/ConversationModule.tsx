@@ -1186,7 +1186,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             if (event.key === "Enter" && !event.shiftKey && commandCount+selectableSkillChoices.length>0) { event.preventDefault(); if(skillFocus<commandCount)chooseCommand(skillFocus);else if(selectableSkillChoices[skillFocus-commandCount]?.path)chooseSkill(selectableSkillChoices[skillFocus-commandCount]);return; }
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
-        }} placeholder={preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? "例如：把这份 Word 生成 2 张小红书卡片…" : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…"} rows={2} />
+        }} placeholder={preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…"} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer">
 <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId) || workflow?.kind === "visual"} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={<>

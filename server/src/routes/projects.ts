@@ -183,7 +183,8 @@ export function createProjectsRouter(svc: WorkbenchService) {
   app.post("/projects/:projectId/run-skill", async (c) => {
     const projectId = c.req.param("projectId");
     const body = await c.req.json();
-    const result = await svc.runVendoredSkill({ ...body, projectId });
+    if(typeof body?.skillId === "string" && !body.skillName) return c.json(await svc.runSkill({skillId:body.skillId,projectId}));
+    const result = await svc.runContentTool({ ...body, projectId });
     return c.json(result);
   });
 

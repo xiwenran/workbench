@@ -289,9 +289,6 @@ export function App() {
   );
   const [settingsTestImagePath, setSettingsTestImagePath] = useState("");
 
-  // Vendor (kept for SettingsEditor compatibility, not exposed in UI)
-  const [vendorImportSource] = useState("/path/to/baoyu-skills");
-
   async function refreshBootstrap(preferredProjectId?: string) {
     const workbenchApi = await waitForWorkbenchApi();
     const [next, directories] = await Promise.all([workbenchApi.bootstrap(), workbenchApi.listWorkspaceDirectories()]);
@@ -478,7 +475,6 @@ export function App() {
           })),
         defaultImageProviderId: settingsDraft.defaultImageProviderId,
         visualPresetPrefs: settingsDraft.visualPresetPrefs,
-        imagineRunner: settingsDraft.imagineRunner,
         extensions: settingsDraft.extensions.filter((e) => e.url.trim()),
         skillsRepoUrl: settingsDraft.skillsRepoUrl,
         autoPublish: settingsDraft.autoPublish
