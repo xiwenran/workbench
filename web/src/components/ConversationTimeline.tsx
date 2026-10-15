@@ -273,7 +273,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
     {subtasks && subtaskIds(item).map((id) => {
       const task = subtasks.get(id);
       return task?.entryKey === entry.key ? <div className="conversation__subtask-card" key={id} data-child-id={id}>
-        <div><strong>{task.name || `子任务 ${id.slice(0, 8)}`}</strong><small>最后已知状态：{subtaskStatus(task.status)}</small></div>
+        <small title="最后已知状态">{subtaskStatus(task.status)}</small>
         {onSubtask && !readOnly && <button className="conversation__artifact" type="button" onClick={() => onSubtask(id)}>查看子任务</button>}
       </div> : null;
     })}

@@ -94,7 +94,20 @@ def managed_execution_context(app_data, event, rows, sha):
             native = next((row.get("payload", {}) for row in rows if row.get("type") == "session_meta"), {})
             if link.get("provider", "openai") not in ("openai", "deepseek") or native.get("model_provider", "openai") != link.get("provider", "openai") or link.get("workflowKind") == "image" and link.get("provider", "openai") != "openai":
                 raise ValueError("controlled workflow provider mismatch")
-        return workflow_context(app_data, link, event, context, sha) if link.get("workflowExecution") else None
+        if link.get("workflowExecution"):
+            return workflow_context(app_data, link, event, context, sha)
+        if any(key in link for key in ("preparation", "hostTask", "workflowExecution")):
+            return None
+        binding = link.get("echoHooks", {})
+        native = next((row.get("payload", {}) for row in rows if row.get("type") == "session_meta"), {})
+        if binding.get("sha256") != sha or binding.get("adapterVersion") != 2 or binding.get("engineVersion") != "0.160.0":
+            raise ValueError("conversation hook binding mismatch")
+        provider = link.get("provider", "openai")
+        if provider not in ("openai", "deepseek") or native.get("model_provider", "openai") != provider:
+            raise ValueError("conversation provider mismatch")
+        if not event.get("turn_id") or context.get("turn_id") != event["turn_id"] or link.get("cwd") != str(Path(event["cwd"]).resolve()) or context.get("cwd") != link.get("cwd"):
+            raise ValueError("conversation native identity mismatch")
+        return {"kind": "tuyan-conversation", "validated": True, "turnId": event["turn_id"]}
     task = link["hostTask"]
     if not isinstance(task, dict):
         raise ValueError("host task contract invalid")

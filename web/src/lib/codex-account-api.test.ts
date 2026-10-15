@@ -38,12 +38,13 @@ test("偏好独立同源保存；过期登录提供明确错误", async () => {
   } finally { globalThis.fetch = original; }
 });
 
-test("SSE断连提示且释放订阅", () => {
+test("多个面板共用账号SSE，断连提示且最后退订才关闭", () => {
   const original = globalThis.EventSource;
   let fake: { onerror: (() => void) | null; closed: boolean; handler?: (event: unknown) => void };
+  let created=0,secondReceived='';
   class FakeEventSource {
     onerror = null; closed = false; handler?: (event: unknown) => void;
-    constructor() { fake = this; }
+    constructor() { fake = this; created++; }
     addEventListener(_name: string, handler: (event: unknown) => void) { this.handler = handler; }
     close() { this.closed = true; }
   }
@@ -51,9 +52,12 @@ test("SSE断连提示且释放订阅", () => {
   let disconnected = false; let received = "";
   try {
     const close = codexAccountApi.subscribe((value) => { received = value.state; }, () => { disconnected = true; });
+    const second=codexAccountApi.subscribe(value=>{secondReceived=value.state;},()=>{});
+    assert.equal(created,1);
     fake!.handler!({ data: JSON.stringify({ state: "signed-out" }) });
     assert.equal(received, "signed-out");
+    assert.equal(secondReceived,'signed-out');
     fake!.onerror!(); assert.equal(disconnected, true);
-    close(); assert.equal(fake!.closed, true);
+    close(); assert.equal(fake!.closed, false);second();assert.equal(fake!.closed,true);
   } finally { globalThis.EventSource = original; }
 });

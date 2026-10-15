@@ -60,5 +60,5 @@ export function ConversationVoice({ threadId, disabled }: { threadId: string; di
       await conversationApi.realtime(threadId, "start", offer.sdp);
     } catch (cause) { if (current === generation.current) { setError(cause instanceof Error ? cause.message : String(cause)); release(true); setState("idle"); } }
   }
-  return <span className="conversation__voice"><button disabled={disabled || !threadId} onClick={() => void toggle()} title="语音会话（原生实验能力，需账号支持）">{state === "idle" ? "🎙 语音" : state === "connecting" ? "取消语音连接" : "结束语音"}</button><audio ref={audio} autoPlay />{error && <small role="alert">{error}</small>}</span>;
+  return <span className="conversation__voice"><button disabled={disabled || !threadId} onClick={() => void toggle()} aria-label={state==='idle'?'语音会话':state==='connecting'?'取消语音连接':'结束语音'} title="语音会话（原生实验能力，需账号支持）"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v3m-3 0h6"/></svg>{state!=='idle'&&<span>{state==='connecting'?'取消':'结束'}</span>}</button><audio ref={audio} autoPlay />{error && <small role="alert">{error}</small>}</span>;
 }

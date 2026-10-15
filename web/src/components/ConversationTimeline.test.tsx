@@ -13,7 +13,7 @@ test("子任务保持逐线程卡片，完成动作与线程状态分离", () =>
     ,entry("no-receiver", "collabAgentToolCall", { status: "completed" })
   ], { onSubtask: () => {} });
   assert.deepEqual([...doc.querySelectorAll(".conversation__subtask-card")].map(n => n.getAttribute("data-child-id")), ["child-a", "child-b"]);
-  assert.match(doc.querySelector('[data-child-id="child-a"]')!.textContent!, /最后已知状态：已完成/);
+  assert.match(doc.querySelector('[data-child-id="child-a"]')!.textContent!, /已完成/);
   assert.match(doc.querySelector('[data-child-id="child-b"]')!.textContent!, /状态未取得/);
   assert.equal(doc.querySelector('[data-entry-key="no-receiver"] .conversation__subtask-card'), null);
 });

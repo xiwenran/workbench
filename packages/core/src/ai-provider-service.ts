@@ -47,7 +47,7 @@ export class AiProviderService {
     await this.#load(); if(this.#updating)throw new AiProviderError('AI 服务正在更新，请稍后重试。',409,'PROVIDER_BUSY');
     if(provider==='openai'){if(!this.options.account)throw new AiProviderError('内置引擎不可用。',503);return {provider,...await this.options.account.getExecutionConfig(override)};}
     if(!this.options.vault || !await this.options.vault.has())throw new AiProviderError('请先在 AI 服务中保存 DeepSeek 密钥。',409);
-    if(!this.#verified)throw new AiProviderError('请先测试 DeepSeek 连接。',409);
+    if(!this.#verified)await this.test();
     return {provider,...this.#validate(override??this.#preference)};
   }
   async status():Promise<AiProvidersSnapshot>{

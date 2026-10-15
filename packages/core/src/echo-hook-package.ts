@@ -116,6 +116,8 @@ function adapt(relative: string, input: string): string {
     input = input.slice(0, start) + 'def hook_workspace_root(transcript_path: str) -> Path:\n    return Path(os.environ["ECHO_AUDIT_ROOT"])\n' + input.slice(end);
   }
   if (relative.endsWith("precheck-self-claim.sh")) {
+    // 产品交互会话由宿主及原生回合确认执行身份，不套用开发端的强制派发流程。
+    replace('    """Codex 首个非轻量执行责任调用的 fail-closed 派发判定。"""', '    """Codex 首个非轻量执行责任调用的 fail-closed 派发判定。"""\n    host = data.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") == "tuyan-conversation" and host.get("validated") is True:\n        return ""');
     replace('def get_last_user_text(path):', nativeSkillParser + '\n\ndef get_last_user_text(path):');
     replace('text = content_text(message.get("content", []))\n                    if text:', 'text = content_text(message.get("content", []))\n                    if text and not loaded_native_skill(text):');
     replace('probe_path = Path.home() / ".echo" / "agent-id-probe.log"', 'probe_path = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"]) / "agent-id-probe.log"');
@@ -375,7 +377,8 @@ export class EchoHookPackageManager {
     if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
     const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: (await this.#package(settings.selectedSha256)).adapterVersion, engineVersion: "0.160.0" } : undefined;
-    return this.configForBinding(binding, cwd);
+    const adapted = this.#providerAdapter && this.#providerAdapter.selected === settings.selectedSha256 ? this.#providerAdapter.binding : undefined;
+    return this.configForBinding(binding ? adapted ?? binding : undefined, cwd);
   }
   /** Startup-only adapter: preserve the selected rules and all prior bindings. */
   prepareProviderAdapter(): Promise<void> { return this.#serial(async () => {
@@ -384,10 +387,15 @@ export class EchoHookPackageManager {
     if (!settings.enabled || !settings.selectedSha256) return;
     const selected = settings.selectedSha256, original = await this.#package(selected);
     const runner = await read(this.options.adapterSourcePath);
+    const bytes: Record<string, Buffer> = {};
+    const selfClaim = 'scripts/shared/precheck-self-claim.sh';
+    for (const relative of Object.keys(original.files)) {
+      bytes[relative] = relative === 'runner.py' ? runner
+        : relative === `adapted/${selfClaim}` ? Buffer.from(adapt(selfClaim, (await read(path.join(this.root, selected, 'source', selfClaim))).toString()))
+        : await read(path.join(this.root, selected, relative));
+    }
     let sha = selected;
-    if (original.files['runner.py'] !== hash(runner)) {
-      const bytes: Record<string, Buffer> = {};
-      for (const relative of Object.keys(original.files)) bytes[relative] = relative === 'runner.py' ? runner : await read(path.join(this.root, selected, relative));
+    if (Object.entries(bytes).some(([relative, value]) => original.files[relative] !== hash(value))) {
       const manifest: Manifest = { ...original, derivedFrom: selected, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])) };
       const raw = Buffer.from(JSON.stringify(manifest, null, 2)); sha = hash(raw);
       const directory = path.join(this.root, sha); await safePath(directory, true);

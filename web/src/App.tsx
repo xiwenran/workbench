@@ -783,6 +783,7 @@ export function App() {
     <div className="app-shell-v2">
       {/* ── 左侧导航 ── */}
       <nav className="nav-rail">
+        <div className="nav-rail__toolbar"><strong>图言</strong></div>
         {/* 功能分组 */}
         <div className="nav-rail__groups">
           <p className="nav-rail__section-label">功能</p>

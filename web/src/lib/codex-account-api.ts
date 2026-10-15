@@ -1,5 +1,8 @@
 import type { CodexAccountStatus, CodexModelPreference, CodexRateLimitWindow } from "@core/codex-account-types.js";
 
+const listeners = new Set<{ status: (value: CodexAccountStatus) => void; error: () => void }>();
+let statusSource: EventSource | undefined;
+
 async function request<T>(method: string, action: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/codex/account/${action}`, {
     method, credentials: "same-origin", cache: "no-store",
@@ -18,13 +21,18 @@ export const codexAccountApi = {
   logout: () => request("POST", "logout"),
   preferences: (value: CodexModelPreference) => request<CodexModelPreference>("PUT", "preferences", value),
   subscribe(onStatus: (status: CodexAccountStatus) => void, onDisconnect: () => void) {
-    const source = new EventSource("/api/codex/account/events");
-    source.addEventListener("status", (event) => {
-      try { onStatus(JSON.parse((event as MessageEvent<string>).data) as CodexAccountStatus); }
-      catch { onDisconnect(); }
-    });
-    source.onerror = onDisconnect;
-    return () => source.close();
+    const listener={status:onStatus,error:onDisconnect}; listeners.add(listener);
+    if(!statusSource){
+      statusSource=new EventSource('/api/codex/account/events');
+      statusSource.addEventListener('status',event=>{
+        let value:CodexAccountStatus;
+        try{value=JSON.parse((event as MessageEvent<string>).data);}
+        catch{for(const item of listeners)item.error();return;}
+        for(const item of listeners)item.status(value);
+      });
+      statusSource.onerror=()=>{for(const item of listeners)item.error();};
+    }
+    return ()=>{listeners.delete(listener);if(!listeners.size){statusSource?.close();statusSource=undefined;}};
   }
 };
 

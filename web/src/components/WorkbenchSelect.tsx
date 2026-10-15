@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-export type SelectChoice = { value: string; label: string; disabled?: boolean; description?: string };
+export type SelectChoice = { value: string; label: string; disabled?: boolean; description?: string; group?: string };
 export const SHORT_POPUP_EVENT = "workbench:short-popup";
 export type ShortPopupRequest = { trigger: HTMLElement | null; restoreFocus: boolean };
 export function requestShortPopup(trigger: HTMLElement | null, restoreFocus = true) {
   document.dispatchEvent(new window.CustomEvent<ShortPopupRequest>(SHORT_POPUP_EVENT, { detail: { trigger, restoreFocus } }));
 }
-export function WorkbenchSelect({ label, value, options, disabled, onChange, title }: {
+export function WorkbenchSelect({ label, value, options, disabled, onChange, title, displayLabel, footer }: {
   label: string; value: string; options: SelectChoice[]; disabled?: boolean; title?: string;
   onChange: (value: string) => void;
+  displayLabel?: string; footer?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -62,7 +63,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
       if (open) { requestShortPopup(null); return; }
       place(); requestShortPopup(trigger.current, false); restoreFocus.current = true; setOpen(true);
     }}>
-      <span>{selected?.label ?? "尚未取得"}</span><span aria-hidden="true">⌄</span>
+      <span>{displayLabel ?? selected?.label ?? "尚未取得"}</span><span aria-hidden="true">⌄</span>
     </button>
     {open && createPortal(<div className="workbench-choice-backdrop">
       <section ref={dialog} role="dialog" aria-label={`选择${label}`} className="workbench-choice workbench-choice--anchored" style={position} onKeyDown={(event) => {
@@ -75,9 +76,10 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
           else if (!event.shiftKey && index === buttons.length - 1) { event.preventDefault(); buttons[0]?.focus(); }
         }
       }}>
-        <div role="listbox" aria-label={label}>{options.map((option) => <button type="button" className="workbench-choice__option" key={option.value} role="option" data-value={option.value} aria-selected={option.value === value} disabled={option.disabled} onClick={() => { if (option.disabled) return; onChange(option.value); requestShortPopup(null); }}>
+        <div role="listbox" aria-label={label}>{options.map((option, index) => <Fragment key={option.value}>{option.group && option.group !== options[index - 1]?.group && <div className="workbench-choice__group" role="presentation">{option.group}</div>}<button type="button" className="workbench-choice__option" role="option" data-value={option.value} aria-selected={option.value === value} disabled={option.disabled} onClick={() => { if (option.disabled) return; onChange(option.value); requestShortPopup(null); }}>
           <span>{option.label}{option.description && <small>{option.description}</small>}</span><span aria-hidden="true">{option.value === value ? "✓" : ""}</span>
-        </button>)}</div>
+        </button></Fragment>)}</div>
+        {footer && <div className="workbench-choice__footer">{footer}</div>}
       </section>
     </div>, document.body)}
   </>;
