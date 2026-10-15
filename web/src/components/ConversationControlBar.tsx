@@ -71,7 +71,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   }, [revision]);
   const provider = value.provider ?? "openai";
   const providerStatus = providers?.providers.find(entry => entry.id === provider);
-  const models = providerStatus?.models ?? (provider === "openai" ? account?.models : []);
+  const models = provider === "openai" ? account?.models : providerStatus?.models ?? [];
   const preferred=provider === 'openai' ? accountPreference(account) : providerPreference(providerStatus);
   const chosen = {...value,model:value.model??preferred?.model,effort:value.effort??preferred?.effort};
   const model = models?.find((entry) => entry.model === chosen.model);
