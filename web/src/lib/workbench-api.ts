@@ -45,10 +45,12 @@ export type {
 async function api<T>(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
-  body?: unknown
+  body?: unknown,
+  signal?: AbortSignal
 ): Promise<T> {
   const init: RequestInit = {
     method,
+    signal,
     headers: { "Content-Type": "application/json" }
   };
   if (body !== undefined) {
@@ -79,6 +81,18 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  listRongjingTemplates(projectId: string) {
+    return api<{ available: boolean; templates: { key: string; name: string }[]; message?: string }>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/templates`);
+  },
+  uploadRongjingBackground(projectId: string, data: string) {
+    return api<{ backgroundId: string; width: number; height: number }>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/backgrounds`, { data });
+  },
+  createRongjingTemplate(projectId: string, input: { backgroundId: string; name: string; points: number[][]; templateType: string }, signal?: AbortSignal) {
+    return api<{ template: { key: string; name: string } }>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/templates`, input, signal);
+  },
+  composeRongjingImage(projectId: string, input: { artifactId: string; imageIndex: number; templateKey: string }, signal?: AbortSignal) {
+    return api<{ imagePath: string; artifactId: string }>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/compose`, input, signal);
+  },
   async listWorkspaceDirectories(): Promise<WorkspaceDirectory[]> {
     return (await api<{ directories: WorkspaceDirectory[] }>("GET", "/api/conversations/directories")).directories;
   },

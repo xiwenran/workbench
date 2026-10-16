@@ -4,6 +4,13 @@ import { listProjectContents, getProjectContent, saveProjectTextContent, confirm
 
 export function createProjectsRouter(svc: WorkbenchService) {
   const app = new Hono();
+  app.get("/projects/:projectId/rongjing/templates", async (c) => c.json(await svc.listRongjingTemplates(c.req.param("projectId"))));
+  app.post("/projects/:projectId/rongjing/backgrounds", async (c) => {
+    const body = await c.req.json();
+    return c.json(await svc.uploadRongjingBackground(c.req.param("projectId"), body.data));
+  });
+  app.post("/projects/:projectId/rongjing/templates", async (c) => c.json(await svc.createRongjingTemplate(c.req.param("projectId"), await c.req.json(), c.req.raw.signal)));
+  app.post("/projects/:projectId/rongjing/compose", async (c) => c.json(await svc.composeRongjingImage(c.req.param("projectId"), await c.req.json(), c.req.raw.signal)));
 
   // POST /api/projects — 新建项目
   app.post("/projects", async (c) => {

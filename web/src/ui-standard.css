@@ -458,3 +458,12 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .nav-rail__groups { padding-top: 8px; }
 @media (max-width: 800px) { .conversation .conversation__composer { width: calc(100% - 24px); } .conversation .conversation__messages { padding-inline: 12px; } .conversation .conversation__controls .workbench-select { max-width: 220px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+/* 融景合成沿用工作台弹窗与字段。 */
+.rongjing-panel { display: grid; gap: 14px; overflow: auto; max-height: 76vh; padding: 20px; }
+.rongjing-panel__create { display: grid; gap: 12px; }
+.rongjing-panel__create label { display: grid; gap: 6px; }
+.rongjing-panel__source { max-height: 140px; max-width: 100%; object-fit: contain; justify-self: center; }
+.rongjing-panel__corners { position: relative; cursor: crosshair; width: fit-content; max-width: 100%; }
+.rongjing-panel__corners img { display: block; max-width: 100%; max-height: 340px; }
+.rongjing-panel__corners span { position: absolute; transform: translate(-50%, -50%); background: #07C160; color: white; border-radius: 50%; width: 22px; height: 22px; text-align: center; pointer-events: none; }
+.rongjing-panel__result { width: 100%; max-height: 500px; object-fit: contain; }

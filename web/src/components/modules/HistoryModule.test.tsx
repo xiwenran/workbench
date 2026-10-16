@@ -41,6 +41,27 @@ function button(host: HTMLElement, label: string): HTMLButtonElement {
   return found as HTMLButtonElement;
 }
 
+test("历史图片可以打开融景面板，未准备资源时展示真实不可用状态", async () => {
+  const list = projectContentApi.list, artifacts = workbenchApi.listProjectArtifacts, templates = workbenchApi.listRongjingTemplates;
+  projectContentApi.list = async () => [items[0]!];
+  workbenchApi.listProjectArtifacts = async () => [artifact];
+  workbenchApi.listRongjingTemplates = async () => ({ available: false, templates: [], message: "当前版本尚未准备图片合成资源" });
+  const { window, host } = setupDom();
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<HistoryModule bootstrap={bootstrap} selectedProjectId="p1" onShowToast={() => undefined} onError={() => undefined} />));
+    await act(async () => button(host, "融景合成").dispatchEvent(new window.Event("click", { bubbles: true })));
+    assert.ok(document.querySelector('[role="dialog"][aria-label="融景合成"]'));
+    assert.match(document.body.textContent!, /当前版本尚未准备图片合成资源/);
+    assert.equal(document.querySelector(".rongjing-panel .studio-btn-primary"), null);
+    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLElement).dispatchEvent(new window.Event("click", { bubbles: true })));
+    assert.equal(document.querySelector('[role="dialog"][aria-label="融景合成"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    projectContentApi.list = list; workbenchApi.listProjectArtifacts = artifacts; workbenchApi.listRongjingTemplates = templates;
+  }
+});
+
 test("历史页筛选、选择正文预览、确认成品和继续编辑", async () => {
   const originalList = projectContentApi.list;
   const originalGet = projectContentApi.get;

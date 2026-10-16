@@ -140,6 +140,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const codexCliProvider = createCodexCliProvider({ id: "codex-cli", label: "Codex", kind: "codex-cli" });
 
   const svc = new WorkbenchService({
+    ...(process.env.TUYAN_RONGJING_WORKER && process.env.TUYAN_RONGJING_PYTHON ? { rongjing: { worker: process.env.TUYAN_RONGJING_WORKER, python: process.env.TUYAN_RONGJING_PYTHON, dataRoot: path.join(options.appDataDir, "rongjing") } } : {}),
     appDataDir: options.appDataDir,
     projectsRoot: options.projectsRoot,
     workspaceRoot: options.applicationRoot,

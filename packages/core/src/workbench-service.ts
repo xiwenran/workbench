@@ -1,4 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { RongjingWorker, confinedFile, imageDimensions, type RongjingWorkerOptions } from "./rongjing-worker.js";
 import type { TaskDefinition } from "./types.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -41,6 +44,7 @@ import {
 } from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
+  rongjing?: RongjingWorkerOptions;
   nativeWorkflow?: CodexNativeWorkflow;
   appDataDir: string;
   projectsRoot: string;
@@ -235,6 +239,7 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
 }
 
 export class WorkbenchService {
+  #rongjing?: RongjingWorker;
   #projectStore: ProjectStore;
   #appDataDir: string;
   #defaultProjectsRoot: string;
@@ -256,6 +261,7 @@ export class WorkbenchService {
   #environmentCandidates?: WorkbenchServiceOptions["environmentCandidates"];
 
   constructor(options: WorkbenchServiceOptions) {
+    this.#rongjing = options.rongjing ? new RongjingWorker(options.rongjing) : undefined;
     this.#nativeWorkflow = options.nativeWorkflow;
     this.#appDataDir = options.appDataDir;
     this.#defaultProjectsRoot = options.projectsRoot;
@@ -1203,6 +1209,63 @@ export class WorkbenchService {
   async listProjectArtifacts(projectId: string): Promise<ProjectArtifactEntry[]> {
     const project = await this.getProject(projectId);
     return listProjectArtifactEntries(project.path);
+  }
+
+  async listRongjingTemplates(projectId: string) {
+    await this.getProject(projectId);
+    if (!this.#rongjing) return { available: false, templates: [], message: "当前版本尚未准备图片合成资源" };
+    const result = await this.#rongjing.run("list-templates", []);
+    if (!Array.isArray(result.templates)) throw new Error("模板列表格式不正确");
+    return { available: true, templates: result.templates };
+  }
+
+  async uploadRongjingBackground(projectId: string, data: string) {
+    if (!this.#rongjing) throw new Error("当前版本尚未准备图片合成资源");
+    const project = await this.getProject(projectId);
+    if (typeof data !== "string" || data.length > 28_000_000 || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(data)) throw new Error("背景只支持 20 MB 以内的 PNG 或 JPEG 图片");
+    const bytes = Buffer.from(data.slice(data.indexOf(",") + 1), "base64");
+    const dimensions = imageDimensions(bytes);
+    if (bytes.length > 20 * 1024 * 1024 || dimensions.width * dimensions.height > 40_000_000) throw new Error("背景图片过大，请缩小后重试");
+    const directory = path.join(project.path, ".rongjing", "backgrounds");
+    await fs.mkdir(directory, { recursive: true });
+    if (await fs.realpath(directory) !== directory) throw new Error("背景目录包含符号链接");
+    const backgroundId = `${randomUUID()}.${dimensions.extension}`;
+    await fs.writeFile(path.join(directory, backgroundId), bytes, { flag: "wx" });
+    return { backgroundId, width: dimensions.width, height: dimensions.height };
+  }
+
+  async createRongjingTemplate(projectId: string, input: { backgroundId: string; name: string; points: number[][]; templateType: string }, signal?: AbortSignal) {
+    if (!this.#rongjing) throw new Error("当前版本尚未准备图片合成资源");
+    const project = await this.getProject(projectId);
+    if (!/^[a-f0-9-]+\.(png|jpg)$/.test(input.backgroundId) || typeof input.name !== "string" || !input.name.trim() || input.name.length > 80 || !["screen", "document_paper"].includes(input.templateType)) throw new Error("模板信息不完整");
+    const directory = path.join(project.path, ".rongjing", "backgrounds");
+    const background = await confinedFile(directory, path.join(directory, input.backgroundId));
+    const dimensions = imageDimensions(await fs.readFile(background));
+    if (!Array.isArray(input.points) || input.points.length !== 4 || input.points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[0]! < 0 || p[1]! < 0 || p[0]! >= dimensions.width || p[1]! >= dimensions.height)) throw new Error("请依次标记图片内的四个角");
+    return this.#rongjing.run("create-template", ["--bg", background, "--name", input.name.trim(), "--category", "图言", "--template-type", input.templateType, "--points", JSON.stringify(input.points)], signal);
+  }
+
+  async composeRongjingImage(projectId: string, input: { artifactId: string; imageIndex: number; templateKey: string }, signal?: AbortSignal) {
+    if (!this.#rongjing) throw new Error("当前版本尚未准备图片合成资源");
+    const project = await this.getProject(projectId);
+    const artifact = (await this.listProjectArtifacts(projectId)).find((item) => item.id === input.artifactId);
+    const images = artifact?.kind === "visual" ? artifact.imagePaths : artifact?.isImage ? [artifact.path] : [];
+    if (!Number.isInteger(input.imageIndex) || input.imageIndex < 0 || !images[input.imageIndex]) throw new Error("请选择当前项目中的图片成品");
+    const source = await confinedFile(project.path, images[input.imageIndex]!);
+    const templates = await this.listRongjingTemplates(projectId);
+    if (typeof input.templateKey !== "string" || !templates.templates.some((template: { key: string }) => template.key === input.templateKey)) throw new Error("请选择有效模板");
+    const output = path.join(project.path, ".rongjing", "runs", randomUUID());
+    await fs.mkdir(output, { recursive: true });
+    if (await fs.realpath(output) !== output) throw new Error("合成目录包含符号链接");
+    const result = await this.#rongjing.run("process", ["--input", source, "--template-key", input.templateKey, "--output", output, "--format", "PNG", "--fit", "contain"], signal);
+    const directory = path.join(project.path, "visuals");
+    await fs.mkdir(directory, { recursive: true });
+    if (await fs.realpath(directory) !== directory) throw new Error("成品目录包含符号链接");
+    const timestamp = Date.now();
+    const suffix = BigInt(`0x${randomUUID().replaceAll("-", "").slice(0, 12)}`).toString();
+    const imagePath = path.join(directory, `rongjing-${timestamp}-${suffix}.png`);
+    await fs.copyFile(result.artifacts[0].path, imagePath, fsConstants.COPYFILE_EXCL);
+    return { imagePath, artifactId: `rongjing::${timestamp}` };
   }
 
   /** 列出当前项目 text-tools 下可带入发布正文的文本产物。 */
