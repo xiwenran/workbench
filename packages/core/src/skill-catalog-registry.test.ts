@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 
 import { listVisualCatalogs } from "./skill-catalog-registry.js";
 
+test("五类各四种风格，PPT 两种保持，卡片内容页路径对应各自样张", () => {
+  const catalogs = listVisualCatalogs();
+  assert.deepEqual(catalogs.map((catalog) => catalog.dimensions.find((dimension) => dimension.key === "style")!.options.length), [4, 4, 4, 4, 4, 2]);
+  const cards = catalogs[0]!.dimensions.find((dimension) => dimension.key === "style")!.options;
+  assert.deepEqual(cards.map((option) => option.value), ["cards-journal", "cards-bold", "cards-memo", "cards-editorial"]);
+  for (const option of cards) assert.equal(option.previewPages![1]!.url, `/workflow-previews/${option.value}-${option.value === "cards-bold" ? "plan" : "structure"}.png`);
+  assert.deepEqual(catalogs[5]!.dimensions.find((dimension) => dimension.key === "style")!.options.map((option) => option.value), ["slides-teaching", "slides-reporting"]);
+});
+
 test("visual catalog quickPresets reference only valid dimension values", () => {
   for (const catalog of listVisualCatalogs()) {
     const dimMap = new Map(catalog.dimensions.map((dim) => [dim.key, dim]));

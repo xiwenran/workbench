@@ -368,7 +368,7 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
     const { NativeWorkflowModule } = await import("./NativeWorkflowModule.js");
     const { conversationWorkflowContext } = await import("@core/conversation-workflow.js");
     await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
-    assert.equal(host.querySelectorAll(".native-workflow__references article").length, 2);
+    assert.equal(host.querySelectorAll(".native-workflow__references article").length, 4);
     const bold = host.querySelector('img[alt="醒目大字风格参考"]')!;
     await act(async () => (bold.closest("button") as HTMLButtonElement).click());
     assert.equal(bold.closest("button")!.getAttribute("aria-pressed"), "true");
