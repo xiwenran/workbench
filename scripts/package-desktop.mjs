@@ -35,6 +35,13 @@ export async function archiveDirectory(directory, archive) {
   await pipeline(zip.generateNodeStream({ streamFiles: true, platform: "UNIX", compression: "DEFLATE", compressionOptions: { level: 6 } }), createWriteStream(archive, { flags: "wx" }));
 }
 
+export function protectedRuntimeCopyHook(external) {
+  return async ({ buildPath }) => {
+    // afterCopy 的 buildPath 是 Resources/app；冻结程序保留清单登记的相对链接。
+    await fs.cp(external, path.join(path.dirname(buildPath), "runtime-resources"), { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  };
+}
+
 export function macSigningOptions(appPath) {
   const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing"].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
@@ -97,7 +104,7 @@ async function main() {
     dir: runtime, out: mode.protectedMode ? mode.output : path.join(root, "dist/electron", runId),
     name: "图言", appBundleId: "com.xili.contentworkbench", executableName: "Tuyan",
     platform, arch, electronVersion, overwrite: false, asar: mode.protectedMode, asarIntegrityDigest: true, prune: false,
-    extraResource: mode.protectedMode ? mode.external : undefined,
+    afterCopy: mode.protectedMode ? [protectedRuntimeCopyHook(mode.external)] : undefined,
     ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
     icon: path.join(mode.protectedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "tuyan-icon.icns" : "tuyan-icon.ico"),
     download: { cacheRoot: mode.protectedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },

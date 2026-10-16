@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { macSigningOptions } from "./package-desktop.mjs";
+import { macSigningOptions, protectedRuntimeCopyHook } from "./package-desktop.mjs";
 import { desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 test("签名忽略官方引擎完整目录，仍签Electron宿主与Framework helpers", () => {
@@ -67,6 +67,22 @@ test("fuses 保留真实 Node 执行依赖，启用主壳完整性，签名发�
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { createPackage, getRawHeader } from "@electron/asar";
+test("保护资源实际复制保留精确相对链接，目标属于新应用资源", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-worker-copy-")));
+  const external = path.join(root, "external");
+  const relative = "Python.framework/Versions/3.13/Python";
+  const internal = path.join(external, "rongjing/darwin-arm64/_internal");
+  await fs.mkdir(path.dirname(path.join(internal, relative)), { recursive: true });
+  await fs.writeFile(path.join(internal, relative), "fixed python fixture");
+  await fs.symlink(relative, path.join(internal, "Python"));
+  const buildPath = path.join(root, "Electron.app/Contents/Resources/app");
+  await fs.mkdir(buildPath, { recursive: true });
+  await protectedRuntimeCopyHook(external)({ buildPath });
+  const copied = path.join(path.dirname(buildPath), "runtime-resources/rongjing/darwin-arm64/_internal");
+  assert.equal(await fs.readlink(path.join(copied, "Python")), relative);
+  assert.equal(await fs.realpath(path.join(copied, "Python")), path.join(copied, relative));
+  assert.notEqual(await fs.realpath(path.join(copied, "Python")), await fs.realpath(path.join(internal, "Python")));
+});
 test("macOS 完整性核对真实 ASAR header，缺条目与错误摘要必须拒绝", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integrity-"));
   const stage = path.join(root, "stage");
