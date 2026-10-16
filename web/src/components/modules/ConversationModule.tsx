@@ -114,7 +114,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   openThreadRequest?: { requestId: string; threadId: string; cwd: string } | null;
   onThreadRequestConsumed?: () => void;
   onThreadChange?: (threadId: string) => void;
-  draftHandoff?: { requestId: string; cwd: string; text: string; attachments: NonNullable<ConversationTurnInput["attachments"]> } | null;
+  draftHandoff?: { requestId: string; cwd: string; text: string; attachments: NonNullable<ConversationTurnInput["attachments"]>; preserveExistingDraft?: boolean } | null;
   onDraftHandoffConsumed?: () => void;
   workspaceDirectories?: WorkspaceDirectory[];
   selectedProjectId: string;
@@ -444,6 +444,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     handledDraftRequests.current.add(draftHandoff.requestId);
     applyCwd(draftHandoff.cwd);
     void chooseThread("");
+    if (draftHandoff.preserveExistingDraft) { onDraftHandoffConsumed?.(); return; }
     const targetKey = `new:${workflow ? workflow.kind + ":" + workflow.tool + ":" : ""}${draftHandoff.cwd}`;
     setDraftOwner(targetKey);
     setDraft(draftHandoff.text);

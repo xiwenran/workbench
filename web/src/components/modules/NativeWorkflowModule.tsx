@@ -19,9 +19,10 @@ function ReferenceImage({ url, name, onChoose, selected, caption, details }: { u
 
 export type WorkflowHistoryHandoff = { requestId: string; tool: VisualKind; cwd: string; text: string; dimensions?: Record<string, string>; aspectRatio?: string; attachments: NonNullable<ConversationTurnInput["attachments"]> };
 
-export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, workspaceDirectories, selectedProjectId, active, historyHandoff, onHistoryConsumed }: {
+export function NativeWorkflowModule({ kind, tool: selectedTool, onSelectVisualTool, bootstrap, workspaceDirectories, selectedProjectId, active, historyHandoff, onHistoryConsumed }: {
   kind: "visual" | "text"; tool: VisualKind | TextToolKind; bootstrap: BootstrapState | null;
   workspaceDirectories: WorkspaceDirectory[]; selectedProjectId: string; active: boolean;
+  onSelectVisualTool?: (tool: VisualKind) => void;
   historyHandoff?: WorkflowHistoryHandoff | null; onHistoryConsumed?: () => void;
 }) {
   const [startedTool, setStartedTool] = useState<VisualKind | TextToolKind | null>(null);
@@ -30,7 +31,7 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
   const catalog = useMemo(() => kind === "visual" && entry && "skillName" in entry ? getCatalog(entry.skillName) : null, [kind, tool]);
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [ratios, setRatios] = useState<Record<string, string>>({});
-  const [newDraft, setNewDraft] = useState<{ requestId: string; cwd: string; text: string; attachments: NonNullable<ConversationTurnInput["attachments"]> } | null>(null);
+  const [newDraft, setNewDraft] = useState<{ requestId: string; cwd: string; text: string; attachments: NonNullable<ConversationTurnInput["attachments"]>; preserveExistingDraft?: boolean } | null>(null);
   useEffect(() => {
     if (!historyHandoff) return;
     setStartedTool(null);
@@ -45,10 +46,20 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
   const densityDimension = catalog?.dimensions.find((dimension) => dimension.key === "density");
   const workflow: ConversationWorkflow = { kind, tool, title: entry?.name ?? "内容处理", dimensions: kind === "visual" ? dimensions : undefined, aspectRatio };
   function choose(key: string, value: string) { setValues((current) => ({ ...current, [tool]: { ...(current[tool] ?? {}), [key]: value } })); }
+  function selectVisualTool(nextTool: VisualKind) {
+    if (nextTool === tool) return;
+    if (startedTool) {
+      const cwd = bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? bootstrap?.settings.projectRoot;
+      if (cwd) setNewDraft({ requestId: crypto.randomUUID(), cwd, text: "", attachments: [], preserveExistingDraft: true });
+    }
+    setStartedTool(null);
+    onSelectVisualTool?.(nextTool);
+  }
   if (!bootstrap?.managedCodex) return <section className="native-workflow__unavailable"><h2>{entry?.name}</h2><p>此会话入口需要图言内置 AI。请在桌面版连接账号后使用。</p></section>;
   return <div className={`native-workflow native-workflow--${kind}`}>
     {catalog && <aside className="native-workflow__settings" aria-label="做图样式与设置">
-      <section><h3>做图设置</h3><div className={`native-workflow__ratios native-workflow__ratios--${catalog.aspectRatios.length > 4 ? "three" : "two"}`} role="group" aria-label="画幅比例"><span>画幅</span>{catalog.aspectRatios.map((ratio) => <button key={ratio.value} type="button" aria-pressed={aspectRatio === ratio.value} onClick={() => setRatios((current) => ({ ...current, [tool]: ratio.value }))}>{ratio.label}</button>)}</div>
+      <section><h3>选择图类</h3><div className="native-workflow__tools" role="group" aria-label="图类选择">{CONTENT_CREATION_TOOLS.map((option) => <button key={option.kind} type="button" aria-pressed={tool === option.kind} onClick={() => selectVisualTool(option.kind)}>{option.name}</button>)}</div>
+      <h3 className="native-workflow__settings-title">做图设置</h3><div className={`native-workflow__ratios native-workflow__ratios--${catalog.aspectRatios.length > 4 ? "three" : "two"}`} role="group" aria-label="画幅比例"><span>画幅</span>{catalog.aspectRatios.map((ratio) => <button key={ratio.value} type="button" aria-pressed={aspectRatio === ratio.value} onClick={() => setRatios((current) => ({ ...current, [tool]: ratio.value }))}>{ratio.label}</button>)}</div>
       {densityDimension && <div className="native-workflow__ratios native-workflow__ratios--density" role="group" aria-label="内容密度"><span>内容密度</span>{densityDimension.options.map((option) => <button key={option.value} type="button" aria-pressed={dimensions.density === option.value} title={option.description} onClick={() => choose("density", option.value)}>{option.label}</button>)}</div>}
       <h3 className="native-workflow__reference-title">风格参考</h3><div className="native-workflow__references">
         {references.map((option) => <article key={option.value} className={dimensions[referenceDimension!.key] === option.value ? "is-selected" : ""}>

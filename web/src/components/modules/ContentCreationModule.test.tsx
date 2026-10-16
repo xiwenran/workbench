@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { registerHooks } from "node:module";
 
-import { ContentCreationModule } from "./ContentCreationModule.js";
+import { ContentCreationModule, type VisualKind } from "./ContentCreationModule.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
@@ -451,6 +451,47 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
     await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active historyHandoff={{ requestId: "legacy-density", tool: "xhs", cwd: "/tmp/projects/one", text: "旧历史草稿", attachments: [], dimensions: { style: "cards-bold" } }} />));
     const legacyWorkflow = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
     assert.equal(legacyWorkflow.dimensions.density, "balanced");
+  } finally { await act(async () => root.unmount()); hook.deregister(); }
+});
+
+test("做图侧栏先选图类再设置，切换后恢复各图类选项与草稿", async () => {
+  const hook = registerHooks({ load(url, context, nextLoad) {
+    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { const [draft, setDraft] = React.useState(""); return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow)}, React.createElement("textarea", {value: draft, onInput: event => setDraft(event.currentTarget.value)})); }' };
+    return nextLoad(url, context);
+  } });
+  const { host, window } = setupDom();
+  const root = createRoot(host);
+  try {
+    const { NativeWorkflowModule } = await import("./NativeWorkflowModule.js");
+    function Harness() {
+      const [tool, setTool] = React.useState<VisualKind>("xhs");
+      return <NativeWorkflowModule kind="visual" tool={tool} onSelectVisualTool={setTool} bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />;
+    }
+    await act(async () => root.render(<Harness />));
+    const settings = host.querySelector(".native-workflow__settings")!;
+    const tools = settings.querySelector('[role="group"][aria-label="图类选择"]')!;
+    assert.equal(tools.querySelectorAll("button").length, 6);
+    assert.equal(settings.querySelector("section")!.children[1], tools);
+    assert.equal(settings.querySelector("section")!.children[2], settings.querySelector(".native-workflow__settings-title"));
+    const draft = host.querySelector("textarea")!;
+    await act(async () => { draft.value = "待发送的内容"; draft.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    const ratio = [...settings.querySelectorAll<HTMLButtonElement>('[aria-label="画幅比例"] button')].find((button) => button.getAttribute("aria-pressed") === "false")!;
+    await act(async () => ratio.click());
+    const selectedRatio = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!).aspectRatio;
+    await act(async () => (settings.querySelector('[aria-label="内容密度"] button:last-child') as HTMLButtonElement).click());
+    await act(async () => (settings.querySelector('img[alt="醒目大字风格参考"]')!.closest("button") as HTMLButtonElement).click());
+    await act(async () => ([...tools.querySelectorAll("button")].find((button) => button.textContent === "PPT 幻灯片") as HTMLButtonElement).click());
+    assert.equal(tools.querySelectorAll('[aria-pressed="true"]').length, 1);
+    assert.equal(settings.querySelector('[aria-label="画幅比例"]')!.querySelectorAll("button").length, 2);
+    assert.equal(settings.querySelectorAll(".native-workflow__references article").length, 2);
+    assert.equal(JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!).tool, "slides");
+    await act(async () => ([...tools.querySelectorAll("button")].find((button) => button.textContent === "小红书卡片") as HTMLButtonElement).click());
+    const restored = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
+    assert.equal(restored.tool, "xhs");
+    assert.equal(restored.aspectRatio, selectedRatio);
+    assert.deepEqual(restored.dimensions, { style: "cards-bold", density: "rich" });
+    assert.equal(host.querySelector("textarea"), draft);
+    assert.equal(draft.value, "待发送的内容");
   } finally { await act(async () => root.unmount()); hook.deregister(); }
 });
 

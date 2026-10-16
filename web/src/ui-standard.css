@@ -172,8 +172,12 @@
 .native-workflow__settings > section { width: 100%; max-width: 324px; margin-inline: auto; }
 .native-workflow__settings h2 { font-size: 17px; margin: 0 0 10px; }
 .native-workflow__settings h3 { font-size: 14px; margin: 0 0 12px; color: var(--ui-ink); text-align: center; }
+.native-workflow__settings .native-workflow__settings-title { margin: 18px 0 12px; padding-top: 15px; border-top: 1px solid #E3E6E8; }
 .native-workflow__settings .native-workflow__reference-title { margin: 18px 0 10px; }
 .native-workflow__settings p { font-size: 14px; color: var(--ui-muted); }
+.native-workflow__tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.native-workflow__tools button { min-width: 0; min-height: 36px; padding: 6px 8px; border: 1px solid #DFE2E4; border-radius: 7px; background: var(--ui-white); color: var(--ui-ink); font: inherit; font-size: 13px; text-align: center; cursor: pointer; }
+.native-workflow__tools button[aria-pressed="true"] { border-color: var(--green); background: var(--green-bg); color: #176C3E; }
 .native-workflow__ratios { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 7px; margin-bottom: 14px; font-size: var(--studio-font-size-sm); color: var(--ui-muted); }
 .native-workflow__ratios--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .native-workflow__ratios--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -443,7 +447,7 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .app-shell-v2 .conversation__header { position: fixed; inset: 0 0 auto 128px; z-index: 30; }
 .app-shell-v2 .conversation__main { padding-top: 44px; }
 .app-shell-v2 .conversation__nav { padding-top: 54px; }
-.app-shell-v2 .native-workflow__settings { padding-top: clamp(138px, calc(21vh + 30px), 184px); }
+.app-shell-v2 .native-workflow__settings { padding-top: 54px; }
 .app-shell-v2 .conversation__preview, .app-shell-v2 .conversation__subtask-viewer { top: 44px; height: calc(100% - 44px); }
 .nav-rail { padding-top: 0; }
 .nav-rail__toolbar { display: flex; align-items: center; flex: none; height: 44px; padding-inline: 14px; background: #F7F8FA; }

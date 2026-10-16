@@ -93,7 +93,6 @@ export function App() {
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
-  const [visualNavOpen, setVisualNavOpen] = useState(false);
   const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
   const [workflowHistory, setWorkflowHistory] = useState<WorkflowHistoryHandoff | null>(null);
@@ -786,35 +785,7 @@ export function App() {
             <span className="nav-rail__group-label">创作会话</span>
           </button>
 
-          <div className="cc-sidebar__section">
-            <button className="nav-rail__group-btn conversation__nav-toggle" onClick={() => setVisualNavOpen((value) => !value)} aria-expanded={visualNavOpen}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span><span aria-hidden="true">{visualNavOpen ? "⌄" : "›"}</span></button>
-            {visualNavOpen && <div className="cc-sidebar__tools">
-              {CONTENT_CREATION_TOOLS.map((tool) => {
-                const active = activeModule === "content-creation" && visualKind === tool.kind;
-                return (
-                  <button
-                    key={tool.kind}
-                    className={`cc-tool-card${active ? " is-active" : ""}`}
-                    onClick={() => {
-                      setActiveModule("content-creation");
-                      if (visualKind !== tool.kind) {
-                        pinnedHistory.current = null;
-                        setRestoredSourceText(null);
-                        setHistoryNotice("");
-                        setHistoryRecordId("");
-                        setHistoryPptxPath("");
-                      }
-                      setVisualKind(tool.kind);
-                    }}
-                  >
-                    <span className="cc-tool-card__body">
-                      <span className="cc-tool-card__name">{tool.name}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>}
-          </div>
+          <button className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} onClick={() => setActiveModule("content-creation")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span></button>
 
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
@@ -826,7 +797,6 @@ export function App() {
             <span className="nav-rail__group-label">技能管理</span>
           </button>
 
-          {/* 内容做图：分组标题 + 直接展开 5 个工具项（合并原「选择类型」列） */}
           <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
             <ModuleIcon kind="knowledge" />
             <span className="nav-rail__group-label">知识库内容</span>
@@ -899,7 +869,7 @@ export function App() {
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
           <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
-        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
+        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} onSelectVisualTool={(nextTool) => { if (nextTool !== visualKind || workflowHistory) { pinnedHistory.current = null; setRestoredSourceText(null); setHistoryNotice(""); setHistoryRecordId(""); setHistoryPptxPath(""); setWorkflowHistory(null); setVisualKind(nextTool); } }} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
