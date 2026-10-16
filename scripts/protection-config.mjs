@@ -118,7 +118,9 @@ function sameObject(a, b) {
   return JSON.stringify(keys) === JSON.stringify(Object.keys(b).sort()) && keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }
 export async function verifyRongjingWorker(directory, target, preSignPath) {
-  const manifest = JSON.parse(await fs.readFile(path.join(directory, workerManifestName), "utf8"));
+  const manifestPath = path.join(directory, workerManifestName);
+  if (!(await fs.lstat(manifestPath)).isFile()) throw new Error("融景构建清单必须为普通文件，不能使用链接");
+  const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
   if (manifest.schema !== 1 || manifest.protocol !== "tuyan-rongjing/1" || manifest.entrypoint !== "tuyan-rongjing-worker" || `${manifest.platform?.system}-${manifest.platform?.machine}` !== target) throw new Error("融景冻结身份或平台不符");
   const files = await workerInventory(directory);
   if (!manifest.bundle_files || !sameObject(files, manifest.bundle_files) || !files[manifest.entrypoint]?.sha256) throw new Error("融景冻结文件清单或摘要不符");
@@ -130,6 +132,7 @@ export async function verifyRongjingWorker(directory, target, preSignPath) {
   for (const item of Object.values(manifest.frozen_extensions)) if (!files[item.path]?.sha256 || files[item.path].sha256 !== item.sha256) throw new Error("融景扩展身份不符");
   if (manifest.signing) {
     if (!preSignPath) throw new Error("签名后融景清单必须绑定外部签前清单");
+    if (!(await fs.lstat(preSignPath)).isFile()) throw new Error("融景签前清单必须为普通文件，不能使用链接");
     const original = await fs.readFile(preSignPath), base = JSON.parse(original.toString("utf8"));
     if (base.signing || createHash("sha256").update(original).digest("hex") !== manifest.signing.pre_sign_manifest_sha256) throw new Error("融景签前清单摘要不符");
     const identity = (item) => Object.fromEntries(Object.entries(item).filter(([key]) => !["bundle_files", "frozen_extensions", "signing"].includes(key)));

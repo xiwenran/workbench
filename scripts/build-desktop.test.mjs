@@ -179,6 +179,12 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
   signed.signing.pre_sign_manifest_sha256 = "0".repeat(64);
   await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
   await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", preSignPath), /摘要/);
+  signed.signing.pre_sign_manifest_sha256 = createHash("sha256").update(before).digest("hex");
+  signed.signing.changed_macho_files = [];
+  await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
+  const anchorLink = root + "-anchor-link.json";
+  await fs.symlink(preSignPath, anchorLink);
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", anchorLink), /普通文件/);
   await write();
   await fs.writeFile(path.join(root, "extra"), "unknown");
   await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /清单/);
@@ -187,4 +193,7 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
   await fs.rename(path.join(root, "SKILL.md"), path.join(root, "extra"));
   await fs.symlink("/usr/bin/true", path.join(root, "escape"));
   await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /越界/);
+  await fs.rename(path.join(root, "worker-manifest.json"), root + "-manifest.json");
+  await fs.symlink(root + "-manifest.json", path.join(root, "worker-manifest.json"));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /普通文件/);
 });
