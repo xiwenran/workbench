@@ -5,14 +5,22 @@ function field(key: string, label: string, options: ReturnType<typeof choice>[],
   return { key, label, required: true, default: defaultValue, options };
 }
 function catalog(id: string, displayName: string, instruction: string, structure: SkillDimension, count?: { max: number; default: number; min?: number; key?: string }, wide = false): SkillCatalog {
-  const dimensions = [structure];
+  const dimensions = [structure, field("density", "内容密度", [
+    choice("airy", "疏朗", "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"),
+    choice("balanced", "均衡", "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"),
+    choice("rich", "充实", "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。")
+  ], "balanced")];
   if (count) dimensions.push(field(count.key ?? "count", "数量", Array.from({ length: count.max - (count.min ?? 1) + 1 }, (_, i) => {
     const n = i + (count.min ?? 1); return choice(String(n), `${n} 张`, `生成 ${n} 张完整图片。`);
   }), String(count.default)));
+  const aspectRatios: SkillCatalog["aspectRatios"] = wide ? [{ value: "16:9", label: "横版 16:9", default: true }, { value: "4:3", label: "横版 4:3" }] : [{ value: "3:4", label: "竖版 3:4", default: true }, { value: "1:1", label: "方图 1:1" }, { value: "16:9", label: "横版 16:9" }];
+  if (id === "tuyan-cover") aspectRatios.push({ value: "3:2", label: "横版 3:2" }, { value: "4:3", label: "横版 4:3" }, { value: "2.35:1", label: "电影宽 2.35:1" });
+  else if (id === "tuyan-illustration") aspectRatios.push({ value: "3:2", label: "横版 3:2" }, { value: "1:1", label: "方图 1:1" });
+  else if (!wide) aspectRatios.push({ value: "4:5", label: "竖版 4:5" });
   return {
     skillName: id, displayName, kind: "visual", multiImage: Boolean(count),
     multiImageSpec: count ? { minCount: count.min ?? 1, maxCount: count.max, countKey: count.key ?? "count" } : undefined,
-    aspectRatios: wide ? [{ value: "16:9", label: "横版 16:9", default: true }, { value: "4:3", label: "横版 4:3" }] : [{ value: "3:4", label: "竖版 3:4", default: true }, { value: "1:1", label: "方图 1:1" }, { value: "16:9", label: "横版 16:9" }],
+    aspectRatios,
     inlineBasePrompt: `你正在为图言制作${displayName}。${instruction}以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。`,
     dimensions,
     quickPresets: structure.options.map((item) => ({ id: item.value, label: item.label, description: item.description, dimensions: Object.fromEntries(dimensions.map((d) => [d.key, d.key === structure.key ? item.value : d.default!])) }))

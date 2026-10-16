@@ -5,15 +5,15 @@ import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.
 import { CONTENT_CREATION_TOOLS, type VisualKind } from "./ContentCreationModule.js";
 import { TEXT_TOOLS, type TextToolKind } from "./TextToolsModule.js";
 import { ConversationModule } from "./ConversationModule.js";
-import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
 import type { ConversationTurnInput } from "@core/conversation-types.js";
 
-function ReferenceImage({ url, name, onChoose, selected, caption, badge }: { url: string; name: string; onChoose?: () => void; selected?: boolean; caption?: string; badge?: string }) {
+function ReferenceImage({ url, name, onChoose, selected, caption, details }: { url: string; name: string; onChoose?: () => void; selected?: boolean; caption?: string; details?: { name: string; pages: number; description?: string } }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => { setFailed(false); setAttempt(0); }, [url]);
-  const content = <>{failed ? <span className="native-workflow__image-error">图片加载失败</span> : <img key={`${url}-${attempt}`} src={attempt ? `${url}?retry=${attempt}` : url} alt={name} loading="lazy" onError={() => setFailed(true)} />}{badge && <span className="native-workflow__page-count">{badge}</span>}{caption && <span>{caption}{selected && <span className="native-workflow__selected-mark" aria-hidden="true"> ✓</span>}</span>}</>;
+  const picture = failed ? <span className="native-workflow__image-error">图片加载失败</span> : <img key={`${url}-${attempt}`} src={attempt ? `${url}?retry=${attempt}` : url} alt={name} loading="lazy" onError={() => setFailed(true)} />;
+  const content = <>{details ? <><span className="native-workflow__thumbnail">{picture}</span><span className="native-workflow__reference-details"><span className="native-workflow__reference-heading"><span className="native-workflow__reference-name">{details.name}{selected && <span className="native-workflow__selected-mark" aria-hidden="true"> ✓</span>}</span><span className="native-workflow__page-count">{details.pages} 页</span></span>{details.description && <span className="native-workflow__reference-description">{details.description}</span>}</span></> : picture}{caption && <span>{caption}{selected && <span className="native-workflow__selected-mark" aria-hidden="true"> ✓</span>}</span>}</>;
   return <>{onChoose ? <button type="button" className="native-workflow__style-choice" aria-pressed={selected} onClick={onChoose}>{content}</button> : content}{failed && <div className="native-workflow__image-error-retry"><button type="button" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>重试</button></div>}</>;
 }
 
@@ -38,22 +38,24 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
     if (historyHandoff.aspectRatio) setRatios((current) => ({ ...current, [historyHandoff.tool]: historyHandoff.aspectRatio! }));
   }, [historyHandoff?.requestId]);
   const [preview, setPreview] = useState<{ name: string; pages: Array<{ url: string; label: string }>; index: number } | null>(null);
-  const dimensions = Object.fromEntries((catalog?.dimensions ?? []).filter((dimension) => dimension.key === "style").map((dimension) => [dimension.key, dimension.options.some((option) => option.value === values[tool]?.[dimension.key]) ? values[tool]![dimension.key]! : dimension.default ?? dimension.options[0]?.value ?? ""]));
+  const dimensions = Object.fromEntries((catalog?.dimensions ?? []).filter((dimension) => ["style", "density"].includes(dimension.key)).map((dimension) => [dimension.key, dimension.options.some((option) => option.value === values[tool]?.[dimension.key]) ? values[tool]![dimension.key]! : dimension.default ?? dimension.options[0]?.value ?? ""]));
   const aspectRatio = catalog ? ratios[tool] ?? catalog.aspectRatios.find((ratio) => ratio.default)?.value ?? catalog.aspectRatios[0]?.value : undefined;
   const referenceDimension = catalog?.dimensions.find((dimension) => dimension.options.some((option) => option.previewUrl));
   const references = referenceDimension?.options.filter((option) => option.previewUrl) ?? [];
+  const densityDimension = catalog?.dimensions.find((dimension) => dimension.key === "density");
   const workflow: ConversationWorkflow = { kind, tool, title: entry?.name ?? "内容处理", dimensions: kind === "visual" ? dimensions : undefined, aspectRatio };
   function choose(key: string, value: string) { setValues((current) => ({ ...current, [tool]: { ...(current[tool] ?? {}), [key]: value } })); }
   if (!bootstrap?.managedCodex) return <section className="native-workflow__unavailable"><h2>{entry?.name}</h2><p>此会话入口需要图言内置 AI。请在桌面版连接账号后使用。</p></section>;
   return <div className={`native-workflow native-workflow--${kind}`}>
     {catalog && <aside className="native-workflow__settings" aria-label="做图样式与设置">
-      <section><h3>风格参考</h3><div className="native-workflow__references">
+      <section><h3>风格参考</h3><div className={`native-workflow__ratios native-workflow__ratios--${catalog.aspectRatios.length > 4 ? "three" : "two"}`} role="group" aria-label="画幅比例"><span>画幅</span>{catalog.aspectRatios.map((ratio) => <button key={ratio.value} type="button" aria-pressed={aspectRatio === ratio.value} onClick={() => setRatios((current) => ({ ...current, [tool]: ratio.value }))}>{ratio.label}</button>)}</div>
+      {densityDimension && <div className="native-workflow__ratios native-workflow__ratios--density" role="group" aria-label="内容密度"><span>内容密度</span>{densityDimension.options.map((option) => <button key={option.value} type="button" aria-pressed={dimensions.density === option.value} title={option.description} onClick={() => choose("density", option.value)}>{option.label}</button>)}</div>}
+      <div className="native-workflow__references">
         {references.map((option) => <article key={option.value} className={dimensions[referenceDimension!.key] === option.value ? "is-selected" : ""}>
-          <div className={`native-workflow__thumbnail${option.previewPages ? " is-set" : ""}`}><ReferenceImage url={option.previewUrl!} name={`${option.label}风格参考`} caption={option.label} badge={option.previewPages ? `${option.previewPages.length} 页` : undefined} selected={dimensions[referenceDimension!.key] === option.value} onChoose={() => choose(referenceDimension!.key, option.value)} /></div>
-          <button type="button" onClick={() => setPreview({ pages: option.previewPages ?? [{ url: option.previewUrl!, label: "完整成图" }], index: 0, name: `${option.label} · 风格参考` })}>{option.previewPages ? "查看整套" : "查看大图"}</button>
+          <ReferenceImage url={option.previewUrl!} name={`${option.label}风格参考`} details={{ name: option.label, pages: option.previewPages?.length ?? 1, description: option.description?.split(/[；。]/, 1)[0] }} selected={dimensions[referenceDimension!.key] === option.value} onChoose={() => choose(referenceDimension!.key, option.value)} />
+          <button type="button" className="native-workflow__reference-preview" onClick={() => setPreview({ pages: option.previewPages ?? [{ url: option.previewUrl!, label: "完整成图" }], index: 0, name: `${option.label} · 风格参考` })}>{option.previewPages ? "查看整套" : "查看大图"}</button>
         </article>)}
       </div></section>
-      <section><h3>画幅比例</h3><WorkbenchSelect label="画幅比例" value={aspectRatio ?? ""} options={catalog.aspectRatios.map((ratio) => ({ value: ratio.value, label: ratio.label }))} onChange={(value) => setRatios((current) => ({ ...current, [tool]: value }))} /></section>
     </aside>}
     <div className="native-workflow__conversation">
       {startedTool && <div className="native-workflow__continuation"><span>当前会话：{entry?.name}。后续处理要求可直接在消息中说明。</span><button type="button" onClick={() => { setStartedTool(null); const cwd = bootstrap.projects.find((project) => project.id === selectedProjectId)?.path ?? bootstrap.settings.projectRoot; if (cwd) setNewDraft({ requestId: crypto.randomUUID(), cwd, text: "", attachments: [] }); }}>新建创作</button></div>}

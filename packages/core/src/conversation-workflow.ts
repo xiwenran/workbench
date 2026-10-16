@@ -34,7 +34,9 @@ export function conversationWorkflowContext(workflow: ConversationWorkflow, cont
   if (workflow.kind === "visual") {
     const catalog = getCatalog(skillName);
     lines.push(catalog.inlineBasePrompt ?? "", visualResults[workflow.tool]!);
-    for (const [key, value] of Object.entries(workflow.dimensions ?? {})) {
+    const densityDefault = catalog.dimensions.find((dimension) => dimension.key === "density")?.default;
+    const dimensions = { ...(densityDefault ? { density: densityDefault } : {}), ...workflow.dimensions };
+    for (const [key, value] of Object.entries(dimensions)) {
       if (["count", "slides"].includes(key)) throw new Error("图片数量应在消息中说明");
       const dimension = catalog.dimensions.find((entry) => entry.key === key);
       const option = dimension?.options.find((entry) => entry.value === value);

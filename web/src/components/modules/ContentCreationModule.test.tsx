@@ -359,7 +359,7 @@ test("原创目录的风格样张及小红书整套页面都存在于静态资�
 
 test("原生做图可点击样张选风格、翻看整套及重试失败图片，参考不进入附件", async () => {
   const hook = registerHooks({ load(url, context, nextLoad) {
-    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow)}); }' };
+    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { const [draft, setDraft] = React.useState(""); return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow)}, React.createElement("textarea", {"aria-label": "测试草稿", value: draft, onInput: event => setDraft(event.currentTarget.value)})); }' };
     return nextLoad(url, context);
   } });
   const { host, window } = setupDom();
@@ -368,14 +368,42 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
     const { NativeWorkflowModule } = await import("./NativeWorkflowModule.js");
     const { conversationWorkflowContext } = await import("@core/conversation-workflow.js");
     await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
+    const draft = host.querySelector("textarea")!;
+    await act(async () => { draft.value = "保留当前创作草稿"; draft.dispatchEvent(new window.Event("input", { bubbles: true })); });
     assert.equal(host.querySelectorAll(".native-workflow__references article").length, 4);
+    const ratioGroup = host.querySelector('[role="group"][aria-label="画幅比例"]')!;
+    assert.ok(ratioGroup.classList.contains("native-workflow__ratios--two"));
+    const ratioButtons = [...ratioGroup.querySelectorAll<HTMLButtonElement>("button")];
+    assert.ok(ratioButtons.length > 1);
+    assert.equal(host.querySelector(".native-workflow__settings .workbench-select"), null);
+    const otherRatio = ratioButtons.find((button) => button.getAttribute("aria-pressed") === "false")!;
+    await act(async () => otherRatio.click());
+    assert.equal(otherRatio.getAttribute("aria-pressed"), "true");
+    assert.equal(ratioGroup.querySelectorAll('[aria-pressed="true"]').length, 1);
+    assert.equal(ratioButtons.length, 4);
+    const selectedRatio = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!).aspectRatio;
+    assert.notEqual(selectedRatio, "3:4");
+    const densityGroup = host.querySelector('[role="group"][aria-label="内容密度"]')!;
+    assert.ok(densityGroup.classList.contains("native-workflow__ratios--density"));
+    assert.equal(densityGroup.querySelector('[aria-pressed="true"]')!.textContent, "均衡");
+    const rich = [...densityGroup.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "充实")!;
+    await act(async () => rich.click());
+    assert.equal(densityGroup.querySelectorAll('[aria-pressed="true"]').length, 1);
+    const firstCard = host.querySelector(".native-workflow__references article")!;
+    assert.match(firstCard.querySelector(".native-workflow__reference-details")!.textContent!, /4 页/);
+    assert.match(firstCard.querySelector(".native-workflow__reference-heading")!.textContent!, /纸感手记.*4 页/);
+    const styleDescription = firstCard.querySelector(".native-workflow__reference-description")!.textContent!;
+    assert.match(styleDescription, /纸白底.*森林绿/);
+    assert.doesNotMatch(styleDescription, /封面、内容页与收尾页/);
+    assert.equal(firstCard.querySelector(".native-workflow__reference-preview")!.closest(".native-workflow__style-choice"), null);
     const bold = host.querySelector('img[alt="醒目大字风格参考"]')!;
     await act(async () => (bold.closest("button") as HTMLButtonElement).click());
     assert.equal(bold.closest("button")!.getAttribute("aria-pressed"), "true");
     const workflow = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
-    assert.deepEqual(workflow.dimensions, { style: "cards-bold" });
-    assert.equal(workflow.aspectRatio, "3:4");
+    assert.deepEqual(workflow.dimensions, { style: "cards-bold", density: "rich" });
+    assert.equal(workflow.aspectRatio, selectedRatio);
     assert.deepEqual(conversationWorkflowContext(workflow).referenceFiles, []);
+    assert.match(conversationWorkflowContext(workflow).text, /内容密度：充实.*实际材料.*必要时拆页/);
     const open = [...host.querySelectorAll("button")].find((button) => button.textContent === "查看整套")!;
     await act(async () => open.click());
     assert.match(document.body.textContent!, /1 \/ 4 · 封面/);
@@ -396,6 +424,33 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
     await act(async () => retry.click());
     assert.match(document.querySelector('.native-workflow__preview-picture > img')!.getAttribute("src")!, /retry=1/);
     assert.equal(document.querySelectorAll("button button").length, 0);
+    // 换工具再返回，已选画幅和风格仍在。
+    const settingsPreview = host.querySelector(".native-workflow__references article img")!;
+    await act(async () => settingsPreview.dispatchEvent(new window.Event("error")));
+    const cardRetry = host.querySelector<HTMLButtonElement>(".native-workflow__references .native-workflow__image-error-retry button")!;
+    assert.equal(cardRetry.closest(".native-workflow__style-choice"), null);
+    await act(async () => cardRetry.click());
+    assert.match(host.querySelector(".native-workflow__references article img")!.getAttribute("src")!, /retry=1/);
+    await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="cover" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
+    const coverRatios = host.querySelector('[role="group"][aria-label="画幅比例"]')!;
+    assert.ok(coverRatios.classList.contains("native-workflow__ratios--three"));
+    assert.equal(coverRatios.querySelectorAll("button").length, 6);
+    await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="slides" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
+    const slideRatios = host.querySelector('[role="group"][aria-label="画幅比例"]')!;
+    assert.ok(slideRatios.classList.contains("native-workflow__ratios--two"));
+    assert.equal(slideRatios.querySelectorAll("button").length, 2);
+    assert.equal(host.querySelectorAll(".native-workflow__references article").length, 2);
+    assert.equal(host.querySelectorAll(".native-workflow__reference-preview").length, 2);
+    await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
+    const restoredWorkflow = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
+    assert.equal(restoredWorkflow.dimensions.style, "cards-bold");
+    assert.equal(restoredWorkflow.dimensions.density, "rich");
+    assert.equal(restoredWorkflow.aspectRatio, selectedRatio);
+    assert.equal(host.querySelector("textarea"), draft);
+    assert.equal(draft.value, "保留当前创作草稿");
+    await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active historyHandoff={{ requestId: "legacy-density", tool: "xhs", cwd: "/tmp/projects/one", text: "旧历史草稿", attachments: [], dimensions: { style: "cards-bold" } }} />));
+    const legacyWorkflow = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
+    assert.equal(legacyWorkflow.dimensions.density, "balanced");
   } finally { await act(async () => root.unmount()); hook.deregister(); }
 });
 

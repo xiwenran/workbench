@@ -47,6 +47,25 @@ test("visual catalog dimension defaults reference valid options", () => {
   }
 });
 
+test("六入口提供三档内容密度，画幅按用途扩充且保留默认值", () => {
+  const expected = [
+    ["3:4", "1:1", "16:9", "4:5"],
+    ["3:4", "1:1", "16:9", "4:5"],
+    ["3:4", "1:1", "16:9", "3:2", "4:3", "2.35:1"],
+    ["3:4", "1:1", "16:9", "4:5"],
+    ["16:9", "4:3", "3:2", "1:1"],
+    ["16:9", "4:3"]
+  ];
+  listVisualCatalogs().forEach((catalog, index) => {
+    assert.deepEqual(catalog.aspectRatios.map((ratio) => ratio.value), expected[index]);
+    assert.equal(catalog.aspectRatios.filter((ratio) => ratio.default).length, 1);
+    const density = catalog.dimensions.find((dimension) => dimension.key === "density")!;
+    assert.equal(density.default, "balanced");
+    assert.deepEqual(density.options.map((option) => option.value), ["airy", "balanced", "rich"]);
+    assert.match(density.options[2]!.description!, /实际材料.*必要时拆页.*不补造/);
+  });
+});
+
 test("风格使用真实 PNG，小红书整套四页且参数不引用参考文件", () => {
   for (const catalog of listVisualCatalogs()) {
     for (const dimension of catalog.dimensions) {

@@ -168,16 +168,28 @@
 .conversation--embedded { display: flex; min-width: 0; }
 .conversation--embedded > .conversation__main { flex: 1; }
 .conversation--embedded .conversation__send { width: auto; min-width: 96px; height: 40px; border-radius: 7px; padding: 8px 12px; font-size: 15px; }
-.native-workflow__settings { min-height: 0; overflow-y: auto; padding: 24px 18px; background: var(--ui-sidebar); text-align: center; }
+.native-workflow__settings { min-height: 0; overflow-y: auto; padding: 8px 18px; background: var(--ui-sidebar); text-align: center; }
 .native-workflow__settings h2 { font-size: 17px; margin: 0 0 10px; }
-.native-workflow__settings h3 { font-size: 14px; margin: 24px 0 10px; }
+.native-workflow__settings h3 { font-size: 14px; margin: 0 0 6px; }
 .native-workflow__settings p { font-size: 14px; color: var(--ui-muted); }
-.native-workflow__references { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.native-workflow__references article { background: var(--ui-hover); border-radius: 9px; overflow: hidden; }
-.native-workflow__references article.is-selected { background: var(--ui-white); }
-.native-workflow__thumbnail { position: relative; margin: 6px 6px 0; }
-.native-workflow__thumbnail.is-set { box-shadow: 2px -2px 0 var(--ui-white), 4px -4px 0 #dfe1e3; border-radius: 5px; }
-.native-workflow__page-count { position: absolute; top: 10px; right: 10px; background: #ffffffeb; color: var(--ui-ink); padding: 0 5px; border-radius: 4px; font-size: 11px; }
+.native-workflow__ratios { display: grid; align-items: center; gap: 4px; margin-bottom: 8px; font-size: var(--studio-font-size-sm); color: var(--ui-muted); }
+.native-workflow__ratios--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.native-workflow__ratios--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.native-workflow__ratios > span { grid-column: 1 / -1; }
+.native-workflow__ratios--density { grid-template-columns: auto repeat(3, minmax(0, 1fr)); }
+.native-workflow__ratios--density > span { grid-column: auto; margin-right: 4px; }
+.native-workflow__ratios button { border: 1px solid #dfe1e3; border-radius: 6px; padding: 3px 6px; background: var(--ui-white); color: var(--ui-ink); font: inherit; cursor: pointer; }
+.native-workflow__ratios button[aria-pressed="true"] { border-color: var(--green); background: var(--green-bg); }
+.native-workflow__references { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.native-workflow__references article { position: relative; min-width: 0; background: var(--ui-hover); border: 1px solid transparent; border-radius: 9px; overflow: hidden; }
+.native-workflow__references article:hover { border-color: #bfc9c2; }
+.native-workflow__references article.is-selected { background: var(--ui-white); border-color: var(--green); }
+.native-workflow__thumbnail { display: flex; align-items: center; justify-content: center; width: 96px; height: 96px; background: var(--ui-white); border-radius: 5px; overflow: hidden; }
+.native-workflow__reference-details { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding-bottom: 25px; text-align: left; }
+.native-workflow__reference-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.native-workflow__reference-name { color: var(--ui-ink); font-size: 14px; font-weight: 600; }
+.native-workflow__page-count { padding: 0 6px; border-radius: 10px; background: #e7ebe8; font-size: 10px; line-height: 18px; color: var(--ui-muted); white-space: nowrap; }
+.native-workflow__reference-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--ui-muted); font-size: 11px; line-height: 16px; }
 .native-workflow__selected-mark { color: var(--green); }
 .native-workflow__image-error { display: flex; min-height: 100px; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--ui-muted); }
 .native-workflow__image-error button { width: auto; border: 0; border-radius: 5px; background: var(--ui-hover); padding: 4px 10px; cursor: pointer; }
@@ -190,9 +202,13 @@
 .native-workflow__preview-pages > div.is-selected { background: var(--green-bg); border-color: var(--green); }
 .native-workflow__preview-pages button { border: 0; width: 100%; background: transparent; font-size: 12px; color: var(--ui-ink); cursor: pointer; }
 .native-workflow__preview-pages img { height: 66px; width: 100%; margin: 0 0 4px; }
-.native-workflow__references button { display: block; width: 100%; background: transparent; border: 0; border-radius: 7px; padding: 6px; font: inherit; font-size: var(--studio-font-size-sm); line-height: 20px; color: var(--ui-muted); cursor: pointer; }
-.native-workflow__references button + button { padding: 2px 6px 6px; }
-.native-workflow__references img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; background: var(--ui-white); border-radius: 5px; margin-bottom: 4px; }
+.native-workflow__references button { background: transparent; border: 0; border-radius: 7px; font: inherit; font-size: var(--studio-font-size-sm); line-height: 20px; color: var(--ui-muted); cursor: pointer; }
+.native-workflow__references .native-workflow__style-choice { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; padding: 8px; }
+.native-workflow__references .native-workflow__reference-preview { position: absolute; left: 116px; bottom: 10px; padding: 0 7px; border: 1px solid #dfe1e3; border-radius: 5px; background: var(--ui-white); color: var(--ui-ink); font-size: 11px; line-height: 22px; }
+.native-workflow__references .native-workflow__reference-preview:hover { background: var(--green-bg); border-color: #bfc9c2; }
+.native-workflow__references .native-workflow__image-error-retry { position: absolute; left: 8px; bottom: 10px; width: 96px; }
+.native-workflow__references .native-workflow__image-error-retry button { padding: 0 8px; background: var(--ui-hover); }
+.native-workflow__references img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
 .native-workflow__field { margin: 18px 0; }
 .native-workflow__field > label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 8px; }
 .native-workflow__options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

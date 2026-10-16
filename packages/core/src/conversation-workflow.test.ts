@@ -6,9 +6,25 @@ test("六视觉入口自包含且版式示意不作为附件", () => {
     const context = conversationWorkflowContext({ kind: "visual", tool, title: tool });
     assert.match(context.text, /图言/);
     assert.match(context.text, /原生图片能力/);
+    assert.match(context.text, /内容密度：均衡。清楚展示主要信息/);
     assert.deepEqual(context.referenceFiles, []);
   }
   assert.throws(() => conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", reference: { path: "/workflow-previews/cards-list.svg", name: "示意" } }), /版式示意/);
+});
+test("显式密度覆盖旧历史缺省，描述与扩充画幅进入真实会话上下文", () => {
+  for (const [density, label] of [["airy", "疏朗"], ["balanced", "均衡"], ["rich", "充实"]]) {
+    const context = conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { style: "cards-bold", density: density! }, aspectRatio: "4:5" });
+    assert.match(context.text, new RegExp(`内容密度：${label}`));
+    assert.equal(context.text.match(/内容密度：/g)?.length, 1);
+    assert.match(context.text, /画幅比例：4:5/);
+    assert.match(context.text, /封面用少量文字/);
+    assert.match(context.text, /内容页标题降级/);
+    if (density === "rich") assert.match(context.text, /实际材料.*必要时拆页.*不补造/);
+  }
+  const legacy = conversationWorkflowContext({ kind: "visual", tool: "cover", title: "封面", dimensions: { style: "cover-type" }, aspectRatio: "2.35:1" });
+  assert.match(legacy.text, /内容密度：均衡/);
+  assert.match(legacy.text, /画幅比例：2.35:1/);
+  assert.throws(() => conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { density: "unknown" } }), /个性选项/);
 });
 test("真实用户图片继续受控传入，旧参数与错误比例提示重新选择", () => {
   const context = conversationWorkflowContext({ kind: "visual", tool: "xhs", title: "卡片", dimensions: { style: "cards-journal" }, aspectRatio: "3:4", reference: { path: "/project/input/photo.png", name: "用户图片" } });
