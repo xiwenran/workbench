@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { listPackage, extractFile, getRawHeader } from "@electron/asar";
 import { getCurrentFuseWire, FuseState } from "@electron/fuses";
-import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry } from "./protection-config.mjs";
+import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 
 export function validateArchiveEntries(entries) {
@@ -27,7 +27,7 @@ export function validatePlistIntegrity(headerString, plist) {
       entry?.algorithm !== "SHA256" || entry?.hash !== expectedHash) throw new Error("macOS ASAR 完整性条目缺失或 header 摘要不符");
   return { algorithm: entry.algorithm, hash: expectedHash, archive: "Resources/app.asar" };
 }
-export async function inspectProtectedPackage(appPath) {
+export async function inspectProtectedPackage(appPath, preSignPath = path.resolve(appPath, "../../../work/rongjing-pre-sign-manifest.json")) {
   if (!appPath.endsWith(".app")) throw new Error("首阶段检查仅支持 macOS .app");
   const resources = path.join(appPath, "Contents/Resources");
   const archive = path.join(resources, "app.asar");
@@ -42,15 +42,25 @@ export async function inspectProtectedPackage(appPath) {
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor"];
+  const roots = ["wechat", "echo", "vendor", "rongjing"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
   if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex"])) throw new Error("外置 vendor 不符合允许清单");
+  const workerTargets = await fs.readdir(path.join(external, "rongjing"));
+  if (JSON.stringify(workerTargets) !== JSON.stringify([info.codexTarget])) throw new Error("融景平台目录不符合允许清单");
+  const workerRoot = path.join(external, "rongjing", info.codexTarget);
+  const workerManifest = await verifyRongjingWorker(workerRoot, info.codexTarget, preSignPath);
+  if (!workerManifest.signing?.pre_sign_manifest_sha256) throw new Error("融景冻结程序缺少受控签名登记");
+  for (const relative of workerManifest.macho_files) execFileSync("/usr/bin/codesign", ["--verify", "--strict", path.join(workerRoot, relative)], { stdio: "pipe" });
   const externalEntries = [];
   async function walk(directory, prefix = "") {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const relative = path.posix.join(prefix, entry.name);
+      if (relative === "rongjing") {
+        externalEntries.push(...Object.keys(workerManifest.bundle_files).map((file) => `rongjing/${info.codexTarget}/${file}`), `rongjing/${info.codexTarget}/worker-manifest.json`);
+        continue;
+      }
       if (!allowedVendorEntry(entry.name) || /\.(?:ts|tsx)$/.test(entry.name)) throw new Error(`外置资源含开发文件：${relative}`);
       if (entry.isSymbolicLink()) throw new Error(`外置资源含未允许符号链接：${relative}`);
       if (entry.isDirectory()) await walk(path.join(directory, entry.name), relative);

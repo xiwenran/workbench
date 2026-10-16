@@ -111,7 +111,7 @@ npm run dev:desktop
 
 融景合成目前为开发切片：在「历史记录」选中图片后打开「融景合成」，可选择已有模板，或上传 PNG／JPEG 背景并按左上、右上、右下、左下标记四角。生成图保存在当前项目，历史记录可再次读取。
 
-开发服务通过 `TUYAN_RONGJING_WORKER` 指定 `tuyan_worker.py` 的绝对路径，通过 `TUYAN_RONGJING_PYTHON` 指定具备融景依赖的 Python 解释器绝对路径。模板与请求回执使用图言数据目录中的独立目录，不读取旧融景用户模板。当前构建包尚未包含这些运行资源，不能据此作为单包版本使用；未配置时界面明确显示不可用。真实接口已验证建模、单图成图与项目回读，完整界面操作、正式安装包与 Windows 实机尚未验收。
+开发服务可通过 `TUYAN_RONGJING_WORKER` 与 `TUYAN_RONGJING_PYTHON` 显式指定 Python 脚本和解释器，也可通过 `TUYAN_RONGJING_EXECUTABLE` 指定冻结程序，均使用绝对路径。桌面版从应用资源目录读取冻结程序，资源缺失时明确不可用。模板与请求回执使用图言数据目录中的独立目录，首装模板为空，由用户上传背景并手工创建。真实接口已验证建模、单图成图与项目回读，单 App 保护候选正在构建，完整界面操作、候选包及 Windows 实机尚未验收。
 
 ```bash
 npm install          # 安装依赖
@@ -153,15 +153,18 @@ npm run package:desktop:win
 ```bash
 run_id=sample-20261014
 run_root="$PWD/.tmp/protection/$run_id"
+worker_root=/absolute/path/to/frozen-worker
 source_commit=$(git rev-parse HEAD)
 mkdir -p "$run_root/work/source"
 git archive "$source_commit" | tar -x -C "$run_root/work/source"
 ln -s "$PWD/node_modules" "$run_root/work/source/node_modules"
 ln -s "$PWD/vendor/codex/darwin-arm64" "$run_root/work/source/vendor/codex/darwin-arm64"
-npm run build:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
+npm run build:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit" --rongjing-worker-root="$worker_root"
 npm run package:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
 node scripts/check-protected.mjs "$run_root/dist/图言-darwin-arm64/图言.app"
 ```
+
+冻结融景程序须先通过其构建清单及内层归档检查，构建会核对平台、逐文件摘要和精确链接目标。打包只重签清单已登记的 Mach-O 文件，保留签前清单，并核对非 Mach-O 字节与路径集合不变。Python 仅用于生成冻结程序，正式候选运行无需本机 Python。
 
 构建目录隔离不自动隔离运行数据。直接打开候选会使用现有个人数据，验收应通过完整可执行路径启动，并同时传入 `--protection-check-root="$run_root/work/runtime-check"` 与 `--user-data-dir="$run_root/work/runtime-check/userData"`，在独立子进程中移除服务凭据环境变量，保留原 HOME。仅按应用名称或路径调用查看工具可能另起未带参数的实例。
 

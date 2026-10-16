@@ -3,13 +3,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import JSZip from "jszip";
 import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
-import { desktopBuildMode, protectedFuses, verifyFrozenSource } from "./protection-config.mjs";
+import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName } from "./protection-config.mjs";
 import { inspectProtectedPackage } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
@@ -35,7 +36,7 @@ export async function archiveDirectory(directory, archive) {
 }
 
 export function macSigningOptions(appPath) {
-  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex"].map((relative) => path.join(appPath, "Contents/Resources", relative));
+  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing"].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
     app: appPath, platform: "darwin", identity: "-", identityValidation: false,
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
@@ -51,6 +52,27 @@ export async function finalizeMacBundle(appPath) {
   // 只使用 ad-hoc 身份，不查找证书或访问签名凭据；资源固定后重封完整应用。
   await sign(macSigningOptions(appPath));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
+}
+
+export async function signRongjingWorker(directory, target, preSignPath) {
+  const base = await verifyRongjingWorker(directory, target);
+  if (base.signing) throw new Error("融景候选已经登记签名，请使用未签冻结产物");
+  const original = await fs.readFile(path.join(directory, workerManifestName));
+  await fs.writeFile(preSignPath, original, { flag: "wx" });
+  for (const relative of base.macho_files) {
+    const file = path.join(directory, relative);
+    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", file], { stdio: "pipe" });
+    execFileSync("/usr/bin/codesign", ["--verify", "--strict", file], { stdio: "pipe" });
+  }
+  const files = await workerInventory(directory);
+  if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(base.bundle_files).sort())) throw new Error("签名改变了融景文件集合");
+  const changed = Object.keys(files).filter((name) => JSON.stringify(files[name]) !== JSON.stringify(base.bundle_files[name])).sort();
+  if (changed.some((name) => !base.macho_files.includes(name) || !files[name].sha256 || !base.bundle_files[name].sha256)) throw new Error("签名改变了融景非 Mach-O 字节或链接");
+  const frozen_extensions = Object.fromEntries(Object.entries(base.frozen_extensions).map(([module, item]) => [module, { ...item, sha256: files[item.path].sha256 }]));
+  const signed = { ...base, bundle_files: files, frozen_extensions, signing: { pre_sign_manifest_sha256: createHash("sha256").update(original).digest("hex"), changed_macho_files: changed } };
+  await fs.writeFile(path.join(directory, workerManifestName), JSON.stringify(signed, null, 2) + "\n");
+  await verifyRongjingWorker(directory, target, preSignPath);
+  return signed.signing;
 }
 
 async function main() {
@@ -88,8 +110,9 @@ async function main() {
     const archive = `${packagePath}.zip`;
     const appPath = path.join(packagePath, "图言.app");
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
+    if (mode.protectedMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     if (platform === "darwin") await finalizeMacBundle(appPath);
-    if (mode.protectedMode) await inspectProtectedPackage(appPath);
+    if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
     const packagedResources = platform === "darwin" ? path.join(packagePath, "图言.app/Contents/Resources") : path.join(packagePath, "resources");
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);

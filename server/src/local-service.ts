@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Server } from "node:http";
 
 import { WorkbenchService } from "../../packages/core/src/workbench-service.js";
+import { resolveRongjingWorkerOptions } from "../../packages/core/src/rongjing-worker.js";
 import { createClaudeCliProvider } from "../../packages/core/src/claude-cli-provider.js";
 import { createCodexCliProvider } from "../../packages/core/src/codex-cli-provider.js";
 import { decryptApiKey } from "./secret-store.js";
@@ -139,8 +140,9 @@ export async function startLocalService(options: LocalServiceOptions) {
   const claudeCliProvider = createClaudeCliProvider({ id: "claude-cli", label: "Claude", kind: "claude-cli" });
   const codexCliProvider = createCodexCliProvider({ id: "codex-cli", label: "Codex", kind: "codex-cli" });
 
+  const rongjing = await resolveRongjingWorkerOptions(options.managedCodex?.resourceRoot, path.join(options.appDataDir, "rongjing"));
   const svc = new WorkbenchService({
-    ...(process.env.TUYAN_RONGJING_WORKER && process.env.TUYAN_RONGJING_PYTHON ? { rongjing: { worker: process.env.TUYAN_RONGJING_WORKER, python: process.env.TUYAN_RONGJING_PYTHON, dataRoot: path.join(options.appDataDir, "rongjing") } } : {}),
+    ...(rongjing ? { rongjing } : {}),
     appDataDir: options.appDataDir,
     projectsRoot: options.projectsRoot,
     workspaceRoot: options.applicationRoot,

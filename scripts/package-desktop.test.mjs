@@ -40,6 +40,7 @@ test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
   const ignore = macSigningOptions(app).ignore[0];
   assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/vendor/codex/darwin-arm64/bin/codex")), true);
   assert.equal(ignore(path.join(app, "Contents/Resources/app.asar")), false);
+  assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/rongjing/darwin-arm64/tuyan-rongjing-worker")), true);
   assert.equal(ignore(path.join(app, "Contents/Frameworks/Electron Framework.framework")), false);
 });
 

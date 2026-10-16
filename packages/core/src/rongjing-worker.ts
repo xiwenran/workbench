@@ -4,7 +4,21 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export interface RongjingTemplate { key: string; name: string; category?: string }
-export interface RongjingWorkerOptions { python: string; worker: string; dataRoot: string; timeoutMs?: number }
+export type RongjingWorkerOptions = { dataRoot: string; timeoutMs?: number } & (
+  { executable: string; python?: never; worker?: never } | { python: string; worker: string; executable?: never }
+);
+/** 安装版只从应用资源取冻结程序；开发版必须显式提供运行路径。 */
+export async function resolveRongjingWorkerOptions(resourceRoot: string | undefined, dataRoot: string, env = process.env, platform = process.platform, arch = process.arch): Promise<RongjingWorkerOptions | undefined> {
+  if (resourceRoot) {
+    const executable = path.join(resourceRoot, "rongjing", `${platform}-${arch}`, platform === "win32" ? "tuyan-rongjing-worker.exe" : "tuyan-rongjing-worker");
+    try { await fs.access(executable, 1); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+    return { executable, dataRoot };
+  }
+  if (env.TUYAN_RONGJING_EXECUTABLE) return { executable: env.TUYAN_RONGJING_EXECUTABLE, dataRoot };
+  if (env.TUYAN_RONGJING_WORKER && env.TUYAN_RONGJING_PYTHON) return { worker: env.TUYAN_RONGJING_WORKER, python: env.TUYAN_RONGJING_PYTHON, dataRoot };
+  return undefined;
+}
 export async function confinedFile(root: string, file: string): Promise<string> {
   const resolved = path.resolve(file);
   const realRoot = await fs.realpath(root);
@@ -37,8 +51,10 @@ export function imageDimensions(data: Buffer): { width: number; height: number; 
 export class RongjingWorker {
   constructor(private options: RongjingWorkerOptions) {}
   async run(command: "list-templates" | "create-template" | "process", args: string[], signal?: AbortSignal): Promise<any> {
-    const { python, worker, dataRoot } = this.options;
-    if (!path.isAbsolute(python) || !path.isAbsolute(worker) || !path.isAbsolute(dataRoot)) throw new Error("融景运行资源需要绝对路径");
+    const { dataRoot } = this.options;
+    const executable = this.options.executable ?? this.options.python;
+    const prefix = this.options.executable ? [] : [this.options.worker!];
+    if (![executable, ...prefix, dataRoot].every((file) => path.isAbsolute(file))) throw new Error("融景运行资源需要绝对路径");
     await fs.mkdir(dataRoot, { recursive: true });
     if (await fs.realpath(dataRoot) !== path.resolve(dataRoot)) throw new Error("融景数据目录包含符号链接");
     const requestId = randomUUID();
@@ -48,7 +64,7 @@ export class RongjingWorker {
     const result = path.join(requestRoot, "result.json");
     await new Promise<void>((resolve, reject) => {
       const env = Object.fromEntries(["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL"].flatMap((key) => process.env[key] ? [[key, process.env[key]!]] : []));
-      const child = spawn(python, [worker, "--data-root", dataRoot, "--result", result, "--request-id", requestId, command, ...args], { shell: false, stdio: ["ignore", "ignore", "pipe"], signal, env });
+      const child = spawn(executable, [...prefix, "--data-root", dataRoot, "--result", result, "--request-id", requestId, command, ...args], { shell: false, stdio: ["ignore", "ignore", "pipe"], signal, env });
       let diagnostic = "";
       child.stderr.on("data", (chunk) => { diagnostic = (diagnostic + String(chunk)).slice(-2000); });
       const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("图片处理超时")); }, this.options.timeoutMs ?? 120000);

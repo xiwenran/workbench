@@ -3,8 +3,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { RongjingWorker, confinedFile, imageDimensions } from "./rongjing-worker.js";
+import { RongjingWorker, confinedFile, imageDimensions, resolveRongjingWorkerOptions } from "./rongjing-worker.js";
 import { WorkbenchService } from "./workbench-service.js";
+
+test("安装版冻结入口缺失时不可用，不回退开发路径；冻结程序直接接收协议参数", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rongjing-frozen-")));
+  const env = { TUYAN_RONGJING_EXECUTABLE: process.execPath };
+  assert.equal(await resolveRongjingWorkerOptions(root, path.join(root, "data"), env, "darwin", "arm64"), undefined);
+  const executable = path.join(root, "rongjing/darwin-arm64/tuyan-rongjing-worker");
+  await fs.mkdir(path.dirname(executable), { recursive: true });
+  await fs.writeFile(executable, `#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv;fs.writeFileSync(a[a.indexOf('--result')+1],JSON.stringify({protocol:'tuyan-rongjing/1',request_id:a[a.indexOf('--request-id')+1],command:'list-templates',ok:true,exit_code:0,data:{templates:[]}}));`, { mode: 0o755 });
+  const options = await resolveRongjingWorkerOptions(root, path.join(root, "data"), env, "darwin", "arm64");
+  assert.equal(options?.executable, executable);
+  assert.deepEqual(await new RongjingWorker(options!).run("list-templates", []), { templates: [] });
+});
 
 test("受控文件拒绝越界和符号链接，图片拒绝非图片内容", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rongjing-"));

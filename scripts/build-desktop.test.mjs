@@ -21,7 +21,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
 });
 
 
-import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker } from "./protection-config.mjs";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
@@ -39,7 +39,7 @@ test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
 
 test("保护对象只含应用 bundles，第三方脚本与知识说明保持外置", () => {
   assert.deepEqual(ownBundles, ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"]);
-  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex"]);
+  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "rongjing"]);
   for (const file of ["scripts", "main.ts", "SKILL.md", "LICENSE", "assets"]) assert.equal(allowedVendorEntry(file), true);
   for (const file of ["node_modules", "tests", "docs", "index.js.map", "old.js.bak", "index.test.ts", ".env"]) assert.equal(allowedVendorEntry(file), false);
 });
@@ -136,4 +136,55 @@ test("官方 runtime 只读来源链接最终物化为真实候选目录", async
   assert.equal((await fs.lstat(destination)).isDirectory(), true);
   assert.equal((await fs.lstat(destination)).isSymbolicLink(), false);
   assert.deepEqual(await fs.readFile(path.join(destination, "bin/codex")), await fs.readFile(path.join(original, "bin/codex")));
+});
+
+import { createHash } from "node:crypto";
+test("保护融景构建保持唯一隔离根，拒绝相对冻结入口", () => {
+  const root = path.resolve(".");
+  const mode = desktopBuildMode(root, ["--protected", "--run-id=fixture", "--rongjing-worker-root=/tmp/frozen"]);
+  assert.equal(mode.directory, path.join(root, ".tmp/protection/fixture"));
+  assert.equal(mode.rongjingWorkerRoot, "/tmp/frozen");
+  assert.throws(() => desktopBuildMode(root, ["--rongjing-worker-root=relative"]));
+});
+
+test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界链接", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-worker-list-")));
+  const bytes = Buffer.from("fixture");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const frozen_extensions = Object.fromEntries(["core.image_processor", "core.realism_filter", "models.template_model"].map((module) => [module, { path: module + ".so", sha256 }]));
+  const bundle_files = Object.fromEntries(["tuyan-rongjing-worker", ...Object.values(frozen_extensions).map((item) => item.path)].map((file) => [file, { sha256, size: bytes.length }]));
+  for (const file of Object.keys(bundle_files)) await fs.writeFile(path.join(root, file), bytes);
+  const manifest = { schema: 1, protocol: "tuyan-rongjing/1", entrypoint: "tuyan-rongjing-worker", platform: { system: "darwin", machine: "arm64" }, bundle_files, frozen_extensions, macho_files: [] };
+  const write = () => fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(manifest));
+  await write();
+  await verifyRongjingWorker(root, "darwin-arm64");
+  await fs.writeFile(path.join(root, "tuyan-rongjing-worker"), "tampered");
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /清单/);
+  await fs.writeFile(path.join(root, "tuyan-rongjing-worker"), bytes);
+  manifest.bundle_files.missing = { sha256, size: bytes.length };
+  await write();
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /清单/);
+  delete manifest.bundle_files.missing;
+  await write();
+  const preSignPath = root + "-before.json";
+  const before = await fs.readFile(path.join(root, "worker-manifest.json"));
+  await fs.writeFile(preSignPath, before);
+  const signed = { ...manifest, signing: { pre_sign_manifest_sha256: createHash("sha256").update(before).digest("hex"), changed_macho_files: [] } };
+  await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /外部签前/);
+  await verifyRongjingWorker(root, "darwin-arm64", preSignPath);
+  signed.signing.changed_macho_files = ["tuyan-rongjing-worker"];
+  await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", preSignPath), /未授权/);
+  signed.signing.pre_sign_manifest_sha256 = "0".repeat(64);
+  await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", preSignPath), /摘要/);
+  await write();
+  await fs.writeFile(path.join(root, "extra"), "unknown");
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /清单/);
+  await fs.rename(path.join(root, "extra"), path.join(root, "SKILL.md"));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /未允许/);
+  await fs.rename(path.join(root, "SKILL.md"), path.join(root, "extra"));
+  await fs.symlink("/usr/bin/true", path.join(root, "escape"));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /越界/);
 });

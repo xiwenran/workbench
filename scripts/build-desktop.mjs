@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = desktopBuildMode(repositoryRoot);
@@ -42,6 +42,14 @@ await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.t
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
 await build({ ...options, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+if (mode.protectedMode && !mode.rongjingWorkerRoot) throw new Error("保护构建须提供 --rongjing-worker-root 冻结融景程序");
+if (mode.rongjingWorkerRoot) {
+  const target = `${codexPlatform}-${codexArch}`;
+  await verifyRongjingWorker(mode.rongjingWorkerRoot, target);
+  const destination = path.join(resourceRoot, "rongjing", target);
+  await fs.cp(mode.rongjingWorkerRoot, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  await verifyRongjingWorker(destination, target);
+}
 await fs.mkdir(path.join(resourceRoot, "wechat"), { recursive: true });
 await build({ ...options, entryPoints: [path.join(root, "server/src/wechat-worker.ts")], outfile: path.join(resourceRoot, "wechat/worker.mjs"), format: "esm" });
 await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/LICENSE.txt"), path.join(resourceRoot, "wechat/LICENSE.txt"));

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { FuseVersion, FuseV1Options } from "@electron/fuses";
 
 export const ownBundles = ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"];
-export const externalRuntimeRoots = ["wechat", "echo", "vendor/codex"];
+export const externalRuntimeRoots = ["wechat", "echo", "vendor/codex", "rongjing"];
 export const obfuscationOptions = Object.freeze({
   compact: true, target: "node", seed: 20261014,
   renameGlobals: false, renameProperties: false, identifierNamesGenerator: "hexadecimal",
@@ -31,13 +31,15 @@ export function desktopBuildMode(root, argv = process.argv.slice(2)) {
   const sourceRoot = argv.find((value) => value.startsWith("--source-root="))?.slice(14);
   const sourceCommit = argv.find((value) => value.startsWith("--source-commit="))?.slice(16);
   const runId = argv.find((value) => value.startsWith("--run-id="))?.slice(9);
-  if (argv.some((value) => value.startsWith("--") && value !== "--protected" && !value.startsWith("--run-id=") && !value.startsWith("--source-root=") && !value.startsWith("--source-commit="))) throw new Error("未知桌面构建参数");
+  const rongjingWorkerRoot = argv.find((value) => value.startsWith("--rongjing-worker-root="))?.slice(23);
+  if (argv.some((value) => value.startsWith("--") && value !== "--protected" && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root="].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
   if (!protectedMode && (runId || sourceRoot || sourceCommit)) throw new Error("--run-id 仅用于隔离保护构建");
   if (protectedMode && (!runId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(runId))) throw new Error("保护构建须提供唯一 --run-id=<字母数字或连字符>");
+  if (rongjingWorkerRoot && (!path.isAbsolute(rongjingWorkerRoot) || path.resolve(rongjingWorkerRoot) !== rongjingWorkerRoot)) throw new Error("融景冻结资源须提供规范绝对路径");
   const directory = protectedMode ? path.join(root, ".tmp/protection", runId) : null;
   if (sourceRoot && (!path.isAbsolute(sourceRoot) || sourceRoot !== path.join(directory, "work/source"))) throw new Error("冻结源码入口必须位于本 run 的 work/source");
   if (sourceCommit && !/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error("冻结源码须提供完整 commit");
-  return { protectedMode, platform, arch, runId, directory, sourceRoot, sourceCommit,
+  return { protectedMode, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot,
     stage: directory && path.join(directory, "stage"),
     work: directory && path.join(directory, "work"),
     output: directory && path.join(directory, "dist"),
@@ -78,4 +80,65 @@ export async function verifyFrozenSource(repositoryRoot, mode) {
 // 冻结输入可只读链接到固定 native 资源；候选包必须包含真实目录。
 export async function copyRuntimeDirectory(source, destination) {
   await fs.cp(await fs.realpath(source), destination, { recursive: true });
+}
+
+export const workerManifestName = "worker-manifest.json";
+const machoMagic = new Set(["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"]);
+export async function isMachO(file) {
+  const handle = await fs.open(file, "r");
+  try { const bytes = Buffer.alloc(4); await handle.read(bytes, 0, 4, 0); return machoMagic.has(bytes.toString("hex")); }
+  finally { await handle.close(); }
+}
+export async function workerInventory(directory) {
+  const root = await fs.realpath(directory);
+  if (root !== path.resolve(directory)) throw new Error("融景冻结目录不能通过链接定位");
+  const files = {};
+  async function walk(current, prefix = "") {
+    for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+      const relative = path.posix.join(prefix, entry.name), file = path.join(current, entry.name);
+      if (relative === workerManifestName) continue;
+      if (/^(?:SKILL|AGENTS|CLAUDE)\.md$/i.test(entry.name) || /\.(?:py|pyc|pyo|pyx|c|bak|map)$/.test(entry.name) || ["templates", "backgrounds", "skills", "tests", ".git", ".echo"].includes(entry.name) || entry.name.startsWith(".env")) throw new Error(`融景冻结资源含未允许文件：${relative}`);
+      if (entry.isSymbolicLink()) {
+        const target = await fs.readlink(file), real = await fs.realpath(file), rel = path.relative(root, real);
+        if (path.isAbsolute(target) || !rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error(`融景运行库链接越界：${relative}`);
+        const stat = await fs.stat(file);
+        const directoryLinks = { "_internal/Python.framework/Resources": "Versions/Current/Resources", "_internal/Python.framework/Versions/Current": "3.13" };
+        if (!stat.isFile() && !(stat.isDirectory() && directoryLinks[relative] === target)) throw new Error(`融景运行库链接目标不符：${relative}`);
+        files[relative] = { symlink: target };
+      } else if (entry.isDirectory()) await walk(file, relative);
+      else if (entry.isFile()) { const bytes = await fs.readFile(file); files[relative] = { sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length }; }
+      else throw new Error(`融景冻结资源类型不符：${relative}`);
+    }
+  }
+  await walk(root);
+  return files;
+}
+function sameObject(a, b) {
+  const keys = Object.keys(a).sort();
+  return JSON.stringify(keys) === JSON.stringify(Object.keys(b).sort()) && keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+}
+export async function verifyRongjingWorker(directory, target, preSignPath) {
+  const manifest = JSON.parse(await fs.readFile(path.join(directory, workerManifestName), "utf8"));
+  if (manifest.schema !== 1 || manifest.protocol !== "tuyan-rongjing/1" || manifest.entrypoint !== "tuyan-rongjing-worker" || `${manifest.platform?.system}-${manifest.platform?.machine}` !== target) throw new Error("融景冻结身份或平台不符");
+  const files = await workerInventory(directory);
+  if (!manifest.bundle_files || !sameObject(files, manifest.bundle_files) || !files[manifest.entrypoint]?.sha256) throw new Error("融景冻结文件清单或摘要不符");
+  const actualMachO = [];
+  for (const [relative, item] of Object.entries(files)) if (item.sha256 && await isMachO(path.join(directory, relative))) actualMachO.push(relative);
+  if (JSON.stringify(actualMachO.sort()) !== JSON.stringify([...(manifest.macho_files ?? [])].sort())) throw new Error("融景 Mach-O 允许清单不符");
+  const modules = ["core.image_processor", "core.realism_filter", "models.template_model"];
+  if (JSON.stringify(Object.keys(manifest.frozen_extensions ?? {}).sort()) !== JSON.stringify(modules.sort())) throw new Error("融景受保护扩展不完整");
+  for (const item of Object.values(manifest.frozen_extensions)) if (!files[item.path]?.sha256 || files[item.path].sha256 !== item.sha256) throw new Error("融景扩展身份不符");
+  if (manifest.signing) {
+    if (!preSignPath) throw new Error("签名后融景清单必须绑定外部签前清单");
+    const original = await fs.readFile(preSignPath), base = JSON.parse(original.toString("utf8"));
+    if (base.signing || createHash("sha256").update(original).digest("hex") !== manifest.signing.pre_sign_manifest_sha256) throw new Error("融景签前清单摘要不符");
+    const identity = (item) => Object.fromEntries(Object.entries(item).filter(([key]) => !["bundle_files", "frozen_extensions", "signing"].includes(key)));
+    if (!sameObject(identity(base), identity(manifest))) throw new Error("融景签名改变了构建身份");
+    if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(base.bundle_files).sort())) throw new Error("融景签名改变了文件集合");
+    const changed = Object.keys(files).filter((name) => JSON.stringify(files[name]) !== JSON.stringify(base.bundle_files[name])).sort();
+    if (JSON.stringify(changed) !== JSON.stringify(manifest.signing.changed_macho_files) || changed.some((name) => !base.macho_files.includes(name) || !files[name].sha256 || !base.bundle_files[name].sha256)) throw new Error("融景签名改变了未授权字节或链接");
+    if (JSON.stringify(Object.keys(base.frozen_extensions).sort()) !== JSON.stringify(Object.keys(manifest.frozen_extensions).sort())) throw new Error("融景签名改变了扩展集合");
+    for (const [module, item] of Object.entries(manifest.frozen_extensions)) if (item.path !== base.frozen_extensions[module].path) throw new Error("融景签名改变了扩展路径");
+  } else if (preSignPath) throw new Error("融景清单未登记签名转换");
+  return manifest;
 }
