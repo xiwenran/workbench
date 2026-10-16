@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { listPackage, extractFile, getRawHeader } from "@electron/asar";
 import { getCurrentFuseWire, FuseState } from "@electron/fuses";
-import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker } from "./protection-config.mjs";
+import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 
 export function validateArchiveEntries(entries) {
@@ -52,6 +52,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const workerRoot = path.join(external, "rongjing", info.codexTarget);
   const workerManifest = await verifyRongjingWorker(workerRoot, info.codexTarget, preSignPath);
   if (!workerManifest.signing?.pre_sign_manifest_sha256) throw new Error("融景冻结程序缺少受控签名登记");
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", path.join(workerRoot, workerFramework)], { stdio: "pipe" });
   for (const relative of workerManifest.macho_files) execFileSync("/usr/bin/codesign", ["--verify", "--strict", path.join(workerRoot, relative)], { stdio: "pipe" });
   const externalEntries = [];
   async function walk(directory, prefix = "") {

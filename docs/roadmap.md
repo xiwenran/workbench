@@ -8,7 +8,29 @@
 
 ## 当前主线状态
 
-本轮融景单 App 保护打包（2026-10-17）：🚧 冻结程序入口、应用资源定位、逐文件与精确链接校验、Mach-O 受控重签已接线，最终检查绑定外部签前清单。16 项打包脚本测试、5 项核心测试及生产类型检查通过，实际保护候选待冻结源码后构建，尚未验收包内真实成图、嵌套签名与最终资源清单。证据根为 `.tmp/tuyan-packaging-20261017/`，不替换已安装应用，Windows 与公开发布不在本轮范围。
+本轮融景单 App 保护打包（2026-10-17）：🚧 冻结程序入口、应用资源定位、逐文件与精确链接校验已接线，最终检查绑定外部签前清单。17 项打包脚本测试、5 项核心测试及生产类型检查通过，上次实际构建来源 `3171f09` 已推送，两次保护 build 成功。首个候选因打包器改变相对链接而拒绝，复制路径已修复，第二个候选因正常 framework 签名新增 `CodeResources` 而被原合同拒绝，现已补固定签名元数据的窄许可与篡改负例，JS 和 Python 各 17 项检查及独立窄复核通过。当前磁盘可用约 2.3 GiB，待空间及候选重建，最终包、包内真实成图及完整签名转换尚未验收。失败候选保留在 `.tmp/protection/tuyan-rongjing-20261017-02/` 与 `-03/`，日志及回执根为 `.tmp/tuyan-packaging-20261017/`。融景侧本轮 8 个文件尚未提交，由其所属执行端保留，未纳入图言提交。未替换已安装应用，Windows 与公开发布不在本轮范围。
+
+本项恢复先等待磁盘处理授权并核对实际可用空间，不执行未获准的清理。原 worker 使用 `.tmp/tuyan-protected-worker-20261017/run-05/dist/tuyan-rongjing-worker/`，其原始 manifest SHA-256 为 `4d75b8d8987b93a08430b11e595739b33777c22a1af424b611e8a403b4355966`，不回写旧构建身份。新的外部验收器为 `../rongjing/scripts/check_tuyan_worker.py`，SHA-256 为 `7b341e133315032cef7b4f95d73eaa9888493bd4085db778ebebef8fb2127408`，验收时须同时提供候选内签后 manifest 和本轮 `work/rongjing-pre-sign-manifest.json` 外锚。
+
+恢复命令在图言仓库根执行，`-04` 必须尚未使用，空间未解除前不运行：
+
+```bash
+tuyan_source_commit=$(git rev-parse HEAD)
+tuyan_run_id=tuyan-rongjing-20261017-04
+tuyan_run_root="$PWD/.tmp/protection/$tuyan_run_id"
+mkdir "$tuyan_run_root"
+mkdir -p "$tuyan_run_root/work/source"
+git archive "$tuyan_source_commit" | tar -x -C "$tuyan_run_root/work/source"
+ln -s "$PWD/node_modules" "$tuyan_run_root/work/source/node_modules"
+ln -s "$PWD/vendor/codex/darwin-arm64" "$tuyan_run_root/work/source/vendor/codex/darwin-arm64"
+node scripts/build-desktop.mjs darwin arm64 --protected --run-id="$tuyan_run_id" --source-root="$tuyan_run_root/work/source" --source-commit="$tuyan_source_commit" --rongjing-worker-root="$PWD/.tmp/tuyan-protected-worker-20261017/run-05/dist/tuyan-rongjing-worker"
+node scripts/package-desktop.mjs darwin arm64 --protected --run-id="$tuyan_run_id" --source-root="$tuyan_run_root/work/source" --source-commit="$tuyan_source_commit"
+tuyan_app="$tuyan_run_root/dist/图言-darwin-arm64/图言.app"
+node scripts/check-protected.mjs "$tuyan_app"
+PYTHONDONTWRITEBYTECODE=1 .tmp/tuyan-protected-worker-20261017/venv/bin/python ../rongjing/scripts/check_tuyan_worker.py --manifest "$tuyan_app/Contents/Resources/runtime-resources/rongjing/darwin-arm64/worker-manifest.json" --bundle "$tuyan_app/Contents/Resources/runtime-resources/rongjing/darwin-arm64" --runtime --pre-sign-manifest "$tuyan_run_root/work/rongjing-pre-sign-manifest.json"
+node --import tsx .tmp/tuyan-packaging-20261017/packaged-worker-smoke.mjs "$tuyan_app" "$PWD/.tmp/tuyan-protected-worker-20261017/run-05/runtime-evidence" "$tuyan_run_root/work/runtime-check" "$PWD/.tmp/tuyan-packaging-20261017"
+node .tmp/tuyan-packaging-20261017/packaged-negative.mjs "$tuyan_app" "$PWD/.tmp/tuyan-packaging-20261017"
+```
 
 本轮融景整合开发切片（2026-10-17）：🚧 历史图片新增「融景合成」，支持选择已有模板、上传背景、手工标记四角和单图合成；服务端按项目与产物编号解析源图，模板使用独立数据目录，成图写入当前项目 `visuals/` 并由现有历史记录回读。真实开发服务已复用界面上传的背景，经 HTTP 接口调用原 Python 算法创建屏幕模板、生成 640×480 图片，并核对图片摘要、成品列表和内容列表回读。真实界面只验证到「历史记录→融景合成→新建模板→选择背景」，文件选择工具长时间等待，但后台上传已成功；四角标记、保存模板、合成及结果预览的完整界面路径尚未验收。已有核心、路由与历史页定向检查通过；证据在 `.tmp/tuyan-integration-20261017/`。当前须显式注入开发运行资源，构建包尚未包含 Python worker，未配置时明确不可用；正式保护包、已安装应用与 Windows 实机均未纳入本切片。
 

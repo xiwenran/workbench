@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import JSZip from "jszip";
 import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
-import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName } from "./protection-config.mjs";
+import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
 import { inspectProtectedPackage } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
@@ -64,19 +64,26 @@ export async function finalizeMacBundle(appPath) {
 export async function signRongjingWorker(directory, target, preSignPath) {
   const base = await verifyRongjingWorker(directory, target);
   if (base.signing) throw new Error("融景候选已经登记签名，请使用未签冻结产物");
+  verifyWorkerSigningBase(base);
   const original = await fs.readFile(path.join(directory, workerManifestName));
   await fs.writeFile(preSignPath, original, { flag: "wx" });
   for (const relative of base.macho_files) {
+    if (relative === workerFrameworkPython) continue;
     const file = path.join(directory, relative);
     execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", file], { stdio: "pipe" });
     execFileSync("/usr/bin/codesign", ["--verify", "--strict", file], { stdio: "pipe" });
   }
+  const framework = path.join(directory, workerFramework);
+  execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", framework], { stdio: "pipe" });
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", framework], { stdio: "pipe" });
+  for (const relative of base.macho_files) execFileSync("/usr/bin/codesign", ["--verify", "--strict", path.join(directory, relative)], { stdio: "pipe" });
   const files = await workerInventory(directory);
-  if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(base.bundle_files).sort())) throw new Error("签名改变了融景文件集合");
-  const changed = Object.keys(files).filter((name) => JSON.stringify(files[name]) !== JSON.stringify(base.bundle_files[name])).sort();
+  const added = Object.keys(files).filter((name) => !(name in base.bundle_files)).sort();
+  if (Object.keys(base.bundle_files).some((name) => !(name in files)) || JSON.stringify(added) !== JSON.stringify([workerCodeResources]) || !files[workerCodeResources]?.sha256) throw new Error("签名改变了融景未授权文件集合");
+  const changed = Object.keys(base.bundle_files).filter((name) => JSON.stringify(files[name]) !== JSON.stringify(base.bundle_files[name])).sort();
   if (changed.some((name) => !base.macho_files.includes(name) || !files[name].sha256 || !base.bundle_files[name].sha256)) throw new Error("签名改变了融景非 Mach-O 字节或链接");
   const frozen_extensions = Object.fromEntries(Object.entries(base.frozen_extensions).map(([module, item]) => [module, { ...item, sha256: files[item.path].sha256 }]));
-  const signed = { ...base, bundle_files: files, frozen_extensions, signing: { pre_sign_manifest_sha256: createHash("sha256").update(original).digest("hex"), changed_macho_files: changed } };
+  const signed = { ...base, bundle_files: files, frozen_extensions, signing: { pre_sign_manifest_sha256: createHash("sha256").update(original).digest("hex"), changed_macho_files: changed, code_resources_files: added } };
   await fs.writeFile(path.join(directory, workerManifestName), JSON.stringify(signed, null, 2) + "\n");
   await verifyRongjingWorker(directory, target, preSignPath);
   return signed.signing;

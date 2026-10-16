@@ -83,6 +83,15 @@ export async function copyRuntimeDirectory(source, destination) {
 }
 
 export const workerManifestName = "worker-manifest.json";
+export const workerFramework = "_internal/Python.framework";
+export const workerFrameworkPython = `${workerFramework}/Versions/3.13/Python`;
+export const workerCodeResources = `${workerFramework}/Versions/3.13/_CodeSignature/CodeResources`;
+export function verifyWorkerSigningBase(base) {
+  const info = `${workerFramework}/Versions/3.13/Resources/Info.plist`;
+  if (!base.bundle_files?.[workerFrameworkPython]?.sha256 || !base.bundle_files?.[info]?.sha256 || !base.macho_files?.includes(workerFrameworkPython) || base.bundle_files?.[workerCodeResources]) throw new Error("融景签前 framework 身份不符");
+  const frameworks = new Set(Object.keys(base.bundle_files).flatMap((name) => { const found = name.match(/^(.+?\.framework)\//); return found ? [found[1]] : []; }));
+  if (frameworks.size !== 1 || !frameworks.has(workerFramework)) throw new Error("融景签前 framework 允许清单不符");
+}
 const machoMagic = new Set(["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"]);
 export async function isMachO(file) {
   const handle = await fs.open(file, "r");
@@ -135,10 +144,12 @@ export async function verifyRongjingWorker(directory, target, preSignPath) {
     if (!(await fs.lstat(preSignPath)).isFile()) throw new Error("融景签前清单必须为普通文件，不能使用链接");
     const original = await fs.readFile(preSignPath), base = JSON.parse(original.toString("utf8"));
     if (base.signing || createHash("sha256").update(original).digest("hex") !== manifest.signing.pre_sign_manifest_sha256) throw new Error("融景签前清单摘要不符");
+    verifyWorkerSigningBase(base);
     const identity = (item) => Object.fromEntries(Object.entries(item).filter(([key]) => !["bundle_files", "frozen_extensions", "signing"].includes(key)));
     if (!sameObject(identity(base), identity(manifest))) throw new Error("融景签名改变了构建身份");
-    if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(base.bundle_files).sort())) throw new Error("融景签名改变了文件集合");
-    const changed = Object.keys(files).filter((name) => JSON.stringify(files[name]) !== JSON.stringify(base.bundle_files[name])).sort();
+    const added = Object.keys(files).filter((name) => !(name in base.bundle_files)).sort();
+    if (Object.keys(base.bundle_files).some((name) => !(name in files)) || JSON.stringify(added) !== JSON.stringify([workerCodeResources]) || JSON.stringify(manifest.signing.code_resources_files) !== JSON.stringify(added) || !files[workerCodeResources]?.sha256) throw new Error("融景签名改变了未授权文件集合");
+    const changed = Object.keys(base.bundle_files).filter((name) => JSON.stringify(files[name]) !== JSON.stringify(base.bundle_files[name])).sort();
     if (JSON.stringify(changed) !== JSON.stringify(manifest.signing.changed_macho_files) || changed.some((name) => !base.macho_files.includes(name) || !files[name].sha256 || !base.bundle_files[name].sha256)) throw new Error("融景签名改变了未授权字节或链接");
     if (JSON.stringify(Object.keys(base.frozen_extensions).sort()) !== JSON.stringify(Object.keys(manifest.frozen_extensions).sort())) throw new Error("融景签名改变了扩展集合");
     for (const [module, item] of Object.entries(manifest.frozen_extensions)) if (item.path !== base.frozen_extensions[module].path) throw new Error("融景签名改变了扩展路径");

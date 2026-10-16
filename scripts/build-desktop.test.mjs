@@ -21,7 +21,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
 });
 
 
-import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerFrameworkPython, workerCodeResources } from "./protection-config.mjs";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
@@ -154,7 +154,13 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
   const frozen_extensions = Object.fromEntries(["core.image_processor", "core.realism_filter", "models.template_model"].map((module) => [module, { path: module + ".so", sha256 }]));
   const bundle_files = Object.fromEntries(["tuyan-rongjing-worker", ...Object.values(frozen_extensions).map((item) => item.path)].map((file) => [file, { sha256, size: bytes.length }]));
   for (const file of Object.keys(bundle_files)) await fs.writeFile(path.join(root, file), bytes);
-  const manifest = { schema: 1, protocol: "tuyan-rongjing/1", entrypoint: "tuyan-rongjing-worker", platform: { system: "darwin", machine: "arm64" }, bundle_files, frozen_extensions, macho_files: [] };
+  for (const file of [workerFrameworkPython, "_internal/Python.framework/Versions/3.13/Resources/Info.plist"]) {
+    const content = file === workerFrameworkPython ? Buffer.from("feedfacf00000000", "hex") : bytes;
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await fs.writeFile(path.join(root, file), content);
+    bundle_files[file] = { sha256: createHash("sha256").update(content).digest("hex"), size: content.length };
+  }
+  const manifest = { schema: 1, protocol: "tuyan-rongjing/1", entrypoint: "tuyan-rongjing-worker", platform: { system: "darwin", machine: "arm64" }, bundle_files, frozen_extensions, macho_files: [workerFrameworkPython] };
   const write = () => fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(manifest));
   await write();
   await verifyRongjingWorker(root, "darwin-arm64");
@@ -169,10 +175,24 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
   const preSignPath = root + "-before.json";
   const before = await fs.readFile(path.join(root, "worker-manifest.json"));
   await fs.writeFile(preSignPath, before);
-  const signed = { ...manifest, signing: { pre_sign_manifest_sha256: createHash("sha256").update(before).digest("hex"), changed_macho_files: [] } };
+  await fs.mkdir(path.dirname(path.join(root, workerCodeResources)), { recursive: true });
+  await fs.writeFile(path.join(root, workerCodeResources), bytes);
+  const signed = { ...manifest, bundle_files: { ...bundle_files, [workerCodeResources]: { sha256, size: bytes.length } }, signing: { pre_sign_manifest_sha256: createHash("sha256").update(before).digest("hex"), changed_macho_files: [], code_resources_files: [workerCodeResources] } };
   await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
   await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /外部签前/);
   await verifyRongjingWorker(root, "darwin-arm64", preSignPath);
+  await fs.writeFile(path.join(root, workerCodeResources), "tampered metadata");
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", preSignPath), /清单/);
+  await fs.writeFile(path.join(root, workerCodeResources), bytes);
+  const extraSeal = workerCodeResources + "-extra";
+  await fs.writeFile(path.join(root, extraSeal), bytes);
+  signed.bundle_files[extraSeal] = { sha256, size: bytes.length };
+  signed.signing.code_resources_files.push(extraSeal);
+  await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
+  await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", preSignPath), /未授权文件集合/);
+  await fs.rename(path.join(root, extraSeal), root + "-extra-seal");
+  delete signed.bundle_files[extraSeal];
+  signed.signing.code_resources_files = [workerCodeResources];
   signed.signing.changed_macho_files = ["tuyan-rongjing-worker"];
   await fs.writeFile(path.join(root, "worker-manifest.json"), JSON.stringify(signed));
   await assert.rejects(verifyRongjingWorker(root, "darwin-arm64", preSignPath), /未授权/);
