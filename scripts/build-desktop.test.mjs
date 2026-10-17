@@ -107,7 +107,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
 });
 
 
-import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerFrameworkPython, workerCodeResources, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerInventory, workerCv2PythonSources, workerFrameworkPython, workerCodeResources, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
@@ -225,6 +225,60 @@ test("官方 runtime 只读来源链接最终物化为真实候选目录", async
 });
 
 import { createHash } from "node:crypto";
+async function cv2DataFixture(context) {
+  const snapshot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.tmp/tuyan-protected-worker-20261017/tuyan-integrated-20261017-final-worker/trusted-inputs.json");
+  let trusted;
+  try { trusted = JSON.parse(await fs.readFile(snapshot, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") { context.skip("需要本轮已冻结的 OpenCV 发行版来源记录"); return; } throw error; }
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-cv2-data-")));
+  const manifest = { toolchain: { distributions: { "opencv-python-headless": trusted.distributions["opencv-python-headless"] } }, expected_bundle: {}, analysis_provenance: [] };
+  assert.equal(Object.keys(workerCv2PythonSources).length, 12);
+  for (const [relative, expected] of Object.entries(workerCv2PythonSources)) {
+    const source = relative.slice("_internal/".length);
+    const frozen = Object.entries(trusted.files).find(([, item]) => item.owner === "distribution:opencv-python-headless" && item.relative === source);
+    assert.ok(frozen, `缺少冻结公共来源：${source}`);
+    assert.equal(frozen[1].sha256, expected);
+    await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+    await fs.copyFile(frozen[0], path.join(root, relative));
+    manifest.expected_bundle[relative] = { kind: "data", source_sha256: frozen[1].sha256 };
+    manifest.analysis_provenance.push({ name: source, kind: "DATA", owner: frozen[1].owner, relative: source, sha256: frozen[1].sha256 });
+  }
+  const manifestPath = path.join(root, "worker-manifest.json");
+  await fs.writeFile(manifestPath, JSON.stringify(manifest));
+  return { root, manifest, manifestPath };
+}
+
+test("OpenCV 固定数据允许实际冻结的12项公共源码", async (context) => {
+  const fixture = await cv2DataFixture(context);
+  if (!fixture) return;
+  const files = await workerInventory(fixture.root);
+  assert.deepEqual(Object.keys(files).sort(), Object.keys(workerCv2PythonSources).sort());
+  for (const [relative, expected] of Object.entries(workerCv2PythonSources)) assert.equal(files[relative].sha256, expected);
+});
+
+test("OpenCV 固定数据拒绝额外业务源码、篡改及假发行版归属", async (context) => {
+  const fixture = await cv2DataFixture(context);
+  if (!fixture) return;
+  const { root, manifest, manifestPath } = fixture;
+  const privateFile = path.join(root, "_internal/core/image_processor.py");
+  await fs.mkdir(path.dirname(privateFile), { recursive: true });
+  await fs.writeFile(privateFile, "private source");
+  await assert.rejects(workerInventory(root), /未允许文件/);
+  await fs.rename(privateFile, root + "-private-source.py");
+  const file = path.join(root, "_internal/cv2/config.py");
+  const original = await fs.readFile(file);
+  await fs.writeFile(file, "changed");
+  await assert.rejects(workerInventory(root), /数据文件摘要/);
+  await fs.writeFile(file, original);
+  manifest.analysis_provenance[0].owner = "distribution:unapproved";
+  await fs.writeFile(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(workerInventory(root), /来源计划/);
+  manifest.analysis_provenance[0].owner = "distribution:opencv-python-headless";
+  manifest.toolchain.distributions["opencv-python-headless"].version = "0.0.0";
+  await fs.writeFile(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(workerInventory(root), /来源发行版/);
+});
+
 test("保护融景构建保持唯一隔离根，拒绝相对冻结入口", () => {
   const root = path.resolve(".");
   const mode = desktopBuildMode(root, ["--protected", "--run-id=fixture", "--rongjing-worker-root=/tmp/frozen"]);

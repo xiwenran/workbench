@@ -122,6 +122,30 @@ export function zhifaIntegrationPlugin(integration) {
 }
 
 export const workerManifestName = "worker-manifest.json";
+export const workerCv2PythonSources = Object.freeze({
+  "_internal/cv2/__init__.py": "936bd94c5a5debf0212fc751af79d3a163652f3e850259df2159db6aa3ed8ad8",
+  "_internal/cv2/version.py": "570ca4d4488ec286db11264bf4634ec4b2c0afca115b23d807c092d91ef0ad8b",
+  "_internal/cv2/utils/__init__.py": "7eec381871ce5ecc7129cf8069d00438a42afc8d46af81b7c8c951bc06d33f7d",
+  "_internal/cv2/typing/__init__.py": "0d8c61830429da4011364db47094de29eb9db2fd4705c013f563e3e6fa59f419",
+  "_internal/cv2/misc/version.py": "893131ab58f01a002fde3b58407448f294a999fccfb23906f5baec1f46dd6219",
+  "_internal/cv2/misc/__init__.py": "cabf4f9312ac97145cf3b861b482519f94689a63fd8daaa4b18afe643ba3edc5",
+  "_internal/cv2/mat_wrapper/__init__.py": "8b627063a9260cbfeced85f3225f8966e582315624462e05ea3eb45b78f83fd0",
+  "_internal/cv2/gapi/__init__.py": "e960408dfab51428910038185c600a2131dd041eadd3f8d9f2191353c062cfe3",
+  "_internal/cv2/data/__init__.py": "d76e4f72d7bf3ad079e59c635a0e64a3cba0a67a20675b113323f8f1db4108cc",
+  "_internal/cv2/config-3.py": "9a7aadf724b822001f5e963b01fd4e375d45e2cbbe328d2ca7b42a440c083a1c",
+  "_internal/cv2/config.py": "1db3463a96f58a82123a847d1507228d9e8a80006de67401ae835917658ebe87",
+  "_internal/cv2/load_config_py3.py": "9c22766454a9ac2f6869d37830b2efc699e7b8c3125484e9976c6e677c066029",
+});
+function verifyCv2PythonDataSources(manifest) {
+  const distribution = manifest.toolchain?.distributions?.["opencv-python-headless"];
+  if (distribution?.version !== "4.13.0.92" || distribution.record_sha256 !== "19e4ff5bb2c1adc6b4e87efcec842e9e8cc27edc2c0d2488c1f21f4036931804" || !Array.isArray(manifest.analysis_provenance)) throw new Error("OpenCV 数据来源发行版不符");
+  for (const [relative, expected] of Object.entries(workerCv2PythonSources)) {
+    const source = relative.slice("_internal/".length);
+    const plan = manifest.expected_bundle?.[relative];
+    const provenance = manifest.analysis_provenance.filter((item) => item.name === source && item.kind === "DATA");
+    if (plan?.kind !== "data" || plan.source_sha256 !== expected || provenance.length !== 1 || provenance[0].owner !== "distribution:opencv-python-headless" || provenance[0].relative !== source || provenance[0].sha256 !== expected) throw new Error(`OpenCV 数据来源计划不符：${relative}`);
+  }
+}
 export const workerFramework = "_internal/Python.framework";
 export const workerFrameworkPython = `${workerFramework}/Versions/3.13/Python`;
 export const workerCodeResources = `${workerFramework}/Versions/3.13/_CodeSignature/CodeResources`;
@@ -141,11 +165,14 @@ export async function workerInventory(directory) {
   const root = await fs.realpath(directory);
   if (root !== path.resolve(directory)) throw new Error("融景冻结目录不能通过链接定位");
   const files = {};
+  let cv2SourcesVerified = false;
   async function walk(current, prefix = "") {
     for (const entry of await fs.readdir(current, { withFileTypes: true })) {
       const relative = path.posix.join(prefix, entry.name), file = path.join(current, entry.name);
       if (relative === workerManifestName) continue;
-      if (/^(?:SKILL|AGENTS|CLAUDE)\.md$/i.test(entry.name) || /\.(?:py|pyc|pyo|pyx|c|bak|map)$/.test(entry.name) || ["templates", "backgrounds", "skills", "tests", ".git", ".echo"].includes(entry.name) || entry.name.startsWith(".env")) throw new Error(`融景冻结资源含未允许文件：${relative}`);
+      const pythonSource = /\.(?:py|pyc|pyo)$/.test(entry.name);
+      if (/^(?:SKILL|AGENTS|CLAUDE)\.md$/i.test(entry.name) || /\.(?:pyx|c|bak|map)$/.test(entry.name) || pythonSource && !Object.hasOwn(workerCv2PythonSources, relative) || ["templates", "backgrounds", "skills", "tests", ".git", ".echo"].includes(entry.name) || entry.name.startsWith(".env")) throw new Error(`融景冻结资源含未允许文件：${relative}`);
+      if (pythonSource && !entry.isFile()) throw new Error(`OpenCV 数据必须为普通文件：${relative}`);
       if (entry.isSymbolicLink()) {
         const target = await fs.readlink(file), real = await fs.realpath(file), rel = path.relative(root, real);
         if (path.isAbsolute(target) || !rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error(`融景运行库链接越界：${relative}`);
@@ -154,7 +181,20 @@ export async function workerInventory(directory) {
         if (!stat.isFile() && !(stat.isDirectory() && directoryLinks[relative] === target)) throw new Error(`融景运行库链接目标不符：${relative}`);
         files[relative] = { symlink: target };
       } else if (entry.isDirectory()) await walk(file, relative);
-      else if (entry.isFile()) { const bytes = await fs.readFile(file); files[relative] = { sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length }; }
+      else if (entry.isFile()) {
+        const bytes = await fs.readFile(file);
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        if (pythonSource) {
+          if (!cv2SourcesVerified) {
+            const manifestPath = path.join(root, workerManifestName);
+            if (!(await fs.lstat(manifestPath)).isFile()) throw new Error("融景构建清单必须为普通文件，不能使用链接");
+            verifyCv2PythonDataSources(JSON.parse(await fs.readFile(manifestPath, "utf8")));
+            cv2SourcesVerified = true;
+          }
+          if (sha256 !== workerCv2PythonSources[relative]) throw new Error(`OpenCV 数据文件摘要不符：${relative}`);
+        }
+        files[relative] = { sha256, size: bytes.length };
+      }
       else throw new Error(`融景冻结资源类型不符：${relative}`);
     }
   }
