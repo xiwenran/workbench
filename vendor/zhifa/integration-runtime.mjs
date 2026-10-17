@@ -1,11 +1,1170 @@
 import { createRequire } from 'node:module';
-export function createZhifaRuntime(options) {
+function createModule() {
 const require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;
 "use strict";
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __commonJS = (cb, mod) => function __require() {
   return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 };
+
+// ../zhifa/src/import-preparation.js
+var require_import_preparation = __commonJS({
+  "../zhifa/src/import-preparation.js"(exports2, module2) {
+    var fs = require("fs");
+    var path = require("path");
+    function parseAttachmentSortKey(name) {
+      const normalizedName = String(name || "").trim().replace(/（/g, "(").replace(/）/g, ")");
+      const paren = normalizedName.match(/^\(\s*(\d+)\s*\)(?:\.[^.]+)?$/);
+      if (paren) return [Number(paren[1]), -1];
+      const m = normalizedName.match(/^(\d+)(?:[.\-_](\d+)|\s*\((\d+)\))?(?:\.[^.]+)?$/);
+      if (!m) return null;
+      const main = Number(m[1]);
+      const sub = m[2] != null ? Number(m[2]) : m[3] != null ? Number(m[3]) : -1;
+      return [main, sub];
+    }
+    function orderByUniformTemplate(items) {
+      if (items.length < 2) return null;
+      let template = null;
+      const keyed = [];
+      for (const item of items) {
+        const name = path.basename(String(item.att.name || "")).trim().replace(/（/g, "(").replace(/）/g, ")");
+        const m = name.match(/^(.*?)(\d+)(\D*)$/);
+        if (!m) return null;
+        const shape = `${m[1]}\0${m[3].toLowerCase()}`;
+        if (template === null) template = shape;
+        else if (template !== shape) return null;
+        keyed.push({ ...item, num: Number(m[2]) });
+      }
+      return keyed.sort((a, b) => a.num - b.num || a.index - b.index);
+    }
+    var IMPORT_RANDOM_PREFIX_RE = /^[0-9a-f]{12}_(?=.)/;
+    function attachmentSortName(att) {
+      return path.basename(String(att.name || "")).replace(IMPORT_RANDOM_PREFIX_RE, "");
+    }
+    function orderAttachmentsForDownload(attachments = []) {
+      const indexed = [...attachments].map((att, index) => ({
+        att: { ...att, name: attachmentSortName(att) },
+        original: att,
+        index
+      }));
+      const uniform = orderByUniformTemplate(indexed);
+      if (uniform) return uniform.map((item) => item.original);
+      return indexed.sort((left, right) => {
+        const leftName = left.att.name;
+        const rightName = right.att.name;
+        const leftKey = parseAttachmentSortKey(leftName);
+        const rightKey = parseAttachmentSortKey(rightName);
+        if (leftKey && rightKey) {
+          const cmp = leftKey[0] - rightKey[0];
+          if (cmp !== 0) return cmp;
+          return leftKey[1] - rightKey[1] || left.index - right.index;
+        }
+        if (leftKey) return -1;
+        if (rightKey) return 1;
+        return left.index - right.index;
+      }).map((item) => item.original);
+    }
+    function scanImportFolder(folderPath) {
+      if (typeof folderPath !== "string" || !folderPath || !fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
+        const error = new Error("\u76EE\u5F55\u4E0D\u5B58\u5728: " + folderPath);
+        error.statusCode = 400;
+        error.code = "invalid_import_root";
+        throw error;
+      }
+      const realRoot = fs.realpathSync(folderPath);
+      function assertWithinRoot(targetPath) {
+        const relative = path.relative(realRoot, fs.realpathSync(targetPath));
+        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+          const error = new Error("\u7D20\u6750\u8DEF\u5F84\u8D85\u51FA\u626B\u63CF\u76EE\u5F55: " + targetPath);
+          error.statusCode = 403;
+          error.code = "import_path_outside_root";
+          throw error;
+        }
+      }
+      function readEntries(dirPath, options) {
+        assertWithinRoot(dirPath);
+        return fs.readdirSync(dirPath, options);
+      }
+      function readMediaStat(filePath) {
+        assertWithinRoot(filePath);
+        return fs.statSync(filePath);
+      }
+      const imageExtensions = /* @__PURE__ */ new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
+      const videoExtensions = /* @__PURE__ */ new Set([".mp4", ".mov", ".avi", ".mkv"]);
+      function compareEntryNames(a, b) {
+        const ka = parseAttachmentSortKey(a);
+        const kb = parseAttachmentSortKey(b);
+        if (ka && kb) {
+          return ka[0] - kb[0] || ka[1] - kb[1];
+        }
+        if (ka) return -1;
+        if (kb) return 1;
+        return a.localeCompare(b, "zh-CN", { numeric: true });
+      }
+      function collectImagesFromDir(dirPath, extraDepth) {
+        const entries = readEntries(dirPath, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).sort((a, b) => compareEntryNames(a.name, b.name));
+        const images = [];
+        const videos = [];
+        for (const entry of entries) {
+          const p = path.join(dirPath, entry.name);
+          if (entry.isFile()) {
+            const ext = path.extname(entry.name).toLowerCase();
+            if (imageExtensions.has(ext)) {
+              images.push({ name: entry.name, path: p, size: readMediaStat(p).size });
+            } else if (videoExtensions.has(ext)) {
+              videos.push({ name: entry.name, path: p, size: readMediaStat(p).size });
+            }
+          } else if (entry.isDirectory() && extraDepth > 0) {
+            const sub = collectImagesFromDir(p, extraDepth - 1);
+            images.push(...sub.images);
+            videos.push(...sub.videos);
+          }
+        }
+        return { images, videos, hasVideo: videos.length > 0 };
+      }
+      function isLeafNoteDir(dirPath, allowedImageExtensions) {
+        const entries = readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith("."));
+        return entries.some((entry) => entry.isFile() && allowedImageExtensions.has(path.extname(entry.name).toLowerCase()));
+      }
+      function hasMediaWithinNoteDepth(dirPath) {
+        const collected = collectImagesFromDir(dirPath, 1);
+        return collected.images.length > 0 || collected.videos.length > 0;
+      }
+      function getValidNoteSubfolders(dirPath) {
+        return readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isDirectory()).filter((entry) => hasMediaWithinNoteDepth(path.join(dirPath, entry.name))).sort((a, b) => compareEntryNames(a.name, b.name));
+      }
+      function isCoverName(fileName) {
+        const parsed = path.parse(fileName);
+        const base = parsed.name.toLowerCase().replace(/（/g, "(").replace(/）/g, ")").trim();
+        return base === "0" || base === "cover" || base === "\u5C01\u9762" || /^0(?:\(\d+\)|\.\d+)$/.test(base);
+      }
+      function coverNamePriority(fileName) {
+        const base = path.parse(fileName).name.toLowerCase().replace(/（/g, "(").replace(/）/g, ")").trim();
+        if (base === "0") return 0;
+        if (base === "cover") return 1;
+        if (base === "\u5C01\u9762") return 2;
+        if (/^0(?:\(\d+\)|\.\d+)$/.test(base)) return 3;
+        return 99;
+      }
+      function collectDirectCoverCandidates(dirPath) {
+        return readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isFile()).filter((entry) => imageExtensions.has(path.extname(entry.name).toLowerCase()) && isCoverName(entry.name)).sort((a, b) => coverNamePriority(a.name) - coverNamePriority(b.name) || compareEntryNames(a.name, b.name)).map((entry) => {
+          const p = path.join(dirPath, entry.name);
+          return { name: entry.name, path: p, size: readMediaStat(p).size };
+        });
+      }
+      function noteHasOwnCover(images) {
+        return Array.isArray(images) && images.some((image) => image && isCoverName(image.name));
+      }
+      function prioritizeNoteImages(images) {
+        if (!Array.isArray(images) || images.length <= 1) return images;
+        return images.slice().sort((a, b) => {
+          const aCover = a && isCoverName(a.name);
+          const bCover = b && isCoverName(b.name);
+          if (aCover && bCover) return coverNamePriority(a.name) - coverNamePriority(b.name);
+          if (aCover) return -1;
+          if (bCover) return 1;
+          return 0;
+        });
+      }
+      function hasDirectNonCoverMedia(dirPath) {
+        const entries = readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isFile());
+        return entries.some((entry) => {
+          const ext = path.extname(entry.name).toLowerCase();
+          if (videoExtensions.has(ext)) return true;
+          return imageExtensions.has(ext) && !isCoverName(entry.name);
+        });
+      }
+      function isNumericEntryName(entryName) {
+        const base = path.parse(entryName).name;
+        return /^\d+([.(]\d+\)?)?$/.test(base);
+      }
+      function looksLikePptNoteFolderSet(entries) {
+        if (!Array.isArray(entries) || entries.length === 0) return false;
+        return entries.every((entry) => isNumericEntryName(entry.name));
+      }
+      function hasDirectMedia(dirPath) {
+        const entries = readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isFile());
+        return entries.some((entry) => {
+          const ext = path.extname(entry.name).toLowerCase();
+          return imageExtensions.has(ext) || videoExtensions.has(ext);
+        });
+      }
+      function describeRelativePath(targetPath) {
+        return path.relative(folderPath, targetPath).split(path.sep).join("/");
+      }
+      function createImportScanError(message, statusCode, code, details = {}) {
+        const error = new Error(message);
+        error.statusCode = statusCode;
+        error.code = code;
+        error.details = details;
+        return error;
+      }
+      function buildNote({
+        contentGroup,
+        topicName,
+        noteEntry,
+        noteFolderPath,
+        pptTopic = "",
+        sharedCover = null,
+        sharedCoverWarnings = []
+      }) {
+        const { images: rawImages, videos, hasVideo } = collectImagesFromDir(noteFolderPath, 1);
+        const ownImages = prioritizeNoteImages(rawImages);
+        const images = sharedCover && !noteHasOwnCover(ownImages) ? [sharedCover, ...ownImages] : ownImages;
+        const noteTitle = noteEntry.name;
+        const noteKey = pptTopic ? `${contentGroup}/${pptTopic}/${noteTitle}` : `${topicName}/${noteTitle}`;
+        return {
+          noteKey,
+          folderName: noteTitle,
+          folderPath: noteFolderPath,
+          images,
+          imageCount: images.length,
+          videos,
+          videoCount: videos.length,
+          firstImagePath: images[0]?.path || "",
+          hasVideo,
+          warnings: [...sharedCoverWarnings],
+          contentGroup,
+          accountGroup: contentGroup,
+          pptTopic,
+          noteTitle
+        };
+      }
+      function detectScanMode(rootPath, firstLevelDirs2, allowedImageExtensions) {
+        if (firstLevelDirs2.length === 0) return "multi";
+        const leafDirCount = firstLevelDirs2.reduce((count, entry) => {
+          const dirPath = path.join(rootPath, entry.name);
+          return count + (isLeafNoteDir(dirPath, allowedImageExtensions) ? 1 : 0);
+        }, 0);
+        return leafDirCount / firstLevelDirs2.length >= 0.8 ? "single" : "multi";
+      }
+      const firstLevelDirs = readEntries(folderPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isDirectory()).sort((a, b) => compareEntryNames(a.name, b.name));
+      const scanMode = detectScanMode(folderPath, firstLevelDirs, imageExtensions);
+      let result;
+      if (scanMode === "single") {
+        const topicName = path.basename(folderPath);
+        const notes = firstLevelDirs.map((noteEntry) => {
+          const noteFolderPath = path.join(folderPath, noteEntry.name);
+          const { images, videos, hasVideo } = collectImagesFromDir(noteFolderPath, 1);
+          return {
+            noteKey: `${topicName}/${noteEntry.name}`,
+            folderName: noteEntry.name,
+            folderPath: noteFolderPath,
+            images,
+            imageCount: images.length,
+            videos,
+            videoCount: videos.length,
+            firstImagePath: images[0]?.path || "",
+            hasVideo,
+            warnings: [],
+            contentGroup: topicName,
+            accountGroup: topicName,
+            pptTopic: "",
+            noteTitle: noteEntry.name
+          };
+        });
+        result = [{
+          topic: topicName,
+          contentGroup: topicName,
+          accountGroup: topicName,
+          path: folderPath,
+          notes,
+          scanMode
+        }];
+      } else {
+        result = firstLevelDirs.map((topicEntry) => {
+          const topicPath = path.join(folderPath, topicEntry.name);
+          const topicChildren = readEntries(topicPath, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).sort((a, b) => compareEntryNames(a.name, b.name));
+          const noteFolders = topicChildren.filter((e) => e.isDirectory());
+          const directImages = topicChildren.filter((e) => e.isFile() && imageExtensions.has(path.extname(e.name).toLowerCase())).map((e) => {
+            const p = path.join(topicPath, e.name);
+            return { name: e.name, path: p, size: readMediaStat(p).size };
+          });
+          let notes;
+          if (noteFolders.length > 0) {
+            notes = [];
+            for (const entry of noteFolders) {
+              const entryPath = path.join(topicPath, entry.name);
+              const childNoteFolders = getValidNoteSubfolders(entryPath);
+              const sharedCoverCandidates = collectDirectCoverCandidates(entryPath);
+              const hasChildNotes = childNoteFolders.length > 0;
+              const hasRootDirectMedia = hasDirectMedia(entryPath);
+              const hasRootDirectContent = hasDirectNonCoverMedia(entryPath);
+              if (hasChildNotes && hasRootDirectContent) {
+                const relativePath = describeRelativePath(entryPath);
+                throw createImportScanError(
+                  `\u68C0\u6D4B\u5230\u6DF7\u5408\u7ED3\u6784\uFF1A${relativePath}\u3002\u8BE5\u76EE\u5F55\u6839\u90E8\u6709\u56FE\u7247\u6216\u89C6\u9891\uFF0C\u540C\u65F6\u4E0B\u7EA7\u5B50\u6587\u4EF6\u5939\u4E5F\u6709\u7D20\u6750\u3002\u8BF7\u786E\u8BA4\uFF1A\u6839\u90E8\u7D20\u6750\u662F\u5426\u4E5F\u7B97\u4E00\u7BC7\u7B14\u8BB0\uFF0C\u8FD8\u662F\u53EA\u53D1\u5E03\u4E0B\u7EA7\u5B50\u6587\u4EF6\u5939\uFF1F`,
+                  400,
+                  "mixed_import_structure",
+                  {
+                    path: entryPath,
+                    relativePath
+                  }
+                );
+              }
+              const looksLikePptTopic = hasChildNotes && (sharedCoverCandidates.length > 0 || hasRootDirectMedia || !isNumericEntryName(entry.name) && looksLikePptNoteFolderSet(childNoteFolders) || childNoteFolders.length >= 2);
+              if (looksLikePptTopic) {
+                const sharedCover = sharedCoverCandidates[0] || null;
+                const sharedCoverWarnings = sharedCoverCandidates.length > 1 ? [`\u5171\u4EAB\u5C01\u9762\u5019\u9009\u8D85\u8FC7 1 \u4E2A\uFF1A${sharedCoverCandidates.map((item) => item.name).join("\u3001")}\uFF0C\u5DF2\u5148\u4F7F\u7528 ${sharedCover.name}`] : [];
+                for (const childNoteEntry of childNoteFolders) {
+                  notes.push(buildNote({
+                    contentGroup: topicEntry.name,
+                    topicName: topicEntry.name,
+                    noteEntry: childNoteEntry,
+                    noteFolderPath: path.join(entryPath, childNoteEntry.name),
+                    pptTopic: entry.name,
+                    sharedCover,
+                    sharedCoverWarnings
+                  }));
+                }
+              } else {
+                notes.push(buildNote({
+                  contentGroup: topicEntry.name,
+                  topicName: topicEntry.name,
+                  noteEntry: entry,
+                  noteFolderPath: entryPath
+                }));
+              }
+            }
+          } else {
+            const directVideos = topicChildren.filter((e) => e.isFile() && videoExtensions.has(path.extname(e.name).toLowerCase())).map((e) => {
+              const p = path.join(topicPath, e.name);
+              return { name: e.name, path: p, size: readMediaStat(p).size };
+            });
+            const hasVideo = directVideos.length > 0;
+            notes = directImages.length > 0 || directVideos.length > 0 ? [{
+              noteKey: `${topicEntry.name}/${topicEntry.name}`,
+              folderName: topicEntry.name,
+              folderPath: topicPath,
+              images: directImages,
+              imageCount: directImages.length,
+              videos: directVideos,
+              videoCount: directVideos.length,
+              firstImagePath: directImages[0]?.path || "",
+              hasVideo,
+              warnings: [],
+              contentGroup: topicEntry.name,
+              accountGroup: topicEntry.name,
+              pptTopic: "",
+              noteTitle: topicEntry.name
+            }] : [];
+          }
+          return { topic: topicEntry.name, contentGroup: topicEntry.name, accountGroup: topicEntry.name, notes, scanMode };
+        });
+      }
+      return result;
+    }
+    module2.exports = { scanImportFolder, parseAttachmentSortKey, orderAttachmentsForDownload };
+  }
+});
+
+// ../zhifa/src/publish-guard.js
+var require_publish_guard = __commonJS({
+  "../zhifa/src/publish-guard.js"(exports2, module2) {
+    var MIN_SAME_ACCOUNT_INTERVAL_MINUTES = 360;
+    var MIN_SAME_ACCOUNT_INTERVAL_MS = MIN_SAME_ACCOUNT_INTERVAL_MINUTES * 60 * 1e3;
+    var PLATFORM_ALIASES = /* @__PURE__ */ new Map([
+      ["xiaohongshu", "xiaohongshu"],
+      ["xiaohongshuaccount", "xiaohongshu"],
+      ["\u5C0F\u7EA2\u4E66", "xiaohongshu"],
+      ["douyin", "douyin"],
+      ["douyinaccount", "douyin"],
+      ["\u6296\u97F3", "douyin"]
+    ]);
+    function toIsoString(value) {
+      if (value === null || value === void 0) return null;
+      const date = value instanceof Date ? value : new Date(value);
+      if (Number.isNaN(date.getTime())) return null;
+      return date.toISOString();
+    }
+    function normalizePublishedEntry(value, now = Date.now()) {
+      if (!value) return null;
+      if (value === true) {
+        return {
+          submittedAt: toIsoString(now),
+          observedPublishedAt: null
+        };
+      }
+      if (typeof value !== "object" || Array.isArray(value)) {
+        return null;
+      }
+      const submittedAt = toIsoString(
+        value.submittedAt || value.lastSubmittedAt || value.createdAt || now
+      );
+      return {
+        submittedAt,
+        observedPublishedAt: toIsoString(
+          value.observedPublishedAt || value.publishedAt || value.lastPublishedAt || null
+        )
+      };
+    }
+    function createSubmittedEntry(now = Date.now()) {
+      return {
+        submittedAt: toIsoString(now),
+        observedPublishedAt: null
+      };
+    }
+    function markEntryObservedPublished(entry, now = Date.now()) {
+      const normalized = normalizePublishedEntry(entry, now) || createSubmittedEntry(now);
+      return {
+        ...normalized,
+        observedPublishedAt: toIsoString(now)
+      };
+    }
+    function shouldKeepEntryForPendingStatus(entry, now = Date.now(), guardMs = 2 * 60 * 1e3) {
+      const normalized = normalizePublishedEntry(entry, now);
+      if (!normalized) return false;
+      if (normalized.observedPublishedAt) return false;
+      const submittedAt = Date.parse(normalized.submittedAt || "");
+      if (!Number.isFinite(submittedAt)) return false;
+      return now - submittedAt < guardMs;
+    }
+    function normalizePlatformKey(platform) {
+      const key = String(platform || "").trim().toLowerCase();
+      return PLATFORM_ALIASES.get(key) || key;
+    }
+    function getPlatformLabel(platform) {
+      const key = normalizePlatformKey(platform);
+      if (key === "xiaohongshu") return "\u5C0F\u7EA2\u4E66";
+      if (key === "douyin") return "\u6296\u97F3";
+      return String(platform || "").trim();
+    }
+    function parsePublishTimestamp(value) {
+      if (value instanceof Date) {
+        const ts2 = value.getTime();
+        return Number.isFinite(ts2) ? ts2 : null;
+      }
+      if (typeof value === "number") return Number.isFinite(value) ? value : null;
+      const text = String(value || "").trim();
+      if (!text) return null;
+      const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?$/.test(text) ? text.replace(" ", "T") : text;
+      const ts = new Date(normalized).getTime();
+      return Number.isFinite(ts) ? ts : null;
+    }
+    function getRecordPlatformAccounts(record, options = {}) {
+      const pendingOnly = options.pendingOnly === true;
+      const isPending = typeof options.isPending === "function" ? options.isPending : (status) => status === "\u5F85\u53D1\u5E03";
+      const accounts = [];
+      const xhsAccount = String(record?.xiaohongshuAccount || "").trim();
+      if (xhsAccount && (!pendingOnly || isPending(record?.xiaohongshuStatus))) {
+        accounts.push({ platform: "xiaohongshu", platformLabel: "\u5C0F\u7EA2\u4E66", account: xhsAccount });
+      }
+      const douyinAccount = String(record?.douyinAccount || "").trim();
+      if (douyinAccount && (!pendingOnly || isPending(record?.douyinStatus))) {
+        accounts.push({ platform: "douyin", platformLabel: "\u6296\u97F3", account: douyinAccount });
+      }
+      return accounts;
+    }
+    function buildSameAccountKey(platform, account) {
+      return `${normalizePlatformKey(platform)}:${String(account || "").trim()}`;
+    }
+    function findSameAccountIntervalViolations(entries, options = {}) {
+      const minIntervalMs = Math.max(
+        MIN_SAME_ACCOUNT_INTERVAL_MS,
+        Number(options.minIntervalMs) || 0
+      );
+      const getTime = options.getTime || ((entry) => entry.publishTime);
+      const getPlatformAccounts = options.getPlatformAccounts || ((entry) => [{
+        platform: entry.platform,
+        platformLabel: getPlatformLabel(entry.platform),
+        account: entry.account
+      }]);
+      const getLabel = options.getLabel || ((entry) => entry.noteKey || entry.recordId || entry.title || "unknown");
+      const groups = /* @__PURE__ */ new Map();
+      const violations = [];
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        const rawTime = getTime(entry);
+        const platformAccounts = getPlatformAccounts(entry).filter((item) => item?.account);
+        if (rawTime === null || rawTime === void 0 || String(rawTime).trim() === "") {
+          continue;
+        }
+        const ts = parsePublishTimestamp(rawTime);
+        if (ts === null && platformAccounts.length > 0) {
+          for (const item of platformAccounts) {
+            violations.push({
+              type: "invalid_time",
+              platform: normalizePlatformKey(item.platform),
+              platformLabel: item.platformLabel || getPlatformLabel(item.platform),
+              account: item.account,
+              label: getLabel(entry)
+            });
+          }
+          continue;
+        }
+        for (const item of platformAccounts) {
+          const key = buildSameAccountKey(item.platform, item.account);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push({
+            ts,
+            label: getLabel(entry),
+            platform: normalizePlatformKey(item.platform),
+            platformLabel: item.platformLabel || getPlatformLabel(item.platform),
+            account: item.account
+          });
+        }
+      }
+      for (const items of groups.values()) {
+        items.sort((a, b) => a.ts - b.ts);
+        for (const [prev, next] of items.slice(1).map((item, index) => [items[index], item])) {
+          const gapMs = next.ts - prev.ts;
+          if (gapMs < minIntervalMs) {
+            violations.push({
+              type: "too_close",
+              platform: next.platform,
+              platformLabel: next.platformLabel,
+              account: next.account,
+              previousLabel: prev.label,
+              nextLabel: next.label,
+              previousTime: prev.ts,
+              nextTime: next.ts,
+              gapMs,
+              minIntervalMs
+            });
+          }
+        }
+      }
+      return violations;
+    }
+    function canUseSameAccountSlot(lastTimestamp, nextTimestamp, minIntervalMs = MIN_SAME_ACCOUNT_INTERVAL_MS) {
+      if (lastTimestamp === null || lastTimestamp === void 0) return true;
+      if (!Number.isFinite(lastTimestamp) || !Number.isFinite(nextTimestamp)) return false;
+      return nextTimestamp - lastTimestamp >= Math.max(0, Number(minIntervalMs) || 0);
+    }
+    module2.exports = {
+      normalizePublishedEntry,
+      createSubmittedEntry,
+      markEntryObservedPublished,
+      shouldKeepEntryForPendingStatus,
+      MIN_SAME_ACCOUNT_INTERVAL_MINUTES,
+      MIN_SAME_ACCOUNT_INTERVAL_MS,
+      normalizePlatformKey,
+      getPlatformLabel,
+      parsePublishTimestamp,
+      getRecordPlatformAccounts,
+      buildSameAccountKey,
+      findSameAccountIntervalViolations,
+      canUseSameAccountSlot
+    };
+  }
+});
+
+// ../zhifa/src/schedule-constraints.json
+var require_schedule_constraints = __commonJS({
+  "../zhifa/src/schedule-constraints.json"(exports2, module2) {
+    module2.exports = {
+      minSameAccountIntervalMinutes: 361,
+      uniqueMinuteAcrossBatch: true,
+      minCrossStoreTopicIntervalMinutes: 2880,
+      topicVolumeWindowDays: 7,
+      topicVolumeMaxCount: 10,
+      topicVolumeLongWindowDays: 30
+    };
+  }
+});
+
+// ../zhifa/src/scheduler-allocator.js
+var require_scheduler_allocator = __commonJS({
+  "../zhifa/src/scheduler-allocator.js"(exports2, module2) {
+    var fs = require("fs");
+    var path = require("path");
+    var { parsePublishTimestamp } = require_publish_guard();
+    var SUPPORTED_PLATFORMS = /* @__PURE__ */ new Set(["xiaohongshu", "douyin"]);
+    var EXACT_MINUTE_PATTERN = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/;
+    var BEIJING_MINUTE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::00)?\+08:00$/;
+    function normalizeAccountName(value) {
+      return String(value ?? "").trim().toLowerCase();
+    }
+    function normalizeGroupKey(value) {
+      return String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+    }
+    function createInputError(message, violations) {
+      const error = new Error(message);
+      error.statusCode = 400;
+      if (violations) error.violations = violations;
+      return error;
+    }
+    function readPositiveNumber(parsed, field) {
+      const value = Number(parsed[field]);
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new Error(`schedule-constraints.json \u4E2D ${field} \u65E0\u6548: ${parsed[field]}`);
+      }
+      return value;
+    }
+    function normalizeConstraints(parsed) {
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("schedule-constraints.json \u7EA6\u675F\u5FC5\u987B\u662F\u5BF9\u8C61");
+      }
+      const minutes = readPositiveNumber(parsed, "minSameAccountIntervalMinutes");
+      const crossStoreTopicIntervalMinutes = readPositiveNumber(parsed, "minCrossStoreTopicIntervalMinutes");
+      const topicVolumeWindowDays = readPositiveNumber(parsed, "topicVolumeWindowDays");
+      const topicVolumeMaxCount = readPositiveNumber(parsed, "topicVolumeMaxCount");
+      const topicVolumeLongWindowDays = readPositiveNumber(parsed, "topicVolumeLongWindowDays");
+      return {
+        minSameAccountIntervalMinutes: minutes,
+        minCrossStoreTopicIntervalMinutes: crossStoreTopicIntervalMinutes,
+        topicVolumeWindowDays,
+        topicVolumeMaxCount,
+        topicVolumeLongWindowDays
+      };
+    }
+    var _constraintsCache = null;
+    function loadConstraints() {
+      if (!_constraintsCache) {
+        _constraintsCache = normalizeConstraints(require_schedule_constraints());
+      }
+      return _constraintsCache;
+    }
+    function normalizeCoverageStrategy(value) {
+      const raw = String(value || "").trim() || "minimum";
+      const aliases = /* @__PURE__ */ new Map([
+        ["strict", "strict"],
+        ["\u4E25\u683C\u8986\u76D6", "strict"],
+        ["balanced", "balanced"],
+        ["\u5C3D\u91CF\u8986\u76D6", "balanced"],
+        ["minimum", "minimum"],
+        ["\u53EA\u4FDD\u5E95\u53D1\u5E03", "minimum"]
+      ]);
+      const normalized = aliases.get(raw);
+      if (!normalized) {
+        throw createInputError("coverageStrategy \u4EC5\u652F\u6301 strict/\u4E25\u683C\u8986\u76D6\u3001balanced/\u5C3D\u91CF\u8986\u76D6\u3001minimum/\u53EA\u4FDD\u5E95\u53D1\u5E03");
+      }
+      return normalized;
+    }
+    function parseStrictTimestamp(value) {
+      const text = String(value || "").trim();
+      const explicit = text.match(BEIJING_MINUTE_PATTERN);
+      if (explicit) {
+        const timestamp = Date.parse(text.replace(" ", "T"));
+        if (!Number.isFinite(timestamp)) return null;
+        const calendar = new Date(timestamp + 8 * 60 * 60 * 1e3);
+        if (calendar.getUTCFullYear() !== Number(explicit[1]) || calendar.getUTCMonth() + 1 !== Number(explicit[2]) || calendar.getUTCDate() !== Number(explicit[3]) || calendar.getUTCHours() !== Number(explicit[4]) || calendar.getUTCMinutes() !== Number(explicit[5])) return null;
+        return timestamp;
+      }
+      const dateMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
+      if (dateMatch) {
+        const year = Number(dateMatch[1]);
+        const month = Number(dateMatch[2]);
+        const day = Number(dateMatch[3]);
+        const calendarDate = new Date(year, month - 1, day);
+        if (calendarDate.getFullYear() !== year || calendarDate.getMonth() !== month - 1 || calendarDate.getDate() !== day) {
+          return null;
+        }
+        if (dateMatch[4] !== void 0) {
+          const hour = Number(dateMatch[4]);
+          const minute = Number(dateMatch[5]);
+          if (hour > 23 || minute > 59) return null;
+        }
+      }
+      return parsePublishTimestamp(value);
+    }
+    function formatMinute(timestamp, rawPublishTime) {
+      if (BEIJING_MINUTE_PATTERN.test(String(rawPublishTime || "").trim())) {
+        return new Date(timestamp + 8 * 60 * 60 * 1e3).toISOString().slice(0, 16).replace("T", " ");
+      }
+      const date = new Date(timestamp);
+      const pad = (value) => String(value).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+    var RESERVATION_SCOPES = /* @__PURE__ */ new Set(["topic", "time"]);
+    function normalizeExistingReservations(value) {
+      if (value === void 0) return [];
+      if (!Array.isArray(value)) throw createInputError("existingReservations \u5FC5\u987B\u662F\u6570\u7EC4");
+      const normalized = value.map((item) => {
+        const platform = String(item?.platform || "").trim();
+        const account = String(item?.account || "").trim();
+        const timestamp = parseStrictTimestamp(item?.publishTime);
+        if (!SUPPORTED_PLATFORMS.has(platform) || !account || timestamp === null) {
+          throw createInputError("\u5DF2\u6709\u6392\u671F\u8BB0\u5F55\u7F3A\u5C11\u5408\u6CD5 platform\u3001account \u6216 publishTime");
+        }
+        const scope = String(item?.scope || "topic").trim() || "topic";
+        if (!RESERVATION_SCOPES.has(scope)) {
+          throw createInputError(`\u5DF2\u6709\u6392\u671F\u8BB0\u5F55\u7684 scope \u53EA\u80FD\u662F topic \u6216 time\uFF0C\u5B9E\u9645\u4E3A "${item?.scope}"`);
+        }
+        const topicKey = String(item?.topicKey || "").trim();
+        const storeGroup = String(item?.storeGroup || "").trim();
+        return {
+          platform,
+          account,
+          scope,
+          accountKey: `${platform}:${normalizeAccountName(account)}`,
+          accountLabel: `${platform}:${account}`,
+          timestamp,
+          minute: formatMinute(timestamp, item.publishTime),
+          topicKey,
+          topicGroupKey: normalizeGroupKey(topicKey),
+          storeGroup,
+          storeGroupKey: normalizeGroupKey(storeGroup),
+          storeGroupKnown: item?.storeGroupKnown !== false,
+          constraintKind: String(item?.constraintKind || ""),
+          label: `\u65E2\u6709\u6392\u671F:${platform}:${account}@${formatMinute(timestamp, item.publishTime)}`
+        };
+      });
+      const deduped = /* @__PURE__ */ new Map();
+      for (const reservation of normalized) {
+        const key = `${reservation.accountKey} ${Math.floor(reservation.timestamp / 6e4)}`;
+        const existing = deduped.get(key);
+        if (!existing || existing.scope !== "topic" && reservation.scope === "topic") {
+          deduped.set(key, reservation);
+        }
+      }
+      return [...deduped.values()];
+    }
+    function normalizeStringArray(value) {
+      if (!Array.isArray(value)) return null;
+      return value.map((item) => String(item || "").trim()).filter(Boolean);
+    }
+    function expandNoteFolders(noteFolders) {
+      if (noteFolders === void 0) return null;
+      if (!Array.isArray(noteFolders) || noteFolders.length === 0) {
+        throw createInputError("noteFolders \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4");
+      }
+      const noteKeys = /* @__PURE__ */ new Set();
+      const topics = [];
+      const seenTopics = /* @__PURE__ */ new Set();
+      for (const folder of noteFolders) {
+        const topic = String(folder?.topic || "").trim();
+        if (!topic) throw createInputError("noteFolders \u4E2D\u5B58\u5728\u7A7A topic");
+        const templates = normalizeStringArray(folder.templates);
+        if (templates === null) throw createInputError(`noteFolders[${topic}].templates \u5FC5\u987B\u662F\u6570\u7EC4`);
+        if (!seenTopics.has(topic)) {
+          seenTopics.add(topic);
+          topics.push(topic);
+        }
+        for (const template of templates) {
+          noteKeys.add(`${topic}/${template}`);
+        }
+      }
+      if (noteKeys.size === 0) throw createInputError("noteFolders \u4E2D\u6CA1\u6709\u53EF\u8C03\u5EA6\u6A21\u677F");
+      return { noteKeys, topics };
+    }
+    function parseNoteKey(noteKey) {
+      const text = String(noteKey || "");
+      const index = text.lastIndexOf("/");
+      if (index <= 0 || index === text.length - 1) return null;
+      const topic = text.slice(0, index).trim();
+      const template = text.slice(index + 1).trim();
+      if (!topic || !template) return null;
+      return { topic, template, compareKey: `${topic}/${template}` };
+    }
+    function buildStoreGroupIndex(accountGroups) {
+      const index = /* @__PURE__ */ new Map();
+      if (accountGroups && typeof accountGroups === "object" && !Array.isArray(accountGroups)) {
+        for (const [account, group] of Object.entries(accountGroups)) {
+          const key = normalizeAccountName(account);
+          const value = String(group ?? "").trim();
+          if (key && value) index.set(key, value);
+        }
+      }
+      return index;
+    }
+    function buildTopicKeyIndex(currentItems) {
+      const index = /* @__PURE__ */ new Map();
+      if (Array.isArray(currentItems)) {
+        for (const entry of currentItems) {
+          const parsed = parseNoteKey(entry?.noteKey);
+          const topicKey = String(entry?.topicKey ?? "").trim();
+          if (parsed && topicKey) index.set(parsed.compareKey, topicKey);
+        }
+      }
+      return index;
+    }
+    function normalizeScheduleItems(schedule, context, violations) {
+      const normalized = [];
+      schedule.forEach((raw, index) => {
+        const label = `schedule[${index}]`;
+        const platform = String(raw?.platform || "").trim();
+        const account = String(raw?.account || "").trim();
+        const noteKey = String(raw?.noteKey || "").trim();
+        const rawPublishTime = raw?.publishTime;
+        const problems = [];
+        if (!SUPPORTED_PLATFORMS.has(platform)) problems.push(`platform \u5FC5\u987B\u662F xiaohongshu \u6216 douyin\uFF0C\u5B9E\u9645\u4E3A "${raw?.platform}"`);
+        if (!account) problems.push("account \u4E0D\u80FD\u4E3A\u7A7A");
+        const timestamp = parseStrictTimestamp(rawPublishTime);
+        if (timestamp === null) {
+          problems.push(`publishTime \u65E0\u6CD5\u89E3\u6790: ${rawPublishTime}`);
+        } else if (!EXACT_MINUTE_PATTERN.test(String(rawPublishTime || "").trim()) && !BEIJING_MINUTE_PATTERN.test(String(rawPublishTime || "").trim())) {
+          problems.push(`publishTime \u5FC5\u987B\u662F\u5177\u4F53\u5230\u5206\u949F\u7684 "YYYY-MM-DD HH:MM" \u6216 "YYYY-MM-DDTHH:MM+08:00" \u683C\u5F0F\uFF0C\u5B9E\u9645\u4E3A "${rawPublishTime}"`);
+        }
+        const noteKeyInfo = parseNoteKey(noteKey);
+        if (!noteKeyInfo) problems.push(`noteKey \u683C\u5F0F\u5FC5\u987B\u4E3A "topic/template"\uFF0C\u5B9E\u9645\u4E3A "${noteKey}"`);
+        if (problems.length > 0) {
+          violations.push({ rule: "format", message: `${label}: ${problems.join("\uFF1B")}`, items: [label] });
+          return;
+        }
+        const resolvedTopicKey = context.topicKeyByNoteKey.get(noteKeyInfo.compareKey) || noteKeyInfo.topic;
+        const resolvedStoreGroup = context.storeGroupByAccount.get(normalizeAccountName(account)) || "";
+        normalized.push({
+          index,
+          label,
+          platform,
+          account,
+          accountKey: `${platform}:${normalizeAccountName(account)}`,
+          accountLabel: `${platform}:${account}`,
+          noteKey,
+          noteKeyCompare: noteKeyInfo.compareKey,
+          topic: noteKeyInfo.topic,
+          template: noteKeyInfo.template,
+          topicKey: resolvedTopicKey,
+          topicGroupKey: normalizeGroupKey(resolvedTopicKey),
+          storeGroup: resolvedStoreGroup,
+          storeGroupKey: normalizeGroupKey(resolvedStoreGroup),
+          timestamp,
+          minute: formatMinute(timestamp, rawPublishTime)
+        });
+      });
+      return normalized;
+    }
+    function checkMinInterval(items, reservations, minIntervalMinutes, violations) {
+      const minIntervalMs = minIntervalMinutes * 60 * 1e3;
+      const byAccount = /* @__PURE__ */ new Map();
+      const addEntry = (entry) => {
+        if (!byAccount.has(entry.accountKey)) byAccount.set(entry.accountKey, []);
+        byAccount.get(entry.accountKey).push(entry);
+      };
+      for (const item of items) {
+        addEntry({ accountKey: item.accountKey, platform: item.platform, account: item.account, timestamp: item.timestamp, minute: item.minute, label: item.label, isCurrent: true });
+      }
+      for (const reservation of reservations) {
+        addEntry({ accountKey: reservation.accountKey, platform: reservation.platform, account: reservation.account, timestamp: reservation.timestamp, minute: reservation.minute, label: reservation.label, isCurrent: false });
+      }
+      for (const entries of byAccount.values()) {
+        const sorted = entries.slice().sort((a, b) => a.timestamp - b.timestamp);
+        for (let i = 1; i < sorted.length; i++) {
+          const prev = sorted[i - 1];
+          const curr = sorted[i];
+          if (!prev.isCurrent && !curr.isCurrent) continue;
+          const diffMinutes = Math.round((curr.timestamp - prev.timestamp) / 6e4);
+          if (curr.timestamp - prev.timestamp < minIntervalMs) {
+            violations.push({
+              rule: "min_interval",
+              message: `\u8D26\u53F7 ${curr.account}\uFF08${curr.platform}\uFF09\uFF1A${prev.minute} \u4E0E ${curr.minute} \u95F4\u9694 ${diffMinutes} \u5206\u949F\uFF0C\u4E0D\u8DB3 ${minIntervalMinutes} \u5206\u949F`,
+              items: [prev.label, curr.label]
+            });
+          }
+        }
+      }
+    }
+    function checkDuplicateMinute(items, reservations, violations) {
+      const byMinute = /* @__PURE__ */ new Map();
+      const addEntry = (entry, isCurrent) => {
+        const key = Math.floor(entry.timestamp / 6e4);
+        if (!byMinute.has(key)) byMinute.set(key, { minute: entry.minute, labels: [], currentCount: 0 });
+        const bucket = byMinute.get(key);
+        const label = entry.label;
+        bucket.labels.push(label);
+        if (isCurrent) bucket.currentCount += 1;
+      };
+      for (const item of items) addEntry(item, true);
+      for (const reservation of reservations) addEntry(reservation, false);
+      for (const bucket of byMinute.values()) {
+        if (bucket.labels.length > 1 && bucket.currentCount > 0) {
+          violations.push({
+            rule: "duplicate_minute",
+            message: `\u53D1\u5E03\u5206\u949F ${bucket.minute} \u88AB ${bucket.labels.length} \u6761\u8BB0\u5F55\u5360\u7528\uFF0C\u5168\u5C40\u5206\u949F\u5FC5\u987B\u552F\u4E00\uFF1A${bucket.labels.join("\u3001")}`,
+            items: bucket.labels
+          });
+        }
+      }
+    }
+    function checkDuplicateNoteKey(items, violations) {
+      const byPlatform = /* @__PURE__ */ new Map();
+      for (const item of items) {
+        if (!byPlatform.has(item.platform)) byPlatform.set(item.platform, /* @__PURE__ */ new Map());
+        const byNoteKey = byPlatform.get(item.platform);
+        if (!byNoteKey.has(item.noteKeyCompare)) byNoteKey.set(item.noteKeyCompare, []);
+        byNoteKey.get(item.noteKeyCompare).push(item.label);
+      }
+      for (const [platform, byNoteKey] of byPlatform.entries()) {
+        for (const [noteKey, labels] of byNoteKey.entries()) {
+          if (labels.length > 1) {
+            violations.push({
+              rule: "duplicate_note_key",
+              message: `\u5E73\u53F0 ${platform} \u5185 noteKey "${noteKey}" \u91CD\u590D\u51FA\u73B0 ${labels.length} \u6B21\uFF1A${labels.join("\u3001")}`,
+              items: labels
+            });
+          }
+        }
+      }
+    }
+    function checkDuplicateTemplate(items, violations, allowTemplateReuseAcrossTopics) {
+      const byAccount = /* @__PURE__ */ new Map();
+      for (const item of items) {
+        if (!byAccount.has(item.accountKey)) {
+          byAccount.set(item.accountKey, { accountLabel: item.accountLabel, byTemplate: /* @__PURE__ */ new Map() });
+        }
+        const { byTemplate } = byAccount.get(item.accountKey);
+        if (!byTemplate.has(item.template)) byTemplate.set(item.template, []);
+        byTemplate.get(item.template).push(item);
+      }
+      for (const { accountLabel, byTemplate } of byAccount.values()) {
+        for (const [template, entries] of byTemplate.entries()) {
+          if (entries.length > 1 && !(allowTemplateReuseAcrossTopics && new Set(entries.map((entry) => entry.topicGroupKey)).size === entries.length)) {
+            const labels = entries.map((entry) => entry.label);
+            violations.push({
+              rule: "duplicate_template",
+              message: `\u8D26\u53F7 ${accountLabel} \u5185\u6A21\u677F "${template}" \u91CD\u590D\u51FA\u73B0 ${labels.length} \u6B21\uFF1A${labels.join("\u3001")}`,
+              items: labels
+            });
+          }
+        }
+      }
+    }
+    function validateTemplateReuseAssignments(input, items) {
+      if (input.allowTemplateReuseAcrossTopics !== true) return false;
+      if (!Array.isArray(input.assignments) || input.assignments.length !== items.length) {
+        throw createInputError("allowTemplateReuseAcrossTopics \u4EC5\u53EF\u4E0E\u8986\u76D6\u5168\u90E8\u6392\u671F\u6761\u76EE\u7684\u663E\u5F0F assignments \u4E00\u8D77\u4F7F\u7528");
+      }
+      const unmatched = new Map(items.map((item) => [`${item.platform}:${item.noteKeyCompare}`, item]));
+      for (const assignment of input.assignments) {
+        const noteKey = parseNoteKey(assignment?.noteKey);
+        const key = `${String(assignment?.platform || "").trim()}:${noteKey?.compareKey || ""}`;
+        const item = unmatched.get(key);
+        if (!item || item.accountKey !== `${item.platform}:${normalizeAccountName(assignment?.account)}` || item.minute.slice(0, 10) !== String(assignment?.date || "").trim()) {
+          throw createInputError("allowTemplateReuseAcrossTopics \u7684 assignments \u4E0E\u672C\u6B21 schedule \u7ED1\u5B9A\u4E0D\u4E00\u81F4");
+        }
+        unmatched.delete(key);
+      }
+      if (unmatched.size > 0) {
+        throw createInputError("allowTemplateReuseAcrossTopics \u7684 assignments \u672A\u8986\u76D6\u5168\u90E8 schedule \u6761\u76EE");
+      }
+      return true;
+    }
+    function checkTopicSpacing(items, reservations, minCrossStoreIntervalMinutes, violations, approvals) {
+      const minIntervalMs = minCrossStoreIntervalMinutes * 60 * 1e3;
+      const byGroup = /* @__PURE__ */ new Map();
+      const addEntry = (entry) => {
+        if (!entry.storeGroupKey || !entry.topicGroupKey) {
+          const missing = [];
+          if (!entry.storeGroupKey) missing.push(`\u8D26\u53F7\u300C${entry.account}\u300D\u672A\u5728 accountGroups \u4E2D\u914D\u7F6E\u5E97\u94FA\u7EC4`);
+          if (!entry.topicGroupKey) missing.push("\u65E0\u6CD5\u786E\u5B9A\u4E3B\u9898\uFF08currentItems \u4E2D\u67E5\u4E0D\u5230\u8BE5 noteKey \u5BF9\u5E94\u7684 topicKey\uFF09");
+          violations.push({
+            rule: "topic_spacing",
+            message: `${entry.label}: \u65E0\u6CD5\u68C0\u67E5\u8DE8\u8D26\u53F7\u540C\u4E3B\u9898\u95F4\u9694\u2014\u2014${missing.join("\uFF1B")}`,
+            items: [entry.label]
+          });
+          return;
+        }
+        const key = `${entry.platform} ${entry.topicGroupKey}`;
+        if (!byGroup.has(key)) byGroup.set(key, []);
+        byGroup.get(key).push(entry);
+      };
+      const pick = (source, isCurrent) => ({
+        platform: source.platform,
+        storeGroupKey: source.storeGroupKey,
+        topicGroupKey: source.topicGroupKey,
+        topicKey: source.topicKey,
+        account: source.account,
+        accountNameKey: normalizeAccountName(source.account),
+        timestamp: source.timestamp,
+        minute: source.minute,
+        label: source.label,
+        isCurrent,
+        storeGroupKnown: source.storeGroupKnown !== false,
+        constraintKind: String(source.constraintKind || "")
+      });
+      for (const item of items) addEntry(pick(item, true));
+      for (const reservation of reservations) addEntry(pick(reservation, false));
+      for (const entries of byGroup.values()) {
+        const sorted = entries.slice().sort((a, b) => a.timestamp - b.timestamp);
+        for (let i = 0; i < sorted.length; i++) {
+          for (let j = i + 1; j < sorted.length; j++) {
+            if (sorted[i].accountNameKey === sorted[j].accountNameKey) continue;
+            if (!sorted[i].isCurrent && !sorted[j].isCurrent) continue;
+            const diffMinutes = Math.round(Math.abs(sorted[j].timestamp - sorted[i].timestamp) / 6e4);
+            const unknownLegacy = sorted[i].constraintKind === "legacy_store_group_unknown" || sorted[j].constraintKind === "legacy_store_group_unknown";
+            if (unknownLegacy) {
+              if (Math.abs(sorted[j].timestamp - sorted[i].timestamp) < minIntervalMs) {
+                violations.push({
+                  rule: "legacy_store_group_unknown",
+                  message: `\u76F8\u5173\u540C\u4E3B\u9898\u5386\u53F2\u7F3A\u5C11\u53EF\u4FE1\u5E97\u94FA\u7EC4\uFF0C\u65E0\u6CD5\u8BC1\u660E\u4E0D\u662F\u8DE8\u5E97\u94FA\uFF1A${sorted[i].account}\uFF08${sorted[i].minute}\uFF09\u4E0E ${sorted[j].account}\uFF08${sorted[j].minute}\uFF09\u95F4\u9694 ${diffMinutes} \u5206\u949F\uFF0C\u4E0D\u8DB3 ${minCrossStoreIntervalMinutes} \u5206\u949F`,
+                  items: [sorted[i].label, sorted[j].label]
+                });
+              }
+            } else if (sorted[i].storeGroupKey === sorted[j].storeGroupKey) {
+              approvals.push({
+                rule: "topic_spacing_approval",
+                platform: sorted[i].platform,
+                topicKey: sorted[i].topicKey || sorted[i].topicGroupKey,
+                storeGroup: sorted[i].storeGroupKey,
+                accounts: [sorted[i].account, sorted[j].account],
+                message: `\u540C\u5E97\u94FA\u540C\u4E3B\u9898\u8DE8\u8D26\u53F7\u9700\u4EBA\u5DE5\u5BA1\u6279\uFF1A${sorted[i].account}\uFF08${sorted[i].minute}\uFF09\u4E0E ${sorted[j].account}\uFF08${sorted[j].minute}\uFF09\u95F4\u9694 ${diffMinutes} \u5206\u949F`,
+                items: [sorted[i].label, sorted[j].label]
+              });
+            } else if (Math.abs(sorted[j].timestamp - sorted[i].timestamp) < minIntervalMs) {
+              violations.push({
+                rule: "topic_spacing",
+                message: `\u8DE8\u5E97\u94FA\u540C\u4E3B\u9898\u8DE8\u8D26\u53F7\uFF1A${sorted[i].account}\uFF08${sorted[i].minute}\uFF09\u4E0E ${sorted[j].account}\uFF08${sorted[j].minute}\uFF09\u95F4\u9694 ${diffMinutes} \u5206\u949F\uFF0C\u4E0D\u8DB3 ${minCrossStoreIntervalMinutes} \u5206\u949F`,
+                items: [sorted[i].label, sorted[j].label]
+              });
+            }
+          }
+        }
+      }
+    }
+    function checkTopicVolume(items, reservations, constraints, warnings, topicVolumeStats) {
+      const shortWindowMs = constraints.topicVolumeWindowDays * 24 * 60 * 60 * 1e3;
+      const longWindowMs = constraints.topicVolumeLongWindowDays * 24 * 60 * 60 * 1e3;
+      const byGroup = /* @__PURE__ */ new Map();
+      const addEntry = (entry) => {
+        if (!entry.topicGroupKey) return;
+        const key = `${entry.platform} ${entry.topicGroupKey}`;
+        if (!byGroup.has(key)) {
+          byGroup.set(key, { platform: entry.platform, topicKey: entry.topicKey || entry.topicGroupKey, timestamps: [] });
+        }
+        byGroup.get(key).timestamps.push(entry.timestamp);
+      };
+      for (const item of items) {
+        addEntry({ platform: item.platform, topicGroupKey: item.topicGroupKey, topicKey: item.topicKey, timestamp: item.timestamp });
+      }
+      for (const reservation of reservations) {
+        addEntry({ platform: reservation.platform, topicGroupKey: reservation.topicGroupKey, topicKey: reservation.topicKey, timestamp: reservation.timestamp });
+      }
+      const maxCountInWindow = (sortedTimestamps, windowMs) => {
+        let left = 0;
+        let max = 0;
+        for (let right = 0; right < sortedTimestamps.length; right++) {
+          while (sortedTimestamps[right] - sortedTimestamps[left] > windowMs) left++;
+          max = Math.max(max, right - left + 1);
+        }
+        return max;
+      };
+      for (const { platform, topicKey, timestamps } of byGroup.values()) {
+        const sorted = timestamps.slice().sort((a, b) => a - b);
+        const shortCount = maxCountInWindow(sorted, shortWindowMs);
+        const longCount = maxCountInWindow(sorted, longWindowMs);
+        topicVolumeStats.push({
+          platform,
+          topicKey,
+          windowDays: constraints.topicVolumeWindowDays,
+          count: shortCount,
+          longWindowDays: constraints.topicVolumeLongWindowDays,
+          longCount
+        });
+        if (shortCount > constraints.topicVolumeMaxCount) {
+          warnings.push(
+            `\u5E73\u53F0 ${platform} \u4E3B\u9898\u300C${topicKey}\u300D\u5728 ${constraints.topicVolumeWindowDays} \u5929\u7A97\u53E3\u5185\u7D2F\u8BA1\u53D1\u5E03 ${shortCount} \u6761\uFF0C\u8D85\u8FC7\u4E0A\u9650 ${constraints.topicVolumeMaxCount} \u6761\uFF08\u8D85\u51FA ${shortCount - constraints.topicVolumeMaxCount} \u6761\uFF09`
+          );
+        }
+      }
+    }
+    function checkNoteFolderCoverage(items, noteFolderInfo, allowPartialSchedule, violations) {
+      if (!noteFolderInfo) return;
+      const scheduledNoteKeys = new Set(items.map((item) => item.noteKeyCompare));
+      const missingFromUniverse = items.filter((item) => !noteFolderInfo.noteKeys.has(item.noteKeyCompare));
+      if (missingFromUniverse.length > 0) {
+        violations.push({
+          rule: "note_missing",
+          message: `\u4EE5\u4E0B noteKey \u4E0D\u5728 noteFolders \u58F0\u660E\u7684\u6A21\u677F\u96C6\u5408\u5185\uFF1A${missingFromUniverse.map((item) => item.noteKey).join("\u3001")}`,
+          items: missingFromUniverse.map((item) => item.label)
+        });
+      }
+      if (!allowPartialSchedule) {
+        const unscheduled = [...noteFolderInfo.noteKeys].filter((noteKey) => !scheduledNoteKeys.has(noteKey));
+        if (unscheduled.length > 0) {
+          violations.push({
+            rule: "note_missing",
+            message: `\u4EE5\u4E0B\u7B14\u8BB0\u672A\u88AB\u6392\u5165\u672C\u6B21 schedule\uFF08\u672A\u5F00\u542F\u90E8\u5206\u6392\u671F\uFF09\uFF1A${unscheduled.join("\u3001")}`,
+            items: unscheduled
+          });
+        }
+      }
+    }
+    function checkCoverageStrategy(items, coverageStrategy, topicsUniverse, violations, warnings) {
+      if (coverageStrategy === "minimum") return;
+      if (topicsUniverse.size === 0) return;
+      const coveredByAccount = /* @__PURE__ */ new Map();
+      for (const item of items) {
+        if (!coveredByAccount.has(item.accountKey)) {
+          coveredByAccount.set(item.accountKey, { accountLabel: item.accountLabel, covered: /* @__PURE__ */ new Set() });
+        }
+        coveredByAccount.get(item.accountKey).covered.add(item.topicGroupKey);
+      }
+      for (const { accountLabel, covered } of coveredByAccount.values()) {
+        if (covered.size < topicsUniverse.size) {
+          const message = `\u8D26\u53F7 ${accountLabel}\uFF1A\u53EA\u8986\u76D6 ${covered.size}/${topicsUniverse.size} \u4E2A\u4E3B\u9898`;
+          if (coverageStrategy === "strict") {
+            violations.push({ rule: "coverage", message, items: [accountLabel] });
+          } else if (coverageStrategy === "balanced") {
+            warnings.push(message);
+          }
+        }
+      }
+    }
+    function validateImportSchedule(input, explicitConstraints) {
+      const constraints = explicitConstraints === void 0 ? loadConstraints() : normalizeConstraints(explicitConstraints);
+      const violations = [];
+      const warnings = [];
+      if (!Array.isArray(input?.schedule) || input.schedule.length === 0) {
+        throw createInputError("schedule \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4", [
+          { rule: "format", message: "schedule \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4", items: [] }
+        ]);
+      }
+      const reservations = normalizeExistingReservations(input.existingReservations);
+      const coverageStrategy = normalizeCoverageStrategy(input.coverageStrategy);
+      const allowPartialSchedule = input.allowPartialSchedule === true;
+      const noteFolderInfo = expandNoteFolders(input.noteFolders);
+      const resolveContext = {
+        topicKeyByNoteKey: buildTopicKeyIndex(input.currentItems),
+        storeGroupByAccount: buildStoreGroupIndex(input.accountGroups)
+      };
+      const items = normalizeScheduleItems(input.schedule, resolveContext, violations);
+      if (input.allowTemplateReuseAcrossTopics !== void 0 && typeof input.allowTemplateReuseAcrossTopics !== "boolean") {
+        throw createInputError("allowTemplateReuseAcrossTopics \u5FC5\u987B\u662F\u5E03\u5C14\u503C");
+      }
+      const allowTemplateReuseAcrossTopics = validateTemplateReuseAssignments(input, items);
+      checkMinInterval(items, reservations, constraints.minSameAccountIntervalMinutes, violations);
+      checkDuplicateMinute(items, reservations, violations);
+      checkDuplicateNoteKey(items, violations);
+      checkDuplicateTemplate(items, violations, allowTemplateReuseAcrossTopics);
+      const topicScopedReservations = reservations.filter((reservation) => reservation.scope === "topic");
+      const approvals = [];
+      checkTopicSpacing(
+        items,
+        topicScopedReservations,
+        constraints.minCrossStoreTopicIntervalMinutes,
+        violations,
+        approvals
+      );
+      const topicVolumeStats = [];
+      checkTopicVolume(items, topicScopedReservations, constraints, warnings, topicVolumeStats);
+      checkNoteFolderCoverage(items, noteFolderInfo, allowPartialSchedule, violations);
+      const topicsUniverse = new Set(
+        (noteFolderInfo ? noteFolderInfo.topics : items.map((item) => item.topicKey)).map(normalizeGroupKey)
+      );
+      checkCoverageStrategy(items, coverageStrategy, topicsUniverse, violations, warnings);
+      if (violations.length > 0) {
+        const message = `\u6392\u671F\u6821\u9A8C\u672A\u901A\u8FC7\uFF08\u5171 ${violations.length} \u9879\uFF09\uFF1A${violations.map((v) => v.message).join("\uFF1B")}`;
+        throw createInputError(message, violations);
+      }
+      return {
+        ok: true,
+        schedule: input.schedule,
+        // approvals：规则 B（同店铺同主题跨账号）命中的条目，不是违规，需要人工审批放行。
+        // topicVolume：规则 C（7 天窗口告警，已并入 stats.warnings）+ 规则 D（30 天窗口纯统计）的明细。
+        approvals,
+        topicVolume: topicVolumeStats,
+        stats: {
+          scheduledCount: input.schedule.length,
+          coverageStrategy,
+          warnings,
+          topicVolumeWindowDays: constraints.topicVolumeWindowDays,
+          topicVolumeLongWindowDays: constraints.topicVolumeLongWindowDays
+        },
+        constraints: {
+          minSameAccountIntervalMinutes: constraints.minSameAccountIntervalMinutes,
+          minCrossStoreTopicIntervalMinutes: constraints.minCrossStoreTopicIntervalMinutes,
+          topicVolumeWindowDays: constraints.topicVolumeWindowDays,
+          topicVolumeMaxCount: constraints.topicVolumeMaxCount,
+          topicVolumeLongWindowDays: constraints.topicVolumeLongWindowDays,
+          // 无条件为 true：分钟唯一已是不可关闭的硬约束，这里只是保持返回契约不变。
+          uniqueMinuteAcrossBatch: true,
+          seed: String(input.seed || "")
+        }
+      };
+    }
+    module2.exports = { validateImportSchedule };
+  }
+});
 
 // scripts/zhifa-integration-config.cjs
 var require_zhifa_integration_config = __commonJS({
@@ -16097,357 +17256,6 @@ var require_async_utils = __commonJS({
   }
 });
 
-// ../zhifa/src/import-preparation.js
-var require_import_preparation = __commonJS({
-  "../zhifa/src/import-preparation.js"(exports2, module2) {
-    var fs = require("fs");
-    var path = require("path");
-    function parseAttachmentSortKey(name) {
-      const normalizedName = String(name || "").trim().replace(/（/g, "(").replace(/）/g, ")");
-      const paren = normalizedName.match(/^\(\s*(\d+)\s*\)(?:\.[^.]+)?$/);
-      if (paren) return [Number(paren[1]), -1];
-      const m = normalizedName.match(/^(\d+)(?:[.\-_](\d+)|\s*\((\d+)\))?(?:\.[^.]+)?$/);
-      if (!m) return null;
-      const main = Number(m[1]);
-      const sub = m[2] != null ? Number(m[2]) : m[3] != null ? Number(m[3]) : -1;
-      return [main, sub];
-    }
-    function orderByUniformTemplate(items) {
-      if (items.length < 2) return null;
-      let template = null;
-      const keyed = [];
-      for (const item of items) {
-        const name = path.basename(String(item.att.name || "")).trim().replace(/（/g, "(").replace(/）/g, ")");
-        const m = name.match(/^(.*?)(\d+)(\D*)$/);
-        if (!m) return null;
-        const shape = `${m[1]}\0${m[3].toLowerCase()}`;
-        if (template === null) template = shape;
-        else if (template !== shape) return null;
-        keyed.push({ ...item, num: Number(m[2]) });
-      }
-      return keyed.sort((a, b) => a.num - b.num || a.index - b.index);
-    }
-    var IMPORT_RANDOM_PREFIX_RE = /^[0-9a-f]{12}_(?=.)/;
-    function attachmentSortName(att) {
-      return path.basename(String(att.name || "")).replace(IMPORT_RANDOM_PREFIX_RE, "");
-    }
-    function orderAttachmentsForDownload(attachments = []) {
-      const indexed = [...attachments].map((att, index) => ({
-        att: { ...att, name: attachmentSortName(att) },
-        original: att,
-        index
-      }));
-      const uniform = orderByUniformTemplate(indexed);
-      if (uniform) return uniform.map((item) => item.original);
-      return indexed.sort((left, right) => {
-        const leftName = left.att.name;
-        const rightName = right.att.name;
-        const leftKey = parseAttachmentSortKey(leftName);
-        const rightKey = parseAttachmentSortKey(rightName);
-        if (leftKey && rightKey) {
-          const cmp = leftKey[0] - rightKey[0];
-          if (cmp !== 0) return cmp;
-          return leftKey[1] - rightKey[1] || left.index - right.index;
-        }
-        if (leftKey) return -1;
-        if (rightKey) return 1;
-        return left.index - right.index;
-      }).map((item) => item.original);
-    }
-    function scanImportFolder(folderPath) {
-      if (typeof folderPath !== "string" || !folderPath || !fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
-        const error = new Error("\u76EE\u5F55\u4E0D\u5B58\u5728: " + folderPath);
-        error.statusCode = 400;
-        error.code = "invalid_import_root";
-        throw error;
-      }
-      const realRoot = fs.realpathSync(folderPath);
-      function assertWithinRoot(targetPath) {
-        const relative = path.relative(realRoot, fs.realpathSync(targetPath));
-        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
-          const error = new Error("\u7D20\u6750\u8DEF\u5F84\u8D85\u51FA\u626B\u63CF\u76EE\u5F55: " + targetPath);
-          error.statusCode = 403;
-          error.code = "import_path_outside_root";
-          throw error;
-        }
-      }
-      function readEntries(dirPath, options) {
-        assertWithinRoot(dirPath);
-        return fs.readdirSync(dirPath, options);
-      }
-      function readMediaStat(filePath) {
-        assertWithinRoot(filePath);
-        return fs.statSync(filePath);
-      }
-      const imageExtensions = /* @__PURE__ */ new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
-      const videoExtensions = /* @__PURE__ */ new Set([".mp4", ".mov", ".avi", ".mkv"]);
-      function compareEntryNames(a, b) {
-        const ka = parseAttachmentSortKey(a);
-        const kb = parseAttachmentSortKey(b);
-        if (ka && kb) {
-          return ka[0] - kb[0] || ka[1] - kb[1];
-        }
-        if (ka) return -1;
-        if (kb) return 1;
-        return a.localeCompare(b, "zh-CN", { numeric: true });
-      }
-      function collectImagesFromDir(dirPath, extraDepth) {
-        const entries = readEntries(dirPath, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).sort((a, b) => compareEntryNames(a.name, b.name));
-        const images = [];
-        const videos = [];
-        for (const entry of entries) {
-          const p = path.join(dirPath, entry.name);
-          if (entry.isFile()) {
-            const ext = path.extname(entry.name).toLowerCase();
-            if (imageExtensions.has(ext)) {
-              images.push({ name: entry.name, path: p, size: readMediaStat(p).size });
-            } else if (videoExtensions.has(ext)) {
-              videos.push({ name: entry.name, path: p, size: readMediaStat(p).size });
-            }
-          } else if (entry.isDirectory() && extraDepth > 0) {
-            const sub = collectImagesFromDir(p, extraDepth - 1);
-            images.push(...sub.images);
-            videos.push(...sub.videos);
-          }
-        }
-        return { images, videos, hasVideo: videos.length > 0 };
-      }
-      function isLeafNoteDir(dirPath, allowedImageExtensions) {
-        const entries = readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith("."));
-        return entries.some((entry) => entry.isFile() && allowedImageExtensions.has(path.extname(entry.name).toLowerCase()));
-      }
-      function hasMediaWithinNoteDepth(dirPath) {
-        const collected = collectImagesFromDir(dirPath, 1);
-        return collected.images.length > 0 || collected.videos.length > 0;
-      }
-      function getValidNoteSubfolders(dirPath) {
-        return readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isDirectory()).filter((entry) => hasMediaWithinNoteDepth(path.join(dirPath, entry.name))).sort((a, b) => compareEntryNames(a.name, b.name));
-      }
-      function isCoverName(fileName) {
-        const parsed = path.parse(fileName);
-        const base = parsed.name.toLowerCase().replace(/（/g, "(").replace(/）/g, ")").trim();
-        return base === "0" || base === "cover" || base === "\u5C01\u9762" || /^0(?:\(\d+\)|\.\d+)$/.test(base);
-      }
-      function coverNamePriority(fileName) {
-        const base = path.parse(fileName).name.toLowerCase().replace(/（/g, "(").replace(/）/g, ")").trim();
-        if (base === "0") return 0;
-        if (base === "cover") return 1;
-        if (base === "\u5C01\u9762") return 2;
-        if (/^0(?:\(\d+\)|\.\d+)$/.test(base)) return 3;
-        return 99;
-      }
-      function collectDirectCoverCandidates(dirPath) {
-        return readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isFile()).filter((entry) => imageExtensions.has(path.extname(entry.name).toLowerCase()) && isCoverName(entry.name)).sort((a, b) => coverNamePriority(a.name) - coverNamePriority(b.name) || compareEntryNames(a.name, b.name)).map((entry) => {
-          const p = path.join(dirPath, entry.name);
-          return { name: entry.name, path: p, size: readMediaStat(p).size };
-        });
-      }
-      function noteHasOwnCover(images) {
-        return Array.isArray(images) && images.some((image) => image && isCoverName(image.name));
-      }
-      function prioritizeNoteImages(images) {
-        if (!Array.isArray(images) || images.length <= 1) return images;
-        return images.slice().sort((a, b) => {
-          const aCover = a && isCoverName(a.name);
-          const bCover = b && isCoverName(b.name);
-          if (aCover && bCover) return coverNamePriority(a.name) - coverNamePriority(b.name);
-          if (aCover) return -1;
-          if (bCover) return 1;
-          return 0;
-        });
-      }
-      function hasDirectNonCoverMedia(dirPath) {
-        const entries = readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isFile());
-        return entries.some((entry) => {
-          const ext = path.extname(entry.name).toLowerCase();
-          if (videoExtensions.has(ext)) return true;
-          return imageExtensions.has(ext) && !isCoverName(entry.name);
-        });
-      }
-      function isNumericEntryName(entryName) {
-        const base = path.parse(entryName).name;
-        return /^\d+([.(]\d+\)?)?$/.test(base);
-      }
-      function looksLikePptNoteFolderSet(entries) {
-        if (!Array.isArray(entries) || entries.length === 0) return false;
-        return entries.every((entry) => isNumericEntryName(entry.name));
-      }
-      function hasDirectMedia(dirPath) {
-        const entries = readEntries(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isFile());
-        return entries.some((entry) => {
-          const ext = path.extname(entry.name).toLowerCase();
-          return imageExtensions.has(ext) || videoExtensions.has(ext);
-        });
-      }
-      function describeRelativePath(targetPath) {
-        return path.relative(folderPath, targetPath).split(path.sep).join("/");
-      }
-      function createImportScanError(message, statusCode, code, details = {}) {
-        const error = new Error(message);
-        error.statusCode = statusCode;
-        error.code = code;
-        error.details = details;
-        return error;
-      }
-      function buildNote({
-        contentGroup,
-        topicName,
-        noteEntry,
-        noteFolderPath,
-        pptTopic = "",
-        sharedCover = null,
-        sharedCoverWarnings = []
-      }) {
-        const { images: rawImages, videos, hasVideo } = collectImagesFromDir(noteFolderPath, 1);
-        const ownImages = prioritizeNoteImages(rawImages);
-        const images = sharedCover && !noteHasOwnCover(ownImages) ? [sharedCover, ...ownImages] : ownImages;
-        const noteTitle = noteEntry.name;
-        const noteKey = pptTopic ? `${contentGroup}/${pptTopic}/${noteTitle}` : `${topicName}/${noteTitle}`;
-        return {
-          noteKey,
-          folderName: noteTitle,
-          folderPath: noteFolderPath,
-          images,
-          imageCount: images.length,
-          videos,
-          videoCount: videos.length,
-          firstImagePath: images[0]?.path || "",
-          hasVideo,
-          warnings: [...sharedCoverWarnings],
-          contentGroup,
-          accountGroup: contentGroup,
-          pptTopic,
-          noteTitle
-        };
-      }
-      function detectScanMode(rootPath, firstLevelDirs2, allowedImageExtensions) {
-        if (firstLevelDirs2.length === 0) return "multi";
-        const leafDirCount = firstLevelDirs2.reduce((count, entry) => {
-          const dirPath = path.join(rootPath, entry.name);
-          return count + (isLeafNoteDir(dirPath, allowedImageExtensions) ? 1 : 0);
-        }, 0);
-        return leafDirCount / firstLevelDirs2.length >= 0.8 ? "single" : "multi";
-      }
-      const firstLevelDirs = readEntries(folderPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && entry.isDirectory()).sort((a, b) => compareEntryNames(a.name, b.name));
-      const scanMode = detectScanMode(folderPath, firstLevelDirs, imageExtensions);
-      let result;
-      if (scanMode === "single") {
-        const topicName = path.basename(folderPath);
-        const notes = firstLevelDirs.map((noteEntry) => {
-          const noteFolderPath = path.join(folderPath, noteEntry.name);
-          const { images, videos, hasVideo } = collectImagesFromDir(noteFolderPath, 1);
-          return {
-            noteKey: `${topicName}/${noteEntry.name}`,
-            folderName: noteEntry.name,
-            folderPath: noteFolderPath,
-            images,
-            imageCount: images.length,
-            videos,
-            videoCount: videos.length,
-            firstImagePath: images[0]?.path || "",
-            hasVideo,
-            warnings: [],
-            contentGroup: topicName,
-            accountGroup: topicName,
-            pptTopic: "",
-            noteTitle: noteEntry.name
-          };
-        });
-        result = [{
-          topic: topicName,
-          contentGroup: topicName,
-          accountGroup: topicName,
-          path: folderPath,
-          notes,
-          scanMode
-        }];
-      } else {
-        result = firstLevelDirs.map((topicEntry) => {
-          const topicPath = path.join(folderPath, topicEntry.name);
-          const topicChildren = readEntries(topicPath, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).sort((a, b) => compareEntryNames(a.name, b.name));
-          const noteFolders = topicChildren.filter((e) => e.isDirectory());
-          const directImages = topicChildren.filter((e) => e.isFile() && imageExtensions.has(path.extname(e.name).toLowerCase())).map((e) => {
-            const p = path.join(topicPath, e.name);
-            return { name: e.name, path: p, size: readMediaStat(p).size };
-          });
-          let notes;
-          if (noteFolders.length > 0) {
-            notes = [];
-            for (const entry of noteFolders) {
-              const entryPath = path.join(topicPath, entry.name);
-              const childNoteFolders = getValidNoteSubfolders(entryPath);
-              const sharedCoverCandidates = collectDirectCoverCandidates(entryPath);
-              const hasChildNotes = childNoteFolders.length > 0;
-              const hasRootDirectMedia = hasDirectMedia(entryPath);
-              const hasRootDirectContent = hasDirectNonCoverMedia(entryPath);
-              if (hasChildNotes && hasRootDirectContent) {
-                const relativePath = describeRelativePath(entryPath);
-                throw createImportScanError(
-                  `\u68C0\u6D4B\u5230\u6DF7\u5408\u7ED3\u6784\uFF1A${relativePath}\u3002\u8BE5\u76EE\u5F55\u6839\u90E8\u6709\u56FE\u7247\u6216\u89C6\u9891\uFF0C\u540C\u65F6\u4E0B\u7EA7\u5B50\u6587\u4EF6\u5939\u4E5F\u6709\u7D20\u6750\u3002\u8BF7\u786E\u8BA4\uFF1A\u6839\u90E8\u7D20\u6750\u662F\u5426\u4E5F\u7B97\u4E00\u7BC7\u7B14\u8BB0\uFF0C\u8FD8\u662F\u53EA\u53D1\u5E03\u4E0B\u7EA7\u5B50\u6587\u4EF6\u5939\uFF1F`,
-                  400,
-                  "mixed_import_structure",
-                  {
-                    path: entryPath,
-                    relativePath
-                  }
-                );
-              }
-              const looksLikePptTopic = hasChildNotes && (sharedCoverCandidates.length > 0 || hasRootDirectMedia || !isNumericEntryName(entry.name) && looksLikePptNoteFolderSet(childNoteFolders) || childNoteFolders.length >= 2);
-              if (looksLikePptTopic) {
-                const sharedCover = sharedCoverCandidates[0] || null;
-                const sharedCoverWarnings = sharedCoverCandidates.length > 1 ? [`\u5171\u4EAB\u5C01\u9762\u5019\u9009\u8D85\u8FC7 1 \u4E2A\uFF1A${sharedCoverCandidates.map((item) => item.name).join("\u3001")}\uFF0C\u5DF2\u5148\u4F7F\u7528 ${sharedCover.name}`] : [];
-                for (const childNoteEntry of childNoteFolders) {
-                  notes.push(buildNote({
-                    contentGroup: topicEntry.name,
-                    topicName: topicEntry.name,
-                    noteEntry: childNoteEntry,
-                    noteFolderPath: path.join(entryPath, childNoteEntry.name),
-                    pptTopic: entry.name,
-                    sharedCover,
-                    sharedCoverWarnings
-                  }));
-                }
-              } else {
-                notes.push(buildNote({
-                  contentGroup: topicEntry.name,
-                  topicName: topicEntry.name,
-                  noteEntry: entry,
-                  noteFolderPath: entryPath
-                }));
-              }
-            }
-          } else {
-            const directVideos = topicChildren.filter((e) => e.isFile() && videoExtensions.has(path.extname(e.name).toLowerCase())).map((e) => {
-              const p = path.join(topicPath, e.name);
-              return { name: e.name, path: p, size: readMediaStat(p).size };
-            });
-            const hasVideo = directVideos.length > 0;
-            notes = directImages.length > 0 || directVideos.length > 0 ? [{
-              noteKey: `${topicEntry.name}/${topicEntry.name}`,
-              folderName: topicEntry.name,
-              folderPath: topicPath,
-              images: directImages,
-              imageCount: directImages.length,
-              videos: directVideos,
-              videoCount: directVideos.length,
-              firstImagePath: directImages[0]?.path || "",
-              hasVideo,
-              warnings: [],
-              contentGroup: topicEntry.name,
-              accountGroup: topicEntry.name,
-              pptTopic: "",
-              noteTitle: topicEntry.name
-            }] : [];
-          }
-          return { topic: topicEntry.name, contentGroup: topicEntry.name, accountGroup: topicEntry.name, notes, scanMode };
-        });
-      }
-      return result;
-    }
-    module2.exports = { scanImportFolder, parseAttachmentSortKey, orderAttachmentsForDownload };
-  }
-});
-
 // ../zhifa/src/feishu.js
 var require_feishu = __commonJS({
   "../zhifa/src/feishu.js"(exports2, module2) {
@@ -17528,196 +18336,6 @@ var require_feishu = __commonJS({
     module2.exports.filterFieldsForPlatform = filterFieldsForPlatform;
     module2.exports.COMMON_FEISHU_FIELDS = COMMON_FEISHU_FIELDS;
     module2.exports.PLATFORM_ONLY_FEISHU_FIELDS = PLATFORM_ONLY_FEISHU_FIELDS;
-  }
-});
-
-// ../zhifa/src/publish-guard.js
-var require_publish_guard = __commonJS({
-  "../zhifa/src/publish-guard.js"(exports2, module2) {
-    var MIN_SAME_ACCOUNT_INTERVAL_MINUTES = 360;
-    var MIN_SAME_ACCOUNT_INTERVAL_MS = MIN_SAME_ACCOUNT_INTERVAL_MINUTES * 60 * 1e3;
-    var PLATFORM_ALIASES = /* @__PURE__ */ new Map([
-      ["xiaohongshu", "xiaohongshu"],
-      ["xiaohongshuaccount", "xiaohongshu"],
-      ["\u5C0F\u7EA2\u4E66", "xiaohongshu"],
-      ["douyin", "douyin"],
-      ["douyinaccount", "douyin"],
-      ["\u6296\u97F3", "douyin"]
-    ]);
-    function toIsoString(value) {
-      if (value === null || value === void 0) return null;
-      const date = value instanceof Date ? value : new Date(value);
-      if (Number.isNaN(date.getTime())) return null;
-      return date.toISOString();
-    }
-    function normalizePublishedEntry(value, now = Date.now()) {
-      if (!value) return null;
-      if (value === true) {
-        return {
-          submittedAt: toIsoString(now),
-          observedPublishedAt: null
-        };
-      }
-      if (typeof value !== "object" || Array.isArray(value)) {
-        return null;
-      }
-      const submittedAt = toIsoString(
-        value.submittedAt || value.lastSubmittedAt || value.createdAt || now
-      );
-      return {
-        submittedAt,
-        observedPublishedAt: toIsoString(
-          value.observedPublishedAt || value.publishedAt || value.lastPublishedAt || null
-        )
-      };
-    }
-    function createSubmittedEntry(now = Date.now()) {
-      return {
-        submittedAt: toIsoString(now),
-        observedPublishedAt: null
-      };
-    }
-    function markEntryObservedPublished(entry, now = Date.now()) {
-      const normalized = normalizePublishedEntry(entry, now) || createSubmittedEntry(now);
-      return {
-        ...normalized,
-        observedPublishedAt: toIsoString(now)
-      };
-    }
-    function shouldKeepEntryForPendingStatus(entry, now = Date.now(), guardMs = 2 * 60 * 1e3) {
-      const normalized = normalizePublishedEntry(entry, now);
-      if (!normalized) return false;
-      if (normalized.observedPublishedAt) return false;
-      const submittedAt = Date.parse(normalized.submittedAt || "");
-      if (!Number.isFinite(submittedAt)) return false;
-      return now - submittedAt < guardMs;
-    }
-    function normalizePlatformKey(platform) {
-      const key = String(platform || "").trim().toLowerCase();
-      return PLATFORM_ALIASES.get(key) || key;
-    }
-    function getPlatformLabel(platform) {
-      const key = normalizePlatformKey(platform);
-      if (key === "xiaohongshu") return "\u5C0F\u7EA2\u4E66";
-      if (key === "douyin") return "\u6296\u97F3";
-      return String(platform || "").trim();
-    }
-    function parsePublishTimestamp(value) {
-      if (value instanceof Date) {
-        const ts2 = value.getTime();
-        return Number.isFinite(ts2) ? ts2 : null;
-      }
-      if (typeof value === "number") return Number.isFinite(value) ? value : null;
-      const text = String(value || "").trim();
-      if (!text) return null;
-      const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?$/.test(text) ? text.replace(" ", "T") : text;
-      const ts = new Date(normalized).getTime();
-      return Number.isFinite(ts) ? ts : null;
-    }
-    function getRecordPlatformAccounts(record, options = {}) {
-      const pendingOnly = options.pendingOnly === true;
-      const isPending = typeof options.isPending === "function" ? options.isPending : (status) => status === "\u5F85\u53D1\u5E03";
-      const accounts = [];
-      const xhsAccount = String(record?.xiaohongshuAccount || "").trim();
-      if (xhsAccount && (!pendingOnly || isPending(record?.xiaohongshuStatus))) {
-        accounts.push({ platform: "xiaohongshu", platformLabel: "\u5C0F\u7EA2\u4E66", account: xhsAccount });
-      }
-      const douyinAccount = String(record?.douyinAccount || "").trim();
-      if (douyinAccount && (!pendingOnly || isPending(record?.douyinStatus))) {
-        accounts.push({ platform: "douyin", platformLabel: "\u6296\u97F3", account: douyinAccount });
-      }
-      return accounts;
-    }
-    function buildSameAccountKey(platform, account) {
-      return `${normalizePlatformKey(platform)}:${String(account || "").trim()}`;
-    }
-    function findSameAccountIntervalViolations(entries, options = {}) {
-      const minIntervalMs = Math.max(
-        MIN_SAME_ACCOUNT_INTERVAL_MS,
-        Number(options.minIntervalMs) || 0
-      );
-      const getTime = options.getTime || ((entry) => entry.publishTime);
-      const getPlatformAccounts = options.getPlatformAccounts || ((entry) => [{
-        platform: entry.platform,
-        platformLabel: getPlatformLabel(entry.platform),
-        account: entry.account
-      }]);
-      const getLabel = options.getLabel || ((entry) => entry.noteKey || entry.recordId || entry.title || "unknown");
-      const groups = /* @__PURE__ */ new Map();
-      const violations = [];
-      for (const entry of Array.isArray(entries) ? entries : []) {
-        const rawTime = getTime(entry);
-        const platformAccounts = getPlatformAccounts(entry).filter((item) => item?.account);
-        if (rawTime === null || rawTime === void 0 || String(rawTime).trim() === "") {
-          continue;
-        }
-        const ts = parsePublishTimestamp(rawTime);
-        if (ts === null && platformAccounts.length > 0) {
-          for (const item of platformAccounts) {
-            violations.push({
-              type: "invalid_time",
-              platform: normalizePlatformKey(item.platform),
-              platformLabel: item.platformLabel || getPlatformLabel(item.platform),
-              account: item.account,
-              label: getLabel(entry)
-            });
-          }
-          continue;
-        }
-        for (const item of platformAccounts) {
-          const key = buildSameAccountKey(item.platform, item.account);
-          if (!groups.has(key)) groups.set(key, []);
-          groups.get(key).push({
-            ts,
-            label: getLabel(entry),
-            platform: normalizePlatformKey(item.platform),
-            platformLabel: item.platformLabel || getPlatformLabel(item.platform),
-            account: item.account
-          });
-        }
-      }
-      for (const items of groups.values()) {
-        items.sort((a, b) => a.ts - b.ts);
-        for (const [prev, next] of items.slice(1).map((item, index) => [items[index], item])) {
-          const gapMs = next.ts - prev.ts;
-          if (gapMs < minIntervalMs) {
-            violations.push({
-              type: "too_close",
-              platform: next.platform,
-              platformLabel: next.platformLabel,
-              account: next.account,
-              previousLabel: prev.label,
-              nextLabel: next.label,
-              previousTime: prev.ts,
-              nextTime: next.ts,
-              gapMs,
-              minIntervalMs
-            });
-          }
-        }
-      }
-      return violations;
-    }
-    function canUseSameAccountSlot(lastTimestamp, nextTimestamp, minIntervalMs = MIN_SAME_ACCOUNT_INTERVAL_MS) {
-      if (lastTimestamp === null || lastTimestamp === void 0) return true;
-      if (!Number.isFinite(lastTimestamp) || !Number.isFinite(nextTimestamp)) return false;
-      return nextTimestamp - lastTimestamp >= Math.max(0, Number(minIntervalMs) || 0);
-    }
-    module2.exports = {
-      normalizePublishedEntry,
-      createSubmittedEntry,
-      markEntryObservedPublished,
-      shouldKeepEntryForPendingStatus,
-      MIN_SAME_ACCOUNT_INTERVAL_MINUTES,
-      MIN_SAME_ACCOUNT_INTERVAL_MS,
-      normalizePlatformKey,
-      getPlatformLabel,
-      parsePublishTimestamp,
-      getRecordPlatformAccounts,
-      buildSameAccountKey,
-      findSameAccountIntervalViolations,
-      canUseSameAccountSlot
-    };
   }
 });
 
@@ -18864,624 +19482,6 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
     };
     loadPublishedLedger();
     loadPublishHistory();
-  }
-});
-
-// ../zhifa/src/schedule-constraints.json
-var require_schedule_constraints = __commonJS({
-  "../zhifa/src/schedule-constraints.json"(exports2, module2) {
-    module2.exports = {
-      minSameAccountIntervalMinutes: 361,
-      uniqueMinuteAcrossBatch: true,
-      minCrossStoreTopicIntervalMinutes: 2880,
-      topicVolumeWindowDays: 7,
-      topicVolumeMaxCount: 10,
-      topicVolumeLongWindowDays: 30
-    };
-  }
-});
-
-// ../zhifa/src/scheduler-allocator.js
-var require_scheduler_allocator = __commonJS({
-  "../zhifa/src/scheduler-allocator.js"(exports2, module2) {
-    var fs = require("fs");
-    var path = require("path");
-    var { parsePublishTimestamp } = require_publish_guard();
-    var SUPPORTED_PLATFORMS = /* @__PURE__ */ new Set(["xiaohongshu", "douyin"]);
-    var EXACT_MINUTE_PATTERN = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/;
-    var BEIJING_MINUTE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::00)?\+08:00$/;
-    function normalizeAccountName(value) {
-      return String(value ?? "").trim().toLowerCase();
-    }
-    function normalizeGroupKey(value) {
-      return String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
-    }
-    function createInputError(message, violations) {
-      const error = new Error(message);
-      error.statusCode = 400;
-      if (violations) error.violations = violations;
-      return error;
-    }
-    function readPositiveNumber(parsed, field) {
-      const value = Number(parsed[field]);
-      if (!Number.isFinite(value) || value <= 0) {
-        throw new Error(`schedule-constraints.json \u4E2D ${field} \u65E0\u6548: ${parsed[field]}`);
-      }
-      return value;
-    }
-    function normalizeConstraints(parsed) {
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("schedule-constraints.json \u7EA6\u675F\u5FC5\u987B\u662F\u5BF9\u8C61");
-      }
-      const minutes = readPositiveNumber(parsed, "minSameAccountIntervalMinutes");
-      const crossStoreTopicIntervalMinutes = readPositiveNumber(parsed, "minCrossStoreTopicIntervalMinutes");
-      const topicVolumeWindowDays = readPositiveNumber(parsed, "topicVolumeWindowDays");
-      const topicVolumeMaxCount = readPositiveNumber(parsed, "topicVolumeMaxCount");
-      const topicVolumeLongWindowDays = readPositiveNumber(parsed, "topicVolumeLongWindowDays");
-      return {
-        minSameAccountIntervalMinutes: minutes,
-        minCrossStoreTopicIntervalMinutes: crossStoreTopicIntervalMinutes,
-        topicVolumeWindowDays,
-        topicVolumeMaxCount,
-        topicVolumeLongWindowDays
-      };
-    }
-    var _constraintsCache = null;
-    function loadConstraints() {
-      if (!_constraintsCache) {
-        _constraintsCache = normalizeConstraints(require_schedule_constraints());
-      }
-      return _constraintsCache;
-    }
-    function normalizeCoverageStrategy(value) {
-      const raw = String(value || "").trim() || "minimum";
-      const aliases = /* @__PURE__ */ new Map([
-        ["strict", "strict"],
-        ["\u4E25\u683C\u8986\u76D6", "strict"],
-        ["balanced", "balanced"],
-        ["\u5C3D\u91CF\u8986\u76D6", "balanced"],
-        ["minimum", "minimum"],
-        ["\u53EA\u4FDD\u5E95\u53D1\u5E03", "minimum"]
-      ]);
-      const normalized = aliases.get(raw);
-      if (!normalized) {
-        throw createInputError("coverageStrategy \u4EC5\u652F\u6301 strict/\u4E25\u683C\u8986\u76D6\u3001balanced/\u5C3D\u91CF\u8986\u76D6\u3001minimum/\u53EA\u4FDD\u5E95\u53D1\u5E03");
-      }
-      return normalized;
-    }
-    function parseStrictTimestamp(value) {
-      const text = String(value || "").trim();
-      const explicit = text.match(BEIJING_MINUTE_PATTERN);
-      if (explicit) {
-        const timestamp = Date.parse(text.replace(" ", "T"));
-        if (!Number.isFinite(timestamp)) return null;
-        const calendar = new Date(timestamp + 8 * 60 * 60 * 1e3);
-        if (calendar.getUTCFullYear() !== Number(explicit[1]) || calendar.getUTCMonth() + 1 !== Number(explicit[2]) || calendar.getUTCDate() !== Number(explicit[3]) || calendar.getUTCHours() !== Number(explicit[4]) || calendar.getUTCMinutes() !== Number(explicit[5])) return null;
-        return timestamp;
-      }
-      const dateMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
-      if (dateMatch) {
-        const year = Number(dateMatch[1]);
-        const month = Number(dateMatch[2]);
-        const day = Number(dateMatch[3]);
-        const calendarDate = new Date(year, month - 1, day);
-        if (calendarDate.getFullYear() !== year || calendarDate.getMonth() !== month - 1 || calendarDate.getDate() !== day) {
-          return null;
-        }
-        if (dateMatch[4] !== void 0) {
-          const hour = Number(dateMatch[4]);
-          const minute = Number(dateMatch[5]);
-          if (hour > 23 || minute > 59) return null;
-        }
-      }
-      return parsePublishTimestamp(value);
-    }
-    function formatMinute(timestamp, rawPublishTime) {
-      if (BEIJING_MINUTE_PATTERN.test(String(rawPublishTime || "").trim())) {
-        return new Date(timestamp + 8 * 60 * 60 * 1e3).toISOString().slice(0, 16).replace("T", " ");
-      }
-      const date = new Date(timestamp);
-      const pad = (value) => String(value).padStart(2, "0");
-      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-    }
-    var RESERVATION_SCOPES = /* @__PURE__ */ new Set(["topic", "time"]);
-    function normalizeExistingReservations(value) {
-      if (value === void 0) return [];
-      if (!Array.isArray(value)) throw createInputError("existingReservations \u5FC5\u987B\u662F\u6570\u7EC4");
-      const normalized = value.map((item) => {
-        const platform = String(item?.platform || "").trim();
-        const account = String(item?.account || "").trim();
-        const timestamp = parseStrictTimestamp(item?.publishTime);
-        if (!SUPPORTED_PLATFORMS.has(platform) || !account || timestamp === null) {
-          throw createInputError("\u5DF2\u6709\u6392\u671F\u8BB0\u5F55\u7F3A\u5C11\u5408\u6CD5 platform\u3001account \u6216 publishTime");
-        }
-        const scope = String(item?.scope || "topic").trim() || "topic";
-        if (!RESERVATION_SCOPES.has(scope)) {
-          throw createInputError(`\u5DF2\u6709\u6392\u671F\u8BB0\u5F55\u7684 scope \u53EA\u80FD\u662F topic \u6216 time\uFF0C\u5B9E\u9645\u4E3A "${item?.scope}"`);
-        }
-        const topicKey = String(item?.topicKey || "").trim();
-        const storeGroup = String(item?.storeGroup || "").trim();
-        return {
-          platform,
-          account,
-          scope,
-          accountKey: `${platform}:${normalizeAccountName(account)}`,
-          accountLabel: `${platform}:${account}`,
-          timestamp,
-          minute: formatMinute(timestamp, item.publishTime),
-          topicKey,
-          topicGroupKey: normalizeGroupKey(topicKey),
-          storeGroup,
-          storeGroupKey: normalizeGroupKey(storeGroup),
-          storeGroupKnown: item?.storeGroupKnown !== false,
-          constraintKind: String(item?.constraintKind || ""),
-          label: `\u65E2\u6709\u6392\u671F:${platform}:${account}@${formatMinute(timestamp, item.publishTime)}`
-        };
-      });
-      const deduped = /* @__PURE__ */ new Map();
-      for (const reservation of normalized) {
-        const key = `${reservation.accountKey} ${Math.floor(reservation.timestamp / 6e4)}`;
-        const existing = deduped.get(key);
-        if (!existing || existing.scope !== "topic" && reservation.scope === "topic") {
-          deduped.set(key, reservation);
-        }
-      }
-      return [...deduped.values()];
-    }
-    function normalizeStringArray(value) {
-      if (!Array.isArray(value)) return null;
-      return value.map((item) => String(item || "").trim()).filter(Boolean);
-    }
-    function expandNoteFolders(noteFolders) {
-      if (noteFolders === void 0) return null;
-      if (!Array.isArray(noteFolders) || noteFolders.length === 0) {
-        throw createInputError("noteFolders \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4");
-      }
-      const noteKeys = /* @__PURE__ */ new Set();
-      const topics = [];
-      const seenTopics = /* @__PURE__ */ new Set();
-      for (const folder of noteFolders) {
-        const topic = String(folder?.topic || "").trim();
-        if (!topic) throw createInputError("noteFolders \u4E2D\u5B58\u5728\u7A7A topic");
-        const templates = normalizeStringArray(folder.templates);
-        if (templates === null) throw createInputError(`noteFolders[${topic}].templates \u5FC5\u987B\u662F\u6570\u7EC4`);
-        if (!seenTopics.has(topic)) {
-          seenTopics.add(topic);
-          topics.push(topic);
-        }
-        for (const template of templates) {
-          noteKeys.add(`${topic}/${template}`);
-        }
-      }
-      if (noteKeys.size === 0) throw createInputError("noteFolders \u4E2D\u6CA1\u6709\u53EF\u8C03\u5EA6\u6A21\u677F");
-      return { noteKeys, topics };
-    }
-    function parseNoteKey(noteKey) {
-      const text = String(noteKey || "");
-      const index = text.lastIndexOf("/");
-      if (index <= 0 || index === text.length - 1) return null;
-      const topic = text.slice(0, index).trim();
-      const template = text.slice(index + 1).trim();
-      if (!topic || !template) return null;
-      return { topic, template, compareKey: `${topic}/${template}` };
-    }
-    function buildStoreGroupIndex(accountGroups) {
-      const index = /* @__PURE__ */ new Map();
-      if (accountGroups && typeof accountGroups === "object" && !Array.isArray(accountGroups)) {
-        for (const [account, group] of Object.entries(accountGroups)) {
-          const key = normalizeAccountName(account);
-          const value = String(group ?? "").trim();
-          if (key && value) index.set(key, value);
-        }
-      }
-      return index;
-    }
-    function buildTopicKeyIndex(currentItems) {
-      const index = /* @__PURE__ */ new Map();
-      if (Array.isArray(currentItems)) {
-        for (const entry of currentItems) {
-          const parsed = parseNoteKey(entry?.noteKey);
-          const topicKey = String(entry?.topicKey ?? "").trim();
-          if (parsed && topicKey) index.set(parsed.compareKey, topicKey);
-        }
-      }
-      return index;
-    }
-    function normalizeScheduleItems(schedule, context, violations) {
-      const normalized = [];
-      schedule.forEach((raw, index) => {
-        const label = `schedule[${index}]`;
-        const platform = String(raw?.platform || "").trim();
-        const account = String(raw?.account || "").trim();
-        const noteKey = String(raw?.noteKey || "").trim();
-        const rawPublishTime = raw?.publishTime;
-        const problems = [];
-        if (!SUPPORTED_PLATFORMS.has(platform)) problems.push(`platform \u5FC5\u987B\u662F xiaohongshu \u6216 douyin\uFF0C\u5B9E\u9645\u4E3A "${raw?.platform}"`);
-        if (!account) problems.push("account \u4E0D\u80FD\u4E3A\u7A7A");
-        const timestamp = parseStrictTimestamp(rawPublishTime);
-        if (timestamp === null) {
-          problems.push(`publishTime \u65E0\u6CD5\u89E3\u6790: ${rawPublishTime}`);
-        } else if (!EXACT_MINUTE_PATTERN.test(String(rawPublishTime || "").trim()) && !BEIJING_MINUTE_PATTERN.test(String(rawPublishTime || "").trim())) {
-          problems.push(`publishTime \u5FC5\u987B\u662F\u5177\u4F53\u5230\u5206\u949F\u7684 "YYYY-MM-DD HH:MM" \u6216 "YYYY-MM-DDTHH:MM+08:00" \u683C\u5F0F\uFF0C\u5B9E\u9645\u4E3A "${rawPublishTime}"`);
-        }
-        const noteKeyInfo = parseNoteKey(noteKey);
-        if (!noteKeyInfo) problems.push(`noteKey \u683C\u5F0F\u5FC5\u987B\u4E3A "topic/template"\uFF0C\u5B9E\u9645\u4E3A "${noteKey}"`);
-        if (problems.length > 0) {
-          violations.push({ rule: "format", message: `${label}: ${problems.join("\uFF1B")}`, items: [label] });
-          return;
-        }
-        const resolvedTopicKey = context.topicKeyByNoteKey.get(noteKeyInfo.compareKey) || noteKeyInfo.topic;
-        const resolvedStoreGroup = context.storeGroupByAccount.get(normalizeAccountName(account)) || "";
-        normalized.push({
-          index,
-          label,
-          platform,
-          account,
-          accountKey: `${platform}:${normalizeAccountName(account)}`,
-          accountLabel: `${platform}:${account}`,
-          noteKey,
-          noteKeyCompare: noteKeyInfo.compareKey,
-          topic: noteKeyInfo.topic,
-          template: noteKeyInfo.template,
-          topicKey: resolvedTopicKey,
-          topicGroupKey: normalizeGroupKey(resolvedTopicKey),
-          storeGroup: resolvedStoreGroup,
-          storeGroupKey: normalizeGroupKey(resolvedStoreGroup),
-          timestamp,
-          minute: formatMinute(timestamp, rawPublishTime)
-        });
-      });
-      return normalized;
-    }
-    function checkMinInterval(items, reservations, minIntervalMinutes, violations) {
-      const minIntervalMs = minIntervalMinutes * 60 * 1e3;
-      const byAccount = /* @__PURE__ */ new Map();
-      const addEntry = (entry) => {
-        if (!byAccount.has(entry.accountKey)) byAccount.set(entry.accountKey, []);
-        byAccount.get(entry.accountKey).push(entry);
-      };
-      for (const item of items) {
-        addEntry({ accountKey: item.accountKey, platform: item.platform, account: item.account, timestamp: item.timestamp, minute: item.minute, label: item.label, isCurrent: true });
-      }
-      for (const reservation of reservations) {
-        addEntry({ accountKey: reservation.accountKey, platform: reservation.platform, account: reservation.account, timestamp: reservation.timestamp, minute: reservation.minute, label: reservation.label, isCurrent: false });
-      }
-      for (const entries of byAccount.values()) {
-        const sorted = entries.slice().sort((a, b) => a.timestamp - b.timestamp);
-        for (let i = 1; i < sorted.length; i++) {
-          const prev = sorted[i - 1];
-          const curr = sorted[i];
-          if (!prev.isCurrent && !curr.isCurrent) continue;
-          const diffMinutes = Math.round((curr.timestamp - prev.timestamp) / 6e4);
-          if (curr.timestamp - prev.timestamp < minIntervalMs) {
-            violations.push({
-              rule: "min_interval",
-              message: `\u8D26\u53F7 ${curr.account}\uFF08${curr.platform}\uFF09\uFF1A${prev.minute} \u4E0E ${curr.minute} \u95F4\u9694 ${diffMinutes} \u5206\u949F\uFF0C\u4E0D\u8DB3 ${minIntervalMinutes} \u5206\u949F`,
-              items: [prev.label, curr.label]
-            });
-          }
-        }
-      }
-    }
-    function checkDuplicateMinute(items, reservations, violations) {
-      const byMinute = /* @__PURE__ */ new Map();
-      const addEntry = (entry, isCurrent) => {
-        const key = Math.floor(entry.timestamp / 6e4);
-        if (!byMinute.has(key)) byMinute.set(key, { minute: entry.minute, labels: [], currentCount: 0 });
-        const bucket = byMinute.get(key);
-        const label = entry.label;
-        bucket.labels.push(label);
-        if (isCurrent) bucket.currentCount += 1;
-      };
-      for (const item of items) addEntry(item, true);
-      for (const reservation of reservations) addEntry(reservation, false);
-      for (const bucket of byMinute.values()) {
-        if (bucket.labels.length > 1 && bucket.currentCount > 0) {
-          violations.push({
-            rule: "duplicate_minute",
-            message: `\u53D1\u5E03\u5206\u949F ${bucket.minute} \u88AB ${bucket.labels.length} \u6761\u8BB0\u5F55\u5360\u7528\uFF0C\u5168\u5C40\u5206\u949F\u5FC5\u987B\u552F\u4E00\uFF1A${bucket.labels.join("\u3001")}`,
-            items: bucket.labels
-          });
-        }
-      }
-    }
-    function checkDuplicateNoteKey(items, violations) {
-      const byPlatform = /* @__PURE__ */ new Map();
-      for (const item of items) {
-        if (!byPlatform.has(item.platform)) byPlatform.set(item.platform, /* @__PURE__ */ new Map());
-        const byNoteKey = byPlatform.get(item.platform);
-        if (!byNoteKey.has(item.noteKeyCompare)) byNoteKey.set(item.noteKeyCompare, []);
-        byNoteKey.get(item.noteKeyCompare).push(item.label);
-      }
-      for (const [platform, byNoteKey] of byPlatform.entries()) {
-        for (const [noteKey, labels] of byNoteKey.entries()) {
-          if (labels.length > 1) {
-            violations.push({
-              rule: "duplicate_note_key",
-              message: `\u5E73\u53F0 ${platform} \u5185 noteKey "${noteKey}" \u91CD\u590D\u51FA\u73B0 ${labels.length} \u6B21\uFF1A${labels.join("\u3001")}`,
-              items: labels
-            });
-          }
-        }
-      }
-    }
-    function checkDuplicateTemplate(items, violations, allowTemplateReuseAcrossTopics) {
-      const byAccount = /* @__PURE__ */ new Map();
-      for (const item of items) {
-        if (!byAccount.has(item.accountKey)) {
-          byAccount.set(item.accountKey, { accountLabel: item.accountLabel, byTemplate: /* @__PURE__ */ new Map() });
-        }
-        const { byTemplate } = byAccount.get(item.accountKey);
-        if (!byTemplate.has(item.template)) byTemplate.set(item.template, []);
-        byTemplate.get(item.template).push(item);
-      }
-      for (const { accountLabel, byTemplate } of byAccount.values()) {
-        for (const [template, entries] of byTemplate.entries()) {
-          if (entries.length > 1 && !(allowTemplateReuseAcrossTopics && new Set(entries.map((entry) => entry.topicGroupKey)).size === entries.length)) {
-            const labels = entries.map((entry) => entry.label);
-            violations.push({
-              rule: "duplicate_template",
-              message: `\u8D26\u53F7 ${accountLabel} \u5185\u6A21\u677F "${template}" \u91CD\u590D\u51FA\u73B0 ${labels.length} \u6B21\uFF1A${labels.join("\u3001")}`,
-              items: labels
-            });
-          }
-        }
-      }
-    }
-    function validateTemplateReuseAssignments(input, items) {
-      if (input.allowTemplateReuseAcrossTopics !== true) return false;
-      if (!Array.isArray(input.assignments) || input.assignments.length !== items.length) {
-        throw createInputError("allowTemplateReuseAcrossTopics \u4EC5\u53EF\u4E0E\u8986\u76D6\u5168\u90E8\u6392\u671F\u6761\u76EE\u7684\u663E\u5F0F assignments \u4E00\u8D77\u4F7F\u7528");
-      }
-      const unmatched = new Map(items.map((item) => [`${item.platform}:${item.noteKeyCompare}`, item]));
-      for (const assignment of input.assignments) {
-        const noteKey = parseNoteKey(assignment?.noteKey);
-        const key = `${String(assignment?.platform || "").trim()}:${noteKey?.compareKey || ""}`;
-        const item = unmatched.get(key);
-        if (!item || item.accountKey !== `${item.platform}:${normalizeAccountName(assignment?.account)}` || item.minute.slice(0, 10) !== String(assignment?.date || "").trim()) {
-          throw createInputError("allowTemplateReuseAcrossTopics \u7684 assignments \u4E0E\u672C\u6B21 schedule \u7ED1\u5B9A\u4E0D\u4E00\u81F4");
-        }
-        unmatched.delete(key);
-      }
-      if (unmatched.size > 0) {
-        throw createInputError("allowTemplateReuseAcrossTopics \u7684 assignments \u672A\u8986\u76D6\u5168\u90E8 schedule \u6761\u76EE");
-      }
-      return true;
-    }
-    function checkTopicSpacing(items, reservations, minCrossStoreIntervalMinutes, violations, approvals) {
-      const minIntervalMs = minCrossStoreIntervalMinutes * 60 * 1e3;
-      const byGroup = /* @__PURE__ */ new Map();
-      const addEntry = (entry) => {
-        if (!entry.storeGroupKey || !entry.topicGroupKey) {
-          const missing = [];
-          if (!entry.storeGroupKey) missing.push(`\u8D26\u53F7\u300C${entry.account}\u300D\u672A\u5728 accountGroups \u4E2D\u914D\u7F6E\u5E97\u94FA\u7EC4`);
-          if (!entry.topicGroupKey) missing.push("\u65E0\u6CD5\u786E\u5B9A\u4E3B\u9898\uFF08currentItems \u4E2D\u67E5\u4E0D\u5230\u8BE5 noteKey \u5BF9\u5E94\u7684 topicKey\uFF09");
-          violations.push({
-            rule: "topic_spacing",
-            message: `${entry.label}: \u65E0\u6CD5\u68C0\u67E5\u8DE8\u8D26\u53F7\u540C\u4E3B\u9898\u95F4\u9694\u2014\u2014${missing.join("\uFF1B")}`,
-            items: [entry.label]
-          });
-          return;
-        }
-        const key = `${entry.platform} ${entry.topicGroupKey}`;
-        if (!byGroup.has(key)) byGroup.set(key, []);
-        byGroup.get(key).push(entry);
-      };
-      const pick = (source, isCurrent) => ({
-        platform: source.platform,
-        storeGroupKey: source.storeGroupKey,
-        topicGroupKey: source.topicGroupKey,
-        topicKey: source.topicKey,
-        account: source.account,
-        accountNameKey: normalizeAccountName(source.account),
-        timestamp: source.timestamp,
-        minute: source.minute,
-        label: source.label,
-        isCurrent,
-        storeGroupKnown: source.storeGroupKnown !== false,
-        constraintKind: String(source.constraintKind || "")
-      });
-      for (const item of items) addEntry(pick(item, true));
-      for (const reservation of reservations) addEntry(pick(reservation, false));
-      for (const entries of byGroup.values()) {
-        const sorted = entries.slice().sort((a, b) => a.timestamp - b.timestamp);
-        for (let i = 0; i < sorted.length; i++) {
-          for (let j = i + 1; j < sorted.length; j++) {
-            if (sorted[i].accountNameKey === sorted[j].accountNameKey) continue;
-            if (!sorted[i].isCurrent && !sorted[j].isCurrent) continue;
-            const diffMinutes = Math.round(Math.abs(sorted[j].timestamp - sorted[i].timestamp) / 6e4);
-            const unknownLegacy = sorted[i].constraintKind === "legacy_store_group_unknown" || sorted[j].constraintKind === "legacy_store_group_unknown";
-            if (unknownLegacy) {
-              if (Math.abs(sorted[j].timestamp - sorted[i].timestamp) < minIntervalMs) {
-                violations.push({
-                  rule: "legacy_store_group_unknown",
-                  message: `\u76F8\u5173\u540C\u4E3B\u9898\u5386\u53F2\u7F3A\u5C11\u53EF\u4FE1\u5E97\u94FA\u7EC4\uFF0C\u65E0\u6CD5\u8BC1\u660E\u4E0D\u662F\u8DE8\u5E97\u94FA\uFF1A${sorted[i].account}\uFF08${sorted[i].minute}\uFF09\u4E0E ${sorted[j].account}\uFF08${sorted[j].minute}\uFF09\u95F4\u9694 ${diffMinutes} \u5206\u949F\uFF0C\u4E0D\u8DB3 ${minCrossStoreIntervalMinutes} \u5206\u949F`,
-                  items: [sorted[i].label, sorted[j].label]
-                });
-              }
-            } else if (sorted[i].storeGroupKey === sorted[j].storeGroupKey) {
-              approvals.push({
-                rule: "topic_spacing_approval",
-                platform: sorted[i].platform,
-                topicKey: sorted[i].topicKey || sorted[i].topicGroupKey,
-                storeGroup: sorted[i].storeGroupKey,
-                accounts: [sorted[i].account, sorted[j].account],
-                message: `\u540C\u5E97\u94FA\u540C\u4E3B\u9898\u8DE8\u8D26\u53F7\u9700\u4EBA\u5DE5\u5BA1\u6279\uFF1A${sorted[i].account}\uFF08${sorted[i].minute}\uFF09\u4E0E ${sorted[j].account}\uFF08${sorted[j].minute}\uFF09\u95F4\u9694 ${diffMinutes} \u5206\u949F`,
-                items: [sorted[i].label, sorted[j].label]
-              });
-            } else if (Math.abs(sorted[j].timestamp - sorted[i].timestamp) < minIntervalMs) {
-              violations.push({
-                rule: "topic_spacing",
-                message: `\u8DE8\u5E97\u94FA\u540C\u4E3B\u9898\u8DE8\u8D26\u53F7\uFF1A${sorted[i].account}\uFF08${sorted[i].minute}\uFF09\u4E0E ${sorted[j].account}\uFF08${sorted[j].minute}\uFF09\u95F4\u9694 ${diffMinutes} \u5206\u949F\uFF0C\u4E0D\u8DB3 ${minCrossStoreIntervalMinutes} \u5206\u949F`,
-                items: [sorted[i].label, sorted[j].label]
-              });
-            }
-          }
-        }
-      }
-    }
-    function checkTopicVolume(items, reservations, constraints, warnings, topicVolumeStats) {
-      const shortWindowMs = constraints.topicVolumeWindowDays * 24 * 60 * 60 * 1e3;
-      const longWindowMs = constraints.topicVolumeLongWindowDays * 24 * 60 * 60 * 1e3;
-      const byGroup = /* @__PURE__ */ new Map();
-      const addEntry = (entry) => {
-        if (!entry.topicGroupKey) return;
-        const key = `${entry.platform} ${entry.topicGroupKey}`;
-        if (!byGroup.has(key)) {
-          byGroup.set(key, { platform: entry.platform, topicKey: entry.topicKey || entry.topicGroupKey, timestamps: [] });
-        }
-        byGroup.get(key).timestamps.push(entry.timestamp);
-      };
-      for (const item of items) {
-        addEntry({ platform: item.platform, topicGroupKey: item.topicGroupKey, topicKey: item.topicKey, timestamp: item.timestamp });
-      }
-      for (const reservation of reservations) {
-        addEntry({ platform: reservation.platform, topicGroupKey: reservation.topicGroupKey, topicKey: reservation.topicKey, timestamp: reservation.timestamp });
-      }
-      const maxCountInWindow = (sortedTimestamps, windowMs) => {
-        let left = 0;
-        let max = 0;
-        for (let right = 0; right < sortedTimestamps.length; right++) {
-          while (sortedTimestamps[right] - sortedTimestamps[left] > windowMs) left++;
-          max = Math.max(max, right - left + 1);
-        }
-        return max;
-      };
-      for (const { platform, topicKey, timestamps } of byGroup.values()) {
-        const sorted = timestamps.slice().sort((a, b) => a - b);
-        const shortCount = maxCountInWindow(sorted, shortWindowMs);
-        const longCount = maxCountInWindow(sorted, longWindowMs);
-        topicVolumeStats.push({
-          platform,
-          topicKey,
-          windowDays: constraints.topicVolumeWindowDays,
-          count: shortCount,
-          longWindowDays: constraints.topicVolumeLongWindowDays,
-          longCount
-        });
-        if (shortCount > constraints.topicVolumeMaxCount) {
-          warnings.push(
-            `\u5E73\u53F0 ${platform} \u4E3B\u9898\u300C${topicKey}\u300D\u5728 ${constraints.topicVolumeWindowDays} \u5929\u7A97\u53E3\u5185\u7D2F\u8BA1\u53D1\u5E03 ${shortCount} \u6761\uFF0C\u8D85\u8FC7\u4E0A\u9650 ${constraints.topicVolumeMaxCount} \u6761\uFF08\u8D85\u51FA ${shortCount - constraints.topicVolumeMaxCount} \u6761\uFF09`
-          );
-        }
-      }
-    }
-    function checkNoteFolderCoverage(items, noteFolderInfo, allowPartialSchedule, violations) {
-      if (!noteFolderInfo) return;
-      const scheduledNoteKeys = new Set(items.map((item) => item.noteKeyCompare));
-      const missingFromUniverse = items.filter((item) => !noteFolderInfo.noteKeys.has(item.noteKeyCompare));
-      if (missingFromUniverse.length > 0) {
-        violations.push({
-          rule: "note_missing",
-          message: `\u4EE5\u4E0B noteKey \u4E0D\u5728 noteFolders \u58F0\u660E\u7684\u6A21\u677F\u96C6\u5408\u5185\uFF1A${missingFromUniverse.map((item) => item.noteKey).join("\u3001")}`,
-          items: missingFromUniverse.map((item) => item.label)
-        });
-      }
-      if (!allowPartialSchedule) {
-        const unscheduled = [...noteFolderInfo.noteKeys].filter((noteKey) => !scheduledNoteKeys.has(noteKey));
-        if (unscheduled.length > 0) {
-          violations.push({
-            rule: "note_missing",
-            message: `\u4EE5\u4E0B\u7B14\u8BB0\u672A\u88AB\u6392\u5165\u672C\u6B21 schedule\uFF08\u672A\u5F00\u542F\u90E8\u5206\u6392\u671F\uFF09\uFF1A${unscheduled.join("\u3001")}`,
-            items: unscheduled
-          });
-        }
-      }
-    }
-    function checkCoverageStrategy(items, coverageStrategy, topicsUniverse, violations, warnings) {
-      if (coverageStrategy === "minimum") return;
-      if (topicsUniverse.size === 0) return;
-      const coveredByAccount = /* @__PURE__ */ new Map();
-      for (const item of items) {
-        if (!coveredByAccount.has(item.accountKey)) {
-          coveredByAccount.set(item.accountKey, { accountLabel: item.accountLabel, covered: /* @__PURE__ */ new Set() });
-        }
-        coveredByAccount.get(item.accountKey).covered.add(item.topicGroupKey);
-      }
-      for (const { accountLabel, covered } of coveredByAccount.values()) {
-        if (covered.size < topicsUniverse.size) {
-          const message = `\u8D26\u53F7 ${accountLabel}\uFF1A\u53EA\u8986\u76D6 ${covered.size}/${topicsUniverse.size} \u4E2A\u4E3B\u9898`;
-          if (coverageStrategy === "strict") {
-            violations.push({ rule: "coverage", message, items: [accountLabel] });
-          } else if (coverageStrategy === "balanced") {
-            warnings.push(message);
-          }
-        }
-      }
-    }
-    function validateImportSchedule(input, explicitConstraints) {
-      const constraints = explicitConstraints === void 0 ? loadConstraints() : normalizeConstraints(explicitConstraints);
-      const violations = [];
-      const warnings = [];
-      if (!Array.isArray(input?.schedule) || input.schedule.length === 0) {
-        throw createInputError("schedule \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4", [
-          { rule: "format", message: "schedule \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4", items: [] }
-        ]);
-      }
-      const reservations = normalizeExistingReservations(input.existingReservations);
-      const coverageStrategy = normalizeCoverageStrategy(input.coverageStrategy);
-      const allowPartialSchedule = input.allowPartialSchedule === true;
-      const noteFolderInfo = expandNoteFolders(input.noteFolders);
-      const resolveContext = {
-        topicKeyByNoteKey: buildTopicKeyIndex(input.currentItems),
-        storeGroupByAccount: buildStoreGroupIndex(input.accountGroups)
-      };
-      const items = normalizeScheduleItems(input.schedule, resolveContext, violations);
-      if (input.allowTemplateReuseAcrossTopics !== void 0 && typeof input.allowTemplateReuseAcrossTopics !== "boolean") {
-        throw createInputError("allowTemplateReuseAcrossTopics \u5FC5\u987B\u662F\u5E03\u5C14\u503C");
-      }
-      const allowTemplateReuseAcrossTopics = validateTemplateReuseAssignments(input, items);
-      checkMinInterval(items, reservations, constraints.minSameAccountIntervalMinutes, violations);
-      checkDuplicateMinute(items, reservations, violations);
-      checkDuplicateNoteKey(items, violations);
-      checkDuplicateTemplate(items, violations, allowTemplateReuseAcrossTopics);
-      const topicScopedReservations = reservations.filter((reservation) => reservation.scope === "topic");
-      const approvals = [];
-      checkTopicSpacing(
-        items,
-        topicScopedReservations,
-        constraints.minCrossStoreTopicIntervalMinutes,
-        violations,
-        approvals
-      );
-      const topicVolumeStats = [];
-      checkTopicVolume(items, topicScopedReservations, constraints, warnings, topicVolumeStats);
-      checkNoteFolderCoverage(items, noteFolderInfo, allowPartialSchedule, violations);
-      const topicsUniverse = new Set(
-        (noteFolderInfo ? noteFolderInfo.topics : items.map((item) => item.topicKey)).map(normalizeGroupKey)
-      );
-      checkCoverageStrategy(items, coverageStrategy, topicsUniverse, violations, warnings);
-      if (violations.length > 0) {
-        const message = `\u6392\u671F\u6821\u9A8C\u672A\u901A\u8FC7\uFF08\u5171 ${violations.length} \u9879\uFF09\uFF1A${violations.map((v) => v.message).join("\uFF1B")}`;
-        throw createInputError(message, violations);
-      }
-      return {
-        ok: true,
-        schedule: input.schedule,
-        // approvals：规则 B（同店铺同主题跨账号）命中的条目，不是违规，需要人工审批放行。
-        // topicVolume：规则 C（7 天窗口告警，已并入 stats.warnings）+ 规则 D（30 天窗口纯统计）的明细。
-        approvals,
-        topicVolume: topicVolumeStats,
-        stats: {
-          scheduledCount: input.schedule.length,
-          coverageStrategy,
-          warnings,
-          topicVolumeWindowDays: constraints.topicVolumeWindowDays,
-          topicVolumeLongWindowDays: constraints.topicVolumeLongWindowDays
-        },
-        constraints: {
-          minSameAccountIntervalMinutes: constraints.minSameAccountIntervalMinutes,
-          minCrossStoreTopicIntervalMinutes: constraints.minCrossStoreTopicIntervalMinutes,
-          topicVolumeWindowDays: constraints.topicVolumeWindowDays,
-          topicVolumeMaxCount: constraints.topicVolumeMaxCount,
-          topicVolumeLongWindowDays: constraints.topicVolumeLongWindowDays,
-          // 无条件为 true：分钟唯一已是不可关闭的硬约束，这里只是保持返回契约不变。
-          uniqueMinuteAcrossBatch: true,
-          seed: String(input.seed || "")
-        }
-      };
-    }
-    module2.exports = { validateImportSchedule };
   }
 });
 
@@ -21229,6 +21229,11 @@ ${entry}`;
 });
 
 // scripts/zhifa-integration-entry.cjs
+exports.createPureHelpers = function() {
+  const preparation = require_import_preparation();
+  const allocator = require_scheduler_allocator();
+  return { orderAttachmentsForDownload: preparation.orderAttachmentsForDownload, validateImportSchedule: allocator.validateImportSchedule, constraints: require_schedule_constraints() };
+};
 exports.createRuntime = function(options) {
   const storage = require_zhifa_integration_config();
   storage.configure(options);
@@ -21324,5 +21329,11 @@ axios/dist/node/axios.cjs:
   (*! Axios v1.13.6 Copyright (c) 2026 Matt Zabriskie and contributors *)
 */
 
-return module.exports.createRuntime(options);
+return module.exports;
 }
+export function createZhifaRuntime(options) { return createModule().createRuntime(options); }
+export function createZhifaPureHelpers() { return createModule().createPureHelpers(); }
+const pureHelpers = createZhifaPureHelpers();
+export const orderAttachmentsForDownload = pureHelpers.orderAttachmentsForDownload;
+export const validateImportSchedule = pureHelpers.validateImportSchedule;
+export const constraints = pureHelpers.constraints;

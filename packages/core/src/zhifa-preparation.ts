@@ -12,7 +12,14 @@ export interface PreparationModule { orderAttachmentsForDownload<T extends { nam
 export async function loadPreparation(modulePath?: string): Promise<PreparationModule> {
   if (modulePath) return createRequire(import.meta.url)(path.resolve(modulePath)) as PreparationModule;
   try { return await import("tuyan:zhifa-preparation"); }
-  catch { throw new Error("当前版本尚未准备本地草稿整理资源"); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const message = error instanceof Error ? error.message : "";
+    const unresolved = code === "ERR_UNSUPPORTED_ESM_URL_SCHEME" && message.includes("tuyan:") || code === "ERR_MODULE_NOT_FOUND" && message.includes("tuyan:zhifa-preparation");
+    if (!import.meta.url.endsWith("/zhifa-preparation.ts") || !unresolved) throw error;
+    try { return await import(new URL("../../../vendor/zhifa/integration-runtime.mjs", import.meta.url).href) as PreparationModule; }
+    catch (cause) { throw new Error("当前版本的本地草稿整理资源缺失或损坏", { cause }); }
+  }
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 async function directory(root: string, create: boolean) {

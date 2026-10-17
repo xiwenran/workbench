@@ -70,31 +70,24 @@ test("知发冻结校验拒绝改写bundle、第三方external、失配适配源
   await assert.rejects(verifyZhifaIntegration(root), /普通文件/);
 });
 
-test("本地草稿与计划纯模块嵌入server bundle，锁定SHA并忽略开发路径", { skip: !process.env.TUYAN_ZHIFA_PREPARATION_SOURCE }, async () => {
-  const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
-  const start = source.indexOf("const preparationSource =");
-  const end = source.indexOf("\nconst integrationAfter =", start);
-  assert.ok(start > 0 && end > start);
-  const root = path.resolve(".tmp/zhifa-local-plan-20261017/ui", `bundle-${Date.now()}`);
-  const runtime = root;
-  await fs.mkdir(path.join(root, "server/src"), { recursive: true });
-  await fs.writeFile(path.join(root, "server/src/desktop-entry.ts"), 'export async function verify() { const m = await import("tuyan:zhifa-preparation"); return { names: m.orderAttachmentsForDownload([{name:"2.png"},{name:"1.png"}]).map(x=>x.name), devPath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE }; } export async function verifyPlanning() { const m = await import("tuyan:zhifa-planning"); const result = m.validateImportSchedule({schedule:[{platform:"xiaohongshu",account:"local",noteKey:"topic/draft",publishTime:"2026-11-01T10:00:00+08:00"}], accountGroups:{local:"store"}, currentItems:[{noteKey:"topic/draft",topicKey:"topic"}]},m.constraints); return {ok:result.ok, minuteUnique:result.constraints.uniqueMinuteAcrossBatch}; }');
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+test("知发冻结旧纯模块无需环境注入，编译与保护后排序及计划仍可调用", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-zhifa-pure-")));
+  await fs.mkdir(path.join(root, "dist"));
   const integration = await verifyZhifaIntegration(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-  const hashes = await new AsyncFunction("fs", "path", "createHash", "build", "root", "runtime", "options", "zhifaIntegrationPlugin", "zhifaIntegration", source.slice(start, end) + "\nreturn { preparationSha256, sources: Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) };")(fs, path, createHash, build, root, runtime, { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "silent" }, zhifaIntegrationPlugin, integration);
-  assert.equal(hashes.preparationSha256, createHash("sha256").update(await fs.readFile(process.env.TUYAN_ZHIFA_PREPARATION_SOURCE)).digest("hex"));
+  const contents = 'export async function verify() { const m = await import("tuyan:zhifa-preparation"); return { names: m.orderAttachmentsForDownload([{name:"2.png"},{name:"1.png"}]).map(x=>x.name), devPath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE }; } export async function verifyPlanning() { const m = await import("tuyan:zhifa-planning"); const result = m.validateImportSchedule({schedule:[{platform:"xiaohongshu",account:"local",noteKey:"topic/draft",publishTime:"2026-11-01T10:00:00+08:00"}], accountGroups:{local:"store"}, currentItems:[{noteKey:"topic/draft",topicKey:"topic"}]},m.constraints); return {ok:result.ok, minuteUnique:result.constraints.uniqueMinuteAcrossBatch}; }';
+  const result = await build({ stdin: { contents }, plugins: [zhifaIntegrationPlugin(integration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, bundle: true, platform: "node", target: "node24", format: "esm", write: false, logLevel: "silent" });
+  await fs.writeFile(path.join(root, "dist/server.mjs"), result.outputFiles[0].text);
   const bundle = await import(path.join(root, "dist/server.mjs"));
   assert.deepEqual(await bundle.verify(), { names: ["1.png", "2.png"], devPath: undefined });
   assert.deepEqual(await bundle.verifyPlanning(), { ok: true, minuteUnique: true });
   const js = await fs.readFile(path.join(root, "dist/server.mjs"), "utf8");
-  assert.equal(js.includes("tuyan:zhifa-preparation"), false);
-  assert.equal(js.includes("tuyan:zhifa-planning"), false);
+  assert.doesNotMatch(js, /(?:from\s+|import\s*\(\s*)["']tuyan:zhifa-(?:preparation|planning)["']/);
   const protectedJs = JavaScriptObfuscator.obfuscate(js, obfuscationOptions).getObfuscatedCode();
   await fs.writeFile(path.join(root, "dist/protected.mjs"), protectedJs);
   const protectedBundle = await import(path.join(root, "dist/protected.mjs"));
   assert.deepEqual(await protectedBundle.verify(), { names: ["1.png", "2.png"], devPath: undefined });
   assert.deepEqual(await protectedBundle.verifyPlanning(), { ok: true, minuteUnique: true });
-  await fs.writeFile(path.join(root, "receipt.json"), JSON.stringify({ hashes, bundle: "dist/server.mjs", protectedBundle: "dist/protected.mjs", assertions: "显式约束真实校验、编译和保护后调用、开发路径擦除、来源构建前后SHA一致", boundaries: "仅小模块编译验证，非新桌面候选" }, null, 2));
+  await fs.writeFile(path.join(root, "receipt.json"), JSON.stringify({ integration, bundle: "dist/server.mjs", protectedBundle: "dist/protected.mjs", assertions: "生产vendor旧named exports编译及保护后调用、开发路径擦除", boundaries: "仅纯排序与排期校验，不创建业务runtime或新桌面候选" }, null, 2));
   console.log(`本地计划 bundle 证据：${root}`);
 });
 

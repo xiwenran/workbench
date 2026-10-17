@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
@@ -42,26 +41,7 @@ await fs.mkdir(path.join(runtime, "dist"), { recursive: true });
 const options = { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "info" };
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"] });
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
-const preparationSource = process.env.TUYAN_ZHIFA_PREPARATION_SOURCE;
-const preparationSha256 = preparationSource ? createHash("sha256").update(await fs.readFile(preparationSource)).digest("hex") : null;
-const planningSources = preparationSource ? Object.fromEntries(await Promise.all(["scheduler-allocator.js", "publish-guard.js", "schedule-constraints.json"].map(async (name) => {
-  const file = path.join(path.dirname(path.resolve(preparationSource)), name);
-  return [name, { file, sha256: createHash("sha256").update(await fs.readFile(file)).digest("hex") }];
-}))) : null;
-const preparationPlugin = {
-  name: "tuyan-local-draft-preparation",
-  setup(builder) {
-    builder.onResolve({ filter: /^tuyan:zhifa-preparation$/ }, () => preparationSource ? { path: path.resolve(preparationSource) } : { path: "unavailable", namespace: "tuyan-local-draft" });
-    builder.onResolve({ filter: /^tuyan:zhifa-planning$/ }, () => ({ path: "planning", namespace: "tuyan-local-plan" }));
-    builder.onLoad({ filter: /.*/, namespace: "tuyan-local-plan" }, () => ({ contents: planningSources
-      ? `import validator from ${JSON.stringify(planningSources["scheduler-allocator.js"].file)}; import constraints from ${JSON.stringify(planningSources["schedule-constraints.json"].file)}; export const validateImportSchedule = validator.validateImportSchedule; export { constraints };`
-      : 'export const constraints = null; export function validateImportSchedule() { throw new Error("当前版本尚未准备本地排期校验资源"); }', loader: "js", resolveDir: preparationSource ? path.dirname(path.resolve(preparationSource)) : root }));
-    builder.onLoad({ filter: /.*/, namespace: "tuyan-local-draft" }, () => ({ contents: 'export function orderAttachmentsForDownload() { throw new Error("当前版本尚未准备本地草稿整理资源"); }', loader: "js" }));
-  },
-};
-await build({ ...options, plugins: [preparationPlugin, zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
-if (preparationSource && preparationSha256 !== createHash("sha256").update(await fs.readFile(preparationSource)).digest("hex")) throw new Error("本地草稿整理来源在构建期间发生变化");
-if (planningSources) for (const { file, sha256 } of Object.values(planningSources)) if (sha256 !== createHash("sha256").update(await fs.readFile(file)).digest("hex")) throw new Error("本地排期校验来源在构建期间发生变化");
+await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
@@ -93,7 +73,8 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "图言", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
-await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: { status: preparationSha256 ? "bundled" : "unavailable", sourceSha256: preparationSha256 }, zhifaPlanning: { status: planningSources ? "bundled" : "unavailable", sources: planningSources ? Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) : {} } }, null, 2));
+const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 };
+await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
   const files = ownBundles.map((file) => path.join(runtime, file));

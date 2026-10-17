@@ -23,7 +23,14 @@ export async function loadPlanning(preparationModulePath?: string): Promise<Plan
     return { validateImportSchedule: runtime.validateImportSchedule, constraints };
   }
   try { return await import("tuyan:zhifa-planning"); }
-  catch { throw new Error("当前版本尚未准备本地排期校验资源"); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const message = error instanceof Error ? error.message : "";
+    const unresolved = code === "ERR_UNSUPPORTED_ESM_URL_SCHEME" && message.includes("tuyan:") || code === "ERR_MODULE_NOT_FOUND" && message.includes("tuyan:zhifa-planning");
+    if (!import.meta.url.endsWith("/zhifa-planning.ts") || !unresolved) throw error;
+    try { return await import(new URL("../../../vendor/zhifa/integration-runtime.mjs", import.meta.url).href) as PlanningRuntime; }
+    catch (cause) { throw new Error("当前版本的本地排期校验资源缺失或损坏", { cause }); }
+  }
 }
 
 function label(value: unknown, field: string): string {

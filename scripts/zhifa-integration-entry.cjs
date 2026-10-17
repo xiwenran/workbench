@@ -1,3 +1,8 @@
+exports.createPureHelpers = function() {
+  const preparation = require('zhifa-source/import-preparation.js');
+  const allocator = require('zhifa-source/scheduler-allocator.js');
+  return { orderAttachmentsForDownload: preparation.orderAttachmentsForDownload, validateImportSchedule: allocator.validateImportSchedule, constraints: require('zhifa-source/schedule-constraints.json') };
+};
 exports.createRuntime = function(options) {
   const storage = require('./zhifa-integration-config.cjs');
   storage.configure(options);

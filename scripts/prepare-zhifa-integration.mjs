@@ -42,7 +42,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot) {
   // 所有模块初始化都位于工厂内部，每项目独享provider登录与账本状态。
   let code = result.outputFiles[0].text;
   code = code.replaceAll(sourceRoot.replaceAll('\\','/'), 'zhifa-frozen-source').replaceAll(projectRoot.replaceAll('\\','/'), 'tuyan-integration');
-  const output = `import { createRequire } from 'node:module';\nexport function createZhifaRuntime(options) {\nconst require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;\n${code}\nreturn module.exports.createRuntime(options);\n}\n`;
+  const output = `import { createRequire } from 'node:module';\nfunction createModule() {\nconst require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;\n${code}\nreturn module.exports;\n}\nexport function createZhifaRuntime(options) { return createModule().createRuntime(options); }\nexport function createZhifaPureHelpers() { return createModule().createPureHelpers(); }\nconst pureHelpers = createZhifaPureHelpers();\nexport const orderAttachmentsForDownload = pureHelpers.orderAttachmentsForDownload;\nexport const validateImportSchedule = pureHelpers.validateImportSchedule;\nexport const constraints = pureHelpers.constraints;\n`;
   await fs.mkdir(outputRoot, { recursive: true });
   await fs.writeFile(path.join(outputRoot, 'integration-runtime.mjs'), output);
   const manifest = { schemaVersion: 1, sourceCommit: commit, sources, adapterSources, dependencies, dependencyVersions, externalImports, bundleSha256: hash(output), exclusions: ['server','config-store','bitbrowser','playwright','private-settings','account-data'] };

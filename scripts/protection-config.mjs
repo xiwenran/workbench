@@ -106,7 +106,7 @@ export async function verifyZhifaIntegration(root) {
     if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file || sha256(await fs.readFile(file)) !== expected) throw new Error(`知发适配来源摘要不符：${name}`);
   }
   const manifestSha256 = sha256(manifestBytes);
-  if (manifestSha256 !== "c46ca123107c12adc56416f6015c8e80fc2a430f028ddc2dbbefcad40111264f") throw new Error("知发冻结清单摘要不符");
+  if (manifestSha256 !== "e72d194d3fecc5346c805a25e356aea5511118c3bdcaf048c388c2505e8cd368") throw new Error("知发冻结清单摘要不符");
   const bundleSha256 = sha256(await fs.readFile(runtimePath));
   if (bundleSha256 !== manifest.bundleSha256) throw new Error("知发冻结业务资源摘要不符");
   return { runtimePath, sourceCommit: manifest.sourceCommit, bundleSha256, manifestSha256 };
@@ -114,6 +114,10 @@ export async function verifyZhifaIntegration(root) {
 export function zhifaIntegrationPlugin(integration) {
   return { name: "tuyan-zhifa-integration", setup(builder) {
     builder.onResolve({ filter: /^tuyan:zhifa-integration$/ }, () => ({ path: integration.runtimePath }));
+    builder.onResolve({ filter: /^tuyan:zhifa-(?:preparation|planning)$/ }, (args) => ({ path: args.path, namespace: "tuyan-zhifa-pure" }));
+    builder.onLoad({ filter: /.*/, namespace: "tuyan-zhifa-pure" }, (args) => ({ contents: args.path.endsWith("preparation")
+      ? 'export { orderAttachmentsForDownload } from "tuyan:zhifa-integration";'
+      : 'export { validateImportSchedule, constraints } from "tuyan:zhifa-integration";', loader: "js" }));
   } };
 }
 
