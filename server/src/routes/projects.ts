@@ -1,9 +1,18 @@
 import { Hono } from "hono";
+import fs from 'node:fs/promises';
+import { rongjingAction } from './rongjing.js';
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 import { listProjectContents, getProjectContent, saveProjectTextContent, confirmProjectContent, trashSavedProjectContent } from "../../../packages/core/src/project-content-store.js";
 
 export function createProjectsRouter(svc: WorkbenchService) {
   const app = new Hono();
+  const image = async (file:string) => new Response(new Uint8Array(await fs.readFile(file)), {headers:{'Content-Type':file.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  app.post('/projects/:projectId/rongjing/sources',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.uploadSource(c.req.param('projectId'),(await c.req.json()).data),201)));
+  app.get('/projects/:projectId/rongjing/sources/:sourceId',async c=>rongjingAction(c,async()=>image(await svc.rongjingWorkspace.sourceFile(c.req.param('projectId'),c.req.param('sourceId')))));
+  app.post('/projects/:projectId/rongjing/jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.start(c.req.param('projectId'),await c.req.json()),201)));
+  app.get('/projects/:projectId/rongjing/jobs/:jobId',async c=>rongjingAction(c,async()=>c.json(svc.rongjingWorkspace.job(c.req.param('projectId'),c.req.param('jobId')))));
+  app.post('/projects/:projectId/rongjing/jobs/:jobId/cancel',async c=>rongjingAction(c,async()=>c.json(svc.rongjingWorkspace.cancel(c.req.param('projectId'),c.req.param('jobId')))));
+  app.get('/projects/:projectId/rongjing/jobs/:jobId/results/:index',async c=>rongjingAction(c,async()=>image(await svc.rongjingWorkspace.resultFile(c.req.param('projectId'),c.req.param('jobId'),Number(c.req.param('index'))))));
   app.post("/projects/:projectId/local-plans/preview", async (c) => c.json(await svc.previewLocalPlan(c.req.param("projectId"), await c.req.json())));
   app.post("/projects/:projectId/local-plans", async (c) => c.json(await svc.saveLocalPlan(c.req.param("projectId"), await c.req.json()), 201));
   app.get("/projects/:projectId/local-plans", async (c) => c.json(await svc.listLocalPlans(c.req.param("projectId"))));

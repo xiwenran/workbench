@@ -6,10 +6,28 @@ export interface Encryption { isEncryptionAvailable():boolean; getSelectedStorag
 /** One fixed application-owned encrypted file; no caller-supplied path or key name. */
 export class ProviderSecretStore {
   #queue:Promise<unknown>=Promise.resolve();
-  constructor(readonly directory:string,readonly encryption:Encryption){}
+  constructor(readonly directory:string,readonly encryption:Encryption, private slot?: "aiApiKey" | "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" | "aiWritingApiKey"){
+    if (slot !== undefined && !["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey"].includes(slot)) throw new Error("凭据名称无效。");
+  }
   #available(){if(!this.encryption.isEncryptionAvailable()||this.encryption.getSelectedStorageBackend?.()==='basic_text')throw new Error('系统安全存储不可用。');}
-  async #file(){await fs.mkdir(this.directory,{recursive:true,mode:0o700});const root=await fs.realpath(this.directory);return path.join(root,'ai-provider-vault.bin');}
+  async #file(){await fs.mkdir(this.directory,{recursive:true,mode:0o700});const root=await fs.realpath(this.directory);return path.join(root,this.slot ? `integration-${this.slot}.bin` : 'ai-provider-vault.bin');}
   async read(){this.#available();const file=await this.#file();try{const handle=await fs.open(file,constants.O_RDONLY|constants.O_NOFOLLOW);try{const stat=await handle.stat();if(!stat.isFile()||stat.nlink!==1||stat.size>32768)throw new Error('invalid vault');const bytes=Buffer.alloc(32769),read=await handle.read(bytes,0,bytes.length,0);if(read.bytesRead>32768)throw new Error('invalid vault size');const data=JSON.parse(this.encryption.decryptString(bytes.subarray(0,read.bytesRead)));if(data.key!==null&&(typeof data.key!=='string'||!data.key||data.key.length>8192))throw new Error('invalid key');return data.key as string|null;}finally{await handle.close();}}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw new Error('安全凭据读取失败，请重新配置。');}}
   async has(){return Boolean(await this.read());}
   write(key:string|null){const action=this.#queue.then(async()=>{this.#available();if(key!==null&&(typeof key!=='string'||!key.trim()||key.length>8192))throw new Error('密钥格式无效。');const file=await this.#file();const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,this.encryption.encryptString(JSON.stringify({key})),{flag:'wx',mode:0o600});await fs.rename(temp,file);});this.#queue=action.catch(()=>undefined);return action;}
+}
+
+const integrationNames = ["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey"] as const;
+/** Fixed app-owned slots, encrypted with the same OS primitive as provider credentials. */
+export class IntegrationSecretStore {
+  #stores = new Map<string, ProviderSecretStore>();
+  constructor(private directory: string, private encryption: Encryption) {}
+  available() { return this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
+  #slot(name: unknown) {
+    if (typeof name !== "string" || !integrationNames.some(value => value === name)) throw new Error("凭据名称无效。");
+    let store = this.#stores.get(name);
+    if (!store) { store = new ProviderSecretStore(this.directory, this.encryption, name as typeof integrationNames[number]); this.#stores.set(name, store); }
+    return store;
+  }
+  has(name: unknown) { return this.#slot(name).has(); }
+  write(name: unknown, value: string | null) { return this.#slot(name).write(value); }
 }

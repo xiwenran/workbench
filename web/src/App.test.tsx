@@ -17,6 +17,8 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : nextLoad(url, context);
   } });
   const original = { bootstrap: workbenchApi.bootstrap, directories: workbenchApi.listWorkspaceDirectories,
+    rongjingWorkspace: workbenchApi.getRongjingWorkspace, rongjingSettings: workbenchApi.getRongjingSettings,
+    accountSubscribe: codexAccountApi.subscribe,
     list: conversationApi.list, preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences };
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
@@ -32,6 +34,7 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
   let finish!: (value: BootstrapState) => void;
   workbenchApi.bootstrap = () => new Promise((resolve) => { finish = resolve; });
   workbenchApi.listWorkspaceDirectories = async () => [];
+  codexAccountApi.subscribe = () => () => {};
   conversationApi.list = async () => ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (input) => input;
@@ -53,6 +56,22 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     assert.ok(host.querySelector(".app-shell-v2"));
     assert.equal([...host.querySelectorAll(".nav-rail button")].some((button) => button.textContent?.includes("文字工具")), false);
+    assert.ok([...host.querySelectorAll(".nav-rail button")].some(button => button.textContent === "融景"));
+    assert.ok([...host.querySelectorAll(".nav-rail button")].some(button => button.textContent === "知发"));
+    workbenchApi.bootstrap = async () => state;
+    workbenchApi.getRongjingWorkspace = async () => ({ available: false, capabilities: {}, templates: [], message: "合成夹具未连接图片服务" });
+    workbenchApi.getRongjingSettings = async () => ({ ai: { baseUrl: "https://example.test/v1", model: "sample", apiKeyConfigured: false }, cache: { autoCleanup: false, retentionDays: 30 }, capabilities: { secretStorage: false, cacheCleanup: false, backup: false, restore: false, clearData: false, skillInstall: false } });
+    const clickNav = async (name: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>(".nav-rail button")].find(value => value.textContent === name); assert.ok(button); await act(async () => button.click()); };
+    await clickNav("融景");
+    const rongjing = host.querySelector('[aria-label="融景工作台"]'); assert.ok(rongjing);
+    const batch = [...rongjing.querySelectorAll<HTMLButtonElement>(".rj-nav button")].find(value => value.textContent === "批量导出"); assert.ok(batch);
+    await act(async () => batch.click());
+    await clickNav("知发"); assert.equal(rongjing.parentElement?.hasAttribute("hidden"), true);
+    await clickNav("融景"); assert.equal(host.querySelector('[aria-label="融景工作台"]'), rongjing); assert.equal(batch.getAttribute("aria-current"), "page");
+    const integrationSettings = rongjing.querySelector<HTMLButtonElement>(".rj-settings-link"); assert.ok(integrationSettings);
+    await act(async () => integrationSettings.click());
+    assert.equal(host.querySelector(".studio-settings-main__header h3")?.textContent, "融景");
+    assert.ok(host.querySelector('[aria-label="融景设置"]'));
     assert.equal(frames.some((frame) => frame.includes("图言暂时无法连接")), false, frames.join("\n"));
     await act(async () => root.unmount()); frames.length = 0;
     workbenchApi.bootstrap = async () => { throw new Error("启动读取连接中断"); };
@@ -71,6 +90,8 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     await act(async () => root.unmount()); observer.disconnect();
     workbenchApi.bootstrap = original.bootstrap; workbenchApi.listWorkspaceDirectories = original.directories;
+    workbenchApi.getRongjingWorkspace = original.rongjingWorkspace; workbenchApi.getRongjingSettings = original.rongjingSettings;
+    codexAccountApi.subscribe = original.accountSubscribe;
     conversationApi.list = original.list; conversationApi.preferences = original.preferences;
     conversationApi.savePreferences = original.savePreferences; cssHook.deregister();
   }

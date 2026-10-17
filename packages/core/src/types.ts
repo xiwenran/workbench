@@ -156,6 +156,7 @@ export interface ImageProvider {
 }
 
 export interface AppSettings {
+  integrations?: import("./integration-settings-types.js").IntegrationSettings;
   projectRoot: string;
   providers: ProviderSecretConfig[];
   imageProviders: ImageProviderSecretConfig[];

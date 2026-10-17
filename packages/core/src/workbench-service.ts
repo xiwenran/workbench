@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { RongjingWorker, confinedFile, imageDimensions, type RongjingWorkerOptions } from "./rongjing-worker.js";
+import { RongjingWorkspace } from './rongjing-workspace.js';
 import { loadPreparation, saveLocalDraft, readLocalDraft, listLocalDrafts, type DraftInput } from "./zhifa-preparation.js";
 import { previewLocalPlan, saveLocalPlan, readLocalPlan, listLocalPlans, type PlanInput } from "./zhifa-planning.js";
 import type { TaskDefinition } from "./types.js";
@@ -244,6 +245,7 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
 export class WorkbenchService {
   #zhifaPreparationModulePath?: string;
   #rongjing?: RongjingWorker;
+  readonly rongjingWorkspace: RongjingWorkspace;
   #projectStore: ProjectStore;
   #appDataDir: string;
   #defaultProjectsRoot: string;
@@ -267,6 +269,14 @@ export class WorkbenchService {
   constructor(options: WorkbenchServiceOptions) {
     this.#zhifaPreparationModulePath = options.zhifaPreparationModulePath;
     this.#rongjing = options.rongjing ? new RongjingWorker(options.rongjing) : undefined;
+    this.rongjingWorkspace = new RongjingWorkspace(this.#rongjing, async id => (await this.getProject(id)).path, async (id, source) => {
+      if (!('artifactId' in source)) throw new Error('请选择当前项目中的图片成品');
+      const project = await this.getProject(id);
+      const artifact = (await this.listProjectArtifacts(id)).find(item => item.id === source.artifactId);
+      const images = artifact?.kind === 'visual' ? artifact.imagePaths : artifact?.isImage ? [artifact.path] : [];
+      if (!Number.isInteger(source.imageIndex) || source.imageIndex < 0 || !images[source.imageIndex]) throw new Error('请选择当前项目中的图片成品');
+      return confinedFile(project.path, images[source.imageIndex]!);
+    });
     this.#nativeWorkflow = options.nativeWorkflow;
     this.#appDataDir = options.appDataDir;
     this.#defaultProjectsRoot = options.projectsRoot;
@@ -295,6 +305,7 @@ export class WorkbenchService {
   }
 
   dispose(): Promise<void> {
+    this.rongjingWorkspace.stop();
     if (this.#stopping) return this.#stopping;
     this.#taskEngine.stopAccepting();
     return this.#stopping = (async () => {
@@ -402,13 +413,14 @@ export class WorkbenchService {
   }
 
   async saveSettings(input: AppSettings): Promise<AppSettings> {
-    let persist = input;
+    // Integration preferences are owned by their authenticated, schema-checked routes.
+    const prior = await this.#settingsStore.load();
+    let persist = { ...input, integrations: prior.integrations };
     if (this.#nativeWorkflow) {
       if ([...input.providers, ...input.imageProviders].some((entry) => entry.apiKey || entry.endpoint)) {
         throw new Error("内置 Codex 设置不接受 API 密钥或服务地址");
       }
-      const prior = await this.#settingsStore.load();
-      persist = { ...input, providers: prior.providers, imageProviders: prior.imageProviders,
+      persist = { ...persist, providers: prior.providers, imageProviders: prior.imageProviders,
         defaultImageProviderId: prior.defaultImageProviderId };
     }
     const saved = await this.#settingsStore.save(persist);
@@ -1274,10 +1286,7 @@ export class WorkbenchService {
 
   async listRongjingTemplates(projectId: string) {
     await this.getProject(projectId);
-    if (!this.#rongjing) return { available: false, templates: [], message: "当前版本尚未准备图片合成资源" };
-    const result = await this.#rongjing.run("list-templates", []);
-    if (!Array.isArray(result.templates)) throw new Error("模板列表格式不正确");
-    return { available: true, templates: result.templates };
+    return this.rongjingWorkspace.listTemplates();
   }
 
   async uploadRongjingBackground(projectId: string, data: string) {
@@ -1292,6 +1301,7 @@ export class WorkbenchService {
     if (await fs.realpath(directory) !== directory) throw new Error("背景目录包含符号链接");
     const backgroundId = `${randomUUID()}.${dimensions.extension}`;
     await fs.writeFile(path.join(directory, backgroundId), bytes, { flag: "wx" });
+    await this.#rongjing.run('inspect-image',['--input',path.join(directory,backgroundId)]);
     return { backgroundId, width: dimensions.width, height: dimensions.height };
   }
 

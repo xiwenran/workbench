@@ -16,6 +16,8 @@
  */
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
+import type { IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
+import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob } from "@core/rongjing-workspace.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
@@ -45,7 +47,7 @@ export type {
 // ── 内部 fetch helper ────────────────────────────────────────────────
 
 async function api<T>(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
   body?: unknown,
   signal?: AbortSignal
@@ -83,6 +85,18 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  getRongjingWorkspace: () => api<Awaited<ReturnType<RongjingWorkspace["listTemplates"]>>>("GET", "/api/rongjing/templates"),
+  uploadRongjingWorkspaceBackground: (data: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadBackground"]>>>("POST", "/api/rongjing/backgrounds", { data }),
+  saveRongjingWorkspaceTemplate: (input: RongjingTemplateInput, key?: string) => api<Awaited<ReturnType<RongjingWorkspace["saveTemplate"]>>>(key ? "PUT" : "POST", `/api/rongjing/templates${key ? `/${encodeURIComponent(key)}` : ""}`, input),
+  uploadRongjingSource: (projectId: string, data: string, name?: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadSource"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/sources`, { data, name }),
+  startRongjingJob: (projectId: string, input: RongjingBatchInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`, input),
+  getRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}`),
+  cancelRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/cancel`),
+  setIntegrationSecret: <K extends "rongjing" | "zhifa">(kind: K, name: IntegrationSecretName, value: string | null) => api<K extends "rongjing" ? RongjingSettings : ZhifaSettings>("POST", `/api/settings/integrations/${kind}/secret`, { name, value }),
+  getRongjingSettings: () => api<RongjingSettings>("GET", "/api/settings/integrations/rongjing"),
+  updateRongjingSettings: (patch: RongjingSettingsPatch) => api<RongjingSettings>("PATCH", "/api/settings/integrations/rongjing", patch),
+  getZhifaSettings: () => api<ZhifaSettings>("GET", "/api/settings/integrations/zhifa"),
+  updateZhifaSettings: (patch: ZhifaSettingsPatch) => api<ZhifaSettings>("PATCH", "/api/settings/integrations/zhifa", patch),
   previewLocalPlan(projectId: string, input: PlanInput) {
     return api<PlanPreview>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-plans/preview`, input);
   },

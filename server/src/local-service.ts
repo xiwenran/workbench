@@ -52,6 +52,10 @@ import { createWechatRouter } from "./routes/wechat.js";
 import { AiProviderService, deepseekCatalogPath, type ProviderKeyVault } from '../../packages/core/src/ai-provider-service.js';
 import { ProviderConversationClient } from '../../packages/core/src/provider-conversation-client.js';
 import { createAiProvidersRouter } from './routes/ai-providers.js';
+import { createIntegrationSettingsRouter } from "./routes/integration-settings.js";
+import { createRongjingRouter } from "./routes/rongjing.js";
+import { IntegrationSettingsService, type IntegrationKeyVault } from "../../packages/core/src/integration-settings.js";
+import { SettingsStore } from "../../packages/core/src/settings-store.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -62,6 +66,7 @@ export interface LocalServiceOptions {
   sessionToken?: string;
   managedCodex?: { resourceRoot: string; codexHome: string };
   providerVault?: ProviderKeyVault;
+  integrationVault?: IntegrationKeyVault;
 }
 
 /** 源码测试采用模块固定路径；桌面开发与安装版均采用构建后的资源目录。 */
@@ -235,7 +240,11 @@ export async function startLocalService(options: LocalServiceOptions) {
     api.use("/conversations", guardRuntime);
   }
   api.route("/", createBootstrapRouter(svc));
+  api.route("/", createIntegrationSettingsRouter(new IntegrationSettingsService(new SettingsStore({ appDataDir: options.appDataDir }), options.integrationVault), authorization));
+  api.use("/rongjing/*", localSessionGuard(authorization));
+  api.use("/projects/:projectId/rongjing/*", localSessionGuard(authorization));
   api.route("/", createProjectsRouter(svc));
+  api.route("/", createRongjingRouter(svc));
   api.route("/", createSkillsRouter(svc));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));

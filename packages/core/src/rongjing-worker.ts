@@ -50,7 +50,8 @@ export function imageDimensions(data: Buffer): { width: number; height: number; 
 }
 export class RongjingWorker {
   constructor(private options: RongjingWorkerOptions) {}
-  async run(command: "list-templates" | "create-template" | "process", args: string[], signal?: AbortSignal): Promise<any> {
+  get dataRoot() { return this.options.dataRoot; }
+  async run(command: "list-templates" | "create-template" | "update-template" | "inspect-image" | "process", args: string[], signal?: AbortSignal): Promise<any> {
     const { dataRoot } = this.options;
     const executable = this.options.executable ?? this.options.python;
     const prefix = this.options.executable ? [] : [this.options.worker!];

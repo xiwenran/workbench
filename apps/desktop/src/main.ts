@@ -1,5 +1,5 @@
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage } from "electron";
-import { ProviderSecretStore } from './provider-secret-store.js';
+import { IntegrationSecretStore, ProviderSecretStore } from './provider-secret-store.js';
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -126,6 +126,7 @@ async function start(): Promise<void> {
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
   const providerVault = new ProviderSecretStore(appData, safeStorage);
+  const integrationVault = new IntegrationSecretStore(appData, safeStorage);
   window = new BrowserWindow({ title: "图言", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 15 } } : {}),
     icon: path.join(webRoot, "branding/tuyan-icon.png"),
@@ -166,6 +167,15 @@ async function start(): Promise<void> {
   service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));
   service.on("message", (value) => {
     if (quitting) return;
+    if (value?.type === "integration-secret" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
+      const child = service;
+      const action = Promise.resolve().then<unknown>(() => value.action === "available" ? integrationVault.available()
+        : value.action === "has" ? integrationVault.has(value.name)
+        : value.action === "write" && (value.key === null || typeof value.key === "string" && value.key.length <= 8192) ? integrationVault.write(value.name, value.key)
+        : Promise.reject(new Error("凭据操作无效。")));
+      void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, value: result }); }, () => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, error: "系统安全存储操作失败。" }); });
+      return;
+    }
     if (value?.type === 'ai-provider-secret' && typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
       const action = value.action === 'read' ? providerVault.read() : value.action === 'has' ? providerVault.has()

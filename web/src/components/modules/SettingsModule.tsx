@@ -17,9 +17,11 @@ import { ConversationDataSettings } from "../ConversationDataSettings.js";
 import { GitHubRepositoryPanel } from "../GitHubRepositoryPanel.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { WechatSettings } from "../WechatSettings.js";
+import { RongjingSettings } from "../RongjingSettings.js";
+import { ZhifaSettings } from "../ZhifaSettings.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa";
 
 const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
   { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
@@ -30,7 +32,9 @@ const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: str
   { id: "wechat", icon: "💬", name: "微信", desc: "独立绑定图言会话" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
-  { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" }
+  { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" },
+  { id: "rongjing", icon: "", name: "融景", desc: "图片服务与缓存偏好" },
+  { id: "zhifa", icon: "", name: "知发", desc: "资料连接与发布偏好" }
 ];
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -40,6 +44,7 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 }
 
 export function SettingsModule(props: {
+  initialIntegration?: "rongjing" | "zhifa";
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
   bootstrap: BootstrapState | null;
@@ -86,7 +91,7 @@ export function SettingsModule(props: {
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
-  const [navSection, setNavSection] = useState<SettingsNavSection>(props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project");
+  const [navSection, setNavSection] = useState<SettingsNavSection>(props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
   const prevActiveSection = useRef(props.activeSection);
   useEffect(() => {
     if (props.activeSection !== prevActiveSection.current) {
@@ -190,6 +195,10 @@ export function SettingsModule(props: {
               {!props.workspaceDirectories.length && <p className="project-selector__empty">尚未登记已有文件夹</p>}
             </section>
             </>
+          ) : navSection === "rongjing" ? (
+            <RongjingSettings />
+          ) : navSection === "zhifa" ? (
+            <ZhifaSettings />
           ) : navSection === "echo" ? (
             <EchoRulePanel />
           ) : navSection === "wechat" ? (

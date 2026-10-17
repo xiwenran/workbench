@@ -33,6 +33,8 @@ import { aiProviderApi } from './lib/ai-provider-client.js';
 import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
 import { validPreference } from "./lib/codex-account-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
+import { RongjingModule } from "./components/modules/RongjingModule.js";
+import { ZhifaModule } from "./components/modules/ZhifaModule.js";
 import { ImportModule } from "./components/modules/ImportModule.js";
 import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
@@ -55,6 +57,8 @@ import "./conversation.css";
 import "./components/ConversationTimeline.css";
 import "./history.css";
 import "./settings.css";
+import "./components/rongjing.css";
+import "./components/zhifa.css";
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import {
   createDraftImageProviderId,
@@ -65,6 +69,8 @@ import {
 
 /** 各分组下的子页面 */
 type AppModule =
+  | "rongjing"
+  | "zhifa"
   | "settings"
   | "conversation"
   | "skills"
@@ -93,6 +99,12 @@ export function App() {
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
+  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | undefined>();
+  const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean }>({});
+  function openIntegration(kind: "rongjing" | "zhifa") {
+    setVisitedIntegrations(current => ({ ...current, [kind]: true }));
+    setActiveModule(kind);
+  }
   const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
   const [workflowHistory, setWorkflowHistory] = useState<WorkflowHistoryHandoff | null>(null);
@@ -786,6 +798,8 @@ export function App() {
           </button>
 
           <button className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} onClick={() => setActiveModule("content-creation")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span></button>
+          <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">融景</span></button>
+          <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">知发</span></button>
 
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
@@ -827,7 +841,7 @@ export function App() {
           </div>
           <button
             className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
-            onClick={() => setActiveModule("settings")}
+            onClick={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(false); setActiveModule("settings"); }}
             title="设置"
           >
             <ModuleIcon kind="settings" />
@@ -861,7 +875,7 @@ export function App() {
             !remoteTextReady && (
               <div role="status" className="studio-settings-status">
                 <span>{defaultDeepSeek ? '请在 AI 服务中配置并测试 DeepSeek 连接。本地工具仍可使用。' : codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
-                <button className="ghost-button" onClick={() => { setActiveModule("settings"); setActiveSettingsSection("llm"); }}>设置账号</button>
+                <button className="ghost-button" onClick={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(false); setActiveModule("settings"); setActiveSettingsSection("llm"); }}>设置账号</button>
               </div>
             )}
 
@@ -870,11 +884,13 @@ export function App() {
           <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} onSelectVisualTool={(nextTool) => { if (nextTool !== visualKind || workflowHistory) { pinnedHistory.current = null; setRestoredSourceText(null); setHistoryNotice(""); setHistoryRecordId(""); setHistoryPptxPath(""); setWorkflowHistory(null); setVisualKind(nextTool); } }} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation"].includes(activeModule) ? "none" : undefined }}>
+        {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
+        {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => setKnowledgeDialog("capture")} onSettings={() => { setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
+          {activeModule === "knowledge" && <KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => setKnowledgeDialog("capture")} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}
@@ -934,6 +950,7 @@ export function App() {
           {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
+              initialIntegration={integrationSettingsRequested}
               initialKnowledge={knowledgeSettingsRequested}
               onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
               accountStatus={codexAccount.status}

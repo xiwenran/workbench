@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { AppSettings } from "./types.js";
+import { validateIntegrationSettings } from "./integration-settings.js";
 
 interface SettingsStoreOptions {
   appDataDir: string;
@@ -34,7 +35,8 @@ export class SettingsStore {
         visualPresetPrefs: parsed.visualPresetPrefs,
         extensions: parsed.extensions ?? DEFAULT_SETTINGS.extensions,
         skillsRepoUrl: parsed.skillsRepoUrl,
-        autoPublish: parsed.autoPublish
+        autoPublish: parsed.autoPublish,
+        integrations: parsed.integrations ? validateIntegrationSettings(parsed.integrations) : undefined
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -49,7 +51,8 @@ export class SettingsStore {
     const settings: AppSettings = {
       projectRoot: input.projectRoot, providers: input.providers, imageProviders: input.imageProviders,
       defaultImageProviderId: input.defaultImageProviderId, visualPresetPrefs: input.visualPresetPrefs,
-      extensions: input.extensions, skillsRepoUrl: input.skillsRepoUrl, autoPublish: input.autoPublish
+      extensions: input.extensions, skillsRepoUrl: input.skillsRepoUrl, autoPublish: input.autoPublish,
+      integrations: input.integrations ? validateIntegrationSettings(input.integrations) : (await this.load()).integrations
     };
     await fs.mkdir(path.dirname(this.#settingsPath), { recursive: true });
     await fs.writeFile(this.#settingsPath, JSON.stringify(settings, null, 2), "utf8");
