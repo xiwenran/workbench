@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import JSZip from "jszip";
@@ -38,7 +38,17 @@ export async function archiveDirectory(directory, archive) {
 export function protectedRuntimeCopyHook(external) {
   return async ({ buildPath }) => {
     // afterCopy 的 buildPath 是 Resources/app；冻结程序保留清单登记的相对链接。
-    await fs.cp(external, path.join(path.dirname(buildPath), "runtime-resources"), { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false, mode: fsConstants.COPYFILE_FICLONE });
+    const destination = path.join(path.dirname(buildPath), "runtime-resources");
+    if (process.platform === "darwin") {
+      try { await fs.lstat(destination); }
+      catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        execFileSync("/bin/cp", ["-cR", "-P", external, destination], { stdio: "pipe" });
+        return;
+      }
+      throw new Error(`保护资源复制目标已存在：${destination}`);
+    }
+    await fs.cp(external, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
   };
 }
 

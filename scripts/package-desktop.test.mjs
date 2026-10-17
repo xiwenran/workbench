@@ -82,6 +82,7 @@ test("保护资源实际复制保留精确相对链接，目标属于新应用�
   assert.equal(await fs.readlink(path.join(copied, "Python")), relative);
   assert.equal(await fs.realpath(path.join(copied, "Python")), path.join(copied, relative));
   assert.notEqual(await fs.realpath(path.join(copied, "Python")), await fs.realpath(path.join(internal, "Python")));
+  assert.equal(createHash("sha256").update(await fs.readFile(path.join(copied, relative))).digest("hex"), createHash("sha256").update(await fs.readFile(path.join(internal, relative))).digest("hex"));
 });
 test("macOS 完整性核对真实 ASAR header，缺条目与错误摘要必须拒绝", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integrity-"));
