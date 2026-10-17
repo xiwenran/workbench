@@ -24,7 +24,10 @@ test("integration preferences survive reopening and general settings saves witho
 test("unknown fields, secret fields and unsupported actions cannot be saved through preferences", async () => {
   const store = new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-invalid-")) });
   const service = new IntegrationSettingsService(store);
-  for (const patch of [{ unknown: true }, { ai: { apiKey: "sample-private" } }, { cache: { retentionDays: 0 } }, { cache: { retentionDays: 1.5 } }, { ai: { baseUrl: "https://user:password@example.test" } }]) await assert.rejects(service.update("rongjing", patch));
+  const credentialUrl = new URL("https://example.test");
+  credentialUrl.username = "user";
+  credentialUrl.password = "password";
+  for (const patch of [{ unknown: true }, { ai: { apiKey: "sample-private" } }, { cache: { retentionDays: 0 } }, { cache: { retentionDays: 1.5 } }, { ai: { baseUrl: credentialUrl.toString() } }]) await assert.rejects(service.update("rongjing", patch));
   for (const patch of [{ feishu: { appToken: "sample-private" } }, { feishu: { tables: { xiaohongshu: { appToken: "sample-private" } } } }, { schedule: { isMasterPublisher: true } }, { capabilities: { backup: true } }, { schedule: { periods: [{ startTime: "99:00", endTime: "12:00", intervalMinutes: 2 }] } }]) await assert.rejects(service.update("zhifa", patch));
   await assert.rejects(store.save({ ...await store.load(), integrations: { rongjing: { ai: { apiKey: "sample-private" } } } as never }));
   assert.equal((await service.read("rongjing")).capabilities.secretStorage, false);
