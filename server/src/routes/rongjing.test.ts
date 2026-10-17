@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
-import { createRongjingRouter } from './rongjing.js';
+import { createRongjingRouter, rongjingMedia } from './rongjing.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { WorkbenchService } from '../../../packages/core/src/workbench-service.js';
 
 test('全局模板无需项目；精确key解码且错误不暴露系统路径',async()=>{
@@ -21,4 +23,11 @@ test('全局模板无需项目；精确key解码且错误不暴露系统路径',
   const failed=await app.request('/api/rongjing/templates/unknown/background');
   assert.equal(failed.status,400);
   assert.equal((await failed.text()).includes('/private/'),false);
+});
+
+test('受控媒体按正确 MIME 返回范围，不整段驻留大文件',async()=>{
+  const root=path.resolve('.tmp/ui-migration-20261017/rongjing-bridge/media-range');await fs.mkdir(root,{recursive:true});
+  const file=path.join(root,'fixture.wav');await fs.writeFile(file,'0123456789');
+  const partial=await rongjingMedia(file,'bytes=2-5');assert.equal(partial.status,206);assert.equal(partial.headers.get('Content-Type'),'audio/wav');assert.equal(partial.headers.get('Content-Range'),'bytes 2-5/10');assert.equal(await partial.text(),'2345');
+  assert.equal((await rongjingMedia(file,'bytes=99-')).status,416);
 });

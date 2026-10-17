@@ -21,6 +21,10 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
   window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 20, top: 20, bottom: 40, right: 200, height: 20, width: 180, x: 20, y: 20, toJSON: () => ({}) });
   Object.defineProperty(window, "innerWidth", { value: 1280 }); Object.defineProperty(window, "innerHeight", { value: 900 });
   const original = { bootstrap: workbenchApi.bootstrap, artifacts: workbenchApi.listProjectArtifacts, list: workbenchApi.listLocalDrafts, plans: workbenchApi.listLocalPlans, preview: workbenchApi.previewLocalDraft, save: workbenchApi.saveLocalDraft, read: workbenchApi.readLocalDraft, plan: workbenchApi.readLocalPlan, contents: projectContentApi.list };
+  const remoteOriginal = { get: workbenchApi.getZhifaStatus, workspace: workbenchApi.getZhifaWorkspaceState, save: workbenchApi.saveZhifaWorkspaceState };
+  workbenchApi.getZhifaStatus = async () => ({ capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, writing: false, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: false, yixiaoer: false, writing: false }, scheduler: { running: false, activePlatforms: [], nextCheck: null, scheduledCount: 0, schedule: {}, recentLogs: [], currentProgress: null }, imports: [] });
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
+  workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   const images = [0, 1].map((imageIndex) => ({ artifactId: "a1", imageIndex, path: `/tmp/zhifa-page-${imageIndex}.png`, name: `${imageIndex}.png` }));
   const draft: LocalDraft = { schemaVersion: 1, id: "draft-original", projectId: "p1", artifactId: "a1", createdAt: "2026-10-17T08:00:00Z", title: "已保存标题", body: "已保存正文", images, coverIndex: 0 };
   const plan: LocalPlan = { schemaVersion: 1, id: "plan-1", projectId: "p1", status: "local", createdAt: "2026-10-17T08:00:00Z", entries: [{ draftId: draft.id, account: { label: "测试账号", platform: "xiaohongshu", storeGroup: "本地分组" }, scheduledAt: "2026-10-18T10:00:00+08:00" }], sourceDrafts: [draft.id], validation: { ok: true, approvals: [], stats: { warnings: [] } } };
@@ -62,5 +66,6 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
   } finally {
     await act(async () => root.unmount());
     workbenchApi.bootstrap = original.bootstrap; workbenchApi.listProjectArtifacts = original.artifacts; workbenchApi.listLocalDrafts = original.list; workbenchApi.listLocalPlans = original.plans; workbenchApi.previewLocalDraft = original.preview; workbenchApi.saveLocalDraft = original.save; workbenchApi.readLocalDraft = original.read; workbenchApi.readLocalPlan = original.plan; projectContentApi.list = original.contents;
+    workbenchApi.getZhifaStatus = remoteOriginal.get; workbenchApi.getZhifaWorkspaceState = remoteOriginal.workspace; workbenchApi.saveZhifaWorkspaceState = remoteOriginal.save;
   }
 });

@@ -1,10 +1,11 @@
 import type { SettingsStore } from "./settings-store.js";
-import type { IntegrationSettings, IntegrationSecretName, RongjingSettings, ZhifaSettings } from "./integration-settings-types.js";
+import type { IntegrationConnectionResult, IntegrationSettings, IntegrationSecretName, RongjingSettings, ZhifaSettings } from "./integration-settings-types.js";
 
 export class IntegrationSettingsError extends Error {}
 const defaults: IntegrationSettings = {
   rongjing: { ai: { baseUrl: "https://api.openai.com/v1", model: "gpt-image-2" }, cache: { autoCleanup: false, retentionDays: 30 } },
   zhifa: {
+    yixiaoer: { teamId: "", clientId: "" },
     feishu: { appId: "", tableId: "", wikiUrl: "", tables: { xiaohongshu: { tableId: "" }, douyin: { tableId: "" } } },
     schedule: { periods: [{ startTime: "06:00", endTime: "22:00", intervalMinutes: 30 }], isMasterPublisher: false }, defaultMusic: null,
     aiWriting: { enabled: false, provider: "openai", apiBaseUrl: "", model: "" }
@@ -51,7 +52,6 @@ function merge(current: unknown, patch: unknown, key = ""): unknown {
     }
   }
   if (key === "retentionDays" && (typeof patch !== "number" || !Number.isInteger(patch) || patch < 1 || patch > 365)) invalid();
-  if (key === "isMasterPublisher" && patch !== false) throw new IntegrationSettingsError("发布主机控制尚未接入。");
   return patch;
 }
 /** Validate even typed input: the general settings endpoint is also an external boundary. */
@@ -60,7 +60,28 @@ export function validateIntegrationSettings(value: unknown): IntegrationSettings
 }
 export class IntegrationSettingsService {
   #queue: Promise<unknown> = Promise.resolve();
-  constructor(private store: SettingsStore, private vault?: IntegrationKeyVault) {}
+  constructor(private store: SettingsStore, private vault?: IntegrationKeyVault, private options: { fetch?: typeof fetch; zhifaRuntime?: boolean; rongjingCache?: boolean } = {}) {}
+  async checkRongjingConnection(): Promise<IntegrationConnectionResult> {
+    if (!this.vault?.readRuntime || !await this.vault.available()) return { status: "unconfigured", message: "当前环境无法读取安全凭据，请使用桌面版。" };
+    const connection = await createIntegrationRuntimeCredentials(this.store, this.vault).rongjingImage();
+    if (!connection.apiKey || !connection.baseUrl || !connection.model) return { status: "unconfigured", message: "请先保存服务地址、模型和 API Key。" };
+    const url = new URL(connection.baseUrl); url.pathname = `${url.pathname.replace(/\/$/, "")}/models`; url.search = ""; url.hash = "";
+    try {
+      const response = await (this.options.fetch ?? fetch)(url, { method: "GET", headers: { Authorization: `Bearer ${connection.apiKey}` }, redirect: "error", signal: AbortSignal.timeout(10000) });
+      if (response.status === 401 || response.status === 403) return { status: "error", message: "服务鉴权失败，请检查保存的 API Key 与访问权限。" };
+      if (response.status === 404 || response.status === 405) return { status: "unsupported", message: "此服务未提供只读模型查询，无法据此验证连接。" };
+      if (!response.ok) return { status: "error", message: "服务暂时不可用，请稍后重试。" };
+      const length = response.headers.get("content-length");
+      if (length && Number(length) > 1024 * 1024) return { status: "unsupported", message: "模型列表过大，未继续读取。" };
+      const reader = response.body?.getReader(); if (!reader) return { status: "unsupported", message: "服务未返回可识别的模型列表。" };
+      let bytes = 0; const chunks: Uint8Array[] = [];
+      try { for (;;) { const part = await reader.read(); if (part.done) break; bytes += part.value.byteLength; if (bytes > 1024 * 1024) { await reader.cancel(); return { status: "unsupported", message: "模型列表过大，未继续读取。" }; } chunks.push(part.value); } } finally { reader.releaseLock(); }
+      const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { data?: unknown };
+      if (!Array.isArray(payload.data)) return { status: "unsupported", message: "服务未返回可识别的模型列表。" };
+      const modelVisible = payload.data.some(item => item && typeof item === "object" && (item as { id?: unknown }).id === connection.model);
+      return { status: "connected", modelVisible, message: modelVisible ? "服务鉴权与模型查询通过，尚未生成图片。" : "服务可连接，模型列表未包含当前模型，尚未验证图片生成。" };
+    } catch { return { status: "error", message: "连接检查失败，请检查服务地址与网络后重试。" }; }
+  }
   async read(kind: "rongjing"): Promise<RongjingSettings>;
   async read(kind: "zhifa"): Promise<ZhifaSettings>;
   async read(kind: keyof IntegrationSettings): Promise<RongjingSettings | ZhifaSettings> {
@@ -68,8 +89,8 @@ export class IntegrationSettingsService {
     const values = validateIntegrationSettings(settings.integrations ?? {});
     const secretStorage = await this.vault?.available() ?? false;
     const has = async (name: IntegrationSecretName) => secretStorage ? this.vault!.has(name) : false;
-    if (kind === "rongjing") return { ...values.rongjing, ai: { ...values.rongjing.ai, apiKeyConfigured: await has("aiApiKey") }, capabilities: { secretStorage, cacheCleanup: false, backup: false, restore: false, clearData: false, skillInstall: false } };
-    return { ...values.zhifa, feishu: { ...values.zhifa.feishu, appSecretConfigured: await has("feishuAppSecret"), appTokenConfigured: await has("feishuAppToken"), tables: { xiaohongshu: { ...values.zhifa.feishu.tables.xiaohongshu, appTokenConfigured: await has("xiaohongshuAppToken") }, douyin: { ...values.zhifa.feishu.tables.douyin, appTokenConfigured: await has("douyinAppToken") } } }, aiWriting: { ...values.zhifa.aiWriting, apiKeyConfigured: await has("aiWritingApiKey") }, capabilities: { secretStorage, publisherControl: false, remoteAccounts: false, musicValidation: false, backup: false, agentInstall: false } };
+    if (kind === "rongjing") return { ...values.rongjing, ai: { ...values.rongjing.ai, apiKeyConfigured: await has("aiApiKey") }, capabilities: { secretStorage, cacheCleanup: this.options.rongjingCache === true, backup: false, restore: false, clearData: false, skillInstall: false } };
+    return { ...values.zhifa, yixiaoer: { ...values.zhifa.yixiaoer, apiKeyConfigured: await has("yixiaoerApiKey") }, feishu: { ...values.zhifa.feishu, appSecretConfigured: await has("feishuAppSecret"), appTokenConfigured: await has("feishuAppToken"), tables: { xiaohongshu: { ...values.zhifa.feishu.tables.xiaohongshu, appTokenConfigured: await has("xiaohongshuAppToken") }, douyin: { ...values.zhifa.feishu.tables.douyin, appTokenConfigured: await has("douyinAppToken") } } }, aiWriting: { ...values.zhifa.aiWriting, apiKeyConfigured: await has("aiWritingApiKey") }, capabilities: { secretStorage, publisherControl: this.options.zhifaRuntime === true, remoteAccounts: this.options.zhifaRuntime === true, musicValidation: this.options.zhifaRuntime === true, backup: false, agentInstall: false } };
   }
   async setSecret(kind: keyof IntegrationSettings, input: unknown) {
     const value = object(input);
@@ -91,7 +112,43 @@ export class IntegrationSettingsService {
     return job;
   }
 }
-export interface IntegrationKeyVault { available(): Promise<boolean>; has(name: IntegrationSecretName): Promise<boolean>; write(name: IntegrationSecretName, value: string | null): Promise<void> }
+export type IntegrationRuntimePurpose = "rongjingImage" | "zhifaFeishu" | "zhifaWriting" | "zhifaYixiaoer";
+export interface IntegrationRuntimeSecrets {
+  rongjingImage: { apiKey: string | null };
+  zhifaFeishu: { appSecret: string | null; appToken: string | null; xiaohongshuAppToken: string | null; douyinAppToken: string | null };
+  zhifaWriting: { apiKey: string | null };
+  zhifaYixiaoer: { apiKey: string | null };
+}
+/** Host-to-service only. This interface must not be exposed through HTTP or preload. */
+export interface IntegrationKeyVault { available(): Promise<boolean>; has(name: IntegrationSecretName): Promise<boolean>; write(name: IntegrationSecretName, value: string | null): Promise<void>; readRuntime?<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> }
+export interface IntegrationRuntimeCredentials {
+  rongjingImage(): Promise<IntegrationSettings["rongjing"]["ai"] & { apiKey: string | null }>;
+  zhifaFeishu(): Promise<IntegrationSettings["zhifa"]["feishu"] & { appSecret: string | null; appToken: string | null; tables: { xiaohongshu: { tableId: string; appToken: string | null }; douyin: { tableId: string; appToken: string | null } } }>;
+  zhifaWriting(): Promise<IntegrationSettings["zhifa"]["aiWriting"] & { apiKey: string | null }>;
+  zhifaYixiaoer(): Promise<IntegrationSettings["zhifa"]["yixiaoer"] & { apiKey: string | null }>;
+}
+export function createIntegrationRuntimeCredentials(store: SettingsStore, vault?: IntegrationKeyVault): IntegrationRuntimeCredentials {
+  const config = async () => validateIntegrationSettings((await store.load()).integrations ?? {});
+  const read = async <P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> => {
+    try {
+      if (!vault || !await vault.available()) {
+        const empty: IntegrationRuntimeSecrets = { rongjingImage: { apiKey: null }, zhifaFeishu: { appSecret: null, appToken: null, xiaohongshuAppToken: null, douyinAppToken: null }, zhifaWriting: { apiKey: null }, zhifaYixiaoer: { apiKey: null } };
+        return empty[purpose];
+      }
+      if (!vault.readRuntime) throw new Error("运行时凭据通道缺失。");
+      return await vault.readRuntime(purpose);
+    } catch { throw new IntegrationSettingsError("安全凭据读取失败，请检查连接设置与系统安全存储。"); }
+  };
+  return {
+    rongjingImage: async () => ({ ...(await config()).rongjing.ai, ...await read("rongjingImage") }),
+    zhifaWriting: async () => ({ ...(await config()).zhifa.aiWriting, ...await read("zhifaWriting") }),
+    zhifaYixiaoer: async () => ({ ...(await config()).zhifa.yixiaoer, ...await read("zhifaYixiaoer") }),
+    zhifaFeishu: async () => {
+      const fields = (await config()).zhifa.feishu; const secrets = await read("zhifaFeishu");
+      return { ...fields, appSecret: secrets.appSecret, appToken: secrets.appToken, tables: { xiaohongshu: { ...fields.tables.xiaohongshu, appToken: secrets.xiaohongshuAppToken }, douyin: { ...fields.tables.douyin, appToken: secrets.douyinAppToken } } };
+    }
+  };
+}
 export function isIntegrationSecret(kind: string, name: unknown): name is IntegrationSecretName {
-  return typeof name === "string" && (kind === "rongjing" ? name === "aiApiKey" : kind === "zhifa" && ["feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey"].includes(name));
+  return typeof name === "string" && (kind === "rongjing" ? name === "aiApiKey" : kind === "zhifa" && ["feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey"].includes(name));
 }

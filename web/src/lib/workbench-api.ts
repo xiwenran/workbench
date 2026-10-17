@@ -16,8 +16,10 @@
  */
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
-import type { IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
-import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob } from "@core/rongjing-workspace.js";
+import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
+import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate } from "@core/rongjing-workspace.js";
+import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
+import type { ZhifaIntegrationService } from "@core/zhifa-integration.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
@@ -50,15 +52,16 @@ async function api<T>(
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
   body?: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  rawBody = false
 ): Promise<T> {
   const init: RequestInit = {
     method,
     signal,
-    headers: { "Content-Type": "application/json" }
+    headers: { "Content-Type": rawBody ? "application/octet-stream" : "application/json" }
   };
   if (body !== undefined) {
-    init.body = JSON.stringify(body);
+    init.body = rawBody ? body as BodyInit : JSON.stringify(body);
   }
   const res = await fetch(path, init);
   if (!res.ok) {
@@ -85,6 +88,48 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  createZhifaUploadSession: (projectId: string, label: string) => api<ZhifaUploadSession>("POST", "/api/zhifa/sources/upload-session", { projectId, label }),
+  uploadZhifaSourceFile: (projectId: string, uploadId: string, relativePath: string, file: File) => api<unknown>("PUT", `/api/zhifa/sources/upload?${new URLSearchParams({ projectId, uploadId, relativePath })}`, file, undefined, true),
+  completeZhifaUploadSession: (projectId: string, uploadId: string) => api<ZhifaSource>("POST", "/api/zhifa/sources/upload/complete", { projectId, uploadId }),
+  getZhifaWorkspaceState: (projectId: string) => api<ZhifaWorkspaceSnapshot>("GET", `/api/zhifa/workspace-state?projectId=${encodeURIComponent(projectId)}`),
+  saveZhifaWorkspaceState: (projectId: string, expectedRevision: number, state: ZhifaWorkspaceState) => api<ZhifaWorkspaceSnapshot>("PUT", `/api/zhifa/workspace-state?projectId=${encodeURIComponent(projectId)}`, { expectedRevision, state }),
+  getZhifaMusicCategories: (projectId: string, accountId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["music"]>>>("GET", `/api/zhifa/music/categories?${new URLSearchParams({ projectId, accountId })}`),
+  getZhifaMusicLibrary: (projectId: string, accountId: string, input: { keyword?: string; nextPage?: string; categoryId?: string; categoryName?: string } = {}) => api<ZhifaMusicLibrary>("POST", "/api/zhifa/music/library", { ...input, projectId, accountId }),
+  validateZhifaMusic: (projectId: string, accountId: string, music: { id: string; text: string }) => api<ZhifaMusicValidation>("POST", "/api/zhifa/music/validate", { projectId, accountId, music }),
+  getZhifaStatus: (projectId: string) => api<ZhifaIntegrationStatus>("GET", `/api/zhifa/status?projectId=${encodeURIComponent(projectId)}`),
+  registerZhifaSource: (projectId: string, relativePath: string) => api<ZhifaSource>("POST", "/api/zhifa/sources", { projectId, relativePath }),
+  scanZhifaSources: (projectId: string, sourceIds: string[]) => api<ZhifaScanResult>("POST", "/api/zhifa/scan", { projectId, sourceIds }),
+  listZhifaAccounts: (projectId: string) => api<ZhifaAccounts>("GET", `/api/zhifa/accounts?projectId=${encodeURIComponent(projectId)}`),
+  authorizeZhifaAccounts: (projectId: string, platform: ZhifaPlatform, accountNames: string[]) => api<ZhifaAccounts["authorization"]>("POST", "/api/zhifa/accounts/authorize", { projectId, platform, accountNames }),
+  listZhifaRecords: (projectId: string, query: { platform?: ZhifaPlatform; cursor?: string; limit?: number; status?: string } = {}) => {
+    const params = new URLSearchParams({ projectId }); for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return api<ZhifaRecordPage>("GET", `/api/zhifa/records?${params}`);
+  },
+  testZhifaConnection: (projectId: string, target: "feishu" | "yixiaoer") => api<{ connected: true }>("POST", "/api/zhifa/connection/test", { projectId, target }),
+  validateZhifaSchedule: (projectId: string, input: Parameters<ZhifaIntegrationService["validateSchedule"]>[1]) => api<ZhifaScheduleValidation>("POST", "/api/zhifa/schedule/validate", { ...input, projectId }),
+  previewZhifaImport: (projectId: string, records: ZhifaImportInput[]) => api<ZhifaImportPreview>("POST", "/api/zhifa/import/preview", { projectId, records }),
+  confirmZhifaImport: (projectId: string, previewId: string) => api<{ jobId: string }>("POST", "/api/zhifa/import/confirm", { projectId, previewId }),
+  getZhifaImportJob: (projectId: string, jobId: string) => api<ZhifaImportJob>("GET", `/api/zhifa/import/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`),
+  startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[]) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms }),
+  stopZhifaScheduler: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId }),
+  publishZhifaRecord: (projectId: string, recordId?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId }),
+  generateZhifaWriting: (projectId: string, topic: string, imageNames: string[]) => api<ZhifaWriting>("POST", "/api/zhifa/writing", { projectId, topic, imageNames }),
+  testZhifaWriting: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["testWriting"]>>>("POST", "/api/zhifa/writing/test", { projectId }),
+  detectRongjingTemplate: (input: Parameters<RongjingWorkspace["detectTemplate"]>[0]) => api<Awaited<ReturnType<RongjingWorkspace["detectTemplate"]>>>("POST", "/api/rongjing/detect", input),
+  previewRongjingTemplate: (input: Parameters<RongjingWorkspace["previewTemplate"]>[0]) => api<Awaited<ReturnType<RongjingWorkspace["previewTemplate"]>>>("POST", "/api/rongjing/previews", input),
+  trashRongjingTemplate: (key: string, input: { confirm: true; expectedKey: string }) => api<{ ok: true }>("POST", `/api/rongjing/templates/${encodeURIComponent(key)}/trash`, input),
+  runRongjingOperation: (projectId: string, input: RongjingOperationInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/operations`, input),
+  uploadRongjingAsset: (projectId: string, file: File, kind: RongjingAsset["kind"]) => api<RongjingAsset>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/assets?name=${encodeURIComponent(file.name)}&kind=${encodeURIComponent(kind)}`, file, undefined, true),
+  listRongjingMusic: () => api<Awaited<ReturnType<RongjingWorkspace["music"]>>>("GET", "/api/rongjing/music"),
+  importRongjingMusic: (projectId: string, assetId: string) => api<Awaited<ReturnType<RongjingWorkspace["importMusic"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/music`, { assetId }),
+  getRongjingCollageTemplates: () => api<{ templates: RongjingCollageTemplate[] }>("GET", "/api/rongjing/collage-templates"),
+  saveRongjingCollageTemplate: (name: string, template: RongjingCollageTemplate) => api<Awaited<ReturnType<RongjingWorkspace["saveCollageTemplate"]>>>("PUT", `/api/rongjing/collage-templates/${encodeURIComponent(name)}`, { template }),
+  trashRongjingCollageTemplate: (name: string, input: { confirm: true; expectedKey: string }) => api<{ ok: true }>("POST", `/api/rongjing/collage-templates/${encodeURIComponent(name)}/trash`, input),
+  getRongjingAIHistory: (projectId: string) => api<{ jobs: RongjingJob[] }>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/ai-history`),
+  getRongjingHistory: (projectId: string) => api<{ jobs: RongjingJob[] }>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`),
+  useRongjingResultAsBackground: (projectId: string, jobId: string, index: number) => api<Awaited<ReturnType<RongjingWorkspace["uploadBackground"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/results/${index}/background`),
+  getRongjingOfficeBackends: () => api<{ backends: string[] }>("GET", "/api/rongjing/office-backends"),
+  checkRongjingConnection: () => api<IntegrationConnectionResult>("POST", "/api/settings/integrations/rongjing/check"),
   getRongjingWorkspace: () => api<Awaited<ReturnType<RongjingWorkspace["listTemplates"]>>>("GET", "/api/rongjing/templates"),
   uploadRongjingWorkspaceBackground: (data: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadBackground"]>>>("POST", "/api/rongjing/backgrounds", { data }),
   saveRongjingWorkspaceTemplate: (input: RongjingTemplateInput, key?: string) => api<Awaited<ReturnType<RongjingWorkspace["saveTemplate"]>>>(key ? "PUT" : "POST", `/api/rongjing/templates${key ? `/${encodeURIComponent(key)}` : ""}`, input),

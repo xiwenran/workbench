@@ -6,12 +6,13 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = desktopBuildMode(repositoryRoot);
 const frozenSource = mode.protectedMode ? await verifyFrozenSource(repositoryRoot, mode) : null;
 const root = mode.protectedMode ? mode.sourceRoot : repositoryRoot;
+const zhifaIntegration = await verifyZhifaIntegration(root);
 const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(root, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
 const codexPlatform = mode.platform;
 const codexArch = mode.arch;
@@ -58,9 +59,11 @@ const preparationPlugin = {
     builder.onLoad({ filter: /.*/, namespace: "tuyan-local-draft" }, () => ({ contents: 'export function orderAttachmentsForDownload() { throw new Error("当前版本尚未准备本地草稿整理资源"); }', loader: "js" }));
   },
 };
-await build({ ...options, plugins: [preparationPlugin], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
+await build({ ...options, plugins: [preparationPlugin, zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 if (preparationSource && preparationSha256 !== createHash("sha256").update(await fs.readFile(preparationSource)).digest("hex")) throw new Error("本地草稿整理来源在构建期间发生变化");
 if (planningSources) for (const { file, sha256 } of Object.values(planningSources)) if (sha256 !== createHash("sha256").update(await fs.readFile(file)).digest("hex")) throw new Error("本地排期校验来源在构建期间发生变化");
+const integrationAfter = await verifyZhifaIntegration(root);
+if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
 if (mode.protectedMode && !mode.rongjingWorkerRoot) throw new Error("保护构建须提供 --rongjing-worker-root 冻结融景程序");
 if (mode.rongjingWorkerRoot) {
@@ -90,7 +93,7 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "图言", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
-await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaPreparation: { status: preparationSha256 ? "bundled" : "unavailable", sourceSha256: preparationSha256 }, zhifaPlanning: { status: planningSources ? "bundled" : "unavailable", sources: planningSources ? Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) : {} } }, null, 2));
+await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: { status: preparationSha256 ? "bundled" : "unavailable", sourceSha256: preparationSha256 }, zhifaPlanning: { status: planningSources ? "bundled" : "unavailable", sources: planningSources ? Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) : {} } }, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
   const files = ownBundles.map((file) => path.join(runtime, file));

@@ -44,6 +44,7 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 }
 
 export function SettingsModule(props: {
+  onOpenSkills?: () => void;
   initialIntegration?: "rongjing" | "zhifa";
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
@@ -196,9 +197,9 @@ export function SettingsModule(props: {
             </section>
             </>
           ) : navSection === "rongjing" ? (
-            <RongjingSettings />
+            <RongjingSettings onOpenSkills={props.onOpenSkills} />
           ) : navSection === "zhifa" ? (
-            <ZhifaSettings />
+            <ZhifaSettings projectId={props.selectedProjectId || null} onOpenSkills={props.onOpenSkills} />
           ) : navSection === "echo" ? (
             <EchoRulePanel />
           ) : navSection === "wechat" ? (

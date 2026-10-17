@@ -1,6 +1,7 @@
 import { startLocalService } from "./local-service.js";
 import { localServiceOptionsFromEnvironment } from "./service-options.js";
 import { randomUUID } from 'node:crypto';
+import type { IntegrationRuntimePurpose, IntegrationRuntimeSecrets } from '../../packages/core/src/integration-settings.js';
 
 interface ParentPort {
   postMessage(message: unknown): void;
@@ -23,6 +24,14 @@ function integrationRequest(action: "available" | "has" | "write", name?: string
     parentPort!.postMessage({ type: "integration-secret", id, action, name, ...(action === "write" ? { key } : {}) });
   });
 }
+function runtimeCredentialsRequest<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> {
+  const id = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { vaultRequests.delete(id); reject(new Error("系统安全存储响应超时。")); }, 10000);
+    vaultRequests.set(id, { resolve, reject, timer });
+    parentPort!.postMessage({ type: "integration-runtime-credentials", id, purpose });
+  });
+}
 async function stop() {
   if (stopping) return;
   stopping = true;
@@ -38,7 +47,7 @@ async function stop() {
 }
 try {
   parentPort.on("message", ({ data }) => {
-    if(data && typeof data==='object' && 'type' in data && (data.type==='ai-provider-secret-result' || data.type==='integration-secret-result')){
+    if(data && typeof data==='object' && 'type' in data && (data.type==='ai-provider-secret-result' || data.type==='integration-secret-result' || data.type==='integration-runtime-credentials-result')){
       const result=data as {id?:unknown;error?:unknown;value?:unknown};const pending=typeof result.id==='string'?vaultRequests.get(result.id):undefined;
       if(pending){clearTimeout(pending.timer);vaultRequests.delete(result.id as string);result.error?pending.reject(new Error('系统安全存储操作失败。')):pending.resolve(result.value);}
       return;
@@ -49,7 +58,7 @@ try {
   process.once("SIGINT", () => { void stop(); });
   process.once("SIGTERM", () => { void stop(); });
   process.once("disconnect", () => { void stop(); });
-  startup = startLocalService({...localServiceOptionsFromEnvironment(),providerVault:{read:()=>vaultRequest('read'),has:()=>vaultRequest('has'),write:key=>vaultRequest('write',key)}, integrationVault: { available: () => integrationRequest("available"), has: name => integrationRequest("has", name), write: (name, key) => integrationRequest("write", name, key) }});
+  startup = startLocalService({...localServiceOptionsFromEnvironment(),providerVault:{read:()=>vaultRequest('read'),has:()=>vaultRequest('has'),write:key=>vaultRequest('write',key)}, integrationVault: { available: () => integrationRequest("available"), has: name => integrationRequest("has", name), write: (name, key) => integrationRequest("write", name, key), readRuntime: runtimeCredentialsRequest }});
   service = await startup;
   if (!stopping) parentPort.postMessage({ type: "ready", origin: service.origin, sessionToken: service.sessionToken });
 } catch (error) {

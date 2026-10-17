@@ -7,6 +7,7 @@ import { CornerCanvas } from "../rongjing/CornerCanvas.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
 import { rongjingCapabilities } from "@core/rongjing-workspace.js";
+import { RongjingVideoPage } from "../rongjing/OperationPages.js";
 
 test("融景保留六页、草稿与宿主设置；图片导入经模板分配进入真实任务接口", async () => {
   const original = { ...workbenchApi };
@@ -19,8 +20,10 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
   Object.assign(globalThis, { FileReader: FixtureReader });
   workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: rongjingCapabilities, templates: [{ key: "template-a", name: "教室模板", category: "教室场景", templateType: "screen", points: [[0,0],[99,0],[99,99],[0,99]], outputWidth: 0, outputHeight: 0, width: 100, height: 100, backgroundUrl: "/fixture/bg.png" }] });
   let uploads = 0, starts = 0, settingsOpened = 0;
+  workbenchApi.getRongjingOfficeBackends = async () => ({ backends: ["libreoffice"] });
+  workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
   workbenchApi.uploadRongjingSource = async () => { uploads++; return { sourceId: "source-a", width: 100, height: 100, previewUrl: "/fixture/source.png" }; };
-  workbenchApi.startRongjingJob = async (projectId, input) => { starts++; assert.equal(projectId, "project-a"); assert.deepEqual(input.groups[0]?.templateKeys, ["template-a"]); assert.deepEqual(input.groups[0]?.sources, [{ sourceId: "source-a" }]); return { id: "job-a", projectId, status: "completed", total: 1, completed: 1, results: [{ groupId: input.groups[0]!.id, templateKey: "template-a", artifactId: "result-a", imagePath: "visuals/result.jpg", previewUrl: "/fixture/result.jpg" }] }; };
+  workbenchApi.startRongjingJob = async (projectId, input) => { starts++; assert.equal(projectId, "project-a"); assert.deepEqual(input.groups[0]?.templateKeys, ["template-a"]); assert.deepEqual(input.groups[0]?.sources, [{ sourceId: "source-a" }]); return { id: "job-a", projectId, status: "completed", total: 1, completed: 1, results: [{ id: "result-a", groupId: input.groups[0]!.id, templateKey: "template-a", artifactId: "result-a", imagePath: "visuals/result.jpg", previewUrl: "/fixture/result.jpg" }] }; };
   const host = document.createElement("div"); document.body.append(host);
   const { createRoot } = await import("react-dom/client"), root = createRoot(host);
   const click = async (label: string) => { const node = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!; assert.ok(node, label); await act(async () => node.click()); };
@@ -28,7 +31,7 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
     await act(async () => root.render(<RongjingModule projectId="project-a" onOpenSettings={() => settingsOpened++} />));
     assert.equal(host.querySelectorAll('.rj-nav button').length, 7);
     await click("教室模板教室场景"); assert.ok(host.querySelector('[aria-label="模板角点画布"]'));
-    for (const page of ["资料导出", "拼图", "AI 背景", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.match(visible?.textContent ?? "", /尚未接通/); }
+    for (const page of ["资料导出", "拼图", "AI 背景", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.ok(visible?.textContent?.includes(page === "AI 背景" ? "AI 背景图" : page)); }
     await click("模板配置"); assert.equal((host.querySelector('input[placeholder="模板名称…"]') as HTMLInputElement).value, "教室模板");
     await click("设置"); assert.equal(settingsOpened, 1);
     await click("批量导出"); await click("图片批量手动选多图统一模板");
@@ -114,4 +117,75 @@ test("文件夹按原直属分组过滤并导入；用户粘贴连接JSON经独�
     assert.deepEqual(saved, [{ ai: { baseUrl: "https://fixture.example/v1", model: "fixture-model" } }, { kind: "rongjing", name: "aiApiKey", value: "synthetic-key" }]);
     assert.equal((host.querySelector('[aria-label="连接 JSON"]') as HTMLInputElement).value, "");
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
+});
+
+test("新增原业务页按类型提交受控任务，模板检测预览与移除使用当前模板key", async () => {
+  const original = { ...workbenchApi }, priorReader = globalThis.FileReader;
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  Object.assign(globalThis, { FileReader: FixtureReader });
+  const calls: unknown[] = [];
+  workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: rongjingCapabilities, templates: [{ key: "known", name: "原模板", category: "教室场景", templateType: "screen", points: [[0,0],[99,0],[99,99],[0,99]], outputWidth: 0, outputHeight: 0, width: 100, height: 100, backgroundUrl: "/fixture/bg.png" }] });
+  workbenchApi.getRongjingOfficeBackends = async () => ({ backends: ["libreoffice"] });
+  workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
+  workbenchApi.detectRongjingTemplate = async input => { calls.push(input); return { points: [[1,1],[98,1],[98,98],[1,98]], width: 100, height: 100 }; };
+  workbenchApi.uploadRongjingWorkspaceBackground = async () => ({ backgroundId: "uploaded-bg", width: 100, height: 100, previewUrl: "/fixture/upload.png" });
+  workbenchApi.previewRongjingTemplate = async input => { calls.push(input); return { previewId: "preview", previewUrl: "/fixture/preview.png" }; };
+  workbenchApi.trashRongjingTemplate = async (key, confirm) => { calls.push({ key, confirm }); return { ok: true }; };
+  workbenchApi.uploadRongjingAsset = async (_project, file, kind) => ({ assetId: "asset-a", name: file.name, kind, bytes: 4 });
+  workbenchApi.runRongjingOperation = async (projectId, input) => { calls.push(input); return { id: `job-${input.kind}`, projectId, kind: input.kind, status: "completed", total: 1, completed: 1, results: [{ id: "result", groupId: "group", templateKey: "", artifactId: "result", imagePath: "visuals/result.png", previewUrl: "/fixture/result.png" }] }; };
+  workbenchApi.useRongjingResultAsBackground = async () => ({ backgroundId: "generated-bg", width: 100, height: 100, previewUrl: "/fixture/generated.png" });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const click = async (label: string, global = false) => { const buttons = (global ? document : host).querySelectorAll<HTMLButtonElement>("button"); const button = [...buttons].find(node => node.textContent === label)!; assert.ok(button, label); assert.equal(button.disabled, false, label); await act(async () => button.click()); };
+  async function fileChange(input: HTMLInputElement, name: string) { Object.defineProperty(input, "files", { configurable: true, value: [{ name, size: 4 }] }); await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true }))); }
+  try {
+    await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
+    await click("原模板教室场景"); await click("自动识别"); assert.deepEqual(calls[0], { templateKey: "known", templateType: "screen" });
+    const previewFile = [...host.querySelectorAll<HTMLInputElement>('input[type="file"]')].find(input => !input.hasAttribute("aria-label"))!;
+    await fileChange(previewFile, "slide.png"); await click("查看嵌入预览"); assert.ok(host.querySelector('img[alt="嵌入预览"]'));
+    await click("批量删除"); await click("确认移除", true); assert.ok(calls.some(value => typeof value === "object" && value !== null && "key" in value && value.key === "known"));
+    await click("资料导出"); const office = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hidden)!;
+    await fileChange(office.querySelector('input[type="file"]') as HTMLInputElement, "fixture.pptx"); await click("开始导出");
+    assert.ok(calls.some(value => typeof value === "object" && value !== null && "kind" in value && value.kind === "office"));
+    await click("AI 背景"); await click("开始生成"); assert.ok(calls.some(value => typeof value === "object" && value !== null && "kind" in value && value.kind === "ai-background"));
+    const selectResult = host.querySelector('.rj-ai-selection input') as HTMLInputElement;
+    Object.defineProperty(selectResult, "checked", { configurable: true, writable: true, value: true });
+    await act(async () => selectResult.dispatchEvent(new window.Event("click", { bubbles: true }))); await click("保存选中 → 跳转标注角点");
+    assert.equal(host.querySelector('.rj-nav [aria-current="page"]')?.textContent, "模板配置");
+    assert.equal(host.querySelector('[aria-label="模板角点画布"] image')?.getAttribute("href"), "/fixture/generated.png");
+  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
+});
+
+test("视频保留逐行模板；停止当前任务后不启动下一行", async () => {
+  const original = { ...workbenchApi };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  workbenchApi.uploadRongjingAsset = async (_project, file, kind) => ({ assetId: file.name, name: file.name, kind, bytes: 10 });
+  const calls: { assetIds: string[]; templateKeys: string[] }[] = []; let stopMode = false, cancelled = false;
+  workbenchApi.runRongjingOperation = async (projectId, input) => { assert.equal(input.kind, "video"); if (input.kind === "video") calls.push({ assetIds: input.assetIds, templateKeys: input.templateKeys }); return { id: "video-job", projectId, status: stopMode ? "running" : "completed", total: 1, completed: stopMode ? 0 : 1, results: [] }; };
+  workbenchApi.cancelRongjingJob = async (projectId, id) => { cancelled = true; return { id, projectId, status: "cancelled", total: 1, completed: 0, results: [] }; };
+  workbenchApi.getRongjingJob = async (projectId, id) => ({ id, projectId, status: cancelled ? "cancelled" : "running", total: 1, completed: 0, results: [] });
+  const templates = ["A", "B"].map(key => ({ key, name: key, category: "教室", templateType: "screen" as const, points: [[0,0],[9,0],[9,9],[0,9]], outputWidth: 0, outputHeight: 0, width: 10, height: 10, backgroundUrl: "/fixture.png" }));
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const click = async (label: string) => { const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === label)!; assert.ok(button, label); await act(async () => button.click()); };
+  try {
+    await act(async () => root.render(<RongjingVideoPage projectId="fixture" capabilities={rongjingCapabilities} templates={templates} onModeChange={() => undefined} />));
+    const file = host.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(file, "files", { value: [{ name: "1.mp4", size: 10 }, { name: "2.mp4", size: 10 }] });
+    await act(async () => file.dispatchEvent(new window.Event("change", { bubbles: true })));
+    for (let index = 0; index < 2; index++) {
+      const rowButton = host.querySelectorAll<HTMLButtonElement>("tbody tr td button")[index]!;
+      await act(async () => rowButton.click());
+      const checkbox = document.querySelectorAll<HTMLInputElement>('.rj-picker input[type="checkbox"]')[index]!;
+      Object.defineProperty(checkbox, "checked", { configurable: true, writable: true, value: true });
+      await act(async () => checkbox.dispatchEvent(new window.Event("click", { bubbles: true }))); await click("确定");
+    }
+    await click("开始合成"); assert.deepEqual(calls, [{ assetIds: ["1.mp4"], templateKeys: ["A"] }, { assetIds: ["2.mp4"], templateKeys: ["B"] }]);
+    stopMode = true; await click("开始合成"); await click("停止");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 750)); });
+    assert.equal(cancelled, true); assert.equal(calls.length, 3, "取消后未启动第2行");
+  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
 });

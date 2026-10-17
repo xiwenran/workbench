@@ -2,6 +2,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { isBuiltin } from "node:module";
 import { FuseVersion, FuseV1Options } from "@electron/fuses";
 
 export const ownBundles = ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"];
@@ -80,6 +81,40 @@ export async function verifyFrozenSource(repositoryRoot, mode) {
 // 冻结输入可只读链接到固定 native 资源；候选包必须包含真实目录。
 export async function copyRuntimeDirectory(source, destination) {
   await fs.cp(await fs.realpath(source), destination, { recursive: true });
+}
+
+export async function verifyZhifaIntegration(root) {
+  const directory = path.join(root, "vendor/zhifa");
+  const runtimePath = path.join(directory, "integration-runtime.mjs");
+  const manifestPath = path.join(directory, "integration-manifest.json");
+  for (const file of [runtimePath, manifestPath]) if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file) throw new Error("知发冻结资源必须为本仓普通文件");
+  const manifestBytes = await fs.readFile(manifestPath);
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const hashes = (items) => items && Object.keys(items).length > 0 && Object.values(items).every((value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
+  if (manifest.schemaVersion !== 1 || !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || !hashes(manifest.sources) || !hashes(manifest.dependencies) || !hashes(manifest.adapterSources) || !Array.isArray(manifest.externalImports) || manifest.externalImports.some((name) => typeof name !== "string" || !isBuiltin(name))) throw new Error("知发冻结清单身份或运行依赖不符");
+  const sources = ["feishu.js", "publisher.js", "scheduler.js", "import-preparation.js", "scheduler-allocator.js", "schedule-constraints.json", "publish-attempts.js", "publish-guard.js", "async-utils.js", "account-mapping.js", "platform-reservations.js", "ai-writer.js"];
+  const exclusions = ["server", "config-store", "bitbrowser", "playwright", "private-settings", "account-data"];
+  const externals = ["assert", "crypto", "events", "fs", "http", "http2", "https", "node:crypto", "node:fs", "node:path", "os", "path", "stream", "tty", "url", "util", "zlib"];
+  if (JSON.stringify(Object.keys(manifest.sources).sort()) !== JSON.stringify(sources.sort())) throw new Error("知发原模块来源清单不完整或超出允许范围");
+  if (!Array.isArray(manifest.exclusions) || JSON.stringify([...manifest.exclusions].sort()) !== JSON.stringify(exclusions.sort())) throw new Error("知发冻结排除范围不符");
+  if (JSON.stringify([...manifest.externalImports].sort()) !== JSON.stringify(externals.sort())) throw new Error("知发冻结运行依赖集合不符");
+  const adapters = ["prepare-zhifa-integration.mjs", "zhifa-integration-entry.cjs", "zhifa-integration-config.cjs", "zhifa-integration-writing.cjs"];
+  if (JSON.stringify(Object.keys(manifest.adapterSources).sort()) !== JSON.stringify(adapters.sort())) throw new Error("知发适配来源清单不完整或超出允许范围");
+  for (const [name, expected] of Object.entries(manifest.adapterSources)) {
+    const file = path.join(root, "scripts", name);
+    if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file || sha256(await fs.readFile(file)) !== expected) throw new Error(`知发适配来源摘要不符：${name}`);
+  }
+  const manifestSha256 = sha256(manifestBytes);
+  if (manifestSha256 !== "c46ca123107c12adc56416f6015c8e80fc2a430f028ddc2dbbefcad40111264f") throw new Error("知发冻结清单摘要不符");
+  const bundleSha256 = sha256(await fs.readFile(runtimePath));
+  if (bundleSha256 !== manifest.bundleSha256) throw new Error("知发冻结业务资源摘要不符");
+  return { runtimePath, sourceCommit: manifest.sourceCommit, bundleSha256, manifestSha256 };
+}
+export function zhifaIntegrationPlugin(integration) {
+  return { name: "tuyan-zhifa-integration", setup(builder) {
+    builder.onResolve({ filter: /^tuyan:zhifa-integration$/ }, () => ({ path: integration.runtimePath }));
+  } };
 }
 
 export const workerManifestName = "worker-manifest.json";

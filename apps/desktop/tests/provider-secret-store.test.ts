@@ -29,3 +29,18 @@ test('融景知发凭据固定槽位加密且彼此隔离，不接受任意名�
  await assert.rejects(new IntegrationSecretStore(dir, { ...encryption, isEncryptionAvailable: () => false }).write('aiApiKey', 'synthetic'), /安全存储/);
  await vault.write('aiApiKey', null); assert.equal(await vault.has('aiApiKey'), false); assert.equal(await vault.has('feishuAppToken'), true);
 });
+
+test('固定业务用途读取只返回对应凭据，新蚁小二槽不混用既有槽', async () => {
+ const dir = await fs.mkdtemp(path.resolve('.tmp/integration-runtime-vault-test-'));
+ const key = randomBytes(32);
+ const encryption = { isEncryptionAvailable: () => true, encryptString: (s: string) => { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv); return Buffer.concat([iv, c.update(s), c.final(), c.getAuthTag()]); }, decryptString: (b: Buffer) => { const d = createDecipheriv('aes-256-gcm', key, b.subarray(0,12)); d.setAuthTag(b.subarray(-16)); return Buffer.concat([d.update(b.subarray(12,-16)), d.final()]).toString(); } };
+ const vault = new IntegrationSecretStore(dir, encryption);
+ await vault.write('aiApiKey', 'synthetic-image-secret'); await vault.write('yixiaoerApiKey', 'synthetic-publisher-secret');
+ assert.deepEqual(await vault.readRuntime('rongjingImage'), { apiKey: 'synthetic-image-secret' });
+ assert.deepEqual(await vault.readRuntime('zhifaYixiaoer'), { apiKey: 'synthetic-publisher-secret' });
+ assert.deepEqual(await vault.readRuntime('zhifaWriting'), { apiKey: null });
+ assert.deepEqual(await vault.readRuntime('zhifaFeishu'), { appSecret: null, appToken: null, xiaohongshuAppToken: null, douyinAppToken: null });
+ await assert.rejects(vault.readRuntime('aiApiKey' as never), /凭据用途无效/);
+ await assert.rejects(vault.readRuntime('../outside' as never), /凭据用途无效/);
+ assert.equal((await fs.readFile(path.join(dir, 'integration-yixiaoerApiKey.bin'))).includes('synthetic-publisher-secret'), false);
+});

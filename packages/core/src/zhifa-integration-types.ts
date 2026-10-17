@@ -1,0 +1,44 @@
+export type ZhifaPlatform = "xiaohongshu" | "douyin";
+export interface ZhifaRuntimeConfig {
+  feishu: { appId: string; appSecret: string | null; appToken: string | null; tableId: string; wikiUrl?: string; tables: Record<ZhifaPlatform, { appToken: string | null; tableId: string }> };
+  writing: { enabled: boolean; provider: string; apiBaseUrl: string; model: string; apiKey: string | null };
+  yixiaoer: { teamId: string; clientId: string; apiKey: string | null };
+  schedule: { periods: { startTime: string; endTime: string; intervalMinutes: number }[]; isMasterPublisher: boolean };
+  defaultMusic: { id: string; text: string } | null;
+}
+export interface ZhifaSource { sourceId: string; label: string; relativePath: string }
+export interface ZhifaMedia { name: string; size: number; imageIndex: number; url: string }
+export interface ZhifaScanNote { sourceId: string; noteKey: string; folderName: string; topic: string; images: ZhifaMedia[]; videos: ZhifaMedia[]; imageCount: number; videoCount: number; hasVideo: boolean; warnings: string[] }
+export interface ZhifaScanTopic { sourceId: string; topic: string; notes: ZhifaScanNote[] }
+export interface ZhifaScanResult { sources: ZhifaSource[]; topics: ZhifaScanTopic[] }
+export interface ZhifaImportInput { sourceId: string; noteKey: string; imageIndexes?: number[]; platform: ZhifaPlatform; accountName: string; scheduledAt: string; title: string; body: string; tags?: string[]; topic?: string }
+export interface ZhifaImportResult { noteKey: string; status: "preview" | "created" | "skipped" | "failed" | "unknown"; recordId?: string; error?: string; title?: string; description?: string; tags?: string[]; fingerprint?: string }
+export interface ZhifaImportPreview { previewId: string; records: ZhifaImportResult[]; summary: { total: number; ready: number; skipped: number; failed: number } }
+export interface ZhifaImportJob { id: string; state: "running" | "completed" | "failed"; progress: { done: number; total: number; imageDone: number; imageTotal: number }; results: ZhifaImportResult[] }
+export interface ZhifaAccount { id: string; platformName: string; platformAccountName: string; aliases: string[]; loginStatus?: string | number; frozen?: boolean; operable?: boolean; authenticated?: boolean }
+export interface ZhifaAccounts { accounts: ZhifaAccount[]; authorization: Record<ZhifaPlatform, string[]> }
+export interface ZhifaRecord { recordId: string; title: string; description: string; tags: string[]; contentType: string; attachments: unknown[]; xiaohongshuAccount: string; douyinAccount: string; xiaohongshuStatus: string; douyinStatus: string; publishTime: string | Date | null; published: boolean; note: string; topic: string; platform: string | null }
+export interface ZhifaRecordPage { records: ZhifaRecord[]; nextCursor: string | null; hasMore: boolean }
+export interface ZhifaSchedulerStatus { running: boolean; activePlatforms: string[]; nextCheck: string | null; scheduledCount: number; scheduledTasks?: { recordId: string; title: string; publishTime: number; remainingMs: number }[]; schedule: unknown; recentLogs: { level: string; message: string; time?: string; timestamp?: string }[]; currentProgress: { active?: boolean; stage?: string; title?: string; detail?: string; recordId?: string; platform?: string; account?: string; updatedAt?: string | null } | null }
+export interface ZhifaIntegrationStatus {
+  capabilities: { sourceScan: true; remoteAccounts: true; remoteRecords: true; import: true; publisherControl: true; musicValidation: true; writing: boolean; schedulerPlatforms: ZhifaPlatform[] };
+  configured: { feishu: boolean; yixiaoer: boolean; writing: boolean };
+  scheduler: ZhifaSchedulerStatus;
+  imports: ZhifaImportJob[];
+}
+export interface ZhifaWriting { title: string; description: string; tags: string[] }
+export interface ZhifaWritingInput { topic: string; imageNames: string[]; platform?: ZhifaPlatform }
+export interface ZhifaWorkspaceState {
+  schemaVersion: 1; sourceIds: string[]; activeTopic: string; selectedNoteKey: string;
+  accounts: { id?: string; label: string; platform: ZhifaPlatform; storeGroup: string }[];
+  windows: { start: string; end: string }[]; intervalMin: number; startDate: string;
+  assignments: Record<string, { xhs: string; dy: string; time: string; manual: boolean }>;
+  topicOverrides: Record<string, string>;
+  noteDrafts: Record<string, { title: string; body: string; tags: string[]; imageIndexes: number[]; skipped: boolean }>;
+}
+export interface ZhifaWorkspaceSnapshot { revision: number; state: ZhifaWorkspaceState | null }
+export interface ZhifaScheduleValidation { ok: true; schedule: unknown[]; approvals: { message?: string; [key: string]: unknown }[]; stats: { warnings: unknown[]; scheduledCount: number; [key: string]: unknown }; constraints: Record<string, unknown>; topicVolume?: unknown }
+export interface ZhifaUploadSession { uploadId: string; sourceId: string }
+export interface ZhifaMusicItem { yixiaoerId?: string; yixiaoerName?: string; id?: string; text?: string; [key: string]: unknown }
+export interface ZhifaMusicLibrary { list: ZhifaMusicItem[]; nextPage: string | null }
+export interface ZhifaMusicValidation { valid: boolean; reason?: string; music?: { id: string; text: string } }

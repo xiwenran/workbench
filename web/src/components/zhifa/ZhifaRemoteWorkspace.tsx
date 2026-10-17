@@ -1,0 +1,183 @@
+import { useEffect, useRef, useState } from "react";
+import type { ZhifaAccount, ZhifaAccounts, ZhifaImportInput, ZhifaImportJob, ZhifaImportPreview, ZhifaIntegrationStatus, ZhifaPlatform, ZhifaRecord, ZhifaScanResult, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
+import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { WorkbenchSelect } from "../WorkbenchSelect.js";
+import { WorkbenchModal } from "../WorkbenchModal.js";
+import type { useZhifaWorkspaceState } from "./zhifa-workspace-types.js";
+
+const platformOf = (account: ZhifaAccount): ZhifaPlatform | null => /抖音|douyin/i.test(account.platformName) ? "douyin" : /小红书|xiaohongshu|xhs/i.test(account.platformName) ? "xiaohongshu" : null;
+const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
+const dateLabel = (value: string | number | Date | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "未安排";
+function scheduleLabels(schedule: unknown): string[] {
+  if (!schedule || typeof schedule !== "object" || !("periods" in schedule) || !Array.isArray(schedule.periods)) return [];
+  return schedule.periods.flatMap((period: unknown) => period && typeof period === "object" && "startTime" in period && "endTime" in period && "intervalMinutes" in period && typeof period.startTime === "string" && typeof period.endTime === "string" && typeof period.intervalMinutes === "number" ? [`${period.startTime}–${period.endTime}，每 ${period.intervalMinutes} 分钟检查`] : []);
+}
+
+/** 原工作台的业务片段，嵌入同一总览／发布／导入布局；不创建第二套应用导航。 */
+export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSettings, onSelectRemote }: { projectId: string | null; tab: "overview" | "publish" | "import"; workspace: ReturnType<typeof useZhifaWorkspaceState>; onOpenSettings: () => void; onSelectRemote: () => void }) {
+  const api = getWorkbenchApi();
+  const [status, setStatus] = useState<ZhifaIntegrationStatus>();
+  const [accounts, setAccounts] = useState<ZhifaAccounts>();
+  const [scan, setScan] = useState<ZhifaScanResult>();
+  const [records, setRecords] = useState<ZhifaRecord[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [platform, setPlatform] = useState<ZhifaPlatform>("xiaohongshu");
+  const [recordStatus, setRecordStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [recordGroup, setRecordGroup] = useState("");
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [sourcePath, setSourcePath] = useState("");
+  const [storeGroup, setStoreGroup] = useState("");
+  const [authorization, setAuthorization] = useState<ZhifaAccounts["authorization"]>({ xiaohongshu: [], douyin: [] });
+  const [preview, setPreview] = useState<ZhifaImportPreview>();
+  const [job, setJob] = useState<ZhifaImportJob>();
+  const [image, setImage] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirm, setConfirm] = useState<{ label: string; description: string; run: () => Promise<void> }>();
+  const epoch = useRef(0);
+  const activeProject = useRef(projectId);
+  activeProject.current = projectId;
+  const recordsRequest = useRef(0);
+  const statusProject = useRef<string | null>(null);
+  const notes = scan?.topics.flatMap((topic) => topic.notes) ?? [];
+  const selectedNote = notes.find((note) => note.noteKey === workspace.state.selectedNoteKey);
+  const noteDraft = selectedNote ? workspace.state.noteDrafts[selectedNote.noteKey] ?? { title: "", body: "", tags: [], imageIndexes: selectedNote.images.map((media) => media.imageIndex), skipped: false } : undefined;
+  const remoteTopic = scan?.topics.find((topic) => `${topic.sourceId}:${topic.topic}` === workspace.state.activeTopic) ?? scan?.topics[0];
+  const filteredRecords = records.filter((record) => (!search || record.title.toLowerCase().includes(search.toLowerCase())) && (showCompleted || !record.published));
+  const recordGroups = new Map<string, ZhifaRecord[]>();
+  for (const record of filteredRecords) {
+    const key = `${record.xiaohongshuAccount ? `小红书：${record.xiaohongshuAccount}` : ""}${record.douyinAccount ? ` 抖音：${record.douyinAccount}` : ""}`.trim() || "未设置账号";
+    recordGroups.set(key, [...recordGroups.get(key) ?? [], record]);
+  }
+  async function refreshStatus() { if (!projectId || activeProject.current !== projectId) return; const version = epoch.current; const value = await api.getZhifaStatus(projectId); if (version === epoch.current && activeProject.current === projectId) { statusProject.current = projectId; setStatus(value); } }
+  async function action(run: () => Promise<void>) {
+    const version = epoch.current; setBusy(true); setError(""); setNotice("");
+    try { await run(); } catch (cause) { if (version === epoch.current) setError(message(cause)); }
+    finally { if (version === epoch.current) setBusy(false); }
+  }
+  async function loadAccounts() {
+    if (!projectId || activeProject.current !== projectId) return;
+    const version = epoch.current; const value = await api.listZhifaAccounts(projectId);
+    if (version === epoch.current) { setAccounts(value); setAuthorization(value.authorization); }
+  }
+  async function loadRecords(append = false) {
+    if (!projectId || activeProject.current !== projectId) return;
+    const version = epoch.current, request = ++recordsRequest.current;
+    const value = await api.listZhifaRecords(projectId, { platform, cursor: append ? cursor ?? undefined : undefined, limit: 80, status: recordStatus || undefined });
+    if (version !== epoch.current || request !== recordsRequest.current) return;
+    setRecords((old) => append ? [...old, ...value.records.filter((record) => !old.some((existing) => existing.recordId === record.recordId && existing.platform === record.platform))] : value.records); setCursor(value.nextCursor); setHasMore(value.hasMore);
+  }
+  useEffect(() => {
+    ++epoch.current;
+    statusProject.current = null;
+    setStatus(undefined); setAccounts(undefined); setScan(undefined); setRecords([]); setCursor(null); setHasMore(false); setPreview(undefined); setJob(undefined); setError(""); setNotice(""); setConfirm(undefined); setRecordGroup(""); setSourcePath(""); setImage(0); setBusy(false);
+    if (projectId) void action(refreshStatus);
+    return () => { ++epoch.current; };
+  }, [projectId]);
+  useEffect(() => {
+    if (!projectId || !workspace.ready || !workspace.state.sourceIds.length) return;
+    const version = epoch.current; let live = true;
+    void api.scanZhifaSources(projectId, workspace.state.sourceIds).then((value) => { if (live && version === epoch.current) setScan(value); }).catch((cause) => { if (live && version === epoch.current) setError(`恢复素材来源失败：${message(cause)}`); });
+    return () => { live = false; };
+  }, [projectId, workspace.ready]);
+  useEffect(() => { if (!workspace.ready) { setScan(undefined); setPreview(undefined); setConfirm(undefined); } }, [workspace.ready]);
+  useEffect(() => { if (statusProject.current === projectId && status?.configured.feishu && tab === "publish") void action(() => loadRecords()); }, [projectId, tab, platform, recordStatus, status]);
+  useEffect(() => { if (statusProject.current === projectId && status?.configured.yixiaoer && tab === "import" && !accounts) void action(loadAccounts); }, [projectId, tab, status]);
+  useEffect(() => { setPreview(undefined); }, [workspace.state.assignments, workspace.state.noteDrafts, workspace.state.topicOverrides, workspace.state.sourceIds]);
+  useEffect(() => {
+    if (statusProject.current !== projectId || job || !status?.imports.length) return;
+    setJob(status.imports.find((task) => task.state === "running") ?? status.imports.at(-1));
+  }, [status?.imports, job?.id]);
+  useEffect(() => {
+    if (!projectId || !status?.scheduler.running) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshStatus().catch((cause) => setError(message(cause))); }, 10000);
+    return () => window.clearInterval(timer);
+  }, [projectId, status?.scheduler.running]);
+  useEffect(() => {
+    if (!projectId || !job || job.state !== "running") return;
+    const version = epoch.current; let stopped = false; let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try { const value = await api.getZhifaImportJob(projectId, job.id); if (stopped || version !== epoch.current) return; setJob(value); if (value.state === "running") timer = setTimeout(poll, 1200); else { setNotice("导入已结束，请核对逐条结果；导入不代表平台已发布。"); await refreshStatus(); } }
+      catch (cause) { if (!stopped && version === epoch.current) setError(`导入状态读取失败：${message(cause)}。请刷新任务状态，勿重复确认导入。`); }
+    };
+    timer = setTimeout(poll, 600);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [projectId, job?.id, job?.state]);
+  function updateNote(patch: Partial<NonNullable<typeof noteDraft>>) {
+    if (!selectedNote || !noteDraft) return;
+    workspace.update((current) => ({ ...current, noteDrafts: { ...current.noteDrafts, [selectedNote.noteKey]: { ...noteDraft, ...patch } } })); setPreview(undefined);
+  }
+  function selectNote(key: string) { onSelectRemote(); workspace.update({ selectedNoteKey: key }); setImage(0); }
+  function assign(key: string, patch: Partial<{ xhs: string; dy: string; time: string; manual: boolean }>) { workspace.update((current) => ({ ...current, assignments: { ...current.assignments, [key]: { ...(current.assignments[key] ?? { xhs: "", dy: "", time: "", manual: false }), ...patch, manual: true } } })); setPreview(undefined); }
+  async function scanSources(sourceIds: string[]) {
+    if (!projectId || activeProject.current !== projectId) return;
+    const version = epoch.current; const value = await api.scanZhifaSources(projectId, sourceIds);
+    if (version === epoch.current) { setScan(value); workspace.update({ sourceIds }); setPreview(undefined); }
+  }
+  async function uploadFiles(files: File[]) {
+    if (!projectId) return;
+    const version = epoch.current;
+    const allowed = files.filter((file) => {
+      const relative = file.webkitRelativePath || file.name;
+      const segments = relative.split(/[\\/]/);
+      return segments.every((segment) => segment && !segment.startsWith(".") && !/^__MACOSX$/i.test(segment)) && /\.(?:jpg|jpeg|png|webp|gif|mp4|mov|avi|mkv)$/i.test(relative);
+    });
+    if (!allowed.length) throw new Error(`未找到支持的图片或视频，已跳过 ${files.length} 个非媒体或隐藏文件。`);
+    if (allowed.length > 5000 || allowed.some((file) => file.size > 300 * 1024 ** 2) || allowed.reduce((sum, file) => sum + file.size, 0) > 1024 ** 3) throw new Error("素材最多 5000 个文件、每个 300 MiB、合计 1 GiB；请分批导入。");
+    const label = (allowed[0]!.webkitRelativePath || allowed[0]!.name).split("/")[0]!;
+    const session = await api.createZhifaUploadSession(projectId, label);
+    for (const [index, file] of allowed.entries()) {
+      await api.uploadZhifaSourceFile(projectId, session.uploadId, file.webkitRelativePath || file.name, file);
+      if (version === epoch.current) setNotice(`正在保存至当前项目：${index + 1}/${allowed.length}；跳过 ${files.length - allowed.length} 个非媒体或隐藏文件。`);
+    }
+    const source = await api.completeZhifaUploadSession(projectId, session.uploadId);
+    if (version !== epoch.current) return;
+    await scanSources([...new Set([...workspace.state.sourceIds, source.sourceId])]);
+    setNotice(`已导入 ${allowed.length} 个素材文件，跳过 ${files.length - allowed.length} 个非媒体或隐藏文件。`);
+  }
+  function inputs(onlyKeys?: Set<string>): ZhifaImportInput[] {
+    const result: ZhifaImportInput[] = [];
+    for (const note of notes) {
+      if (onlyKeys && !onlyKeys.has(note.noteKey)) continue;
+      const draft = workspace.state.noteDrafts[note.noteKey]; if (draft?.skipped) continue;
+      const assignment = workspace.state.assignments[note.noteKey];
+      if (!assignment?.xhs && !assignment?.dy) continue;
+      if (!assignment.time) throw new Error(`「${note.folderName}」尚未安排北京时间`);
+      for (const [accountName, platform] of [[assignment.xhs, "xiaohongshu"], [assignment.dy, "douyin"]] as const) if (accountName) result.push({ sourceId: note.sourceId, noteKey: note.noteKey, imageIndexes: draft?.imageIndexes ?? note.images.map((media) => media.imageIndex), platform, accountName, scheduledAt: `${assignment.time.slice(0, 16)}:00+08:00`, title: draft?.title ?? "", body: draft?.body ?? "", tags: draft?.tags ?? [], topic: workspace.state.topicOverrides[`${note.sourceId}:${note.topic}`] || note.topic });
+    }
+    if (!result.length) throw new Error("请选择账号、时间和需要导入的素材，跳过项不参与导入");
+    return result;
+  }
+  async function previewImport(onlyKeys?: Set<string>) {
+    if (!projectId) return;
+    const version = epoch.current; const list = inputs(onlyKeys);
+    const accountGroups = Object.fromEntries(workspace.state.accounts.map((account) => [account.label, account.storeGroup]));
+    const validation = await api.validateZhifaSchedule(projectId, { schedule: list.map((item) => ({ platform: item.platform, account: item.accountName, noteKey: item.noteKey, publishTime: item.scheduledAt })), currentItems: notes.map((note) => ({ noteKey: note.noteKey, topicKey: note.topic })), accountGroups }) as ZhifaScheduleValidation;
+    if (validation?.ok !== true) throw new Error("排期未通过校验，请核对已有安排");
+    if (validation.approvals?.length) throw new Error(`排期需审批：${validation.approvals.map((item) => item.message || "请核对跨账号与主题安排").join("；")}。审批完成前不会提交导入。`);
+    const value = await api.previewZhifaImport(projectId, list);
+    if (version === epoch.current) { setPreview(value); setNotice("预览完成，尚未上传或写入飞书。编辑、跳过或调整安排后需重新预览。"); }
+  }
+  function requestPublish(record?: ZhifaRecord) {
+    if (!projectId) return;
+    setConfirm({ label: record ? "确认发布该记录" : "确认立即补发", description: record ? `将按许可、原发布时间与防重复检查处理「${record.title || record.recordId}」。此操作可能向公开平台提交内容。` : "将扫描已到时间且状态为待发布的记录；此操作可能向公开平台提交内容。", run: async () => { await api.publishZhifaRecord(projectId, record?.recordId); await refreshStatus(); if (tab === "publish") await loadRecords(); setNotice("发布操作已返回，请核对实际平台状态。"); } });
+  }
+  const configured = Boolean(status?.configured.feishu && status.configured.yixiaoer);
+  const controls = <div className="zf-workspace-controls"><div className="zf-toolbar-status"><span>{status ? status.scheduler.running ? "运行中" : "已停止" : "尚未读取"}</span><span>排队 <b>{status?.scheduler.scheduledCount ?? "—"}</b></span><span>下次 <b>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</b></span></div><div className="zf-toolbar-actions"><button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button><button type="button" disabled={busy || !configured || status?.scheduler.running} onClick={() => projectId && setConfirm({ label: "确认启动小红书定时服务", description: "启动后会处理已到时间且获准发布的小红书记录。抖音自动调度暂不支持。", run: async () => { await api.startZhifaScheduler(projectId, ["xiaohongshu"]); await refreshStatus(); } })}>启动</button><button type="button" disabled={busy || !status?.scheduler.running} onClick={() => projectId && void action(async () => { await api.stopZhifaScheduler(projectId); await refreshStatus(); })}>停止</button><button type="button" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button></div>{status && !configured && <p className="zf-intro">{!status.configured.feishu ? "飞书接入未完成。" : ""}{!status.configured.yixiaoer ? "发布账号服务未连接。" : ""}<button type="button" onClick={onOpenSettings}>去知发设置</button></p>}</div>;
+  const feedback = <>{error && <p className="zf-feedback zf-error" role="alert">{error}<button type="button" onClick={onOpenSettings}>检查设置</button></p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}{confirm && <WorkbenchModal label={confirm.label} onClose={() => { if (!busy) setConfirm(undefined); }}><p>{confirm.description}</p><div className="zf-actions"><button type="button" disabled={busy} onClick={() => setConfirm(undefined)}>取消</button><button type="button" disabled={busy} onClick={() => { const pending = confirm; setConfirm(undefined); void action(pending.run); }}>{confirm.label}</button></div></WorkbenchModal>}</>;
+  const overviewPreview = (section: string) => section === "status" ? <dl className="zf-meta"><dt>服务</dt><dd>{status ? status.scheduler.running ? "运行中" : "已停止" : "尚未读取"}</dd><dt>已排队任务</dt><dd>{status?.scheduler.scheduledCount ?? "—"}</dd><dt>下次检查</dt><dd>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</dd><dt>飞书接入</dt><dd>{status ? status.configured.feishu ? "已配置" : "需配置" : "—"}</dd><dt>发布账号服务</dt><dd>{status ? status.configured.yixiaoer ? "已配置" : "需配置" : "—"}</dd></dl> : section === "task" ? <dl className="zf-meta"><dt>阶段</dt><dd>{status?.scheduler.currentProgress?.stage || (status ? "当前无执行任务" : "尚未读取")}</dd><dt>标题</dt><dd>{status?.scheduler.currentProgress?.title || "—"}</dd><dt>平台</dt><dd>{status?.scheduler.currentProgress?.platform || "—"}</dd><dt>账号</dt><dd>{status?.scheduler.currentProgress?.account || "—"}</dd></dl> : section === "activity" ? <div>{status?.scheduler.recentLogs.map((log, index) => <p key={index}>[{log.time || log.timestamp || log.level}] {log.message}</p>)}{!status?.scheduler.recentLogs.length && <p>暂无运行日志。</p>}</div> : section === "upcoming" ? <><p>已排队：{status?.scheduler.scheduledCount ?? "—"} 条。</p><div>{status?.scheduler.scheduledTasks ? status.scheduler.scheduledTasks.length ? status.scheduler.scheduledTasks.map((task) => <p key={`${task.recordId}:${task.publishTime}`}>{task.title || task.recordId} · {dateLabel(task.publishTime)} · {task.remainingMs > 0 ? `${Math.ceil(task.remainingMs / 60000)} 分钟后` : "等待处理"}</p>) : <p>当前没有排队中的定时任务。</p> : <p className="zf-intro">尚未取得逐条队列明细。</p>}</div></> : <><div>{scheduleLabels(status?.scheduler.schedule).length ? scheduleLabels(status?.scheduler.schedule).map((label) => <p key={label}>{label}</p>) : <p>尚未取得扫描窗口。</p>}</div><button type="button" onClick={onOpenSettings}>编辑扫描窗口</button></>;
+  const recordsMain = <section className="zf-remote-records"><h3>飞书发布记录</h3><div className="zf-actions"><WorkbenchSelect label="记录平台" value={platform} options={[{ value: "xiaohongshu", label: "小红书" }, { value: "douyin", label: "抖音" }]} onChange={(value) => setPlatform(value as ZhifaPlatform)} /><WorkbenchSelect label="记录状态" value={recordStatus} options={[{ value: "", label: "全部状态" }, ...["待发布", "发布中", "发布失败", "已发布"].map((value) => ({ value, label: value }))]} onChange={setRecordStatus} /><button type="button" disabled={busy || !status?.configured.feishu} onClick={() => void action(() => loadRecords())}>刷新飞书记录</button></div><label className="zf-field">搜索记录标题<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索标题…" /></label><p className="zf-intro">{status?.configured.feishu ? `当前已读 ${records.length} 条` : "请先完成飞书接入，再读取已有记录。"}</p><div className="zf-nav-list">{[...recordGroups].map(([key, group]) => <button type="button" key={key} className={recordGroup === key ? "selected" : ""} onClick={() => setRecordGroup(recordGroup === key ? "" : key)}><span>{key}</span><span>{group.length} 条</span></button>)}</div><div className="zf-actions"><button type="button" disabled={!hasMore || busy} onClick={() => void action(() => loadRecords(true))}>显示更多</button><button type="button" onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? "收起已发布" : "展开已发布"}</button></div></section>;
+  const recordsPreview = recordGroup && recordGroups.has(recordGroup) ? <section><h3>{recordGroup}</h3>{recordGroups.get(recordGroup)!.map((record) => <section key={`${record.platform}:${record.recordId}`} className="zf-preview-block"><dl className="zf-meta"><dt>标题</dt><dd>{record.title || "无标题"}</dd><dt>发布时间</dt><dd>{dateLabel(record.publishTime)}</dd><dt>内容类型</dt><dd>{record.contentType}</dd><dt>素材数量</dt><dd>{record.attachments.length}</dd><dt>小红书</dt><dd>{record.xiaohongshuStatus || "未设置"}</dd><dt>抖音</dt><dd>{record.douyinStatus || "未设置"}</dd></dl><p className="zf-text-body">{record.description}</p><p>{record.tags.join(" ")}</p>{record.note && <p>{record.note}</p>}<button type="button" disabled={busy || !configured || !(record.xiaohongshuStatus === "待发布" || record.douyinStatus === "待发布")} onClick={() => requestPublish(record)}>立即发布</button></section>)}</section> : null;
+  const sourceControls = <section className="zf-source-controls"><h4>素材来源</h4><label className="zf-field">项目内素材目录<input value={sourcePath} disabled={busy} placeholder="例如 materials/notes" onChange={(event) => setSourcePath(event.target.value)} /></label><button type="button" disabled={busy || !projectId || !sourcePath.trim() || !workspace.ready} onClick={() => projectId && void action(async () => { const version = epoch.current; const source = await api.registerZhifaSource(projectId, sourcePath.trim()); if (version !== epoch.current) return; await scanSources([...new Set([...workspace.state.sourceIds, source.sourceId])]); setSourcePath(""); })}>扫描并追加目录</button><label className="zf-field">从电脑导入素材文件夹<input type="file" multiple {...({ webkitdirectory: "" } as Record<string, string>)} disabled={busy || !projectId || !workspace.ready} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (!files.length || !projectId) return; void action(async () => { await uploadFiles(files); }); }} /></label><div className="zf-tags">{scan?.sources.map((source) => <span key={source.sourceId}>{source.label}</span>)}</div>{workspace.state.sourceIds.length > 0 && <button type="button" disabled={busy} onClick={() => void action(() => scanSources(workspace.state.sourceIds))}>重新扫描已有来源</button>}
+    <h4>发布账号</h4><button type="button" disabled={busy || !status?.configured.yixiaoer} onClick={() => void action(loadAccounts)}>刷新账号状态</button><label className="zf-field">加入账号池时的店铺分组<input value={storeGroup} onChange={(event) => setStoreGroup(event.target.value)} placeholder="同一店铺使用相同分组" /></label>{accounts?.accounts.map((account) => { const platform = platformOf(account); const name = account.platformAccountName; if (!platform) return <p key={account.id}>{name} · 未支持的平台：{account.platformName}</p>; return <div className="zf-account-row" key={account.id}><span>{account.platformName} · {name}</span><small>{account.loginStatus === undefined ? "授权状态未知" : `登录状态：${account.loginStatus}`} {account.frozen ? "已冻结" : ""}</small><label><input type="checkbox" checked={authorization[platform].includes(name)} onChange={(event) => setAuthorization({ ...authorization, [platform]: event.target.checked ? [...authorization[platform], name] : authorization[platform].filter((value) => value !== name) })} />允许图言使用此账号</label><button type="button" disabled={!storeGroup.trim() || busy} onClick={() => workspace.update((current) => ({ ...current, accounts: [...current.accounts.filter((value) => value.label !== name || value.platform !== platform), { label: name, platform, storeGroup: storeGroup.trim() }] }))}>加入账号池</button></div>; })}{accounts && <button type="button" disabled={busy} onClick={() => projectId && void action(async () => { for (const platform of ["xiaohongshu", "douyin"] as const) await api.authorizeZhifaAccounts(projectId, platform, authorization[platform]); await loadAccounts(); setNotice("已保存图言独立账号授权。"); })}>保存所选账号授权</button>}
+  </section>;
+  const scanTable = scan && <section className="zf-scan-table"><h4>目录素材</h4><div className="zf-topic-tabs">{scan.topics.map((topic) => <button type="button" key={`${topic.sourceId}:${topic.topic}`} className={remoteTopic === topic ? "active" : ""} onClick={() => workspace.update({ activeTopic: `${topic.sourceId}:${topic.topic}`, selectedNoteKey: "" })}>{topic.topic}</button>)}</div>{remoteTopic && <><label className="zf-field">AI 写作主题（可选）<input value={workspace.state.topicOverrides[`${remoteTopic.sourceId}:${remoteTopic.topic}`] ?? ""} placeholder="留空使用文件夹主题" onChange={(event) => { workspace.update((current) => ({ ...current, topicOverrides: { ...current.topicOverrides, [`${remoteTopic.sourceId}:${remoteTopic.topic}`]: event.target.value } })); setPreview(undefined); }} /></label><div className="zf-table-scroll"><table className="zf-import-table"><thead><tr><th>素材</th><th>小红书</th><th>抖音</th><th>北京时间</th></tr></thead><tbody>{remoteTopic.notes.map((note) => { const assignment = workspace.state.assignments[note.noteKey]; return <tr key={note.noteKey} className={note.noteKey === selectedNote?.noteKey ? "selected" : ""}><td><button className="zf-thumb-button" type="button" onClick={() => selectNote(note.noteKey)}>{note.images[0] && <img src={note.images[0].url} alt="" />}<span>{note.folderName}</span></button><small>{note.imageCount} 图 {note.videoCount ? ` ${note.videoCount} 视频` : ""}{assignment?.manual ? " · 手动改过" : ""}</small>{note.warnings.map((warning) => <small key={warning}>{warning}</small>)}</td>{(["xiaohongshu", "douyin"] as const).map((platform) => { const field = platform === "xiaohongshu" ? "xhs" : "dy"; return <td key={platform}><WorkbenchSelect label={`${note.folderName}${platform === "xiaohongshu" ? "小红书" : "抖音"}`} value={assignment?.[field] ?? ""} displayLabel={assignment?.[field] || "未分配"} options={[{ value: "", label: "未分配" }, ...workspace.state.accounts.filter((account) => account.platform === platform).map((account) => ({ value: account.label, label: account.label }))]} onChange={(value) => assign(note.noteKey, { [field]: value })} /></td>; })}<td><input type="datetime-local" value={assignment?.time ?? ""} onChange={(event) => assign(note.noteKey, { time: event.target.value })} /></td></tr>; })}</tbody></table></div></>}
+    <div className="zf-actions"><button type="button" disabled={busy || !notes.length || !status?.configured.feishu} onClick={() => void action(() => previewImport())}>校验并预览导入</button><button type="button" disabled={busy || !preview?.summary.ready || Boolean(preview.summary.failed)} onClick={() => projectId && preview && setConfirm({ label: "确认导入飞书", description: `将上传素材并创建 ${preview.summary.ready} 条飞书记录；导入完成不代表平台已发布。`, run: async () => { const version = epoch.current; const previewId = preview.previewId; setPreview(undefined); const value = await api.confirmZhifaImport(projectId, previewId); if (version !== epoch.current) return; const task = await api.getZhifaImportJob(projectId, value.jobId); if (version === epoch.current) { setJob(task); setPreview(undefined); } } })}>确认导入飞书</button></div>
+  </section>;
+  const notePreview = selectedNote && noteDraft ? <section><div className="zf-preview-head"><h3>{selectedNote.folderName}</h3><button type="button" onClick={() => workspace.update({ selectedNoteKey: "" })}>返回预演</button></div>{noteDraft.imageIndexes[image] !== undefined && selectedNote.images.find((media) => media.imageIndex === noteDraft.imageIndexes[image]) && <img className="zf-preview-main-image" src={selectedNote.images.find((media) => media.imageIndex === noteDraft.imageIndexes[image])!.url} alt="目录素材预览" />}<ol className="zf-preview-thumbs">{noteDraft.imageIndexes.map((index, position) => <li key={index} className={image === position ? "active" : ""}><button type="button" onClick={() => setImage(position)}><img src={selectedNote.images.find((media) => media.imageIndex === index)?.url} alt={`图片 ${position + 1}`} /></button><span>{position + 1}{position === 0 ? " · 首图" : ""}</span><div className="zf-actions"><button type="button" disabled={position === 0 || busy} onClick={() => { const indexes = [...noteDraft.imageIndexes]; [indexes[position - 1], indexes[position]] = [indexes[position]!, indexes[position - 1]!]; updateNote({ imageIndexes: indexes }); setImage(position - 1); }}>前移</button><button type="button" disabled={position >= noteDraft.imageIndexes.length - 1 || busy} onClick={() => { const indexes = [...noteDraft.imageIndexes]; [indexes[position], indexes[position + 1]] = [indexes[position + 1]!, indexes[position]!]; updateNote({ imageIndexes: indexes }); setImage(position + 1); }}>后移</button></div></li>)}</ol>{selectedNote.videos.map((media) => <video key={media.imageIndex} controls preload="metadata" src={media.url} className="zf-preview-main-image" />)}<label className="zf-field">标题<input value={noteDraft.title} onChange={(event) => updateNote({ title: event.target.value })} /></label><label className="zf-field">正文<textarea rows={7} value={noteDraft.body} onChange={(event) => updateNote({ body: event.target.value })} /></label><label className="zf-field">标签（每行一个）<textarea rows={3} value={noteDraft.tags.join("\n")} onChange={(event) => updateNote({ tags: event.target.value.split("\n").map((value) => value.trim()).filter(Boolean) })} /></label><label className="zf-check"><input type="checkbox" checked={noteDraft.skipped} onChange={(event) => updateNote({ skipped: event.target.checked })} />本次跳过</label><button type="button" disabled={busy || !status?.configured.writing} onClick={() => projectId && void action(async () => { const version = epoch.current; const noteKey = selectedNote.noteKey; const value = await api.generateZhifaWriting(projectId, workspace.state.topicOverrides[`${selectedNote.sourceId}:${selectedNote.topic}`] || selectedNote.topic, selectedNote.images.map((media) => media.name)); if (version !== epoch.current) return; workspace.update((current) => ({ ...current, noteDrafts: { ...current.noteDrafts, [noteKey]: { ...noteDraft, title: value.title, body: value.description, tags: value.tags } } })); setPreview(undefined); })}>主题撰写</button>{!status?.configured.writing && <p className="zf-intro">先在设置中连接图言写作服务。</p>}</section> : null;
+  const importReport = <>{Boolean(status?.imports.length) && <WorkbenchSelect label="查看导入任务" value={job?.id ?? ""} options={status!.imports.map((task) => ({ value: task.id, label: `${task.id.slice(-8)} · ${task.state} · ${task.progress.done}/${task.progress.total}` }))} onChange={(id) => projectId && void action(async () => { const version = epoch.current; const value = await api.getZhifaImportJob(projectId, id); if (version === epoch.current) setJob(value); })} />}{preview && <section className="zf-preview-block"><h3>导入预览</h3><p>可导入 {preview.summary.ready} · 已存在 {preview.summary.skipped} · 失败 {preview.summary.failed}</p>{preview.records.map((result, index) => <p key={index}><button type="button" onClick={() => selectNote(result.noteKey)}>{notes.find((note) => note.noteKey === result.noteKey)?.folderName || result.noteKey}</button> · {result.status}{result.error ? `：${result.error}` : ""}</p>)}</section>}{job && <section className="zf-preview-block"><h3>导入任务</h3><p>{job.state} · 笔记 {job.progress.done}/{job.progress.total} · 当前图片 {job.progress.imageDone}/{job.progress.imageTotal}</p>{job.results.map((result, index) => <p key={index}>{notes.find((note) => note.noteKey === result.noteKey)?.folderName || result.noteKey} · {result.status === "created" ? "已创建飞书记录" : result.status === "skipped" ? "已存在，跳过" : result.status === "unknown" ? "结果未知，需核验" : result.error || result.status}</p>)}<div className="zf-actions"><button type="button" disabled={busy} onClick={() => projectId && void action(async () => { const version = epoch.current; const value = await api.getZhifaImportJob(projectId, job.id); if (version === epoch.current) setJob(value); })}>刷新任务状态</button><button type="button" disabled={busy || job.state === "running" || !job.results.some((result) => result.status === "failed")} onClick={() => void action(() => previewImport(new Set(job.results.filter((result) => result.status === "failed").map((result) => result.noteKey))))}>仅重新预览失败项</button></div><p className="zf-intro">结果未知项先核验指纹，不直接重建；重试仍须重新预览并确认。</p></section>}</>;
+  return { status, busy, notes, controls, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
+}

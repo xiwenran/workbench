@@ -65,3 +65,11 @@ test("worker拒绝回执中的外部输出目录与伪造摘要", async () => {
     await assert.rejects(new RongjingWorker({ python: process.execPath, worker, dataRoot: path.join(root, "data") }).run("process", ["--output", output]), outside ? /输出目录/ : /内容校验/);
   }
 });
+
+test('workspace仅经stdin传单次配置，进度仅接受有限整数事件',async()=>{
+  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'tuyan-workspace-protocol-'))),worker=path.join(root,'fixture.cjs');
+  await fs.writeFile(worker,`const fs=require('node:fs');const a=process.argv;let input='';process.stdin.on('data',part=>input+=part);process.stdin.on('end',()=>{const value=JSON.parse(input);console.log(JSON.stringify({event:'progress',done:1,total:3}));console.log(JSON.stringify({event:'progress',done:-1,total:3}));fs.writeFileSync(a[a.indexOf('--result')+1],JSON.stringify({protocol:'tuyan-rongjing/1',request_id:a[a.indexOf('--request-id')+1],command:'workspace',ok:true,exit_code:0,data:{received:value.fixture===true,argvHasFixture:a.includes('private-fixture'),payload:JSON.parse(fs.readFileSync(a[a.indexOf('--payload')+1],'utf8'))}}));});`);
+  const events:number[][]=[];
+  const result=await new RongjingWorker({python:process.execPath,worker,dataRoot:path.join(root,'data')}).run('workspace',['--action','fixture','--output',path.join(root,'out')],undefined,{payload:{kind:'fixture'},secrets:{fixture:true,value:'private-fixture'},onProgress:(done,total)=>events.push([done,total])});
+  assert.equal(result.received,true);assert.equal(result.argvHasFixture,false);assert.deepEqual(result.payload,{kind:'fixture'});assert.deepEqual(events,[[1,3]]);
+});

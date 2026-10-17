@@ -167,6 +167,15 @@ async function start(): Promise<void> {
   service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));
   service.on("message", (value) => {
     if (quitting) return;
+    if (value?.type === "integration-runtime-credentials" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
+      const child = service;
+      const action = Promise.resolve().then(() => {
+        if (Object.keys(value).some(key => !["type", "id", "purpose"].includes(key))) throw new Error("凭据请求无效。");
+        return integrationVault.readRuntime(value.purpose);
+      });
+      void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-runtime-credentials-result", id: value.id, value: result }); }, () => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-runtime-credentials-result", id: value.id, error: "系统安全存储操作失败。" }); });
+      return;
+    }
     if (value?.type === "integration-secret" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
       const action = Promise.resolve().then<unknown>(() => value.action === "available" ? integrationVault.available()

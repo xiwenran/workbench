@@ -54,8 +54,10 @@ import { ProviderConversationClient } from '../../packages/core/src/provider-con
 import { createAiProvidersRouter } from './routes/ai-providers.js';
 import { createIntegrationSettingsRouter } from "./routes/integration-settings.js";
 import { createRongjingRouter } from "./routes/rongjing.js";
-import { IntegrationSettingsService, type IntegrationKeyVault } from "../../packages/core/src/integration-settings.js";
+import { createIntegrationRuntimeCredentials, IntegrationSettingsService, validateIntegrationSettings, type IntegrationKeyVault } from "../../packages/core/src/integration-settings.js";
 import { SettingsStore } from "../../packages/core/src/settings-store.js";
+import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integration.js";
+import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -78,6 +80,8 @@ export function echoAdapterSourcePath(resourceRoot?: string): string {
 /** 创建独立本地服务；导入本模块不会启动监听或打开浏览器。 */
 export async function startLocalService(options: LocalServiceOptions) {
   const authorization = { port: options.port ?? 3722, sessionToken: options.sessionToken ?? randomBytes(32).toString("hex") };
+  const integrationStore = new SettingsStore({ appDataDir: options.appDataDir });
+  const credentials = createIntegrationRuntimeCredentials(integrationStore, options.integrationVault);
   let client: CodexConversationClient | undefined;
   let conversationClient: CodexConversationClient | undefined;
   let account: CodexAccountService | undefined;
@@ -157,6 +161,18 @@ export async function startLocalService(options: LocalServiceOptions) {
     chatProviders: {
       "claude-cli": claudeCliProvider,
       "codex-cli": codexCliProvider
+    }
+  });
+  svc.rongjingWorkspace.setImageCredentialsReader(credentials.rongjingImage);
+  svc.rongjingWorkspace.setCachePreferencesReader(async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).rongjing.cache);
+  const zhifaIntegration = new ZhifaIntegrationService({
+    ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
+    dataRoot: path.join(options.appDataDir, "zhifa"),
+    getProjectRoot: async projectId => (await svc.getProject(projectId)).path,
+    getRuntimeConfig: async () => {
+      const config = validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).zhifa;
+      const [feishu, writing, yixiaoer] = await Promise.all([credentials.zhifaFeishu(), credentials.zhifaWriting(), credentials.zhifaYixiaoer()]);
+      return { feishu, writing, yixiaoer, schedule: config.schedule, defaultMusic: config.defaultMusic };
     }
   });
   const githubRepositories = new GitHubRepositoryService(options.appDataDir, { listLocalProjects: async () => {
@@ -240,11 +256,12 @@ export async function startLocalService(options: LocalServiceOptions) {
     api.use("/conversations", guardRuntime);
   }
   api.route("/", createBootstrapRouter(svc));
-  api.route("/", createIntegrationSettingsRouter(new IntegrationSettingsService(new SettingsStore({ appDataDir: options.appDataDir }), options.integrationVault), authorization));
+  api.route("/", createIntegrationSettingsRouter(new IntegrationSettingsService(integrationStore, options.integrationVault, { zhifaRuntime: true, rongjingCache: true }), authorization));
   api.use("/rongjing/*", localSessionGuard(authorization));
   api.use("/projects/:projectId/rongjing/*", localSessionGuard(authorization));
   api.route("/", createProjectsRouter(svc));
   api.route("/", createRongjingRouter(svc));
+  api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route("/", createSkillsRouter(svc));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
@@ -317,6 +334,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     });
   } catch (error) {
     wechat.dispose();
+    await zhifaIntegration.dispose();
     await githubRepositories.dispose();
     await larkConnection.dispose();
     await nativeWorkflow?.dispose();
@@ -339,6 +357,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       return stopping ??= (async () => {
         accepting = false;
         wechat.dispose();
+        await zhifaIntegration.dispose();
         const closed = new Promise<void>((resolve, reject) => {
           server.close((error) => error ? reject(error) : resolve());
           server.closeAllConnections();

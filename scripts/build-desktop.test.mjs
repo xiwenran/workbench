@@ -5,18 +5,83 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { isBuiltin } from "node:module";
+
+test("知发冻结工厂实际内嵌server，无原仓读取或第三方external", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const integration = await verifyZhifaIntegration(root);
+  const result = await build({ stdin: { contents: 'export {createZhifaRuntime} from "tuyan:zhifa-integration";', resolveDir: root }, plugins: [zhifaIntegrationPlugin(integration)], bundle: true, platform: "node", format: "esm", target: "node24", write: false, metafile: true, logLevel: "silent" });
+  assert.equal(result.outputFiles.length, 1);
+  assert.ok(Object.keys(result.metafile.inputs).some((name) => name.endsWith("vendor/zhifa/integration-runtime.mjs")));
+  assert.ok(Object.values(result.metafile.outputs).flatMap((item) => item.imports).every((item) => !item.external || isBuiltin(item.path)));
+  assert.equal(result.outputFiles[0].text.includes('from "tuyan:zhifa-integration"'), false);
+  assert.deepEqual(await verifyZhifaIntegration(root), integration);
+});
+
+test("知发冻结校验拒绝改写bundle、第三方external、失配适配源与链接", async () => {
+  const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-zhifa-build-")));
+  const vendor = path.join(root, "vendor/zhifa");
+  await fs.mkdir(vendor, { recursive: true });
+  await fs.mkdir(path.join(root, "scripts"));
+  const original = await fs.readFile(path.join(repository, "vendor/zhifa/integration-manifest.json"));
+  const manifest = JSON.parse(original.toString());
+  const runtimePath = path.join(vendor, "integration-runtime.mjs");
+  const manifestPath = path.join(vendor, "integration-manifest.json");
+  const runtimeBytes = await fs.readFile(path.join(repository, "vendor/zhifa/integration-runtime.mjs"));
+  for (const name of Object.keys(manifest.adapterSources)) await fs.copyFile(path.join(repository, "scripts", name), path.join(root, "scripts", name));
+  await fs.writeFile(runtimePath, runtimeBytes);
+  await fs.writeFile(manifestPath, original);
+  await verifyZhifaIntegration(root);
+  await fs.appendFile(runtimePath, "/* altered */");
+  await assert.rejects(verifyZhifaIntegration(root), /业务资源摘要/);
+  await fs.writeFile(runtimePath, runtimeBytes);
+  const external = { ...manifest, externalImports: [...manifest.externalImports, "axios"] };
+  await fs.writeFile(manifestPath, JSON.stringify(external));
+  await assert.rejects(verifyZhifaIntegration(root), /运行依赖/);
+  const extraSource = { ...manifest, sources: { ...manifest.sources, "private-source.js": "0".repeat(64) } };
+  await fs.writeFile(manifestPath, JSON.stringify(extraSource));
+  await assert.rejects(verifyZhifaIntegration(root), /原模块来源清单/);
+  const fewerSources = { ...manifest, sources: { ...manifest.sources } };
+  delete fewerSources.sources[Object.keys(fewerSources.sources)[0]];
+  await fs.writeFile(manifestPath, JSON.stringify(fewerSources));
+  await assert.rejects(verifyZhifaIntegration(root), /原模块来源清单/);
+  const fewerExclusions = { ...manifest, exclusions: manifest.exclusions.filter((name) => name !== "private-settings") };
+  await fs.writeFile(manifestPath, JSON.stringify(fewerExclusions));
+  await assert.rejects(verifyZhifaIntegration(root), /排除范围/);
+  for (const exclusions of [[...manifest.exclusions, "another-exclusion"], [...manifest.exclusions, manifest.exclusions[0]]]) {
+    await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, exclusions }));
+    await assert.rejects(verifyZhifaIntegration(root), /排除范围/);
+  }
+  for (const externalImports of [[...manifest.externalImports, "node:fs/promises"], [...manifest.externalImports, manifest.externalImports[0]]]) {
+    await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, externalImports }));
+    await assert.rejects(verifyZhifaIntegration(root), /运行依赖集合/);
+  }
+  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, dependencyVersions: { ...manifest.dependencyVersions, axios: "0.0.0" } }));
+  await assert.rejects(verifyZhifaIntegration(root), /清单摘要/);
+  const adapters = { ...manifest, adapterSources: { ...manifest.adapterSources, "../../.env": "0".repeat(64) } };
+  await fs.writeFile(manifestPath, JSON.stringify(adapters));
+  await assert.rejects(verifyZhifaIntegration(root), /允许范围/);
+  await fs.writeFile(manifestPath, original);
+  await fs.appendFile(path.join(root, "scripts/zhifa-integration-entry.cjs"), "/* altered */");
+  await assert.rejects(verifyZhifaIntegration(root), /适配来源摘要/);
+  await fs.rename(runtimePath, root + "-runtime.mjs");
+  await fs.symlink(root + "-runtime.mjs", runtimePath);
+  await assert.rejects(verifyZhifaIntegration(root), /普通文件/);
+});
 
 test("本地草稿与计划纯模块嵌入server bundle，锁定SHA并忽略开发路径", { skip: !process.env.TUYAN_ZHIFA_PREPARATION_SOURCE }, async () => {
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
   const start = source.indexOf("const preparationSource =");
-  const end = source.indexOf("\nconst resourceRoot =", start);
+  const end = source.indexOf("\nconst integrationAfter =", start);
   assert.ok(start > 0 && end > start);
   const root = path.resolve(".tmp/zhifa-local-plan-20261017/ui", `bundle-${Date.now()}`);
   const runtime = root;
   await fs.mkdir(path.join(root, "server/src"), { recursive: true });
   await fs.writeFile(path.join(root, "server/src/desktop-entry.ts"), 'export async function verify() { const m = await import("tuyan:zhifa-preparation"); return { names: m.orderAttachmentsForDownload([{name:"2.png"},{name:"1.png"}]).map(x=>x.name), devPath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE }; } export async function verifyPlanning() { const m = await import("tuyan:zhifa-planning"); const result = m.validateImportSchedule({schedule:[{platform:"xiaohongshu",account:"local",noteKey:"topic/draft",publishTime:"2026-11-01T10:00:00+08:00"}], accountGroups:{local:"store"}, currentItems:[{noteKey:"topic/draft",topicKey:"topic"}]},m.constraints); return {ok:result.ok, minuteUnique:result.constraints.uniqueMinuteAcrossBatch}; }');
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const hashes = await new AsyncFunction("fs", "path", "createHash", "build", "root", "runtime", "options", source.slice(start, end) + "\nreturn { preparationSha256, sources: Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) };")(fs, path, createHash, build, root, runtime, { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "silent" });
+  const integration = await verifyZhifaIntegration(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+  const hashes = await new AsyncFunction("fs", "path", "createHash", "build", "root", "runtime", "options", "zhifaIntegrationPlugin", "zhifaIntegration", source.slice(start, end) + "\nreturn { preparationSha256, sources: Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) };")(fs, path, createHash, build, root, runtime, { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "silent" }, zhifaIntegrationPlugin, integration);
   assert.equal(hashes.preparationSha256, createHash("sha256").update(await fs.readFile(process.env.TUYAN_ZHIFA_PREPARATION_SOURCE)).digest("hex"));
   const bundle = await import(path.join(root, "dist/server.mjs"));
   assert.deepEqual(await bundle.verify(), { names: ["1.png", "2.png"], devPath: undefined });
@@ -49,7 +114,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
 });
 
 
-import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerFrameworkPython, workerCodeResources } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerFrameworkPython, workerCodeResources, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 test("保护构建只能使用有效且未使用的隔离 run-id", async () => {

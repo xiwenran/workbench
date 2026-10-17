@@ -15,5 +15,6 @@ export function createIntegrationSettingsRouter(service: IntegrationSettingsServ
   app.patch("/settings/integrations/zhifa", async c => c.json(await service.update("zhifa", await c.req.json())));
   app.post("/settings/integrations/rongjing/secret", async c => c.json(await service.setSecret("rongjing", await c.req.json())));
   app.post("/settings/integrations/zhifa/secret", async c => c.json(await service.setSecret("zhifa", await c.req.json())));
+  app.post("/settings/integrations/rongjing/check", async c => c.json(await service.checkRongjingConnection()));
   return app;
 }

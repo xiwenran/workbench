@@ -13,7 +13,7 @@ import { createBootstrapRouter } from "./bootstrap.js";
 test("integration settings endpoints require same-origin session and reject unsupported/secret patches", async () => {
   const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-route-")) }));
   const app = createIntegrationSettingsRouter(service, { port: 3722, sessionToken: "synthetic-session" });
-  const headers = { "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
+  const headers = { Host: "localhost:3722", "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
   assert.equal((await app.request("http://localhost:3722/settings/integrations/zhifa")).status, 401);
   assert.equal((await app.request("http://localhost:3722/settings/integrations/zhifa", { headers: { ...headers, Origin: "https://other.test" } })).status, 403);
   const response = await app.request("http://localhost:3722/settings/integrations/rongjing", { method: "PATCH", headers, body: JSON.stringify({ ai: { model: "sample" } }) });
@@ -32,7 +32,7 @@ test("mounted integration routes conceal vault failures and malformed secret req
   const app = new Hono();
   app.route("/api", createIntegrationSettingsRouter(service, { port: 3722, sessionToken: "synthetic-session" }));
   app.onError((error, c) => c.json({ error: error.message }, 500));
-  const headers = { "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
+  const headers = { Host: "localhost:3722", "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
   const read = await app.request("http://localhost:3722/api/settings/integrations/rongjing", { headers });
   assert.equal(read.status, 500); assert.doesNotMatch(await read.text(), /synthetic-private/);
   const malformed = await app.request("http://localhost:3722/api/settings/integrations/zhifa/secret", { method: "POST", headers, body: "synthetic-private-invalid-json" });
@@ -54,6 +54,20 @@ test("unauthenticated legacy settings save preserves integrations while ordinary
   assert.equal((await integration.read("rongjing")).ai.model, "guarded-original");
   const guarded = await app.request("http://localhost:3722/api/settings/integrations/rongjing", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ai: { model: "unauthorized" } }) });
   assert.equal(guarded.status, 401); assert.equal((await integration.read("rongjing")).ai.model, "guarded-original");
-  const authorized = await app.request("http://localhost:3722/api/settings/integrations/rongjing", { method: "PATCH", headers: { "Content-Type": "application/json", "X-Tuyan-Session": "synthetic-session" }, body: JSON.stringify({ ai: { model: "guarded-updated" } }) });
+  const authorized = await app.request("http://localhost:3722/api/settings/integrations/rongjing", { method: "PATCH", headers: { Host: "localhost:3722", "Content-Type": "application/json", "X-Tuyan-Session": "synthetic-session" }, body: JSON.stringify({ ai: { model: "guarded-updated" } }) });
   assert.equal(authorized.status, 200); assert.equal((await integration.read("rongjing")).ai.model, "guarded-updated");
+});
+
+test("HTTP settings expose only configured status and provide no runtime credential read route", async () => {
+  let runtimeReads = 0;
+  const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-http-secrets-")) }), { available: async () => true, has: async () => true, write: async () => {}, readRuntime: async () => { runtimeReads++; throw new Error("synthetic-private-runtime"); } });
+  const app = createIntegrationSettingsRouter(service, { port: 3722, sessionToken: "synthetic-session" });
+  const headers = { Host: "localhost:3722", "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
+  const response = await app.request("http://localhost:3722/settings/integrations/zhifa", { headers });
+  assert.equal(response.status, 200); const value = await response.json();
+  assert.equal(value.yixiaoer.apiKeyConfigured, true); assert.equal(Object.hasOwn(value.yixiaoer, "apiKey"), false);
+  assert.equal(value.yixiaoer.clientId, "");
+  for (const path of ["/settings/integrations/zhifa/runtime", "/settings/integrations/zhifa/secret", "/settings/integrations/rongjing/readRuntime"]) assert.equal((await app.request(`http://localhost:3722${path}`, { headers })).status, 404);
+  const read = await app.request("http://localhost:3722/settings/integrations/zhifa/secret", { method: "POST", headers, body: JSON.stringify({ name: "yixiaoerApiKey", action: "read" }) });
+  assert.equal(read.status, 400); assert.equal(runtimeReads, 0);
 });

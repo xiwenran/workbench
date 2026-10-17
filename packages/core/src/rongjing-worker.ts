@@ -51,7 +51,7 @@ export function imageDimensions(data: Buffer): { width: number; height: number; 
 export class RongjingWorker {
   constructor(private options: RongjingWorkerOptions) {}
   get dataRoot() { return this.options.dataRoot; }
-  async run(command: "list-templates" | "create-template" | "update-template" | "inspect-image" | "process", args: string[], signal?: AbortSignal): Promise<any> {
+  async run(command: "list-templates" | "create-template" | "update-template" | "inspect-image" | "process" | "workspace", args: string[], signal?: AbortSignal, request?: {payload?: unknown; secrets?: unknown; onProgress?: (done:number,total:number)=>void}): Promise<any> {
     const { dataRoot } = this.options;
     const executable = this.options.executable ?? this.options.python;
     const prefix = this.options.executable ? [] : [this.options.worker!];
@@ -63,31 +63,54 @@ export class RongjingWorker {
     await fs.mkdir(requestRoot, { recursive: true });
     if (await fs.realpath(requestRoot) !== requestRoot) throw new Error("融景请求目录包含符号链接");
     const result = path.join(requestRoot, "result.json");
+    if (command === 'workspace') {
+      const payload = path.join(requestRoot, 'payload.json');
+      await fs.writeFile(payload, JSON.stringify(request?.payload ?? {}), {flag:'wx',mode:0o600});
+      args=[...args,'--payload',payload];
+    }
     await new Promise<void>((resolve, reject) => {
       const env = Object.fromEntries(["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL"].flatMap((key) => process.env[key] ? [[key, process.env[key]!]] : []));
-      const child = spawn(executable, [...prefix, "--data-root", dataRoot, "--result", result, "--request-id", requestId, command, ...args], { shell: false, stdio: ["ignore", "ignore", "pipe"], signal, env });
-      let diagnostic = "";
-      child.stderr.on("data", (chunk) => { diagnostic = (diagnostic + String(chunk)).slice(-2000); });
-      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("图片处理超时")); }, this.options.timeoutMs ?? 120000);
+      const child = spawn(executable, [...prefix, "--data-root", dataRoot, "--result", result, "--request-id", requestId, command, ...args], { shell: false, stdio: ["pipe", "pipe", "pipe"], signal, env });
+      child.stdin.on('error',()=>undefined);
+      child.stdin.end(JSON.stringify(request?.secrets ?? {}));
+      let lines='';
+      child.stdout.on('data',chunk=>{
+        lines=(lines+String(chunk)).slice(-65536);
+        let newline:number;
+        while((newline=lines.indexOf('\n'))>=0) {
+          const line=lines.slice(0,newline); lines=lines.slice(newline+1);
+          try { const event=JSON.parse(line); if(event.event==='progress'&&Number.isInteger(event.done)&&Number.isInteger(event.total)&&event.done>=0&&event.total>0&&event.done<=event.total) request?.onProgress?.(event.done,event.total); } catch { /* 普通 CLI 输出不作为进度事件。 */ }
+        }
+      });
+      child.stderr.resume();
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("图片处理超时")); }, this.options.timeoutMs ?? (command==='workspace'?1800000:120000));
       child.once("error", (error) => { clearTimeout(timer); reject(error); });
-      child.once("close", (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`图片处理失败（${code}）${diagnostic ? "，请检查运行资源" : ""}`)); });
+      child.once("close", (code) => { clearTimeout(timer); code === null ? reject(new Error('图片处理已停止')) : resolve(); });
     });
     await confinedFile(requestRoot, result);
     if ((await fs.stat(result)).size > 4 * 1024 * 1024) throw new Error("融景返回结果过大");
     const reply = JSON.parse(await fs.readFile(result, "utf8"));
-    if (reply.protocol !== "tuyan-rongjing/1" || reply.request_id !== requestId || reply.command !== command || reply.ok !== true || reply.exit_code !== 0 || !reply.data) throw new Error("融景返回结果校验失败");
-    if (command === "process") {
+    if (reply.protocol !== "tuyan-rongjing/1" || reply.request_id !== requestId || reply.command !== command) throw new Error("融景返回结果校验失败");
+    if(reply.ok!==true||reply.exit_code!==0||!reply.data) {
+      const message=reply.error?.message;
+      throw new Error(typeof message==='string'&&/^[\u3400-\u9fff]/.test(message)&&message.length<120&&!/[\/\\\n]/.test(message)?message:'图片处理失败，请检查运行资源和任务参数');
+    }
+    if (command === "process" || (command === 'workspace' && Array.isArray(reply.data.artifacts))) {
       const output = args[args.indexOf("--output") + 1]!;
       if (typeof reply.data.output_dir !== "string") throw new Error("融景返回的输出目录不属于本次请求");
       const outputDir = path.resolve(reply.data.output_dir);
       const relativeOutput = path.relative(path.resolve(output), outputDir);
       if (relativeOutput.startsWith("..") || path.isAbsolute(relativeOutput) || await fs.realpath(output) !== path.resolve(output) || await fs.realpath(outputDir) !== outputDir) throw new Error("融景返回的输出目录不属于本次请求");
-      if (!Array.isArray(reply.data.artifacts) || reply.data.artifacts.length !== 1) throw new Error("融景成图数量不正确");
-      const artifact = reply.data.artifacts[0];
-      await confinedFile(outputDir, artifact.path);
-      const bytes = await fs.readFile(artifact.path);
-      const dimensions = imageDimensions(bytes);
-      if (dimensions.width !== artifact.width || dimensions.height !== artifact.height || createHash("sha256").update(bytes).digest("hex") !== artifact.sha256) throw new Error("融景成图内容校验失败");
+      if (!Array.isArray(reply.data.artifacts) || !reply.data.artifacts.length || reply.data.artifacts.length>500 || (command==='process'&&reply.data.artifacts.length!==1)) throw new Error("融景成图数量不正确");
+      for (const artifact of reply.data.artifacts) {
+        await confinedFile(outputDir, artifact.path);
+        const hash=createHash('sha256');
+        const {createReadStream}=await import('node:fs');
+        for await (const block of createReadStream(artifact.path)) hash.update(block);
+        if(hash.digest('hex')!==artifact.sha256) throw new Error('融景成品内容校验失败');
+        if(artifact.kind==='video') { if(path.extname(artifact.path).toLowerCase()!=='.mp4'||!Number.isInteger(artifact.width)||!Number.isInteger(artifact.height)||artifact.width<=0||artifact.height<=0) throw new Error('视频成品格式无效'); }
+        else { const dimensions=imageDimensions(await fs.readFile(artifact.path)); if(dimensions.width!==artifact.width||dimensions.height!==artifact.height) throw new Error('融景成图内容校验失败'); }
+      }
     }
     return reply.data;
   }

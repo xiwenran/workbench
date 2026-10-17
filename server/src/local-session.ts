@@ -12,6 +12,12 @@ export function localSessionGuard(options: LocalSessionOptions): MiddlewareHandl
     const actual = Buffer.from(c.req.header("x-tuyan-session") ?? cookie ?? "");
     const wanted = Buffer.from(expected);
     if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted)) return c.json({ error: "图言会话未授权" }, 401);
+    // The port comes from the server's bound address, never request or proxy headers.
+    const port = options.port;
+    const host = c.req.header("host")?.toLowerCase();
+    const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`,
+      ...(port === 80 ? ["127.0.0.1", "localhost"] : [])]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || !host || !allowedHosts.has(host)) return c.json({ error: "请求主机无效" }, 403);
     if (c.req.header("sec-fetch-site") === "cross-site") return c.json({ error: "跨来源请求已拒绝" }, 403);
     const origin = c.req.header("origin");
     if (origin) {

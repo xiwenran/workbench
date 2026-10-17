@@ -50,7 +50,7 @@ test('真实两图：全局模板创建编辑、JPEG批量与历史、任务取�
     assert.equal((await workspace.listTemplates()).templates.length,1);
     assert.equal((await fs.readFile(await workspace.templateBackground(created.template.key))).length,(await fs.readFile(path.join(root,'bg.png'))).length);
     assert.equal(JSON.stringify(await workspace.listTemplates()).includes(root),false);
-    await assert.rejects(workspace.saveTemplate({...input,points:[[0,0],[1,1],[2,2],[3,3]]}),/失败/);
+    await assert.rejects(workspace.saveTemplate({...input,points:[[0,0],[1,1],[2,2],[3,3]]}),/角点|失败/);
     const project=await service.createProject({name:'图片批量验收',primaryLanguage:'zh'});
     const sources=await Promise.all(['a.png','b.png'].map(async file=>workspace.uploadSource(project.id,await data(file))));
     const batch:RongjingBatchInput={groups:[{id:'group-1',name:'第一组',sources:sources.map(s=>({sourceId:s.sourceId})),templateKeys:[created.template.key]}],format:'JPEG',fit:'cover',maxWidth:0,realismEnabled:false,realismStrength:20};

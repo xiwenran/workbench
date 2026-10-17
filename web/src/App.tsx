@@ -950,6 +950,7 @@ export function App() {
           {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
+              onOpenSkills={() => setActiveModule("skills")}
               initialIntegration={integrationSettingsRequested}
               initialKnowledge={knowledgeSettingsRequested}
               onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
