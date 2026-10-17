@@ -20,6 +20,7 @@ export interface ZhifaRuntime {
   createRecordOnce(fields: JsonObject, platform: ZhifaPlatform): Promise<{ recordId: string }>;
   getScheduler(): { start(options: { platforms: string[] }): void; stop(): void; manualPublishNow(): Promise<unknown>; publishSpecificRecord(id: string): Promise<unknown> };
   status(): ZhifaSchedulerStatus;
+  activity(): { running: boolean; publishing: boolean; scanning: boolean; queued: number };
   authorization(): Partial<Record<ZhifaPlatform, string[]>>;
   authorize(platform: ZhifaPlatform, names: string[], mappings: Record<string, string>): void;
   write(input: ZhifaWritingInput): Promise<ZhifaWriting>;
@@ -31,13 +32,14 @@ export interface ZhifaIntegrationOptions {
   getProjectRoot(projectId: string): Promise<string>;
   getRuntimeConfig(): Promise<ZhifaRuntimeConfig>;
   runtimeModulePath?: string;
-  runtimeFactory?: (options: { root: string; config: JsonObject; generateWriting?: ZhifaIntegrationOptions["generateWriting"] }) => ZhifaRuntime;
+  runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject; generateWriting?: ZhifaIntegrationOptions["generateWriting"] }) => ZhifaRuntime;
   generateWriting?: (input: ZhifaWritingInput) => Promise<ZhifaWriting>;
 }
 interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, RawNote & { sourceId: string; topic: string }>; sources: ZhifaSource[] }
 interface FrozenEntry { input: ZhifaImportInput; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
 interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
 interface Upload { projectId: string; uploadId: string; sourceId: string; label: string; relativePath: string; files: string[]; bytes: number; complete: boolean; failed?: boolean }
+interface PublishLease { token: string; projectId: string; context: Context | null; runtime: ZhifaRuntime | null; preparing: boolean; manualInFlight: boolean; schedulerOwned: boolean; stopRequested: boolean }
 export class ZhifaIntegrationError extends Error { constructor(message: string, public status: 400 | 409 | 404 | 503 = 400) { super(message); } }
 function fail(message: string, status: 400 | 409 | 404 | 503 = 400): never { throw new ZhifaIntegrationError(message, status); }
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -60,7 +62,8 @@ export class ZhifaIntegrationService {
   #jobs = new Map<string, ZhifaImportJob & { projectId: string }>();
   #loading = new Map<string, Promise<Context>>();
   #locks = new Map<string, Promise<unknown>>();
-  #activeProject: string | null = null;
+  #publishLease: PublishLease | null = null;
+  #disposed = false;
   constructor(private options: ZhifaIntegrationOptions) {}
   async #locked<T>(id: string, work: () => Promise<T>): Promise<T> {
     const previous = this.#locks.get(id) ?? Promise.resolve();
@@ -76,25 +79,68 @@ export class ZhifaIntegrationService {
     try { return await loading; } finally { this.#loading.delete(projectId); }
   }
   async #loadContext(projectId: string): Promise<Context> {
+    this.#releaseIdleLease();
     const root = await fs.realpath(await this.options.getProjectRoot(projectId));
     const config = await this.options.getRuntimeConfig();
     const signature = sha(JSON.stringify(config));
     const current = this.#contexts.get(projectId);
     if (current && current.root === root && current.signature === signature) return current;
-    if (current?.runtime.status().running || [...this.#jobs.values()].some(job => job.projectId === projectId && job.state === "running")) fail("请先停止知发任务，再应用连接设置", 409);
+    if (current && (this.#publishLease?.context === current || current.runtime.status().running) || [...this.#jobs.values()].some(job => job.projectId === projectId && job.state === "running")) fail("请先停止知发任务并等待收尾，再应用连接设置", 409);
     current?.runtime.dispose();
     const dir = path.join(root, ".zhifa", "runtime");
     for (const target of [path.dirname(dir), dir]) { await fs.mkdir(target, { recursive: true, mode: 0o700 }); if (await fs.realpath(target) !== target) fail("知发目录包含越界链接"); }
+    const context: Context = { root, dir, signature, config, runtime: await this.#createRuntime(dir, config), sources: await json(path.join(dir, "sources.json"), []), notes: new Map() };
+    this.#contexts.set(projectId, context);
+    return context;
+  }
+  async #factsRoot() {
+    const base = this.options.dataRoot;
+    if (!path.isAbsolute(base) || path.resolve(base) !== base || base === path.parse(base).root) fail("共享发布数据根须为规范的绝对目录", 409);
+    const directory = async (target: string) => {
+      let current = path.parse(target).root;
+      for (const segment of path.relative(current, target).split(path.sep)) {
+        current = path.join(current, segment);
+        let info;
+        try { info = await fs.lstat(current); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          try { await fs.mkdir(current, { mode: 0o700 }); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause; }
+          info = await fs.lstat(current);
+        }
+        if (!info.isDirectory() || info.isSymbolicLink()) fail("共享发布数据根或祖先目录包含异常链接", 409);
+      }
+      if (await fs.realpath(target) !== target) fail("共享发布数据根或祖先目录包含异常链接", 409);
+    };
+    // 逐层核对已有父目录，数据根自身是链接时不进入其目标创建任何内容。
+    await directory(base);
+    const facts = path.join(base, "publish-facts");
+    await directory(facts);
+    return facts;
+  }
+  async #createRuntime(dir: string, config: ZhifaRuntimeConfig) {
     const saved = await json<JsonObject>(path.join(dir, "account-mappings.json"), {});
-    const runtimeOptions = { root: dir, config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, aiWriting: config.writing, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic }, generateWriting: this.options.generateWriting };
+    const runtimeOptions = { root: dir, publishFactsRoot: await this.#factsRoot(), config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, aiWriting: config.writing, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic }, generateWriting: this.options.generateWriting };
     let factory = this.options.runtimeFactory;
     if (!factory) {
       const module = this.options.runtimeModulePath ? await import(pathToFileURL(this.options.runtimeModulePath).href) : await import("tuyan:zhifa-integration");
       factory = module.createZhifaRuntime as NonNullable<ZhifaIntegrationOptions["runtimeFactory"]>;
     }
-    const context: Context = { root, dir, signature, config, runtime: factory(runtimeOptions), sources: await json(path.join(dir, "sources.json"), []), notes: new Map() };
-    this.#contexts.set(projectId, context);
-    return context;
+    return factory(runtimeOptions);
+  }
+  #releaseIdleLease() {
+    const lease = this.#publishLease;
+    if (!lease || lease.preparing || lease.manualInFlight) return;
+    const activity = lease.runtime?.activity();
+    if (!activity || !activity.running && !activity.publishing && !activity.scanning && activity.queued === 0) this.#publishLease = null;
+  }
+  async #rejectLegacyFacts(c: Context) {
+    for (const name of ["ledger.json", "history.json", "publish-ledger.json", "publish-history.json"]) {
+      const value = await json<unknown>(path.join(c.dir, name), {});
+      if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length) fail("当前项目存在旧发布事实，须先人工核对；已阻止发布且未迁移或覆盖", 409);
+    }
+    const dir = path.join(c.dir, "publish-attempts");
+    try { if (!(await fs.lstat(dir)).isDirectory() || (await fs.readdir(dir)).length) fail("当前项目存在旧发布尝试，须先人工核对；已阻止发布且未迁移或覆盖", 409); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   #require(context: Context, target: "feishu" | "yixiaoer" | "writing", selected?: ZhifaPlatform) { if (!configured(context.config, target, selected)) fail(`请先在图言设置中连接${target === "feishu" ? "飞书" : target === "yixiaoer" ? "蚁小二" : "AI 写作"}`, 503); }
   async status(projectId: string): Promise<ZhifaIntegrationStatus> {
@@ -367,18 +413,58 @@ export class ZhifaIntegrationService {
     return structuredClone(view);
   }
   async scheduler(projectId: string, action: "start" | "stop" | "publish", input: { platforms?: string[]; recordId?: string } = {}) {
-    if (action === "stop" && this.#contexts.has(projectId)) { const existing = this.#contexts.get(projectId)!; existing.runtime.dispose(); if (this.#activeProject === projectId) this.#activeProject = null; return existing.runtime.status(); }
-    const c = await this.#context(projectId);
-    if (action === "stop") { c.runtime.dispose(); if (this.#activeProject === projectId) this.#activeProject = null; return c.runtime.status(); }
-    this.#require(c, "feishu", "xiaohongshu"); this.#require(c, "yixiaoer");
-    if (!c.runtime.authorization().xiaohongshu?.length) fail("请先明确授权小红书账号");
-    if (!c.config.schedule.isMasterPublisher) fail("请先在设置中启用本机发布主机");
-    if (this.#activeProject && this.#activeProject !== projectId) fail("另一个项目已在发布，请先停止该项目", 409);
-    if (action === "start") { if (!c.config.schedule.isMasterPublisher) fail("请先在设置中启用本机发布主机"); if (this.#activeProject && this.#activeProject !== projectId) fail("另一个项目已在发布，请先停止该项目", 409); if (JSON.stringify(input.platforms) !== '["xiaohongshu"]') fail("当前调度仅支持小红书"); c.runtime.getScheduler().start({ platforms: input.platforms! }); this.#activeProject = projectId; return c.runtime.status(); }
-    this.#activeProject = projectId;
-    try { if (input.recordId) { if (!/^[\w-]+$/.test(input.recordId)) fail("记录编号无效"); await c.runtime.getScheduler().publishSpecificRecord(input.recordId); } else await c.runtime.getScheduler().manualPublishNow(); }
-    finally { if (!c.runtime.status().running) this.#activeProject = null; }
-    return c.runtime.status();
+    text(projectId, "项目编号", 200);
+    this.#releaseIdleLease();
+    if (action === "stop") {
+      const owned = this.#publishLease?.projectId === projectId ? this.#publishLease : null;
+      if (owned) owned.stopRequested = true;
+      const c = this.#contexts.get(projectId) || await this.#context(projectId);
+      // stop只撤回后续任务；原运行实例仍可能正在扫描、提交或收尾。
+      (owned?.runtime || c.runtime).dispose();
+      this.#releaseIdleLease();
+      return (owned?.runtime || c.runtime).status();
+    }
+    if (this.#disposed) fail("知发服务正在关闭，不能开始发布", 503);
+    let lease = this.#publishLease;
+    if (lease) {
+      if (lease.projectId !== projectId) fail("另一个项目已在发布或等待收尾，请先等待其结束", 409);
+      if (lease.preparing || lease.manualInFlight || action === "start" || !lease.schedulerOwned || lease.stopRequested) fail("当前项目已有发布任务或正在收尾，请等待其结束", 409);
+      // 同一调度器内允许显式立即补发，但每次只能有一个manual调用。
+      lease.manualInFlight = true;
+    } else {
+      lease = { token: randomUUID(), projectId, context: null, runtime: null, preparing: true, manualInFlight: action === "publish", schedulerOwned: action === "start", stopRequested: false };
+      // 任何await前占位，避免两个项目在准备期间同时穿过空标记。
+      this.#publishLease = lease;
+    }
+    try {
+      const c = await this.#context(projectId);
+      lease.context = c;
+      this.#require(c, "feishu", "xiaohongshu"); this.#require(c, "yixiaoer");
+      if (!c.config.schedule.isMasterPublisher) fail("请先在设置中启用本机发布主机");
+      await this.#rejectLegacyFacts(c);
+      if (lease.stopRequested || this.#disposed) fail("发布已停止，尚未开始新的提交", 409);
+      if (!lease.runtime) {
+        // 每次新租约重读共享ledger/history；运行期只使用这个实例。
+        const fresh = await this.#createRuntime(c.dir, c.config);
+        if (lease.stopRequested || this.#disposed) { fresh.dispose(); fail("发布已停止，尚未开始新的提交", 409); }
+        c.runtime.dispose(); c.runtime = fresh; lease.runtime = fresh;
+      }
+      const runtime = lease.runtime;
+      if (!runtime.authorization().xiaohongshu?.length) fail("请先明确授权小红书账号");
+      lease.preparing = false;
+      if (action === "start") {
+        if (JSON.stringify(input.platforms) !== '["xiaohongshu"]') fail("当前调度仅支持小红书");
+        runtime.getScheduler().start({ platforms: input.platforms! }); return runtime.status();
+      }
+      if (input.recordId) { if (!/^[\w-]+$/.test(input.recordId)) fail("记录编号无效"); await runtime.getScheduler().publishSpecificRecord(input.recordId); }
+      else await runtime.getScheduler().manualPublishNow();
+      return runtime.status();
+    } finally {
+      lease.preparing = false;
+      lease.manualInFlight = false;
+      // 只有租约对应的实例真正idle才释放；stop/running=false本身不够。
+      if (this.#publishLease?.token === lease.token) this.#releaseIdleLease();
+    }
   }
   async music(projectId: string, action: "categories", accountId: string, input?: JsonObject): Promise<ZhifaMusicItem[]>;
   async music(projectId: string, action: "library", accountId: string, input?: JsonObject): Promise<ZhifaMusicLibrary>;
@@ -421,5 +507,5 @@ export class ZhifaIntegrationService {
     for (const [key, value] of Object.entries(state.topicOverrides || {})) { text(key, "主题编号", 2000); text(value, "主题覆盖", 2000, true); }
     for (const [key, value] of Object.entries(state.noteDrafts || {})) { text(key, "笔记编号", 2000); if (!value || Object.keys(value).some(k => !["title", "body", "tags", "imageIndexes", "skipped"].includes(k)) || typeof value.skipped !== "boolean" || !Array.isArray(value.tags) || value.tags.some(t => typeof t !== "string" || t.length > 200) || !Array.isArray(value.imageIndexes) || value.imageIndexes.some(i => !Number.isInteger(i) || i < 0)) fail("笔记草稿不正确"); text(value.title, "标题", 1000, true); text(value.body, "正文", 30000, true); }
   }
-  async dispose() { for (const context of this.#contexts.values()) context.runtime.dispose(); this.#activeProject = null; }
+  async dispose() { this.#disposed = true; if (this.#publishLease) this.#publishLease.stopRequested = true; for (const context of this.#contexts.values()) context.runtime.dispose(); this.#releaseIdleLease(); }
 }

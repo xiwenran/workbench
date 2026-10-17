@@ -17,8 +17,8 @@
   },
   "adapterSources": {
     "prepare-zhifa-integration.mjs": "ad8d78cf73f02b348066bea0fb95e356f6b0f3755d1c112307c51f47c0f84a02",
-    "zhifa-integration-entry.cjs": "246f4c1bc56db70887725ae5a66b665c711fce97dca05371424dbf97412573c8",
-    "zhifa-integration-config.cjs": "e27930bce8a819957628cc2c5ba4513178779ae244835a18b8984a455de9c68d",
+    "zhifa-integration-entry.cjs": "ebeeff6bba89efe4f70ada2db83892347737666b9d54079632b2f5c4c84606bf",
+    "zhifa-integration-config.cjs": "e4643412a9da8fbd0a311c044723efb101738393f06c0efb961f7f9f79290b75",
     "zhifa-integration-writing.cjs": "3ddbef583922558f8c400e9e923aa62dbbc3496a6c01e6a29b778c39123036cb"
   },
   "dependencies": {
@@ -135,7 +135,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "67f5eb6aeb2efdb4e86dc1ee5b97b5877af4fee4b4407a437f52427c0192a86b",
+  "bundleSha256": "0d7bc1191e7b45189875cdadf347146b4d718bf8b35a33173a061bf534910674",
   "exclusions": [
     "server",
     "config-store",

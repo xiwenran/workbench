@@ -1175,6 +1175,7 @@ var require_zhifa_integration_config = __commonJS({
     var crypto = require("node:crypto");
     var state;
     function configure(value) {
+      if (!value.publishFactsRoot || !path.isAbsolute(value.publishFactsRoot)) throw new Error("\u56FE\u8A00\u5171\u4EAB\u53D1\u5E03\u4E8B\u5B9E\u76EE\u5F55\u5C1A\u672A\u521D\u59CB\u5316");
       state = value;
     }
     function ready() {
@@ -1183,17 +1184,22 @@ var require_zhifa_integration_config = __commonJS({
     }
     function getRuntimePaths() {
       const root = ready().root;
+      const facts = ready().publishFactsRoot;
       for (const item of ["cache", "tmp", "logs", "publish-attempts", "history.json"]) {
         const target = path.join(root, item);
         if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) throw new Error("\u77E5\u53D1\u8FD0\u884C\u8BB0\u5F55\u5305\u542B\u5F02\u5E38\u94FE\u63A5");
       }
+      for (const item of ["publish-attempts", "ledger.json", "history.json"]) {
+        const target = path.join(facts, item);
+        if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) throw new Error("\u5171\u4EAB\u53D1\u5E03\u4E8B\u5B9E\u5305\u542B\u5F02\u5E38\u94FE\u63A5");
+      }
       const log = path.join(root, "logs", "publisher-debug.log");
       if (fs.existsSync(log) && fs.lstatSync(log).isSymbolicLink()) throw new Error("\u77E5\u53D1\u8FD0\u884C\u65E5\u5FD7\u5305\u542B\u5F02\u5E38\u94FE\u63A5");
-      return { dataDir: root, configDir: root, cacheDir: path.join(root, "cache"), tempDir: path.join(root, "tmp"), logsDir: path.join(root, "logs"), publishAttemptsDir: path.join(root, "publish-attempts"), historyPath: path.join(root, "history.json") };
+      return { dataDir: root, configDir: root, cacheDir: path.join(root, "cache"), tempDir: path.join(root, "tmp"), logsDir: path.join(root, "logs"), publishAttemptsDir: path.join(facts, "publish-attempts"), historyPath: path.join(facts, "history.json") };
     }
-    function read(name, fallback = {}) {
+    function read(name, fallback = {}, root = ready().root) {
       try {
-        const file = path.join(ready().root, name + ".json");
+        const file = path.join(root, name + ".json");
         if (!fs.lstatSync(file).isFile()) throw new Error("\u77E5\u53D1\u8BB0\u5F55\u5305\u542B\u5F02\u5E38\u94FE\u63A5");
         return JSON.parse(fs.readFileSync(file, "utf8"));
       } catch (error) {
@@ -1201,13 +1207,17 @@ var require_zhifa_integration_config = __commonJS({
         throw new Error("\u77E5\u53D1\u8FD0\u884C\u8BB0\u5F55\u65E0\u6CD5\u8BFB\u53D6");
       }
     }
-    function save(name, data) {
-      const root = ready().root;
+    function save(name, data, root = ready().root) {
       fs.mkdirSync(root, { recursive: true, mode: 448 });
       const file = path.join(root, name + ".json");
       const tmp = file + "." + crypto.randomUUID() + ".tmp";
       fs.writeFileSync(tmp, JSON.stringify(data), { mode: 384, flag: "wx" });
       fs.renameSync(tmp, file);
+    }
+    function readFact(name) {
+      const value = read(name, {}, ready().publishFactsRoot);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("\u5171\u4EAB\u53D1\u5E03\u4E8B\u5B9E\u683C\u5F0F\u65E0\u6548\uFF0C\u5DF2\u505C\u6B62\u53D1\u5E03");
+      return value;
     }
     function loadConfig() {
       return ready().config;
@@ -1239,10 +1249,10 @@ var require_zhifa_integration_config = __commonJS({
         return dir;
       },
       readPlatformDefaultAuthorization,
-      readLedger: () => read("ledger"),
-      saveLedger: (value) => save("ledger", value),
-      readHistory: () => read("history"),
-      saveHistory: (value) => save("history", value),
+      readLedger: () => readFact("ledger"),
+      saveLedger: (value) => save("ledger", value, ready().publishFactsRoot),
+      readHistory: () => readFact("history"),
+      saveHistory: (value) => save("history", value, ready().publishFactsRoot),
       getHistoryPath: () => getRuntimePaths().historyPath,
       readImportRecovery: () => read("import-recovery"),
       saveImportRecovery: (value) => save("import-recovery", value),
@@ -21278,6 +21288,7 @@ exports.createRuntime = function(options) {
     write: (input) => require_zhifa_integration_writing().generateContent(options.config.aiWriting, { topic: input.topic, imagePaths: input.imageNames, ...input.platform === "douyin" ? { douyinAccount: "\u6240\u9009\u6296\u97F3\u8D26\u53F7" } : { xiaohongshuAccount: "\u6240\u9009\u5C0F\u7EA2\u4E66\u8D26\u53F7" } }),
     testWriting: () => require_ai_writer().testConnection(options.config.aiWriting),
     getScheduler,
+    activity: () => ({ running: Boolean(scheduler?.running), publishing: Boolean(scheduler?.publishing), scanning: scheduler?.scanGeneration != null, queued: scheduler?.pendingPublishRecords.size || 0 }),
     async createRecordOnce(fields, platform) {
       const writer = new Feishu(options.config.feishu);
       writer.requestWithRetry = async (fn) => fn(await writer.getAccessToken());

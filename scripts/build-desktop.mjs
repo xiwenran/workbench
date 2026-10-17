@@ -50,7 +50,7 @@ if (mode.rongjingWorkerRoot) {
   const target = `${codexPlatform}-${codexArch}`;
   await verifyRongjingWorker(mode.rongjingWorkerRoot, target);
   const destination = path.join(resourceRoot, "rongjing", target);
-  await fs.cp(mode.rongjingWorkerRoot, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  await copyRuntimeDirectory(mode.rongjingWorkerRoot, destination, { verbatimSymlinks: true, errorOnExist: true, force: false });
   await verifyRongjingWorker(destination, target);
 }
 await fs.mkdir(path.join(resourceRoot, "wechat"), { recursive: true });
@@ -62,7 +62,7 @@ await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/source.json")
 const echoResourceRoot = path.join(resourceRoot, "echo");
 await fs.mkdir(echoResourceRoot, { recursive: true });
 await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
-await fs.cp(mode.protectedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"), { recursive: true });
+await copyRuntimeDirectory(mode.protectedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
 const codexDestination = path.join(resourceRoot, "vendor/codex", `${codexPlatform}-${codexArch}`);
 await copyRuntimeDirectory(codexSource, codexDestination);
 await verifyCodexResources(codexDestination, codexManifest.targets[`${codexPlatform}-${codexArch}`]);

@@ -42,6 +42,7 @@ async function fixture(options: { unknownCreate?: boolean; fingerprintError?: bo
       let running = false;
       runtime.authorization = () => ({ xiaohongshu: ["账号甲"] });
       runtime.status = () => ({ running, activePlatforms: running ? ["xiaohongshu"] : [], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null });
+      runtime.activity = () => ({ running, publishing: false, scanning: false, queued: 0 });
       runtime.getScheduler = () => ({ start() { running = true; }, stop() { running = false; }, async manualPublishNow() { state.published++; }, async publishSpecificRecord() { state.published++; } });
       runtime.dispose = () => { running = false; };
     }
@@ -106,4 +107,118 @@ test("原蚁小二HTTP响应转换账号与音乐DTO，账号读取不写映射"
   assert.deepEqual(await f.service.music("p1", "categories", "dy-1"), [{ id: "category-1", text: "纯音乐" }]);
   const library = await f.service.music("p1", "library", "dy-1", { keyword: "纯音乐" }); assert.equal(library.list[0].yixiaoerId, "music-1"); assert.equal(library.nextPage, "2");
   assert.deepEqual(await f.service.music("p1", "validate", "dy-1", { music: { id: "music-1", text: "纯音乐" } }), { valid: true, music: { id: "music-1", text: "纯音乐" } });
+});
+
+function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
+interface SharedAttemptStore {
+  observeRecord(scope: unknown, record: unknown, options: unknown): unknown;
+  read(scope: unknown): { currentPermitId: string };
+  claim(scope: unknown, permitId: string, snapshot: unknown): { attemptId: string };
+  beginSubmission(scope: unknown, attemptId: string, snapshot: unknown): void;
+  recordUnknown(scope: unknown, attemptId: string, error: string): void;
+  recordAccepted(scope: unknown, attemptId: string, task: { taskId: string }): void;
+  recordFinalOutcome(scope: unknown, attemptId: string, result: { taskId: string; outcome: string }): void;
+}
+async function publishingFixture() {
+  await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "publishing-"));
+  for (const id of ["p1", "p2"]) await fs.mkdir(path.join(root, id));
+  const gates = new Map<string, ReturnType<typeof deferred>>(); const unknown = new Set<string>(); const submissions: string[] = []; const factsRoots: string[] = [];
+  let cfg = config(); cfg.schedule.isMasterPublisher = true;
+  const options: ZhifaIntegrationOptions = { dataRoot: path.join(root, "app-owned"), getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => cfg, runtimeFactory: args => {
+    factsRoots.push(args.publishFactsRoot);
+    const runtime: ZhifaRuntime = runtimeModule.createZhifaRuntime({ ...args, axiosAdapter: () => { throw new Error("此测试禁止网络"); } });
+    const originalScheduler = runtime.getScheduler.bind(runtime);
+    const publisher = runtime.publisher as ZhifaRuntime["publisher"] & { markAsPublished(id: string, platform: string): void; appendHistory(id: string, platform: string, item: unknown): void };
+    let running = false; let publishing = false;
+    const publish = async (id = "shared-record") => {
+      publishing = true;
+      try {
+        // 使用冻结原Scheduler创建原PublishAttemptsStore；不调用真实start/发布方法。
+        const store = (originalScheduler() as unknown as { publishAttempts: SharedAttemptStore }).publishAttempts;
+        const scope = { baseToken: "fixture-base", tableId: "fixture-table", recordId: id, platform: "xiaohongshu" };
+        const snapshot = { status: "待发布", publishTimeMs: Date.now() - 60000, accountId: "fixture-account", accountName: "账号甲", contentHash: `hash-${id}`, observedVersion: 123 };
+        store.observeRecord(scope, { status: "待发布", modifiedTime: 123 }, { legacyPublished: false });
+        const attempt = store.claim(scope, store.read(scope).currentPermitId, snapshot);
+        store.beginSubmission(scope, attempt.attemptId, snapshot);
+        submissions.push(id); // 仅模拟外部HTTP计数，测试始终不发网络请求。
+        await gates.get(id)?.promise;
+        if (unknown.has(id)) { store.recordUnknown(scope, attempt.attemptId, "mock response unknown"); throw new Error("mock response unknown"); }
+        const taskId = `fixture-task-${id}`;
+        store.recordAccepted(scope, attempt.attemptId, { taskId }); store.recordFinalOutcome(scope, attempt.attemptId, { taskId, outcome: "published" });
+        publisher.markAsPublished(id, "小红书"); publisher.appendHistory(id, "小红书", { accountName: "账号甲", accountId: "fixture-account", contentHash: snapshot.contentHash, at: new Date().toISOString(), taskId });
+      } finally { publishing = false; }
+    };
+    runtime.activity = () => ({ running, publishing, scanning: false, queued: 0 });
+    runtime.status = () => ({ running, activePlatforms: running ? ["xiaohongshu"] : [], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: { active: publishing, stage: publishing ? "publishing" : "idle" } });
+    runtime.getScheduler = () => ({ start() { running = true; }, stop() { running = false; }, manualPublishNow: () => publish(), publishSpecificRecord: publish });
+    runtime.dispose = () => { running = false; };
+    return runtime;
+  } };
+  const service = new ZhifaIntegrationService(options);
+  for (const id of ["p1", "p2"]) { await service.status(id); await fs.writeFile(path.join(root, id, ".zhifa/runtime/authorization.json"), JSON.stringify({ xiaohongshu: ["账号甲"], douyin: [] })); }
+  return { service, options, root, gates, unknown, submissions, factsRoots, setConfig(value: ZhifaRuntimeConfig) { cfg = value; } };
+}
+async function until(work: () => boolean) { for (let i = 0; i < 100; i++) { if (work()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error("deferred fixture未进入在途阶段"); }
+
+test("发布租约：A1在途时A2与B拒绝，stop/draining不放行，顺序共享事实不丢失", async () => {
+  const f = await publishingFixture(); const gate = deferred(); f.gates.set("record-A", gate);
+  const a1 = f.service.scheduler("p1", "publish", { recordId: "record-A" }); await until(() => f.submissions.length === 1);
+  await assert.rejects(f.service.scheduler("p1", "publish", { recordId: "record-A" }), /已有发布任务/);
+  await assert.rejects(f.service.scheduler("p2", "publish", { recordId: "record-A" }), /另一个项目/);
+  const changed = config(); changed.schedule.isMasterPublisher = true; changed.writing.model = "changed-while-busy"; f.setConfig(changed);
+  await assert.rejects(f.service.status("p1"), /等待收尾/);
+  const stopped = await f.service.scheduler("p1", "stop"); assert.equal(stopped.running, false); assert.equal(stopped.currentProgress?.active, true);
+  await assert.rejects(f.service.scheduler("p2", "publish", { recordId: "record-A" }), /另一个项目/);
+  gate.resolve(); await a1;
+  await f.service.scheduler("p2", "publish", { recordId: "record-B" });
+  assert.deepEqual(f.submissions, ["record-A", "record-B"]);
+  assert.equal(new Set(f.factsRoots).size, 1);
+  const facts = path.join(f.root, "app-owned", "publish-facts");
+  const ledger = JSON.parse(await fs.readFile(path.join(facts, "ledger.json"), "utf8")); const history = JSON.parse(await fs.readFile(path.join(facts, "history.json"), "utf8"));
+  assert.equal(Object.keys(ledger).length, 2); assert.deepEqual(Object.keys(history).sort(), ["record-A", "record-B"]);
+  await assert.rejects(fs.access(path.join(f.root, "p1/.zhifa/runtime/ledger.json")), /ENOENT/);
+  await f.service.dispose();
+});
+test("发布租约：未知结果重启/切项目读取同scope事实，拒绝第二次模拟HTTP", async () => {
+  const f = await publishingFixture(); f.unknown.add("uncertain-record");
+  await assert.rejects(f.service.scheduler("p1", "publish", { recordId: "uncertain-record" }), /unknown/); await f.service.dispose();
+  const reopened = new ZhifaIntegrationService(f.options);
+  await assert.rejects(reopened.scheduler("p2", "publish", { recordId: "uncertain-record" }), /许可已占用|先前发布结果/);
+  assert.deepEqual(f.submissions, ["uncertain-record"]);
+  const directories = await fs.readdir(path.join(f.root, "app-owned/publish-facts/publish-attempts"));
+  const scopeDir = directories.find(name => /^[a-f0-9]{64}$/.test(name)); assert.ok(scopeDir);
+  const state = JSON.parse(await fs.readFile(path.join(f.root, "app-owned/publish-facts/publish-attempts", scopeDir, "state.json"), "utf8"));
+  assert.equal(state.scope.recordId, "uncertain-record"); assert.ok(Object.values(state.attempts).some((attempt: unknown) => (attempt as { state: string }).state === "unknown")); await reopened.dispose();
+});
+test("发布租约：调度实例中的manual被stop后保留占用至实际idle", async () => {
+  const f = await publishingFixture(); await f.service.scheduler("p1", "start", { platforms: ["xiaohongshu"] });
+  const gate = deferred(); f.gates.set("scheduler-manual", gate);
+  const current = f.service.scheduler("p1", "publish", { recordId: "scheduler-manual" }); await until(() => f.submissions.length === 1);
+  const stopped = await f.service.scheduler("p1", "stop"); assert.equal(stopped.running, false); assert.equal(stopped.currentProgress?.active, true);
+  await assert.rejects(f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }), /另一个项目/);
+  gate.resolve(); await current; await f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }); await f.service.dispose();
+});
+test("发布租约：旧项目事实仅阻断发布，授权仍隔离，准备阶段同步占位", async () => {
+  const f = await publishingFixture();
+  await fs.writeFile(path.join(f.root, "p1/.zhifa/runtime/ledger.json"), JSON.stringify({ legacyRecord: "unknown" }));
+  assert.equal((await f.service.status("p1")).scheduler.running, false);
+  await assert.rejects(f.service.scheduler("p1", "publish", { recordId: "legacy-record" }), /旧发布事实/); assert.equal(f.submissions.length, 0);
+  await fs.writeFile(path.join(f.root, "p2/.zhifa/runtime/authorization.json"), JSON.stringify({ xiaohongshu: [], douyin: [] }));
+  await assert.rejects(f.service.scheduler("p2", "publish", { recordId: "different-record" }), /明确授权/); assert.equal(f.submissions.length, 0);
+  const first = f.service.scheduler("p1", "publish", { recordId: "anything" });
+  const second = f.service.scheduler("p2", "publish", { recordId: "anything" });
+  await assert.rejects(second, /另一个项目/); await assert.rejects(first, /旧发布事实/); await f.service.dispose();
+});
+
+test("发布数据根：拒绝自身/祖先/事实目录链接且不写目标，合法缺失根逐层创建", async () => {
+  await fs.mkdir(output, { recursive: true }); const root = await fs.realpath(await fs.mkdtemp(path.join(output, "root-links-")));
+  await fs.mkdir(path.join(root, "project")); await fs.mkdir(path.join(root, "target"));
+  const create = (dataRoot: string) => new ZhifaIntegrationService({ dataRoot, getProjectRoot: async () => path.join(root, "project"), getRuntimeConfig: async () => config(), runtimeFactory: args => runtimeModule.createZhifaRuntime(args) });
+  const selfLink = path.join(root, "owned-link"); await fs.symlink(path.join(root, "target"), selfLink);
+  await assert.rejects(create(selfLink).status("p1"), /数据根或祖先目录包含异常链接/); assert.deepEqual(await fs.readdir(path.join(root, "target")), []);
+  await assert.rejects(create(path.join(selfLink, "new-owned")).status("p1"), /数据根或祖先目录包含异常链接/); assert.deepEqual(await fs.readdir(path.join(root, "target")), []);
+  const owned = path.join(root, "owned"); await fs.mkdir(owned); await fs.symlink(path.join(root, "target"), path.join(owned, "publish-facts"));
+  await assert.rejects(create(owned).status("p1"), /数据根或祖先目录包含异常链接/); assert.deepEqual(await fs.readdir(path.join(root, "target")), []);
+  const missing = path.join(root, "new-parent", "owned"); const valid = create(missing); assert.equal((await valid.status("p1")).scheduler.running, false);
+  assert.equal((await fs.lstat(path.join(missing, "publish-facts"))).isDirectory(), true); await valid.dispose();
 });

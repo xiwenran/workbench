@@ -95,7 +95,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
   const start = source.indexOf('const resourceRoot = mode.protectedMode ? mode.external');
-  const end = source.indexOf('await fs.cp(mode.protectedMode', start);
+  const end = source.indexOf('await copyRuntimeDirectory(mode.protectedMode', start);
   assert.ok(start >= 0 && end > start);
   // 执行实际构建脚本的纯资源步骤，避免启动引擎准备、打包或下载。
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-build-"));
@@ -222,6 +222,41 @@ test("官方 runtime 只读来源链接最终物化为真实候选目录", async
   assert.equal((await fs.lstat(destination)).isDirectory(), true);
   assert.equal((await fs.lstat(destination)).isSymbolicLink(), false);
   assert.deepEqual(await fs.readFile(path.join(destination, "bin/codex")), await fs.readFile(path.join(original, "bin/codex")));
+});
+
+test("桌面克隆复制保留独立文件、原始链接与拒绝覆盖语义", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-cow-copy-"));
+  const original = path.join(root, "original");
+  await fs.mkdir(original);
+  const sourceFile = path.join(original, "payload");
+  await fs.writeFile(sourceFile, "immutable fixture");
+  await fs.symlink("payload", path.join(original, "relative-link"));
+  const sourceHash = createHash("sha256").update(await fs.readFile(sourceFile)).digest("hex");
+  const script = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
+  const workerCopy = script.split("\n").find((line) => line.includes("await copyRuntimeDirectory(mode.rongjingWorkerRoot,"));
+  const webCopy = script.split("\n").find((line) => line.startsWith("await copyRuntimeDirectory(mode.protectedMode"));
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  for (const kind of ["codex", "worker", "web"]) {
+    const destination = path.join(root, kind);
+    const copy = kind === "codex" ? () => copyRuntimeDirectory(original, destination)
+      : kind === "worker" ? () => new AsyncFunction("copyRuntimeDirectory", "mode", "destination", workerCopy)(copyRuntimeDirectory, { rongjingWorkerRoot: original }, destination)
+        : () => new AsyncFunction("copyRuntimeDirectory", "path", "mode", "root", "runtime", webCopy)(copyRuntimeDirectory, path, { protectedMode: true, work: root }, root, destination);
+    if (kind === "web") await fs.cp(original, path.join(root, "web-dist"), { recursive: true, verbatimSymlinks: true });
+    await copy();
+    const targetFile = path.join(destination, kind === "web" ? "resources/web/dist/payload" : "payload");
+    assert.notEqual((await fs.stat(sourceFile)).ino, (await fs.stat(targetFile)).ino);
+    await fs.writeFile(targetFile, "candidate mutation");
+    assert.equal(createHash("sha256").update(await fs.readFile(sourceFile)).digest("hex"), sourceHash);
+    if (kind === "worker") {
+      assert.equal(await fs.readlink(path.join(destination, "relative-link")), "payload");
+      await assert.rejects(copy(), process.platform === "darwin" ? /目标已存在/ : { code: "ERR_FS_CP_EEXIST" });
+      assert.equal(await fs.readFile(targetFile, "utf8"), "candidate mutation");
+    }
+  }
+  const brokenRoot = path.join(root, "broken-source");
+  await fs.symlink("missing-source", brokenRoot);
+  await assert.rejects(copyRuntimeDirectory(brokenRoot, path.join(root, "broken-destination")), { code: "ENOENT" });
+  console.log(`克隆复制证据：${root}`);
 });
 
 import { createHash } from "node:crypto";

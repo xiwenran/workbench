@@ -79,8 +79,19 @@ export async function verifyFrozenSource(repositoryRoot, mode) {
 }
 
 // 冻结输入可只读链接到固定 native 资源；候选包必须包含真实目录。
-export async function copyRuntimeDirectory(source, destination) {
-  await fs.cp(await fs.realpath(source), destination, { recursive: true });
+export async function copyRuntimeDirectory(source, destination, options = {}) {
+  const resolved = await fs.realpath(source);
+  if (process.platform === "darwin") {
+    try { await fs.lstat(destination); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      await fs.mkdir(path.dirname(destination), { recursive: true });
+      execFileSync("/bin/cp", ["-cR", "-P", resolved, destination], { stdio: "pipe" });
+      return;
+    }
+    throw new Error(`保护资源复制目标已存在：${destination}`);
+  }
+  await fs.cp(resolved, destination, { recursive: true, ...options });
 }
 
 export async function verifyZhifaIntegration(root) {
@@ -106,7 +117,7 @@ export async function verifyZhifaIntegration(root) {
     if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file || sha256(await fs.readFile(file)) !== expected) throw new Error(`知发适配来源摘要不符：${name}`);
   }
   const manifestSha256 = sha256(manifestBytes);
-  if (manifestSha256 !== "e72d194d3fecc5346c805a25e356aea5511118c3bdcaf048c388c2505e8cd368") throw new Error("知发冻结清单摘要不符");
+  if (manifestSha256 !== "4a977949c89aa27b6dbfe25933ecb5066f2a17484517d6c628ee04c19c08db73") throw new Error("知发冻结清单摘要不符");
   const bundleSha256 = sha256(await fs.readFile(runtimePath));
   if (bundleSha256 !== manifest.bundleSha256) throw new Error("知发冻结业务资源摘要不符");
   return { runtimePath, sourceCommit: manifest.sourceCommit, bundleSha256, manifestSha256 };

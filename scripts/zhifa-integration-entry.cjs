@@ -40,6 +40,7 @@ exports.createRuntime = function(options) {
     write: input => require('./zhifa-integration-writing.cjs').generateContent(options.config.aiWriting, { topic: input.topic, imagePaths: input.imageNames, ...(input.platform === 'douyin' ? { douyinAccount: '所选抖音账号' } : { xiaohongshuAccount: '所选小红书账号' }) }),
     testWriting: () => require('zhifa-source/ai-writer.js').testConnection(options.config.aiWriting),
     getScheduler,
+    activity: () => ({ running: Boolean(scheduler?.running), publishing: Boolean(scheduler?.publishing), scanning: scheduler?.scanGeneration != null, queued: scheduler?.pendingPublishRecords.size || 0 }),
     async createRecordOnce(fields, platform) {
       // 建单不是幂等请求；结果未知由指纹回查，不能使用原通用HTTP自动重试。
       const writer = new Feishu(options.config.feishu);
