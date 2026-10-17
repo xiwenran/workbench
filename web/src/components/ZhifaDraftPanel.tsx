@@ -5,6 +5,7 @@ import { projectContentApi, type ProjectContentItem } from "../lib/project-conte
 import { toFileUrl } from "../lib/helpers.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { ZhifaPlanPanel } from "./ZhifaPlanPanel.js";
 
 export function ZhifaDraftPanel({ projectId, artifactId, onClose }: { projectId: string; artifactId: string; onClose: () => void }) {
   const [images, setImages] = useState<DraftImage[]>([]);
@@ -16,6 +17,7 @@ export function ZhifaDraftPanel({ projectId, artifactId, onClose }: { projectId:
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [savedId, setSavedId] = useState("");
+  const [planning, setPlanning] = useState(false);
   useEffect(() => {
     let active = true;
     void Promise.all([workbenchApi.previewLocalDraft(projectId, { artifactId }), workbenchApi.listLocalDrafts(projectId, artifactId), projectContentApi.list(projectId)])
@@ -34,7 +36,7 @@ export function ZhifaDraftPanel({ projectId, artifactId, onClose }: { projectId:
     [next[index], next[target]] = [next[target]!, next[index]!];
     setImages(next); setCoverIndex(coverIndex === index ? target : coverIndex === target ? index : coverIndex); setSavedId("");
   }
-  return <WorkbenchModal label="整理本地草稿" onClose={() => { if (!busy) onClose(); }}><div className="zhifa-draft-panel">
+  return <WorkbenchModal label={planning ? "本地排期计划" : "整理本地草稿"} onClose={() => { if (!busy) onClose(); }}>{planning ? <ZhifaPlanPanel projectId={projectId} drafts={drafts} initialDraftId={savedId || drafts[0]?.id || ""} onBack={() => setPlanning(false)} /> : <div className="zhifa-draft-panel">
     <p>选择图片顺序、封面和已有文字，保存到当前项目。</p>
     {error && <p role="alert">{error}</p>}
     {drafts.length > 0 && <WorkbenchSelect label="已保存草稿" value={savedId} displayLabel={savedId ? "已保存的本地草稿" : "重新打开草稿"} disabled={busy} options={drafts.map((draft) => ({ value: draft.id, label: (draft.title || "未填写标题") + " · " + new Date(draft.createdAt).toLocaleString("zh-CN") }))} onChange={(id) => void act(async () => { const draft = await workbenchApi.readLocalDraft(projectId, id); setImages(draft.images); setCoverIndex(draft.coverIndex); setTitle(draft.title); setBody(draft.body); setSavedId(draft.id); })} />}
@@ -49,5 +51,6 @@ export function ZhifaDraftPanel({ projectId, artifactId, onClose }: { projectId:
     <label>标题<input aria-label="草稿标题" value={title} placeholder="尚未填写标题" disabled={busy} onChange={(event) => { setTitle(event.target.value); setSavedId(""); }} /></label>
     <label>正文<textarea aria-label="草稿正文" rows={6} value={body} placeholder="尚未填写正文" disabled={busy} onChange={(event) => { setBody(event.target.value); setSavedId(""); }} /></label>
     <button type="button" className="studio-btn-primary" disabled={busy || !images.length || Boolean(savedId)} onClick={() => void act(async () => { const draft = await workbenchApi.saveLocalDraft(projectId, { artifactId, imageIndexes: images.map((image) => image.imageIndex), coverIndex, title, body }); setDrafts([draft, ...drafts]); setSavedId(draft.id); })}>{busy ? "正在读取…" : savedId ? "已保存本地草稿" : "保存本地草稿"}</button>
-  </div></WorkbenchModal>;
+    {drafts.length > 0 && <button type="button" disabled={busy} onClick={() => setPlanning(true)}>制作本地排期计划</button>}
+  </div>}</WorkbenchModal>;
 }

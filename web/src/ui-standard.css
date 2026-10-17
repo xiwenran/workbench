@@ -475,3 +475,7 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .zhifa-draft-panel__images li { display: grid; gap: 6px; width: 112px; }
 .zhifa-draft-panel__images img { width: 112px; height: 112px; object-fit: contain; background: var(--page-bg, #f5f5f5); border-radius: 8px; }
 .zhifa-draft-panel__images button { font: inherit; font-size: 13px; }
+.zhifa-plan-panel section h3 { font-size: 14px; font-weight: 500; }
+.zhifa-plan-panel ul { padding-left: 20px; }
+.zhifa-plan-panel li { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.zhifa-plan-panel__actions { display: flex; gap: 12px; flex-wrap: wrap; }

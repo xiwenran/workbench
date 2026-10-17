@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { RongjingWorker, confinedFile, imageDimensions, type RongjingWorkerOptions } from "./rongjing-worker.js";
 import { loadPreparation, saveLocalDraft, readLocalDraft, listLocalDrafts, type DraftInput } from "./zhifa-preparation.js";
+import { previewLocalPlan, saveLocalPlan, readLocalPlan, listLocalPlans, type PlanInput } from "./zhifa-planning.js";
 import type { TaskDefinition } from "./types.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -1224,6 +1225,29 @@ export class WorkbenchService {
     const images = await Promise.all(indexes.map(async (imageIndex) => ({ artifactId: input.artifactId, imageIndex, path: await confinedFile(project.path, paths[imageIndex]!), name: path.basename(paths[imageIndex]!) })));
     const preparation = await loadPreparation(this.#zhifaPreparationModulePath);
     return { images: preparation.orderAttachmentsForDownload(images), title: "", body: "", coverIndex: 0 };
+  }
+
+  async previewLocalPlan(projectId: string, input: PlanInput) {
+    await this.getProject(projectId);
+    return previewLocalPlan(input, (id) => this.readLocalDraft(projectId, id), this.#zhifaPreparationModulePath);
+  }
+
+  async saveLocalPlan(projectId: string, input: PlanInput) {
+    const project = await this.getProject(projectId);
+    const preview = await this.previewLocalPlan(projectId, input);
+    return saveLocalPlan(project.path, projectId, preview);
+  }
+
+  async readLocalPlan(projectId: string, id: string) {
+    const project = await this.getProject(projectId);
+    const plan = await readLocalPlan(project.path, projectId, id);
+    return { ...plan, ...await this.previewLocalPlan(projectId, { entries: plan.entries }) };
+  }
+
+  async listLocalPlans(projectId: string) {
+    const project = await this.getProject(projectId);
+    const plans = await listLocalPlans(project.path, projectId);
+    return Promise.all(plans.map((plan) => this.readLocalPlan(projectId, plan.id)));
   }
 
   async saveLocalDraft(projectId: string, input: DraftInput) {

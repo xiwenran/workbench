@@ -17,6 +17,7 @@
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
+import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
@@ -82,6 +83,18 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  previewLocalPlan(projectId: string, input: PlanInput) {
+    return api<PlanPreview>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-plans/preview`, input);
+  },
+  saveLocalPlan(projectId: string, input: PlanInput) {
+    return api<LocalPlan>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-plans`, input);
+  },
+  listLocalPlans(projectId: string) {
+    return api<LocalPlan[]>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-plans`);
+  },
+  readLocalPlan(projectId: string, planId: string) {
+    return api<LocalPlan>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-plans/${encodeURIComponent(planId)}`);
+  },
   previewLocalDraft(projectId: string, input: DraftInput) {
     return api<{ images: DraftImage[]; title: string; body: string; coverIndex: number }>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-drafts/preview`, input);
   },

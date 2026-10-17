@@ -6,26 +6,31 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
-test("本地草稿纯模块嵌入server bundle，锁定SHA并忽略开发路径", { skip: !process.env.TUYAN_ZHIFA_PREPARATION_SOURCE }, async () => {
+test("本地草稿与计划纯模块嵌入server bundle，锁定SHA并忽略开发路径", { skip: !process.env.TUYAN_ZHIFA_PREPARATION_SOURCE }, async () => {
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
   const start = source.indexOf("const preparationSource =");
   const end = source.indexOf("\nconst resourceRoot =", start);
   assert.ok(start > 0 && end > start);
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-draft-bundle-"));
+  const root = path.resolve(".tmp/zhifa-local-plan-20261017/ui", `bundle-${Date.now()}`);
   const runtime = root;
   await fs.mkdir(path.join(root, "server/src"), { recursive: true });
-  await fs.writeFile(path.join(root, "server/src/desktop-entry.ts"), 'export async function verify() { const m = await import("tuyan:zhifa-preparation"); return { names: m.orderAttachmentsForDownload([{name:"2.png"},{name:"1.png"}]).map(x=>x.name), devPath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE }; }');
+  await fs.writeFile(path.join(root, "server/src/desktop-entry.ts"), 'export async function verify() { const m = await import("tuyan:zhifa-preparation"); return { names: m.orderAttachmentsForDownload([{name:"2.png"},{name:"1.png"}]).map(x=>x.name), devPath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE }; } export async function verifyPlanning() { const m = await import("tuyan:zhifa-planning"); const result = m.validateImportSchedule({schedule:[{platform:"xiaohongshu",account:"local",noteKey:"topic/draft",publishTime:"2026-11-01T10:00:00+08:00"}], accountGroups:{local:"store"}, currentItems:[{noteKey:"topic/draft",topicKey:"topic"}]},m.constraints); return {ok:result.ok, minuteUnique:result.constraints.uniqueMinuteAcrossBatch}; }');
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const hash = await new AsyncFunction("fs", "path", "createHash", "build", "root", "runtime", "options", source.slice(start, end) + "\nreturn preparationSha256;")(fs, path, createHash, build, root, runtime, { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "silent" });
-  assert.equal(hash, createHash("sha256").update(await fs.readFile(process.env.TUYAN_ZHIFA_PREPARATION_SOURCE)).digest("hex"));
+  const hashes = await new AsyncFunction("fs", "path", "createHash", "build", "root", "runtime", "options", source.slice(start, end) + "\nreturn { preparationSha256, sources: Object.fromEntries(Object.entries(planningSources).map(([name, value]) => [name, value.sha256])) };")(fs, path, createHash, build, root, runtime, { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "silent" });
+  assert.equal(hashes.preparationSha256, createHash("sha256").update(await fs.readFile(process.env.TUYAN_ZHIFA_PREPARATION_SOURCE)).digest("hex"));
   const bundle = await import(path.join(root, "dist/server.mjs"));
   assert.deepEqual(await bundle.verify(), { names: ["1.png", "2.png"], devPath: undefined });
+  assert.deepEqual(await bundle.verifyPlanning(), { ok: true, minuteUnique: true });
   const js = await fs.readFile(path.join(root, "dist/server.mjs"), "utf8");
   assert.equal(js.includes("tuyan:zhifa-preparation"), false);
+  assert.equal(js.includes("tuyan:zhifa-planning"), false);
   const protectedJs = JavaScriptObfuscator.obfuscate(js, obfuscationOptions).getObfuscatedCode();
   await fs.writeFile(path.join(root, "dist/protected.mjs"), protectedJs);
   const protectedBundle = await import(path.join(root, "dist/protected.mjs"));
   assert.deepEqual(await protectedBundle.verify(), { names: ["1.png", "2.png"], devPath: undefined });
+  assert.deepEqual(await protectedBundle.verifyPlanning(), { ok: true, minuteUnique: true });
+  await fs.writeFile(path.join(root, "receipt.json"), JSON.stringify({ hashes, bundle: "dist/server.mjs", protectedBundle: "dist/protected.mjs", assertions: "显式约束真实校验、编译和保护后调用、开发路径擦除、来源构建前后SHA一致", boundaries: "仅小模块编译验证，非新桌面候选" }, null, 2));
+  console.log(`本地计划 bundle 证据：${root}`);
 });
 
 test("桌面正式资源只复制静态Echo适配器，与源码字节一致", async () => {

@@ -48,6 +48,6 @@ export async function listLocalDrafts(root: string, projectId: string, artifactI
   let dir: string;
   try { dir = await directory(root, false); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   const drafts: LocalDraft[] = [];
-  for (const name of await fs.readdir(dir)) if (name.endsWith(".json")) { const draft = await readLocalDraft(root, projectId, name.slice(0, -5)); if (draft.artifactId === artifactId) drafts.push(draft); }
+  for (const name of await fs.readdir(dir)) if (name.endsWith(".json")) { const draft = await readLocalDraft(root, projectId, name.slice(0, -5)); if (!artifactId || draft.artifactId === artifactId) drafts.push(draft); }
   return drafts.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

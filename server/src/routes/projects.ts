@@ -4,6 +4,10 @@ import { listProjectContents, getProjectContent, saveProjectTextContent, confirm
 
 export function createProjectsRouter(svc: WorkbenchService) {
   const app = new Hono();
+  app.post("/projects/:projectId/local-plans/preview", async (c) => c.json(await svc.previewLocalPlan(c.req.param("projectId"), await c.req.json())));
+  app.post("/projects/:projectId/local-plans", async (c) => c.json(await svc.saveLocalPlan(c.req.param("projectId"), await c.req.json()), 201));
+  app.get("/projects/:projectId/local-plans", async (c) => c.json(await svc.listLocalPlans(c.req.param("projectId"))));
+  app.get("/projects/:projectId/local-plans/:planId", async (c) => c.json(await svc.readLocalPlan(c.req.param("projectId"), c.req.param("planId"))));
   app.post("/projects/:projectId/local-drafts/preview", async (c) => c.json(await svc.previewLocalDraft(c.req.param("projectId"), await c.req.json())));
   app.post("/projects/:projectId/local-drafts", async (c) => c.json(await svc.saveLocalDraft(c.req.param("projectId"), await c.req.json()), 201));
   app.get("/projects/:projectId/local-drafts", async (c) => c.json(await svc.listLocalDrafts(c.req.param("projectId"), c.req.query("artifactId") ?? "")));
