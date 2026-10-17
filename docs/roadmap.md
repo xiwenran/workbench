@@ -8,31 +8,13 @@
 
 ## 当前主线状态
 
-本轮融景单 App 保护打包（2026-10-17）：🚧 冻结程序入口、应用资源定位、逐文件与精确链接校验已接线，最终检查绑定外部签前清单。17 项打包脚本测试、5 项核心测试及生产类型检查通过，上次实际构建来源 `3171f09` 已推送，两次保护 build 成功。首个候选因打包器改变相对链接而拒绝，复制路径已修复，第二个候选因正常 framework 签名新增 `CodeResources` 而被原合同拒绝，现已补固定签名元数据的窄许可与篡改负例，JS 和 Python 各 17 项检查及独立窄复核通过。当前磁盘可用约 2.3 GiB，待空间及候选重建，最终包、包内真实成图及完整签名转换尚未验收。失败候选保留在 `.tmp/protection/tuyan-rongjing-20261017-02/` 与 `-03/`，日志及回执根为 `.tmp/tuyan-packaging-20261017/`。融景侧本轮 8 个文件尚未提交，由其所属执行端保留，未纳入图言提交。未替换已安装应用，Windows 与公开发布不在本轮范围。
+本轮融景单 App 保护打包（2026-10-17）：✅ macOS arm64 候选 `v1.1.0 (4864f68)` 已完成构建、包内真实合成与原生 READY 确认。唯一候选为 `.tmp/protection/tuyan-rongjing-20261017-04/dist/图言-darwin-arm64/图言.app`，同目录 ZIP 为 `387234537` 字节，SHA-256 为 `5c1fd8b49a480c1850ab8617e3ebf8e99be2df624a18749bed290037e150d3b3`。完整 App 的严格嵌套签名、包内逐文件清单、精确链接、固定签名前清单及官方引擎资源检查通过，外部 Python 验收器返回 `PASS`。签名为 ad-hoc，未公证，未安装或公开发布。既有 JavaScript 与 Python 各 17 项检查及独立窄复核继续有效，本次未重复执行。完整界面操作、陌生 Mac 与 Windows 实机尚未验收，默认任务规则另有来源变化提示，见下段。
 
-本项恢复先等待磁盘处理授权并核对实际可用空间，不执行未获准的清理。原 worker 使用 `.tmp/tuyan-protected-worker-20261017/run-05/dist/tuyan-rongjing-worker/`，其原始 manifest SHA-256 为 `4d75b8d8987b93a08430b11e595739b33777c22a1af424b611e8a403b4355966`，不回写旧构建身份。新的外部验收器为 `../rongjing/scripts/check_tuyan_worker.py`，SHA-256 为 `7b341e133315032cef7b4f95d73eaa9888493bd4085db778ebebef8fb2127408`，验收时须同时提供候选内签后 manifest 和本轮 `work/rongjing-pre-sign-manifest.json` 外锚。
+包内真实运行已验证：业务服务读取空模板库，上传背景、标记四角并调用最终 App 内冻结程序生成 `640×480` PNG，服务关闭重开后，成品历史与内容列表均回读同一图片。图片为 `321161` 字节，SHA-256 为 `781a90b26646836d972093974242f66a41b3a944d3fbef8025c0c1c4ea56f1e1`。业务服务源码取自本候选冻结的 `4864f68362ab5819f815e109af3473aae9d76873`，运行不依赖本机 Python。回执为 `.tmp/tuyan-packaging-20261017/run04-core-receipt.json`。受限执行环境中原生启动返回 `134` 且无输出，改用获准的沙箱外同命令后返回 `TUYAN_DESKTOP_READY http://127.0.0.1:60789`，工具最终退出码 `0`。启动同时传本 run 的隔离 `--protection-check-root` 与 `--user-data-dir`，未读既有账号。日志另提示默认任务规则准备失败，原因是固定来源 `scripts/shared/precheck-self-claim.sh` 版本变化，以及 Helper 资源路径的 `sandbox_extension_issue_file` 警告。本轮未扩大范围修复规则来源，也未重复启动或复跑合成，完整 UI 操作仍未验收。
 
-恢复命令在图言仓库根执行，`-04` 必须尚未使用，空间未解除前不运行：
+原 worker 保持 `run-05` 构建身份，签前 manifest SHA-256 为 `4d75b8d8987b93a08430b11e595739b33777c22a1af424b611e8a403b4355966`，已与候选外锚逐字节对应。签后 manifest SHA-256 为 `ac383d1fe98f0f76041f795de3029aea9c1496aed9af852967de5c26c29f13e5`。本次外部验收器 SHA-256 为 `7b341e133315032cef7b4f95d73eaa9888493bd4085db778ebebef8fb2127408`，其身份与原 manifest 中的旧验收器分别记录，不声称原构建源码全部对应最新验收器。主会话按本人精确永久删除授权仅移除了 `-02/dist`，源码、资源与日志保留。`run04` 首次打包遇磁盘不足，空间回升后在同候选重试成功，未另建候选。证据根为 `.tmp/tuyan-packaging-20261017/`，融景侧本轮 8 个文件仍由其所属执行端保留，未纳入图言提交。
 
-```bash
-tuyan_source_commit=$(git rev-parse HEAD)
-tuyan_run_id=tuyan-rongjing-20261017-04
-tuyan_run_root="$PWD/.tmp/protection/$tuyan_run_id"
-mkdir "$tuyan_run_root"
-mkdir -p "$tuyan_run_root/work/source"
-git archive "$tuyan_source_commit" | tar -x -C "$tuyan_run_root/work/source"
-ln -s "$PWD/node_modules" "$tuyan_run_root/work/source/node_modules"
-ln -s "$PWD/vendor/codex/darwin-arm64" "$tuyan_run_root/work/source/vendor/codex/darwin-arm64"
-node scripts/build-desktop.mjs darwin arm64 --protected --run-id="$tuyan_run_id" --source-root="$tuyan_run_root/work/source" --source-commit="$tuyan_source_commit" --rongjing-worker-root="$PWD/.tmp/tuyan-protected-worker-20261017/run-05/dist/tuyan-rongjing-worker"
-node scripts/package-desktop.mjs darwin arm64 --protected --run-id="$tuyan_run_id" --source-root="$tuyan_run_root/work/source" --source-commit="$tuyan_source_commit"
-tuyan_app="$tuyan_run_root/dist/图言-darwin-arm64/图言.app"
-node scripts/check-protected.mjs "$tuyan_app"
-PYTHONDONTWRITEBYTECODE=1 .tmp/tuyan-protected-worker-20261017/venv/bin/python ../rongjing/scripts/check_tuyan_worker.py --manifest "$tuyan_app/Contents/Resources/runtime-resources/rongjing/darwin-arm64/worker-manifest.json" --bundle "$tuyan_app/Contents/Resources/runtime-resources/rongjing/darwin-arm64" --runtime --pre-sign-manifest "$tuyan_run_root/work/rongjing-pre-sign-manifest.json"
-node --import tsx .tmp/tuyan-packaging-20261017/packaged-worker-smoke.mjs "$tuyan_app" "$PWD/.tmp/tuyan-protected-worker-20261017/run-05/runtime-evidence" "$tuyan_run_root/work/runtime-check" "$PWD/.tmp/tuyan-packaging-20261017"
-node .tmp/tuyan-packaging-20261017/packaged-negative.mjs "$tuyan_app" "$PWD/.tmp/tuyan-packaging-20261017"
-```
-
-本轮融景整合开发切片（2026-10-17）：🚧 历史图片新增「融景合成」，支持选择已有模板、上传背景、手工标记四角和单图合成；服务端按项目与产物编号解析源图，模板使用独立数据目录，成图写入当前项目 `visuals/` 并由现有历史记录回读。真实开发服务已复用界面上传的背景，经 HTTP 接口调用原 Python 算法创建屏幕模板、生成 640×480 图片，并核对图片摘要、成品列表和内容列表回读。真实界面只验证到「历史记录→融景合成→新建模板→选择背景」，文件选择工具长时间等待，但后台上传已成功；四角标记、保存模板、合成及结果预览的完整界面路径尚未验收。已有核心、路由与历史页定向检查通过；证据在 `.tmp/tuyan-integration-20261017/`。当前须显式注入开发运行资源，构建包尚未包含 Python worker，未配置时明确不可用；正式保护包、已安装应用与 Windows 实机均未纳入本切片。
+本轮融景整合开发切片（2026-10-17）：🚧 历史图片新增「融景合成」，支持选择已有模板、上传背景、手工标记四角和单图合成。服务端按项目与产物编号解析源图，模板使用独立数据目录，成图写入当前项目 `visuals/` 并由现有历史记录回读。开发 HTTP 接口和最终保护包内程序均已有真实建模、640×480 成图与历史回读证据，正式候选见上项。真实界面只验证到「历史记录→融景合成→新建模板→选择背景」，四角标记、保存模板、合成及结果预览的完整界面路径尚未验收。既有核心、路由与历史页定向检查继续有效，开发证据在 `.tmp/tuyan-integration-20261017/`。已安装应用与 Windows 实机未纳入本轮。
 
 本轮内容做图界面调整（2026-10-17）：🚧 `46d436a` 已推送并安装为 `v1.1.0 (46d436a)`，旧 `d085a89` 完整保留在 `.tmp/protection/visual-sidebar-46d436a-20261017/backup/图言.app`，个人会话数据未迁移或回滚。最左导航只保留「内容做图」，聊天左侧同一滚动栏上方选六种图类、下方选画幅／密度／风格参考；旧会话缺密度取均衡，PPT 原比例保持。1280×720 同源码独立预览已见六类在上、四张小红书参考可滚动查看、聊天稳定；切 PPT 显示专属两种参考和画幅。做图组件 7 项与网页构建通过，安装版 buildInfo、ASAR、严格签名核验通过，真实原生窗口、原项目及会话列表恢复，本地 `/health` 200。原生窗口 AX 点击「内容做图」未切页、坐标点击返回 noWindowsAvailable，因此本次没有取得正式窗口的做图侧栏交互证据；已安装服务的浏览器入口返回会话未授权，未绕过。窗口当前显示「AI 未连接」，新图生成未验收；安装收据 `.tmp/protection/visual-sidebar-46d436a-20261017/work/install-receipt.json`。此前 `3edfbf2` 与已知旧 `d085a89` 候选在本轮相同隔离启动通道均于 READY 前退出，不能据此归因新界面；正式安装版已正常启动，隔离启动通道问题另行定位。
 
@@ -56,6 +38,7 @@ node .tmp/tuyan-packaging-20261017/packaged-negative.mjs "$tuyan_app" "$PWD/.tmp
 - 后置与保留：RunAsNode 仍因微信 worker、环境探测和 Skill CLI 保持开启，正式证书、公证、Windows 实机及融景／知发整合不纳本轮完成范围；首次失败包、篡改副本、成功包和旧版备份均保留，未擅自清理。其他会话当前未提交代码不纳本次冻结安装或文档提交。
 
 ### [Echo-完整接入] 源码与约定检查完成，待本人使用验收 🚧
+- 本次异常（2026-10-17）：融景候选的隔离首启已返回原生 READY，但默认操作检查包准备拒绝了已变化的本机 Echo 来源。报错来自 `EchoHookPackageManager.#prepareBundle`，`server/src/local-service.ts` 将 `ensureDefault()` 的拒绝记录后继续启动。目标为 `~/Echo/scripts/shared/precheck-self-claim.sh`，固定预期 SHA-256 为 `1510ce1f55ee94bc0b8f59d9fd8aa78717d4f7b16d7349e4e1d5596e571183ed`，当前为 `71f135a0883b01438c05976eebb72c00b3e36acb68c6f2bb4dbb651eb4c93214`。当前包与融景接入前 `46d436a` 的预期来源及默认准备逻辑一致，本次只在服务中增加融景资源接线，判为现存 Echo 来源变化，不是融景打包回归。本轮未自动信任、修改来源或另立修复任务。
 - 当前阶段判定（2026-10-14）：本人明确批准按图言自身必要接入收口，源码接线与约定检查阶段完成，当时安装 `v1.1.0 (c2da1f9)`，现已更新为 `v1.1.0 (3839b35)`。当前在役状态只表示使用验收待确认，不继续按原工程未迁数量推导缺少实现，不标全部功能或整个 V7 已完成。依据 `.tmp/echo-completion-20261014/product-scope/decision.md`，该范围判定批次未新开发、构建或安装。
 - 验收安排：本人统一核对三组真实业务——capture 分类关联／完整草稿／项目保存及知识页预览、确认、读回与既有页更新；同步写入、文章归档／个人简介、项目总览／任务看板三主链；资料收件／已勾选收件箱、MOC 可选补链与独立成功标记，以及真实技能、父子任务的失败／停止恢复。授权不足仍禁用，不自动扩大目录，实际问题复现后再局部修复。
 - 当前范围与后置：终端 Token Tracker、全局安装校验和其他仓库 Git Hook 不计当前图言交付，来源断言未迁数量仅保留历史核对意义。Token 固定展示改造、主动发现与既定后置业务保持后置。知识库阅读、普通搜索与多库切换按 `docs/ui-conversation-design.md`「知识管理与设置」修订，相关界面尚未完成实现与验收，专门完整索引工程不计当前交付欠项，本次仅改方案、不安排开发。范围文档 `253e908` 提交时仅记录仓库，随后本次范围与残余已通过原 CLI 更新同两个 Obsidian 目标，5 项读回核验通过，证据 `.tmp/obsidian-capture/xhsbj-product-scope-final-20261014/write-verified.json`，此前两批同步成功和历史保持。
