@@ -142,6 +142,7 @@ export async function startLocalService(options: LocalServiceOptions) {
 
   const rongjing = await resolveRongjingWorkerOptions(options.managedCodex?.resourceRoot, path.join(options.appDataDir, "rongjing"));
   const svc = new WorkbenchService({
+    ...(process.env.TUYAN_ZHIFA_PREPARATION_MODULE ? { zhifaPreparationModulePath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE } : {}),
     ...(rongjing ? { rongjing } : {}),
     appDataDir: options.appDataDir,
     projectsRoot: options.projectsRoot,

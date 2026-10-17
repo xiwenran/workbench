@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker } from "./protection-config.mjs";
@@ -40,7 +41,17 @@ await fs.mkdir(path.join(runtime, "dist"), { recursive: true });
 const options = { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "info" };
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"] });
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
-await build({ ...options, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
+const preparationSource = process.env.TUYAN_ZHIFA_PREPARATION_SOURCE;
+const preparationSha256 = preparationSource ? createHash("sha256").update(await fs.readFile(preparationSource)).digest("hex") : null;
+const preparationPlugin = {
+  name: "tuyan-local-draft-preparation",
+  setup(builder) {
+    builder.onResolve({ filter: /^tuyan:zhifa-preparation$/ }, () => preparationSource ? { path: path.resolve(preparationSource) } : { path: "unavailable", namespace: "tuyan-local-draft" });
+    builder.onLoad({ filter: /.*/, namespace: "tuyan-local-draft" }, () => ({ contents: 'export function orderAttachmentsForDownload() { throw new Error("当前版本尚未准备本地草稿整理资源"); }', loader: "js" }));
+  },
+};
+await build({ ...options, plugins: [preparationPlugin], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
+if (preparationSource && preparationSha256 !== createHash("sha256").update(await fs.readFile(preparationSource)).digest("hex")) throw new Error("本地草稿整理来源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
 if (mode.protectedMode && !mode.rongjingWorkerRoot) throw new Error("保护构建须提供 --rongjing-worker-root 冻结融景程序");
 if (mode.rongjingWorkerRoot) {
@@ -70,7 +81,7 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "图言", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
-await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version }, null, 2));
+await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaPreparation: { status: preparationSha256 ? "bundled" : "unavailable", sourceSha256: preparationSha256 } }, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
   const files = ownBundles.map((file) => path.join(runtime, file));

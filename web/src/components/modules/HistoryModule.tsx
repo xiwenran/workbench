@@ -9,6 +9,7 @@ import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
 import { TEXT_TOOLS } from "./TextToolsModule.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 import { RongjingComposePanel } from "../RongjingComposePanel.js";
+import { ZhifaDraftPanel } from "../ZhifaDraftPanel.js";
 
 const TEXT_TOOL_DIR_KIND: Record<string, (typeof TEXT_TOOLS)[number]["kind"]> = {
   translate: "translate", format: "format", html: "html", "url-to-markdown": "url2md", youtube: "youtube", images: "compress"
@@ -46,6 +47,7 @@ export function HistoryModule(props: HistoryModuleProps) {
   const [busy, setBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ProjectContentItem | null>(null);
   const [composeTarget, setComposeTarget] = useState<{ artifactId: string; images: string[] } | null>(null);
+  const [draftTarget, setDraftTarget] = useState<string | null>(null);
   const selected = items.find((item) => item.id === selectedId) ?? items[0];
   const projectName = props.bootstrap?.projects.find((project) => project.id === props.selectedProjectId)?.name ?? "";
   const filters = useMemo(() => ["all", ...Array.from(new Set(items.map((item) => item.tool)))], [items]);
@@ -150,6 +152,7 @@ export function HistoryModule(props: HistoryModuleProps) {
               : <div className="history-workspace__file">{selected.kind === "pptx" ? "PPT 文件已保存，暂无页图预览" : "图片文件已保存"}<small>{selected.path}</small></div>}
         </div>
         <div className="history-workspace__actions">
+          {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setDraftTarget(artifact.id)}>整理草稿</button>}
           {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setComposeTarget({ artifactId: artifact.id, images: artifact.kind === "visual" ? artifact.imagePaths : [artifact.path] })}>融景合成</button>}
           {selected.status !== "confirmed" && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
           {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
@@ -159,6 +162,7 @@ export function HistoryModule(props: HistoryModuleProps) {
       </aside>}
     </div>}
     {composeTarget && <RongjingComposePanel projectId={props.selectedProjectId} artifactId={composeTarget.artifactId} images={composeTarget.images} onClose={() => setComposeTarget(null)} onCreated={() => { void Promise.all([projectContentApi.list(props.selectedProjectId), getWorkbenchApi().listProjectArtifacts(props.selectedProjectId)]).then(([contents, entries]) => { setItems(contents); setArtifacts(entries); }).catch((error) => props.onError(String(error.message ?? error))); }} />}
+    {draftTarget && <ZhifaDraftPanel key={props.selectedProjectId + draftTarget} projectId={props.selectedProjectId} artifactId={draftTarget} onClose={() => setDraftTarget(null)} />}
     <ConfirmDialog open={pendingDelete !== null} title="确认删除这条生成记录" message="产物文件会移到废纸篓（可在废纸篓手动恢复），继续吗？" confirmLabel={busy ? "删除中…" : "移到废纸篓"} variant="danger" onCancel={() => setPendingDelete(null)} onConfirm={() => void deleteArtifact()} />
   </div>;
 }

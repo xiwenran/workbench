@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { RongjingWorker, confinedFile, imageDimensions, type RongjingWorkerOptions } from "./rongjing-worker.js";
+import { loadPreparation, saveLocalDraft, readLocalDraft, listLocalDrafts, type DraftInput } from "./zhifa-preparation.js";
 import type { TaskDefinition } from "./types.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -44,6 +45,7 @@ import {
 } from "./artifact-store.js";
 
 interface WorkbenchServiceOptions {
+  zhifaPreparationModulePath?: string;
   rongjing?: RongjingWorkerOptions;
   nativeWorkflow?: CodexNativeWorkflow;
   appDataDir: string;
@@ -239,6 +241,7 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
 }
 
 export class WorkbenchService {
+  #zhifaPreparationModulePath?: string;
   #rongjing?: RongjingWorker;
   #projectStore: ProjectStore;
   #appDataDir: string;
@@ -261,6 +264,7 @@ export class WorkbenchService {
   #environmentCandidates?: WorkbenchServiceOptions["environmentCandidates"];
 
   constructor(options: WorkbenchServiceOptions) {
+    this.#zhifaPreparationModulePath = options.zhifaPreparationModulePath;
     this.#rongjing = options.rongjing ? new RongjingWorker(options.rongjing) : undefined;
     this.#nativeWorkflow = options.nativeWorkflow;
     this.#appDataDir = options.appDataDir;
@@ -1209,6 +1213,39 @@ export class WorkbenchService {
   async listProjectArtifacts(projectId: string): Promise<ProjectArtifactEntry[]> {
     const project = await this.getProject(projectId);
     return listProjectArtifactEntries(project.path);
+  }
+
+  async previewLocalDraft(projectId: string, input: DraftInput) {
+    const project = await this.getProject(projectId);
+    const artifact = (await this.listProjectArtifacts(projectId)).find((entry) => entry.id === input.artifactId);
+    const paths = artifact?.kind === "visual" ? artifact.imagePaths : artifact?.isImage ? [artifact.path] : [];
+    const indexes = input.imageIndexes ?? paths.map((_, index) => index);
+    if (!Array.isArray(indexes) || !indexes.length || new Set(indexes).size !== indexes.length || indexes.some((index) => !Number.isInteger(index) || index < 0 || !paths[index])) throw new Error("请选择当前项目的图片作品");
+    const images = await Promise.all(indexes.map(async (imageIndex) => ({ artifactId: input.artifactId, imageIndex, path: await confinedFile(project.path, paths[imageIndex]!), name: path.basename(paths[imageIndex]!) })));
+    const preparation = await loadPreparation(this.#zhifaPreparationModulePath);
+    return { images: preparation.orderAttachmentsForDownload(images), title: "", body: "", coverIndex: 0 };
+  }
+
+  async saveLocalDraft(projectId: string, input: DraftInput) {
+    const project = await this.getProject(projectId);
+    const preview = await this.previewLocalDraft(projectId, input);
+    const images = input.imageIndexes ? input.imageIndexes.map((index) => preview.images.find((image) => image.imageIndex === index)!) : preview.images;
+    return saveLocalDraft(project.path, projectId, input, images);
+  }
+
+  async listLocalDrafts(projectId: string, artifactId: string) {
+    const project = await this.getProject(projectId);
+    const drafts = await listLocalDrafts(project.path, projectId, artifactId);
+    for (const draft of drafts) await this.readLocalDraft(projectId, draft.id);
+    return drafts;
+  }
+
+  async readLocalDraft(projectId: string, id: string) {
+    const project = await this.getProject(projectId);
+    const draft = await readLocalDraft(project.path, projectId, id);
+    const preview = await this.previewLocalDraft(projectId, { artifactId: draft.artifactId, imageIndexes: draft.images.map((image) => image.imageIndex) });
+    if (draft.images.some((image) => !preview.images.some((current) => current.imageIndex === image.imageIndex && current.path === image.path && current.artifactId === image.artifactId))) throw new Error("草稿图片已不属于原作品");
+    return draft;
   }
 
   async listRongjingTemplates(projectId: string) {

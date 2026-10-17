@@ -4,6 +4,10 @@ import { listProjectContents, getProjectContent, saveProjectTextContent, confirm
 
 export function createProjectsRouter(svc: WorkbenchService) {
   const app = new Hono();
+  app.post("/projects/:projectId/local-drafts/preview", async (c) => c.json(await svc.previewLocalDraft(c.req.param("projectId"), await c.req.json())));
+  app.post("/projects/:projectId/local-drafts", async (c) => c.json(await svc.saveLocalDraft(c.req.param("projectId"), await c.req.json()), 201));
+  app.get("/projects/:projectId/local-drafts", async (c) => c.json(await svc.listLocalDrafts(c.req.param("projectId"), c.req.query("artifactId") ?? "")));
+  app.get("/projects/:projectId/local-drafts/:draftId", async (c) => c.json(await svc.readLocalDraft(c.req.param("projectId"), c.req.param("draftId"))));
   app.get("/projects/:projectId/rongjing/templates", async (c) => c.json(await svc.listRongjingTemplates(c.req.param("projectId"))));
   app.post("/projects/:projectId/rongjing/backgrounds", async (c) => {
     const body = await c.req.json();

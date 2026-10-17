@@ -16,6 +16,7 @@
  */
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
+import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
@@ -81,6 +82,18 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  previewLocalDraft(projectId: string, input: DraftInput) {
+    return api<{ images: DraftImage[]; title: string; body: string; coverIndex: number }>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-drafts/preview`, input);
+  },
+  saveLocalDraft(projectId: string, input: DraftInput) {
+    return api<LocalDraft>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-drafts`, input);
+  },
+  listLocalDrafts(projectId: string, artifactId: string) {
+    return api<LocalDraft[]>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-drafts?artifactId=${encodeURIComponent(artifactId)}`);
+  },
+  readLocalDraft(projectId: string, draftId: string) {
+    return api<LocalDraft>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-drafts/${encodeURIComponent(draftId)}`);
+  },
   listRongjingTemplates(projectId: string) {
     return api<{ available: boolean; templates: { key: string; name: string }[]; message?: string }>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/templates`);
   },
