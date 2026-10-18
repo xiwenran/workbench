@@ -19,6 +19,10 @@ export function createProjectsRouter(svc: WorkbenchService) {
   app.post('/projects/:projectId/rongjing/music',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.importMusic(c.req.param('projectId'),(await c.req.json()).assetId))));
   app.get('/projects/:projectId/rongjing/ai-history',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.aiHistory(c.req.param('projectId')))));
   app.post('/projects/:projectId/rongjing/jobs/:jobId/results/:index/background',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.useResultAsBackground(c.req.param('projectId'),c.req.param('jobId'),Number(c.req.param('index'))))));
+  app.post('/projects/:projectId/rongjing/preview-jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.startPreview(c.req.param('projectId'),await c.req.json()),201)));
+  app.get('/projects/:projectId/rongjing/preview-jobs/:previewId',async c=>rongjingAction(c,async()=>c.json(svc.rongjingWorkspace.previewJob(c.req.param('projectId'),c.req.param('previewId')))));
+  app.post('/projects/:projectId/rongjing/preview-jobs/:previewId/cancel',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.cancelPreview(c.req.param('projectId'),c.req.param('previewId')))));
+  app.post('/projects/:projectId/rongjing/preview-jobs/:previewId/lease',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.leasePreview(c.req.param('projectId'),c.req.param('previewId'),(await c.req.json()).playing))));
   app.post("/projects/:projectId/local-plans/preview", async (c) => c.json(await svc.previewLocalPlan(c.req.param("projectId"), await c.req.json())));
   app.post("/projects/:projectId/local-plans", async (c) => c.json(await svc.saveLocalPlan(c.req.param("projectId"), await c.req.json()), 201));
   app.get("/projects/:projectId/local-plans", async (c) => c.json(await svc.listLocalPlans(c.req.param("projectId"))));

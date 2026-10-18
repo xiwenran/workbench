@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { IntegrationSettingsService } from "@core/integration-settings.js";
 import { SettingsStore } from "@core/settings-store.js";
-import type { ZhifaWorkspaceState } from "@core/zhifa-integration-types.js";
+import type { ZhifaWorkspaceState, ZhifaMusicItem, ZhifaMusicLibrary } from "@core/zhifa-integration-types.js";
 
 test("知发设置保留原分组，普通保存剔除密钥状态，未接入动作禁用", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -100,4 +100,77 @@ test("工作草稿恢复限定同项目并先确认，版本冲突不重试且�
     conflict = true; await chooseBackup("sample-project"); await act(async () => button("确认恢复工作草稿").click()); assert.equal(saves, 2); assert.equal(events.length, 1);
     assert.match(document.body.textContent!, /工作草稿版本已变化/); assert.equal([...document.querySelectorAll("button")].some(node => node.textContent === "确认恢复工作草稿"), false);
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.getZhifaWorkspaceState = original.read; workbenchApi.saveZhifaWorkspaceState = original.save; }
+});
+
+async function hotMusicFixture() {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 }); Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+  window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, top: 10, right: 210, bottom: 46, width: 200, height: 36, x: 10, y: 10, toJSON() {} });
+  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-hot-music-")) })).read("zhifa");
+  const original = { get: workbenchApi.getZhifaSettings, accounts: workbenchApi.listZhifaAccounts, categories: workbenchApi.getZhifaMusicCategories, library: workbenchApi.getZhifaMusicLibrary, validate: workbenchApi.validateZhifaMusic, patch: workbenchApi.updateZhifaSettings };
+  workbenchApi.getZhifaSettings = async () => settings;
+  workbenchApi.listZhifaAccounts = async () => ({ accounts: ["账号甲", "账号乙"].map((name, index) => ({ id: `account-${index}`, platformName: "douyin", platformAccountName: name, aliases: [] })), authorization: { xiaohongshu: [], douyin: [] } });
+  workbenchApi.getZhifaMusicCategories = async () => [{ yixiaoerId: "from-api-hot", yixiaoerName: "热门榜" }];
+  workbenchApi.getZhifaMusicLibrary = async () => ({ list: [], nextPage: null });
+  const root = createRoot(document.getElementById("root")!);
+  const button = (label: string) => { const value = [...document.querySelectorAll("button")].find(node => node.textContent === label); assert.ok(value, label); return value as HTMLButtonElement; };
+  const click = async (label: string) => { await act(async () => button(label).click()); };
+  const choose = async (label = "账号甲") => { const selected = document.querySelector('[aria-label="抖音账号"]'); assert.ok(selected); await act(async () => (selected as HTMLButtonElement).click()); await click(label); };
+  await act(async () => root.render(<ZhifaSettings projectId="project-A" />)); await click("默认音乐");
+  const open = async () => { await click("热门榜"); await choose(); };
+  const close = async () => { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts; workbenchApi.getZhifaMusicCategories = original.categories; workbenchApi.getZhifaMusicLibrary = original.library; workbenchApi.validateZhifaMusic = original.validate; workbenchApi.updateZhifaSettings = original.patch; };
+  return { window, root, button, click, choose, open, close };
+}
+
+test("热门榜使用实际分类对与绑定分页，选曲验证后仍须明确保存", async () => {
+  const f = await hotMusicFixture(); const queries: unknown[] = []; let categoryCalls = 0; let validations = 0; let saved: unknown;
+  workbenchApi.getZhifaMusicCategories = async () => { categoryCalls++; return [{ yixiaoerId: "recommend", yixiaoerName: "推荐" }, { yixiaoerId: "real-hot-id", yixiaoerName: "热门榜" }]; };
+  workbenchApi.getZhifaMusicLibrary = async (projectId, accountId, input) => { queries.push({ projectId, accountId, input }); return input?.nextPage ? { list: [{ yixiaoerId: "song-1", yixiaoerName: "曲一" }, { yixiaoerId: "song-2", yixiaoerName: "曲二" }], nextPage: null } : { list: [{ yixiaoerId: "song-1", yixiaoerName: "曲一" }], nextPage: "opaque:+/==" }; };
+  workbenchApi.validateZhifaMusic = async () => { validations++; return { valid: true }; };
+  workbenchApi.updateZhifaSettings = async patch => { saved = patch; return await workbenchApi.getZhifaSettings(); };
+  try {
+    await f.open(); await f.click("查看热门榜"); await f.click("加载更多");
+    assert.equal(categoryCalls, 1); assert.deepEqual(queries, [{ projectId: "project-A", accountId: "account-0", input: { categoryId: "real-hot-id", categoryName: "热门榜" } }, { projectId: "project-A", accountId: "account-0", input: { categoryId: "real-hot-id", categoryName: "热门榜", nextPage: "opaque:+/==" } }]);
+    assert.equal([...document.querySelectorAll("button")].filter(b => b.textContent === "使用这首").length, 2);
+    await f.click("使用这首"); assert.equal(validations, 1); assert.equal(saved, undefined);
+    await f.click("保存默认配乐"); assert.deepEqual(saved, { defaultMusic: { id: "song-1", text: "曲一" } });
+  } finally { await f.close(); }
+});
+
+test("热门榜缺失/坏结构/HTTP失败明确报错，不降级关键词搜索", async () => {
+  const f = await hotMusicFixture(); let libraryCalls = 0;
+  workbenchApi.getZhifaMusicLibrary = async () => { libraryCalls++; return { list: [], nextPage: null }; };
+  try {
+    await f.open(); workbenchApi.getZhifaMusicCategories = async () => [{ yixiaoerId: "recommend", yixiaoerName: "推荐" }];
+    await f.click("查看热门榜"); assert.match(document.body.textContent!, /未取得可用热门榜/); assert.equal(libraryCalls, 0);
+    workbenchApi.getZhifaMusicCategories = async () => ({ invalid: true }) as unknown as ZhifaMusicItem[];
+    await f.click("查看热门榜"); assert.match(document.body.textContent!, /分类格式异常/); assert.equal(libraryCalls, 0);
+    workbenchApi.getZhifaMusicCategories = async () => { throw new Error("音乐服务请求失败（HTTP 401），请检查蚁小二连接。"); };
+    await f.click("查看热门榜"); assert.match(document.body.textContent!, /HTTP 401/); assert.equal(libraryCalls, 0);
+  } finally { await f.close(); }
+});
+
+test("热门榜取消/模式账号项目切换隔离晚响应，分页不能跨查询复用", async () => {
+  const f = await hotMusicFixture(); let resolveCategories!: (value: ZhifaMusicItem[]) => void; let categorySignal: AbortSignal | undefined; let libraryCalls = 0;
+  workbenchApi.getZhifaMusicCategories = (_project, _account, signal) => { categorySignal = signal; return new Promise(resolve => { resolveCategories = resolve; }); };
+  workbenchApi.getZhifaMusicLibrary = async () => { libraryCalls++; return { list: [{ id: "stale", text: "旧歌" }], nextPage: "old-page" }; };
+  try {
+    await f.open(); await f.click("查看热门榜"); await f.click("取消"); assert.equal(categorySignal?.aborted, true);
+    await act(async () => resolveCategories([{ yixiaoerId: "hot", yixiaoerName: "热门榜" }])); assert.equal(libraryCalls, 0); assert.doesNotMatch(document.body.textContent!, /旧歌/);
+    workbenchApi.getZhifaMusicCategories = async () => [{ yixiaoerId: "hot", yixiaoerName: "热门榜" }];
+    let resolveLibrary!: (value: ZhifaMusicLibrary) => void; let librarySignal: AbortSignal | undefined;
+    workbenchApi.getZhifaMusicLibrary = (_project, _account, _input, signal) => { librarySignal = signal; return new Promise(resolve => { resolveLibrary = resolve; }); };
+    await f.open(); await f.click("查看热门榜"); await f.click("搜索音乐"); assert.equal(librarySignal?.aborted, true);
+    await act(async () => resolveLibrary({ list: [{ id: "stale", text: "旧歌" }], nextPage: "old-page" })); assert.doesNotMatch(document.body.textContent!, /旧歌/); assert.equal([...document.querySelectorAll("button")].some(b => b.textContent === "加载更多"), false);
+    await f.click("热门榜"); await f.click("查看热门榜"); await f.choose("账号乙"); assert.equal(librarySignal?.aborted, true);
+    await act(async () => resolveLibrary({ list: [{ id: "stale", text: "旧账号歌曲" }], nextPage: "old-account-token" })); assert.doesNotMatch(document.body.textContent!, /旧账号歌曲/);
+    await f.click("查看热门榜"); await act(async () => f.root.render(<ZhifaSettings projectId="project-B" />)); assert.equal(librarySignal?.aborted, true);
+    await act(async () => resolveLibrary({ list: [{ id: "stale", text: "旧项目歌曲" }], nextPage: "old-project-token" })); assert.doesNotMatch(document.body.textContent!, /旧项目歌曲/);
+    workbenchApi.getZhifaMusicLibrary = async () => ({ list: [{ id: "candidate", text: "待校验音乐" }], nextPage: null });
+    let resolveValidation!: (value: { valid: boolean }) => void; let validationSignal: AbortSignal | undefined;
+    workbenchApi.validateZhifaMusic = (_project, _account, _music, signal) => { validationSignal = signal; return new Promise(resolve => { resolveValidation = resolve; }); };
+    await f.open(); await f.click("查看热门榜"); await f.click("使用这首"); await f.click("取消"); assert.equal(validationSignal?.aborted, true);
+    await act(async () => resolveValidation({ valid: true })); assert.equal(f.button("保存默认配乐").disabled, true);
+  } finally { await f.close(); }
 });

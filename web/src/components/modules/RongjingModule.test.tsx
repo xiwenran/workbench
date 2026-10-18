@@ -7,7 +7,157 @@ import { CornerCanvas } from "../rongjing/CornerCanvas.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
 import { rongjingCapabilities } from "@core/rongjing-workspace.js";
-import { RongjingVideoPage } from "../rongjing/OperationPages.js";
+import { RongjingVideoPage, RongjingOperationPage } from "../rongjing/OperationPages.js";
+
+async function rjFeatureDOM() {
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(window, { innerWidth: 1280, innerHeight: 900 });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  return { host, root, window,
+    click: async (label: string) => { const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === label)!; assert.ok(button, label); assert.equal(button.disabled, false, label); await act(async () => button.click()); },
+    file: async (input: HTMLInputElement, name: string) => { Object.defineProperty(input, "files", { configurable: true, value: [{ name, size: 4 }] }); await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true }))); },
+    check: async (input: HTMLInputElement) => { Object.defineProperty(input, "checked", { configurable: true, writable: true, value: true }); await act(async () => input.dispatchEvent(new window.Event("click", { bubbles: true }))); },
+    wait: async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); }); }
+  };
+}
+const rjDataSettings = () => ({ ai: { baseUrl: "https://fixture.example/v1", model: "fixture-image", apiKeyConfigured: false }, cache: { autoCleanup: false, retentionDays: 30 }, capabilities: { secretStorage: false, cacheCleanup: false, backup: true, restore: true, cacheStats: true, manualCacheCleanup: true, clearData: false, skillInstall: false } });
+
+test("拼图新增：背景选择取消与上传失败清空，晚响应不得串项目", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader;
+  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  Object.assign(globalThis, { FileReader: FixtureReader });
+  type Background = Awaited<ReturnType<typeof workbenchApi.uploadRongjingWorkspaceBackground>>;
+  const pending: { resolve: (value: Background) => void; reject: (reason: Error) => void }[] = [];
+  workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
+  workbenchApi.uploadRongjingWorkspaceBackground = async () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  const render = (id: string) => dom.root.render(<RongjingOperationPage page="拼图" projectId={id} capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />);
+  const file = () => dom.file(dom.host.querySelector('[aria-label="选择拼图背景图片"]') as HTMLInputElement, "bg.png");
+  const background = (id: string) => ({ backgroundId: id, width: 100, height: 100, previewUrl: `/background/${id}` });
+  try {
+    await act(async () => render("one"));
+    const gap = [...dom.host.querySelectorAll('label')].find(node => node.textContent?.startsWith("间距（px）"))!.querySelector('input')!;
+    assert.equal(gap.getAttribute("max"), "200");
+    assert.ok([...dom.host.querySelectorAll('button')].some(node => node.textContent === "选择背景图"));
+    assert.ok(dom.host.querySelector('[aria-label="选择拼图背景图片"]')!.hasAttribute('hidden'));
+    await file(); await act(async () => pending[0]!.resolve(background("first")));
+    assert.ok([...dom.host.querySelectorAll('button')].some(node => node.textContent === "更换背景图")); assert.match(dom.host.textContent ?? "", /bg.png/);
+    const layer = dom.host.querySelector('[aria-label="拼图背景预览"]') as HTMLElement; assert.match(layer.style.backgroundImage, /first/); assert.equal(layer.closest('.rj-collage-foreground'), null);
+    assert.equal((dom.host.querySelector('[aria-label="背景模糊"]') as HTMLInputElement).disabled, false);
+    await dom.click("取消背景图"); assert.equal(dom.host.querySelector('[aria-label="拼图背景预览"]'), null);
+    assert.ok([...dom.host.querySelectorAll('button')].some(node => node.textContent === "选择背景图"));
+    await file(); await act(async () => render("two")); await file();
+    await act(async () => pending[2]!.resolve(background("current"))); await act(async () => pending[1]!.resolve(background("stale")));
+    assert.match((dom.host.querySelector('[aria-label="拼图背景预览"]') as HTMLElement).style.backgroundImage, /current/);
+    await file(); await act(async () => pending[3]!.reject(new Error("上传失败，请重试")));
+    assert.equal(dom.host.querySelector('[aria-label="拼图背景预览"]'), null); assert.match(dom.host.textContent ?? "", /上传失败，请重试/);
+    await file(); await dom.click("取消背景图"); await act(async () => pending[4]!.resolve(background("cancelled"))); assert.equal(dom.host.querySelector('[aria-label="拼图背景预览"]'), null);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
+});
+
+test("分组新增：移除中间与最后组保持其它模板，关闭该组弹窗，运行中禁改", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader;
+  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  Object.assign(globalThis, { FileReader: FixtureReader });
+  const templates = ['a','b','c'].map(key => ({ key, name: `模板${key}`, category: "教室", templateType: "screen" as const, points: [], width: 100, height: 100, outputWidth: 0, outputHeight: 0, backgroundUrl: "/bg.png" }));
+  workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: rongjingCapabilities, templates });
+  let uploads = 0; workbenchApi.uploadRongjingSource = async () => ({ sourceId: `s${++uploads}`, width: 100, height: 100, previewUrl: "/s.png" });
+  const inputs: unknown[] = []; workbenchApi.startRongjingJob = async (projectId, input) => { inputs.push(input); return { id: "running", projectId, status: "running", total: 2, completed: 0, results: [] }; };
+  const rows = () => [...dom.host.querySelectorAll('tbody tr')];
+  const remove = async (index: number) => { const node = rows()[index]!.querySelector('button[aria-label^="移除"]') as HTMLButtonElement; await act(async () => node.click()); };
+  try {
+    await act(async () => dom.root.render(<RongjingModule projectId="one" onOpenSettings={() => undefined} />));
+    await dom.click("批量导出"); await dom.click("图片批量手动选多图统一模板");
+    for (let i=0;i<3;i++) await dom.file(dom.host.querySelector('[aria-label="选择批量图片"]') as HTMLInputElement, `${i}.png`);
+    for (let i=0;i<3;i++) { await act(async () => (rows()[i]!.querySelector('button') as HTMLButtonElement).click()); const checkbox = document.querySelectorAll<HTMLInputElement>('[aria-label="选择场景模板"] input')[i]!; await dom.check(checkbox); await dom.click("确定"); }
+    assert.equal(rows().length,3); await act(async () => (rows()[1]!.querySelector('button') as HTMLButtonElement).click()); await remove(1);
+    assert.equal(document.querySelector('[aria-label="选择场景模板"]'),null); assert.equal(rows().length,2); assert.match(rows()[0]!.textContent ?? "",/模板a/); assert.match(rows()[1]!.textContent ?? "",/模板c/);
+    await remove(1); await remove(0); assert.equal(rows().length,0); assert.ok([...dom.host.querySelectorAll<HTMLButtonElement>('button')].find(node=>node.textContent==="开始合成")!.disabled);
+    await dom.file(dom.host.querySelector('[aria-label="选择批量图片"]') as HTMLInputElement, "new.png"); await dom.click("统一选模板…"); await dom.click("全选"); await dom.click("确定"); await dom.click("开始合成");
+    assert.equal(inputs.length,1); assert.ok((rows()[0]!.querySelector('button[aria-label^="移除"]') as HTMLButtonElement).disabled);
+    assert.ok((rows()[0]!.querySelector('button') as HTMLButtonElement).disabled);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
+});
+
+test("融景补齐：恢复先预览默认合并，覆盖与退出确认后仅提交一次并显示失败状态", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), modes: string[] = [], commits: unknown[] = [];
+  workbenchApi.getRongjingSettings = async () => rjDataSettings();
+  workbenchApi.uploadRongjingRestoreArchive = async () => ({ archiveId: "archive", bytes: 4, sha256: "fixture" });
+  workbenchApi.previewRongjingRestore = async input => { modes.push(input.mode); return { planId: input.mode, mode: input.mode, archiveSha256: "archive", targetSha256: "target", expiresAt: Date.now() + 60_000, changes: { added: ["a"], skipped: ["s"], replaced: ["r"], removed: [] }, preferences: { before: { cache: { autoCleanup: false, retentionDays: 30 }, ai: { model: "old" } }, after: { cache: { autoCleanup: false, retentionDays: 20 }, ai: { model: "new" } } }, warnings: [] }; };
+  workbenchApi.commitRongjingRestore = async input => { commits.push(input); return { transactionId: "transaction", status: "recovery_required", recoveryId: "recovery", counts: { templates: 1, backgrounds: 1, collages: 0 } }; };
+  try {
+    await act(async () => dom.root.render(<RongjingSettings />));
+    await dom.file(dom.host.querySelector('[aria-label="导入融景备份"]') as HTMLInputElement, "fixture.zip");
+    assert.deepEqual(modes, ["merge"]); assert.equal(commits.length, 0);
+    assert.ok([...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "确认合并并恢复")?.disabled);
+    const mode = document.querySelector('[aria-label="恢复方式"]') as HTMLButtonElement; await act(async () => mode.click()); await dom.click("覆盖融景管理的数据");
+    assert.deepEqual(modes, ["merge", "replace"]); assert.equal(commits.length, 0);
+    const gate = document.querySelector('[aria-label="预览恢复融景数据"] input[type="checkbox"]') as HTMLInputElement;
+    await dom.check(gate); await dom.click("确认覆盖并恢复");
+    assert.deepEqual(commits, [{ planId: "replace", confirm: true, otherInstancesClosed: true }]);
+    assert.match(document.body.textContent ?? "", /恢复需要检查.*恢复副本/);
+    assert.equal([...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "确认覆盖并恢复")?.disabled, true);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+});
+
+test("融景补齐：缓存先统计与计划，明确确认后清理并保留活跃跳过信息", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(); let committed = 0;
+  const stats = { totalCount: 4, totalBytes: 4096, expiredCount: 3, expiredBytes: 3072, activeCount: 1, rejectedCount: 0 };
+  workbenchApi.getRongjingSettings = async () => rjDataSettings();
+  workbenchApi.getRongjingCacheStats = async days => { assert.equal(days, 30); return stats; };
+  workbenchApi.previewRongjingCacheCleanup = async () => ({ planId: "cache", expiresAt: Date.now() + 60_000, days: 30, stats, entries: [{ id: "a", bytes: 1024 }, { id: "b", bytes: 1024 }] });
+  workbenchApi.commitRongjingCacheCleanup = async input => { committed++; assert.deepEqual(input, { planId: "cache", confirm: true }); return { removedCount: 2, removedBytes: 2048, retainedCount: 1, errors: [] }; };
+  try {
+    await act(async () => dom.root.render(<RongjingSettings />)); await dom.click("重新统计缓存"); await dom.click("预览清理计划");
+    assert.equal(committed, 0); assert.match(document.body.textContent ?? "", /正在使用 1 项将跳过/); assert.match(document.body.textContent ?? "", /不等于实际释放/);
+    await dom.click("确认清理"); assert.equal(committed, 1); assert.match(dom.host.textContent ?? "", /已移除 2 项.*保留 1 项/);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+});
+
+test("融景补齐：水印预览防抖只收最新图与强度，项目切换取消并释放引用", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM();
+  type Preview = Awaited<ReturnType<typeof workbenchApi.createRongjingPreview>>;
+  const pending: { resolve: (value: Preview) => void; signal?: AbortSignal; projectId: string }[] = [], cancelled: string[] = [], leases: [string, boolean][] = [];
+  workbenchApi.listProjectArtifacts = async () => [{ kind: "visual", id: "fixture", skillName: "fixture", timestamp: 1, imagePaths: ["/fixture/first.png", "/fixture/second.png"], promptPaths: [], pptxPaths: [] }];
+  workbenchApi.createRongjingPreview = (projectId, _input, signal) => new Promise(resolve => pending.push({ projectId, signal, resolve }));
+  workbenchApi.cancelRongjingPreview = async (projectId, previewId) => { cancelled.push(previewId); return { projectId, previewId, kind: "dewatermark", status: "cancelled", expiresAt: Date.now() + 1000 }; };
+  workbenchApi.setRongjingPreviewPlaying = async (_projectId, id, playing) => { leases.push([id, playing]); return { expiresAt: Date.now() + 1000 }; };
+  const render = (projectId: string) => dom.root.render(<RongjingOperationPage active page="去水印" projectId={projectId} capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />);
+  try {
+    await act(async () => render("one")); await dom.click("选择项目图片"); await dom.click("全选"); await dom.click("使用选中图片");
+    await dom.wait(280); assert.equal(pending.length, 1);
+    await dom.click("强"); assert.equal(pending[0]!.signal?.aborted, true); await dom.wait(280); assert.equal(pending.length, 2);
+    await act(async () => pending[1]!.resolve({ projectId: "one", previewId: "latest", kind: "dewatermark", status: "completed", previewUrl: "/preview/latest", expiresAt: Date.now() + 1000 }));
+    await act(async () => pending[0]!.resolve({ projectId: "one", previewId: "stale", kind: "dewatermark", status: "running", expiresAt: Date.now() + 1000 }));
+    assert.ok(dom.host.querySelector('img[src="/preview/latest"]')); assert.equal(dom.host.querySelector('img[src="/preview/stale"]'), null); assert.ok(cancelled.includes("stale"));
+    assert.ok(leases.some(([id, playing]) => id === "latest" && playing));
+    await dom.click("second.png"); await dom.wait(280); assert.equal(pending.length, 3);
+    await act(async () => render("two")); assert.equal(pending[2]!.signal?.aborted, true); assert.equal(dom.host.querySelector('img[src="/preview/latest"]'), null);
+    await act(async () => pending[2]!.resolve({ projectId: "one", previewId: "old-project", kind: "dewatermark", status: "running", expiresAt: Date.now() + 1000 }));
+    assert.ok(cancelled.includes("old-project")); assert.ok(leases.some(([id, playing]) => id === "latest" && !playing));
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+});
+
+test("融景补齐：960预览只用前两页首屏幕模板，播放关闭释放且不触正式任务", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), previewInputs: unknown[] = [], leases: boolean[] = []; let formal = 0, cancels = 0;
+  workbenchApi.listProjectArtifacts = async () => [{ kind: "visual", id: "pages", skillName: "fixture", timestamp: 1, imagePaths: ["/fixture/1.png", "/fixture/2.png", "/fixture/3.png"], promptPaths: [], pptxPaths: [] }];
+  workbenchApi.createRongjingPreview = async (projectId, input) => { previewInputs.push(input); return { projectId, previewId: "short", kind: "page-video", status: "completed", previewUrl: "/preview/short.mp4", width: 960, height: 720, expiresAt: Date.now() + 1000 }; };
+  workbenchApi.setRongjingPreviewPlaying = async (_project, _id, playing) => { leases.push(playing); return { expiresAt: Date.now() + 1000 }; };
+  workbenchApi.cancelRongjingPreview = async (projectId, previewId) => { cancels++; return { projectId, previewId, kind: "page-video", status: "cancelled", expiresAt: Date.now() + 1000 }; };
+  workbenchApi.runRongjingOperation = async () => { formal++; throw new Error("正式任务不应触发"); };
+  const templates = ["first", "second"].map(key => ({ key, name: key, category: "教室", templateType: "screen" as const, points: [], outputWidth: 0, outputHeight: 0, width: 100, height: 100, backgroundUrl: "/fixture.png" }));
+  try {
+    await act(async () => dom.root.render(<RongjingVideoPage active projectId="fixture" capabilities={rongjingCapabilities} templates={templates} onModeChange={() => undefined} />));
+    await dom.click("选择项目图片"); await dom.click("全选"); await dom.click("使用选中图片"); await dom.click("统一选模板…"); await dom.click("全选"); await dom.click("确定"); await dom.click("预览翻页"); await dom.wait(10);
+    assert.equal(previewInputs.length, 1); const input = previewInputs[0] as { kind: string; sources: unknown[]; templateKeys: string[] }; assert.equal(input.kind, "page-video"); assert.equal(input.sources.length, 2); assert.deepEqual(input.templateKeys, ["first"]);
+    const video = dom.host.querySelector('[aria-label="翻页预览视频"]')!; await act(async () => video.dispatchEvent(new dom.window.Event("play", { bubbles: true }))); assert.ok(leases.includes(true));
+    await dom.click("关闭预览"); assert.equal(dom.host.querySelector('[aria-label="翻页预览视频"]'), null); assert.equal(leases.at(-1), false); assert.equal(formal, 0); assert.equal(cancels, 0);
+    workbenchApi.createRongjingPreview = async (projectId, input) => { previewInputs.push(input); return { projectId, previewId: "generating", kind: "page-video", status: "running", expiresAt: Date.now() + 1000 }; };
+    await dom.click("预览翻页"); await dom.wait(10); await dom.click("停止预览"); assert.equal(cancels, 1); assert.equal(formal, 0);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+});
 
 test("模板库加载错误与自动识别错误分离", async () => {
   const original = { ...workbenchApi }, previousReader = globalThis.FileReader;

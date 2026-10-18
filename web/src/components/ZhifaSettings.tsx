@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { IntegrationSecretName, ZhifaSettings as Settings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
 import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
@@ -19,12 +19,35 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
   const [musicKeyword, setMusicKeyword] = useState("");
   const [musicItems, setMusicItems] = useState<ZhifaMusicItem[]>([]);
   const [musicNextPage, setMusicNextPage] = useState<string | null>(null);
+  const [musicMode, setMusicMode] = useState<"search" | "hot">("search");
+  const [musicBusy, setMusicBusy] = useState(false);
+  const musicRequest = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null });
+  const musicPage = useRef<{ projectId: string; accountId: string; mode: "search" | "hot"; keyword?: string; categoryId?: string; categoryName?: string; token: string | null } | null>(null);
+  const latestProject = useRef(projectId); latestProject.current = projectId;
   const [restorePreview, setRestorePreview] = useState<{ projectId: string; expectedRevision: number; before: ZhifaWorkspaceState | null; state: ZhifaWorkspaceState }>();
   useEffect(() => {
     let active = true;
     void api.getZhifaSettings().then((value) => { if (active) setSettings(value); }).catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { active = false; };
   }, [api]);
+  useEffect(() => {
+    resetMusic(); setMusicPicker(false); setMusicAccountId("");
+    return () => { musicRequest.current.controller?.abort(); musicRequest.current.generation++; };
+  }, [projectId]);
+  function resetMusic() {
+    musicRequest.current.controller?.abort(); musicRequest.current.generation++; musicRequest.current.controller = null;
+    musicPage.current = null; setMusicBusy(false); setMusicItems([]); setMusicNextPage(null);
+  }
+  function closeMusicPicker() { resetMusic(); setMusicPicker(false); }
+  async function musicAction(action: (signal: AbortSignal, current: () => boolean) => Promise<void>) {
+    musicRequest.current.controller?.abort();
+    const controller = new AbortController(); const generation = ++musicRequest.current.generation; const targetProject = projectId;
+    musicRequest.current.controller = controller; setMusicBusy(true); setError(""); setNotice("");
+    const current = () => !controller.signal.aborted && musicRequest.current.generation === generation && latestProject.current === targetProject;
+    try { await action(controller.signal, current); }
+    catch (cause) { if (current() && !(cause instanceof Error && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { if (current()) { setMusicBusy(false); musicRequest.current.controller = null; } }
+  }
   async function act(action: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
     try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -49,20 +72,40 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
     if (!projectId) return;
     await act(async () => { await api.testZhifaConnection(projectId, target); setNotice(`${target === "feishu" ? "飞书" : "蚁小二"}连接检查通过，未导入或发布内容。`); });
   }
-  async function openMusicPicker() {
+  async function openMusicPicker(mode: "search" | "hot" = "search") {
     if (!projectId) return;
-    setMusicPicker(true); setMusicItems([]); setMusicNextPage(null);
-    await act(async () => { const value = await api.listZhifaAccounts(projectId); setAccounts(value); setMusicAccountId(""); });
+    resetMusic(); setMusicMode(mode); setMusicKeyword(""); setMusicAccountId(""); setMusicPicker(true);
+    await musicAction(async (_signal, current) => { const value = await api.listZhifaAccounts(projectId); if (current()) setAccounts(value); });
   }
   async function browseMusic(nextPage?: string) {
     if (!projectId || !musicAccountId) return;
-    await act(async () => { const value = await api.getZhifaMusicLibrary(projectId, musicAccountId, { keyword: musicKeyword, ...(nextPage ? { nextPage } : {}) }); setMusicItems(nextPage ? [...musicItems, ...value.list] : value.list); setMusicNextPage(value.nextPage); });
+    const target = { projectId, accountId: musicAccountId, mode: musicMode };
+    const previous = musicPage.current;
+    if (nextPage && (!previous || previous.projectId !== projectId || previous.accountId !== musicAccountId || previous.mode !== musicMode || previous.token !== nextPage)) return;
+    if (!nextPage) { setMusicItems([]); setMusicNextPage(null); musicPage.current = null; }
+    await musicAction(async (signal, current) => {
+      let query: { keyword?: string; categoryId?: string; categoryName?: string };
+      if (nextPage && previous) query = { ...(previous.categoryId ? { categoryId: previous.categoryId, categoryName: previous.categoryName } : { keyword: previous.keyword }) };
+      else if (musicMode === "hot") {
+        const categories = await api.getZhifaMusicCategories(projectId, musicAccountId, signal);
+        if (!current()) return;
+        if (!Array.isArray(categories)) throw new Error("未取得可用热门榜：音乐分类格式异常。");
+        const hot = categories.filter(item => item && item.yixiaoerName === "热门榜" && typeof item.yixiaoerId === "string" && item.yixiaoerId.trim());
+        if (hot.length !== 1) throw new Error("未取得可用热门榜，请稍后重试或改用音乐搜索。");
+        query = { categoryId: hot[0].yixiaoerId, categoryName: hot[0].yixiaoerName };
+      } else query = { keyword: musicKeyword.trim() };
+      const value = await api.getZhifaMusicLibrary(projectId, musicAccountId, { ...query, ...(nextPage ? { nextPage } : {}) }, signal);
+      if (!current()) return;
+      if (!value || !Array.isArray(value.list) || value.nextPage !== null && typeof value.nextPage !== "string" || nextPage && value.nextPage === nextPage) throw new Error("音乐列表或分页标识异常，请重新查询。");
+      setMusicItems(items => [...new Map([...(nextPage ? items : []), ...value.list].map((item, index) => [item.yixiaoerId || item.id || `item-${index}`, item])).values()]);
+      setMusicNextPage(value.nextPage); musicPage.current = { ...target, ...query, token: value.nextPage };
+    });
   }
   async function chooseMusic(item: ZhifaMusicItem) {
     if (!projectId || !settings) return;
     const id = item.yixiaoerId || item.id; const text = item.yixiaoerName || item.text;
     if (!id || !text) { setError("此音乐缺少可用标识或名称，请选择其他音乐。"); return; }
-    await act(async () => { const result = await api.validateZhifaMusic(projectId, musicAccountId, { id, text }); if (!result.valid) throw new Error(result.reason || "此音乐当前不可用。"); setSettings(previous => previous ? { ...previous, defaultMusic: result.music ?? { id, text } } : previous); setMusicPicker(false); setNotice("音乐检查通过，点击保存默认配乐后生效。"); });
+    await musicAction(async (signal, current) => { const result = await api.validateZhifaMusic(projectId, musicAccountId, { id, text }, signal); if (!current()) return; if (!result.valid) throw new Error(result.reason || "此音乐当前不可用。"); setSettings(previous => previous ? { ...previous, defaultMusic: result.music ?? { id, text } } : previous); setMusicPicker(false); setNotice("音乐检查通过，点击保存默认配乐后生效。"); });
   }
   async function exportWorkspace() {
     if (!projectId) return;
@@ -119,14 +162,17 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
       <p className="zf-intro">不恢复素材文件、密钥、授权或已发布账本，不启动调度。</p>
       <div className="zf-actions"><button type="button" disabled={busy} onClick={() => setRestorePreview(undefined)}>取消</button><button type="button" disabled={busy} onClick={() => void confirmRestore()}>确认恢复工作草稿</button></div>
     </WorkbenchModal>}
-    {musicPicker && <WorkbenchModal label="选择背景音乐" onClose={() => setMusicPicker(false)}>
+    {musicPicker && <WorkbenchModal label="选择背景音乐" onClose={closeMusicPicker}>
       <p className="zf-intro">选择已连接的抖音账号，再搜索或浏览音乐。此操作不会发布内容。</p>
-      <WorkbenchSelect label="抖音账号" value={musicAccountId} disabled={busy} options={[{ value: "", label: "选择账号" }, ...(accounts?.accounts.filter(account => ["douyin", "抖音"].includes(account.platformName)).map(account => ({ value: account.id, label: account.platformAccountName })) ?? [])]} onChange={value => { setMusicAccountId(value); setMusicItems([]); setMusicNextPage(null); }} />
-      <label className="zf-field">音乐关键词<input value={musicKeyword} disabled={busy} onChange={event => setMusicKeyword(event.target.value)} /></label>
-      <button type="button" disabled={busy || !musicAccountId} onClick={() => void browseMusic()}>搜索与浏览</button>
-      {musicItems.map((item, index) => <div className="zf-actions" key={`${item.yixiaoerId || item.id || index}`}><span>{item.yixiaoerName || item.text || "未命名音乐"}</span><button type="button" disabled={busy} onClick={() => void chooseMusic(item)}>使用这首</button></div>)}
-      {!busy && !musicItems.length && <p className="zf-intro">搜索后显示可用音乐。</p>}
-      {musicNextPage && <button type="button" disabled={busy} onClick={() => void browseMusic(musicNextPage)}>加载更多</button>}
+      <WorkbenchSelect label="抖音账号" value={musicAccountId} disabled={busy} options={[{ value: "", label: "选择账号" }, ...(accounts?.accounts.filter(account => ["douyin", "抖音"].includes(account.platformName)).map(account => ({ value: account.id, label: account.platformAccountName })) ?? [])]} onChange={value => { resetMusic(); setError(""); setMusicAccountId(value); }} />
+      <div className="zf-actions"><button type="button" aria-pressed={musicMode === "search"} onClick={() => { resetMusic(); setError(""); setMusicMode("search"); }}>搜索音乐</button><button type="button" aria-pressed={musicMode === "hot"} onClick={() => { resetMusic(); setError(""); setMusicMode("hot"); }}>热门榜</button></div>
+      {musicMode === "search" && <label className="zf-field">音乐关键词<input value={musicKeyword} disabled={busy} onChange={event => { resetMusic(); setMusicKeyword(event.target.value); }} /></label>}
+      <button type="button" disabled={busy || musicBusy || !musicAccountId} onClick={() => void browseMusic()}>{musicMode === "hot" ? "查看热门榜" : "搜索与浏览"}</button>
+      {musicBusy && <p role="status">正在读取音乐…</p>}
+      {musicItems.map((item, index) => <div className="zf-actions" key={`${item.yixiaoerId || item.id || index}`}><span>{item.yixiaoerName || item.text || "未命名音乐"}</span><button type="button" disabled={busy || musicBusy} onClick={() => void chooseMusic(item)}>使用这首</button></div>)}
+      {!musicBusy && !musicItems.length && <p className="zf-intro">{musicPage.current ? musicMode === "hot" ? "当前热门榜暂无可用音乐。" : "暂无匹配的音乐。" : musicMode === "hot" ? "选择账号后查看其可用热门榜。" : "搜索后显示可用音乐。"}</p>}
+      {musicNextPage && <button type="button" disabled={busy || musicBusy} onClick={() => void browseMusic(musicNextPage)}>加载更多</button>}
+      <button type="button" onClick={closeMusicPicker}>取消</button>
       {error && <p role="alert">{error}</p>}
     </WorkbenchModal>}
     <p className="zf-intro">设置独立保存在图言中。连接检查使用已保存配置，不导入或发布内容。</p>
@@ -149,7 +195,7 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
       <button type="button" disabled={busy || !projectId} onClick={() => void checkConnection("yixiaoer")}>检查蚁小二连接</button>
     </section><section className="settings-card zf-settings-card"><h3>账号授权状态</h3><p>账号授权状态以检查结果为准。</p><dl className="zf-meta"><dt>账号总数</dt><dd>{accounts?.accounts.length ?? "—"}</dd><dt>已授权</dt><dd>{accounts ? accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length : "—"}</dd></dl><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新账号状态</button><p className="zf-intro">账号授权在知发工作区中明确选择。</p></section></>}
     {pane === "schedule" && <><section className="settings-card zf-settings-card"><h3>定时检查设置</h3><p className="zf-intro">时间段用于发布主机的检查窗口。保存偏好不会启动定时任务。</p>{settings.schedule.periods.map((period, index) => <div className="zf-period-row" key={index}><span>{index + 1}</span><label className="zf-field">开始<input type="time" value={period.startTime} disabled={busy} onChange={(event) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, startTime: event.target.value } : value) } })} /></label><label className="zf-field">结束<input type="time" value={period.endTime} disabled={busy} onChange={(event) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, endTime: event.target.value } : value) } })} /></label><WorkbenchSelect label={`扫描间隔${index + 1}`} value={String(period.intervalMinutes)} disabled={busy} options={[5, 10, 15, 20, 30, 60, 120, ...(![5, 10, 15, 20, 30, 60, 120].includes(period.intervalMinutes) ? [period.intervalMinutes] : [])].map((value) => ({ value: String(value), label: `${value} 分钟` }))} onChange={(value) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((period, i) => i === index ? { ...period, intervalMinutes: Number(value) } : period) } })} /><button type="button" aria-label={`移除时间段${index + 1}`} disabled={busy || settings.schedule.periods.length <= 1} onClick={() => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.filter((_, i) => i !== index) } })}>×</button></div>)}<div className="zf-actions"><button type="button" disabled={busy || settings.schedule.periods.length >= 10} onClick={() => setSettings({ ...settings, schedule: { ...settings.schedule, periods: [...settings.schedule.periods, { startTime: "09:00", endTime: "18:00", intervalMinutes: 30 }] } })}>＋ 添加时间段</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("schedule", { schedule: { periods: settings.schedule.periods, isMasterPublisher: settings.schedule.isMasterPublisher } })}>保存定时设置</button></div></section><section className="settings-card zf-settings-card"><h3>发布主机</h3><label className="zf-check"><input type="checkbox" checked={settings.schedule.isMasterPublisher} disabled={busy} onChange={event => setSettings({ ...settings, schedule: { ...settings.schedule, isMasterPublisher: event.target.checked } })} />此设备作为发布主机</label><p className="zf-intro">仅在这台电脑负责发布时开启，避免与原知发同时启动。保存后仍需在知发工作区明确启动定时任务。</p></section></>}
-    {pane === "music" && <section className="settings-card zf-settings-card"><h3>抖音默认配乐</h3><p className="zf-intro">从音乐库选择并检查音乐，或填写已有音乐标识。</p><label className="zf-field">音乐 ID<input disabled={busy} value={settings.defaultMusic?.id ?? ""} onChange={(event) => setSettings({ ...settings, defaultMusic: { id: event.target.value, text: settings.defaultMusic?.text ?? "" } })} /></label><label className="zf-field">音乐名称<input disabled={busy} value={settings.defaultMusic?.text ?? ""} onChange={(event) => setSettings({ ...settings, defaultMusic: { id: settings.defaultMusic?.id ?? "", text: event.target.value } })} /></label><div className="zf-actions"><button type="button" disabled={busy || !projectId} onClick={() => void openMusicPicker()}>选择背景音乐</button><button type="button" disabled title="音乐库未接入">最近热歌</button><button type="button" className="zf-primary" disabled={busy || !settings.defaultMusic?.id.trim() || !settings.defaultMusic?.text.trim()} onClick={() => void save("defaultMusic", { defaultMusic: settings.defaultMusic })}>保存默认配乐</button><button type="button" disabled={busy || !settings.defaultMusic} onClick={() => void save("defaultMusic", { defaultMusic: null })}>清除设置</button></div><p className="zf-intro">保存音乐信息不代表音乐已验证可用。</p></section>}
+    {pane === "music" && <section className="settings-card zf-settings-card"><h3>抖音默认配乐</h3><p className="zf-intro">从音乐库选择并检查音乐，或填写已有音乐标识。</p><label className="zf-field">音乐 ID<input disabled={busy} value={settings.defaultMusic?.id ?? ""} onChange={(event) => setSettings({ ...settings, defaultMusic: { id: event.target.value, text: settings.defaultMusic?.text ?? "" } })} /></label><label className="zf-field">音乐名称<input disabled={busy} value={settings.defaultMusic?.text ?? ""} onChange={(event) => setSettings({ ...settings, defaultMusic: { id: settings.defaultMusic?.id ?? "", text: event.target.value } })} /></label><div className="zf-actions"><button type="button" disabled={busy || !projectId} onClick={() => void openMusicPicker()}>选择背景音乐</button><button type="button" disabled={busy || !projectId} onClick={() => void openMusicPicker("hot")}>热门榜</button><button type="button" className="zf-primary" disabled={busy || !settings.defaultMusic?.id.trim() || !settings.defaultMusic?.text.trim()} onClick={() => void save("defaultMusic", { defaultMusic: settings.defaultMusic })}>保存默认配乐</button><button type="button" disabled={busy || !settings.defaultMusic} onClick={() => void save("defaultMusic", { defaultMusic: null })}>清除设置</button></div><p className="zf-intro">保存音乐信息不代表音乐已验证可用。</p></section>}
     {pane === "ai-writing" && <section className="settings-card zf-settings-card"><h3>AI 写作</h3><p className="zf-intro">生成文案时使用此配置，写作结果经确认后再导入。</p><label className="zf-check"><input type="checkbox" disabled={busy} checked={settings.aiWriting.enabled} onChange={(event) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, enabled: event.target.checked } })} />启用 AI 写作</label><label className="zf-field">AI 服务商<WorkbenchSelect label="AI 服务商" value={settings.aiWriting.provider} disabled={busy} options={[{ value: "openai", label: "OpenAI 兼容" }, { value: "anthropic", label: "Anthropic Claude 官方" }, { value: "gemini", label: "Google Gemini 官方" }]} onChange={(value) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, provider: value as Settings["aiWriting"]["provider"] } })} /></label>{settings.aiWriting.provider === "openai" && <label className="zf-field">API Base URL<input disabled={busy} value={settings.aiWriting.apiBaseUrl} placeholder="https://api.openai.com/v1" onChange={(event) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, apiBaseUrl: event.target.value } })} /></label>}{secretField("AI API Key", "aiWritingApiKey", settings.aiWriting.apiKeyConfigured)}<label className="zf-field">模型名称<input disabled={busy} value={settings.aiWriting.model} placeholder={settings.aiWriting.provider === "openai" ? "gpt-4o-mini" : settings.aiWriting.provider === "anthropic" ? "claude-3-5-haiku-20241022" : "gemini-2.0-flash"} onChange={(event) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, model: event.target.value } })} /></label><div className="zf-actions"><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("aiWriting", { aiWriting: { enabled: settings.aiWriting.enabled, provider: settings.aiWriting.provider, apiBaseUrl: settings.aiWriting.apiBaseUrl, model: settings.aiWriting.model } })}>保存写作配置</button><button type="button" disabled={busy || !projectId || !settings.aiWriting.apiKeyConfigured} onClick={() => projectId && void act(async () => { await api.testZhifaWriting(projectId); setNotice("测试写作已完成一次生成，未导入或发布内容。"); })}>测试写作</button><p className="zf-intro">测试写作会请求一次测试生成，可能计入所选服务用量，仅在点击后执行。</p></div></section>}
     {pane === "agent" && <section className="settings-card zf-settings-card"><h3>Agent 技能</h3><p>在图言中查看与管理技能。</p><button type="button" disabled={!onOpenSkills} onClick={onOpenSkills}>打开技能管理</button></section>}
     {pane === "backup" && <section className="settings-card zf-settings-card"><h3>项目工作草稿备份与恢复</h3>

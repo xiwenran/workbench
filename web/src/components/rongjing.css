@@ -56,8 +56,10 @@
 .rj-project-images > label { display:flex; flex-direction:row; align-items:center; gap:10px; }
 .rj-project-images img { width:70px; height:80px; object-fit:contain; }
 .rj-file-button { max-width:100%; }
-.rj-collage-preview { display:grid; flex:1; min-height:180px; align-content:center; overflow:auto; }
-.rj-collage-preview img { width:100%; min-width:0; max-height:260px; object-fit:contain; }
+.rj-collage-preview { position:relative; isolation:isolate; flex:none; width:100%; overflow:hidden; }
+.rj-collage-background { position:absolute; inset:0; z-index:-1; background-size:cover; background-position:center; }
+.rj-collage-foreground { display:grid; height:100%; align-content:start; }
+.rj-collage-preview img { width:100%; height:100%; min-width:0; object-fit:cover; }
 .rj-sort-thumbnails { display:flex; gap:8px; overflow-x:auto; min-height:150px; }
 .rj-sort-thumbnails button { flex:none; width:95px; background:transparent; }
 .rj-sort-thumbnails button[aria-pressed="true"] { background:#e6f7ee; color:#191919; }

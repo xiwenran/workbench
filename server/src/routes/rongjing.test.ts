@@ -31,3 +31,31 @@ test('受控媒体按正确 MIME 返回范围，不整段驻留大文件',async(
   const partial=await rongjingMedia(file,'bytes=2-5');assert.equal(partial.status,206);assert.equal(partial.headers.get('Content-Type'),'audio/wav');assert.equal(partial.headers.get('Content-Range'),'bytes 2-5/10');assert.equal(await partial.text(),'2345');
   assert.equal((await rongjingMedia(file,'bytes=99-')).status,416);
 });
+
+test('恢复与缓存路由保留明确确认字段，上传使用原始 ZIP 数据流',async()=>{
+  const calls:unknown[]=[];
+  const workspace={backup:{
+    upload:async(body:ReadableStream<Uint8Array>)=>{calls.push(Buffer.from(await new Response(body).arrayBuffer()).toString('hex'));return {archiveId:'fixture'};},
+    preview:async(input:unknown)=>{calls.push(input);return {planId:'fixture'};},
+    commit:async(input:unknown)=>{calls.push(input);return {status:'restored'};},
+    cacheCommit:async(input:unknown)=>{calls.push(input);return {removedCount:0,removedBytes:0,retainedCount:1,errors:[]};}
+  }};
+  const app=new Hono();app.route('/api',createRongjingRouter({rongjingWorkspace:workspace} as unknown as WorkbenchService));
+  assert.equal((await app.request('/api/rongjing/restore-uploads',{method:'POST',body:new Uint8Array([80,75,3,4])})).status,201);
+  const post=async(url:string,value:unknown)=>app.request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
+  await post('/api/rongjing/restores/preview',{archiveId:'fixture',mode:'replace'});
+  await post('/api/rongjing/restores/commit',{planId:'fixture',confirm:true,otherInstancesClosed:true});
+  const cleaned=await post('/api/rongjing/cache/commit',{planId:'fixture',confirm:true});
+  assert.deepEqual(calls,['504b0304',{archiveId:'fixture',mode:'replace'},{planId:'fixture',confirm:true,otherInstancesClosed:true},{planId:'fixture',confirm:true}]);
+  assert.deepEqual(await cleaned.json(),{removedCount:0,removedBytes:0,retainedCount:1,errors:[]});
+});
+
+test('视频预览支持范围请求，原图选择原样传入受控读取',async()=>{
+  const root=path.resolve('.tmp/rongjing-four-20261018/routes');await fs.mkdir(root,{recursive:true});
+  const file=path.join(root,'fixture.mp4');await fs.writeFile(file,'0123456789');
+  let received:unknown;
+  const workspace={previewFile:async(id:string,variant:string)=>{received={id,variant};return file;}};
+  const app=new Hono();app.route('/api',createRongjingRouter({rongjingWorkspace:workspace} as unknown as WorkbenchService));
+  const result=await app.request('/api/rongjing/previews/fixture?variant=original',{headers:{Range:'bytes=1-3'}});
+  assert.equal(result.status,206);assert.equal(result.headers.get('Content-Type'),'video/mp4');assert.equal(await result.text(),'123');assert.deepEqual(received,{id:'fixture',variant:'original'});
+});

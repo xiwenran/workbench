@@ -17,8 +17,9 @@
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
 import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
-import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate } from "@core/rongjing-workspace.js";
-import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
+import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate, RongjingPreviewInput, RongjingPreviewJob } from "@core/rongjing-workspace.js";
+import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, RongjingRestoreCommitInput, RongjingCacheStats, RongjingCachePlan, RongjingCacheResult } from "@core/rongjing-backup.js";
+import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
 import type { ZhifaIntegrationService } from "@core/zhifa-integration.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
@@ -53,12 +54,12 @@ async function api<T>(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
-  rawBody = false
+  rawBody: boolean | "application/zip" = false
 ): Promise<T> {
   const init: RequestInit = {
     method,
     signal,
-    headers: { "Content-Type": rawBody ? "application/octet-stream" : "application/json" }
+    headers: { "Content-Type": rawBody === "application/zip" ? rawBody : rawBody ? "application/octet-stream" : "application/json" }
   };
   if (body !== undefined) {
     init.body = rawBody ? body as BodyInit : JSON.stringify(body);
@@ -93,9 +94,9 @@ export const workbenchApi = {
   completeZhifaUploadSession: (projectId: string, uploadId: string) => api<ZhifaSource>("POST", "/api/zhifa/sources/upload/complete", { projectId, uploadId }),
   getZhifaWorkspaceState: (projectId: string) => api<ZhifaWorkspaceSnapshot>("GET", `/api/zhifa/workspace-state?projectId=${encodeURIComponent(projectId)}`),
   saveZhifaWorkspaceState: (projectId: string, expectedRevision: number, state: ZhifaWorkspaceState) => api<ZhifaWorkspaceSnapshot>("PUT", `/api/zhifa/workspace-state?projectId=${encodeURIComponent(projectId)}`, { expectedRevision, state }),
-  getZhifaMusicCategories: (projectId: string, accountId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["music"]>>>("GET", `/api/zhifa/music/categories?${new URLSearchParams({ projectId, accountId })}`),
-  getZhifaMusicLibrary: (projectId: string, accountId: string, input: { keyword?: string; nextPage?: string; categoryId?: string; categoryName?: string } = {}) => api<ZhifaMusicLibrary>("POST", "/api/zhifa/music/library", { ...input, projectId, accountId }),
-  validateZhifaMusic: (projectId: string, accountId: string, music: { id: string; text: string }) => api<ZhifaMusicValidation>("POST", "/api/zhifa/music/validate", { projectId, accountId, music }),
+  getZhifaMusicCategories: (projectId: string, accountId: string, signal?: AbortSignal) => api<ZhifaMusicItem[]>("GET", `/api/zhifa/music/categories?${new URLSearchParams({ projectId, accountId })}`, undefined, signal),
+  getZhifaMusicLibrary: (projectId: string, accountId: string, input: { keyword?: string; nextPage?: string; categoryId?: string; categoryName?: string } = {}, signal?: AbortSignal) => api<ZhifaMusicLibrary>("POST", "/api/zhifa/music/library", { ...input, projectId, accountId }, signal),
+  validateZhifaMusic: (projectId: string, accountId: string, music: { id: string; text: string }, signal?: AbortSignal) => api<ZhifaMusicValidation>("POST", "/api/zhifa/music/validate", { projectId, accountId, music }, signal),
   getZhifaStatus: (projectId: string) => api<ZhifaIntegrationStatus>("GET", `/api/zhifa/status?projectId=${encodeURIComponent(projectId)}`),
   registerZhifaSource: (projectId: string, relativePath: string) => api<ZhifaSource>("POST", "/api/zhifa/sources", { projectId, relativePath }),
   scanZhifaSources: (projectId: string, sourceIds: string[]) => api<ZhifaScanResult>("POST", "/api/zhifa/scan", { projectId, sourceIds }),
@@ -115,6 +116,17 @@ export const workbenchApi = {
   publishZhifaRecord: (projectId: string, recordId?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId }),
   generateZhifaWriting: (projectId: string, topic: string, imageNames: string[]) => api<ZhifaWriting>("POST", "/api/zhifa/writing", { projectId, topic, imageNames }),
   testZhifaWriting: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["testWriting"]>>>("POST", "/api/zhifa/writing/test", { projectId }),
+  createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
+  uploadRongjingRestoreArchive: (file: Blob, signal?: AbortSignal) => api<{ archiveId: string; bytes: number; sha256: string }>("POST", "/api/rongjing/restore-uploads", file, signal, "application/zip"),
+  previewRongjingRestore: (input: { archiveId: string; mode: "merge" | "replace" }, signal?: AbortSignal) => api<RongjingRestorePlan>("POST", "/api/rongjing/restores/preview", input, signal),
+  commitRongjingRestore: (input: RongjingRestoreCommitInput & { confirm: true; otherInstancesClosed: true }) => api<RongjingRestoreResult>("POST", "/api/rongjing/restores/commit", input),
+  getRongjingCacheStats: (days: number, signal?: AbortSignal) => api<RongjingCacheStats>("GET", `/api/rongjing/cache?days=${encodeURIComponent(String(days))}`, undefined, signal),
+  previewRongjingCacheCleanup: (input: { days: number }, signal?: AbortSignal) => api<RongjingCachePlan>("POST", "/api/rongjing/cache/preview", input, signal),
+  commitRongjingCacheCleanup: (input: { planId: string; confirm: true }) => api<RongjingCacheResult>("POST", "/api/rongjing/cache/commit", input),
+  createRongjingPreview: (projectId: string, input: RongjingPreviewInput, signal?: AbortSignal) => api<RongjingPreviewJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/preview-jobs`, input, signal),
+  getRongjingPreview: (projectId: string, previewId: string, signal?: AbortSignal) => api<RongjingPreviewJob>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/preview-jobs/${encodeURIComponent(previewId)}`, undefined, signal),
+  cancelRongjingPreview: (projectId: string, previewId: string) => api<RongjingPreviewJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/preview-jobs/${encodeURIComponent(previewId)}/cancel`),
+  setRongjingPreviewPlaying: (projectId: string, previewId: string, playing: boolean) => api<{ expiresAt: number }>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/preview-jobs/${encodeURIComponent(previewId)}/lease`, { playing }),
   detectRongjingTemplate: (input: Parameters<RongjingWorkspace["detectTemplate"]>[0]) => api<Awaited<ReturnType<RongjingWorkspace["detectTemplate"]>>>("POST", "/api/rongjing/detect", input),
   previewRongjingTemplate: (input: Parameters<RongjingWorkspace["previewTemplate"]>[0]) => api<Awaited<ReturnType<RongjingWorkspace["previewTemplate"]>>>("POST", "/api/rongjing/previews", input),
   trashRongjingTemplate: (key: string, input: { confirm: true; expectedKey: string }) => api<{ ok: true }>("POST", `/api/rongjing/templates/${encodeURIComponent(key)}/trash`, input),

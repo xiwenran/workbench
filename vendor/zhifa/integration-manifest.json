@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "07b989984949956e562c74d6fe3f1f94d9b90c91",
+  "sourceCommit": "344d3e4f08d8f20155a732627161243ce22d634f",
   "sources": {
     "feishu.js": "521c540ed70c74aeaed3200778e647227317b5dbe9f3a7d86a5f9365373edb72",
-    "publisher.js": "ee053eae70a7a198b87d4620aa4f5f83195f0758373d0d35600e461f0f56b017",
+    "publisher.js": "1f5a43d204a9919b480cbc52143410b19c933b8cffdab70f54c994f016f55dbc",
     "scheduler.js": "2ead2cce869808bd4efed12ae67d8fc59ca93fa21529d5c78c07c71fe7909ee9",
     "import-preparation.js": "d41fba38d32809b0436d3d90ccc1a92bf01d36f80d0b10be9d97bfd6bedf299a",
     "scheduler-allocator.js": "409554b55f07a26768bc4768b568dbb6a70135ec863a96956f6a988df9439339",
@@ -135,7 +135,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "0d7bc1191e7b45189875cdadf347146b4d718bf8b35a33173a061bf534910674",
+  "bundleSha256": "e67f4ab2029db238bb13d8a1f40b919c052e72ff71154fd620d2483d750d04c6",
   "exclusions": [
     "server",
     "config-store",

@@ -35,7 +35,7 @@ export function createRongjingRouter(svc:WorkbenchService) {
   app.put('/rongjing/templates/:key',async c=>rongjingAction(c,async()=>c.json(await workspace.saveTemplate(await c.req.json(),c.req.param('key')))));
   app.post('/rongjing/detect',async c=>rongjingAction(c,async()=>c.json(await workspace.detectTemplate(await c.req.json()))));
   app.post('/rongjing/previews',async c=>rongjingAction(c,async()=>c.json(await workspace.previewTemplate(await c.req.json()))));
-  app.get('/rongjing/previews/:id',async c=>rongjingAction(c,async()=>image(await workspace.previewFile(c.req.param('id')))));
+  app.get('/rongjing/previews/:id',async c=>rongjingAction(c,async()=>rongjingMedia(await workspace.previewFile(c.req.param('id'),c.req.query('variant')??'processed'),c.req.header('Range'))));
   app.post('/rongjing/templates/:key/trash',async c=>rongjingAction(c,async()=>c.json(await workspace.trashTemplate(c.req.param('key'),await c.req.json()))));
   app.get('/rongjing/collage-templates',async c=>rongjingAction(c,async()=>c.json(await workspace.collageTemplates())));
   app.put('/rongjing/collage-templates/:name',async c=>rongjingAction(c,async()=>c.json(await workspace.saveCollageTemplate(c.req.param('name'),(await c.req.json()).template))));
@@ -43,5 +43,16 @@ export function createRongjingRouter(svc:WorkbenchService) {
   app.get('/rongjing/music',async c=>rongjingAction(c,async()=>c.json(await workspace.music())));
   app.get('/rongjing/music/:id/content',async c=>rongjingAction(c,async()=>rongjingMedia(await workspace.musicFile(c.req.param('id')),c.req.header('Range'))));
   app.get('/rongjing/office-backends',async c=>rongjingAction(c,async()=>c.json(await workspace.officeBackends())));
+  app.post('/rongjing/backups',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.export(),201)));
+  app.get('/rongjing/backups/:id/content',async c=>rongjingAction(c,async()=>{
+    const file=await workspace.backup.archiveFile(c.req.param('id'),'backups');
+    const response=await rongjingMedia(file);response.headers.set('Content-Type','application/zip');response.headers.set('Content-Disposition',`attachment; filename="tuyan-rongjing-${c.req.param('id')}.zip"`);return response;
+  }));
+  app.post('/rongjing/restore-uploads',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.upload(c.req.raw.body,c.req.raw.signal),201)));
+  app.post('/rongjing/restores/preview',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.preview(await c.req.json()))));
+  app.post('/rongjing/restores/commit',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.commit(await c.req.json()))));
+  app.get('/rongjing/cache',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.cacheStats(Number(c.req.query('days')??30)))));
+  app.post('/rongjing/cache/preview',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.cachePreview((await c.req.json()).days))));
+  app.post('/rongjing/cache/commit',async c=>rongjingAction(c,async()=>c.json(await workspace.backup.cacheCommit(await c.req.json()))));
   return app;
 }

@@ -8,8 +8,76 @@ import { execFile } from 'node:child_process';
 import { WorkbenchService } from './workbench-service.js';
 import { imageDimensions } from './rongjing-worker.js';
 import type { RongjingBatchInput } from './rongjing-workspace.js';
+import {RongjingWorkspace} from './rongjing-workspace.js';
+import type {RongjingWorker} from './rongjing-worker.js';
+import {createHash} from 'node:crypto';
 
 const worker=process.env.TUYAN_TEST_RONGJING_WORKER ?? path.resolve('../rongjing/agent_tools/tuyan_worker.py');
+test('拼图新增：高间距和背景任务参数透传，拒绝非有限间距、模糊和非受管背景',async()=>{
+  const base=path.resolve('.tmp/rongjing-collage-20261018/tuyan');await fs.mkdir(base,{recursive:true});const root=await fs.mkdtemp(path.join(base,'dto-'));
+  const dataRoot=path.join(root,'data'),project=path.join(root,'project');await fs.mkdir(path.join(dataRoot,'uploads'),{recursive:true});await fs.mkdir(path.join(project,'.rongjing','sources'),{recursive:true});
+  const sourceId='11111111-1111-4111-8111-111111111111.png',backgroundId='22222222-2222-4222-8222-222222222222.png';
+  await fs.writeFile(path.join(project,'.rongjing','sources',sourceId),'source');await fs.writeFile(path.join(dataRoot,'uploads',backgroundId),'background');
+  const calls:any[]=[];let supported=true;
+  const fake={dataRoot,run:async(command:string,args:string[],_signal?:AbortSignal,options?:{payload?:any})=>{
+    if(command==='list-templates')return {workspace_version:4,templates:[],capabilities:supported?{collageBackground:true}:{}};if(command==='inspect-image')return {};
+    const action=args[args.indexOf('--action')+1];if(action==='collage')calls.push(options?.payload);return {artifacts:[]};
+  }} as unknown as RongjingWorker;
+  const workspace=new RongjingWorkspace(fake,async()=>project,async()=>{throw new Error('未使用');});
+  const template={name:'',layout:'grid' as const,rows:2,cols:2,gap:200,padding:0,backgroundColor:'#FFFFFF',cellAspectRatio:1,outputWidth:1920,outputHeight:0,outputCount:1};
+  const input={kind:'collage' as const,sources:[{sourceId}],template,format:'PNG' as const,backgroundId,backgroundBlur:50};
+  const job=await workspace.operation('project',input);for(let i=0;i<100&&workspace.job('project',job.id).status==='running';i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(calls.length,1);assert.equal(calls[0].template.gap,200);assert.equal(calls[0].template.name,'拼图');assert.equal(template.name,'');assert.equal(calls[0].backgroundId,backgroundId);assert.equal(calls[0].backgroundBlur,50);assert.equal('background_image_path' in calls[0],false);
+  for(const gap of [NaN,Infinity,-1,201,1.5])await assert.rejects(workspace.operation('project',{...input,template:{...template,gap}}),/间距/);
+  await assert.rejects(workspace.operation('project',{...input,template:{...template,outputWidth:100}}),/输出宽度不足/);
+  for(const backgroundBlur of [NaN,Infinity,-1,51,1.5])await assert.rejects(workspace.operation('project',{...input,backgroundBlur}),/模糊/);
+  for(const id of ['/tmp/background.png','../background.png','not-managed.png',''])await assert.rejects(workspace.operation('project',{...input,backgroundId:id}),/标识/);
+  supported=false;assert.equal((await workspace.listTemplates()).capabilities.collageBackground,false);
+  await assert.rejects(workspace.operation('project',input),/不支持拼图背景/);
+  assert.equal(calls.length,1);
+});
+test('独立预览保持项目归属、派生缓存和取消隔离，不登记正式成品',async()=>{
+  const base=path.resolve('.tmp/rongjing-four-20261018/preview');await fs.mkdir(base,{recursive:true});const root=await fs.mkdtemp(path.join(base,'run-'));
+  const project=path.join(root,'project'),dataRoot=path.join(root,'data');await fs.mkdir(path.join(project,'.rongjing','sources'),{recursive:true});await fs.mkdir(dataRoot);
+  const sourceId='11111111-1111-4111-8111-111111111111.png',source=path.join(project,'.rongjing','sources',sourceId),bytes=Buffer.from('fixture-image');await fs.writeFile(source,bytes);
+  const actions:string[]=[];let pending=false;
+  const fake={dataRoot,run:async(command:string,args:string[],signal?:AbortSignal,options?:{payload?:any})=>{
+    if(command==='list-templates')return {workspace_version:4,templates:[],capabilities:{dewatermarkPreview:true}};
+    if(command==='inspect-image')return {};
+    const action=args[args.indexOf('--action')+1]!;actions.push(action);
+    if(action.startsWith('activity-'))return {expiresAt:Date.now()+90000};
+    assert.equal(action,'dewatermark-preview');
+    if(pending){await new Promise((_resolve,reject)=>{if(signal?.aborted)reject(new Error('取消'));else signal?.addEventListener('abort',()=>reject(new Error('取消')),{once:true});});}
+    const output=args[args.indexOf('--output')+1]!;await fs.mkdir(output,{recursive:true});
+    const artifacts=[];for(const name of ['original.png','preview.png']){const file=path.join(output,name);await fs.writeFile(file,bytes);artifacts.push({path:file,width:1,height:1,sha256:createHash('sha256').update(bytes).digest('hex')});}
+    assert.equal(options?.payload.sources.length,1);return {artifacts};
+  }} as unknown as RongjingWorker;
+  const workspace=new RongjingWorkspace(fake,async id=>{if(id!=='project')throw new Error('项目不存在');return project;},async()=>{throw new Error('未使用');});
+  const wait=async(id:string)=>{for(let i=0;i<100;i++){const job=workspace.previewJob('project',id);if(job.status!=='running')return job;await new Promise(resolve=>setTimeout(resolve,5));}throw new Error('预览未结束');};
+  const first=await workspace.startPreview('project',{kind:'dewatermark',source:{sourceId},strength:'low'});
+  assert.throws(()=>workspace.previewJob('other',first.previewId),/当前项目/);
+  const result=await wait(first.previewId);assert.equal(result.status,'completed',result.error);
+  assert.equal(await workspace.previewFile(first.previewId,'original'),path.join(dataRoot,'derived-previews',first.previewId,'original.png'));
+  assert.equal(await fs.readFile(source,'utf8'),'fixture-image');assert.equal(await fs.stat(path.join(project,'visuals')).then(()=>true,()=>false),false);
+  pending=true;const second=await workspace.startPreview('project',{kind:'dewatermark',source:{sourceId},strength:'high'});await workspace.cancelPreview('project',second.previewId);
+  assert.equal((await wait(second.previewId)).status,'cancelled');assert.equal(workspace.previewJob('project',first.previewId).status,'completed');assert.equal(actions.filter(action=>action==='activity-end').length,1);
+  assert.equal((JSON.parse(await fs.readFile(path.join(dataRoot,'derived-previews',first.previewId,'manifest.json'),'utf8'))).version,2);
+});
+test('新版自动缓存清理沿用统一计划及确认动作，不绕过 worker 的占用与归属检查',async()=>{
+  const base=path.resolve('.tmp/rongjing-four-20261018/cache-routing');await fs.mkdir(base,{recursive:true});const dataRoot=await fs.mkdtemp(path.join(base,'run-'));
+  const calls:{action:string;payload:unknown}[]=[];
+  const fake={dataRoot,run:async(command:string,args:string[],_signal?:AbortSignal,options?:{payload?:unknown})=>{
+    if(command==='list-templates')return {workspace_version:4,templates:[]};
+    const action=args[args.indexOf('--action')+1]!;calls.push({action,payload:options?.payload});
+    if(action==='cache-plan')return {planId:'fixture',stats:{rejectedCount:1}};
+    if(action==='cache-commit')return {removedCount:2,removedBytes:80,retainedCount:1,errors:[]};
+    throw new Error('未知动作');
+  }} as unknown as RongjingWorker;
+  const workspace=new RongjingWorkspace(fake,async()=>{throw new Error('未使用');},async()=>{throw new Error('未使用');});
+  workspace.setCachePreferencesReader(async()=>({autoCleanup:true,retentionDays:7}));
+  assert.deepEqual(await workspace.cleanupDerivedPreviews(),{removed:2,retained:1});
+  assert.deepEqual(calls,[{action:'cache-plan',payload:{days:7}},{action:'cache-commit',payload:{planId:'fixture',confirm:true}}]);
+});
 test('1920 分辨率沿用原批处理等比规则且不修改模板尺寸',{skip:!existsSync(worker)},async()=>{
   const base=path.resolve('.tmp/ui-migration-20261017/rongjing-bridge'); await fs.mkdir(base,{recursive:true});
   const root=await fs.mkdtemp(path.join(base,'resolution-'));

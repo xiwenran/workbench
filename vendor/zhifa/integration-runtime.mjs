@@ -18775,16 +18775,23 @@ var require_publisher = __commonJS({
     }
     async function browseMusic(platformAccountId, options = {}) {
       const yixiaoerConfig = getActiveYixiaoerConfig();
+      const categoryId = options.categoryId || "";
+      const categoryName = options.categoryName || "";
+      if (typeof categoryId !== "string" || typeof categoryName !== "string" || Boolean(categoryId.trim()) !== Boolean(categoryName.trim())) {
+        throw new Error("\u97F3\u4E50\u699C\u5355\u7684\u5206\u7C7B ID \u4E0E\u540D\u79F0\u987B\u6210\u5BF9\u63D0\u4F9B");
+      }
       const result = await getAccountMusicApi(yixiaoerConfig, {
         platformAccountId,
-        keyWord: options.keyword || "",
         nextPage: options.nextPage,
-        categoryId: options.categoryId,
-        categoryName: options.categoryName
+        ...categoryId.trim() ? { categoryId, categoryName } : { keyWord: options.keyword || "" }
       });
-      const data = result.data || result || {};
+      const data = result?.data ?? result;
+      const list = Array.isArray(data) ? data : data?.dataList;
+      if (!Array.isArray(list) || list.some((item) => !item || typeof item !== "object" || Array.isArray(item) || typeof item.yixiaoerId !== "string" || !item.yixiaoerId.trim() || typeof item.yixiaoerName !== "string" || !item.yixiaoerName.trim())) {
+        throw new Error("\u97F3\u4E50\u5217\u8868\u8FD4\u56DE\u683C\u5F0F\u5F02\u5E38\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+      }
       return {
-        list: data.dataList || result.dataList || [],
+        list,
         nextPage: data.nextPage || null
       };
     }
@@ -18829,7 +18836,12 @@ var require_publisher = __commonJS({
     async function getMusicCategories(platformAccountId) {
       const yixiaoerConfig = getActiveYixiaoerConfig();
       const result = await getAccountMusicCategoryApi(yixiaoerConfig, platformAccountId);
-      return result.dataList || result.data?.dataList || [];
+      const data = result?.data ?? result;
+      const categories = Array.isArray(data) ? data : data?.dataList;
+      if (!Array.isArray(categories) || categories.some((item) => !item || typeof item !== "object" || Array.isArray(item) || typeof item.yixiaoerId !== "string" || !item.yixiaoerId.trim() || typeof item.yixiaoerName !== "string" || !item.yixiaoerName.trim())) {
+        throw new Error("\u97F3\u4E50\u5206\u7C7B\u8FD4\u56DE\u683C\u5F0F\u5F02\u5E38\uFF0C\u672A\u53D6\u5F97\u53EF\u7528\u70ED\u95E8\u699C");
+      }
+      return categories;
     }
     async function publishContent(params) {
       if (params?._permitGate?.grant !== SUBMISSION_GRANT) throw new Error("\u7F3A\u5C11\u6301\u4E45\u53D1\u5E03\u8BB8\u53EF\uFF0C\u76F4\u63A5\u63D0\u4EA4\u5165\u53E3\u5DF2\u62D2\u7EDD");

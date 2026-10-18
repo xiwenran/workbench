@@ -33,7 +33,7 @@ async function fixture(options: { unknownCreate?: boolean; fingerprintError?: bo
       else if (request.url.includes("/medias/upload")) { state.uploads++; response = { code: 0, data: { file_token: `file-${state.uploads}` } }; }
       else if (request.url.includes("/teams")) response = { data: [{ id: "fixture-team", name: "fixture-team" }] };
       else if (request.url === "/v2/platform/accounts") response = { data: { data: [{ id: "dy-1", platformName: "抖音", platformAccountName: "抖音甲" }], totalSize: 1 } };
-      else if (request.url.endsWith("/music/category")) response = { data: { dataList: [{ id: "category-1", text: "纯音乐" }] } };
+      else if (request.url.endsWith("/music/category")) response = { data: { dataList: [{ yixiaoerId: "category-1", yixiaoerName: "纯音乐" }] } };
       else if (request.url.endsWith("/music")) response = { data: { dataList: [{ yixiaoerId: "music-1", yixiaoerName: "纯音乐", raw: { source: "fixture" } }], nextPage: 2 } };
       else throw new Error("未授权的mock网络路径: " + request.url);
       return { data: response, status: 200, statusText: "OK", headers: {}, config: request };
@@ -104,7 +104,7 @@ test("真实资源工厂隔离、主机默认拒绝及跨项目调度互斥（�
 test("原蚁小二HTTP响应转换账号与音乐DTO，账号读取不写映射", async () => {
   const f = await fixture(); const list = await f.service.accounts("p1"); assert.equal(list.accounts[0].id, "dy-1"); assert.deepEqual(list.authorization, { xiaohongshu: [], douyin: [] });
   await assert.rejects(fs.access(path.join(f.root, "p1/.zhifa/runtime/account-mappings.json")), /ENOENT/);
-  assert.deepEqual(await f.service.music("p1", "categories", "dy-1"), [{ id: "category-1", text: "纯音乐" }]);
+  assert.deepEqual(await f.service.music("p1", "categories", "dy-1"), [{ yixiaoerId: "category-1", yixiaoerName: "纯音乐" }]);
   const library = await f.service.music("p1", "library", "dy-1", { keyword: "纯音乐" }); assert.equal(library.list[0].yixiaoerId, "music-1"); assert.equal(library.nextPage, "2");
   assert.deepEqual(await f.service.music("p1", "validate", "dy-1", { music: { id: "music-1", text: "纯音乐" } }), { valid: true, music: { id: "music-1", text: "纯音乐" } });
 });

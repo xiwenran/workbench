@@ -13,7 +13,7 @@ export interface ZhifaConfig {
 export interface IntegrationSettings { rongjing: RongjingConfig; zhifa: ZhifaConfig }
 export interface RongjingSettings extends RongjingConfig {
   ai: RongjingConfig["ai"] & { apiKeyConfigured: boolean };
-  capabilities: { secretStorage: boolean; cacheCleanup: boolean; backup: boolean; restore: boolean; clearData: boolean; skillInstall: boolean };
+  capabilities: { secretStorage: boolean; cacheCleanup: boolean; backup: boolean; restore: boolean;cacheStats?:boolean;manualCacheCleanup?:boolean; clearData: boolean; skillInstall: boolean };
 }
 export interface ZhifaSettings extends ZhifaConfig {
   yixiaoer: ZhifaConfig["yixiaoer"] & { apiKeyConfigured: boolean };

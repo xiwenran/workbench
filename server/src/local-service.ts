@@ -165,6 +165,11 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   svc.rongjingWorkspace.setImageCredentialsReader(credentials.rongjingImage);
   svc.rongjingWorkspace.setCachePreferencesReader(async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).rongjing.cache);
+  const integrationSettings=new IntegrationSettingsService(integrationStore,options.integrationVault,{zhifaRuntime:true,rongjingCache:true,rongjingManagement:async()=>{
+    const capabilities=(await svc.rongjingWorkspace.listTemplates()).capabilities;
+    return {backup:capabilities.backup,restore:capabilities.restore,cacheStats:capabilities.cacheStats,manualCacheCleanup:capabilities.manualCacheCleanup};
+  }});
+  svc.rongjingWorkspace.setBackupPreferences({read:()=>integrationSettings.readRongjingBackupPreferences(),apply:(expected,value)=>integrationSettings.applyRongjingBackupPreferences(expected,value)});
   const zhifaIntegration = new ZhifaIntegrationService({
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
     dataRoot: path.join(options.appDataDir, "zhifa"),
@@ -256,7 +261,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     api.use("/conversations", guardRuntime);
   }
   api.route("/", createBootstrapRouter(svc));
-  api.route("/", createIntegrationSettingsRouter(new IntegrationSettingsService(integrationStore, options.integrationVault, { zhifaRuntime: true, rongjingCache: true }), authorization));
+  api.route("/", createIntegrationSettingsRouter(integrationSettings, authorization));
   api.use("/rongjing/*", localSessionGuard(authorization));
   api.use("/projects/:projectId/rongjing/*", localSessionGuard(authorization));
   api.route("/", createProjectsRouter(svc));

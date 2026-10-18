@@ -1,5 +1,6 @@
 import type { SettingsStore } from "./settings-store.js";
 import type { IntegrationConnectionResult, IntegrationSettings, IntegrationSecretName, RongjingSettings, ZhifaSettings } from "./integration-settings-types.js";
+import {rongjingPreferencesSHA,type RongjingBackupPreferences} from './rongjing-backup.js';
 
 export class IntegrationSettingsError extends Error {}
 const defaults: IntegrationSettings = {
@@ -60,7 +61,7 @@ export function validateIntegrationSettings(value: unknown): IntegrationSettings
 }
 export class IntegrationSettingsService {
   #queue: Promise<unknown> = Promise.resolve();
-  constructor(private store: SettingsStore, private vault?: IntegrationKeyVault, private options: { fetch?: typeof fetch; zhifaRuntime?: boolean; rongjingCache?: boolean } = {}) {}
+  constructor(private store: SettingsStore, private vault?: IntegrationKeyVault, private options: { fetch?: typeof fetch; zhifaRuntime?: boolean; rongjingCache?: boolean;rongjingManagement?:()=>Promise<{backup:boolean;restore:boolean;cacheStats:boolean;manualCacheCleanup:boolean}> } = {}) {}
   async checkRongjingConnection(): Promise<IntegrationConnectionResult> {
     if (!this.vault?.readRuntime || !await this.vault.available()) return { status: "unconfigured", message: "当前环境无法读取安全凭据，请使用桌面版。" };
     const connection = await createIntegrationRuntimeCredentials(this.store, this.vault).rongjingImage();
@@ -89,7 +90,10 @@ export class IntegrationSettingsService {
     const values = validateIntegrationSettings(settings.integrations ?? {});
     const secretStorage = await this.vault?.available() ?? false;
     const has = async (name: IntegrationSecretName) => secretStorage ? this.vault!.has(name) : false;
-    if (kind === "rongjing") return { ...values.rongjing, ai: { ...values.rongjing.ai, apiKeyConfigured: await has("aiApiKey") }, capabilities: { secretStorage, cacheCleanup: this.options.rongjingCache === true, backup: false, restore: false, clearData: false, skillInstall: false } };
+    if (kind === "rongjing") {
+      const management=await this.options.rongjingManagement?.();
+      return { ...values.rongjing, ai: { ...values.rongjing.ai, apiKeyConfigured: await has("aiApiKey") }, capabilities: { secretStorage, cacheCleanup: this.options.rongjingCache === true, backup: management?.backup===true, restore:management?.restore===true,cacheStats:management?.cacheStats===true,manualCacheCleanup:management?.manualCacheCleanup===true, clearData: false, skillInstall: false } };
+    }
     return { ...values.zhifa, yixiaoer: { ...values.zhifa.yixiaoer, apiKeyConfigured: await has("yixiaoerApiKey") }, feishu: { ...values.zhifa.feishu, appSecretConfigured: await has("feishuAppSecret"), appTokenConfigured: await has("feishuAppToken"), tables: { xiaohongshu: { ...values.zhifa.feishu.tables.xiaohongshu, appTokenConfigured: await has("xiaohongshuAppToken") }, douyin: { ...values.zhifa.feishu.tables.douyin, appTokenConfigured: await has("douyinAppToken") } } }, aiWriting: { ...values.zhifa.aiWriting, apiKeyConfigured: await has("aiWritingApiKey") }, capabilities: { secretStorage, publisherControl: this.options.zhifaRuntime === true, remoteAccounts: this.options.zhifaRuntime === true, musicValidation: this.options.zhifaRuntime === true, backup: false, agentInstall: false } };
   }
   async setSecret(kind: keyof IntegrationSettings, input: unknown) {
@@ -110,6 +114,21 @@ export class IntegrationSettingsService {
     });
     this.#queue = job.catch(() => undefined);
     return job;
+  }
+  async readRongjingBackupPreferences():Promise<RongjingBackupPreferences>{
+    const value=validateIntegrationSettings((await this.store.load()).integrations??{}).rongjing;
+    return {cache:{autoCleanup:value.cache.autoCleanup,retentionDays:value.cache.retentionDays},ai:{model:value.ai.model}};
+  }
+  applyRongjingBackupPreferences(expectedSha256:string,value:RongjingBackupPreferences):Promise<void>{
+    const job=this.#queue.then(async()=>{
+      const settings=await this.store.load(),integrations=validateIntegrationSettings(settings.integrations??{});
+      const before:RongjingBackupPreferences={cache:integrations.rongjing.cache,ai:{model:integrations.rongjing.ai.model}};
+      if(rongjingPreferencesSHA(before)!==expectedSha256)throw new IntegrationSettingsError('偏好设置在预览后发生变化，请重新预览恢复');
+      if(!value||Object.keys(value).sort().join(',')!=='ai,cache'||Object.keys(value.ai??{}).join(',')!=='model'||Object.keys(value.cache??{}).sort().join(',')!=='autoCleanup,retentionDays')throw new IntegrationSettingsError('恢复偏好字段无效');
+      const next=merge(integrations,{rongjing:{cache:value.cache,ai:{model:value.ai.model}}}) as IntegrationSettings;
+      await this.store.save({...settings,integrations:next});
+    });
+    this.#queue=job.catch(()=>undefined);return job;
   }
 }
 export type IntegrationRuntimePurpose = "rongjingImage" | "zhifaFeishu" | "zhifaWriting" | "zhifaYixiaoer";
