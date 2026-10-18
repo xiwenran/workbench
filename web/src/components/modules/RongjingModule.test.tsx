@@ -9,6 +9,41 @@ import { workbenchApi } from "../../lib/workbench-api.js";
 import { rongjingCapabilities } from "@core/rongjing-workspace.js";
 import { RongjingVideoPage } from "../rongjing/OperationPages.js";
 
+test("模板库加载错误与自动识别错误分离", async () => {
+  const original = { ...workbenchApi }, previousReader = globalThis.FileReader;
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  Object.assign(globalThis, { FileReader: FixtureReader });
+  workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: { ...rongjingCapabilities, office: false, collage: false }, templates: [] });
+  workbenchApi.uploadRongjingWorkspaceBackground = async () => ({ backgroundId: "fixture-bg", width: 100, height: 100, previewUrl: "/fixture/bg.png" });
+  workbenchApi.detectRongjingTemplate = async () => { throw new Error("未找到可靠四角"); };
+  const host = document.createElement("div"); document.body.append(host);
+  const { createRoot } = await import("react-dom/client"); let root = createRoot(host);
+  try {
+    await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
+    assert.equal(host.querySelector('[aria-label="模板库"]')?.textContent, "暂无模板");
+    const input = host.querySelector('[aria-label="选择背景图片"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [{ name: "background.png", size: 4 }] });
+    await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
+    const detect = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "自动识别")!;
+    assert.equal(detect.disabled, false);
+    await act(async () => detect.click());
+    assert.equal(host.querySelector('[aria-label="模板库"]')?.textContent, "暂无模板");
+    assert.ok([...host.querySelectorAll('[role="alert"]')].some(node => node.textContent === "未找到可靠四角"));
+    assert.equal(host.textContent?.includes("模板读取失败"), false);
+
+    await act(async () => root.unmount());
+    workbenchApi.getRongjingWorkspace = async () => { throw new Error("模板列表读取异常"); };
+    root = createRoot(host);
+    await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
+    assert.equal(host.querySelector('[aria-label="模板库"]')?.textContent, "模板读取失败");
+    assert.ok([...host.querySelectorAll('[role="alert"]')].some(node => node.textContent === "模板列表读取异常"));
+  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: previousReader }); }
+});
+
 test("融景保留六页、草稿与宿主设置；图片导入经模板分配进入真实任务接口", async () => {
   const original = { ...workbenchApi };
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
