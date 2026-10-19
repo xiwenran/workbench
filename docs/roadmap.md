@@ -8,6 +8,13 @@
 
 ## 当前主线状态
 
+### [融景控件统一-20261019] 文件与颜色控件收口、批量导入进度 ✅
+- 当前阶段：融景模块的原生文件选择与取色控件已统一到设计令牌，批量导入补上进度反馈；保护版已安装启动，拼图页窗口验收待补。
+- 当前范围：新增 `web/src/components/WorkbenchFileField.tsx`，内含 `WorkbenchFileField`（隐藏原生 file input，改为次按钮加文件名，支持 compact 行内模式与 `ariaLabel` 保留原无障碍名）与 `WorkbenchColorField`（8 个常用预设色块加自定义取色，当前值以十六进制显示）；样式写入 `web/src/ui-apple.css`，全部取自 `--t-*` 令牌。`RongjingModule.tsx` 4 处、`OperationPages.tsx` 9 处原生控件完成切换，拼图背景图那处本就由按钮驱动，保持隐藏 input。批量导出与拼图两处导入新增 `progress` 状态，按钮显示「导入中 N/M」，提示行说明大批量需数分钟。
+- 现状与阻塞：导入仍为逐张串行上传（每张先读成 base64 再 POST），296 张约需九分钟，本轮只补反馈未改传输方式；并发化或改传文件路径需另行评估。`npm run check` 只覆盖 `tsconfig.json` 所含范围，不含 `web/src`，该层回归只能靠测试发现。
+- 最近验证：`npm run build:web`、`npm run check` 通过；`npm test` 去重后 34 项失败，与改动前基线逐项一致，未引入新失败（过程中自引入的两处失败——组件状态挂错组件、转换后残留 `event` 引用——已在提交前修复）。保护构建按 commit `477c4bb` 逐文件校验冻结源码，打包 `protection: phase1`、`signing: adhoc-verified`。应用已安装启动，但用户当时处于全屏 Space，窗口无法移入，拼图页新控件未做目视验收。
+- 提交依据：源码 `477c4bb3a6a8b97d8df28c2bbc4570e7e57b8363` 已推送 `origin/main`。保护产物位于 `.tmp/protection/rongjing-ui-unify-20261019/`，ZIP 为 `474275667` 字节、SHA-256 `0f84395c9ebd58463181fa568a9f1b0c38ca8874924d3dc5f2fd389ab58e4ff0`，安装回执 `evidence/install-receipt.json`，上一版备份在同 run 的 `backup/工作台.app`。
+
 ### [品牌与视觉统一-20261019] 设计令牌、改名工作台与原子图标 ✅
 - 当前阶段：设计令牌统一、选中态与分隔线整改、改名「工作台」、原子图标与可自定义名称均已交付；保护版已安装并在正式窗口验收。
 - 当前范围：新增 `web/src/design-tokens.css`（唯一令牌源）与 `web/src/ui-apple.css`（组件视觉层）；主强调色统一为微信绿 `#07C160`；容器分隔实线去除、层次改用阴影；选中态改白底加阴影；`web/public/branding/app-icon.{png,icns,ico}` 替换原 `tuyan-icon.*`；代码、现行文档与界面文案的「图言」统一改为「工作台」，`docs/roadmap.md` 与 `docs/status/` 的历史记录保留原名；新增 `AppSettings.workspaceName`，默认「西里的工作台」，可在「设置 → 工作区」改为任意名称，主页空状态显示该名称。
