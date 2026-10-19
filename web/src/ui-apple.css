@@ -678,3 +678,24 @@ input[type="radio"] {
 @media (prefers-reduced-motion: reduce) {
   .conversation__empty span { animation: none; }
 }
+
+/* 统一文件选择与颜色选择控件 */
+.wb-file { display: flex; flex-direction: column; gap: var(--t-space-2); }
+.wb-file__label { font-size: var(--t-font-13); color: var(--t-text-secondary); }
+.wb-file__row { display: flex; align-items: center; gap: var(--t-space-2); min-width: 0; }
+.wb-file__button { flex: none; padding: 6px 14px; font-size: var(--t-font-13); color: var(--t-text-primary); background: var(--t-gray-6); border: none; border-radius: var(--t-radius-sm); cursor: pointer; transition: background 0.15s ease; }
+.wb-file__button:hover:not(:disabled) { background: var(--t-gray-5); }
+.wb-file__button:disabled { color: var(--t-text-disabled); cursor: not-allowed; }
+.wb-file__selection { flex: 1; min-width: 0; font-size: var(--t-font-12); color: var(--t-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-file__hint { margin: 0; font-size: var(--t-font-12); color: var(--t-text-tertiary); line-height: 1.5; }
+
+.wb-color { display: flex; flex-direction: column; gap: var(--t-space-2); }
+.wb-color__label { font-size: var(--t-font-13); color: var(--t-text-secondary); }
+.wb-color__swatches { display: flex; flex-wrap: wrap; gap: var(--t-space-2); }
+.wb-color__swatch { width: 28px; height: 28px; padding: 0; border: 1px solid var(--t-line-subtle); border-radius: var(--t-radius-xs); cursor: pointer; transition: box-shadow 0.15s ease, transform 0.15s ease; }
+.wb-color__swatch:hover:not(:disabled) { transform: scale(1.08); }
+.wb-color__swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--t-bg-raised), 0 0 0 4px var(--t-accent); }
+.wb-color__swatch:disabled { cursor: not-allowed; opacity: 0.5; }
+.wb-color__swatch--custom { display: flex; align-items: center; justify-content: center; font-size: var(--t-font-15); color: var(--t-text-secondary); mix-blend-mode: difference; }
+.wb-color__value { font-size: var(--t-font-12); color: var(--t-text-tertiary); font-variant-numeric: tabular-nums; }
+.wb-file--compact { flex-direction: row; align-items: center; gap: 0; }

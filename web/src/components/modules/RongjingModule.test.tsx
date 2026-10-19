@@ -328,7 +328,7 @@ test("新增原业务页按类型提交受控任务，模板检测预览与移�
   try {
     await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
     await click("原模板教室场景"); await click("自动识别"); assert.deepEqual(calls[0], { templateKey: "known", templateType: "screen" });
-    const previewFile = [...host.querySelectorAll<HTMLInputElement>('input[type="file"]')].find(input => !input.hasAttribute("aria-label"))!;
+    const previewFile = host.querySelector<HTMLInputElement>('input[aria-label="选择图片"]')!;
     await fileChange(previewFile, "slide.png"); await click("查看嵌入预览"); assert.ok(host.querySelector('img[alt="嵌入预览"]'));
     await click("批量删除"); await click("确认移除", true); assert.ok(calls.some(value => typeof value === "object" && value !== null && "key" in value && value.key === "known"));
     await click("资料导出"); const office = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hidden)!;
