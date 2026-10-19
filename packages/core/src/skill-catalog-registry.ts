@@ -21,7 +21,7 @@ function catalog(id: string, displayName: string, instruction: string, structure
     skillName: id, displayName, kind: "visual", multiImage: Boolean(count),
     multiImageSpec: count ? { minCount: count.min ?? 1, maxCount: count.max, countKey: count.key ?? "count" } : undefined,
     aspectRatios,
-    inlineBasePrompt: `你正在为图言制作${displayName}。${instruction}以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。`,
+    inlineBasePrompt: `你正在为工作台制作${displayName}。${instruction}以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。`,
     dimensions,
     quickPresets: structure.options.map((item) => ({ id: item.value, label: item.label, description: item.description, dimensions: Object.fromEntries(dimensions.map((d) => [d.key, d.key === structure.key ? item.value : d.default!])) }))
   };

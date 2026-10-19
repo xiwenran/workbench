@@ -19,7 +19,7 @@ export function describeEchoTargetCheck(check: import("./echo-knowledge-target-c
 const rulePath = (value: string) => /(?:^|[\\/])(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|rule-sync-matrix\.yml)(?:[\s'";]|$)|(?:^|[\\/])(?:scripts[\\/](?:codex|shared)|\.codex[\\/]hooks\.json)(?:[\\/\s'";]|$)/.test(value);
 const obsidianPath = (value: string) => /(?:^|[\\/])Obsidian[\\/]PersonalWiki(?:[\\/]|$)/.test(value);
 
-/** 图言自己的收尾审计：只读实际回合与来源，只保存核对结果，不执行同步或代写知识页。 */
+/** 工作台自己的收尾审计：只读实际回合与来源，只保存核对结果，不执行同步或代写知识页。 */
 export class EchoSyncAuditService {
   private file: string;
   private queue: Promise<unknown> = Promise.resolve();
@@ -77,7 +77,7 @@ export class EchoSyncAuditService {
         }
         if (actual.matrix?.engineeringChecks) {
           const groups = actual.matrix.engineeringChecks;
-          checks.push({ id: "engineering-registration", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `工程来源注册核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；来源注册不代表图言执行检查已触发` });
+          checks.push({ id: "engineering-registration", state: groups.some(check => check.state === "attention") ? "attention" : "passed", detail: `工程来源注册核对 ${groups.filter(check => check.state === "passed").length}／${groups.length} 项通过；来源注册不代表工作台执行检查已触发` });
         }
         if (actual.matrix?.workflowChecks) {
           const groups = actual.matrix.workflowChecks;

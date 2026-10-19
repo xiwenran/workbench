@@ -52,7 +52,7 @@ export class AiProviderService {
   }
   async status():Promise<AiProvidersSnapshot>{
     await this.#load();const a=this.options.account?.readStatus();let configured=false;
-    try{configured=await this.options.vault?.has()??false;}catch{this.#error='安全存储不可用，请重新打开图言后重试。';}
+    try{configured=await this.options.vault?.has()??false;}catch{this.#error='安全存储不可用，请重新打开工作台后重试。';}
     const openai:AiProviderStatus={id:'openai',label:'ChatGPT',state:a?.state==='ready'?'ready':a?.engine.available?'unconfigured':'unavailable',configured:a?.state==='ready',models:a?.models??[],preference:a?.preference?{provider:'openai',...a.preference}:null,quota:{state:a?.rateLimits.length?'available':'unavailable'},capabilities:{imageGeneration:a?.imageGeneration==='available',realtime:true,webSearch:true}};
     const deepseek:AiProviderStatus={id:'deepseek',label:'DeepSeek',state:!this.options.vault?'unavailable':this.#error?'error':configured&&this.#verified?'ready':'unconfigured',configured,models:structuredClone(models),preference:{provider:'deepseek',...this.#preference},quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(this.#error?{error:this.#error}:{})};
     return {defaultProvider:this.#default,providers:[openai,deepseek]};

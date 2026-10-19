@@ -110,7 +110,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
   return <section className="knowledge-library-panel" aria-label="本地资料分流">
     <h4>本地资料分流</h4><p>提供资料正文，先在只读会话判断去向；审阅报告后，可明确保存为项目草稿。</p>
     <p className="muted">正文由用户提供，未自动访问网页。此处不写入知识库，也不向飞书同步。</p>
-    {!projectId ? <p>请先选择一个图言项目。</p> : <>
+    {!projectId ? <p>请先选择一个工作台项目。</p> : <>
       {loadError && <div><p role="alert">{loadError}</p><button className="ghost-button" disabled={busy} onClick={() => void action(async (id) => { await readInitialState(id); })}>重新读取</button></div>}
       {notice && <p role="status">{notice}</p>}
       <label className="field-label">资料正文<textarea aria-label="资料正文" rows={6} disabled={busy} value={sourceText} placeholder="粘贴需要整理的原文…" onChange={(event) => { changeInput(); setSourceText(event.target.value); }} /></label>

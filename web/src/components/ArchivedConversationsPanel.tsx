@@ -36,7 +36,7 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
     } catch (cause) { if (mounted.current) setError(`恢复失败：${String(cause)}`); }
     finally { pending.current = false; if (mounted.current) setRestoring(""); }
   }
-  return <section className="archived-conversations settings-service-card"><h4>归档记录</h4><p>查看已归档的图言会话，需要时恢复并继续。</p><button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>查看归档记录</button>
+  return <section className="archived-conversations settings-service-card"><h4>归档记录</h4><p>查看已归档的工作台会话，需要时恢复并继续。</p><button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>查看归档记录</button>
     {visible && <WorkbenchModal label="归档记录" onClose={() => setVisible(false)}><div className="conversation-data-records">
     <button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>刷新归档记录</button>
     {loading && <p role="status">正在读取…</p>}

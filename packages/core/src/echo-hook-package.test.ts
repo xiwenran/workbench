@@ -165,7 +165,7 @@ async function fixture(adapter = adapterSourcePath) {
   const manager = new EchoHookPackageManager({ appDataDir: appData, adapterSourcePath: adapter, sourceRoot, getClient: () => client });
   return { root, appData, cwd, target, manager, client, untouched, calls };
 }
-test('图言普通会话按真实身份执行，伪造身份、错误归属及知识准备不获得例外', frozen, async () => {
+test('工作台普通会话按真实身份执行，伪造身份、错误归属及知识准备不获得例外', frozen, async () => {
   const f=await fixture(), status=await f.manager.importWorkflowBundle();
   const sha=status.selectedSha256!, directory=path.join(f.appData,'echo-hook-packages',sha), sid='direct-main';
   const transcript=path.join(f.appData,'codex/sessions',`rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript),{recursive:true});
@@ -250,7 +250,7 @@ test("默认检查准备失败阻止无检查新会话，异常保留", async ()
   await assert.rejects(manager.configForNew(f.cwd), /受控目录/);
 });
 
-test("固定包重复导入不重排非图言项，会话只绑定当前包并关闭旧无绑定", frozen, async () => {
+test("固定包重复导入不重排非工作台项，会话只绑定当前包并关闭旧无绑定", frozen, async () => {
   const f = await fixture();
   assert.deepEqual(await f.manager.configForNew(f.cwd), { config: {} }); assert.equal(f.calls.length, 0);
   const imported = await f.manager.importFixedBundle();

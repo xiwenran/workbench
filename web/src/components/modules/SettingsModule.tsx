@@ -29,7 +29,7 @@ const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: str
   { id: "knowledge", icon: "📚", name: "知识库", desc: "连接飞书或本地知识库" },
   { id: "data", icon: "", name: "会话与数据", desc: "独立保存与主动导入" },
   { id: "connections", icon: "", name: "外部连接", desc: "GitHub 与飞书账号连接" },
-  { id: "wechat", icon: "💬", name: "微信", desc: "独立绑定图言会话" },
+  { id: "wechat", icon: "💬", name: "微信", desc: "独立绑定工作台会话" },
   { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
   { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" },

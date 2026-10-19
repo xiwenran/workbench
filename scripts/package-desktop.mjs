@@ -65,7 +65,7 @@ export function macSigningOptions(appPath) {
 
 export async function finalizeMacBundle(appPath) {
   if (process.platform !== "darwin") throw new Error("macOS 个人构建须在 Mac 上进行临时签名");
-  execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName 图言", path.join(appPath, "Contents/Info.plist")]);
+  execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName 工作台", path.join(appPath, "Contents/Info.plist")]);
   // 只使用 ad-hoc 身份，不查找证书或访问签名凭据；资源固定后重封完整应用。
   await sign(macSigningOptions(appPath));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
@@ -119,26 +119,26 @@ async function main() {
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
     dir: runtime, out: mode.protectedMode ? mode.output : path.join(root, "dist/electron", runId),
-    name: "图言", appBundleId: "com.xili.contentworkbench", executableName: "Tuyan",
+    name: "工作台", appBundleId: "com.xili.contentworkbench", executableName: "Tuyan",
     platform, arch, electronVersion, overwrite: false, asar: mode.protectedMode, asarIntegrityDigest: true, prune: false,
     afterCopy: mode.protectedMode ? [protectedRuntimeCopyHook(mode.external)] : undefined,
     ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
-    icon: path.join(mode.protectedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "tuyan-icon.icns" : "tuyan-icon.ico"),
+    icon: path.join(mode.protectedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "app-icon.icns" : "app-icon.ico"),
     download: { cacheRoot: mode.protectedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },
     tmpdir: mode.protectedMode ? path.join(mode.work, "packager") : path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
     darwinDarkModeSupport: true,
-    win32metadata: { CompanyName: "Xili", ProductName: "图言", FileDescription: "图言内容工作台" },
+    win32metadata: { CompanyName: "Xili", ProductName: "工作台", FileDescription: "个人内容工作台" },
   });
   const archives = [];
   for (const packagePath of packagePaths) {
     const archive = `${packagePath}.zip`;
-    const appPath = path.join(packagePath, "图言.app");
+    const appPath = path.join(packagePath, "工作台.app");
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
     if (mode.protectedMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     if (platform === "darwin") await finalizeMacBundle(appPath);
     if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
-    const packagedResources = platform === "darwin" ? path.join(packagePath, "图言.app/Contents/Resources") : path.join(packagePath, "resources");
+    const packagedResources = platform === "darwin" ? path.join(packagePath, "工作台.app/Contents/Resources") : path.join(packagePath, "resources");
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     await archiveDirectory(packagePath, archive);
     archives.push(archive);

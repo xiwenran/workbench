@@ -1,12 +1,12 @@
 # CLAUDE.md
 
-本文件提供图言项目的现行协作入口；通用规则以全局 CLAUDE.md 为准。
+本文件提供工作台项目的现行协作入口；通用规则以全局 CLAUDE.md 为准。
 
 Updated: 2026-10-11
 
 ## 项目方向
 
-图言是长期个人使用的内容工作台，保留可见项目目录和持久化产物，通过稳定接口扩展能力。当前采用 Electron 桌面入口，目标覆盖 macOS 与 Windows；旧浏览器模式仍保留。
+工作台是长期个人使用的内容创作与运营台，保留可见项目目录和持久化产物，通过稳定接口扩展能力。当前采用 Electron 桌面入口，目标覆盖 macOS 与 Windows；旧浏览器模式仍保留。
 
 内容流程：`import -> normalize -> translate -> visual generate -> export`。本地路径为 `~/xhsbj/`。
 
@@ -24,12 +24,12 @@ Updated: 2026-10-11
 
 ## 现行 UI 与交互规范
 
-界面施工先读 `docs/ui-conversation-design.md`，按其中的当前方案和最新用户纠偏执行。视觉参考为 Obsidian《微信风格 UI 设计规范与有数小账交互原型》，图言的布局、尺寸与业务行为以项目方案为准，旧样稿不覆盖最新决定。
+界面施工先读 `docs/ui-conversation-design.md`，按其中的当前方案和最新用户纠偏执行。视觉参考为 Obsidian《微信风格 UI 设计规范与有数小账交互原型》，工作台的布局、尺寸与业务行为以项目方案为准，旧样稿不覆盖最新决定。
 
 - 颜色、字号、留白与圆角统一从 `web/src/ui-standard.css` 复用，浅灰页面、白色内容与微信绿 `#07C160` 保持一致。
 - 新设置页沿用现有设置卡片、字段对齐与主次按钮，只保留页面标题；选择字段使用 `WorkbenchSelect`，短操作使用 `WorkbenchModal`，会话菜单使用 `WorkbenchContextMenu`。
 - 会话行右键打开临时菜单，右上角「更多」采用同一组件；选中、点击空白或按 Esc 后关闭。交互不确定时参照 Codex 已有行为，菜单只展示已接入的操作。
-- 产品文案描述图言自身能力和实际状态，私人客户端名称、施工说明与来源细节留在必要的开发记录中。
+- 产品文案描述工作台自身能力和实际状态，私人客户端名称、施工说明与来源细节留在必要的开发记录中。
 - 完成界面改动时核对实际窗口中的受影响区域，确认字号层级、对齐、菜单关闭与选择行为。构建结果只证明资源生成，不能代替页面验收。
 
 ## 项目坐标（AI 找本项目信息的固定入口）
@@ -93,7 +93,7 @@ npm start
 - Project-folder-first model must stay（项目文件夹优先）
 - Chinese-first UX, English field names and filesystem naming
 - `packages/core` is the source of workflow truth — never put business logic in server routes
-- 内容做图与文字处理使用图言内置工作流；第三方运行资源仅保留明确授权的独立依赖。
+- 内容做图与文字处理使用工作台内置工作流；第三方运行资源仅保留明确授权的独立依赖。
 
 ## 历史阶段记录
 

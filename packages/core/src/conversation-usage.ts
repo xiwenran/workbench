@@ -22,14 +22,14 @@ function counts(value: unknown): ConversationTokenCounts {
   return result;
 }
 
-/** 只读图言自己的已绑定线程，不扫描其他客户端，也不累加重复通知。 */
+/** 只读工作台自己的已绑定线程，不扫描其他客户端，也不累加重复通知。 */
 export async function readConversationUsage(home: string, thread: CodexThread): Promise<ConversationUsageSnapshot> {
   const empty: ConversationUsageSnapshot = { threadId: thread.id, source: "codex-session", usage: null, reason: "尚无原生用量记录" };
   if (thread.path === null || thread.path === undefined) return empty;
   if (typeof thread.path !== "string" || !path.isAbsolute(thread.path) || path.normalize(thread.path) !== thread.path || !path.isAbsolute(home) || await fs.realpath(home) !== home) throw new Error("用量记录路径无法确认");
   const relative = path.relative(home, thread.path);
   const parts = relative.split(path.sep);
-  if (!["sessions", "archived_sessions"].includes(parts[0]!) || parts.some(part => part === ".." || part === "." || !part) || path.isAbsolute(relative) || !parts.at(-1)!.endsWith(".jsonl")) throw new Error("用量记录不属于图言独立运行目录");
+  if (!["sessions", "archived_sessions"].includes(parts[0]!) || parts.some(part => part === ".." || part === "." || !part) || path.isAbsolute(relative) || !parts.at(-1)!.endsWith(".jsonl")) throw new Error("用量记录不属于工作台独立运行目录");
   let target = home;
   for (const part of parts) { target = path.join(target, part); if ((await fs.lstat(target)).isSymbolicLink()) throw new Error("用量记录包含重定向路径"); }
   const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);

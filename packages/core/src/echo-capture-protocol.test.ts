@@ -118,7 +118,7 @@ test("原 capture CLI 合成 current 区：预览、确认、拒绝与精确读�
     }
     await fs.writeFile(path.join(root, "receipt.json"), JSON.stringify({
       sourceHashes, steps, sourceUnchanged: true,
-      boundary: "原 CLI 合成路径回归；非图言原生或宿主完整业务闭环",
+      boundary: "原 CLI 合成路径回归；非工作台原生或宿主完整业务闭环",
     }, null, 2) + "\n");
     t.diagnostic(`${steps.length} 次 CLI 动作证据：${path.join(root, "receipt.json")}`);
   }

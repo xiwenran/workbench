@@ -1,4 +1,4 @@
-/** 图言只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
+/** 工作台只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
   provider?: import('./ai-provider-types.js').AiProviderId;
   maintenanceSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; workflow: "publication" | "profile"; previewId: string; previewHash: string };
@@ -150,7 +150,7 @@ export interface NativeSkillsResult {
   errors: Array<{ path: string; message: string }>;
 }
 
-/** 图言登记的来源信息；是否可用只由当前 cwd 的原生清单判断。 */
+/** 工作台登记的来源信息；是否可用只由当前 cwd 的原生清单判断。 */
 export interface RegisteredSkill {
   name: string;
   path: string;

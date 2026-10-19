@@ -1,7 +1,7 @@
 {
   "name": "content-workbench",
   "version": "1.1.0",
-  "description": "图言 — 个人内容工作台，支持导入、整理、视觉生成与发布",
+  "description": "工作台 — 个人内容创作与运营台，支持导入、整理、视觉生成与发布",
   "author": "xiwenran",
   "private": true,
   "type": "module",

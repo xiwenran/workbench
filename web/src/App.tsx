@@ -764,8 +764,8 @@ export function App() {
     return (
       <div className="splash-screen">
         <div className="splash-card">
-          <img className="splash-logo" src="/branding/tuyan-icon.png" alt="图言" />
-          <h1 className="splash-title">图言</h1>
+          <img className="splash-logo" src="/branding/app-icon.png" alt="工作台" />
+          <h1 className="splash-title">工作台</h1>
           <div className="splash-loader">
             <span /><span /><span />
           </div>
@@ -776,9 +776,9 @@ export function App() {
 
   if (!bootstrap) {
     return <div className="splash-screen"><div className="splash-card">
-      <img className="splash-logo" src="/branding/tuyan-icon.png" alt="图言" />
-      <h1 className="splash-title">图言暂时无法连接</h1>
-      <p role="alert">{error || "启动信息未加载，请确认图言后台已启动。"}</p>
+      <img className="splash-logo" src="/branding/app-icon.png" alt="工作台" />
+      <h1 className="splash-title">工作台暂时无法连接</h1>
+      <p role="alert">{error || "启动信息未加载，请确认工作台后台已启动。"}</p>
       <button onClick={() => {
         setLoading(true);
         setError("");
@@ -795,7 +795,7 @@ export function App() {
     <div className="app-shell-v2">
       {/* ── 左侧导航 ── */}
       <nav className="nav-rail">
-        <div className="nav-rail__toolbar"><strong>图言</strong></div>
+        <div className="nav-rail__toolbar"><strong>工作台</strong></div>
         {/* 功能分组 */}
         <div className="nav-rail__groups">
           <p className="nav-rail__section-label">功能</p>

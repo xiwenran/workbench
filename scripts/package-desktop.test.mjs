@@ -5,13 +5,13 @@ import { macSigningOptions, protectedRuntimeCopyHook } from "./package-desktop.m
 import { desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 test("签名忽略官方引擎完整目录，仍签Electron宿主与Framework helpers", () => {
-  const app = path.resolve(".tmp/图言.app");
+  const app = path.resolve(".tmp/工作台.app");
   const options = macSigningOptions(app);
   const ignore = options.ignore[0];
   for (const relative of ["bin/codex", "bin/codex-code-mode-host", "codex-resources/voice/lib/libffi.8.dylib", "codex-path/rg"]) {
     assert.equal(ignore(path.join(app, "Contents/Resources/app/resources/vendor/codex/darwin-arm64", relative)), true);
   }
-  for (const relative of ["", "Contents/MacOS/Tuyan", "Contents/Frameworks/Electron Framework.framework", "Contents/Frameworks/图言 Helper.app"]) {
+  for (const relative of ["", "Contents/MacOS/Tuyan", "Contents/Frameworks/Electron Framework.framework", "Contents/Frameworks/工作台 Helper.app"]) {
     assert.equal(ignore(path.join(app, relative)), false);
   }
   assert.equal(options.identity, "-");
@@ -36,7 +36,7 @@ import { FuseV1Options } from "@electron/fuses";
 import { validateArchiveEntries, validatePlistIntegrity } from "./check-protected.mjs";
 
 test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
-  const app = path.resolve(".tmp/图言.app");
+  const app = path.resolve(".tmp/工作台.app");
   const ignore = macSigningOptions(app).ignore[0];
   assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/vendor/codex/darwin-arm64/bin/codex")), true);
   assert.equal(ignore(path.join(app, "Contents/Resources/app.asar")), false);

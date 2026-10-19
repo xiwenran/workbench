@@ -119,7 +119,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
           {provider==='deepseek'?<span>DeepSeek API · 按量计费</span>:<><span>额度</span>{windows.length ? windows.map((period, index) => <span key={index}>{rateLimitPeriodLabel(period)}剩余 <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}</>}
         </div>
         <p>{contextLabel(runtime.usage)}</p>
-        {runtime.usage?.total && <p>会话累计 {runtime.usage.total.totalTokens.toLocaleString()} tokens。取自图言原生会话记录，与账号套餐额度分别统计。</p>}
+        {runtime.usage?.total && <p>会话累计 {runtime.usage.total.totalTokens.toLocaleString()} tokens。取自工作台原生会话记录，与账号套餐额度分别统计。</p>}
         {typeof runtime.usage?.last.inputTokens === "number" && typeof runtime.usage.last.outputTokens === "number" && <p>最近回合输入 {runtime.usage.last.inputTokens.toLocaleString()}{typeof runtime.usage.last.cachedInputTokens === "number" && `（其中缓存 ${runtime.usage.last.cachedInputTokens.toLocaleString()}）`} · 输出 {runtime.usage.last.outputTokens.toLocaleString()} tokens</p>}
         {runtime.usageError && <p role="status">本地用量：{runtime.usageError}</p>}
         <p>{runtime.compaction === "running" || runtime.compaction === "requested" ? "正在压缩上下文…" : runtime.compaction === "failed" ? "压缩未完成，可稍后重试。" : "整理后续任务所需的上下文，聊天记录保留。"}</p>

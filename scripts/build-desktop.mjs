@@ -72,7 +72,7 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
 
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "图言", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
+await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "工作台", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
 const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 };
 await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
 if (mode.protectedMode) {
@@ -96,4 +96,4 @@ if (mode.protectedMode) {
   const info = JSON.parse(await fs.readFile(infoPath, "utf8"));
   await fs.writeFile(infoPath, JSON.stringify({ ...info, protection: "phase1", runId: mode.runId, sourceCommit: frozenSource.commit, sourceTrackedFiles: frozenSource.trackedFiles }, null, 2));
 }
-console.log(`图言桌面资源已构建：${runtime}`);
+console.log(`工作台桌面资源已构建：${runtime}`);

@@ -7,7 +7,7 @@ import { WorkbenchService } from "./workbench-service.js";
 import { createProjectsRouter } from "../../../server/src/routes/projects.js";
 import type { PlanEntry } from "./zhifa-planning.js";
 
-test("图言传递显式北京时间，在 UTC 和纽约夏令时边界使用同一时间轴", { skip: !process.env.TUYAN_ZHIFA_PREPARATION_MODULE }, () => {
+test("工作台传递显式北京时间，在 UTC 和纽约夏令时边界使用同一时间轴", { skip: !process.env.TUYAN_ZHIFA_PREPARATION_MODULE }, () => {
   const script = `
     import { previewLocalPlan } from './packages/core/src/zhifa-planning.ts';
     const ids = ['00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002'];

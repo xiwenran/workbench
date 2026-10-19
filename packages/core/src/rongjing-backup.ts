@@ -45,7 +45,7 @@ export class RongjingBackupService {
   }
   async commit(input:RongjingRestoreCommitInput):Promise<RongjingRestoreResult>{
     if(input?.confirm!==true)throw new Error('请确认恢复预览中的变更');
-    if(input.otherInstancesClosed!==true)throw new Error('请先退出其它图言版本，并明确勾选已退出确认');
+    if(input.otherInstancesClosed!==true)throw new Error('请先退出其它工作台版本，并明确勾选已退出确认');
     if(this.busy())throw new Error('融景任务或预览仍在使用，请停止后恢复');
     const before=await this.prefs();const prepared=await this.action('backup-apply',{planId:input.planId,confirm:true,otherInstancesClosed:true,preferences:before});
     if(prepared.status==='rolled_back'||prepared.status==='recovery_required')return prepared;

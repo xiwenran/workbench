@@ -27,7 +27,7 @@ async function fixture() {
   });
   return { service, root, factsRoot, get settings() { return settings; }, get busy() { return busy; }, get invalidations() { return invalidations; }, activate: () => { active = true; }, failSettings: () => { failSettings = true; } };
 }
-test("图言迁移备份包含素材及共享事实，跨项目往返保留本机事实并关闭授权", async () => {
+test("工作台迁移备份包含素材及共享事实，跨项目往返保留本机事实并关闭授权", async () => {
   const source = await fixture(), target = await fixture();
   const backup = await source.service.export("source-project");
   assert.equal(backup.projectFiles["materials/1.png"], Buffer.from([0, 1, 128, 255]).toString("base64"));

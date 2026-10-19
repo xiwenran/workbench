@@ -25,12 +25,12 @@ async function request(method: string, action: string, body?: unknown): Promise<
   const response = await fetch(`/api/lark/${action}`, {
     method, credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  }).catch(() => { throw new LarkApiError("无法连接本地服务，请检查图言是否正在运行后重试。"); });
+  }).catch(() => { throw new LarkApiError("无法连接本地服务，请检查工作台是否正在运行后重试。"); });
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const code = typeof result === "object" && result !== null && "code" in result && typeof result.code === "string" ? result.code : undefined;
     throw new LarkApiError(response.status === 401 && code !== "AUTH_REQUIRED"
-      ? "本地图言连接已失效，请重新打开图言后重试。"
+      ? "本地工作台连接已失效，请重新打开工作台后重试。"
       : (code && errorMessages[code]) || "飞书连接操作失败，请刷新重试。", code);
   }
   return result;

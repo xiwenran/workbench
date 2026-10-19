@@ -9,7 +9,11 @@ interface SettingsStoreOptions {
   appDataDir: string;
 }
 
+/** 默认显示名；用户可在「设置 → 工作区」改成任意名称。 */
+export const DEFAULT_WORKSPACE_NAME = "西里的工作台";
+
 const DEFAULT_SETTINGS: AppSettings = {
+  workspaceName: DEFAULT_WORKSPACE_NAME,
   projectRoot: "",
   providers: [],
   imageProviders: [{ id: "image-provider-codex", kind: "codex-cli", label: "Codex 本机订阅", model: "" }],
@@ -29,6 +33,7 @@ export class SettingsStore {
       const raw = await fs.readFile(this.#settingsPath, "utf8");
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
       return {
+        workspaceName: parsed.workspaceName?.trim() || DEFAULT_WORKSPACE_NAME,
         projectRoot: parsed.projectRoot ?? DEFAULT_SETTINGS.projectRoot,
         providers: parsed.providers ?? DEFAULT_SETTINGS.providers,
         imageProviders: parsed.imageProviders ?? DEFAULT_SETTINGS.imageProviders,
@@ -50,6 +55,7 @@ export class SettingsStore {
 
   async save(input: AppSettings): Promise<AppSettings> {
     const settings: AppSettings = {
+      workspaceName: input.workspaceName?.trim() || DEFAULT_WORKSPACE_NAME,
       projectRoot: input.projectRoot, providers: input.providers, imageProviders: input.imageProviders,
       defaultImageProviderId: input.defaultImageProviderId, visualPresetPrefs: input.visualPresetPrefs,
       extensions: input.extensions, skillsRepoUrl: input.skillsRepoUrl, autoPublish: input.autoPublish,

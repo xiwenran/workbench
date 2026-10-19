@@ -4,7 +4,7 @@ import { conversationWorkflowContext } from "./conversation-workflow.js";
 test("六视觉入口自包含且版式示意不作为附件", () => {
   for (const tool of ["xhs", "infographic", "cover", "comic", "illustrator", "slides"]) {
     const context = conversationWorkflowContext({ kind: "visual", tool, title: tool });
-    assert.match(context.text, /图言/);
+    assert.match(context.text, /工作台/);
     assert.match(context.text, /原生图片能力/);
     assert.match(context.text, /内容密度：均衡。清楚展示主要信息/);
     assert.deepEqual(context.referenceFiles, []);

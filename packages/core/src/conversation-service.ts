@@ -282,15 +282,15 @@ const LARK_TOOL_SPECS: DynamicToolSpec[] = [
   { type: "function", name: "lark_common_targets", description: "读取本机保存的飞书常用目标引用，不读取云端正文、不发起外部请求。", inputSchema: EMPTY_ARGS }
 ];
 const TOOL_SPECS: DynamicToolSpec[] = [
-  { type: "function", name: "tuyan_list_contents", description: "列出当前图言项目中的正文与已生成内容。", inputSchema: EMPTY_ARGS },
-  { type: "function", name: "tuyan_project_artifacts", description: "列出当前图言项目的图片、幻灯片和文字工具产物。", inputSchema: EMPTY_ARGS },
-  { type: "function", name: "tuyan_generate_visual", description: "按图言已有视觉目录技能生成当前项目产物。只在用户要求生成时调用。", inputSchema: {
+  { type: "function", name: "tuyan_list_contents", description: "列出当前工作台项目中的正文与已生成内容。", inputSchema: EMPTY_ARGS },
+  { type: "function", name: "tuyan_project_artifacts", description: "列出当前工作台项目的图片、幻灯片和文字工具产物。", inputSchema: EMPTY_ARGS },
+  { type: "function", name: "tuyan_generate_visual", description: "按工作台已有视觉目录技能生成当前项目产物。只在用户要求生成时调用。", inputSchema: {
     type: "object", additionalProperties: false, required: ["skillName", "dimensions"],
     properties: { skillName: { type: "string" }, dimensions: { type: "object", additionalProperties: { type: "string" } },
       aspectRatio: { type: "string" }, articleContext: { type: "string" }, extraRequirements: { type: "string" },
       sourceMode: { type: "string", enum: ["project", "paste"] } }
   } },
-  { type: "function", name: "tuyan_generate_image", description: "用图言当前出图服务给当前项目生成图片。只在用户要求生成时调用。", inputSchema: {
+  { type: "function", name: "tuyan_generate_image", description: "用工作台当前出图服务给当前项目生成图片。只在用户要求生成时调用。", inputSchema: {
     type: "object", additionalProperties: false, required: ["prompt", "count", "aspectRatio"],
     properties: { prompt: { type: "string" }, count: { type: "integer", minimum: 1, maximum: 4 },
       aspectRatio: { type: "string", enum: ["1:1", "3:2", "2:3"] } }
@@ -640,7 +640,7 @@ export class ConversationService {
   async realtime(threadId: string, action: "start" | "stop", sdp?: string) {
     await this.#loadLinks();
     if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务不能独立启动语音回合");
-    if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation) throw new Error("语音会话只供图言普通会话使用");
+    if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation) throw new Error("语音会话只供工作台普通会话使用");
     const page = await this.readPage(threadId);
     const home = await fs.realpath(this.options.managedCodexHome);
     const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
@@ -680,14 +680,14 @@ export class ConversationService {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("会话操作参数无效");
     const params = nativeParams(action, input, threadId);
     const mutates = !/\/(?:list|get|read|installed|search)$/.test(action.method);
-    if (mutates && !this.options.managedCodexHome) throw new Error("此管理操作仅供图言独立引擎使用，不修改本机其他 Codex 数据");
+    if (mutates && !this.options.managedCodexHome) throw new Error("此管理操作仅供工作台独立引擎使用，不修改本机其他 Codex 数据");
     if (actionId === "apps-read") params.includeTools = true;
     if (actionId === "plugins" || actionId === "plugins-refresh") params.marketplaceKinds = ["local"];
     // 原生 Plugin_* 编号会直接走账户级卸载，不能交给本地插件操作。
     if (actionId === "plugin-uninstall") {
-      if (!/^[^@\s]+@[^@\s]+$/.test(String(params.pluginId))) throw new Error("只支持图言本地插件编号，不修改账户共享插件");
+      if (!/^[^@\s]+@[^@\s]+$/.test(String(params.pluginId))) throw new Error("只支持工作台本地插件编号，不修改账户共享插件");
       const installed = await this.client.request<{ marketplaces: Array<{ path?: string | null; plugins: Array<{ id: string; installed: boolean; remotePluginId?: string | null }> }> }>("plugin/installed", {});
-      if (!installed.marketplaces.some((marketplace) => marketplace.path && marketplace.plugins.some((plugin) => plugin.id === params.pluginId && plugin.installed && !plugin.remotePluginId))) throw new Error("所选编号不是图言已安装的本地插件");
+      if (!installed.marketplaces.some((marketplace) => marketplace.path && marketplace.plugins.some((plugin) => plugin.id === params.pluginId && plugin.installed && !plugin.remotePluginId))) throw new Error("所选编号不是工作台已安装的本地插件");
     }
     if (actionId === "plugins-refresh") params.forceRefetch = true;
     if (actionId === "goal-pause") params.status = "paused";
@@ -716,7 +716,7 @@ export class ConversationService {
       if (mutates && this.options.managedCodexHome) {
         const home = await fs.realpath(this.options.managedCodexHome);
         const file = typeof current.thread.path === "string" ? await fs.realpath(current.thread.path) : "";
-        if (!file.startsWith(home + path.sep)) throw new Error("只能管理图言独立引擎中的原生记录");
+        if (!file.startsWith(home + path.sep)) throw new Error("只能管理工作台独立引擎中的原生记录");
       }
     }
     if (actionId === "fork") {
@@ -754,7 +754,7 @@ export class ConversationService {
     if (this.options.managedCodexHome) {
       const home = await fs.realpath(this.options.managedCodexHome);
       const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
-      if (!file.startsWith(home + path.sep)) throw new Error("只能审查图言原生会话");
+      if (!file.startsWith(home + path.sep)) throw new Error("只能审查工作台原生会话");
     }
     if (!this.#loadedThreads.has(threadId)) {
       const link = this.#links.get(threadId);
@@ -802,7 +802,7 @@ export class ConversationService {
         if (this.#links.get(snapshot.source.threadId)?.preparation) throw new SourceCodexSessionError("只读准备会话不能通过来源导入丢弃限制", 409);
         const existing = [...this.#links.values()].find((link) => link.source?.threadId === snapshot.source.threadId &&
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
-        if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从图言会话列表继续", 409);
+        if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从工作台会话列表继续", 409);
         const echo = await this.options.echoRulePackages?.instructionsForNew();
         const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, cwd) : this.options.echoHooks?.configForNew(cwd));
         const response = await this.client.request<{ thread: CodexThread }>("thread/fork", {
@@ -820,7 +820,7 @@ export class ConversationService {
             thread.forkedFromId !== snapshot.source.threadId || thread.cwd !== cwd || !targetPath.startsWith(path.join(home, "sessions") + path.sep) ||
             !path.basename(targetPath).endsWith(`${thread.id}.jsonl`) || !(await fs.lstat(targetPath)).isFile() ||
             this.#links.has(thread.id)) {
-          throw new SourceCodexSessionError("新会话返回信息不匹配；请检查图言会话列表，不要自动重复导入", 409);
+          throw new SourceCodexSessionError("新会话返回信息不匹配；请检查工作台会话列表，不要自动重复导入", 409);
         }
         const importedAt = new Date().toISOString();
         const link: ConversationLink = { threadId: thread.id, provider, cwd, createdAt: importedAt,
@@ -1189,17 +1189,17 @@ export class ConversationService {
   }
 
   async readUsage(threadId: string): Promise<ConversationUsageSnapshot> {
-    if (!this.options.managedCodexHome || this.options.namespace !== "codex-managed") throw new Error("本地用量仅支持图言独立引擎");
+    if (!this.options.managedCodexHome || this.options.namespace !== "codex-managed") throw new Error("本地用量仅支持工作台独立引擎");
     await this.#loadLinks();
     const link = this.#links.get(threadId);
-    if (!link) throw new Error("会话未登记在图言，拒绝读取其他客户端用量");
+    if (!link) throw new Error("会话未登记在工作台，拒绝读取其他客户端用量");
     const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
-    if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("用量会话与图言绑定不一致");
+    if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("用量会话与工作台绑定不一致");
     return readConversationUsage(this.options.managedCodexHome, thread);
   }
 
   async readSyncAudit(threadId: string) {
-    await this.#loadLinks(); if (!this.#links.has(threadId)) throw new Error("会话未登记在图言，拒绝读取其他会话审计");
+    await this.#loadLinks(); if (!this.#links.has(threadId)) throw new Error("会话未登记在工作台，拒绝读取其他会话审计");
     if (!this.#syncAudit) throw new Error("当前入口没有同步审计服务");
     return this.#syncAudit.read(threadId);
   }
@@ -1388,7 +1388,7 @@ export class ConversationService {
     status: string; text: string; artifacts: Array<{ path: string; kind: "image" | "file" }>;
     images: Array<{ bytes: Buffer; contentType: string }>;
   }> {
-    if (this.#disposed || this.options.namespace !== "codex-managed") throw new Error("微信只支持图言独立内置会话");
+    if (this.#disposed || this.options.namespace !== "codex-managed") throw new Error("微信只支持工作台独立内置会话");
     await this.#loadLinks();
     const link = this.#links.get(threadId);
     if (!link || link.threadId !== threadId || !turnId) throw new Error("微信会话关联无效");
@@ -1421,7 +1421,7 @@ export class ConversationService {
     const imageHashes = new Set(images.map(image => createHash("sha256").update(image.bytes).digest("hex")));
     for (const candidate of candidates) {
       const actual = await fs.realpath(candidate);
-      if (actual !== candidate || !roots.some(root => actual.startsWith(root + path.sep)) || !(await fs.stat(actual)).isFile()) throw new Error("微信结果附件不属于当前图言会话或内容项目");
+      if (actual !== candidate || !roots.some(root => actual.startsWith(root + path.sep)) || !(await fs.stat(actual)).isFile()) throw new Error("微信结果附件不属于当前工作台会话或内容项目");
       if (/\.(png|jpe?g|webp|gif)$/i.test(actual)) {
         const mediaId = `wechat-export-${createHash("sha256").update(actual).digest("hex")}`;
         this.#registerMedia(threadId, { id: mediaId, savedPath: actual }, link.cwd);
@@ -1677,7 +1677,7 @@ export class ConversationService {
   }
   async queue(threadId: string, expectedTurnId: string, input: ConversationTurnInput) {
     if (!expectedTurnId || typeof input?.text !== "string" || !input.text.trim()) throw new Error("请填写下一轮消息并确认当前回合");
-    if (this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("当前回合已变化或不属于图言，请重新确认后发送");
+    if (this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("当前回合已变化或不属于工作台，请重新确认后发送");
     if (!this.#turnMetadata.has(threadId)) {
       const page = await this.readPage(threadId);
       if (page.turns.at(-1)?.id !== expectedTurnId || page.turns.at(-1)?.status !== "inProgress") throw new Error("当前回合已变化，请重新确认后发送");
@@ -1939,7 +1939,7 @@ export class ConversationService {
       if (typeof threadId !== "string" || !threadId || threadId.length > 256) throw new Error("依赖检查的会话标识无效");
       await this.#loadLinks(); const link = this.#links.get(threadId);
       if (!link || link.cwd !== cwd) snapshot = { state: "unverified", reason: "会话未登记在当前工作目录，未读取会话工具状态" };
-      else if (!this.#canWriteSkillConfig()) snapshot = { state: "unverified", reason: "会话工具状态核对仅支持图言独立引擎" };
+      else if (!this.#canWriteSkillConfig()) snapshot = { state: "unverified", reason: "会话工具状态核对仅支持工作台独立引擎" };
       else {
         const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
         if (thread.id !== threadId || thread.cwd !== link.cwd) throw new Error("依赖检查会话与原生目录不一致");
@@ -1969,7 +1969,7 @@ export class ConversationService {
         typeof input.path !== "string" || !path.isAbsolute(input.path) || typeof input.enabled !== "boolean") {
       throw new InvalidSkillConfigError("技能启停需要绝对工作目录、原生技能绝对路径与布尔启用状态");
     }
-    if (!this.#canWriteSkillConfig()) throw new SkillConfigReadOnlyError("当前连接仅支持读取技能；启停需要图言内置引擎");
+    if (!this.#canWriteSkillConfig()) throw new SkillConfigReadOnlyError("当前连接仅支持读取技能；启停需要工作台内置引擎");
     if (this.#skillConfigBusy) throw new SkillConfigVerificationError("正在更新技能状态，请稍后重试");
     this.#skillConfigBusy = true;
     try {
@@ -2057,7 +2057,7 @@ export class ConversationService {
     await this.#loadLinks();
     const preparationLink = this.#links.get(threadId);
     const preparation = preparationLink?.preparation;
-    if (preparationLink?.hostTask) throw new Error("宿主执行末端没有图言业务或派发工具入口");
+    if (preparationLink?.hostTask) throw new Error("宿主执行末端没有工作台业务或派发工具入口");
     if (preparation) {
       if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
       await this.#validatePreparation(preparation, preparationLink!.cwd);
@@ -2095,12 +2095,12 @@ export class ConversationService {
       if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
       return { summary: "知识库读取结果", artifactPaths: [], ...result };
     }
-    if (!(PROJECT_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error(`图言工具不存在：${tool}`);
+    if (!(PROJECT_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error(`工作台工具不存在：${tool}`);
     await this.#loadLinks();
     const link = this.#links.get(threadId);
-    if (!link?.projectId) throw new Error("此会话未关联图言项目，请先选择项目再使用图言工具");
+    if (!link?.projectId) throw new Error("此会话未关联工作台项目，请先选择项目再使用工作台工具");
     const workbench = this.#workbench;
-    if (!workbench) throw new Error("图言工作台服务不可用");
+    if (!workbench) throw new Error("工作台服务不可用");
     const project = await workbench.getProject(link.projectId);
 
     if (tool === "tuyan_list_contents") {
@@ -2174,7 +2174,7 @@ export class ConversationService {
     for (const candidate of paths) {
       const actual = await fs.realpath(candidate);
       const relative = path.relative(projectRoot, actual);
-      if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("产物路径不属于当前图言项目");
+      if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("产物路径不属于当前工作台项目");
     }
     link.artifactPaths = [...new Set([...(link.artifactPaths ?? []), ...paths])];
     await this.#saveLinks();

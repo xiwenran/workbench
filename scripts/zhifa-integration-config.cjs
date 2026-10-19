@@ -2,8 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 let state;
-function configure(value) { if (!value.publishFactsRoot || !path.isAbsolute(value.publishFactsRoot)) throw new Error('图言共享发布事实目录尚未初始化'); state = value; }
-function ready() { if (!state) throw new Error('图言知发运行目录尚未初始化'); return state; }
+function configure(value) { if (!value.publishFactsRoot || !path.isAbsolute(value.publishFactsRoot)) throw new Error('工作台共享发布事实目录尚未初始化'); state = value; }
+function ready() { if (!state) throw new Error('工作台知发运行目录尚未初始化'); return state; }
 function getRuntimePaths() {
   const root = ready().root;
   const facts = ready().publishFactsRoot;
@@ -27,13 +27,13 @@ function save(name, data, root = ready().root) {
 function readFact(name) { const value = read(name, {}, ready().publishFactsRoot); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('共享发布事实格式无效，已停止发布'); return value; }
 function loadConfig() { return ready().config; }
 function saveConfig(config) {
-  // 原服务自动映射仅保留映射结果；配置和凭据仍由图言安全服务提供。
+  // 原服务自动映射仅保留映射结果；配置和凭据仍由工作台安全服务提供。
   ready().config = config;
   save('account-mappings', { accountMapping: config.accountMapping || {}, yixiaoerAccountCache: config.yixiaoerAccountCache || {} });
 }
 function readPlatformDefaultAuthorization(platform) {
   const list = read('authorization', {})[platform] || [];
-  return { allowed: list.length > 0, accounts: new Set(list), accountsPath: '图言账号授权', reason: list.length ? '' : '尚未明确授权账号' };
+  return { allowed: list.length > 0, accounts: new Set(list), accountsPath: '工作台账号授权', reason: list.length ? '' : '尚未明确授权账号' };
 }
 module.exports = {
   configure, read, save, loadConfig, saveConfig, getRuntimePaths,

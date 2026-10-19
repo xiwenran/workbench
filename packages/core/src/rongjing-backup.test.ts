@@ -33,7 +33,7 @@ test('确认恢复前必须明确确认且空闲，偏好写失败时只请求�
   });
   service.setPreferences({read:async()=>before,apply:async()=>{throw new Error('隔离偏好写入失败');}});
   await assert.rejects(service.commit({planId:'fixture',confirm:false,otherInstancesClosed:false}),/确认/);assert.deepEqual(calls,[]);
-  await assert.rejects(service.commit({planId:'fixture',confirm:true,otherInstancesClosed:false}),/退出其它图言/);assert.deepEqual(calls,[]);
+  await assert.rejects(service.commit({planId:'fixture',confirm:true,otherInstancesClosed:false}),/退出其它工作台/);assert.deepEqual(calls,[]);
   busy=true;await assert.rejects(service.commit({planId:'fixture',confirm:true,otherInstancesClosed:true}),/仍在使用/);assert.deepEqual(calls,[]);
   busy=false;assert.equal((await service.commit({planId:'fixture',confirm:true,otherInstancesClosed:true})).status,'rolled_back');assert.deepEqual(calls,['backup-apply','backup-rollback']);
 });

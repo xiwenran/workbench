@@ -102,11 +102,11 @@ export function ConversationNativePanel({ threadId, initialAction = "rename", on
         {typeof row.runtimeStatus === "string" && <p>{({ connected: "已连接", connecting: "正在连接", disconnected: "未连接", failed: "连接失败" } as Record<string, string>)[row.runtimeStatus] ?? "连接状态待确认"}</p>}
         {Boolean(row.toolsError) && <p role="alert">工具读取失败，请刷新或检查连接设置。</p>}
         {typeof row.enabled === "boolean" && <p>{row.enabled ? "已启用" : "已停用"}</p>}
-        {action?.group === "插件" && pluginFields(row) ? <><p>{row.installed === true ? "已安装" : "未安装"} · 图言本地来源</p>
+        {action?.group === "插件" && pluginFields(row) ? <><p>{row.installed === true ? "已安装" : "未安装"} · 工作台本地来源</p>
           <button disabled={busy} onClick={() => selectPlugin(row, "plugin-read")}>查看插件说明</button>
           {row.installed === true ? <button disabled={busy} onClick={() => { setSelected("plugin-uninstall"); setFields({ pluginId: String(row.id) }); setResult(null); setError(""); }}>卸载</button> : <button disabled={busy} onClick={() => selectPlugin(row, "plugin-install")}>安装此插件</button>}</>
           : action?.group === "插件" && row.source && typeof row.source === "object" && typeof row.id === "string" && typeof row.name === "string"
-            ? <small>仅支持图言本地插件，请从本地目录选择。</small>
+            ? <small>仅支持工作台本地插件，请从本地目录选择。</small>
             : action?.fields?.some(field => field.key !== "cursor") && <button disabled={busy} onClick={() => setFields((old) => ({ ...old, ...Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string")), ...(typeof row.name === "string" ? { pluginName: row.name } : {}), ...(typeof row.id === "string" ? { sectionId: row.id, pluginId: row.id, appIds: row.id } : {}) }))}>选择</button>}
         {typeof row.installUrl === "string" && /^https:\/\//.test(row.installUrl) && <a href={row.installUrl} target="_blank" rel="noreferrer">连接此应用</a>}
       </article>)}

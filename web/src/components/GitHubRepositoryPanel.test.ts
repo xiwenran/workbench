@@ -34,7 +34,7 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
     await act(async () => root.render(React.createElement(GitHubRepositoryPanel)));
     assert.deepEqual(calls, ["status", "mappings"]); assert.equal(button("保存关联").disabled, true);
     assert.match(host.textContent!, /准备就绪/); assert.match(host.textContent!, /不上传或备份文件/);
-    assert.doesNotMatch(host.textContent!, /尚无图言备份记录|项目文件尚未上传/);
+    assert.doesNotMatch(host.textContent!, /尚无工作台备份记录|项目文件尚未上传/);
     await act(async () => button("查看仓库").click());
     assert.match(host.textContent!, /未填写描述/); assert.match(host.textContent!, /私有仓库/); assert.ok(button("继续加载"));
     await act(async () => button("继续加载").click());
@@ -46,7 +46,7 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
     assert.match(host.querySelector('[aria-label="本地项目仓库关联"]')!.textContent!, /项目一/);
     assert.doesNotMatch(host.textContent!, /\/fixture\/project/);
     assert.match(host.textContent!, /项目与仓库已关联/);
-    assert.doesNotMatch(host.textContent!, /尚无图言备份记录|项目文件尚未上传/);
+    assert.doesNotMatch(host.textContent!, /尚无工作台备份记录|项目文件尚未上传/);
     fail = true; await act(async () => button("刷新仓库").click());
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /先在本机登录/);
     assert.equal(host.querySelector('[aria-label="GitHub 仓库列表"]'), null); assert.equal(button("保存关联").disabled, true);

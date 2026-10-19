@@ -22,7 +22,7 @@ test("本地连接失效、GitHub 未登录与网络失败分别提示", async (
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async () => new Response("{}", { status: 401 });
-    await assert.rejects(githubApi.repositories(), (cause: unknown) => cause instanceof GitHubApiError && cause.code !== "AUTH_REQUIRED" && /本地图言连接已失效.*重新打开图言/.test(cause.message));
+    await assert.rejects(githubApi.repositories(), (cause: unknown) => cause instanceof GitHubApiError && cause.code !== "AUTH_REQUIRED" && /本地工作台连接已失效.*重新打开工作台/.test(cause.message));
     globalThis.fetch = async () => new Response(JSON.stringify({ error: "authentication required", code: "AUTH_REQUIRED" }), { status: 401 });
     await assert.rejects(githubApi.repositories(), (cause: unknown) => cause instanceof GitHubApiError && cause.code === "AUTH_REQUIRED" && /先在本机登录/.test(cause.message));
     globalThis.fetch = async () => new Response(JSON.stringify({ error: "request failed", code: "GITHUB_NETWORK_ERROR" }), { status: 502 });

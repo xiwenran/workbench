@@ -63,6 +63,20 @@ export function SettingsEditor(props: {
           <h4>软件会自动使用你电脑上已有的工具</h4>
           <p className="muted">确认项目保存位置后，软件会自动检查电脑准备情况。</p>
           <label className="field-label wide">
+            工作台名称
+            <input
+              value={props.settingsDraft.workspaceName ?? ""}
+              onChange={(event) =>
+                props.onSettingsChange((current) => ({
+                  ...current,
+                  workspaceName: event.target.value
+                }))
+              }
+              placeholder="西里的工作台"
+            />
+          </label>
+          <p className="muted">这个名称显示在主页上，留空会用「工作台」。</p>
+          <label className="field-label wide">
             项目保存位置
             <div className="field-with-action">
               <input
@@ -82,9 +96,9 @@ export function SettingsEditor(props: {
           </label>
           <p className="muted">建议选择常用文件夹，例如「文稿」，或专门新建一个文件夹。</p>
           <section className="settings-service-card"><h4>需要处理的问题</h4>
-            {!props.bootstrap ? <p>准备情况尚未读取，请重新打开图言。</p> : <>
-              {!props.bootstrap.environment.tools.node.installed && <p role="alert">运行组件尚未准备，请重新安装图言。</p>}
-              {!props.bootstrap.environment.tools.chrome.installed && <p role="alert">网页读取需要浏览器，请安装 Chrome 后重新打开图言。</p>}
+            {!props.bootstrap ? <p>准备情况尚未读取，请重新打开工作台。</p> : <>
+              {!props.bootstrap.environment.tools.node.installed && <p role="alert">运行组件尚未准备，请重新安装工作台。</p>}
+              {!props.bootstrap.environment.tools.chrome.installed && <p role="alert">网页读取需要浏览器，请安装 Chrome 后重新打开工作台。</p>}
               {props.bootstrap.environment.tools.node.installed && props.bootstrap.environment.tools.chrome.installed && <details><summary>查看准备状态</summary><p>当前运行组件与浏览器已准备。</p></details>}
             </>}
           </section>

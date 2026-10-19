@@ -1313,7 +1313,7 @@ export class WorkbenchService {
     const background = await confinedFile(directory, path.join(directory, input.backgroundId));
     const dimensions = imageDimensions(await fs.readFile(background));
     if (!Array.isArray(input.points) || input.points.length !== 4 || input.points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[0]! < 0 || p[1]! < 0 || p[0]! >= dimensions.width || p[1]! >= dimensions.height)) throw new Error("请依次标记图片内的四个角");
-    return this.#rongjing.run("create-template", ["--bg", background, "--name", input.name.trim(), "--category", "图言", "--template-type", input.templateType, "--points", JSON.stringify(input.points)], signal);
+    return this.#rongjing.run("create-template", ["--bg", background, "--name", input.name.trim(), "--category", "工作台", "--template-type", input.templateType, "--points", JSON.stringify(input.points)], signal);
   }
 
   async composeRongjingImage(projectId: string, input: { artifactId: string; imageIndex: number; templateKey: string }, signal?: AbortSignal) {

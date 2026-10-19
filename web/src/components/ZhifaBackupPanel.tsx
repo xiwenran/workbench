@@ -49,7 +49,7 @@ export function ZhifaBackupPanel({ projectId, onRestored }: { projectId?: string
     {plan && <WorkbenchModal label="恢复知发迁移备份" onClose={() => { if (!busy) setPlan(undefined); }}>
       <p>项目文件 {plan.view.files} 份，其中素材 {plan.view.media} 份；共享发布事实 {plan.view.facts} 份。</p>
       {plan.view.warnings.map(warning => <p key={warning}>{warning}</p>)}
-      <label className="zf-check"><input type="checkbox" checked={closed} disabled={busy} onChange={event => setClosed(event.target.checked)} />已退出其他图言版本</label>
+      <label className="zf-check"><input type="checkbox" checked={closed} disabled={busy} onChange={event => setClosed(event.target.checked)} />已退出其他工作台版本</label>
       <button type="button" className="zf-primary" disabled={busy || !closed || plan.projectId !== projectId || plan.view.expiresAt <= Date.now()} onClick={() => void restore()}>确认恢复知发迁移备份</button>
     </WorkbenchModal>}
   </section>;

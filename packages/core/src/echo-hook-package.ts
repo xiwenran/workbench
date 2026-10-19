@@ -246,9 +246,9 @@ export class EchoHookPackageManager {
       { id: "self-claim", label: "执行派发判定", state: "pending", reason: "须核对现行业务规则" },
       { id: "capture", label: "知识捕获路由", state: "pending", reason: "原生工具匹配未验证" },
       { id: "zhifa", label: "知发流程提醒", state: "pending", reason: "旧业务规则须单独裁决" },
-      { id: "sync", label: "规则与知识库同步审计", state: "pending", reason: "图言已接入收尾、矩阵、映射配置与工程来源核对；原全量工程检查尚未迁移" },
-      { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "图言原生会话用量已接入；原终端共享队列保持隔离" },
-      { id: "token-status", label: "第三方状态栏", state: "pending", reason: "图言用量与官方额度分别展示；原终端状态栏未迁入" }
+      { id: "sync", label: "规则与知识库同步审计", state: "pending", reason: "工作台已接入收尾、矩阵、映射配置与工程来源核对；原全量工程检查尚未迁移" },
+      { id: "token-inline", label: "第三方用量记录", state: "pending", reason: "工作台原生会话用量已接入；原终端共享队列保持隔离" },
+      { id: "token-status", label: "第三方状态栏", state: "pending", reason: "工作台用量与官方额度分别展示；原终端状态栏未迁入" }
     ].filter(check => check.state === "current" || !current.has(check.id)) as EchoHookPackageStatus["checks"] };
   }
   /** 仅核对固定来源字节，不导入、不换版本、不执行来源脚本。 */
@@ -366,7 +366,7 @@ export class EchoHookPackageManager {
     await atomic(target, Buffer.from(JSON.stringify(tree, null, 2)), original);
   }
   #verifyOwned(tree: any, settings: Settings) {
-    for (const owned of settings.owned) if (hash(JSON.stringify(tree.hooks?.[owned.event]?.[owned.index]) ?? "") !== owned.definitionSha256) throw new Error("图言注册位置被外部修改，存在冲突");
+    for (const owned of settings.owned) if (hash(JSON.stringify(tree.hooks?.[owned.event]?.[owned.index]) ?? "") !== owned.definitionSha256) throw new Error("工作台注册位置被外部修改，存在冲突");
   }
   setEnabled(enabled: boolean): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
     const settings = await this.#settings();
@@ -417,7 +417,7 @@ export class EchoHookPackageManager {
     if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
     if (!settings.enabled || !settings.selectedSha256) return this.configForBinding(undefined, cwd);
-    if (!this.#providerAdapter || this.#providerAdapter.selected !== settings.selectedSha256) throw new Error('任务检查适配尚未准备，请重新打开图言。');
+    if (!this.#providerAdapter || this.#providerAdapter.selected !== settings.selectedSha256) throw new Error('任务检查适配尚未准备，请重新打开工作台。');
     return this.configForBinding(this.#providerAdapter.binding, cwd);
   }
   async validateBinding(binding: EchoHookBinding, cwd: string): Promise<void> {

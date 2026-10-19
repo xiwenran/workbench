@@ -23,9 +23,9 @@ export interface EchoRuleSourceCheck { sourcePath: string; sha256: string; bytes
 export interface EchoRuleSynchronization { consistent: boolean; codexSha256: string; claudeSha256: string; commonKernelSha256: string }
 export class EchoRulePackageError extends Error {}
 const MAX_BYTES = 256 * 1024;
-const PREFIX = "图言运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表图言能力；项目 AGENTS 仍由引擎原生读取。\n\n";
-const CODEX_RULES_PREFIX = "以下为固定版本的完整 Echo Codex 规则，包括通用核与 Codex 端机制层。图言使用独立内置引擎与会话目录；项目 AGENTS 仍由引擎原生读取。\n\n";
-const CODEX_RULES_ENVIRONMENT = `\n\n# 图言执行环境说明（适配版本 2）
+const PREFIX = "工作台运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表工作台能力；项目 AGENTS 仍由引擎原生读取。\n\n";
+const CODEX_RULES_PREFIX = "以下为固定版本的完整 Echo Codex 规则，包括通用核与 Codex 端机制层。工作台使用独立内置引擎与会话目录；项目 AGENTS 仍由引擎原生读取。\n\n";
+const CODEX_RULES_ENVIRONMENT = `\n\n# 工作台执行环境说明（适配版本 2）
 
 以上规则条文完整保留，执行时依据当前引擎实际公布的工具与已加载 Skill。命令、文件操作、任务内子代理使用本会话真实工具；Codex 桌面 UI、独立桌面任务及跨端桥工具只有在本会话实际提供时才可调用。缺失工具或依赖时明确说明，不虚构调用、不把任务内子代理冒充独立桌面任务。
 
@@ -33,7 +33,7 @@ const CODEX_RULES_ENVIRONMENT = `\n\n# 图言执行环境说明（适配版本 2
 
 Obsidian 写入由用户在消息中明确提出。按原捕获流程确定分类、关联、目标与预览，取得相应授权后执行受控写入并读回；不因普通回复、项目变化或收尾自动写入。已有同范围授权按原规则持续有效。
 
-电脑 Codex 会话、插件和运行状态与图言隔离；只有用户主动导入的副本进入图言。微信桥只有实际连接并绑定当前图言会话后才构成入口，未连接时不得声称可收发。额度与本地用量分别依据真实来源。
+电脑 Codex 会话、插件和运行状态与工作台隔离；只有用户主动导入的副本进入工作台。微信桥只有实际连接并绑定当前工作台会话后才构成入口，未连接时不得声称可收发。额度与本地用量分别依据真实来源。
 
 操作检查以实际绑定的 Hook 包与本次触发结果为准；审计、提醒、注册和配置不等于机械拦截。安全边界、范围核对与最终验收仍须按规则执行。
 `;

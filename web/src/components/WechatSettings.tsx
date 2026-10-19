@@ -73,14 +73,14 @@ export function WechatSettings() {
     {error && <p role="alert">{error}</p>}
     {status?.error && <p role="alert">{status.error}</p>}
     <section className="studio-settings-ai-block wechat-settings__card">
-    <div className="studio-settings-ai-block__head"><h4>微信账号</h4><p className="muted">绑定微信，在微信中继续图言会话。</p></div>
+    <div className="studio-settings-ai-block__head"><h4>微信账号</h4><p className="muted">绑定微信，在微信中继续工作台会话。</p></div>
     <dl className="echo-rule-panel__metadata">
       <dt>账号绑定</dt><dd>{status?.loggedIn ? "已绑定" : "尚未绑定"}</dd>
       <dt>会话连接</dt><dd>{status?.connected ? "已连接" : status?.connecting ? "正在连接" : "未连接"}</dd>
       <dt>任务状态</dt><dd>{status?.awaitingApproval ? "等待确认" : status?.busy ? "正在处理" : "空闲"}</dd>
       <dt>待发送消息</dt><dd>{status?.queued ?? 0} 条</dd>
     </dl>
-    {!available && <p className="muted">{status ? "需要图言桌面版的内置通信服务。" : "正在读取微信状态…"}</p>}
+    {!available && <p className="muted">{status ? "需要工作台桌面版的内置通信服务。" : "正在读取微信状态…"}</p>}
     <div className="echo-rule-panel__actions wechat-settings__actions">
       <button type="button" className="primary-button" disabled={!available || busy || status?.connected || status?.connecting} onClick={() => void run(wechatApi.login)}>{status?.loggedIn ? "重新绑定微信" : "扫码绑定微信"}</button>
       <button type="button" className="ghost-button" disabled={!available || busy} onClick={() => void run(async () => {
@@ -90,19 +90,19 @@ export function WechatSettings() {
       })}>刷新状态</button>
     </div>
     {qrImage && <div className="wechat-settings__qr">
-      <img src={qrImage} alt="图言微信绑定二维码" width="240" height="240" />
+      <img src={qrImage} alt="工作台微信绑定二维码" width="240" height="240" />
       <p role="status">{loginLabels[status?.loginStatus ?? "wait"] ?? "等待扫码状态"}</p>
     </div>}
     {!qrImage && status?.loginStatus === "expired" && <p role="status">{loginLabels.expired}</p>}
     </section>
     <section className="studio-settings-ai-block wechat-settings__card">
-    <div className="studio-settings-ai-block__head"><h4>图言会话</h4><p className="muted">选择会话，连接后发送消息即可继续任务。</p></div>
+    <div className="studio-settings-ai-block__head"><h4>工作台会话</h4><p className="muted">选择会话，连接后发送消息即可继续任务。</p></div>
     <div className="wechat-settings__conversation-field"><span>连接会话</span>
-      <WorkbenchSelect label="微信使用的图言会话" value={threadId} disabled={busy || status?.connected || status?.connecting} onChange={setThreadId}
-        options={[{ value: "", label: "选择图言会话" }, ...threads.map(thread => ({ value: thread.id, label: sessionTitle(thread) }))]} />
+      <WorkbenchSelect label="微信使用的工作台会话" value={threadId} disabled={busy || status?.connected || status?.connecting} onChange={setThreadId}
+        options={[{ value: "", label: "选择工作台会话" }, ...threads.map(thread => ({ value: thread.id, label: sessionTitle(thread) }))]} />
     </div>
     <div className="echo-rule-panel__actions wechat-settings__actions">
-      <button type="button" className="primary-button" disabled={!available || busy || !status?.loggedIn || !threadId || status.connected || status.connecting} onClick={() => void run(() => wechatApi.connect(threadId))}>连接图言会话</button>
+      <button type="button" className="primary-button" disabled={!available || busy || !status?.loggedIn || !threadId || status.connected || status.connecting} onClick={() => void run(() => wechatApi.connect(threadId))}>连接工作台会话</button>
       <button type="button" className="ghost-button" disabled={busy || !(status?.connected || status?.connecting)} onClick={() => void run(wechatApi.disconnect)}>断开连接</button>
       {!!status?.queued && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(wechatApi.cancelPending)}>取消待发送消息</button>}
     </div>

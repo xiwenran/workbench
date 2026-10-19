@@ -12,7 +12,7 @@ test("四种认证状态与权限保留，连接页不依赖目标登记，读�
   let status: LarkStatus = { toolAvailable: false, version: null, userAuthState: "unknown", scopes: [], error: "未找到连接工具" };
   const data: LarkTargets = { targets: [{ id: "existing", name: "既有目标", url: "https://sample.feishu.cn/docx/sample", kind: "docx", updatedAt: "2026-10-05" }] };
   const before = JSON.stringify(data);
-  larkApi.status = async () => { calls.push("status"); if (fail) throw new LarkApiError("本地图言连接已失效，请重新打开图言后重试。"); return status; };
+  larkApi.status = async () => { calls.push("status"); if (fail) throw new LarkApiError("本地工作台连接已失效，请重新打开工作台后重试。"); return status; };
   larkApi.targets = async () => { calls.push("targets"); throw new Error("目标列表不可读，不应阻断认证状态"); };
   larkApi.saveTarget = async () => { calls.push("saveTarget"); return data; };
   const { window } = parseHTML("<html><body></body></html>");
@@ -50,7 +50,7 @@ test("四种认证状态与权限保留，连接页不依赖目标登记，读�
       assert.equal(host.querySelectorAll("details")[1].hasAttribute("open"), false);
     }
     fail = true; await act(async () => button("刷新状态").click());
-    assert.match(host.querySelector('[role="alert"]')!.textContent!, /本地图言连接已失效/);
+    assert.match(host.querySelector('[role="alert"]')!.textContent!, /本地工作台连接已失效/);
     assert.match(host.textContent!, /连接状态未读取/); assert.doesNotMatch(host.textContent!, /本机登录可用/);
     assert.ok(calls.every((entry) => entry === "status"));
     assert.equal(JSON.stringify(data), before);

@@ -1,4 +1,4 @@
-# 图言 Electron 宿主
+# 工作台 Electron 宿主
 
 `src/` 只负责窗口、可信来源校验、窄 IPC 与本地服务进程生命周期；业务和网页继续复用 `server/`、`packages/core/`、`web/`。`tests/` 放宿主边界与生命周期检查，`dist/` 是构建输出。
 

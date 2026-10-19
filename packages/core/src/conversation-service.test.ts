@@ -1438,7 +1438,7 @@ test("Echo 来源导入fork绑定当前版本，版本损坏拒绝start与resume
   assert.equal(f.fake.calls.slice(count).some((call) => call.method === "thread/resume" || call.method === "turn/start"), false);
 });
 
-test("图言默认列表只展示本应用登记或主动导入的会话，跨外部空页保留分页", async () => {
+test("工作台默认列表只展示本应用登记或主动导入的会话，跨外部空页保留分页", async () => {
   const appData = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-owned-list-"));
   const registered = [{ threadId: "owned", cwd: "/work", createdAt: "2026-10-10" }, { threadId: "imported", cwd: "/work", createdAt: "2026-10-10", source: { threadId: "original" } }];
   await fs.writeFile(path.join(appData, "codex-managed-conversation-links.json"), JSON.stringify(registered));
@@ -2042,7 +2042,7 @@ test("知识工具调用复用核心相对路径授权，无需内容项目；�
   unsubscribe();
 });
 
-test("图言工具只使用关联项目，拒绝超量和非法技能，产物返回原生可读 JSON", async () => {
+test("工作台工具只使用关联项目，拒绝超量和非法技能，产物返回原生可读 JSON", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-tool-test-"));
   const projectPath = path.join(root, "project");
   await fs.mkdir(projectPath);

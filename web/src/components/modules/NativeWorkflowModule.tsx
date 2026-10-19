@@ -56,7 +56,7 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
   const densityDimension = catalog?.dimensions.find((dimension) => dimension.key === "density");
   const workflow: ConversationWorkflow = { kind, tool, title: entry?.name ?? "内容处理", dimensions: kind === "visual" ? dimensions : undefined, aspectRatio };
   function choose(key: string, value: string) { setValues((current) => ({ ...current, [tool]: { ...(current[tool] ?? {}), [key]: value } })); }
-  if (!bootstrap?.managedCodex) return <section className="native-workflow__unavailable"><h2>{entry?.name}</h2><p>此会话入口需要图言内置 AI。请在桌面版连接账号后使用。</p></section>;
+  if (!bootstrap?.managedCodex) return <section className="native-workflow__unavailable"><h2>{entry?.name}</h2><p>此会话入口需要工作台内置 AI。请在桌面版连接账号后使用。</p></section>;
   return <div className={`native-workflow native-workflow--${kind}`}>
     {catalog && <aside className="native-workflow__settings" aria-label="做图样式与设置">
       <section className="native-workflow__styles" aria-label="风格参考"><h3 className="native-workflow__reference-title">风格参考</h3><div className="native-workflow__references">

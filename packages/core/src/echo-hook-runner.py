@@ -224,7 +224,7 @@ def main():
             host = managed_execution_context(root.parent.parent, event, rows, sha)
             if host:
                 if event.get("tool_name") in ("spawn_agent", "Agent", "collaborationspawn_agent"):
-                    sys.stdout.write('{"decision":"block","reason":"图言受控执行末端不能再次派发任务。"}\n')
+                    sys.stdout.write('{"decision":"block","reason":"工作台受控执行末端不能再次派发任务。"}\n')
                     return 2
                 event["tuyan_execution_context"] = host
         if check["event"] == "Stop" and not event.get("turn_id"):

@@ -26,7 +26,7 @@ export async function mergeSlideImagesToPptx(input: SlideDeckPptxInput): Promise
 
   const pptx = new (pptxgen as any)();
   pptx.layout = "LAYOUT_16x9";
-  pptx.author = "图言";
+  pptx.author = "工作台";
   pptx.subject = "Generated Slide Deck";
 
   for (let index = 0; index < input.imagePaths.length; index += 1) {

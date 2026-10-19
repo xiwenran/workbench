@@ -155,7 +155,7 @@ export class ZhifaIntegrationService {
     try { if (!(await fs.lstat(dir)).isDirectory() || (await fs.readdir(dir)).length) fail("当前项目存在旧发布尝试，须先人工核对；已阻止发布且未迁移或覆盖", 409); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
-  #require(context: Context, target: "feishu" | "yixiaoer" | "writing", selected?: ZhifaPlatform) { if (!configured(context.config, target, selected)) fail(`请先在图言设置中连接${target === "feishu" ? "飞书" : target === "yixiaoer" ? "蚁小二" : "AI 写作"}`, 503); }
+  #require(context: Context, target: "feishu" | "yixiaoer" | "writing", selected?: ZhifaPlatform) { if (!configured(context.config, target, selected)) fail(`请先在工作台设置中连接${target === "feishu" ? "飞书" : target === "yixiaoer" ? "蚁小二" : "AI 写作"}`, 503); }
   async status(projectId: string): Promise<ZhifaIntegrationStatus> {
     const c = await this.#context(projectId);
     const status = c.runtime.status();

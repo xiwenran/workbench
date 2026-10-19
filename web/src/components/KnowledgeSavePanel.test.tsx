@@ -156,7 +156,7 @@ test("当前状态区组件：现存目标、完整预览、一次确认、切�
   async function preview() { await act(async () => button("预览这篇知识页").click()); await ready(() => !!shownPreview()); }
   async function snapshot(name: string) {
     const evidence = path.resolve(".tmp/knowledge-current-20261013/ui"); await fs.mkdir(evidence, { recursive: true });
-    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图言当前状态区组件隔离渲染</title></head><body>${host.innerHTML}</body></html>`);
+    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>工作台当前状态区组件隔离渲染</title></head><body>${host.innerHTML}</body></html>`);
   }
   try {
     await act(async () => root.render(<KnowledgeSavePanel projectId="fixture-a" />));
@@ -397,7 +397,7 @@ test("已有页组件选择、原文与新增完整预览、切换清空、确�
   async function preview() { await act(async () => button("预览这篇知识页").click()); await ready(() => !!host.querySelector('[aria-label="单篇知识页保存预览"]')); }
   async function snapshot(name: string) {
     const evidence = path.resolve(".tmp/knowledge-append-20261009/component"); await fs.mkdir(evidence, { recursive: true });
-    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图言追加组件隔离渲染</title><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
+    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>工作台追加组件隔离渲染</title><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
   }
   try {
     await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId="fixture" /></React.StrictMode>));
@@ -481,7 +481,7 @@ test("组件完整预览、取消、明确确认及重复点击；真实隔离�
   const evidence = path.resolve(".tmp/knowledge-append-20261009/component");
   async function snapshot(name: string) {
     await fs.mkdir(evidence, { recursive: true });
-    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图言组件隔离渲染</title><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
+    await fs.writeFile(path.join(evidence, name + ".html"), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>工作台组件隔离渲染</title><link rel="stylesheet" href="../../../web/src/styles.css"><link rel="stylesheet" href="../../../web/src/settings.css"></head><body><main class="studio-settings-main" style="max-width:1000px;margin:24px auto;padding:24px"><div class="studio-settings-main__body">${host.innerHTML}</div></main></body></html>`);
   }
   try {
     await act(async () => root.render(<React.StrictMode><KnowledgeSavePanel projectId="fixture" /></React.StrictMode>));

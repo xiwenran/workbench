@@ -53,7 +53,7 @@ test("插件仅选择本地来源，查看说明和准备安装不自动执行�
     assert.equal(calls.length, 2);
     await click("安装所选插件");
     assert.equal(calls.length, 2);
-    assert.match(prompts[0], /图言独立目录.*分开管理/);
+    assert.match(prompts[0], /工作台独立目录.*分开管理/);
     allow = true; await click("安装所选插件");
     assert.deepEqual(calls[2], { action: "plugin-install", input: { confirmed: true, pluginName: "local-creative", marketplacePath: "/fixture/marketplace.json" } });
     await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="会话操作"]')!.click());

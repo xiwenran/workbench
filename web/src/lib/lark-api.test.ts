@@ -25,7 +25,7 @@ test("本地 401 不冒充飞书未登录，未知错误和无效 JSON 明确报
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async () => Response.json({}, { status: 401 });
-    await assert.rejects(larkApi.status(), /本地图言连接已失效/);
+    await assert.rejects(larkApi.status(), /本地工作台连接已失效/);
     globalThis.fetch = async () => Response.json({ code: "AUTH_REQUIRED" }, { status: 401 });
     await assert.rejects(larkApi.status(), /飞书需重新授权/);
     globalThis.fetch = async () => Response.json({ code: "UNKNOWN", error: { secret: "not for display" } }, { status: 500 });

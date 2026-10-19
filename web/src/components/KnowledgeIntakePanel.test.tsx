@@ -10,10 +10,10 @@ import { knowledgeApi, type KnowledgeIntakeRun } from "../lib/knowledge-api.js";
 import { projectContentApi } from "../lib/project-content-api.js";
 import type { KnowledgePreparationHandoff } from "../lib/conversation-api.js";
 
-const connection = { root: "/fixture/wiki", allowedDirectories: ["项目/图言"], readonly: true as const, enabled: true };
+const connection = { root: "/fixture/wiki", allowedDirectories: ["项目/工作台"], readonly: true as const, enabled: true };
 const draft = { id: "intake-draft", title: "可复用的资料整理方法", kind: "text" as const, status: "draft" as const, path: "/fixture/project/content/items/intake-draft.md", tool: "创作会话", timestamp: 1 };
 const prepared: KnowledgeIntakeRun = { version: 1, id: "intake-run", projectId: "project", createdAt: "2026-10-09T06:00:00Z", state: "prepared", inputSha256: "input-hash", sourceText: "先选择明确的资料，再逐条核对。原文里提到发飞书。", sourceUrl: "https://example.com/article", intent: "提炼可复用的方法", requestFeishuSuggestion: false, referencePaths: [] };
-const reviewed: KnowledgeIntakeRun = { ...prepared, state: "review", threadId: "intake-thread", reviewHash: "review-hash", result: { runId: prepared.id, inputSha256: prepared.inputSha256, sourceType: "webpage", title: draft.title, summary: "整理需要明确来源，并保留可复核的结论。", judgment: { intent_type: "external_source", primary_destination: "obsidian", obsidian_layer: "note", raw_level: "raw-lite", feishu_action: "none", needs_user_confirmation: false, should_reject_or_ask: false, decision_basis: "内容具有可复用的方法，适合形成整理笔记。" }, targetDirectory: "项目/图言", draftMarkdown: "# 可复用的资料整理方法\n\n先限定材料范围，再逐条核对。\n\n来源：https://example.com/article\nINTAKE_DRAFT_END", dedupe: { status: "not_checked", referencePaths: [], reason: "本次未选择参考页，不代表全库无重复。" }, associations: [], feishuSuggestion: "", nextSteps: ["确认草稿是否保留，再选择知识页保存位置。"] } };
+const reviewed: KnowledgeIntakeRun = { ...prepared, state: "review", threadId: "intake-thread", reviewHash: "review-hash", result: { runId: prepared.id, inputSha256: prepared.inputSha256, sourceType: "webpage", title: draft.title, summary: "整理需要明确来源，并保留可复核的结论。", judgment: { intent_type: "external_source", primary_destination: "obsidian", obsidian_layer: "note", raw_level: "raw-lite", feishu_action: "none", needs_user_confirmation: false, should_reject_or_ask: false, decision_basis: "内容具有可复用的方法，适合形成整理笔记。" }, targetDirectory: "项目/工作台", draftMarkdown: "# 可复用的资料整理方法\n\n先限定材料范围，再逐条核对。\n\n来源：https://example.com/article\nINTAKE_DRAFT_END", dedupe: { status: "not_checked", referencePaths: [], reason: "本次未选择参考页，不代表全库无重复。" }, associations: [], feishuSuggestion: "", nextSteps: ["确认草稿是否保留，再选择知识页保存位置。"] } };
 const handoff: KnowledgePreparationHandoff = { requestId: "intake-run", intent: "根据已冻结正文提供分流报告", thread: { id: "intake-thread", cwd: "/fixture/project" }, link: { threadId: "intake-thread", cwd: "/fixture/project", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "intake-run", workflowId: "obsidian-intake", connection, rule: { name: "obsidian-intake", path: "/fixture/skill", sha256: "rule" }, companion: { id: "writing-methodology", path: "/fixture/writing", sha256: "writing", bytes: 20 }, intake: { projectId: "project", runId: "intake-run" } } } };
 async function mount() {
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
@@ -138,18 +138,18 @@ test("只有链接不准备、不调用模型，飞书选项默认关闭且正�
 test("参考页仅按明确目录选择读取，飞书建议只由独立勾选控制", async () => {
   const original = { ...knowledgeApi }; const ui = await mount(); const selected: unknown[] = []; const listed: string[] = [];
   knowledgeApi.status = async () => ({ configured: true, connection, health: { ok: true } }); knowledgeApi.intakeList = async () => [];
-  knowledgeApi.list = async (directory) => { listed.push(directory); return { scanned: 2, truncated: false, entries: [{ path: "项目/图言/参考.md", name: "参考.md", type: "file" }, { path: "项目/图言/未选.md", name: "未选.md", type: "file" }] }; };
+  knowledgeApi.list = async (directory) => { listed.push(directory); return { scanned: 2, truncated: false, entries: [{ path: "项目/工作台/参考.md", name: "参考.md", type: "file" }, { path: "项目/工作台/未选.md", name: "未选.md", type: "file" }] }; };
   knowledgeApi.intakeSnapshot = async (input) => { selected.push(input); return { ...prepared, ...input }; };
   try {
     await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="project" cwd="/fixture" />)); assert.deepEqual(listed, []);
     const field = ui.host.querySelector('[aria-label="资料参考授权目录"]') as HTMLSelectElement;
-    await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === "项目/图言")!.selected = true; field.dispatchEvent(new ui.window.Event("change", { bubbles: true })); });
+    await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === "项目/工作台")!.selected = true; field.dispatchEvent(new ui.window.Event("change", { bubbles: true })); });
     await ui.input("资料正文", "本次提供正文");
-    const reference = [...ui.host.querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent === "项目/图言/参考.md") as HTMLInputElement;
+    const reference = [...ui.host.querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent === "项目/工作台/参考.md") as HTMLInputElement;
     const feishu = ui.host.querySelector('[aria-label="仅请求飞书收录建议"]') as HTMLInputElement;
     await act(async () => { reference.checked = true; reference.dispatchEvent(new ui.window.Event("click", { bubbles: true })); feishu.checked = true; feishu.dispatchEvent(new ui.window.Event("click", { bubbles: true })); });
     await act(async () => ui.button("准备这份资料").click());
-    assert.deepEqual(listed, ["项目/图言"]); assert.deepEqual(selected, [{ projectId: "project", sourceText: "本次提供正文", sourceUrl: null, intent: "", requestFeishuSuggestion: true, referencePaths: ["项目/图言/参考.md"] }]);
+    assert.deepEqual(listed, ["项目/工作台"]); assert.deepEqual(selected, [{ projectId: "project", sourceText: "本次提供正文", sourceUrl: null, intent: "", requestFeishuSuggestion: true, referencePaths: ["项目/工作台/参考.md"] }]);
   } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); }
 });
 

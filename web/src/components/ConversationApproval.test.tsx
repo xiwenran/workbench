@@ -48,7 +48,7 @@ test("unsupported MCP form offers cancellation without accepting it", async () =
   const submitted: unknown[] = [];
   try {
     await act(async () => root.render(<ConversationApproval approval={{ requestId: "r2", connectionNonce: "nonce-a", method: "mcpServer/elicitation/request", params: { mode: "openai/form", message: "填写资料", requestedSchema: {} } }} onRespond={async (value) => { submitted.push(value); }} />));
-    assert.match(host.textContent ?? "", /暂不支持在图言填写/);
+    assert.match(host.textContent ?? "", /暂不支持在工作台填写/);
     assert.equal(host.querySelectorAll("button").length, 1);
     await act(async () => (host.querySelector("button") as HTMLButtonElement).click());
     assert.deepEqual(submitted, [{ action: "cancel" }]);

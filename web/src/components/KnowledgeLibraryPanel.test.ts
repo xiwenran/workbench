@@ -16,7 +16,7 @@ test("知识库设置仅配置连接与授权，业务浏览转至知识管理�
   knowledgeApi.register = async (connection) => { saved.push(connection); status = { configured: true, connection, health: { ok: true } }; return status; };
   knowledgeApi.remove = async () => { calls.push("remove"); return { configured: false, connection: null, health: { ok: false } }; };
   knowledgeApi.search = async () => { throw new Error("设置不应触发搜索"); };
-  knowledgeApi.list = async (directory) => { calls.push(`list:${directory}`); return { entries: [{ path: "项目/图言/说明.md", name: "说明.md", type: "file" }], scanned: 1, truncated: false }; };
+  knowledgeApi.list = async (directory) => { calls.push(`list:${directory}`); return { entries: [{ path: "项目/工作台/说明.md", name: "说明.md", type: "file" }], scanned: 1, truncated: false }; };
   knowledgeApi.read = async (path) => { calls.push(`read:${path}`); return { path, name: "说明.md", content: "# 原文\n<script>不可执行</script>", size: 42, modifiedAt: "2026-10-04T01:00:00Z" }; };
   workbenchApi.pickProjectDirectory = async () => { calls.push("pick"); return { path: "/fixture/vault" }; };
   const { window } = parseHTML("<html><body></body></html>");
@@ -41,9 +41,9 @@ test("知识库设置仅配置连接与授权，业务浏览转至知识管理�
     await act(async () => button("选择允许读取的文件夹").click());
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /知识库内/);
     assert.match(host.textContent!, /已有范围/); assert.equal(saved.length, 0);
-    workbenchApi.pickProjectDirectory = async () => ({ path: "/fixture/vault/项目/图言" });
+    workbenchApi.pickProjectDirectory = async () => ({ path: "/fixture/vault/项目/工作台" });
     await act(async () => button("选择允许读取的文件夹").click()); await submit(0);
-    assert.deepEqual(saved[0], { root: "/fixture/vault", allowedDirectories: ["已有范围", "项目/图言"], enabled: false, readonly: true });
+    assert.deepEqual(saved[0], { root: "/fixture/vault", allowedDirectories: ["已有范围", "项目/工作台"], enabled: false, readonly: true });
     assert.equal(host.querySelector('[aria-label="知识库检索"]'), null);
     const toggle = field("开启只读连接");
     await act(async () => { toggle.checked = true; toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });

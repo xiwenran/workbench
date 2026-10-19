@@ -78,11 +78,11 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
           : Array.isArray(field.enum) ? <select value={asText(form[name])} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))}><option value="">请选择</option>{field.enum.map((choice) => <option key={choice as string} value={choice as string}>{choice as string}</option>)}</select>
           : <input type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"} value={asText(form[name])} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))} />}
       </label>)}
-      {!supported && <p>此类表单暂不支持在图言填写。可取消本次请求后，在原生客户端重新执行相关任务。</p>}
+      {!supported && <p>此类表单暂不支持在工作台填写。可取消本次请求后，在原生客户端重新执行相关任务。</p>}
       <button disabled={busy} onClick={() => void submit({ action: "cancel" })}>取消请求</button>
       {supported && <button disabled={busy || required.some((name) => !form[name] && form[name] !== false)} onClick={() => void submit({ action: "accept", content: Object.fromEntries(fields.filter(([name]) => form[name] !== undefined && form[name] !== "").map(([name, field]) => [name, field.type === "number" || field.type === "integer" ? Number(form[name]) : form[name]])) })}>提交信息</button>}
       {localError && <p role="alert">提交失败：{localError}</p>}
     </div>;
   }
-  return <div className="conversation__approval" role="group" aria-label="暂不支持的请求">{header}<p>此请求类型暂不能在图言中处理。可停止当前回合，再在原生客户端重新执行相关任务。</p></div>;
+  return <div className="conversation__approval" role="group" aria-label="暂不支持的请求">{header}<p>此请求类型暂不能在工作台中处理。可停止当前回合，再在原生客户端重新执行相关任务。</p></div>;
 }

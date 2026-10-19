@@ -31,13 +31,13 @@ export function createEchoRouter(manager: EchoRulePackageManager, options: Local
   app.get("/echo/hooks/status", hookOperation(async (manager, c) => c.json(await manager.status())));
   app.post("/echo/hooks/check-source", hookOperation(async (manager, c) => {
     await emptyBody(c);
-    if (!manager.checkSource) return c.json({ error: "执行检查来源核对不可用，请更新图言", code: "ECHO_HOOK_SOURCE_CHECK_UNAVAILABLE" }, 503);
+    if (!manager.checkSource) return c.json({ error: "执行检查来源核对不可用，请更新工作台", code: "ECHO_HOOK_SOURCE_CHECK_UNAVAILABLE" }, 503);
     return c.json(await manager.checkSource());
   }));
   app.post("/echo/hooks/import", hookOperation(async (manager, c) => { await emptyBody(c); return c.json(await manager.importFixedBundle()); }));
   app.post("/echo/hooks/import-workflows", hookOperation(async (manager, c) => {
     await emptyBody(c);
-    if (!manager.importWorkflowBundle) return c.json({ error: "当前引擎没有工作流程检查，请更新图言", code: "ECHO_WORKFLOW_HOOKS_UNAVAILABLE" }, 503);
+    if (!manager.importWorkflowBundle) return c.json({ error: "当前引擎没有工作流程检查，请更新工作台", code: "ECHO_WORKFLOW_HOOKS_UNAVAILABLE" }, 503);
     return c.json(await manager.importWorkflowBundle());
   }));
   app.put("/echo/hooks/enabled", hookOperation(async (manager, c) => {

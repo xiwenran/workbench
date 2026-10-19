@@ -87,11 +87,11 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     await act(async () => integrationSettings.click());
     assert.equal(host.querySelector(".studio-settings-main__header h3")?.textContent, "融景");
     assert.ok(host.querySelector('[aria-label="融景设置"]'));
-    assert.equal(frames.some((frame) => frame.includes("图言暂时无法连接")), false, frames.join("\n"));
+    assert.equal(frames.some((frame) => frame.includes("工作台暂时无法连接")), false, frames.join("\n"));
     await act(async () => root.unmount()); frames.length = 0;
     workbenchApi.bootstrap = async () => { throw new Error("启动读取连接中断"); };
     root = createRoot(host); await act(async () => root.render(<App />));
-    assert.match(host.textContent!, /图言暂时无法连接.*启动读取连接中断/s);
+    assert.match(host.textContent!, /工作台暂时无法连接.*启动读取连接中断/s);
     workbenchApi.bootstrap = () => new Promise((resolve) => { finish = resolve; });
     const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "重试连接")!;
     await act(async () => retry.click()); assert.ok(host.querySelector(".splash-loader")); frames.length = 0;
@@ -100,7 +100,7 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     for (let i = 0; i < 100 && !host.querySelector(".app-shell-v2"); i++) await new Promise((resolve) => setTimeout(resolve, 1));
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     assert.ok(host.querySelector(".app-shell-v2"));
-    assert.equal(frames.some((frame) => frame.includes("图言暂时无法连接")), false, frames.join("\n"));
+    assert.equal(frames.some((frame) => frame.includes("工作台暂时无法连接")), false, frames.join("\n"));
   } finally {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     await act(async () => root.unmount()); observer.disconnect();

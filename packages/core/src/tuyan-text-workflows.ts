@@ -51,7 +51,7 @@ export async function fetchWebpageText(value: string): Promise<string> {
 export function renderSafeHtml(markdown: string): string {
   const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
   const renderer = new MarkdownIt({ html: false, linkify: true, breaks: true });
-  const title = (body.match(/^#{1,6}\s+(.+)$/m)?.[1]?.trim() || "图言文稿")
+  const title = (body.match(/^#{1,6}\s+(.+)$/m)?.[1]?.trim() || "工作台文稿")
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
   return `<!doctype html>

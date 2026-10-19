@@ -8,7 +8,7 @@ import { aiProviderApi, providerPreference, providerStateLabel } from "../lib/ai
 import type { AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
 const STATE_LABEL = {
-  unavailable: "AI 服务暂不可用，请重新打开图言。", disconnected: "AI 连接中断，请刷新状态。", "signed-out": "尚未登录",
+  unavailable: "AI 服务暂不可用，请重新打开工作台。", disconnected: "AI 连接中断，请刷新状态。", "signed-out": "尚未登录",
   "logging-in": "等待系统浏览器完成登录", ready: "已登录", "unsupported-account": "请使用 ChatGPT 账号登录"
 };
 
@@ -56,7 +56,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     </div>
     {waiting && !loginId.current && <p className="muted">这次登录由此前窗口发起，无法在此取消。请完成浏览器登录，或等待请求结束后刷新。</p>}
     {error && <p role="alert">{error}</p>}
-    <details><summary>使用 OpenAI API 账户</summary><p className="muted">此方式按 OpenAI API 用量计费，与 ChatGPT 套餐额度分开。登录信息仅保存在图言中。</p>
+    <details><summary>使用 OpenAI API 账户</summary><p className="muted">此方式按 OpenAI API 用量计费，与 ChatGPT 套餐额度分开。登录信息仅保存在工作台中。</p>
       <input type="password" autoComplete="off" aria-label="OpenAI API key" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
       <button disabled={!apiKey.trim() || Boolean(pending)} onClick={() => void act("API 登录", async () => { try { await codexAccountApi.loginApiKey(apiKey); } finally { setApiKey(""); } })}>连接 API 账户</button>
     </details>

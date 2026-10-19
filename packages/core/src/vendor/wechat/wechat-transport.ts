@@ -328,7 +328,7 @@ function readJsonFile<T>(filePath: string): T | null {
     return JSON.parse(fs.readFileSync(filePath, "utf-8")) as T;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error("图言微信状态文件损坏或不可访问");
+    throw new Error("工作台微信状态文件损坏或不可访问");
   }
 }
 
@@ -1206,7 +1206,7 @@ export class WeChatTransport {
 
   getCredentials(): AccountData | null {
     const account = readJsonFile<AccountData>(CREDENTIALS_FILE);
-    if (account && (!account.userId || !account.token || new URL(account.baseUrl).protocol !== "https:" || !(new URL(account.baseUrl).hostname === "ilinkai.weixin.qq.com"))) throw new Error("图言微信账号状态不完整或服务地址有误");
+    if (account && (!account.userId || !account.token || new URL(account.baseUrl).protocol !== "https:" || !(new URL(account.baseUrl).hostname === "ilinkai.weixin.qq.com"))) throw new Error("工作台微信账号状态不完整或服务地址有误");
     return account;
   }
 

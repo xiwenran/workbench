@@ -16,7 +16,7 @@ async function fixture() {
   const fake = {
     async readPage(id: string) { return { thread: { id, cwd: root }, link: id === "external" ? undefined : { threadId: id, cwd: root }, eventEpoch: "fixture", eventCursor: 0 }; },
     async start() { return { thread: { id: "new-owned" } }; },
-    async list() { return { threads: [{ id: "owned", name: "图言会话" }] }; },
+    async list() { return { threads: [{ id: "owned", name: "工作台会话" }] }; },
     async startTurn(threadId: string, input: ConversationTurnInput) { started.push({ threadId, input }); return { turnId: `turn-${started.length}` }; },
     async interrupt(threadId: string, turnId: string) { interrupts.push({ threadId, turnId }); },
     async compact() {},
@@ -31,9 +31,9 @@ async function fixture() {
   return { root, bridge, started, texts, approvals, interrupts, message, emit, settle, results: () => readResults };
 }
 
-test("微信只接受绑定发件人及图言会话，旧完成通知和重复通知不推进队列", async () => {
+test("微信只接受绑定发件人及工作台会话，旧完成通知和重复通知不推进队列", async () => {
   const f = await fixture();
-  await assert.rejects(f.bridge.bind("bound-user", "external"), /图言登记/);
+  await assert.rejects(f.bridge.bind("bound-user", "external"), /工作台登记/);
   await f.bridge.bind("bound-user", "owned");
   await f.bridge.receive(f.message("foreign", "测试消息", "other-user")); assert.equal(f.started.length, 0); assert.equal(f.texts.length, 0);
   await f.bridge.receive(f.message("one")); await f.settle(); assert.equal(f.started.length, 1);
@@ -74,7 +74,7 @@ test("微信附件拒绝越界与符号链接，问题答案按原请求发送",
   f.bridge.close();
 });
 
-test("图言已处理的审批与断线代次不在微信残留，旧断线通知不影响新回合", async () => {
+test("工作台已处理的审批与断线代次不在微信残留，旧断线通知不影响新回合", async () => {
   const f = await fixture(); await f.bridge.bind("bound-user", "owned");
   await f.bridge.receive(f.message("valid")); await f.settle();
   f.emit("turn/started", "turn-1", { connectionNonce: "current" });

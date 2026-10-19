@@ -199,9 +199,9 @@ export async function startLocalService(options: LocalServiceOptions) {
   } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection });
   if (options.managedCodex && runtimeAvailable) {
     const defaults = await Promise.allSettled([echoRulePackages.ensureDefault(), echoHooks!.ensureDefault()]);
-    for (const result of defaults) if (result.status === "rejected") console.error("图言默认任务规则准备失败：", result.reason instanceof Error ? result.reason.message : String(result.reason));
+    for (const result of defaults) if (result.status === "rejected") console.error("工作台默认任务规则准备失败：", result.reason instanceof Error ? result.reason.message : String(result.reason));
     try { await echoHooks!.prepareProviderAdapter(); }
-    catch (cause) { console.error('图言任务检查适配准备失败：', cause instanceof Error ? cause.message : String(cause)); }
+    catch (cause) { console.error('工作台任务检查适配准备失败：', cause instanceof Error ? cause.message : String(cause)); }
   }
   const wechat = new WechatService(options.appDataDir, conversations, options.managedCodex && runtimeAvailable
     ? path.join(options.managedCodex.resourceRoot, "wechat/worker.mjs") : undefined);

@@ -207,7 +207,7 @@ test("查看子任务只按点击读取，不改变父线程输入或订阅", as
 
 test("资料分流会话只提供宿主审阅入口，机器报告不能直接普通保存，项目切换与双绑定不串线", async () => {
   const original = { ...conversationApi }; const originalContents = { ...projectContentApi };
-  const handoff: KnowledgePreparationHandoff = { requestId: "intake-review", intent: "整理提供的正文", thread: { id: "intake-thread", cwd: "/fixture" }, link: { threadId: "intake-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "intake-review", workflowId: "obsidian-intake", connection: { root: "/fixture/wiki", allowedDirectories: ["项目/图言"], readonly: true, enabled: true }, rule: { name: "obsidian-intake", path: "/fixture/intake-skill", sha256: "hash" }, companion: { id: "writing-methodology", path: "/fixture/writing", sha256: "writing", bytes: 20 }, intake: { projectId: "intake-project", runId: "intake-run" } } } };
+  const handoff: KnowledgePreparationHandoff = { requestId: "intake-review", intent: "整理提供的正文", thread: { id: "intake-thread", cwd: "/fixture" }, link: { threadId: "intake-thread", cwd: "/fixture", createdAt: "now", preparation: { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: "intake-review", workflowId: "obsidian-intake", connection: { root: "/fixture/wiki", allowedDirectories: ["项目/工作台"], readonly: true, enabled: true }, rule: { name: "obsidian-intake", path: "/fixture/intake-skill", sha256: "hash" }, companion: { id: "writing-methodology", path: "/fixture/writing", sha256: "writing", bytes: 20 }, intake: { projectId: "intake-project", runId: "intake-run" } } } };
   const reviews: unknown[] = []; let sends = 0; let saves = 0; let currentHandoff = handoff;
   conversationApi.list = async () => ({ threads: [], nextCursor: null }); conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async (value) => value; conversationApi.events = () => () => undefined;
   conversationApi.readPage = async () => ({ thread: currentHandoff.thread, link: currentHandoff.link, turns: [{ id: "final-turn", status: "completed", items: [{ id: "final-message", type: "agentMessage", text: '{"draftMarkdown":"草稿正文"}' }] }], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "intake" });
@@ -455,7 +455,7 @@ test("原记录显式查看才读正文，只读分页不开放输入，导入�
   }
 });
 
-test("图言动态工具回执仅提取结果路径与摘要", () => {
+test("工作台动态工具回执仅提取结果路径与摘要", () => {
   const item = {
     type: "dynamicToolCall",
     tool: "tuyan_generate_image",

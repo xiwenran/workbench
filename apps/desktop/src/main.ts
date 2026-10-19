@@ -23,7 +23,7 @@ let microphoneAllowedUntil = 0;
 const snapshotConsent = new SnapshotConsent();
 let snapshotRevision = 0;
 
-app.setName("图言");
+app.setName("工作台");
 async function prepareProtectionCheck(appPath: string, resourcesPath: string, argument: string | undefined, protectedPackage: boolean): Promise<string | undefined> {
   if (!argument) return undefined;
   if (!protectedPackage) throw new Error("隔离检查仅适用于保护候选包");
@@ -55,7 +55,7 @@ function errorPage(message: string): void {
   origin = undefined;
   nonce = "";
   const safe = message.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-  void window?.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>图言</title><style>body{font:16px system-ui;background:#f8f7f4;padding:64px;color:#34312d}h1{font-size:24px}p{line-height:1.8;white-space:pre-wrap}</style><h1>图言暂时无法启动</h1><p>${safe}</p><p>请关闭应用后重新打开。</p>`)}`).then(() => window?.show());
+  void window?.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>工作台</title><style>body{font:16px system-ui;background:#f8f7f4;padding:64px;color:#34312d}h1{font-size:24px}p{line-height:1.8;white-space:pre-wrap}</style><h1>工作台暂时无法启动</h1><p>${safe}</p><p>请关闭应用后重新打开。</p>`)}`).then(() => window?.show());
 }
 
 function assertSender(event: Electron.IpcMainInvokeEvent): void {
@@ -100,7 +100,7 @@ ipcMain.handle("tuyan:list-snapshot-windows", async (event) => {
   assertSender(event);
   const revision = ++snapshotRevision;
   snapshotConsent.clear();
-  const confirmed = await dialog.showMessageBox(window!, { type: "question", title: "附加应用窗口快照", message: "允许图言读取应用窗口列表和窗口预览，以选择一张快照？", detail: "仅保存你选择的窗口图片，不持续录屏。图片在你发送消息后才提供给 AI。系统可能要求屏幕录制权限。", buttons: ["允许本次选择", "取消"], defaultId: 1, cancelId: 1 });
+  const confirmed = await dialog.showMessageBox(window!, { type: "question", title: "附加应用窗口快照", message: "允许工作台读取应用窗口列表和窗口预览，以选择一张快照？", detail: "仅保存你选择的窗口图片，不持续录屏。图片在你发送消息后才提供给 AI。系统可能要求屏幕录制权限。", buttons: ["允许本次选择", "取消"], defaultId: 1, cancelId: 1 });
   if (confirmed.response !== 0) return [];
   assertSender(event);
   if (revision !== snapshotRevision) return [];
@@ -123,7 +123,7 @@ ipcMain.handle("tuyan:capture-snapshot-window", async (event, token: unknown) =>
 });
 ipcMain.handle("tuyan:request-microphone", async (event) => {
   assertSender(event);
-  const result = await dialog.showMessageBox(window!, { type: "question", title: "语音会话", message: "允许图言使用麦克风进行语音会话？", detail: "语音通过内置官方引擎发送到当前账户服务。结束会话后停止采集。", buttons: ["允许本次使用", "取消"], defaultId: 1, cancelId: 1 });
+  const result = await dialog.showMessageBox(window!, { type: "question", title: "语音会话", message: "允许工作台使用麦克风进行语音会话？", detail: "语音通过内置官方引擎发送到当前账户服务。结束会话后停止采集。", buttons: ["允许本次使用", "取消"], defaultId: 1, cancelId: 1 });
   microphoneAllowedUntil = result.response === 0 ? Date.now() + 60_000 : 0;
   return result.response === 0;
 });
@@ -135,9 +135,9 @@ async function start(): Promise<void> {
   const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
   const providerVault = new ProviderSecretStore(appData, safeStorage);
   const integrationVault = new IntegrationSecretStore(appData, safeStorage);
-  window = new BrowserWindow({ title: "图言", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
+  window = new BrowserWindow({ title: "工作台", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 15 } } : {}),
-    icon: path.join(webRoot, "branding/tuyan-icon.png"),
+    icon: path.join(webRoot, "branding/app-icon.png"),
     webPreferences: { preload: path.join(dist, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, partition: "tuyan-workbench" },
   });
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
@@ -162,7 +162,7 @@ async function start(): Promise<void> {
   window.webContents.on("render-process-gone", () => { if (!quitting) errorPage("界面进程已退出。"); });
   window.on("closed", () => { window = undefined; app.quit(); });
   startupTimer = setTimeout(() => { errorPage("本地服务启动超时。"); void (service && !serviceExited && stopService(service)); }, 30000);
-  service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "图言本地服务", stdio: "pipe", env: {
+  service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "工作台本地服务", stdio: "pipe", env: {
     ...process.env, CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
     CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
@@ -222,4 +222,4 @@ app.on("before-quit", (event) => {
   void (service && !serviceExited ? stopService(service) : Promise.resolve()).finally(() => app.quit());
 });
 app.on("window-all-closed", () => app.quit());
-void app.whenReady().then(start).catch((error) => { if (window) errorPage(String(error)); else { dialog.showErrorBox("图言无法启动", String(error)); app.quit(); } });
+void app.whenReady().then(start).catch((error) => { if (window) errorPage(String(error)); else { dialog.showErrorBox("工作台无法启动", String(error)); app.quit(); } });

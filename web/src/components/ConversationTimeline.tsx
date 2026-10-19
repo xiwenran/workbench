@@ -81,7 +81,7 @@ function label(item: TimelineItem): string {
   const labels: Record<string, string> = {
     userMessage: "你", agentMessage: "Codex", commandExecution: "命令", fileChange: "文件变更",
     mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "协作动作",
-    collabToolCall: "协作", subAgentActivity: "子任务进度", hostTask: "图言子任务", plan: "计划", turnPlan: "计划",
+    collabToolCall: "协作", subAgentActivity: "子任务进度", hostTask: "工作台子任务", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
     reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "操作检查", hookPrompt: "操作提示", contextCompaction: "压缩上下文"
   };
@@ -264,7 +264,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
         {(item.type === "mcpToolCall" || item.type === "dynamicToolCall") && item.arguments !== undefined && <><small>调用参数</small><TruncatedText value={typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments, null, 2)} output /></>}
         {detailControl}
         {(item.type === "collabAgentToolCall" || item.type === "collabToolCall" || item.type === "subAgentActivity") && <small>这里显示运行状态；业务结果请以最终回复和产物为准。</small>}
-        {item.type === "hostTask" && <small>由图言管理 · {text(item.model)}／{text(item.effort)}{item.execution ? " · 已回读实际执行身份" : " · 执行身份待回读"}</small>}
+        {item.type === "hostTask" && <small>由工作台管理 · {text(item.model)}／{text(item.effort)}{item.execution ? " · 已回读实际执行身份" : " · 执行身份待回读"}</small>}
         {(item.type === "imageGeneration" || item.type === "imageView") && (safeMediaUrl
           ? <img className="conversation__timeline-image" src={safeMediaUrl} alt={title(item)} loading="lazy" />
           : <small>图片预览暂不可用；当前显示公开状态与路径。</small>)}

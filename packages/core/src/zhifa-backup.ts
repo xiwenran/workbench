@@ -117,7 +117,7 @@ export class ZhifaBackupService {
   async #preview(projectId: string, input: unknown): Promise<ZhifaBackupPreview> {
     const project = await this.options.project(projectId); this.options.idle(); this.options.busy(true);
     try {
-      if (!object(input) || input.format !== "tuyan.zhifa.backup" || input.version !== 1 || !object(input.projectFiles) || !object(input.publishFacts) || !object(input.settings) || Object.keys(input).some(key => !["format", "version", "projectId", "settings", "projectFiles", "publishFacts"].includes(key)) || Buffer.byteLength(JSON.stringify(input)) > limit) throw new Error("请选择有效的图言知发迁移备份（最多 128 MB）");
+      if (!object(input) || input.format !== "tuyan.zhifa.backup" || input.version !== 1 || !object(input.projectFiles) || !object(input.publishFacts) || !object(input.settings) || Object.keys(input).some(key => !["format", "version", "projectId", "settings", "projectFiles", "publishFacts"].includes(key)) || Buffer.byteLength(JSON.stringify(input)) > limit) throw new Error("请选择有效的工作台知发迁移备份（最多 128 MB）");
       const backup = structuredClone(input) as unknown as ZhifaBackup;
       backup.settings = validateIntegrationSettings({ zhifa: backup.settings }).zhifa;
       const sourcesValue = backup.projectFiles[".zhifa/runtime/sources.json"];
@@ -174,7 +174,7 @@ export class ZhifaBackupService {
     } finally { this.options.busy(false); }
   }
   async #restore(projectId: string, previewId: string, confirm: boolean, otherInstancesClosed: boolean) {
-    if (confirm !== true || otherInstancesClosed !== true) throw new Error("请确认预览并退出其他图言版本后恢复");
+    if (confirm !== true || otherInstancesClosed !== true) throw new Error("请确认预览并退出其他工作台版本后恢复");
     const plan = this.#plans.get(previewId); if (!plan || plan.projectId !== projectId || plan.view.expiresAt <= Date.now()) throw new Error("恢复预览已失效，请重新预览");
     const project = await this.options.project(projectId); this.options.idle(); this.options.busy(true);
     try {

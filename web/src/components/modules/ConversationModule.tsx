@@ -70,7 +70,7 @@ export function threadTitle(thread: CodexThread): string {
 function itemText(item: Item): string {
   if (item.type === "dynamicToolCall") {
     const result = toolResult(item);
-    return `${String(item.tool ?? "图言工具")} · ${result?.summary ?? (item.success === false ? "执行失败" : "执行中")}`;
+    return `${String(item.tool ?? "工作台工具")} · ${result?.summary ?? (item.success === false ? "执行失败" : "执行中")}`;
   }
   if (item.type === "commandExecution") return String(item.command ?? item.cmd ?? "执行命令");
   if (item.type === "fileChange") return "修改文件";
@@ -132,6 +132,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
 }) {
   const projects = bootstrap?.projects ?? [];
+  const workspaceName = bootstrap?.settings.workspaceName?.trim() || "工作台";
   const [cwd, setCwd] = useState(() => (embedded ? bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path : "") || bootstrap?.settings.projectRoot || "");
   const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null);
   const project = projects.find((entry) => entry.id === linkedProjectId && entry.status !== "missing")
@@ -1122,7 +1123,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}
         {olderCursor && <button className="conversation__timeline-more" disabled={olderLoading} onClick={() => void loadOlder()}>{olderLoading ? "正在读取更早记录…" : "读取更早记录"}</button>}
         {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
-        {!items.length && !threadId && <div className="conversation__empty"><span aria-hidden="true">✦</span><h2>{workflow ? workflow.kind === "visual" ? "开始制作图片" : "开始处理内容" : "从一句话开始"}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div>}
+        {!items.length && !threadId && <div className="conversation__empty"><span aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.4"><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(52 24 24)"/><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(-52 24 24)"/><circle cx="24" cy="24" r="5" fill="currentColor" stroke="none"/><circle cx="35.7" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="12.3" cy="39" r="3.2" fill="currentColor" stroke="none"/></svg></span><h2>{workflow ? workflow.kind === "visual" ? "开始制作图片" : "开始处理内容" : workspaceName}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div>}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
         <ConversationTimeline key={threadId} entries={items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
           const generated = items.filter((entry) => entry.turnId === turnId && entry.item.type === "imageGeneration" && entry.item.status === "completed").filter((entry) => conversationMediaUrl(entry.item.mediaUrl) || artifactPaths(entry.item).some(isImage));

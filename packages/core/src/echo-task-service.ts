@@ -23,7 +23,7 @@ export interface EchoHostTask {
 }
 
 export const ECHO_TASK_TOOL_SPECS = [
-  { type: "function", name: "tuyan_spawn_task", description: "按 Echo 合同创建图言宿主管理的执行末端。默认只读，写入只限明确授权的已有父目录中的文件。任务含目标、材料、范围与验收，不能再次派发。", inputSchema: {
+  { type: "function", name: "tuyan_spawn_task", description: "按 Echo 合同创建工作台宿主管理的执行末端。默认只读，写入只限明确授权的已有父目录中的文件。任务含目标、材料、范围与验收，不能再次派发。", inputSchema: {
     type: "object", additionalProperties: false, required: ["name", "message", "writableFiles"], properties: {
       name: { type: "string", minLength: 1, maxLength: 120 }, message: { type: "string", minLength: 1, maxLength: 24000 },
       writableFiles: { type: "array", maxItems: 20, items: { type: "string" } }
@@ -36,7 +36,7 @@ export const ECHO_TASK_TOOL_SPECS = [
     type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: { type: "string" } }
   } }
 ];
-export const ECHO_TASK_INSTRUCTIONS = "图言宿主子任务使用 tuyan_spawn_task、tuyan_read_task、tuyan_stop_task。子任务继承父会话的 AI 服务；OpenAI 使用 Sol／medium，DeepSeek 使用该服务中已保存的模型与思考强度。任务正文明确目标、必要引用、范围和验收，writableFiles 只填用户已授权文件，空列表表示只读。宿主会核对实际执行身份与权限。子任务记录为 tuyan-host，不是官方原生 source.subagent；原生加密派发不能核对合同，继续受限。";
+export const ECHO_TASK_INSTRUCTIONS = "工作台宿主子任务使用 tuyan_spawn_task、tuyan_read_task、tuyan_stop_task。子任务继承父会话的 AI 服务；OpenAI 使用 Sol／medium，DeepSeek 使用该服务中已保存的模型与思考强度。任务正文明确目标、必要引用、范围和验收，writableFiles 只填用户已授权文件，空列表表示只读。宿主会核对实际执行身份与权限。子任务记录为 tuyan-host，不是官方原生 source.subagent；原生加密派发不能核对合同，继续受限。";
 
 type NativeSession = { thread: CodexThread; model: string; reasoningEffort: string; approvalPolicy: string; sandbox: {
   type: string; networkAccess?: boolean; writableRoots?: string[]; excludeTmpdirEnvVar?: boolean; excludeSlashTmp?: boolean;
@@ -67,7 +67,7 @@ export class EchoTaskService {
     const home = await fs.realpath(this.host.home);
     if (typeof thread.path !== "string" || !path.isAbsolute(thread.path)) throw new Error("执行记录路径缺失");
     const file = await fs.realpath(thread.path);
-    if (!inside(path.join(home, "sessions"), file) || !(await fs.stat(file)).isFile()) throw new Error("执行记录不属于图言独立运行目录");
+    if (!inside(path.join(home, "sessions"), file) || !(await fs.stat(file)).isFile()) throw new Error("执行记录不属于工作台独立运行目录");
     if ((await fs.stat(file)).size > 30_000_000) throw new Error("执行记录过大，无法核对身份");
     const rows = (await fs.readFile(file, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
     if (!rows.some((r) => r.type === "session_meta" && r.payload?.id === thread.id)) throw new Error("执行记录身份不匹配");
@@ -98,7 +98,7 @@ export class EchoTaskService {
     const links = await this.host.links();
     const old = links.find((link) => link.hostTask?.requestId === requestId && link.hostTask.parentThreadId === parentThreadId && link.hostTask.parentTurnId === parentTurnId);
     if (old?.hostTask) return old.hostTask;
-    if (links.filter((link) => ["pendingInit", "running"].includes(link.hostTask?.status ?? "")).length + this.#starting.size >= 5) throw new Error("图言子任务执行槽已满，请等待现有任务");
+    if (links.filter((link) => ["pendingInit", "running"].includes(link.hostTask?.status ?? "")).length + this.#starting.size >= 5) throw new Error("工作台子任务执行槽已满，请等待现有任务");
     this.#starting.add(`${parentThreadId}:${requestId}`);
     let child: ConversationLink | undefined;
     try {
@@ -140,7 +140,7 @@ export class EchoTaskService {
       const started = await this.host.client.request<NativeSession>("thread/start", {
         cwd, model: target.model, modelProvider: provider, allowProviderModelFallback: false, historyMode: "paginated", environments: childEnvironment,
         approvalPolicy: "never", approvalsReviewer: "user", permissions: writableFiles.length ? profileId : ":read-only", config,
-        dynamicTools: [], developerInstructions: `${fixed.instructions}\n\n图言宿主管理执行末端。执行模型：${target.model}，思考强度：${target.effort}。只执行以下合同，不派子代理或创建新任务，不删除文件，不改 Git 历史或远端。网络与权限提升关闭。可写文件：${JSON.stringify(writableFiles)}。其他文件只读。材料不足、范围冲突或权限失败时停止并报告。\n任务：${args.message}`
+        dynamicTools: [], developerInstructions: `${fixed.instructions}\n\n工作台宿主管理执行末端。执行模型：${target.model}，思考强度：${target.effort}。只执行以下合同，不派子代理或创建新任务，不删除文件，不改 Git 历史或远端。网络与权限提升关闭。可写文件：${JSON.stringify(writableFiles)}。其他文件只读。材料不足、范围冲突或权限失败时停止并报告。\n任务：${args.message}`
       });
       const task: EchoHostTask = { kind: "tuyan-host", id: taskId, requestId, parentThreadId, parentTurnId, name: args.name.trim(), cwd,
         writableFiles, provider, model: target.model, effort: target.effort, status: "pendingInit" };

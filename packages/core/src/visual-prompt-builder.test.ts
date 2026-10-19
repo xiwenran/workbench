@@ -6,7 +6,7 @@ test("六入口都构造自包含说明与合法默认参数", async () => {
   for (const catalog of listVisualCatalogs()) {
     const result = await buildVisualPrompt({ catalog, dimensions: {}, articleContext: "用户材料" });
     assert.match(result.prompt, /用户材料/);
-    assert.match(result.prompt, /图言/);
+    assert.match(result.prompt, /工作台/);
     assert.match(result.prompt, /内容密度: 均衡 \(balanced\)/);
     assert.match(result.prompt, /阅读顺序|视觉层/);
     assert.ok(result.aspectRatio);

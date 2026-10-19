@@ -1,5 +1,5 @@
 /* =========================================================
-   图言 组件视觉层 — 苹果语言统一
+   工作台 组件视觉层 — 苹果语言统一
    层级：styles.css（历史样式）→ ui-standard.css（布局约定）
          → design-tokens.css（令牌源）→ 本文件（组件视觉）
    本文件只管视觉表现，不改布局结构与业务行为。
@@ -251,17 +251,21 @@
 
 .conversation__empty span {
   display: block;
-  width: auto;
-  height: auto;
+  width: 96px;
+  height: 96px;
+  margin: 0 auto;
   border-radius: 0;
-  background: linear-gradient(140deg, #4bdc92 0%, #07c160 48%, #05a04f 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  font-size: 84px;
-  line-height: 1;
-  filter: drop-shadow(0 8px 20px rgba(7, 193, 96, 0.22));
+  background: none;
+  color: var(--t-accent);
+  filter: drop-shadow(0 10px 22px rgba(7, 193, 96, 0.24));
   animation: t-empty-breathe 5.2s var(--t-ease-in-out) infinite;
+}
+
+.conversation__empty span svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  stroke-linecap: round;
 }
 
 .conversation__empty h2 {

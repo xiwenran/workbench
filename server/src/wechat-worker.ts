@@ -36,7 +36,7 @@ async function poll(epoch: number) {
   while (connected && generation === epoch) {
     try {
       const account = transport.getCredentials();
-      if (!account?.userId) throw new Error("请重新绑定图言微信账号");
+      if (!account?.userId) throw new Error("请重新绑定工作台微信账号");
       const { messages } = await transport.pollMessages();
       if (!connected || generation !== epoch) return;
       if (!online) { online = true; send({ event: "online" }); }
@@ -68,7 +68,7 @@ async function run(input: WechatWorkerRequest) {
       const account = transport.getCredentials();
       value = { loggedIn: !!account, ...(account?.userId ? { senderId: account.userId } : {}) };
     } else if (input.command === "login") {
-      if (connected || pollingLogin) throw new Error("请先断开图言微信连接，再重新绑定");
+      if (connected || pollingLogin) throw new Error("请先断开工作台微信连接，再重新绑定");
       const result = await response(`${BASE}/ilink/bot/get_bot_qrcode?bot_type=3`);
       if (typeof result.qrcode !== "string" || !result.qrcode || typeof result.qrcode_img_content !== "string") throw new Error("微信二维码格式有误");
       qrTicket = result.qrcode;

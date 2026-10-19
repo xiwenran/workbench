@@ -25,7 +25,7 @@ export function ConversationVoice({ threadId, disabled }: { threadId: string; di
     return () => {
     const id = remoteThread.current; remoteThread.current = null;
     release();
-    if (id) void conversationApi.realtime(id, "stop").catch(() => console.error("图言语音会话停止尚未确认，请检查原会话状态。"));
+    if (id) void conversationApi.realtime(id, "stop").catch(() => console.error("工作台语音会话停止尚未确认，请检查原会话状态。"));
     };
   }, [threadId]);
   async function toggle() {

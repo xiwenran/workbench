@@ -157,6 +157,8 @@ export interface ImageProvider {
 
 export interface AppSettings {
   integrations?: import("./integration-settings-types.js").IntegrationSettings;
+  /** 主页与窗口显示的名称，用户可自定义；为空时回落到默认名。 */
+  workspaceName?: string;
   projectRoot: string;
   providers: ProviderSecretConfig[];
   imageProviders: ImageProviderSecretConfig[];

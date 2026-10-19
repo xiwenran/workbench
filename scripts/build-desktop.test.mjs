@@ -150,7 +150,7 @@ async function isolationFunction() {
 async function isolationFixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-isolation-")));
   const candidate = path.join(root, ".tmp/protection/current-run");
-  const resources = path.join(candidate, "dist/图言-darwin-arm64/图言.app/Contents/Resources");
+  const resources = path.join(candidate, "dist/工作台-darwin-arm64/工作台.app/Contents/Resources");
   const appPath = path.join(resources, "app.asar");
   await fs.mkdir(appPath, { recursive: true });
   await fs.writeFile(path.join(appPath, "build-info.json"), JSON.stringify({ protection: "phase1", runId: "current-run" }));

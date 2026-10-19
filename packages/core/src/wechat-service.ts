@@ -41,14 +41,14 @@ export class WechatService {
   }
 
   async #init() {
-    if (this.#disposed || !this.workerPath) throw new Error("当前入口没有图言微信通信服务");
+    if (this.#disposed || !this.workerPath) throw new Error("当前入口没有工作台微信通信服务");
     if (this.#child?.connected) return;
     if (this.#starting) return this.#starting;
     this.#starting = (async () => {
       await fs.mkdir(this.appDataDir, { recursive: true });
       const root = path.join(await fs.realpath(this.appDataDir), "wechat");
       await fs.mkdir(root, { recursive: true, mode: 0o700 });
-      if ((await fs.lstat(root)).isSymbolicLink() || await fs.realpath(root) !== root) throw new Error("图言微信独立目录发生重定向");
+      if ((await fs.lstat(root)).isSymbolicLink() || await fs.realpath(root) !== root) throw new Error("工作台微信独立目录发生重定向");
       const child = fork(this.workerPath!, [], { stdio: ["ignore", "ignore", "ignore", "ipc"],
         env: wechatWorkerEnvironment(root) });
       this.#child = child;
@@ -71,9 +71,9 @@ export class WechatService {
       const stopped = () => {
         if (this.#child !== child) return;
         this.#child = undefined; this.#online = false; this.#bridge?.close();
-        for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(new Error("图言微信通信进程已断开")); }
+        for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(new Error("工作台微信通信进程已断开")); }
         this.#pending.clear();
-        if (!this.#disposed) this.#error = "图言微信连接已断开，请重新连接。";
+        if (!this.#disposed) this.#error = "工作台微信连接已断开，请重新连接。";
       };
       child.once("error", stopped); child.once("exit", stopped);
       const account = await this.#request("status");
@@ -83,7 +83,7 @@ export class WechatService {
   }
 
   #request(command: WechatWorkerCommand, fields: { text?: string; path?: string; imageBase64?: string; contentType?: string } = {}) {
-    if (!this.#child?.connected) return Promise.reject(new Error("图言微信通信进程未连接"));
+    if (!this.#child?.connected) return Promise.reject(new Error("工作台微信通信进程未连接"));
     return new Promise<Extract<WechatWorkerMessage, { ok: true }>["value"]>((resolve, reject) => {
       const id = ++this.#sequence;
       const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error("微信操作超时，结果未确认，请刷新状态")); }, 45_000);
@@ -108,7 +108,7 @@ export class WechatService {
     return this.status();
   }
   async login() { return this.#exclusive(async () => {
-    await this.#init(); if (this.#bridge?.status().connected) throw new Error("请先断开图言微信连接");
+    await this.#init(); if (this.#bridge?.status().connected) throw new Error("请先断开工作台微信连接");
     const result = await this.#request("login"); this.#qrImage = result.qrImage; this.#loginStatus = result.loginStatus;
     return this.status();
   }); }
@@ -136,7 +136,7 @@ export class WechatService {
 
   async connect(threadId: string) { return this.#exclusive(async () => {
     await this.#init();
-    if (typeof threadId !== "string" || !threadId || !this.#loggedIn || !this.#senderId) throw new Error("请先扫码绑定，并选择图言会话");
+    if (typeof threadId !== "string" || !threadId || !this.#loggedIn || !this.#senderId) throw new Error("请先扫码绑定，并选择工作台会话");
     if (this.#bridge?.status().busy || this.#bridge?.status().queued) throw new Error("请先结束当前微信任务或处理待发送消息");
     const root = path.join(await fs.realpath(this.appDataDir), "wechat", "inbound-attachments");
     await fs.mkdir(root, { recursive: true, mode: 0o700 });
@@ -179,7 +179,7 @@ export class WechatService {
   dispose() {
     this.#disposed = true; this.#bridge?.close();
     const child = this.#child; this.#child = undefined;
-    for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(new Error("图言微信通信服务已关闭")); }
+    for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(new Error("工作台微信通信服务已关闭")); }
     this.#pending.clear();
     if (child?.connected) child.disconnect();
   }
