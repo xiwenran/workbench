@@ -42,6 +42,14 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
   try {
     await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => { settingsOpened++; }} />));
     assert.match(document.querySelector(".zf-workspace-main")!.textContent!, /运行总览/);
+    assert.equal(document.querySelector(".zf-module-bar"), null);
+    assert.equal(document.querySelectorAll('.zf-primary-rail [aria-label="知发页面"] button').length, 3);
+    assert.equal(document.querySelector('.zf-primary-rail [aria-current="page"] .zf-primary-nav-label')?.textContent, "总览");
+    assert.match(document.querySelector(".zf-preview-hero")!.textContent!, /知发工作台/);
+    const taskCategory = [...document.querySelectorAll<HTMLButtonElement>('.zf-nav-list button')].find(entry => entry.textContent?.startsWith("当前任务"))!;
+    await act(async () => taskCategory.click());
+    assert.equal(taskCategory.getAttribute("aria-pressed"), "true");
+    assert.match(document.querySelector('.zf-overview-details')!.textContent!, /当前任务/);
     assert.ok(button("立即补发").disabled);
     await act(async () => button("导入").click());
     assert.ok(document.querySelector(".zf-import-table"));

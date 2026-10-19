@@ -1,6 +1,16 @@
 /* 知发 public/index.html 的工作区、批量配置、素材表格与预览结构；所有规则限于本模块。 */
 .zhifa-module, .zhifa-settings { --zf-panel:#fff; --zf-input:#f0f0f0; --zf-muted:#888; --zf-ink:#191919; --zf-accent:#07c160; --zf-soft:#e4f5ea; color:var(--zf-ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:13px; line-height:1.6; }
-.zhifa-module { height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden; background:#f7f8fa; }
+.zhifa-module { --zf-app-bg:#F7F7F7; --zf-side:#EFEFEF; height:100%; min-height:0; display:flex; gap:14px; padding:14px; box-sizing:border-box; overflow:hidden; background:var(--zf-app-bg); }
+.zhifa-module .zf-primary-rail { flex:0 0 160px; min-width:0; min-height:0; display:flex; flex-direction:column; gap:24px; padding:24px 14px; box-sizing:border-box; border-radius:16px; background:var(--zf-side); box-shadow:0 2px 12px #00000006; overflow:auto; }
+.zhifa-module .zf-primary-rail nav { display:flex; flex-direction:column; gap:12px; }
+.zhifa-module .zf-primary-nav-btn { display:flex; align-items:center; justify-content:flex-start; gap:12px; min-height:44px; width:100%; padding:12px 16px; border-radius:10px; background:transparent; color:var(--zf-muted); text-align:left; font-size:13px; font-weight:500; }
+.zhifa-module .zf-primary-nav-btn.active, .zhifa-module .zf-primary-nav-btn.active:hover { background:var(--zf-accent); color:#fff; font-weight:600; }
+.zhifa-module .zf-primary-nav-icon { display:grid; place-items:center; width:20px; flex-shrink:0; font-size:20px; }
+.zhifa-module .zf-primary-nav-icon::before { content:attr(data-icon); }
+.zhifa-module .zf-primary-nav-label { white-space:nowrap; }
+.zhifa-module .zf-rail-footer { display:flex; flex-direction:column; gap:10px; margin-top:auto; }
+.zhifa-module .zf-rail-footer .workbench-select { width:100%; }
+.zhifa-module .zf-content { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .zhifa-module button, .zhifa-settings button { font:inherit; cursor:pointer; border:0; border-radius:8px; background:var(--zf-input); padding:7px 12px; color:inherit; transition:background .12s; }
 .zhifa-module button:disabled, .zhifa-settings button:disabled { opacity:.45; cursor:default; }
 .zhifa-module button:not(:disabled):hover, .zhifa-settings button:not(:disabled):hover { background:#e9e9e9; }
@@ -11,25 +21,35 @@
 .zhifa-module h4, .zhifa-settings h4 { margin:12px 0 8px; font-size:13px; font-weight:600; }
 .zhifa-module p, .zhifa-settings p { margin:8px 0; }
 .zhifa-module .zf-intro, .zhifa-settings .zf-intro, .zhifa-module .zf-muted, .zhifa-settings .zf-muted { font-size:12px; color:var(--zf-muted); }
-.zhifa-module .zf-module-bar { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:7px 16px; min-height:44px; flex-shrink:0; background:#fff; }
-.zhifa-module .zf-module-bar nav, .zhifa-module .zf-bar-actions, .zhifa-module .zf-actions, .zhifa-settings .zf-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-.zhifa-module .zf-module-bar nav button { background:transparent; }
-.zhifa-module .zf-module-bar nav button.active, .zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--zf-soft); color:#067d42; }
-.zhifa-module .zf-bar-actions .workbench-select { min-width:130px; }
-.zhifa-module .zf-shell { flex:1; min-height:0; display:grid; grid-template-columns:minmax(420px,1.12fr) minmax(300px,1fr); gap:14px; padding:14px; overflow:hidden; }
-.zhifa-module .zf-workspace-main, .zhifa-module .zf-workspace-preview { min-height:0; min-width:0; background:#fff; border-radius:16px; box-shadow:0 2px 12px #00000006; }
+.zhifa-module .zf-actions, .zhifa-settings .zf-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--zf-soft); color:#067d42; }
+.zhifa-module .zf-shell { flex:1; min-height:0; display:grid; grid-template-columns:minmax(320px,360px) minmax(0,1fr); gap:14px; overflow:hidden; }
+.zhifa-module .zf-workspace-main, .zhifa-module .zf-workspace-preview { min-height:0; min-width:0; background:var(--zf-app-bg); border-radius:16px; box-shadow:0 2px 12px #00000006; }
 .zhifa-module .zf-workspace-main { display:flex; flex-direction:column; overflow:hidden; }
-.zhifa-module .zf-workspace-scroll { padding:20px; overflow:auto; flex:1; min-height:0; }
+.zhifa-module .zf-workspace-scroll { padding:24px; overflow:auto; flex:1; min-height:0; }
 .zhifa-module .zf-workspace-preview { padding:24px; overflow:auto; }
-.zhifa-module .zf-card { background:#fff; }
-.zhifa-module .zf-workspace-controls { margin:16px 0; display:flex; flex-direction:column; gap:10px; }
-.zhifa-module .zf-toolbar-status { display:grid; grid-template-columns:1.5fr 1fr 1fr; gap:8px; font-size:12px; color:var(--zf-muted); }
-.zhifa-module .zf-toolbar-status span { padding:7px 8px; border-radius:8px; background:#f7f7f7; text-align:center; }
-.zhifa-module .zf-toolbar-actions { display:flex; flex-wrap:wrap; gap:6px; }
-.zhifa-module .zf-nav-list { display:flex; flex-direction:column; gap:5px; }
-.zhifa-module .zf-nav-list>button { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:12px; background:transparent; text-align:left; }
+.zhifa-module .zf-card { background:transparent; }
+.zhifa-module .zf-workspace-main .zf-card>h3, .zhifa-module .zf-workspace-main .zf-card>.zf-intro { text-align:center; }
+.zhifa-module .zf-workspace-controls { margin:12px 0 16px; display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; }
+.zhifa-module .zf-toolbar-status { display:flex; gap:6px; font-size:12px; color:var(--zf-muted); }
+.zhifa-module .zf-toolbar-status span { padding:4px 10px; border-radius:10px; background:var(--zf-input); text-align:center; white-space:nowrap; }
+.zhifa-module .zf-toolbar-status span[data-running="false"] { color:#d94841; }
+.zhifa-module .zf-toolbar-status span[data-running="true"] { color:#06ad56; }
+.zhifa-module .zf-toolbar-actions { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; }
+.zhifa-module .zf-toolbar-actions button { min-height:34px; padding:6px 14px; border-radius:18px; }
+.zhifa-module .zf-nav-list { display:flex; flex-direction:column; gap:6px; margin-top:16px; }
+.zhifa-module .zf-nav-list>button { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:10px 12px; border-radius:10px; background:transparent; text-align:left; }
 .zhifa-module .zf-nav-list>button span:last-child { color:var(--zf-muted); font-size:12px; flex-shrink:0; }
-.zhifa-module .zf-nav-list>button.selected { background:var(--zf-soft); box-shadow:inset 3px 0 var(--zf-accent); }
+.zhifa-module .zf-nav-list>button.selected, .zhifa-module .zf-nav-list>button.selected:hover { background:var(--zf-accent); color:#fff; box-shadow:none; }
+.zhifa-module .zf-nav-list>button.selected span:last-child { color:#fff; }
+.zhifa-module .zf-preview-hero { padding:12px 0 16px; margin-bottom:24px; }
+.zhifa-module .zf-workspace-eyebrow { display:inline-flex; align-items:center; gap:10px; font-size:12px; font-weight:700; color:#06ad56; }
+.zhifa-module .zf-workspace-eyebrow::before { content:""; width:12px; height:12px; border-radius:50%; background:var(--zf-accent); box-shadow:0 0 0 6px #07c1601f; }
+.zhifa-module .zf-preview-hero h3 { margin:12px 0 0; font-size:22px; font-weight:700; line-height:1.3; }
+.zhifa-module .zf-preview-hero p { margin:10px 0 0; font-size:12px; color:var(--zf-muted); line-height:1.72; }
+.zhifa-module .zf-overview-details h4 { margin:0 0 16px; font-size:15px; }
+.zhifa-module .zf-overview-details .zf-meta { row-gap:0; }
+.zhifa-module .zf-overview-details .zf-meta dt, .zhifa-module .zf-overview-details .zf-meta dd { padding:10px 0; }
 .zhifa-module .zf-meta, .zhifa-settings .zf-meta { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:20px; row-gap:10px; margin:16px 0; }
 .zhifa-module .zf-meta dt, .zhifa-settings .zf-meta dt { color:var(--zf-muted); }
 .zhifa-module .zf-meta dd, .zhifa-settings .zf-meta dd { margin:0; text-align:right; overflow-wrap:anywhere; }
@@ -92,7 +112,7 @@
 .zhifa-module .zf-preview-note { display:flex; flex-direction:column; align-items:flex-start; width:100%; padding:8px; margin:4px 0; background:#fff; text-align:left; }
 .zhifa-module .zf-preview-note>span:last-child { color:var(--zf-muted); font-size:12px; }
 .zhifa-module .zf-instructions { padding-left:22px; line-height:2; }
-.zhifa-module .zf-workspace-save { font-size:11px; color:var(--zf-muted); padding:0 16px; }
+.zhifa-module .zf-workspace-save { font-size:11px; color:var(--zf-muted); padding:0 4px; }
 .zhifa-module .zf-source-controls { padding-bottom:18px; margin-bottom:18px; border-bottom:1px solid #e9e9e9; }
 .zhifa-module .zf-source-controls input[type="file"] { width:100%; font-size:11px; padding:6px; }
 .zhifa-module .zf-account-row { padding:10px 0; display:flex; flex-direction:column; gap:4px; }
@@ -119,6 +139,6 @@
 .zhifa-settings .zf-period-row>.workbench-select { align-self:flex-end; margin-bottom:1px; }
 .zhifa-settings .zf-check { display:flex; align-items:center; gap:8px; margin:14px 0; }
 .zhifa-settings .zf-check input { accent-color:var(--zf-accent); }
-@media(max-width:1120px) { .zhifa-module .zf-shell { grid-template-columns:minmax(360px,1fr) minmax(260px,.85fr); gap:10px; padding:10px; } .zhifa-module .zf-workspace-scroll { padding:14px; } .zhifa-module .zf-workspace-preview { padding:18px; } }
-@media(max-width:850px) { .zhifa-module .zf-shell { display:flex; flex-direction:column; overflow:auto; } .zhifa-module .zf-workspace-main { min-height:400px; flex-shrink:0; } .zhifa-module .zf-workspace-preview { min-height:240px; overflow:visible; flex-shrink:0; } .zhifa-module .zf-workspace-scroll { max-height:62vh; } .zhifa-module .zf-module-bar { flex-wrap:wrap; } .zhifa-settings .zf-config-grid { grid-template-columns:1fr; } }
+@media(max-width:1260px) { .zhifa-module .zf-shell, .zhifa-module .zf-shell--import { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
+@media(max-width:850px) { .zhifa-module { gap:10px; padding:10px; } .zhifa-module .zf-primary-rail { flex-basis:132px; padding:16px 8px; } .zhifa-module .zf-workspace-scroll, .zhifa-module .zf-workspace-preview { padding:16px; } .zhifa-settings .zf-config-grid { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { .zhifa-module button, .zhifa-settings button { transition:none; } }
