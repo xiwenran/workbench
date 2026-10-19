@@ -8,13 +8,12 @@
 
 ## 当前主线状态
 
-### [品牌与视觉统一-20261019] 设计令牌、改名工作台与原子图标 🚧
-- 当前阶段：按本人逐条纠偏完成设计令牌统一、选中态与分隔线整改，并把产品名由「图言」改为「工作台」、应用图标换为原子图形；真实窗口验收未做。
-- 当前范围：新增 `web/src/design-tokens.css`（唯一令牌源）与 `web/src/ui-apple.css`（组件视觉层）；主强调色统一为微信绿 `#07C160`；容器分隔实线去除、层次改用阴影；选中态改白底加阴影；`web/public/branding/app-icon.{png,icns,ico}` 替换原 `tuyan-icon.*`；代码、现行文档与界面文案的「图言」统一改为「工作台」，`docs/roadmap.md` 与 `docs/status/` 的历史记录按惯例保留原名；新增 `AppSettings.workspaceName`，默认「西里的工作台」，可在「设置 → 工作区」改为任意名称，主页空状态显示该名称。
-- 现状与阻塞：本机 `node_modules/electron` 二进制缺失且下载失败，`npm run dev:desktop` 起不来，正式窗口与 Dock 图标未目视验收；Bundle ID `com.xili.contentworkbench` 与内部可执行名 `Tuyan` 按既有数据目录兼容考虑未改动，重新打包安装后应用包名会变为「工作台.app」。
-- 最近验证：`npm run check`、`npm run check:desktop`、`npm run build:web` 通过；`npm test` 723 项中 664 通过、34 失败，与改名前 stash 基线逐数一致，本轮未引入新失败。视觉以构建产物真实 CSS 的样式样张核对，样张为手写结构，不等于正式窗口验收。
-- 提交依据：本轮施工中。
-
+### [品牌与视觉统一-20261019] 设计令牌、改名工作台与原子图标 ✅
+- 当前阶段：设计令牌统一、选中态与分隔线整改、改名「工作台」、原子图标与可自定义名称均已交付；保护版已安装并在正式窗口验收。
+- 当前范围：新增 `web/src/design-tokens.css`（唯一令牌源）与 `web/src/ui-apple.css`（组件视觉层）；主强调色统一为微信绿 `#07C160`；容器分隔实线去除、层次改用阴影；选中态改白底加阴影；`web/public/branding/app-icon.{png,icns,ico}` 替换原 `tuyan-icon.*`；代码、现行文档与界面文案的「图言」统一改为「工作台」，`docs/roadmap.md` 与 `docs/status/` 的历史记录保留原名；新增 `AppSettings.workspaceName`，默认「西里的工作台」，可在「设置 → 工作区」改为任意名称，主页空状态显示该名称。
+- 现状与阻塞：`scripts/zhifa-integration-config.cjs` 的 SHA-256 登记在知发冻结清单、清单摘要又硬编码在 `protection-config.mjs`，改名会使打包校验失败，已回退该文件，其中 4 处中文提示仍为「图言」，同步两层摘要基线需单独授权。Bundle ID `com.xili.contentworkbench` 与内部可执行名 `Tuyan` 未改动；业务数据仍在 `~/.config/content-workbench`，不受改名影响，仅 Electron 自身的浏览器缓存目录由「图言」变为「工作台」。本机 `node_modules/electron` 二进制原缺失，已用 npmmirror 镜像补齐，`ELECTRON_MIRROR` 为打包必需环境变量。
+- 最近验证：`npm run check`、`npm run check:desktop`、`npm run build:web` 通过；`npm test` 723 项 664 通过、34 失败，与改名前 stash 基线逐数一致，未引入新失败。保护构建按 commit `7e5c8db` 逐文件校验冻结源码，打包 `protection: phase1`、`signing: adhoc-verified`，融景冻结资源已打入 `Contents/Resources/runtime-resources/rongjing`。正式窗口已目视验收：创作会话主页显示原子标记与「西里的工作台」，左导航渐变图标、白卡选中态与无分隔线生效。未做公证，未跑真实发布。
+- 提交依据：源码 `7e5c8db71ccac8b372763bc42a03aed15d94d891` 已推送 `origin/main`。保护产物位于 `.tmp/protection/workbench-rename-20261019/`，ZIP 为 `474274565` 字节、SHA-256 `f0522cde6e894379cd7311550f449090069fc110b8913a7fadd969f5fc67f3e2`，安装回执 `evidence/install-receipt.json`，普通模式旧包备份在同 run 的 `backup/工作台.app`，更名前的 `图言.app` 已按授权移入废纸篓（未清空）。按授权清理了 `.tmp/protection` 历史 run 的 `.app` 与 `.zip` 共约 25.7 GB，各 run 的回执与清单保留，`tuyan-zhifa-original-ui-20261019` 完整保留。
 ### [导入导出修复-20261019] 知发与图言修复版已安装 ✅
 - 当前阶段：知发安装为 `2.3.2 (a064f7a)`，图言安装为 `1.1.0 (a32b550)`；旧图言完整保留于本轮最终候选目录的 `backup/图言.app`，未改动用户数据目录。
 - 当前范围：知发下载响应头修复，v2 完整备份增加历史、主题索引与发布尝试；图言迁移备份增加连接偏好、映射、当前工作区、历史整理草稿、本地计划及引用图片、已登记素材和共享发布事实。导入先预览、留副本、保留本机已有发布事实，冲突拒绝恢复；恢复后重新授权，不自动发布。已有冻结证据可导出，恢复后继续冻结；此入口不替代其他项目、创作会话或融景备份。
