@@ -142,6 +142,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const queryIdentity = useRef("");
+  const autoLoadedDirectories = useRef(new Set<string>());
   queryIdentity.current = searchTerm;
   const [recentThreads, setRecentThreads] = useState<CodexThread[]>([]);
   const [recentCursor, setRecentCursor] = useState<string | null>(null);
@@ -986,6 +987,18 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     ...Object.values(pinnedThreads).map((entry) => entry.cwd),
     ...(isAbsoluteDirectory(cwd) ? [cwd] : [])
   ])];
+  const directoryKey = directories.join("|");
+  useEffect(() => { autoLoadedDirectories.current.clear(); }, [searchTerm]);
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    for (const directory of directories) {
+      if (openDirectories[directory] === false) continue;
+      if (directoryPages[directory] || autoLoadedDirectories.current.has(directory)) continue;
+      if (workspaceDirectories.some((entry) => entry.cwd === directory && entry.status !== "available")) continue;
+      autoLoadedDirectories.current.add(directory);
+      void loadDirectory(directory);
+    }
+  }, [directoryKey, openDirectories, directoryPages, preferencesLoaded, searchTerm]);
   const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
   const basenameCounts = new Map<string, number>();
   for (const directory of directories) basenameCounts.set(baseName(directory), (basenameCounts.get(baseName(directory)) ?? 0) + 1);
@@ -1040,7 +1053,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {directories.map((directory) => {
       const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
       const page = directoryPages[directory];
-      const baseThreads = page?.threads ?? recentThreads.filter((entry) => entry.cwd === directory);
+      const directoryRecent = recentThreads.filter((entry) => entry.cwd === directory);
+      const baseThreads = page
+        ? [...page.threads, ...directoryRecent.filter((entry) => !page.threads.some((loaded) => loaded.id === entry.id))]
+        : directoryRecent;
       const visible = [
         ...(!searchTerm ? threads.filter((entry) => entry.cwd === directory) : []),
         ...baseThreads.filter((entry) => searchTerm || !threads.some((newer) => newer.id === entry.id))
@@ -1058,8 +1074,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           })}
           {page?.loading && <p className="conversation__load-state" role="status">正在读取…</p>}
           {page?.error && <p className="conversation__load-state conversation__load-state--error" role="alert">{page.error}<button onClick={() => void loadDirectory(directory)}>重试</button></p>}
-          {!page?.loading && !page?.error && visible.length === 0 && <p className="conversation__load-state">此目录暂无已加载会话。</p>}
-          {!page && <button className="conversation__more" onClick={() => void loadDirectory(directory)}>加载此目录会话</button>}
+          {!page?.loading && !page?.error && visible.length === 0 && <p className="conversation__load-state">此目录暂无会话。</p>}
           {page?.nextCursor && <button className="conversation__more" onClick={() => void loadDirectory(directory, page.nextCursor!)}>加载更多</button>}
         </div>}
       </div>;

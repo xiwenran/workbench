@@ -1,5 +1,5 @@
 /* 知发 public/index.html 的工作区、批量配置、素材表格与预览结构；所有规则限于本模块。 */
-.zhifa-module, .zhifa-settings { --zf-panel:#fff; --zf-input:#f0f0f0; --zf-muted:#888; --zf-ink:#191919; --zf-accent:#07c160; --zf-soft:#e4f5ea; color:var(--zf-ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:13px; line-height:1.6; }
+.zhifa-module, .zhifa-settings { --zf-panel:var(--t-bg-raised); --zf-input:var(--t-bg-subtle); --zf-muted:var(--t-text-secondary); --zf-ink:var(--t-text-primary); --zf-accent:var(--t-accent-solid); --zf-soft:var(--t-accent-tint); color:var(--zf-ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:13px; line-height:1.6; }
 .zhifa-module { --zf-app-bg:#F7F7F7; --zf-side:#EFEFEF; height:100%; min-height:0; display:flex; gap:14px; padding:14px; box-sizing:border-box; overflow:hidden; background:var(--zf-app-bg); }
 .zhifa-module .zf-primary-rail { flex:0 0 160px; min-width:0; min-height:0; display:flex; flex-direction:column; gap:24px; padding:24px 14px; box-sizing:border-box; border-radius:16px; background:var(--zf-side); box-shadow:0 2px 12px #00000006; overflow:auto; }
 .zhifa-module .zf-primary-rail nav { display:flex; flex-direction:column; gap:12px; }
@@ -14,7 +14,7 @@
 .zhifa-module button, .zhifa-settings button { font:inherit; cursor:pointer; border:0; border-radius:8px; background:var(--zf-input); padding:7px 12px; color:inherit; transition:background .12s; }
 .zhifa-module button:disabled, .zhifa-settings button:disabled { opacity:.45; cursor:default; }
 .zhifa-module button:not(:disabled):hover, .zhifa-settings button:not(:disabled):hover { background:#e9e9e9; }
-.zhifa-module button:focus-visible, .zhifa-settings button:focus-visible, .zhifa-module input:focus-visible, .zhifa-settings input:focus-visible, .zhifa-module textarea:focus-visible { outline:0; box-shadow:0 0 0 3px #07c16030; }
+.zhifa-module button:focus-visible, .zhifa-settings button:focus-visible, .zhifa-module input:focus-visible, .zhifa-settings input:focus-visible, .zhifa-module textarea:focus-visible { outline:0; box-shadow:0 0 0 3px var(--t-accent-ring); }
 .zhifa-module input, .zhifa-module textarea, .zhifa-settings input { font:inherit; min-width:0; color:inherit; border:0; border-radius:8px; padding:8px 10px; background:var(--zf-input); box-sizing:border-box; }
 .zhifa-module input:disabled, .zhifa-settings input:disabled { opacity:.6; }
 .zhifa-module h3, .zhifa-settings h3 { margin:0 0 8px; font-size:15px; font-weight:600; }
@@ -44,7 +44,7 @@
 .zhifa-module .zf-nav-list>button.selected span:last-child { color:#fff; }
 .zhifa-module .zf-preview-hero { padding:12px 0 16px; margin-bottom:24px; }
 .zhifa-module .zf-workspace-eyebrow { display:inline-flex; align-items:center; gap:10px; font-size:12px; font-weight:700; color:#06ad56; }
-.zhifa-module .zf-workspace-eyebrow::before { content:""; width:12px; height:12px; border-radius:50%; background:var(--zf-accent); box-shadow:0 0 0 6px #07c1601f; }
+.zhifa-module .zf-workspace-eyebrow::before { content:""; width:12px; height:12px; border-radius:50%; background:var(--zf-accent); box-shadow:0 0 0 6px var(--t-accent-ring); }
 .zhifa-module .zf-preview-hero h3 { margin:12px 0 0; font-size:22px; font-weight:700; line-height:1.3; }
 .zhifa-module .zf-preview-hero p { margin:10px 0 0; font-size:12px; color:var(--zf-muted); line-height:1.72; }
 .zhifa-module .zf-overview-details h4 { margin:0 0 16px; font-size:15px; }

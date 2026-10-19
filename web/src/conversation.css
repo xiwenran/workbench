@@ -20,7 +20,7 @@
 .conversation button { cursor: pointer; }
 .conversation__header button, .conversation__preview header button { border: 1px solid var(--studio-border-subtle); background: white; border-radius: 8px; padding: 5px 9px; color: var(--studio-text-secondary); }
 .conversation__load-state { margin: 8px; color: var(--studio-text-muted); font-size: 12px; line-height: 1.5; }
-.conversation__load-state--error { color: #9d3030; overflow-wrap: anywhere; }
+.conversation__load-state--error { color: var(--t-danger); overflow-wrap: anywhere; }
 .conversation__load-state button { display: block; margin-top: 6px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; background: white; padding: 5px 8px; color: var(--studio-accent); }
 .conversation__more { margin: 9px; border: 0; background: transparent; color: var(--studio-accent); padding: 8px; }
 .conversation .conversation__main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #F7F8FA; }
@@ -68,7 +68,7 @@
 .conversation__timeline-image { display: block; max-width: min(100%, 480px); max-height: 440px; margin-top: 10px; border-radius: 8px; object-fit: contain; }
 .conversation__timeline-more { align-self: center; border: 1px solid var(--studio-border-subtle); border-radius: 8px; padding: 8px 12px; }
 .conversation__timeline-toggle:focus-visible, .conversation__checks summary:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 3px; border-radius: 4px; }
-.conversation__timeline-row--attention > .conversation__timeline-toggle, .conversation__timeline-row--attention > .conversation__timeline-toggle small { color: #9d3030; }
+.conversation__timeline-row--attention > .conversation__timeline-toggle, .conversation__timeline-row--attention > .conversation__timeline-toggle small { color: var(--t-danger); }
 .conversation__checks { color: var(--studio-text-muted); font-size: 12px; }
 .conversation__checks > summary { cursor: pointer; padding: 6px 2px; }
 .conversation__checks > .conversation__load-state { margin: 8px 0; }
@@ -100,7 +100,7 @@
 .conversation__approval button, .conversation__running button { margin-right: 8px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; padding: 6px 11px; background: white; }
 .conversation__running { color: var(--studio-text-muted); font-size: 12px; }
 .conversation__running button { margin-left: 10px; }
-.conversation__error { padding: 9px 18px; background: #fff1f1; color: #9d3030; font-size: 12px; }
+.conversation__error { padding: 9px 18px; background: #fff1f1; color: var(--t-danger); font-size: 12px; }
 .conversation__error button { float: right; border: 0; background: transparent; color: inherit; }
 .conversation__notice { padding: 9px 18px; background: #f2f9f3; color: #326d3c; font-size: 12px; }
 .conversation__notice button { float: right; border: 0; background: transparent; color: inherit; }
@@ -167,7 +167,7 @@
 .conversation__composer-footer .conversation__send { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; }
 .conversation__preview { position: absolute; z-index: 15; inset: 0 0 0 auto; width: min(var(--conversation-panel-width, 400px), 100%); box-sizing: border-box; border-left: 1px solid var(--studio-border-subtle); background: white; padding: 14px; overflow-y: auto; min-width: 0; animation: conversation-panel-enter 180ms ease-out; }
 .conversation__panel-resize { position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
-.conversation__panel-resize:hover, .conversation__panel-resize:focus-visible { background: #07C16033; }
+.conversation__panel-resize:hover, .conversation__panel-resize:focus-visible { background: var(--t-accent-ring); }
 .conversation__main:not(.conversation__main--split) .conversation__preview { box-shadow: -12px 0 28px #00000014; }
 @keyframes conversation-panel-enter { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .conversation__preview { animation: none; } }

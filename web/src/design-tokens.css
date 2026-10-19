@@ -1,0 +1,406 @@
+/* =========================================================
+   图言 设计令牌 — 唯一令牌源
+   本文件最后加载：先定义 --t-* 令牌，再把历史变量名重映射到令牌，
+   使旧样式无需逐行改写即可统一到同一套视觉语言。
+   新写样式一律使用 --t-* 令牌，不要再写字面量色值、字号与圆角。
+   ========================================================= */
+
+:root {
+  color-scheme: light;
+
+  /* ── 主强调色：系统绿 ───────────────────────────── */
+  --t-accent: #07c160;          /* 品牌纯色：微信绿 */
+  --t-accent-solid: #07c160;    /* 实心底 */
+  --t-accent-hover: #06ad56;
+  --t-accent-active: #059748;
+  --t-accent-on: #ffffff;
+  --t-accent-tint: #eaf8f0;
+  --t-accent-tint-strong: #d5f2e2;
+  --t-accent-line: #a6e4c3;
+  --t-accent-text: #05823f;
+  --t-accent-ring: rgba(7, 193, 96, 0.26);
+  --t-accent-gradient: linear-gradient(135deg, #2bd47d 0%, #07c160 100%);
+  --t-accent-gradient-soft: linear-gradient(135deg, #f0fbf5 0%, #e1f6ea 100%);
+
+  /* ── 中性色阶 ───────────────────────────────────── */
+  --t-gray-1: #8e8e93;
+  --t-gray-2: #aeaeb2;
+  --t-gray-3: #c7c7cc;
+  --t-gray-4: #d1d1d6;
+  --t-gray-5: #e5e5ea;
+  --t-gray-6: #f2f2f7;
+
+  /* ── 表面与背景 ─────────────────────────────────── */
+  --t-bg-app: #ffffff;
+  --t-bg-rail: #f3f3f5;
+  --t-bg-sidebar: #fafafa;
+  --t-bg-subtle: #f7f7f9;
+  --t-bg-raised: #ffffff;
+  --t-bg-sunken: #f2f2f5;
+  --t-bg-scrim: rgba(0, 0, 0, 0.22);
+  --t-bg-gradient-stage: linear-gradient(180deg, #ffffff 0%, #fcfcfd 100%);
+  --t-bg-gradient-rail: linear-gradient(180deg, #f5f5f7 0%, #f1f1f4 100%);
+
+  /* ── 毛玻璃 ─────────────────────────────────────── */
+  --t-glass-bg: rgba(255, 255, 255, 0.72);
+  --t-glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --t-glass-filter: saturate(180%) blur(20px);
+  --t-glass-line: rgba(0, 0, 0, 0.06);
+
+  /* ── 文字 ───────────────────────────────────────── */
+  --t-text-primary: #1c1c1e;
+  --t-text-secondary: #6e6e73;
+  --t-text-tertiary: #8e8e93;
+  --t-text-disabled: #b6b6bb;
+  --t-text-on-accent: #ffffff;
+
+  /* ── 描边 ───────────────────────────────────────── */
+  --t-line-hairline: rgba(0, 0, 0, 0.06);
+  --t-line-subtle: rgba(0, 0, 0, 0.09);
+  --t-line-strong: rgba(0, 0, 0, 0.14);
+
+  /* ── 语义色 ─────────────────────────────────────── */
+  --t-success: #07c160;
+  --t-success-tint: #eaf8f0;
+  --t-warning: #ff9500;
+  --t-warning-tint: #fff4e5;
+  --t-danger: #ff3b30;
+  --t-danger-tint: #ffeceb;
+  --t-info: #30b0a0;
+  --t-info-tint: #e8f7f5;
+
+  /* ── 字阶（对齐 SF 文本样式）───────────────────── */
+  --t-font-11: 11px;  /* caption2：角标、页数 */
+  --t-font-12: 12px;  /* caption：辅助说明 */
+  --t-font-13: 13px;  /* footnote：次级正文、控件 */
+  --t-font-15: 15px;  /* body：正文、列表项 */
+  --t-font-17: 17px;  /* headline：区块标题 */
+  --t-font-20: 20px;  /* title3：页面标题 */
+  --t-font-28: 28px;  /* title1：空状态主标题 */
+
+  --t-leading-tight: 1.3;
+  --t-leading-normal: 1.5;
+  --t-leading-relaxed: 1.7;
+
+  --t-weight-regular: 400;
+  --t-weight-medium: 500;
+  --t-weight-semibold: 600;
+
+  /* ── 圆角 ───────────────────────────────────────── */
+  --t-radius-xs: 6px;
+  --t-radius-sm: 10px;
+  --t-radius-md: 14px;
+  --t-radius-lg: 20px;
+  --t-radius-pill: 999px;
+
+  /* ── 间距（4px 基准栅格）───────────────────────── */
+  --t-space-1: 4px;
+  --t-space-2: 8px;
+  --t-space-3: 12px;
+  --t-space-4: 16px;
+  --t-space-5: 24px;
+  --t-space-6: 32px;
+
+  /* ── 层次阴影 ───────────────────────────────────── */
+  --t-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.03);
+  --t-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --t-shadow-3: 0 12px 32px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.05);
+  --t-shadow-ring: 0 0 0 3px var(--t-accent-ring);
+
+  /* ── 动效 ───────────────────────────────────────── */
+  --t-dur-1: 120ms;  /* 悬停、按压 */
+  --t-dur-2: 220ms;  /* 选中、展开 */
+  --t-dur-3: 320ms;  /* 面板、模块切换 */
+  --t-ease: cubic-bezier(0.32, 0.72, 0, 1);      /* 苹果面板曲线 */
+  --t-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── 字体 ───────────────────────────────────────── */
+  --t-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Segoe UI", "Microsoft YaHei", sans-serif;
+  --t-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* =========================================================
+   历史变量重映射：旧样式吃到新令牌，不必逐行改写
+   ========================================================= */
+:root {
+  --font-sans: var(--t-font-sans);
+  --font-mono: var(--t-font-mono);
+  --font-title: var(--t-font-sans);
+
+  --ui-rail: var(--t-bg-rail);
+  --ui-sidebar: var(--t-bg-sidebar);
+  --ui-white: var(--t-bg-raised);
+  --ui-ink: var(--t-text-primary);
+  --ui-muted: var(--t-text-secondary);
+  --ui-hover: var(--t-bg-subtle);
+  --ui-shadow-card: var(--t-shadow-1);
+  --ui-shadow-selected: var(--t-shadow-1);
+  --ui-shadow-input: var(--t-shadow-2);
+  --ui-shadow-focus: var(--t-shadow-ring);
+  --ui-shadow-menu: var(--t-shadow-3);
+
+  --bg: var(--t-bg-app);
+  --bg-body: var(--t-bg-app);
+  --bg-deep: var(--t-bg-sunken);
+  --bg-sidebar: var(--t-bg-sidebar);
+  --bg-hover: var(--t-bg-subtle);
+  --bg-active: var(--t-bg-raised);
+  --bg-input: var(--t-bg-raised);
+  --bg-code: var(--t-bg-sunken);
+  --paper: var(--t-bg-raised);
+  --paper-strong: var(--t-bg-raised);
+  --card: var(--t-bg-raised);
+  --panel: var(--t-bg-raised);
+  --surface-alt: var(--t-bg-subtle);
+
+  --ink: var(--t-text-primary);
+  --ink-soft: var(--t-text-secondary);
+  --text: var(--t-text-primary);
+  --muted: var(--t-text-secondary);
+  --text-primary: var(--t-text-primary);
+  --text-secondary: var(--t-text-secondary);
+  --text-placeholder: var(--t-text-tertiary);
+  --text-disabled: var(--t-text-disabled);
+  --text-on-accent: var(--t-text-on-accent);
+
+  --line: var(--t-line-subtle);
+  --border: var(--t-line-hairline);
+  --border-subtle: var(--t-line-hairline);
+  --border-default: var(--t-line-subtle);
+  --border-focus: var(--t-accent-solid);
+
+  --accent: var(--t-accent-solid);
+  --accent-on-surface: var(--t-accent-text);
+  --accent-2: var(--t-accent-hover);
+  --accent-3: var(--t-accent-active);
+  --accent-hover: var(--t-accent-hover);
+  --accent-light: var(--t-accent-tint);
+  --accent-subtle: var(--t-accent-tint);
+  --accent-light-text: var(--t-accent-text);
+  --accent-text: var(--t-accent-on);
+
+  --green: var(--t-accent-solid);
+  --green-bg: var(--t-accent-tint);
+  --red: var(--t-danger);
+  --red-bg: var(--t-danger-tint);
+  --yellow: #d9a406;
+  --yellow-bg: var(--t-warning-tint);
+  --orange: var(--t-warning);
+  --orange-bg: var(--t-warning-tint);
+
+  --shadow: var(--t-shadow-2);
+  --shadow-xs: var(--t-shadow-1);
+  --shadow-sm: var(--t-shadow-2);
+  --shadow-md: var(--t-shadow-3);
+
+  --radius-sm: var(--t-radius-xs);
+  --radius-md: var(--t-radius-sm);
+  --radius-lg: var(--t-radius-md);
+  --radius-pill: var(--t-radius-pill);
+
+  --space-1: var(--t-space-1);
+  --space-2: var(--t-space-2);
+  --space-3: var(--t-space-3);
+  --space-4: var(--t-space-4);
+  --space-5: var(--t-space-5);
+  --space-6: var(--t-space-6);
+  --space-8: 40px;
+
+  --dur-fast: var(--t-dur-1);
+  --dur-normal: var(--t-dur-2);
+  --dur-slow: var(--t-dur-3);
+  --ease-out: var(--t-ease-out);
+  --ease-in-out: var(--t-ease-in-out);
+
+  /* studio-* 旧命名 */
+  --studio-accent: var(--t-accent-solid);
+  --studio-accent-hover: var(--t-accent-hover);
+  --studio-accent-active: var(--t-accent-active);
+  --studio-accent-tint: var(--t-accent-tint);
+  --studio-accent-outline: var(--t-accent-line);
+  --studio-primary: var(--t-accent-solid);
+  --studio-primary-tint: var(--t-accent-tint);
+  --studio-primary-outline: var(--t-accent-line);
+  --studio-success: var(--t-success);
+  --studio-danger: var(--t-danger);
+  --studio-danger-tint: var(--t-danger-tint);
+  --studio-danger-outline: rgba(255, 59, 48, 0.28);
+  --studio-border-subtle: var(--t-line-hairline);
+  --studio-bg: var(--t-bg-app);
+  --studio-bg-app: var(--t-bg-app);
+  --studio-bg-panel: var(--t-bg-raised);
+  --studio-bg-stage: var(--t-bg-app);
+  --studio-text-primary: var(--t-text-primary);
+  --studio-text-secondary: var(--t-text-secondary);
+  --studio-text-muted: var(--t-text-tertiary);
+  --studio-radius-sm: var(--t-radius-xs);
+  --studio-radius-md: var(--t-radius-sm);
+  --studio-radius-lg: var(--t-radius-md);
+  --studio-radius-xl: var(--t-radius-lg);
+  --studio-shadow-soft: var(--t-shadow-1);
+  --studio-shadow-medium: var(--t-shadow-2);
+  --studio-shadow-strong: var(--t-shadow-3);
+  --studio-glass-bg-light: var(--t-glass-bg);
+  --studio-glass-bg-medium: var(--t-glass-bg-strong);
+  --studio-glass-blur-light: blur(12px);
+  --studio-glass-blur-medium: var(--t-glass-filter);
+  --studio-font-size-xs: var(--t-font-11);
+  --studio-font-size-sm: var(--t-font-13);
+  --studio-font-size-base: var(--t-font-13);
+  --studio-font-size-lg: var(--t-font-15);
+  --studio-font-size-xl: var(--t-font-17);
+  --studio-line-height-base: var(--t-leading-relaxed);
+}
+
+/* =========================================================
+   全局基线
+   ========================================================= */
+html,
+body {
+  background: var(--t-bg-app);
+  color: var(--t-text-primary);
+  font-family: var(--t-font-sans);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 数字一律等宽，列表与额度不跳动 */
+:where(time, data, output, .tabular, [data-numeric]) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 统一焦点环：键盘可见、鼠标不打扰 */
+:focus-visible {
+  outline: none;
+  box-shadow: var(--t-shadow-ring);
+  border-radius: var(--t-radius-xs);
+}
+
+/* 统一滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.14);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--t-radius-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.24);
+  background-clip: padding-box;
+}
+
+/* 文本选中沿用主色 */
+::selection {
+  background: var(--t-accent-tint-strong);
+  color: var(--t-text-primary);
+}
+
+/* =========================================================
+   统一动效
+   ========================================================= */
+@keyframes t-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes t-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes t-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes t-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 模块切换：主区整体淡入上移 */
+.main-stage > *,
+.studio-settings-main__body {
+  animation: t-fade-rise var(--t-dur-3) var(--t-ease) both;
+}
+
+/* 弹层与菜单：缩放淡入 */
+.workbench-context-menu,
+.workbench-choice,
+.conversation__cwd-menu,
+.conversation__skill-menu {
+  animation: t-scale-in var(--t-dur-2) var(--t-ease) both;
+  transform-origin: top center;
+}
+
+.workbench-modal-backdrop {
+  animation: t-fade-in var(--t-dur-2) var(--t-ease-out) both;
+}
+
+/* 右侧详情面板：侧滑入场 */
+.module-right-panel,
+.conversation__preview {
+  animation: t-slide-in-right var(--t-dur-3) var(--t-ease) both;
+}
+
+/* 可点击元素统一按压反馈 */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  transition:
+    background-color var(--t-dur-1) var(--t-ease-out),
+    color var(--t-dur-1) var(--t-ease-out),
+    box-shadow var(--t-dur-1) var(--t-ease-out),
+    border-color var(--t-dur-1) var(--t-ease-out),
+    transform var(--t-dur-1) var(--t-ease-out);
+}
+
+button:not(:disabled):active,
+[role="button"]:not([aria-disabled="true"]):active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active {
+    transform: none;
+  }
+}

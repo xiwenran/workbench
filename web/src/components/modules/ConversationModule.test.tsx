@@ -473,7 +473,7 @@ test("原生会话被其他客户端占用时显示可操作提示", () => {
     "该会话正被其他 Codex 客户端占用。已有记录可查看；请在原客户端释放会话后重试，或新建会话。");
 });
 
-test("侧栏先加载全局最近会话，展开目录时才加载该目录", async () => {
+test("侧栏先加载全局最近会话，目录会话默认自动加载", async () => {
   const originalList = conversationApi.list;
   const originalSkills = conversationApi.skills;
   const originalPreferences = conversationApi.preferences;
@@ -514,12 +514,14 @@ test("侧栏先加载全局最近会话，展开目录时才加载该目录", as
     await act(async () => (host.querySelector(".conversation__preview-toggle") as HTMLButtonElement).click());
     assert.ok(host.querySelector(".conversation__main > .conversation__preview"));
     assert.equal(host.querySelector(".conversation")?.children.length, 2);
-    assert.deepEqual(calls, [undefined]);
+    assert.deepEqual(calls, [undefined, "/workspace/project"], "项目目录会话默认自动加载");
     assert.equal(skillCalls, 0);
     assert.match(nav.textContent ?? "", /正在读取最近会话/);
     const longPreview = "本批需要执行的完整提示词与资料说明。".repeat(20) + "\n第二行原文保留";
     await act(async () => resolveList({ threads: [{ id: "recent", cwd: "/workspace/project", preview: longPreview }], nextCursor: null }));
-    const recentTitle = nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement;
+    const findThread = (title: string) => [...nav.querySelectorAll<HTMLButtonElement>(".conversation__nav-thread-main")].find((button) => button.textContent === title);
+    const recentTitle = findThread(threadTitle({ id: "recent", preview: longPreview }))!;
+    assert.ok(recentTitle);
     assert.equal(recentTitle.title, longPreview);
     assert.equal(recentTitle.textContent, threadTitle({ id: "recent", preview: longPreview }));
     const selectRowMenu = async (row: Element, label: string) => {
@@ -530,14 +532,12 @@ test("侧栏先加载全局最近会话，展开目录时才加载该目录", as
     };
     await selectRowMenu(recentTitle.closest(".conversation__nav-thread")!, "置顶");
     const pinnedTitle = nav.querySelector(".conversation__nav-thread-main") as HTMLButtonElement;
-    assert.equal(pinnedTitle.textContent, threadTitle({ id: "recent", preview: longPreview }));
+    assert.equal(pinnedTitle.textContent, threadTitle({ id: "recent", preview: longPreview }), "置顶会话排在最上");
     assert.equal(pinnedTitle.title, longPreview);
     assert.equal(savedPreferences.at(-1)?.pinnedThreads[0]?.title, longPreview.slice(0, 160));
     await selectRowMenu(pinnedTitle.closest(".conversation__nav-thread")!, "取消置顶");
     assert.match(nav.textContent ?? "", /项目/);
-    const load = Array.from(nav.querySelectorAll("button")).find((button) => button.textContent === "加载此目录会话");
-    assert.ok(load);
-    await act(async () => load.click());
+    assert.ok(!Array.from(nav.querySelectorAll("button")).some((button) => button.textContent === "加载此目录会话"), "目录会话应自动加载，不再提供手动按钮");
     assert.deepEqual(calls, [undefined, "/workspace/project"]);
     assert.match(nav.textContent ?? "", /目录内会话/);
     const directoryRow = [...nav.querySelectorAll(".conversation__nav-thread")].find(row => row.textContent === "目录内会话");

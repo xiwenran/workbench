@@ -1,0 +1,655 @@
+/* =========================================================
+   图言 组件视觉层 — 苹果语言统一
+   层级：styles.css（历史样式）→ ui-standard.css（布局约定）
+         → design-tokens.css（令牌源）→ 本文件（组件视觉）
+   本文件只管视觉表现，不改布局结构与业务行为。
+   ========================================================= */
+
+/* ─────────────────────────────────────────────────────────
+   1. 左导航
+   ───────────────────────────────────────────────────────── */
+.nav-rail {
+  background: var(--t-bg-gradient-rail);
+  border-right: 0;
+}
+
+.nav-rail__groups {
+  gap: var(--t-space-1);
+  padding: var(--t-space-3) var(--t-space-2);
+}
+
+.nav-rail__group-btn,
+.nav-rail__settings-btn {
+  gap: var(--t-space-2);
+  padding: var(--t-space-2) var(--t-space-2);
+  min-height: 38px;
+  border-radius: var(--t-radius-sm);
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+  letter-spacing: -0.01em;
+}
+
+.nav-rail__group-btn:hover,
+.nav-rail__settings-btn:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--t-text-primary);
+}
+
+.nav-rail__group-btn.is-active,
+.nav-rail__settings-btn.is-active {
+  background: var(--t-accent-gradient-soft);
+  color: var(--t-accent-text);
+  font-weight: var(--t-weight-semibold);
+}
+
+.nav-rail__group-btn.is-active .module-icon {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+/* 选中态不再放大图标，改用底色与描边表达 */
+.nav-rail__group-btn.is-active .nav-rail__group-icon {
+  transform: none;
+}
+
+.nav-rail__group-title,
+.nav-rail__section-label {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-11);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: 0.04em;
+}
+
+.nav-rail__settings-label {
+  font-size: var(--t-font-13);
+}
+
+.nav-rail__footer {
+  border-top: 0;
+}
+
+.nav-rail__dot.is-on {
+  background: var(--t-accent);
+  box-shadow: 0 0 0 3px var(--t-accent-ring);
+}
+
+.nav-rail__dot-label {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-11);
+}
+
+/* ─────────────────────────────────────────────────────────
+   2. 模块图标：同一族渐变，去蓝，统一高光
+   ───────────────────────────────────────────────────────── */
+.module-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--module-gradient, linear-gradient(135deg, #a3a3a8 0%, #8e8e93 100%));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.1);
+  transition: box-shadow var(--t-dur-1) var(--t-ease-out);
+}
+
+.module-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+
+.module-icon--conversation {
+  --module-gradient: linear-gradient(135deg, #2bd47d 0%, #07c160 100%);
+}
+.module-icon--visual {
+  --module-gradient: linear-gradient(135deg, #ffb340 0%, #f59000 100%);
+}
+.module-icon--text {
+  --module-gradient: linear-gradient(135deg, #ff7a66 0%, #f0503a 100%);
+}
+.module-icon--knowledge {
+  --module-gradient: linear-gradient(135deg, #46c7b8 0%, #22a294 100%);
+}
+.module-icon--skills {
+  --module-gradient: linear-gradient(135deg, #c07adf 0%, #9d4edd 100%);
+}
+.module-icon--history {
+  --module-gradient: linear-gradient(135deg, #a8a8ae 0%, #86868b 100%);
+}
+.module-icon--settings {
+  --module-gradient: linear-gradient(135deg, #a8a8ae 0%, #86868b 100%);
+}
+
+/* ─────────────────────────────────────────────────────────
+   3. 中栏：项目与会话列表
+   ───────────────────────────────────────────────────────── */
+.conversation__nav {
+  background: var(--t-bg-sidebar);
+  border-right: 0;
+  padding: var(--t-space-3) var(--t-space-2);
+}
+
+.conversation__nav-heading,
+.conversation__nav-toggle {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-11);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: 0.04em;
+}
+
+.conversation__nav-project-toggle {
+  min-height: 34px;
+  border-radius: var(--t-radius-xs);
+  color: var(--t-text-primary);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+}
+
+.conversation__nav-project-toggle:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.conversation__nav-project-toggle.is-current {
+  background: var(--t-accent-tint);
+  color: var(--t-accent-text);
+}
+
+.conversation__nav-thread {
+  border-radius: var(--t-radius-xs);
+}
+
+.conversation__nav-thread:hover,
+.conversation__nav-thread:focus-within {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.conversation__nav-thread-main {
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-13);
+  line-height: var(--t-leading-normal);
+}
+
+.conversation__nav-thread-main.is-active {
+  color: var(--t-accent-text);
+  font-weight: var(--t-weight-semibold);
+}
+
+.conversation__nav-thread:has(.is-active) {
+  background: var(--t-accent-tint);
+}
+
+/* 「加载此目录会话」等次级操作：克制的文字按钮，不再像半个卡片 */
+.conversation__scan,
+.conversation__more {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-12);
+  border-radius: var(--t-radius-xs);
+}
+
+.conversation__scan:hover,
+.conversation__more:hover {
+  color: var(--t-accent-text);
+  background: var(--t-accent-tint);
+}
+
+.conversation__load-state {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-12);
+}
+
+.conversation__load-state--error {
+  color: var(--t-danger);
+}
+
+.conversation__nav :focus-visible {
+  outline: none;
+  box-shadow: var(--t-shadow-ring);
+}
+
+/* ─────────────────────────────────────────────────────────
+   4. 会话主区
+   ───────────────────────────────────────────────────────── */
+.main-stage {
+  background: var(--t-bg-gradient-stage);
+}
+
+.conversation__header {
+  border-bottom: 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
+  background: var(--t-glass-bg-strong);
+  backdrop-filter: var(--t-glass-filter);
+  -webkit-backdrop-filter: var(--t-glass-filter);
+}
+
+.conversation__header strong {
+  font-size: var(--t-font-15);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.conversation__header small {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-12);
+}
+
+.conversation__header .conversation__preview-toggle:hover,
+.conversation__header .conversation__preview-toggle[aria-pressed="true"] {
+  background: var(--t-accent-tint);
+  color: var(--t-accent-text);
+  border-radius: var(--t-radius-xs);
+}
+
+/* 空状态 */
+.conversation__empty span {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--t-radius-md);
+  background: var(--t-accent-gradient-soft);
+  color: var(--t-accent-solid);
+  font-size: 26px;
+}
+
+.conversation__empty h2 {
+  margin: var(--t-space-4) 0 var(--t-space-2);
+  font-size: var(--t-font-20);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: -0.02em;
+  color: var(--t-text-primary);
+}
+
+.conversation__empty p {
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-13);
+  line-height: var(--t-leading-relaxed);
+}
+
+/* 消息 */
+.conversation__messages {
+  gap: var(--t-space-3);
+}
+
+.conversation__item {
+  animation: t-fade-rise var(--t-dur-2) var(--t-ease) both;
+}
+
+.conversation__item--user {
+  border-radius: var(--t-radius-md) var(--t-radius-md) var(--t-space-1) var(--t-radius-md);
+  background: var(--t-accent-tint);
+  box-shadow: none;
+  padding: var(--t-space-3) var(--t-space-4);
+}
+
+.conversation__item--tool {
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: var(--t-bg-subtle);
+  box-shadow: none;
+}
+
+.conversation__item-label {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-11);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: 0.03em;
+}
+
+.conversation__prose,
+.conversation__item-text {
+  font-size: var(--t-font-15);
+  line-height: var(--t-leading-relaxed);
+  color: var(--t-text-primary);
+}
+
+/* ─────────────────────────────────────────────────────────
+   5. 输入区
+   ───────────────────────────────────────────────────────── */
+.conversation__composer {
+  border-radius: var(--t-radius-md);
+  box-shadow: var(--t-shadow-2);
+  transition:
+    box-shadow var(--t-dur-2) var(--t-ease-out),
+    transform var(--t-dur-2) var(--t-ease-out);
+}
+
+.conversation__composer:focus-within {
+  box-shadow:
+    var(--t-shadow-3),
+    0 0 0 3px var(--t-accent-ring);
+}
+
+.conversation__composer textarea {
+  font-size: var(--t-font-15);
+  line-height: var(--t-leading-relaxed);
+  color: var(--t-text-primary);
+}
+
+.conversation__composer textarea::placeholder {
+  color: var(--t-text-tertiary);
+}
+
+.conversation__controls .workbench-select,
+.conversation__quota {
+  min-height: 30px;
+  border-radius: var(--t-radius-xs);
+  font-size: var(--t-font-12);
+  color: var(--t-text-secondary);
+}
+
+.conversation__controls .workbench-select:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.conversation__send {
+  background: var(--t-accent-gradient);
+  color: var(--t-accent-on);
+  border: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 8px rgba(7, 193, 96, 0.3);
+  font-weight: var(--t-weight-medium);
+}
+
+.conversation__send:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.conversation__send:disabled {
+  background: var(--t-gray-4);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* ─────────────────────────────────────────────────────────
+   6. 通用控件
+   ───────────────────────────────────────────────────────── */
+.primary-button,
+.studio-settings-main__body .primary-button,
+.echo-rule-panel__card .echo-rule-panel__actions .primary-button,
+.wechat-settings__actions .primary-button {
+  background: var(--t-accent-gradient);
+  color: var(--t-accent-on);
+  border: 0;
+  border-radius: var(--t-radius-xs);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 1px 3px rgba(7, 193, 96, 0.26);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+}
+
+.primary-button:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.ghost-button,
+.studio-settings-main__body .ghost-button {
+  background: var(--t-bg-subtle);
+  color: var(--t-text-primary);
+  border: 0;
+  border-radius: var(--t-radius-xs);
+  font-size: var(--t-font-13);
+}
+
+.ghost-button:hover:not(:disabled) {
+  background: var(--t-gray-6);
+}
+
+button:disabled,
+.studio-settings-main__body button:disabled,
+.echo-rule-panel__card .echo-rule-panel__actions button:disabled,
+.wechat-settings__actions button:disabled {
+  background: var(--t-gray-6);
+  color: var(--t-text-disabled);
+  box-shadow: none;
+  filter: none;
+}
+
+.workbench-select {
+  border: 0;
+  border-radius: var(--t-radius-xs);
+  font-size: var(--t-font-13);
+  color: var(--t-text-primary);
+  background: var(--t-bg-subtle);
+}
+
+.workbench-select:hover:not(:disabled) {
+  background: var(--t-gray-6);
+}
+
+/* 弹层与菜单 */
+.workbench-context-menu,
+.conversation__cwd-menu,
+.conversation__skill-menu {
+  border-radius: var(--t-radius-sm);
+  background: var(--t-glass-bg-strong);
+  backdrop-filter: var(--t-glass-filter);
+  -webkit-backdrop-filter: var(--t-glass-filter);
+  box-shadow: var(--t-shadow-3);
+  padding: var(--t-space-1);
+}
+
+.workbench-context-menu button {
+  min-height: 32px;
+  border-radius: var(--t-radius-xs);
+  font-size: var(--t-font-13);
+  color: var(--t-text-primary);
+}
+
+.workbench-context-menu button:hover:not(:disabled),
+.workbench-context-menu button:focus-visible {
+  background: var(--t-accent-tint);
+  color: var(--t-accent-text);
+  box-shadow: none;
+}
+
+.workbench-modal-backdrop {
+  background: var(--t-bg-scrim);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.workbench-choice {
+  border-radius: var(--t-radius-lg);
+  box-shadow: var(--t-shadow-3);
+  padding: var(--t-space-5);
+}
+
+.workbench-choice h2 {
+  font-size: var(--t-font-17);
+  font-weight: var(--t-weight-semibold);
+}
+
+.workbench-choice__option {
+  border-radius: var(--t-radius-xs);
+  font-size: var(--t-font-13);
+}
+
+.workbench-choice__option:hover:not(:disabled) {
+  background: var(--t-bg-subtle);
+}
+
+.workbench-choice__option[aria-selected="true"] {
+  background: var(--t-accent-tint);
+  color: var(--t-accent-text);
+}
+
+.workbench-choice__option small {
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-12);
+}
+
+/* 卡片与设置页 */
+.settings-service-card,
+.studio-settings-ai-block,
+.native-skills-panel__card,
+.project-selector {
+  border: 0;
+  border-radius: var(--t-radius-md);
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-2);
+}
+
+.studio-settings-nav {
+  background: var(--t-bg-sidebar);
+  border-right: 0;
+}
+
+.studio-settings-nav__item {
+  min-height: 36px;
+  border-radius: var(--t-radius-xs);
+  font-size: var(--t-font-13);
+  color: var(--t-text-secondary);
+}
+
+.studio-settings-nav__item:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--t-text-primary);
+}
+
+.studio-settings-nav__item.is-active {
+  background: var(--t-accent-tint);
+  color: var(--t-accent-text);
+  font-weight: var(--t-weight-semibold);
+}
+
+.studio-settings-main {
+  background: var(--t-bg-gradient-stage);
+}
+
+.studio-settings-main__header {
+  border-bottom: 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
+  background: var(--t-glass-bg-strong);
+  backdrop-filter: var(--t-glass-filter);
+  -webkit-backdrop-filter: var(--t-glass-filter);
+}
+
+.studio-settings-main__header h2,
+.studio-settings-main__header h3 {
+  font-size: var(--t-font-15);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.studio-settings-main__body h3,
+.studio-settings-main__body h4 {
+  font-size: var(--t-font-17);
+  font-weight: var(--t-weight-semibold);
+  line-height: var(--t-leading-tight);
+}
+
+.studio-settings-main__body p,
+.studio-settings-main__body .muted,
+.studio-settings-main__body small {
+  font-size: var(--t-font-13);
+  line-height: var(--t-leading-normal);
+}
+
+.workbench-section-heading {
+  font-size: var(--t-font-17);
+  font-weight: var(--t-weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+/* 输入控件 */
+.field-input,
+.field-select,
+.field-textarea,
+.settings-service-card input:not([type="checkbox"]),
+.settings-service-card textarea,
+.studio-settings-main input,
+.studio-settings-main select,
+.studio-settings-main textarea {
+  border: 0;
+  border-radius: var(--t-radius-xs);
+  background: var(--t-bg-subtle);
+  font-size: var(--t-font-13);
+  transition: box-shadow var(--t-dur-1) var(--t-ease-out);
+}
+
+.settings-service-card input:not([type="checkbox"]):focus,
+.settings-service-card textarea:focus,
+.studio-settings-main input:focus,
+.studio-settings-main textarea:focus {
+  outline: none;
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-ring);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--t-accent-solid);
+}
+
+/* 内容做图中栏 */
+.native-workflow__settings {
+  background: var(--t-bg-sidebar);
+  border-right: 0;
+}
+
+.native-workflow__settings h3 {
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-semibold);
+  color: var(--t-text-secondary);
+}
+
+.native-workflow__settings .native-workflow__settings-title {
+  border-top: 0;
+  padding-top: var(--t-space-2);
+}
+
+.native-workflow__ratios button {
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--t-radius-xs);
+  background: var(--t-bg-subtle);
+  font-size: var(--t-font-12);
+}
+
+.native-workflow__ratios button[aria-pressed="true"] {
+  background: var(--t-accent-tint);
+  color: var(--t-accent-text);
+  font-weight: var(--t-weight-medium);
+}
+
+.native-workflow__references article {
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  box-shadow: var(--t-shadow-1);
+  transition:
+    border-color var(--t-dur-1) var(--t-ease-out),
+    box-shadow var(--t-dur-1) var(--t-ease-out);
+}
+
+.native-workflow__references article:hover {
+  box-shadow: var(--t-shadow-2);
+}
+
+.native-workflow__references article.is-selected {
+  box-shadow: 0 0 0 2px var(--t-accent), var(--t-shadow-2);
+}
+
+.native-workflow__reference-name {
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-semibold);
+}
+
+.native-workflow__reference-description {
+  font-size: var(--t-font-12);
+  line-height: var(--t-leading-normal);
+}
+
+.native-workflow__page-count {
+  background: var(--t-gray-6);
+  border-radius: var(--t-radius-pill);
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-11);
+}
+
+.native-workflow__selected-mark {
+  color: var(--t-accent-solid);
+}
