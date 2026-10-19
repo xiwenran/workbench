@@ -165,7 +165,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   svc.rongjingWorkspace.setImageCredentialsReader(credentials.rongjingImage);
   svc.rongjingWorkspace.setCachePreferencesReader(async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).rongjing.cache);
-  const integrationSettings=new IntegrationSettingsService(integrationStore,options.integrationVault,{zhifaRuntime:true,rongjingCache:true,rongjingManagement:async()=>{
+  const integrationSettings=new IntegrationSettingsService(integrationStore,options.integrationVault,{zhifaRuntime:true,onZhifaPublisherDisabled:()=>zhifaIntegration.stopPublisher(),rongjingCache:true,rongjingManagement:async()=>{
     const capabilities=(await svc.rongjingWorkspace.listTemplates()).capabilities;
     return {backup:capabilities.backup,restore:capabilities.restore,cacheStats:capabilities.cacheStats,manualCacheCleanup:capabilities.manualCacheCleanup};
   }});

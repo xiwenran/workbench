@@ -425,6 +425,12 @@ export class ZhifaIntegrationService {
     const { projectId: _, ...view } = job;
     return structuredClone(view);
   }
+  stopPublisher() {
+    if (this.#publishLease) this.#publishLease.stopRequested = true;
+    for (const context of this.#contexts.values()) context.runtime.dispose();
+    this.#publishLease?.runtime?.dispose();
+    this.#releaseIdleLease();
+  }
   async scheduler(projectId: string, action: "start" | "stop" | "publish", input: { platforms?: string[]; recordId?: string } = {}) {
     text(projectId, "项目编号", 200);
     this.#releaseIdleLease();

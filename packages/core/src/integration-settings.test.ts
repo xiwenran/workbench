@@ -7,6 +7,20 @@ import { SettingsStore } from "./settings-store.js";
 import { createIntegrationRuntimeCredentials, IntegrationSettingsService, type IntegrationRuntimeSecrets } from "./integration-settings.js";
 import type { IntegrationSecretName } from "./integration-settings-types.js";
 
+test("关闭工作台发布主机保存成功后撤回发布，开启仅保存偏好", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-publisher-role-"));
+  const store = new SettingsStore({ appDataDir: root });
+  let stopped = 0;
+  const service = new IntegrationSettingsService(store, undefined, { onZhifaPublisherDisabled: () => { stopped++; } });
+  await service.update("zhifa", { schedule: { isMasterPublisher: true } });
+  assert.equal(stopped, 0);
+  await service.update("zhifa", { schedule: { isMasterPublisher: false } });
+  assert.equal(stopped, 1);
+  assert.equal((await new IntegrationSettingsService(store).read("zhifa")).schedule.isMasterPublisher, false);
+  await service.update("rongjing", { ai: { model: "fixture" } });
+  assert.equal(stopped, 1);
+});
+
 test("integration preferences survive reopening and general settings saves without losing either namespace", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-settings-"));
   const store = new SettingsStore({ appDataDir: root }); const service = new IntegrationSettingsService(store);

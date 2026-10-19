@@ -19795,19 +19795,100 @@ var require_publish_attempts = __commonJS({
         fs.renameSync(tmp, paths.state);
         this._syncDirectory(paths.dir);
       }
+      _lockOrigin() {
+        const file = path.join(this.root, "lock-origin.json");
+        let fd;
+        try {
+          fd = fs.openSync(file, "wx", 384);
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+        if (fd !== void 0) {
+          try {
+            fs.writeFileSync(fd, JSON.stringify({ id: crypto.randomUUID() }));
+            fs.fsyncSync(fd);
+          } finally {
+            fs.closeSync(fd);
+          }
+          this._syncDirectory(this.root);
+        }
+        if (!fs.lstatSync(file).isFile()) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u672C\u673A\u6807\u8BC6\u5F02\u5E38\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        let origin;
+        try {
+          origin = JSON.parse(fs.readFileSync(file, "utf8")).id;
+        } catch (_) {
+          reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u672C\u673A\u6807\u8BC6\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        }
+        if (typeof origin !== "string" || !/^[a-f0-9-]{36}$/.test(origin)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u672C\u673A\u6807\u8BC6\u65E0\u6548\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        return origin;
+      }
+      _processExited(pid) {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch (error) {
+          return error.code === "ESRCH";
+        }
+      }
+      _recoverLock(paths, origin) {
+        let before;
+        try {
+          before = fs.lstatSync(paths.lock);
+        } catch (error) {
+          if (error.code === "ENOENT") return;
+          throw error;
+        }
+        if (!before.isFile() || before.size > 65536) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u683C\u5F0F\u5F02\u5E38\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        const bytes = fs.readFileSync(paths.lock);
+        let lock;
+        try {
+          lock = JSON.parse(bytes);
+        } catch (_) {
+          reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u65E0\u6CD5\u8BC6\u522B\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        }
+        if (lock.schema !== 2 || lock.origin !== origin || lock.recoveryBlocked || typeof lock.owner !== "string" || !/^[a-f0-9-]{36}$/.test(lock.owner) || !Number.isSafeInteger(lock.pid) || lock.pid <= 0 || !Number.isFinite(lock.at) || !this._processExited(lock.pid)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\u6216\u9501\u5F52\u5C5E\u672A\u786E\u8BA4\uFF0C\u6682\u7F13\u5904\u7406");
+        const previous = this._paths(lock.scope);
+        this._read(previous);
+        this.list(true);
+        for (const entry of fs.readdirSync(this.root, { withFileTypes: true })) {
+          if (entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name) && fs.readdirSync(path.join(this.root, entry.name)).some((name) => /^state\..+\.tmp$/.test(name))) reject("SCOPE_FROZEN", "\u53D1\u5E03\u4E8B\u5B9E\u5B58\u5728\u672A\u5B8C\u6210\u5199\u5165\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        }
+        const retired = path.join(this.root, "retired-locks");
+        if (fs.existsSync(path.join(retired, `${lock.owner}.json`))) reject("SCOPE_FROZEN", "\u5DF2\u5F52\u6863\u7684\u9501\u88AB\u91CD\u65B0\u6062\u590D\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        const archive = path.join(retired, `recovered-${lock.owner}`);
+        try {
+          fs.mkdirSync(archive, { mode: 448 });
+        } catch (error) {
+          if (error.code === "EEXIST") reject("SCOPE_FROZEN", "\u65E7\u9501\u6B63\u5728\u5F52\u6863\u6216\u4E0A\u6B21\u5F52\u6863\u4E2D\u65AD\uFF0C\u6682\u7F13\u5904\u7406");
+          throw error;
+        }
+        const current = fs.lstatSync(paths.lock);
+        if (!current.isFile() || current.ino !== before.ino || current.dev !== before.dev || !fs.readFileSync(paths.lock).equals(bytes) || !this._processExited(lock.pid)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u5DF2\u53D8\u5316\uFF0C\u6682\u7F13\u5904\u7406");
+        fs.renameSync(paths.lock, path.join(archive, "mutation.json"));
+        this._syncDirectory(archive);
+        this._syncDirectory(retired);
+        this._syncDirectory(this.root);
+      }
       _mutate(scope, change) {
         const paths = this._paths(scope);
         fs.mkdirSync(path.join(this.root, "retired-locks"), { recursive: true });
+        const lock = { schema: 2, origin: this._lockOrigin(), owner: crypto.randomUUID(), pid: process.pid, at: this.now(), scope: paths.scope };
         let fd;
         try {
           fd = fs.openSync(paths.lock, "wx", 384);
         } catch (error) {
-          if (error.code === "EEXIST") reject("SCOPE_FROZEN", "\u8BB0\u5F55\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\u6216\u5148\u524D\u5199\u5165\u4E2D\u65AD\uFF0C\u5DF2\u51BB\u7ED3");
-          throw error;
+          if (error.code !== "EEXIST") throw error;
+          this._recoverLock(paths, lock.origin);
+          try {
+            fd = fs.openSync(paths.lock, "wx", 384);
+          } catch (retryError) {
+            if (retryError.code === "EEXIST") reject("SCOPE_FROZEN", "\u8BB0\u5F55\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\uFF0C\u6682\u7F13\u5904\u7406");
+            throw retryError;
+          }
         }
         let mayRelease = false;
         try {
-          fs.writeFileSync(fd, JSON.stringify({ owner: crypto.randomUUID(), pid: process.pid, at: this.now() }));
+          fs.writeFileSync(fd, JSON.stringify(lock));
           fs.fsyncSync(fd);
           this._syncDirectory(this.root);
           const state = this._read(paths);
@@ -19817,11 +19898,16 @@ var require_publish_attempts = __commonJS({
           return result;
         } catch (error) {
           mayRelease = VALIDATION_CODES.has(error.code);
+          if (!mayRelease) {
+            fs.ftruncateSync(fd, 0);
+            fs.writeSync(fd, JSON.stringify({ ...lock, recoveryBlocked: true }), 0, "utf8");
+            fs.fsyncSync(fd);
+          }
           throw error;
         } finally {
           fs.closeSync(fd);
           if (mayRelease) {
-            fs.renameSync(paths.lock, path.join(this.root, "retired-locks", `${crypto.randomUUID()}.json`));
+            fs.renameSync(paths.lock, path.join(this.root, "retired-locks", `${lock.owner}.json`));
             this._syncDirectory(this.root);
           }
         }
@@ -20230,7 +20316,7 @@ var require_scheduler = __commonJS({
         };
       }
       shouldAbortQueuedWork(generation = this.workGeneration) {
-        return this.stopRequested || generation !== this.workGeneration;
+        return this.config.isMasterPublisher === false || this.stopRequested || generation !== this.workGeneration;
       }
       getPublishTimeMs(record) {
         if (!record.publishTime) return null;
@@ -21127,6 +21213,7 @@ ${entry}`;
         })).sort((a, b) => a.publishTime - b.publishTime);
       }
       async manualPublishNow() {
+        if (this.config.isMasterPublisher === false) throw new Error("\u5F53\u524D\u8BBE\u5907\u4E0D\u662F\u53D1\u5E03\u4E3B\u673A\uFF0C\u7981\u6B62\u53D1\u5E03");
         this.ensureFeishuConfigured();
         const generation = this.workGeneration;
         const records = await this.feishu.getPendingRecords(Date.now(), { includeUnscheduled: true });
@@ -21143,6 +21230,7 @@ ${entry}`;
         return this.publishRecords(toPublish, "manual", { generation });
       }
       async publishSpecificRecord(recordId) {
+        if (this.config.isMasterPublisher === false) throw new Error("\u5F53\u524D\u8BBE\u5907\u4E0D\u662F\u53D1\u5E03\u4E3B\u673A\uFF0C\u7981\u6B62\u53D1\u5E03");
         this.ensureFeishuConfigured();
         const generation = this.workGeneration;
         const targetRecord = await this.loadCurrentPendingRecord(recordId);
@@ -21171,8 +21259,7 @@ ${entry}`;
           throw new Error("\u8BF7\u5148\u505C\u6B62\u8C03\u5EA6\u518D\u5207\u6362\u5E73\u53F0\u8303\u56F4");
         }
         if (this.config.isMasterPublisher === false) {
-          this.log("info", "\u975E\u53D1\u5E03\u4E3B\u673A\u6A21\u5F0F\uFF0C\u8C03\u5EA6\u5668\u4E0D\u542F\u52A8");
-          return;
+          throw new Error("\u5F53\u524D\u8BBE\u5907\u4E0D\u662F\u53D1\u5E03\u4E3B\u673A\uFF0C\u7981\u6B62\u542F\u52A8\u5B9A\u65F6\u53D1\u5E03");
         }
         if (this.running) return;
         this.activePlatforms = selected;

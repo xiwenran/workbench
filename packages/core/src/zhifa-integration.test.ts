@@ -101,6 +101,19 @@ test("真实资源工厂隔离、主机默认拒绝及跨项目调度互斥（�
   await f.service.scheduler("p1", "stop"); await f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }); await f.service.dispose(); assert.equal(f.state.published, 0);
   assert.notEqual(f.state.configurations[0], f.state.configurations.at(-1));
 });
+
+test("关闭发布主机停止活动租约，关闭期间新发布被拒绝", async () => {
+  const f = await fixture({ fakeScheduler: true });
+  const current = config(); current.schedule.isMasterPublisher = true; f.setConfig(current);
+  await f.service.scheduler("p1", "start", { platforms: ["xiaohongshu"] });
+  assert.equal((await f.service.status("p1")).scheduler.running, true);
+  f.setConfig({ ...current, schedule: { ...current.schedule, isMasterPublisher: false } });
+  f.service.stopPublisher();
+  assert.equal((await f.service.status("p1")).scheduler.running, false);
+  await assert.rejects(f.service.scheduler("p1", "publish"), /发布主机/);
+  assert.equal(f.state.published, 0);
+  await f.service.dispose();
+});
 test("原蚁小二HTTP响应转换账号与音乐DTO，账号读取不写映射", async () => {
   const f = await fixture(); const list = await f.service.accounts("p1"); assert.equal(list.accounts[0].id, "dy-1"); assert.deepEqual(list.authorization, { xiaohongshu: [], douyin: [] });
   await assert.rejects(fs.access(path.join(f.root, "p1/.zhifa/runtime/account-mappings.json")), /ENOENT/);

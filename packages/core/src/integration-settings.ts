@@ -62,7 +62,7 @@ export function validateIntegrationSettings(value: unknown): IntegrationSettings
 }
 export class IntegrationSettingsService {
   #queue: Promise<unknown> = Promise.resolve();
-  constructor(private store: SettingsStore, private vault?: IntegrationKeyVault, private options: { fetch?: typeof fetch; zhifaRuntime?: boolean; rongjingCache?: boolean;rongjingManagement?:()=>Promise<{backup:boolean;restore:boolean;cacheStats:boolean;manualCacheCleanup:boolean}> } = {}) {}
+  constructor(private store: SettingsStore, private vault?: IntegrationKeyVault, private options: { fetch?: typeof fetch; zhifaRuntime?: boolean; onZhifaPublisherDisabled?: () => void; rongjingCache?: boolean;rongjingManagement?:()=>Promise<{backup:boolean;restore:boolean;cacheStats:boolean;manualCacheCleanup:boolean}> } = {}) {}
   async checkRongjingConnection(): Promise<IntegrationConnectionResult> {
     if (!this.vault?.readRuntime || !await this.vault.available()) return { status: "unconfigured", message: "当前环境无法读取安全凭据，请使用桌面版。" };
     const connection = await createIntegrationRuntimeCredentials(this.store, this.vault).rongjingImage();
@@ -111,6 +111,7 @@ export class IntegrationSettingsService {
       const integrations = validateIntegrationSettings(settings.integrations ?? {});
       const next = merge(integrations, { [kind]: patch }) as IntegrationSettings;
       await this.store.save({ ...settings, integrations: next });
+      if (kind === 'zhifa' && !next.zhifa.schedule.isMasterPublisher) this.options.onZhifaPublisherDisabled?.();
       return kind === "rongjing" ? this.read("rongjing") : this.read("zhifa");
     });
     this.#queue = job.catch(() => undefined);

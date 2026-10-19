@@ -117,7 +117,7 @@ export async function verifyZhifaIntegration(root) {
     if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file || sha256(await fs.readFile(file)) !== expected) throw new Error(`知发适配来源摘要不符：${name}`);
   }
   const manifestSha256 = sha256(manifestBytes);
-  if (manifestSha256 !== "db3caa60f74077e3d4b64ad90b0ab239383f54444b042de5661a98b510e07e76") throw new Error("知发冻结清单摘要不符");
+  if (manifestSha256 !== "33f318e5c1580face24a0395f8519b5e15353110f82a71dcf07e288c15890a53") throw new Error("知发冻结清单摘要不符");
   const bundleSha256 = sha256(await fs.readFile(runtimePath));
   if (bundleSha256 !== manifest.bundleSha256) throw new Error("知发冻结业务资源摘要不符");
   return { runtimePath, sourceCommit: manifest.sourceCommit, bundleSha256, manifestSha256 };
