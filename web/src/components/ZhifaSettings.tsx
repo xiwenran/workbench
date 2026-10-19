@@ -4,6 +4,7 @@ import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { CloudPublisherInstall } from "./CloudPublisherInstall.js";
+import { ZhifaBackupPanel } from "./ZhifaBackupPanel.js";
 import type { ZhifaAccounts, ZhifaMusicItem, ZhifaWorkspaceState } from "@core/zhifa-integration-types.js";
 
 export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string | null; onOpenSkills?: () => void } = {}) {
@@ -200,11 +201,11 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
     {pane === "ai-writing" && <section className="settings-card zf-settings-card"><h3>AI 写作</h3><p className="zf-intro">生成文案时使用此配置，写作结果经确认后再导入。</p><label className="zf-check"><input type="checkbox" disabled={busy} checked={settings.aiWriting.enabled} onChange={(event) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, enabled: event.target.checked } })} />启用 AI 写作</label><label className="zf-field">AI 服务商<WorkbenchSelect label="AI 服务商" value={settings.aiWriting.provider} disabled={busy} options={[{ value: "openai", label: "OpenAI 兼容" }, { value: "anthropic", label: "Anthropic Claude 官方" }, { value: "gemini", label: "Google Gemini 官方" }]} onChange={(value) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, provider: value as Settings["aiWriting"]["provider"] } })} /></label>{settings.aiWriting.provider === "openai" && <label className="zf-field">API Base URL<input disabled={busy} value={settings.aiWriting.apiBaseUrl} placeholder="https://api.openai.com/v1" onChange={(event) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, apiBaseUrl: event.target.value } })} /></label>}{secretField("AI API Key", "aiWritingApiKey", settings.aiWriting.apiKeyConfigured)}<label className="zf-field">模型名称<input disabled={busy} value={settings.aiWriting.model} placeholder={settings.aiWriting.provider === "openai" ? "gpt-4o-mini" : settings.aiWriting.provider === "anthropic" ? "claude-3-5-haiku-20241022" : "gemini-2.0-flash"} onChange={(event) => setSettings({ ...settings, aiWriting: { ...settings.aiWriting, model: event.target.value } })} /></label><div className="zf-actions"><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("aiWriting", { aiWriting: { enabled: settings.aiWriting.enabled, provider: settings.aiWriting.provider, apiBaseUrl: settings.aiWriting.apiBaseUrl, model: settings.aiWriting.model } })}>保存写作配置</button><button type="button" disabled={busy || !projectId || !settings.aiWriting.apiKeyConfigured} onClick={() => projectId && void act(async () => { await api.testZhifaWriting(projectId); setNotice("测试写作已完成一次生成，未导入或发布内容。"); })}>测试写作</button><p className="zf-intro">测试写作会请求一次测试生成，可能计入所选服务用量，仅在点击后执行。</p></div></section>}
     {pane === "agent" && <section className="settings-card zf-settings-card"><h3>Agent 技能</h3><p>在图言中查看与管理技能。</p><button type="button" disabled={!onOpenSkills} onClick={onOpenSkills}>打开技能管理</button></section>}
     {pane === "cloud" && <CloudPublisherInstall />}
-    {pane === "backup" && <section className="settings-card zf-settings-card"><h3>项目工作草稿备份与恢复</h3>
+    {pane === "backup" && <><ZhifaBackupPanel projectId={projectId} onRestored={async () => { setSettings(await api.getZhifaSettings()); setAccounts(undefined); }} /><section className="settings-card zf-settings-card"><h3>项目工作草稿备份与恢复</h3>
       <p className="zf-intro">备份只含当前项目的账号池、时间窗、本地稿与安排，不含图片或视频文件、密钥、授权与已发布账本。完整项目请另外复制可见项目目录。</p>
       <button type="button" disabled={busy || !projectId} onClick={() => void exportWorkspace()}>导出项目工作草稿</button>
       <label className="zf-field">恢复项目工作草稿<input type="file" aria-label="恢复项目工作草稿" accept=".json,application/json" disabled={busy || !projectId} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void prepareRestore(file); }} /></label>
       <p className="zf-intro">仅支持当前项目的图言工作草稿备份，选择后先核对变化，再明确确认恢复。草稿版本发生变化时不会自动覆盖或重试。</p>
-    </section>}
+    </section></>}
   </div>;
 }

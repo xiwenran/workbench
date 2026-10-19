@@ -171,6 +171,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   }});
   svc.rongjingWorkspace.setBackupPreferences({read:()=>integrationSettings.readRongjingBackupPreferences(),apply:(expected,value)=>integrationSettings.applyRongjingBackupPreferences(expected,value)});
   const zhifaIntegration = new ZhifaIntegrationService({
+    backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
     dataRoot: path.join(options.appDataDir, "zhifa"),
     getProjectRoot: async projectId => (await svc.getProject(projectId)).path,

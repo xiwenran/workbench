@@ -9,8 +9,24 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   app.use("/zhifa/*", localSessionGuard(options));
   const ordinaryLimit = bodyLimit({ maxSize: 2 * 1024 * 1024 });
   const uploadLimit = bodyLimit({ maxSize: 300 * 1024 * 1024 });
-  app.use("/zhifa/*", (c, next) => c.req.method === "PUT" && c.req.path.endsWith("/zhifa/sources/upload") ? uploadLimit(c, next) : ordinaryLimit(c, next));
+  const backupLimit = bodyLimit({ maxSize: 128 * 1024 * 1024 });
+  app.use("/zhifa/*", (c, next) => c.req.method === "PUT" && c.req.path.endsWith("/zhifa/sources/upload") ? uploadLimit(c, next) : c.req.path.endsWith("/zhifa/backups/preview") ? backupLimit(c, next) : ordinaryLimit(c, next));
   app.onError((error, c) => c.json({ error: error instanceof ZhifaIntegrationError ? error.message : error instanceof SyntaxError ? "请求格式无效" : "知发操作失败，请检查连接和运行记录" }, error instanceof ZhifaIntegrationError ? error.status : error instanceof HTTPException ? error.status : error instanceof SyntaxError ? 400 : 500));
+  app.post("/zhifa/backups/export", async c => {
+    if (!service.backup) return c.json({ error: "此环境未启用知发迁移备份" }, 503);
+    try { const body = await c.req.json(); return c.json(await service.backup.export(body.projectId), 200, { "Cache-Control": "no-store" }); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "备份失败" }, 400); }
+  });
+  app.post("/zhifa/backups/preview", async c => {
+    if (!service.backup) return c.json({ error: "此环境未启用知发迁移备份" }, 503);
+    try { const body = await c.req.json(); return c.json(await service.backup.preview(body.projectId, body.backup)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "预览失败" }, 400); }
+  });
+  app.post("/zhifa/backups/restore", async c => {
+    if (!service.backup) return c.json({ error: "此环境未启用知发迁移备份" }, 503);
+    try { const body = await c.req.json(); return c.json(await service.backup.restore(body.projectId, body.previewId, body.confirm, body.otherInstancesClosed)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "恢复失败" }, 400); }
+  });
   app.get("/zhifa/status", async c => c.json(await service.status(c.req.query("projectId") || "")));
   app.post("/zhifa/sources", async c => { const b = await c.req.json(); return c.json(await service.registerSource(b.projectId, b.relativePath)); });
   app.post("/zhifa/sources/upload-session", async c => { const b = await c.req.json(); return c.json(await service.beginUpload(b.projectId, b.label)); });

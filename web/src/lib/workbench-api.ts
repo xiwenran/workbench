@@ -17,6 +17,7 @@
 
 import type { AppSettings, ProjectRecord } from "@core/types.js";
 import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
+import type { ZhifaBackup, ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate, RongjingPreviewInput, RongjingPreviewJob } from "@core/rongjing-workspace.js";
 import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, RongjingRestoreCommitInput, RongjingCacheStats, RongjingCachePlan, RongjingCacheResult } from "@core/rongjing-backup.js";
 import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
@@ -89,6 +90,9 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  exportZhifaBackup: (projectId: string) => api<ZhifaBackup>("POST", "/api/zhifa/backups/export", { projectId }),
+  previewZhifaBackup: (projectId: string, backup: unknown) => api<ZhifaBackupPreview>("POST", "/api/zhifa/backups/preview", { projectId, backup }),
+  restoreZhifaBackup: (projectId: string, previewId: string) => api<{ restored: boolean; recoveryPath: string; requiresAuthorization: boolean }>("POST", "/api/zhifa/backups/restore", { projectId, previewId, confirm: true, otherInstancesClosed: true }),
   createZhifaUploadSession: (projectId: string, label: string) => api<ZhifaUploadSession>("POST", "/api/zhifa/sources/upload-session", { projectId, label }),
   uploadZhifaSourceFile: (projectId: string, uploadId: string, relativePath: string, file: File) => api<unknown>("PUT", `/api/zhifa/sources/upload?${new URLSearchParams({ projectId, uploadId, relativePath })}`, file, undefined, true),
   completeZhifaUploadSession: (projectId: string, uploadId: string) => api<ZhifaSource>("POST", "/api/zhifa/sources/upload/complete", { projectId, uploadId }),

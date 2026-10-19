@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { ZhifaBackupService, type ZhifaBackupSettings } from "./zhifa-backup.js";
 import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaMusicItem } from "./zhifa-integration-types.js";
 import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWritingInput, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
 export * from "./zhifa-integration-types.js";
@@ -28,6 +29,7 @@ export interface ZhifaRuntime {
   dispose(): void;
 }
 export interface ZhifaIntegrationOptions {
+  backupSettings?: ZhifaBackupSettings;
   dataRoot: string;
   getProjectRoot(projectId: string): Promise<string>;
   getRuntimeConfig(): Promise<ZhifaRuntimeConfig>;
@@ -64,7 +66,17 @@ export class ZhifaIntegrationService {
   #locks = new Map<string, Promise<unknown>>();
   #publishLease: PublishLease | null = null;
   #disposed = false;
-  constructor(private options: ZhifaIntegrationOptions) {}
+  #backupBusy = false;
+  readonly backup?: ZhifaBackupService;
+  constructor(private options: ZhifaIntegrationOptions) {
+    if (options.backupSettings) this.backup = new ZhifaBackupService({
+      settings: options.backupSettings,
+      project: async id => { const context = await this.#context(id); return { root: context.root, factsRoot: await this.#factsRoot(), sources: context.sources, validate: (state, sources) => this.#validateWorkspace({ ...context, sources }, state) }; },
+      idle: () => { if (this.#disposed || this.#locks.size || this.#loading.size || this.#publishLease || [...this.#jobs.values()].some(job => job.state === "running") || [...this.#contexts.values()].some(context => { const activity = context.runtime.activity(); return activity.running || activity.publishing || activity.scanning || activity.queued; })) fail("请先停止知发任务并等待收尾，再备份或恢复", 409); },
+      busy: value => { this.#backupBusy = value; },
+      invalidate: () => { for (const context of this.#contexts.values()) context.runtime.dispose(); this.#contexts.clear(); this.#previews.clear(); this.#jobs.clear(); }
+    });
+  }
   async #locked<T>(id: string, work: () => Promise<T>): Promise<T> {
     const previous = this.#locks.get(id) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(work);
@@ -72,6 +84,7 @@ export class ZhifaIntegrationService {
     try { return await next; } finally { if (this.#locks.get(id) === next) this.#locks.delete(id); }
   }
   async #context(projectId: string): Promise<Context> {
+    if (this.#backupBusy) fail("正在备份或恢复，请稍后重试", 409);
     text(projectId, "项目编号", 200);
     if (this.#loading.has(projectId)) return this.#loading.get(projectId)!;
     const loading = this.#loadContext(projectId);

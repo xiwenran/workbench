@@ -1,0 +1,56 @@
+import { useRef, useState } from "react";
+import type { ZhifaBackupPreview } from "@core/zhifa-backup.js";
+import { getWorkbenchApi } from "../lib/workbench-api.js";
+import { WorkbenchModal } from "./WorkbenchModal.js";
+
+export function ZhifaBackupPanel({ projectId, onRestored }: { projectId?: string | null; onRestored(): Promise<void> }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [plan, setPlan] = useState<{ projectId: string; view: ZhifaBackupPreview }>();
+  const [closed, setClosed] = useState(false);
+  const current = useRef(projectId); current.current = projectId;
+  async function act(work: () => Promise<void>) { setBusy(true); setError(""); setNotice(""); try { await work(); } catch (error) { setError(error instanceof Error ? error.message : "备份操作失败，请重试。"); } finally { setBusy(false); } }
+  async function exportBackup() {
+    if (!projectId) return; const target = projectId;
+    await act(async () => {
+      const backup = await getWorkbenchApi().exportZhifaBackup(target);
+      if (current.current !== target) throw new Error("项目已切换，请在对应项目重新导出。");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+      const link = document.createElement("a"); link.href = url; link.download = `tuyan-zhifa-${target.replace(/[^\w-]/g, "_")}-${Date.now()}.json`; document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000); setNotice("已交给下载器保存迁移备份，请确认文件已保存。");
+    });
+  }
+  async function preview(file: File) {
+    if (!projectId) return; const target = projectId; setPlan(undefined); setClosed(false);
+    await act(async () => {
+      if (file.size > 128 * 1024 * 1024) throw new Error("迁移备份最多 128 MB。");
+      let value: unknown; try { value = JSON.parse(await file.text()); } catch { throw new Error("请选择有效的 JSON 迁移备份。"); }
+      const view = await getWorkbenchApi().previewZhifaBackup(target, value);
+      if (current.current !== target) throw new Error("项目已切换，请重新选择备份。");
+      setPlan({ projectId: target, view });
+    });
+  }
+  async function restore() {
+    if (!plan || !closed || plan.projectId !== projectId) return; const frozen = plan;
+    await act(async () => {
+      try {
+        const result = await getWorkbenchApi().restoreZhifaBackup(frozen.projectId, frozen.view.previewId);
+        if (current.current !== frozen.projectId) throw new Error("原项目已恢复，请切回该项目查看。");
+        let refreshFailed = false; try { await onRestored(); } catch { refreshFailed = true; }
+        window.dispatchEvent(new window.CustomEvent("tuyan:zhifa-workspace-restored", { detail: { projectId: frozen.projectId } }));
+        setNotice(`迁移备份已恢复，发布主机已关闭，账号需重新授权。${refreshFailed ? "设置显示刷新失败，请重新打开设置页。" : ""}恢复副本：${result.recoveryPath}`);
+      } finally { setPlan(undefined); setClosed(false); }
+    });
+  }
+  return <section className="settings-card zf-settings-card"><h3>知发迁移备份</h3>
+    <p className="zf-intro">包含当前项目的工作草稿、历史整理草稿、本地排期计划、素材登记、账号映射、连接偏好、导入记录，以及本机共享发布账本、发布历史和发布尝试记录。已登记目录中的图片、视频、PPT、PDF、Word，以及整理草稿引用的图片随备份保存。</p>
+    <p className="zf-intro">不含密钥、账号发布授权、其他项目、创作会话、融景数据与预览缓存。恢复后重新填写所需密钥并确认账号授权；其他资料请另行保留。备份最多 128 MB，超出时会明确停止。</p>
+    <div className="zf-actions"><button type="button" disabled={busy || !projectId} onClick={() => void exportBackup()}>导出知发迁移备份</button><label className="zf-field">导入知发迁移备份<input type="file" aria-label="导入知发迁移备份" accept=".json,application/json" disabled={busy || !projectId} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void preview(file); }} /></label></div>
+    {busy && <p role="status">正在处理备份，请勿关闭…</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {plan && <WorkbenchModal label="恢复知发迁移备份" onClose={() => { if (!busy) setPlan(undefined); }}>
+      <p>项目文件 {plan.view.files} 份，其中素材 {plan.view.media} 份；共享发布事实 {plan.view.facts} 份。</p>
+      {plan.view.warnings.map(warning => <p key={warning}>{warning}</p>)}
+      <label className="zf-check"><input type="checkbox" checked={closed} disabled={busy} onChange={event => setClosed(event.target.checked)} />已退出其他图言版本</label>
+      <button type="button" className="zf-primary" disabled={busy || !closed || plan.projectId !== projectId || plan.view.expiresAt <= Date.now()} onClick={() => void restore()}>确认恢复知发迁移备份</button>
+    </WorkbenchModal>}
+  </section>;
+}

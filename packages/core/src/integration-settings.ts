@@ -1,4 +1,5 @@
 import type { SettingsStore } from "./settings-store.js";
+import { createHash } from "node:crypto";
 import type { IntegrationConnectionResult, IntegrationSettings, IntegrationSecretName, RongjingSettings, ZhifaSettings } from "./integration-settings-types.js";
 import {rongjingPreferencesSHA,type RongjingBackupPreferences} from './rongjing-backup.js';
 
@@ -94,7 +95,7 @@ export class IntegrationSettingsService {
       const management=await this.options.rongjingManagement?.();
       return { ...values.rongjing, ai: { ...values.rongjing.ai, apiKeyConfigured: await has("aiApiKey") }, capabilities: { secretStorage, cacheCleanup: this.options.rongjingCache === true, backup: management?.backup===true, restore:management?.restore===true,cacheStats:management?.cacheStats===true,manualCacheCleanup:management?.manualCacheCleanup===true, clearData: false, skillInstall: false } };
     }
-    return { ...values.zhifa, yixiaoer: { ...values.zhifa.yixiaoer, apiKeyConfigured: await has("yixiaoerApiKey") }, feishu: { ...values.zhifa.feishu, appSecretConfigured: await has("feishuAppSecret"), appTokenConfigured: await has("feishuAppToken"), tables: { xiaohongshu: { ...values.zhifa.feishu.tables.xiaohongshu, appTokenConfigured: await has("xiaohongshuAppToken") }, douyin: { ...values.zhifa.feishu.tables.douyin, appTokenConfigured: await has("douyinAppToken") } } }, aiWriting: { ...values.zhifa.aiWriting, apiKeyConfigured: await has("aiWritingApiKey") }, capabilities: { secretStorage, publisherControl: this.options.zhifaRuntime === true, remoteAccounts: this.options.zhifaRuntime === true, musicValidation: this.options.zhifaRuntime === true, backup: false, agentInstall: false } };
+    return { ...values.zhifa, yixiaoer: { ...values.zhifa.yixiaoer, apiKeyConfigured: await has("yixiaoerApiKey") }, feishu: { ...values.zhifa.feishu, appSecretConfigured: await has("feishuAppSecret"), appTokenConfigured: await has("feishuAppToken"), tables: { xiaohongshu: { ...values.zhifa.feishu.tables.xiaohongshu, appTokenConfigured: await has("xiaohongshuAppToken") }, douyin: { ...values.zhifa.feishu.tables.douyin, appTokenConfigured: await has("douyinAppToken") } } }, aiWriting: { ...values.zhifa.aiWriting, apiKeyConfigured: await has("aiWritingApiKey") }, capabilities: { secretStorage, publisherControl: this.options.zhifaRuntime === true, remoteAccounts: this.options.zhifaRuntime === true, musicValidation: this.options.zhifaRuntime === true, backup: this.options.zhifaRuntime === true, agentInstall: false } };
   }
   async setSecret(kind: keyof IntegrationSettings, input: unknown) {
     const value = object(input);
@@ -118,6 +119,16 @@ export class IntegrationSettingsService {
   async readRongjingBackupPreferences():Promise<RongjingBackupPreferences>{
     const value=validateIntegrationSettings((await this.store.load()).integrations??{}).rongjing;
     return {cache:{autoCleanup:value.cache.autoCleanup,retentionDays:value.cache.retentionDays},ai:{model:value.ai.model}};
+  }
+  async readZhifaBackupSettings() { return validateIntegrationSettings((await this.store.load()).integrations ?? {}).zhifa; }
+  applyZhifaBackupSettings(expected: string, value: import("./integration-settings-types.js").ZhifaConfig): Promise<void> {
+    const job = this.#queue.then(async () => {
+      const settings = await this.store.load(), integrations = validateIntegrationSettings(settings.integrations ?? {});
+      if (createHash("sha256").update(JSON.stringify(integrations.zhifa)).digest("hex") !== expected) throw new IntegrationSettingsError("连接设置已变化，请重新预览");
+      const next = validateIntegrationSettings({ ...integrations, zhifa: value });
+      await this.store.save({ ...settings, integrations: next });
+    });
+    this.#queue = job.catch(() => undefined); return job;
   }
   applyRongjingBackupPreferences(expectedSha256:string,value:RongjingBackupPreferences):Promise<void>{
     const job=this.#queue.then(async()=>{

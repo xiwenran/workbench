@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 import type { AppSettings } from "./types.js";
 import { validateIntegrationSettings } from "./integration-settings.js";
@@ -55,7 +56,9 @@ export class SettingsStore {
       integrations: input.integrations ? validateIntegrationSettings(input.integrations) : (await this.load()).integrations
     };
     await fs.mkdir(path.dirname(this.#settingsPath), { recursive: true });
-    await fs.writeFile(this.#settingsPath, JSON.stringify(settings, null, 2), "utf8");
+    const temporary = `${this.#settingsPath}.${randomUUID()}.tmp`;
+    await fs.writeFile(temporary, JSON.stringify(settings, null, 2), { encoding: "utf8", flag: "wx", mode: 0o600 });
+    await fs.rename(temporary, this.#settingsPath);
     return settings;
   }
 }
