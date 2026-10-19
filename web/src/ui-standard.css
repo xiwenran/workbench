@@ -168,16 +168,15 @@
 .conversation--embedded { display: flex; min-width: 0; }
 .conversation--embedded > .conversation__main { flex: 1; }
 .conversation--embedded .conversation__send { width: auto; min-width: 96px; height: 40px; border-radius: 7px; padding: 8px 12px; font-size: 15px; }
-.native-workflow__settings { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 18px 20px; border-right: 1px solid #E8EAEC; background: var(--ui-sidebar); text-align: left; }
+.native-workflow__settings { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 8px 18px 20px; border-right: 1px solid #E8EAEC; background: var(--ui-sidebar); text-align: left; }
 .native-workflow__settings > section { width: 100%; max-width: 324px; margin-inline: auto; }
+.native-workflow__styles { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.native-workflow__controls { flex: none; max-height: 55%; overflow-y: auto; overscroll-behavior: contain; }
 .native-workflow__settings h2 { font-size: 17px; margin: 0 0 10px; }
 .native-workflow__settings h3 { font-size: 14px; margin: 0 0 12px; color: var(--ui-ink); text-align: center; }
 .native-workflow__settings .native-workflow__settings-title { margin: 18px 0 12px; padding-top: 15px; border-top: 1px solid #E3E6E8; }
-.native-workflow__settings .native-workflow__reference-title { margin: 18px 0 10px; }
+.native-workflow__settings .native-workflow__reference-title { margin: 0 0 10px; }
 .native-workflow__settings p { font-size: 14px; color: var(--ui-muted); }
-.native-workflow__tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-.native-workflow__tools button { min-width: 0; min-height: 36px; padding: 6px 8px; border: 1px solid #DFE2E4; border-radius: 7px; background: var(--ui-white); color: var(--ui-ink); font: inherit; font-size: 13px; text-align: center; cursor: pointer; }
-.native-workflow__tools button[aria-pressed="true"] { border-color: var(--green); background: var(--green-bg); color: #176C3E; }
 .native-workflow__ratios { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 7px; margin-bottom: 14px; font-size: var(--studio-font-size-sm); color: var(--ui-muted); }
 .native-workflow__ratios--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .native-workflow__ratios--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }

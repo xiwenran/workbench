@@ -454,9 +454,9 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
   } finally { await act(async () => root.unmount()); hook.deregister(); }
 });
 
-test("做图侧栏先选图类再设置，切换后恢复各图类选项与草稿", async () => {
+test("图类从外部导航切换，中栏风格在上设置在下并恢复各图类选项与草稿", async () => {
   const hook = registerHooks({ load(url, context, nextLoad) {
-    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { const [draft, setDraft] = React.useState(""); return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow)}, React.createElement("textarea", {value: draft, onInput: event => setDraft(event.currentTarget.value)})); }' };
+    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { const [draft, setDraft] = React.useState(""); return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow), "data-handoff": JSON.stringify(props.draftHandoff)}, React.createElement("button", {"data-start-thread": true, onClick: () => props.onThreadChange("existing-thread")}, "打开已有会话"), React.createElement("textarea", {value: draft, onInput: event => setDraft(event.currentTarget.value)})); }' };
     return nextLoad(url, context);
   } });
   const { host, window } = setupDom();
@@ -465,14 +465,14 @@ test("做图侧栏先选图类再设置，切换后恢复各图类选项与草�
     const { NativeWorkflowModule } = await import("./NativeWorkflowModule.js");
     function Harness() {
       const [tool, setTool] = React.useState<VisualKind>("xhs");
-      return <NativeWorkflowModule kind="visual" tool={tool} onSelectVisualTool={setTool} bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />;
+      return <><nav aria-label="测试图类导航"><button onClick={() => setTool("slides")}>PPT 幻灯片</button><button onClick={() => setTool("xhs")}>小红书卡片</button></nav><NativeWorkflowModule kind="visual" tool={tool} bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active /></>;
     }
     await act(async () => root.render(<Harness />));
     const settings = host.querySelector(".native-workflow__settings")!;
-    const tools = settings.querySelector('[role="group"][aria-label="图类选择"]')!;
-    assert.equal(tools.querySelectorAll("button").length, 6);
-    assert.equal(settings.querySelector("section")!.children[1], tools);
-    assert.equal(settings.querySelector("section")!.children[2], settings.querySelector(".native-workflow__settings-title"));
+    const tools = host.querySelector('[aria-label="测试图类导航"]')!;
+    assert.equal(settings.querySelector('[aria-label="图类选择"]'), null);
+    assert.equal(settings.firstElementChild?.getAttribute("aria-label"), "风格参考");
+    assert.equal(settings.lastElementChild?.getAttribute("aria-label"), "做图设置");
     const draft = host.querySelector("textarea")!;
     await act(async () => { draft.value = "待发送的内容"; draft.dispatchEvent(new window.Event("input", { bubbles: true })); });
     const ratio = [...settings.querySelectorAll<HTMLButtonElement>('[aria-label="画幅比例"] button')].find((button) => button.getAttribute("aria-pressed") === "false")!;
@@ -481,7 +481,6 @@ test("做图侧栏先选图类再设置，切换后恢复各图类选项与草�
     await act(async () => (settings.querySelector('[aria-label="内容密度"] button:last-child') as HTMLButtonElement).click());
     await act(async () => (settings.querySelector('img[alt="醒目大字风格参考"]')!.closest("button") as HTMLButtonElement).click());
     await act(async () => ([...tools.querySelectorAll("button")].find((button) => button.textContent === "PPT 幻灯片") as HTMLButtonElement).click());
-    assert.equal(tools.querySelectorAll('[aria-pressed="true"]').length, 1);
     assert.equal(settings.querySelector('[aria-label="画幅比例"]')!.querySelectorAll("button").length, 2);
     assert.equal(settings.querySelectorAll(".native-workflow__references article").length, 2);
     assert.equal(JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!).tool, "slides");
@@ -492,6 +491,11 @@ test("做图侧栏先选图类再设置，切换后恢复各图类选项与草�
     assert.deepEqual(restored.dimensions, { style: "cards-bold", density: "rich" });
     assert.equal(host.querySelector("textarea"), draft);
     assert.equal(draft.value, "待发送的内容");
+    await act(async () => (host.querySelector('[data-start-thread]') as HTMLButtonElement).click());
+    await act(async () => ([...tools.querySelectorAll("button")].find((button) => button.textContent === "PPT 幻灯片") as HTMLButtonElement).click());
+    assert.equal(JSON.parse(host.querySelector('[data-workflow]')!.getAttribute('data-workflow')!).tool, "slides");
+    assert.equal(JSON.parse(host.querySelector('[data-handoff]')!.getAttribute('data-handoff')!).preserveExistingDraft, true);
+    assert.equal(host.querySelector(".native-workflow__continuation"), null);
   } finally { await act(async () => root.unmount()); hook.deregister(); }
 });
 

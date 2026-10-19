@@ -99,6 +99,7 @@ export function App() {
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
+  const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean }>({});
   function openIntegration(kind: "rongjing" | "zhifa") {
@@ -145,6 +146,17 @@ export function App() {
   const [visualPromptPreview, setVisualPromptPreview] = useState("");
   const [visualPreviewPath, setVisualPreviewPath] = useState("");
   const [visualKind, setVisualKind] = useState<VisualKind>("xhs");
+  function selectVisualTool(nextTool: VisualKind) {
+    if (nextTool !== visualKind || workflowHistory) {
+      pinnedHistory.current = null;
+      setRestoredSourceText(null);
+      setHistoryNotice("");
+      setHistoryRecordId("");
+      setHistoryPptxPath("");
+      setWorkflowHistory(null);
+      setVisualKind(nextTool);
+    }
+  }
   const [publishPlatform, setPublishPlatform] = useState<PublishPlatform>("xiaohongshu");
   const [visualProviderId, setVisualProviderId] = useState("");
   const [visualImagePath, setVisualImagePath] = useState("");
@@ -797,7 +809,12 @@ export function App() {
             <span className="nav-rail__group-label">创作会话</span>
           </button>
 
-          <button className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} onClick={() => setActiveModule("content-creation")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span></button>
+          <div className="cc-sidebar__section">
+            <button type="button" className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} aria-expanded={activeModule === "content-creation" && visualToolsExpanded} aria-controls="visual-tool-navigation" onClick={() => { setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded); setActiveModule("content-creation"); }}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span><span aria-hidden="true">{activeModule === "content-creation" && visualToolsExpanded ? "▾" : "▸"}</span></button>
+            {activeModule === "content-creation" && visualToolsExpanded && <div id="visual-tool-navigation" className="cc-sidebar__tools" role="group" aria-label="图类选择">
+              {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
+            </div>}
+          </div>
           <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">融景</span></button>
           <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">知发</span></button>
 
@@ -883,7 +900,7 @@ export function App() {
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
           <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
-        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} onSelectVisualTool={(nextTool) => { if (nextTool !== visualKind || workflowHistory) { pinnedHistory.current = null; setRestoredSourceText(null); setHistoryNotice(""); setHistoryRecordId(""); setHistoryPptxPath(""); setWorkflowHistory(null); setVisualKind(nextTool); } }} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
+        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
         {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa"].includes(activeModule) ? "none" : undefined }}>
