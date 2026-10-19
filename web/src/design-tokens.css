@@ -18,7 +18,7 @@
   --t-accent-tint-strong: #d5f2e2;
   --t-accent-line: #a6e4c3;
   --t-accent-text: #05823f;
-  --t-accent-ring: rgba(7, 193, 96, 0.26);
+  --t-accent-ring: rgba(7, 193, 96, 0.18);
   --t-accent-gradient: linear-gradient(135deg, #2bd47d 0%, #07c160 100%);
   --t-accent-gradient-soft: linear-gradient(135deg, #f0fbf5 0%, #e1f6ea 100%);
 
@@ -106,6 +106,7 @@
   --t-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
   --t-shadow-3: 0 12px 32px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.05);
   --t-shadow-ring: 0 0 0 3px var(--t-accent-ring);
+  --t-shadow-selected: 0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.05);
 
   /* ── 动效 ───────────────────────────────────────── */
   --t-dur-1: 120ms;  /* 悬停、按压 */

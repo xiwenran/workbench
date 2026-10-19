@@ -38,8 +38,9 @@
 
 .nav-rail__group-btn.is-active,
 .nav-rail__settings-btn.is-active {
-  background: var(--t-accent-gradient-soft);
-  color: var(--t-accent-text);
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-selected);
+  color: var(--t-text-primary);
   font-weight: var(--t-weight-semibold);
 }
 
@@ -152,8 +153,9 @@
 }
 
 .conversation__nav-project-toggle.is-current {
-  background: var(--t-accent-tint);
-  color: var(--t-accent-text);
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-selected);
+  color: var(--t-text-primary);
 }
 
 .conversation__nav-thread {
@@ -177,7 +179,8 @@
 }
 
 .conversation__nav-thread:has(.is-active) {
-  background: var(--t-accent-tint);
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-selected);
 }
 
 /* 「加载此目录会话」等次级操作：克制的文字按钮，不再像半个卡片 */
@@ -190,8 +193,8 @@
 
 .conversation__scan:hover,
 .conversation__more:hover {
-  color: var(--t-accent-text);
-  background: var(--t-accent-tint);
+  color: var(--t-text-primary);
+  background: var(--t-bg-subtle);
 }
 
 .conversation__load-state {
@@ -236,26 +239,34 @@
 
 .conversation__header .conversation__preview-toggle:hover,
 .conversation__header .conversation__preview-toggle[aria-pressed="true"] {
-  background: var(--t-accent-tint);
-  color: var(--t-accent-text);
+  background: var(--t-bg-subtle);
+  color: var(--t-text-primary);
   border-radius: var(--t-radius-xs);
 }
 
 /* 空状态 */
+.conversation__empty {
+  max-width: 420px;
+}
+
 .conversation__empty span {
-  display: inline-grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--t-radius-md);
-  background: var(--t-accent-gradient-soft);
-  color: var(--t-accent-solid);
-  font-size: 26px;
+  display: block;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: linear-gradient(140deg, #4bdc92 0%, #07c160 48%, #05a04f 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-size: 84px;
+  line-height: 1;
+  filter: drop-shadow(0 8px 20px rgba(7, 193, 96, 0.22));
+  animation: t-empty-breathe 5.2s var(--t-ease-in-out) infinite;
 }
 
 .conversation__empty h2 {
-  margin: var(--t-space-4) 0 var(--t-space-2);
-  font-size: var(--t-font-20);
+  margin: var(--t-space-5) 0 var(--t-space-2);
+  font-size: var(--t-font-28);
   font-weight: var(--t-weight-semibold);
   letter-spacing: -0.02em;
   color: var(--t-text-primary);
@@ -263,7 +274,7 @@
 
 .conversation__empty p {
   color: var(--t-text-secondary);
-  font-size: var(--t-font-13);
+  font-size: var(--t-font-15);
   line-height: var(--t-leading-relaxed);
 }
 
@@ -316,9 +327,7 @@
 }
 
 .conversation__composer:focus-within {
-  box-shadow:
-    var(--t-shadow-3),
-    0 0 0 3px var(--t-accent-ring);
+  box-shadow: var(--t-shadow-3);
 }
 
 .conversation__composer textarea {
@@ -441,8 +450,8 @@ button:disabled,
 
 .workbench-context-menu button:hover:not(:disabled),
 .workbench-context-menu button:focus-visible {
-  background: var(--t-accent-tint);
-  color: var(--t-accent-text);
+  background: var(--t-bg-subtle);
+  color: var(--t-text-primary);
   box-shadow: none;
 }
 
@@ -473,8 +482,9 @@ button:disabled,
 }
 
 .workbench-choice__option[aria-selected="true"] {
-  background: var(--t-accent-tint);
-  color: var(--t-accent-text);
+  background: var(--t-bg-subtle);
+  color: var(--t-text-primary);
+  font-weight: var(--t-weight-medium);
 }
 
 .workbench-choice__option small {
@@ -511,8 +521,9 @@ button:disabled,
 }
 
 .studio-settings-nav__item.is-active {
-  background: var(--t-accent-tint);
-  color: var(--t-accent-text);
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-selected);
+  color: var(--t-text-primary);
   font-weight: var(--t-weight-semibold);
 }
 
@@ -577,7 +588,7 @@ button:disabled,
 .studio-settings-main textarea:focus {
   outline: none;
   background: var(--t-bg-raised);
-  box-shadow: var(--t-shadow-ring);
+  box-shadow: var(--t-shadow-2);
 }
 
 input[type="checkbox"],
@@ -611,8 +622,9 @@ input[type="radio"] {
 }
 
 .native-workflow__ratios button[aria-pressed="true"] {
-  background: var(--t-accent-tint);
-  color: var(--t-accent-text);
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-selected);
+  color: var(--t-text-primary);
   font-weight: var(--t-weight-medium);
 }
 
@@ -652,4 +664,13 @@ input[type="radio"] {
 
 .native-workflow__selected-mark {
   color: var(--t-accent-solid);
+}
+
+@keyframes t-empty-breathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-4px) scale(1.03); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation__empty span { animation: none; }
 }
