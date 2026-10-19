@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { WorkbenchFileField } from "../WorkbenchFileField.js";
 import type { RongjingTemplateDTO, RongjingJob, RongjingBatchInput, RongjingSource, rongjingCapabilities } from "@core/rongjing-workspace.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { mapConcurrent, imageImportConcurrency } from "../../lib/concurrent.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
 import { CornerCanvas } from "../rongjing/CornerCanvas.js";
@@ -73,7 +74,7 @@ export function RongjingModule({ projectId, onOpenSettings, active = true }: { a
       setProgress({ done, total });
       for (const group of selected.groups) {
         const sources: Group["sources"] = [];
-        for (const file of group.files) { const source = await getWorkbenchApi().uploadRongjingSource(targetProject, await fileData(file), file.name); sources.push({ ...source, name: file.name }); setProgress({ done: ++done, total }); }
+        sources.push(...await mapConcurrent(group.files, imageImportConcurrency, async file => { const source = await getWorkbenchApi().uploadRongjingSource(targetProject, await fileData(file), file.name); setProgress({ done: ++done, total }); return { ...source, name: file.name }; }));
         imported.push({ id: crypto.randomUUID(), name: group.name, sources, templateKeys: [] });
       }
       if (previousProject.current !== targetProject) return;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { WorkbenchFileField, WorkbenchColorField } from "../WorkbenchFileField.js";
 import type { RongjingAsset, RongjingCollageTemplate, RongjingOperationInput, RongjingAIInput, RongjingTemplateDTO, RongjingSource, RongjingPreviewInput, RongjingPreviewJob, rongjingCapabilities } from "@core/rongjing-workspace.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { mapConcurrent, imageImportConcurrency } from "../../lib/concurrent.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
 import { ProjectImages, type SelectedImage } from "./ProjectImages.js";
@@ -114,7 +115,7 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
       setProgress({ done, total });
       for (const group of selection.groups) {
         const uploaded: SelectedImage[] = [];
-        for (const file of group.files) { const result = await getWorkbenchApi().uploadRongjingSource(projectId, await readImage(file), file.name); uploaded.push({ source: { sourceId: result.sourceId }, previewUrl: result.previewUrl, name: file.name }); setProgress({ done: ++done, total }); }
+        uploaded.push(...await mapConcurrent(group.files, imageImportConcurrency, async file => { const result = await getWorkbenchApi().uploadRongjingSource(projectId, await readImage(file), file.name); setProgress({ done: ++done, total }); return { source: { sourceId: result.sourceId }, previewUrl: result.previewUrl, name: file.name }; }));
         groups.push({ name: group.name, images: uploaded });
       }
       setFolders(groups); setFolder(groups[0]!.name); setImages(groups[0]!.images); setExcluded([]); setPreviewIndex(0);
