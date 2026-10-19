@@ -104,6 +104,10 @@
 .zhifa-module .zf-check { display:flex; align-items:center; gap:8px; margin:12px 0; }
 .zhifa-settings .zf-settings-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:16px 0; }
 .zhifa-settings .zf-settings-card { padding:20px; background:#fff; border-radius:12px; margin:16px 0; }
+.zhifa-settings .zf-cloud-install details { margin-top:16px; }
+.zhifa-settings .zf-cloud-install summary { cursor:pointer; }
+.zhifa-settings .zf-cloud-instructions { width:100%; box-sizing:border-box; font:inherit; line-height:1.65; resize:vertical; padding:10px 12px; border:0; border-radius:8px; background:var(--zf-input); color:inherit; }
+.zhifa-settings .zf-cloud-instructions:focus-visible { outline:2px solid var(--zf-accent); outline-offset:2px; }
 .zhifa-settings .zf-config-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
 .zhifa-settings .zf-full { grid-column:1 / -1; }
 .zhifa-settings .zf-secret-row { padding:8px 0; }

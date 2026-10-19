@@ -25,7 +25,7 @@ test("知发设置保留原分组，普通保存剔除密钥状态，未接入�
   const button = (text: string) => { const result = [...document.querySelectorAll("button")].find((entry) => entry.textContent === text); assert.ok(result, text); return result as HTMLButtonElement; };
   try {
     await act(async () => root.render(<ZhifaSettings />));
-    assert.equal(document.querySelectorAll(".zf-settings-tabs button").length, 7);
+    assert.equal(document.querySelectorAll(".zf-settings-tabs button").length, 8);
     assert.ok((document.querySelector('[aria-label="App Secret"]') as HTMLInputElement).disabled);
     await act(async () => button("保存飞书配置").click());
     assert.equal(patch?.feishu?.appId, "example-app");
@@ -39,6 +39,7 @@ test("知发设置保留原分组，普通保存剔除密钥状态，未接入�
     await act(async () => button("默认音乐").click()); assert.ok(button("选择背景音乐").disabled);
     await act(async () => button("AI 写作").click()); assert.ok(button("测试写作").disabled);
     await act(async () => button("Agent 技能").click()); assert.ok(button("打开技能管理").disabled);
+    await act(async () => button("云端助手").click()); assert.ok(document.querySelector('[aria-label="云端发布助手安装"]'));
     await act(async () => button("数据与备份").click()); assert.ok((document.querySelector('[aria-label="恢复项目工作草稿"]') as HTMLInputElement).disabled);
     assert.equal(document.querySelector("h1"), null);
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.updateZhifaSettings = original.patch; }
