@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CLOUD_PUBLISHER_RELEASE, getCloudPublisherInstallation } from "@core/cloud-publisher-install.js";
+import { getNativeBridge } from "../lib/native-bridge.js";
 
 export function CloudPublisherInstall({ downloadBaseUrl = CLOUD_PUBLISHER_RELEASE.downloadBaseUrl }: { downloadBaseUrl?: string | null } = {}) {
   const installation = getCloudPublisherInstallation(downloadBaseUrl);
@@ -10,8 +11,12 @@ export function CloudPublisherInstall({ downloadBaseUrl = CLOUD_PUBLISHER_RELEAS
     if (!installation.ready || copying) return;
     setCopying(true); setNotice(""); setError("");
     try {
-      if (!navigator.clipboard?.writeText) throw new Error("当前环境无法访问剪贴板，请展开安装说明并手动复制。");
-      await navigator.clipboard.writeText(installation.instructions);
+      const native = getNativeBridge();
+      if (native?.copyCloudPublisherInstallInstructions) await native.copyCloudPublisherInstallInstructions();
+      else {
+        if (!navigator.clipboard?.writeText) throw new Error("当前环境无法访问剪贴板，请展开安装说明并手动复制。");
+        await navigator.clipboard.writeText(installation.instructions);
+      }
       setNotice("安装指令已复制，粘贴给云助理即可。复制操作未启用发布。");
     } catch (cause) {
       setError(cause instanceof Error ? `复制未完成：${cause.message}` : "复制未完成，请展开安装说明并手动复制。");

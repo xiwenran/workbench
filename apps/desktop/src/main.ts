@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard } from "electron";
 import { IntegrationSecretStore, ProviderSecretStore } from './provider-secret-store.js';
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender
 import { stopService } from "./lifecycle.js";
 import { SnapshotConsent } from "./snapshot-consent.js";
 import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
+import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-publisher-install.js";
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 let window: BrowserWindow | undefined;
@@ -67,6 +68,13 @@ ipcMain.handle("tuyan:select-directory", async (event) => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
+ipcMain.handle("tuyan:copy-cloud-publisher-install", (event, ...args: unknown[]) => {
+  assertSender(event);
+  if (args.length) throw new Error("安装说明复制不接收额外参数");
+  const installation = getCloudPublisherInstallation();
+  if (!installation.ready) throw new Error("云端安装下载入口尚未开放");
+  clipboard.writeText(installation.instructions);
+});
 ipcMain.handle("tuyan:select-conversation-files", async (event, kind: unknown = "files") => {
   assertSender(event);
   if (kind !== "files" && kind !== "folders") throw new Error("附件选择类型无效");

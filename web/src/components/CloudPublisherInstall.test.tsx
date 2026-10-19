@@ -55,3 +55,26 @@ test("剪贴板被拒和不可用均报告失败，保留可手动复制的预�
     } finally { await f.close(); }
   }
 });
+
+test("桌面复制只调用零参数专用通道，来源拒绝时不绕回网页剪贴板", async () => {
+  for (const reject of [false, true]) {
+    let nativeCalls = 0, browserCalls = 0;
+    const f = await fixture(candidate, async () => { browserCalls++; });
+    Object.defineProperty(window, "top", { configurable: true, value: window });
+    Object.defineProperty(window, "location", { configurable: true, value: new URL("http://127.0.0.1:12345") });
+    Object.defineProperty(window, "tuyanDesktop", { configurable: true, value: {
+      copyCloudPublisherInstallInstructions: async (...args: unknown[]) => {
+        assert.equal(args.length, 0); nativeCalls++;
+        if (reject) throw new Error("来源错误");
+      },
+    } });
+    try {
+      await act(async () => f.copy().click());
+      assert.equal(nativeCalls, 1); assert.equal(browserCalls, 0);
+      if (reject) {
+        assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /来源错误/);
+        assert.doesNotMatch(document.body.textContent!, /安装指令已复制/);
+      } else assert.match(document.body.textContent!, /安装指令已复制/);
+    } finally { await f.close(); }
+  }
+});

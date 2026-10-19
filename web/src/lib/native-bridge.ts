@@ -8,6 +8,7 @@ export interface TuyanDesktopBridge {
   captureSnapshotWindow?(token: string): Promise<string>;
   cancelSnapshotSelection?(): Promise<void>;
   requestMicrophone?(): Promise<boolean>;
+  copyCloudPublisherInstallInstructions?(): Promise<void>;
   openExternal(url: string): Promise<void>;
   revealPath(filePath: string): Promise<void>;
 }
