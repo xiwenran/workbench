@@ -16,12 +16,33 @@ export type WorkBuddyRegion='domestic'|'international';
 const endpoints={domestic:'https://copilot.tencent.com',international:'https://www.workbuddy.ai'};
 const clientIdentity={
   domestic:{'User-Agent':'CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0','X-IDE-Type':'CodeBuddyIDE','X-IDE-Name':'CodeBuddyIDE','X-IDE-Version':'4.12.0','X-Product-Version':'4.12.0'},
-  international:{'User-Agent':'workbuddy-ai/5.7.6 workbuddy-ai/5.7.6 CLI/2.156.0','X-IDE-Type':'WorkBuddy','X-IDE-Name':'WorkBuddy','X-IDE-Version':'5.7.6','X-Product-Version':'5.7.6'}
+  international:{'User-Agent':'workbuddy-ai/5.7.6 workbuddy-ai/5.7.6 CLI/2.156.0','X-IDE-Type':'WorkBuddy','X-IDE-Name':'WorkBuddy','X-IDE-Version':'5.7.6'}
 };
 const platform={domestic:'VSCode',international:'workbuddy-ai'};
 const noAuth={'X-No-Authorization':'true','X-No-User-Id':'true','X-No-Enterprise-Id':'true','X-No-Department-Info':'true'};
 export class WorkBuddyError extends Error { constructor(message:string,readonly status=400){super(message);} }
 function unwrap(value:Value):Value {return value?.data?.data??value?.data??value;}
+async function upstreamFailure(response:Response){
+  let code:number|undefined;
+  // Only bounded numeric service codes leave this boundary. Never echo response bodies.
+  const reader=response.body?.getReader();
+  try{
+    const chunks:Uint8Array[]=[];let length=0;
+    if(reader)while(true){const {value,done}=await reader.read();if(done)break;length+=value.length;if(length>65536)throw new Error('error response too large');chunks.push(value);}
+    const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const candidate=body?.code??body?.error?.code??body?.data?.code;
+    if((typeof candidate==='number'||typeof candidate==='string')&&/^\d{1,6}$/.test(String(candidate)))code=Number(candidate);
+  }catch{/* Unknown/invalid error bodies keep the fixed HTTP diagnosis. */}
+  finally{if(reader){await reader.cancel().catch(()=>undefined);reader.releaseLock();}}
+  const detail=`（HTTP ${response.status}${code===undefined?'':`，服务码 ${code}`}）`;
+  if(code===11158)return new WorkBuddyError(`当前 WorkBuddy 账号无权使用此模型，请选择账号有权限的模型${detail}。`,403);
+  if(code===11102)return new WorkBuddyError(`此 WorkBuddy 模型已下线，请刷新模型列表后重新选择${detail}。`,502);
+  if(code===11150)return new WorkBuddyError(`此 WorkBuddy 模型不接受当前思考设置${detail}。`,502);
+  if(response.status===401)return new WorkBuddyError(`WorkBuddy 登录已失效，请重新连接${detail}。`,401);
+  if(response.status===429)return new WorkBuddyError(`WorkBuddy 请求受限或额度不足，请稍后重试${detail}。`,429);
+  if(response.status===403)return new WorkBuddyError(`WorkBuddy 拒绝访问，请检查账号授权${detail}。`,403);
+  return new WorkBuddyError(`WorkBuddy 未接受模型请求${detail}，请稍后重试或检查连接。`,502);
+}
 export class WorkBuddyService extends EventEmitter {
   #session?:Value;#loaded?:Promise<void>;#server?:Server;#starting?:Promise<string>;#origin?:string;#localKey=randomBytes(32).toString('hex');
   #login?:AbortController;#loginId?:string;#loginRegion?:WorkBuddyRegion;#error='';#disposed=false;#refreshing?:Promise<void>;#finishing?:Promise<void>;
@@ -120,10 +141,17 @@ export class WorkBuddyService extends EventEmitter {
     if(!this.#models.some(m=>m.model===body.model))throw new WorkBuddyError('模型不在此账号返回的列表中。');
     if(!Array.isArray(body.messages)||!body.messages.length)throw new WorkBuddyError('消息不能为空。');
     const messages=body.messages[0]?.role==='system'?body.messages:[{role:'system',content:'You are a helpful assistant.'},...body.messages];
-    const headers={...this.#headers(),'Content-Type':'application/json','Accept':'text/event-stream',...clientIdentity[region],'X-Product':'SaaS','X-Agent-Intent':'craft','X-Conversation-Id':randomUUID(),'X-Requested-With':'XMLHttpRequest'};
+    const messageId=randomBytes(16).toString('hex'),requestId=randomBytes(16).toString('hex');
+    const headers={
+      ...clientIdentity[region],'X-Domain':region==='international'?'www.workbuddy.ai':'www.codebuddy.cn',...this.#headers(),
+      'Content-Type':'application/json','Accept':region==='international'?'application/json':'*/*','X-Product':'SaaS',
+      'X-Agent-Intent':'craft','X-Conversation-Id':randomUUID(),'X-Requested-With':'XMLHttpRequest',
+      'X-Conversation-Message-Id':messageId,'X-Conversation-Request-Id':requestId,'X-Request-Id':region==='international'?messageId:requestId,
+      ...(region==='international'?{'X-Agent-Purpose':'conversation','X-Agent-Type':'main','X-Private-Data':'true','X-CodeBuddy-Request':'1'}:{'X-Product-Code':'codebuddy','X-Env-Id':'production','X-Model-Id':String(body.model)})
+    };
     const request=()=> (this.options.fetch??fetch)(endpoints[region]+'/v2/chat/completions',{method:'POST',headers:{...headers,...this.#headers()},body:JSON.stringify({...body,messages,stream:true,stream_options:{include_usage:true}}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(180000)]):AbortSignal.timeout(180000)});
     let result=await request();if(result.status===401){await result.body?.cancel();await this.#refresh();result=await request();}
-    if(!result.ok){await result.body?.cancel();throw new WorkBuddyError(result.status===429?'WorkBuddy 请求受限或额度不足，请稍后重试。':result.status===401?'WorkBuddy 登录已失效，请重新连接。':'WorkBuddy 模型请求失败，请检查模型权限和账号状态。',result.status===429?429:502);}return result;
+    if(!result.ok)throw await upstreamFailure(result);return result;
   }
   start():Promise<string>{if(this.#disposed)return Promise.reject(new WorkBuddyError('WorkBuddy 服务已关闭。',503));if(this.#origin)return Promise.resolve(this.#origin+'/v1');return this.#starting??=(async()=>{
     const server=createServer((req,res)=>{void this.#handle(req,res);});this.#server=server;server.requestTimeout=200000;server.headersTimeout=10000;

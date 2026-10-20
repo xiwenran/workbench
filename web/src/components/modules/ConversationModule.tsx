@@ -206,9 +206,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, []);
   const savedControls = controlsByThread[draftKey];
-  const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: workflow?.kind === "visual" ? "openai" : savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider };
+  const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider };
   const appliedDefault=useRef('');
-  useEffect(()=>{const key=draftKey+':'+defaultProvider;if(threadId||!clientStateLoaded||draftOwner!==draftKey||draft.trim()||attachments.length||workflow?.kind==='visual'||appliedDefault.current===key)return;appliedDefault.current=key;setControlsByThread(old=>({...old,[draftKey]:{...old[draftKey],provider:defaultProvider,model:undefined,effort:undefined,serviceTier:undefined}}));},[defaultProvider,clientStateLoaded,draftOwner,draftKey,threadId]);
+  useEffect(()=>{const key=draftKey+':'+defaultProvider;if(threadId||!clientStateLoaded||draftOwner!==draftKey||draft.trim()||attachments.length||appliedDefault.current===key)return;appliedDefault.current=key;setControlsByThread(old=>({...old,[draftKey]:{...old[draftKey],provider:defaultProvider,model:undefined,effort:undefined,serviceTier:undefined}}));},[defaultProvider,clientStateLoaded,draftOwner,draftKey,threadId]);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const [directoryPicking, setDirectoryPicking] = useState(false);
   const directoryAnchor = useRef<HTMLDivElement | null>(null);
@@ -1218,7 +1218,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…"} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer">
-<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId) || workflow?.kind === "visual"} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={<>
+<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={<>
   <button aria-label="文件和图片" disabled={!!preparation} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}

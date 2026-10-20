@@ -89,3 +89,25 @@ test('登录存储错误保留固定分类，授权恢复后重新读取，不�
  denied=false;const recovered=await service.status();assert.equal(recovered.state,'ready');assert.equal(recovered.error,undefined);assert.equal(recovered.models[0]!.model,'fixture-model');
  }finally{await service.dispose();await f.close();}
 });
+
+test('Hy4 国际请求补齐会话字段，上游拒绝保留固定诊断且不泄露响应正文',async()=>{
+ let status=400,payload:unknown={code:11158,message:'synthetic-private-token'};let headers!:Headers,model='';
+ const f=await fixture((async(url,init)=>{
+  if(String(url).includes('/v3/config'))return Response.json({data:{models:[{id:'hy4-preview',name:'Hy4 preview'}]}});
+  headers=new Headers(init?.headers);model=JSON.parse(String(init?.body)).model;
+  return Response.json(payload,{status});
+ })as typeof fetch);
+ const service=new WorkBuddyService({...f.service.options,vault:{...f.service.options.vault!,read:async()=>JSON.stringify({...session,region:'international'})}});
+ try{
+  const runtime=await service.launch();
+  const send=async()=>{const response=await fetch(runtime.baseUrl+'/responses',{method:'POST',headers:{Authorization:`Bearer ${runtime.apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({model:'hy4-preview',input:'仅回复 OK'})});return {status:response.status,text:await response.text()};};
+  const rejected=await send();assert.equal(rejected.status,403);assert.match(rejected.text,/无权使用此模型.*11158/);assert.doesNotMatch(rejected.text,/synthetic-private/);assert.equal(model,'hy4-preview');
+  assert.equal(headers.get('X-Agent-Purpose'),'conversation');assert.equal(headers.get('X-Agent-Type'),'main');assert.equal(headers.get('X-CodeBuddy-Request'),'1');assert.equal(headers.get('X-Domain'),'www.workbuddy.ai');
+  assert.equal(headers.get('Accept'),'application/json');assert.equal(headers.get('X-Product-Version'),null);assert.equal(headers.get('X-Request-Id'),headers.get('X-Conversation-Message-Id'));
+  assert.match(headers.get('X-Conversation-Request-Id')!,/^[a-f0-9]{32}$/);
+  payload={error:{code:11102,message:'synthetic-private-token'}};assert.match((await send()).text,/已下线.*11102/);
+  status=503;payload={code:'synthetic-private-token',message:'synthetic-private-token'};const unknown=await send();assert.match(unknown.text,/HTTP 503/);assert.doesNotMatch(unknown.text,/synthetic-private/);
+  status=429;payload={message:'synthetic-private-token'};assert.equal((await send()).status,429);
+  status=400;payload={code:11150,message:'synthetic-private-token'};assert.match((await send()).text,/思考设置.*11150/);
+ }finally{await service.dispose();await f.close();}
+});

@@ -839,3 +839,41 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     projectContentApi.list = originals.contentList;
   }
 });
+
+test('做图空白聊天可切换 WorkBuddy 并发送，已有会话仍锁定服务',async context=>{
+ const {aiProviderApi}=await import('../../lib/ai-provider-client.js');
+ const {window}=parseHTML('<html><body><div id="provider-test"></div></body></html>');
+ Object.defineProperty(window,'location',{value:{protocol:'http:'},configurable:true});
+ Object.defineProperty(window,'innerWidth',{value:1280});Object.defineProperty(window,'innerHeight',{value:800});
+ Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});
+ Object.defineProperty(globalThis,'navigator',{value:window.navigator,configurable:true});
+ const entry=(model:string)=>({id:model,model,displayName:model,isDefault:true,defaultReasoningEffort:'none',supportedReasoningEfforts:['none']});
+ const account={state:'ready',engine:{available:true},models:[entry('openai-model')],preference:{model:'openai-model',effort:'none'},rateLimits:[]} as any;
+ context.mock.method(codexAccountApi,'status',async()=>account);context.mock.method(codexAccountApi,'subscribe',()=>()=>{});
+ context.mock.method(aiProviderApi,'status',async()=>({defaultProvider:'openai',providers:[{id:'workbuddy',label:'WorkBuddy',state:'ready',configured:true,models:[entry('hy4-preview')],preference:{provider:'workbuddy',model:'hy4-preview',effort:'none'},quota:{state:'unsupported'},capabilities:{realtime:false,imageGeneration:false,webSearch:false}}]}));
+ context.mock.method(aiProviderApi,'subscribe',()=>()=>{});
+ context.mock.method(conversationApi,'preferences',async()=>({pinnedThreads:[],collapsedCwds:[]}));
+ context.mock.method(conversationApi,'skills',async()=>({cwd:'/fixture',skills:[],errors:[]}));
+ context.mock.method(conversationApi,'list',async()=>({threads:[],nextCursor:null}));
+ context.mock.method(conversationApi,'clientState',async()=>({'new:visual:xhs:/fixture':{draft:'先讨论卡片内容'}}));
+ context.mock.method(conversationApi,'saveClientState',async()=>({}));
+ context.mock.method(conversationApi,'modes',async()=>({data:[]}));
+ context.mock.method(conversationApi,'native',async()=>({data:[]}));
+ context.mock.method(conversationApi,'approvalRequirements',async()=>({allowedApprovalPolicies:[],allowedApprovalsReviewers:[]}));
+ context.mock.method(conversationApi,'events',()=>()=>{});
+ context.mock.method(conversationApi,'readPage',async()=>({thread:{id:'visual-workbuddy',cwd:'/fixture',modelProvider:'workbuddy',model:'hy4-preview',reasoningEffort:'none'},turns:[],nextCursor:null,eventCursor:0,eventEpoch:'fixture',historyMode:'native'}));
+ let startInput:any,sentInput:any;
+ context.mock.method(conversationApi,'start',async(input)=>{startInput=input;return {thread:{id:'visual-workbuddy',cwd:'/fixture',modelProvider:'workbuddy'}};});
+ context.mock.method(conversationApi,'send',async(_id,input)=>{sentInput=input;return {turnId:'fixture-turn'};});
+ const {createRoot}=await import('react-dom/client'),host=document.getElementById('provider-test')!,root=createRoot(host);
+ try{
+  await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:'/fixture'},projects:[]} as unknown as BootstrapState} selectedProjectId="" embedded workflow={{kind:'visual',tool:'xhs',title:'小红书卡片'}}/>));
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="会话模型"]')!.click());
+  const choice=document.querySelector<HTMLButtonElement>('[data-value="workbuddy:hy4-preview"]')!;assert.ok(choice);assert.equal(choice.disabled,false);
+  await act(async()=>choice.click());assert.match(host.querySelector('[aria-label="会话模型"]')!.textContent!,/hy4-preview/);
+  const send=host.querySelector<HTMLButtonElement>('.conversation__composer button[type="submit"]')??host.querySelector<HTMLButtonElement>('[aria-label="生成图片"]');assert.ok(send);assert.equal(send.disabled,false);
+  await act(async()=>send.click());assert.equal(startInput.provider,'workbuddy');assert.equal(sentInput.provider,'workbuddy');assert.equal(sentInput.model,'hy4-preview');
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="会话模型"]')!.click());
+  assert.equal(document.querySelector<HTMLButtonElement>('[data-value="openai:openai-model"]')!.disabled,true);
+ }finally{await act(async()=>root.unmount());}
+});
