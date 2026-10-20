@@ -58,6 +58,24 @@ export function parseXhsProfile(html: string, url: string) {
   if (!['www.xiaohongshu.com', 'xiaohongshu.com'].includes(target.hostname)) return null;
   const userId = target.pathname.match(/^\/user\/profile\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
   if (!userId) return null;
+  const state = initialState(html);
+  const profile = state?.profile, info = profile?.userInfo;
+  if (!object(info) || !string(info.nickname)) throw new Error('小红书主页未返回账号资料');
+  if (!Array.isArray(profile.noteData)) throw new Error('小红书主页未返回笔记列表结构');
+  const notes = profile.noteData.map((note: any) => {
+    if (!object(note) || !string(note.id) || !/^[a-zA-Z0-9_-]+$/.test(note.id)) throw new Error('主页笔记缺少有效标识');
+    return { id: note.id, title: string(note.title), type: string(note.type), sticky: note.sticky ?? null,
+      likesRaw: note.likes ?? null, commentsRaw: note.comments ?? null, collectsRaw: note.collects ?? null,
+      publishedAt: null, url: null, linkStatus: 'original_share_link_required' };
+  });
+  return {
+    userId, nickname: info.nickname, description: string(info.desc),
+    followersRaw: string(info.fans), followsRaw: string(info.follows), likesAndCollectsRaw: string(info.likeAndCollect),
+    notes, coverage: 'public_page_sample', hasMore: null
+  };
+}
+
+function initialState(html: string): any {
   const { document } = parseHTML(html);
   const script = Array.from(document.querySelectorAll('script')).map(node => node.textContent || '')
     .find(text => /^\s*window\.__INITIAL_STATE__\s*=/.test(text));
@@ -67,18 +85,36 @@ export function parseXhsProfile(html: string, url: string) {
   const json = serialized.replace(/"(?:\\.|[^"\\])*"|\bundefined\b/g, token => token === 'undefined' ? 'null' : token);
   let state: any;
   try { state = JSON.parse(json); } catch { throw new Error('小红书主页状态格式变化，未执行页面脚本'); }
-  const profile = state?.profile, info = profile?.userInfo;
-  if (!object(info) || !string(info.nickname)) throw new Error('小红书主页未返回账号资料');
-  if (!Array.isArray(profile.noteData)) throw new Error('小红书主页未返回笔记列表结构');
-  const notes = profile.noteData.map((note: any) => {
-    if (!object(note) || !string(note.id) || !/^[a-zA-Z0-9_-]+$/.test(note.id)) throw new Error('主页笔记缺少有效标识');
-    return { id: note.id, title: string(note.title), type: string(note.type), sticky: note.sticky ?? null,
-      likesRaw: note.likes ?? null, commentsRaw: note.comments ?? null, collectsRaw: note.collects ?? null,
-      publishedAt: null, url: `https://www.xiaohongshu.com/explore/${note.id}` };
-  });
-  return {
-    userId, nickname: info.nickname, description: string(info.desc),
-    followersRaw: string(info.fans), followsRaw: string(info.follows), likesAndCollectsRaw: string(info.likeAndCollect),
-    notes, coverage: 'public_page_sample', hasMore: null
+  return state;
+}
+
+function timestamp(value: unknown): string | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+export function parseXhsNote(html: string, url: string) {
+  const target = new URL(url);
+  if (!['www.xiaohongshu.com', 'xiaohongshu.com'].includes(target.hostname)) return null;
+  const id = target.pathname.match(/^\/(?:discovery\/item|explore)\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
+  if (!id) return null;
+  const state = initialState(html);
+  const data = state?.noteData?.data, note = data?.noteData, commentData = data?.commentData;
+  if (!object(note) || note.noteId !== id || typeof note.desc !== 'string') throw new Error('笔记正文缺失或笔记标识不一致');
+  const comment = (row: any, allowReplies: boolean): any => {
+    if (!object(row) || !string(row.id) || typeof row.content !== 'string') throw new Error('评论结构变化，不能跳过无效条目');
+    if (row.noteId && row.noteId !== id) throw new Error('评论与笔记不属于同一对象');
+    return { id: row.id, text: row.content, publishedAt: timestamp(row.time), likesRaw: row.likeCount ?? null,
+      repliesCount: number(row.subCommentCount),
+      replies: allowReplies && Array.isArray(row.subComments) ? row.subComments.map((r: any) => comment(r, false)) : null };
   };
+  return { id, title: string(note.title), text: note.desc, publishedAt: timestamp(note.time),
+    updatedAt: timestamp(note.lastUpdateTime), images: imageUrls({ images: note.imageList }),
+    likesRaw: note.interactInfo?.likedCount ?? null, collectsRaw: note.interactInfo?.collectedCount ?? null,
+    commentsCountRaw: note.interactInfo?.commentCount ?? null,
+    comments: Array.isArray(commentData?.comments) ? commentData.comments.map((r: any) => comment(r, true)) : null,
+    commentsHasMore: typeof commentData?.hasMore === 'boolean' ? commentData.hasMore : null,
+    commentsCursor: typeof commentData?.cursor === 'string' ? commentData.cursor : null,
+    commentsTotal: number(commentData?.commentCount),
+    coverage: 'original_share_page', contentScope: 'published_caption_and_image_urls' };
 }

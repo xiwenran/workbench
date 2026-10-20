@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
 import { readPublic, publicUrl, type HttpDocument } from './http.js';
-import { parseXhsProduct, parseXhsProfile } from './xhs.js';
+import { parseXhsProduct, parseXhsProfile, parseXhsNote } from './xhs.js';
 
 type Scope = 'cumulative' | 'rolling_30d';
 export interface Metric {
@@ -68,7 +68,7 @@ function displayUrl(input: string): string {
 
 export interface Observation {
   version: 1; runId: string; observedAt: string; status: 'ok' | 'partial';
-  kind: 'webpage' | 'product_probe' | 'product' | 'profile'; source: string; target: string;
+  kind: 'webpage' | 'product_probe' | 'product' | 'profile' | 'note'; source: string; target: string;
   data: Record<string, any>; warnings: string[];
   evidence: Array<{ url: string; sha256: string; body: string }>;
 }
@@ -100,6 +100,10 @@ export async function collect(input: string, read: (url: string) => Promise<Http
       warnings: ['已售字段仅为平台展示口径，未确认 SKU/SPU 统计范围；店铺销量单列，近 30 天销量未取得。到手价不代表所有账号实际结算价。'], evidence: collected };
   }
   if (!doc) throw new Error('没有网页响应');
+  const note = parseXhsNote(doc.body, doc.url);
+  if (note) return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'note',
+    source: 'xhs-original-share', target: displayUrl(doc.url), data: note,
+    warnings: ['按原始分享链接读取的正文与页面评论；未识别图片内文字，未验证评论翻页或全部回复。'], evidence: collected };
   const profile = parseXhsProfile(doc.body, doc.url);
   if (profile) return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'profile',
     source: 'xhs-public-profile', target: displayUrl(doc.url), data: profile,
