@@ -99,6 +99,7 @@ export function App() {
     defaultSettingsDraft(EMPTY_SETTINGS, "")
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedCwd, setSelectedCwd] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | undefined>();
@@ -317,6 +318,7 @@ export function App() {
     setVisualProviderId((current) => current || initialImageProviderId(next.settings));
     setSelectedProjectId((current) => {
       const valid = next.projects.filter((project) => project.status !== "missing");
+      if (!preferredProjectId && !current && selectedCwd && !valid.some((project) => project.path === selectedCwd)) return "";
       return valid.find((project) => project.id === preferredProjectId)?.id
         ?? valid.find((project) => project.id === current)?.id
         ?? valid[0]?.id ?? "";
@@ -601,6 +603,33 @@ export function App() {
       }
       await setConversationDirectoryHidden(cwd, true);
       showToast("已移出列表，本地文件夹保留");
+    });
+  }
+
+  function openProjectFolder(cwd: string) {
+    setOpenConversation({ requestId: crypto.randomUUID(), threadId: "", cwd });
+    setActiveModule("conversation");
+  }
+
+  function handleSelectProjectFolder(projectId: string) {
+    const project = bootstrap?.projects.find((entry) => entry.id === projectId && entry.status !== "missing");
+    if (!project) return;
+    setSelectedProjectId(projectId);
+    setSelectedCwd(project.path);
+    openProjectFolder(project.path);
+  }
+
+  function handleSelectWorkspaceFolder(cwd: string) {
+    if (workspaceDirectories.some((entry) => entry.cwd === cwd && entry.status !== "available")) return;
+    setSelectedProjectId("");
+    setSelectedCwd(cwd);
+    openProjectFolder(cwd);
+  }
+
+  async function handleRevealWorkspaceFolder(cwd: string) {
+    await withBusy("正在打开项目位置", async () => {
+      await getWorkbenchApi().revealPath(cwd);
+      showToast("已打开项目位置");
     });
   }
 
@@ -918,7 +947,7 @@ export function App() {
 
         {/* ── 页面内容 ── */}
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
+          <ConversationModule onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} onCwdChange={setSelectedCwd} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
@@ -996,14 +1025,17 @@ export function App() {
               onRefreshAccount={codexAccount.refresh}
               bootstrap={bootstrap}
               selectedProjectId={selectedProjectId}
+              selectedCwd={selectedCwd}
               newProjectName={newProjectName}
-              onSelectProject={setSelectedProjectId}
+              onSelectProject={handleSelectProjectFolder}
               onNewProjectNameChange={setNewProjectName}
               onCreateProject={() => void handleCreateProject()}
               onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
               workspaceDirectories={workspaceDirectories}
               onAddWorkspaceDirectory={() => void handleAddWorkspaceDirectory()}
               onRemoveWorkspaceDirectory={(cwd) => void handleRemoveWorkspaceDirectory(cwd)}
+              onSelectWorkspaceDirectory={handleSelectWorkspaceFolder}
+              onManageWorkspaceDirectory={(cwd) => void handleRevealWorkspaceFolder(cwd)}
               onDeleteProject={(projectId) => void handleDeleteProject(projectId)}
               onManageProject={(projectId) => void handleRevealProject(projectId)}
               settingsDraft={settingsDraft}

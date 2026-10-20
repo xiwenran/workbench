@@ -107,7 +107,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   pinnedSkill?: { name: string; path?: string };
@@ -128,6 +128,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onPreparationConsumed?: (requestId: string) => void;
   onActivate?: () => void;
   onSelectProject?: (projectId: string) => void;
+  onCwdChange?: (cwd: string) => void;
   onAddWorkspaceDirectory?: () => Promise<string | null>;
   onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
   onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
@@ -138,6 +139,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const projects = bootstrap?.projects ?? [];
   const workspaceName = bootstrap?.settings.workspaceName?.trim() || "工作台";
   const [cwd, setCwd] = useState(() => (embedded ? bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path : "") || bootstrap?.settings.projectRoot || "");
+  useEffect(() => { onCwdChange?.(cwd); }, [cwd, onCwdChange]);
   const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null);
   const project = projects.find((entry) => entry.id === linkedProjectId && entry.status !== "missing")
     ?? projects.find((entry) => entry.path === cwd && entry.status !== "missing");

@@ -5834,6 +5834,9 @@ details pre {
 
 .project-selector--flat .project-selector__group-label { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--studio-text-secondary); }
 
+.project-selector__flat-actions { display: flex; align-items: center; gap: 8px; }
+.project-selector__hint { margin: 2px 14px 10px; color: var(--studio-text-muted); font-size: 12px; line-height: 1.5; }
+
 .project-selector--flat .project-selector__item {
   flex-direction: row;
   align-items: center;
@@ -5856,6 +5859,9 @@ details pre {
   padding: 0;
   font-size: 14px;
 }
+
+.project-selector--flat .project-selector__item-info { display: grid; min-width: 0; gap: 4px; }
+.project-selector--flat .project-selector__item-path { color: var(--studio-text-muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .project-selector--flat .project-selector__item-name {
   font-size: 14px;

@@ -12,6 +12,9 @@ interface ProjectSelectorProps {
   onRemoveProject?: (id: string) => void;
   onDeleteProject?: (id: string) => void;
   onManageProject?: (id: string) => void;
+  selectedCwd?: string;
+  onSelectWorkspaceDirectory?: (cwd: string) => void;
+  onManageWorkspaceDirectory?: (cwd: string) => void;
   workspaceDirectories?: WorkspaceDirectory[];
   recentDirectories?: string[];
   onAddWorkspaceDirectory?: () => void;
@@ -28,6 +31,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
   const [expanded, setExpanded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
+  const [pendingRemoveDirectoryCwd, setPendingRemoveDirectoryCwd] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const projects = props.bootstrap?.projects ?? [];
@@ -39,21 +43,27 @@ export function ProjectSelector(props: ProjectSelectorProps) {
   for (const cwd of props.recentDirectories ?? []) directoryMap.set(cwd, { cwd, name: cwd.split("/").filter(Boolean).slice(-1)[0] ?? cwd, status: "available" });
   for (const directory of props.workspaceDirectories ?? []) directoryMap.set(directory.cwd, directory);
   const otherDirectories = [...directoryMap.values()].filter((directory) => !projectPaths.has(directory.cwd));
+  const pendingRemoveDirectory = otherDirectories.find((directory) => directory.cwd === pendingRemoveDirectoryCwd);
+  const currentCwd = props.selectedCwd || selected?.path || "";
+  const folders: Array<{ path: string; name: string; project: typeof projects[number] | null; directory: WorkspaceDirectory | null }> = [
+    ...projects.map((project) => ({ path: project.path, name: project.name, project, directory: null })),
+    ...otherDirectories.map((directory) => ({ path: directory.cwd, name: directory.name, project: null, directory })),
+  ];
+  folders.sort((a, b) => Number(b.path === currentCwd) - Number(a.path === currentCwd)
+    || a.name.localeCompare(b.name, "zh-CN", { numeric: true }) || a.path.localeCompare(b.path));
 
   if (isFlat) {
     return (
       <>
         <div className="project-selector project-selector--flat">
           <div className="project-selector__header">
-            {!props.hideLabel && <span className="project-selector__label">项目管理</span>}
-            <button
-              className="project-selector__create-btn"
-              onClick={() => setShowCreate((v) => !v)}
-              title="新建项目"
-            >
-              +
-            </button>
+            <span className="project-selector__group-label">项目文件夹</span>
+            <div className="project-selector__flat-actions">
+              {props.onAddWorkspaceDirectory && <button type="button" className="ghost-button" onClick={props.onAddWorkspaceDirectory}>添加已有文件夹</button>}
+              <button type="button" className="ghost-button" onClick={() => setShowCreate((v) => !v)}>＋ 新建项目</button>
+            </div>
           </div>
+          <p className="project-selector__hint">一个文件夹对应一个项目。移出列表会保留本机文件；只有工作台新建的项目可在这里删除文件夹。</p>
 
           {showCreate && (
             <div className="project-selector__create">
@@ -81,90 +91,31 @@ export function ProjectSelector(props: ProjectSelectorProps) {
             </div>
           )}
 
-          {projects.length > 0 ? (
-            <div className="project-selector__list">
-              <p className="project-selector__group-label">内容项目</p>
-              {projects.map((p) => {
-                const isMissing = p.status === "missing";
-                return (
-                <div
-                  key={p.id}
-                  className={`project-selector__item${p.id === props.selectedProjectId ? " is-active" : ""}${isMissing ? " is-missing" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="project-selector__item-main"
-                    disabled={isMissing}
-                    onClick={() => props.onSelectProject(p.id)}
-                  >
-                    <span className="project-selector__item-name">{p.name}</span>
-                    {isMissing && <span className="project-selector__missing-note">文件夹已不存在，可移出列表</span>}
-                    {p.id === props.selectedProjectId && (
-                      <span className="project-selector__item-badge">当前</span>
-                    )}
-                  </button>
-                  <div className="project-selector__item-actions">
-                    {props.onManageProject && (
-                      <button
-                        type="button"
-                        className="project-selector__action-btn"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          props.onManageProject?.(p.id);
-                        }}
-                      >
-                        管理
-                      </button>
-                    )}
-                    {props.onRemoveProject && (
-                      <button
-                        type="button"
-                        className="project-selector__action-btn"
-                        aria-label={`移出列表${p.name}`}
-                        title="移出列表（保留文件夹）"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setPendingRemoveId(p.id);
-                        }}
-                      >
-                        移出列表
-                      </button>
-                    )}
-                    {props.onDeleteProject && !isMissing && (
-                      <button
-                        type="button"
-                        className="project-selector__action-btn project-selector__action-btn--danger"
-                        aria-label={`删除${p.name}`}
-                        title="删除项目（文件夹进废纸篓）"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setPendingDeleteId(p.id);
-                        }}
-                      >
-                        删除
-                      </button>
-                    )}
-                  </div>
+          {folders.length ? <div className="project-selector__list" aria-label="项目文件夹">
+            {folders.map(({ path, name, project, directory }) => {
+              const isMissing = project ? project.status === "missing" : directory?.status !== "available";
+              const isCurrent = path === currentCwd && !isMissing;
+              return <div key={path} className={`project-selector__item${isCurrent ? " is-active" : ""}${isMissing ? " is-missing" : ""}`}>
+                <button type="button" className="project-selector__item-main" title={path}
+                  disabled={isMissing || (!project && !props.onSelectWorkspaceDirectory)}
+                  onClick={() => project ? props.onSelectProject(project.id) : props.onSelectWorkspaceDirectory?.(path)}>
+                  <span className="project-selector__item-info"><span className="project-selector__item-name">{name}</span><small className="project-selector__item-path">{path}</small></span>
+                  {isMissing && <span className="project-selector__missing-note">{project ? "文件夹已不存在，可移出列表" : directory?.error || "文件夹不可用，可移出列表"}</span>}
+                  {isCurrent && <span className="project-selector__item-badge">当前</span>}
+                </button>
+                <div className="project-selector__item-actions">
+                  {!isMissing && (project ? props.onManageProject : props.onManageWorkspaceDirectory) && <button type="button" className="project-selector__action-btn"
+                    onClick={() => project ? props.onManageProject?.(project.id) : props.onManageWorkspaceDirectory?.(path)}>打开文件夹</button>}
+                  {(project ? props.onRemoveProject : props.onRemoveWorkspaceDirectory) && <button type="button" className="project-selector__action-btn"
+                    aria-label={`移出列表${name}`} title="移出列表（保留本机文件夹和会话记录）"
+                    onClick={() => project ? setPendingRemoveId(project.id) : setPendingRemoveDirectoryCwd(path)}>移出列表</button>}
+                  {project && props.onDeleteProject && !isMissing && <button type="button" className="project-selector__action-btn project-selector__action-btn--danger"
+                    aria-label={`删除${name}`} title="删除项目（文件夹进废纸篓）" onClick={() => setPendingDeleteId(project.id)}>删除</button>}
                 </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="project-selector__empty">还没有项目，点 + 新建</p>
-          )}
-          {(props.onAddWorkspaceDirectory || otherDirectories.length > 0) && <div className="project-selector__list">
-            <div className="project-selector__header"><span className="project-selector__group-label">其他工作目录</span>{props.onAddWorkspaceDirectory && <button type="button" className="ghost-button" onClick={props.onAddWorkspaceDirectory}>添加已有文件夹</button>}</div>
-            {otherDirectories.map((directory) => <div className={`project-selector__item${directory.status !== "available" ? " is-missing" : ""}`} key={directory.cwd}>
-              <div className="project-selector__item-main" title={directory.cwd} style={{ flexDirection: "column", alignItems: "flex-start", cursor: "default" }}>
-                <span className="project-selector__item-name">{directory.name}</span>
-                <span className="muted" style={{ overflowWrap: "anywhere" }}>{directory.cwd}</span>
-                {directory.error && <span className="project-selector__missing-note">{directory.error}</span>}
-              </div>
-              {props.onRemoveWorkspaceDirectory && <div className="project-selector__item-actions"><button type="button" className="project-selector__action-btn" title="只移出工作台列表，保留文件夹和会话记录" onClick={() => props.onRemoveWorkspaceDirectory?.(directory.cwd)}>移出列表</button></div>}
-            </div>)}
-            {!otherDirectories.length && <p className="project-selector__empty">尚无其他工作目录</p>}
-            {props.directoryError && <p role="alert">目录读取失败：{props.directoryError}</p>}
-          </div>}
+              </div>;
+            })}
+          </div> : <p className="project-selector__empty">还没有项目，点上方新建或添加已有文件夹。</p>}
+          {props.directoryError && <p role="alert">目录读取失败：{props.directoryError}</p>}
         </div>
 
         <ConfirmDialog
@@ -178,6 +129,18 @@ export function ProjectSelector(props: ProjectSelectorProps) {
               props.onRemoveProject?.(pendingRemoveProject.id);
             }
             setPendingRemoveId(null);
+          }}
+        />
+
+        <ConfirmDialog
+          open={Boolean(pendingRemoveDirectory)}
+          title="确认移出列表"
+          message={`确定要移出「${pendingRemoveDirectory?.name ?? ""}」吗？只从工作台列表移除，本机文件夹和会话记录会保留。`}
+          confirmLabel="确认移出"
+          onCancel={() => setPendingRemoveDirectoryCwd(null)}
+          onConfirm={() => {
+            if (pendingRemoveDirectory) props.onRemoveWorkspaceDirectory?.(pendingRemoveDirectory.cwd);
+            setPendingRemoveDirectoryCwd(null);
           }}
         />
 

@@ -57,6 +57,7 @@ export function SettingsModule(props: {
   accountDisconnected?: boolean;
   onRefreshAccount: () => Promise<void>;
   selectedProjectId: string;
+  selectedCwd?: string;
   newProjectName: string;
   onSelectProject: (id: string) => void;
   onNewProjectNameChange: (name: string) => void;
@@ -67,6 +68,8 @@ export function SettingsModule(props: {
   workspaceDirectories: WorkspaceDirectory[];
   onAddWorkspaceDirectory: () => void;
   onRemoveWorkspaceDirectory: (cwd: string) => void;
+  onSelectWorkspaceDirectory?: (cwd: string) => void;
+  onManageWorkspaceDirectory?: (cwd: string) => void;
   settingsDraft: AppSettings;
   activeSection: SettingsSection;
   selectedImageProvider: ImageProviderSecretConfig | null;
@@ -186,6 +189,7 @@ export function SettingsModule(props: {
             <ProjectSelector
               bootstrap={props.bootstrap}
               selectedProjectId={props.selectedProjectId}
+              selectedCwd={props.selectedCwd}
               newProjectName={props.newProjectName}
               onSelectProject={props.onSelectProject}
               onNewProjectNameChange={props.onNewProjectNameChange}
@@ -199,6 +203,8 @@ export function SettingsModule(props: {
               recentDirectories={conversationDirectories.filter((cwd) => !hiddenDirectories.includes(cwd))}
               onAddWorkspaceDirectory={props.onAddWorkspaceDirectory}
               onRemoveWorkspaceDirectory={(cwd) => { setHiddenDirectories((current) => [...new Set([...current, cwd])]); props.onRemoveWorkspaceDirectory(cwd); }}
+              onSelectWorkspaceDirectory={props.onSelectWorkspaceDirectory}
+              onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
               directoryError={directoryError}
             />
           ) : navSection === "rongjing" ? (

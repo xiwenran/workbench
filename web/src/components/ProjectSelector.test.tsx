@@ -125,19 +125,21 @@ function click(element: Element, window: Window) {
   element.dispatchEvent(event);
 }
 
-test("设置项目管理合并内容项目、登记目录和仅由会话带出的目录", async () => {
+test("设置项目管理把每个文件夹列为一个项目，移出外部目录前确认并保留原文件", async () => {
   const bootstrap = createBootstrap();
   const original = { list: conversationApi.list, preferences: conversationApi.preferences };
   conversationApi.list = async () => ({ threads: [{ id: "session", cwd: "/tmp/仅有会话" }], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] });
   let additions = 0;
   const removed: string[] = [];
+  const selected: string[] = [];
   const noop = () => undefined;
-  const view = await render(<SettingsModule bootstrap={bootstrap} selectedProjectId="p1" newProjectName=""
+  const view = await render(<SettingsModule bootstrap={bootstrap} selectedProjectId="p1" selectedCwd="/tmp/仅有会话" newProjectName=""
     onRefreshAccount={async () => undefined} onSelectProject={noop} onNewProjectNameChange={noop}
     onCreateProject={noop} onRemoveProject={noop} onDeleteProject={noop} onManageProject={noop}
     workspaceDirectories={[{ cwd: "/tmp/工程", name: "工程", status: "missing", error: "文件夹已不存在" }]}
     onAddWorkspaceDirectory={() => { additions += 1; }} onRemoveWorkspaceDirectory={(cwd) => removed.push(cwd)}
+    onSelectWorkspaceDirectory={(cwd) => selected.push(cwd)}
     settingsDraft={bootstrap.settings} activeSection="workspace" selectedImageProvider={null}
     settingsTestPrompt="" settingsTestImagePath="" onSectionChange={noop} onSettingsChange={noop}
     onPickProjectDirectory={async () => undefined} onApplyProviderPreset={noop} onApplyImageProviderPreset={noop}
@@ -147,14 +149,25 @@ test("设置项目管理合并内容项目、登记目录和仅由会话带出�
   try {
     assert.ok(view.host.querySelector('[aria-label="删除项目一"]'));
     const registry = view.host.querySelector('.project-selector--flat')!;
+    assert.equal(registry.querySelectorAll('.project-selector__list').length, 1);
+    assert.doesNotMatch(registry.textContent ?? "", /内容项目|其他工作目录/);
+    assert.equal(registry.querySelectorAll('.project-selector__item').length, 4);
     assert.match(registry.textContent ?? "", /文件夹已不存在/);
     assert.match(registry.textContent ?? "", /\/tmp\/工程/);
     assert.match(registry.textContent ?? "", /仅有会话/);
+    const recent = [...registry.querySelectorAll<HTMLElement>(".project-selector__item")].find((item) => item.textContent?.includes("/tmp/仅有会话"))!;
+    assert.match(recent.textContent ?? "", /当前/);
+    await act(async () => click(recent.querySelector(".project-selector__item-main")!, view.window));
+    assert.deepEqual(selected, ["/tmp/仅有会话"]);
     const add = [...registry.querySelectorAll("button")].find((button) => button.textContent === "添加已有文件夹")!;
     await act(async () => click(add, view.window));
-    const remove = [...registry.querySelectorAll(".project-selector__item")].find((item) => item.textContent?.includes("/tmp/工程"))?.querySelector("button");
+    const remove = [...registry.querySelectorAll(".project-selector__item")].find((item) => item.textContent?.includes("/tmp/工程"))?.querySelector('[aria-label="移出列表工程"]');
     assert.ok(remove);
     await act(async () => click(remove, view.window));
+    assert.deepEqual(removed, []);
+    const confirm = [...view.window.document.body.querySelectorAll("button")].find((button) => button.textContent?.trim() === "确认移出");
+    assert.ok(confirm);
+    await act(async () => click(confirm, view.window));
     assert.equal(additions, 1);
     assert.deepEqual(removed, ["/tmp/工程"]);
   } finally { await view.cleanup(); Object.assign(conversationApi, original); }
