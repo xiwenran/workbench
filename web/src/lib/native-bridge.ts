@@ -3,6 +3,8 @@ export interface TuyanDesktopBridge {
   readonly platform?: string;
   selectDirectory(): Promise<string | null>;
   selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
+  clipboardFilePath?(file: File): string;
+  saveClipboardFile?(name: string, mime: string, data: Uint8Array): Promise<string>;
   saveConversationImage?(dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null>;
   listSnapshotWindows?(): Promise<Array<{ token: string; name: string }>>;
   captureSnapshotWindow?(token: string): Promise<string>;

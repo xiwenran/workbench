@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage } from "electron";
 import { storageError } from '../../../packages/core/src/provider-storage-error.js';
 import { IntegrationSecretStore, ProviderSecretStore } from './provider-secret-store.js';
 import fs from "node:fs/promises";
@@ -10,6 +10,7 @@ import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender
 import { stopService } from "./lifecycle.js";
 import { SnapshotConsent } from "./snapshot-consent.js";
 import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
+import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
 import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-publisher-install.js";
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
@@ -81,6 +82,22 @@ ipcMain.handle("tuyan:select-conversation-files", async (event, kind: unknown = 
   if (kind !== "files" && kind !== "folders") throw new Error("附件选择类型无效");
   const result = await dialog.showOpenDialog(window!, { title: kind === "folders" ? "选择参考文件夹" : "选择会话参考文件或图片", properties: [kind === "folders" ? "openDirectory" : "openFile", "multiSelections"] });
   return result.canceled ? [] : result.filePaths;
+});
+ipcMain.handle("tuyan:save-clipboard-file", async (event, name: unknown, mime: unknown, data: unknown) => {
+  assertSender(event);
+  const content = clipboardFileContent(name, mime, data);
+  if (typeof mime === "string" && mime.toLowerCase().startsWith("image/") &&
+      !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime.toLowerCase())) {
+    if (!["image/tiff", "image/heic", "image/bmp"].includes(mime.toLowerCase())) throw new Error("此图片格式暂不支持粘贴，请改用 PNG、JPEG、WebP 或 GIF");
+    const image = (() => { try { return nativeImage.createFromBuffer(Buffer.from(content.bytes)); }
+      catch { throw new Error("此图片格式无法读取，请先转换为 PNG 图片"); } })();
+    const size = image.getSize();
+    if (image.isEmpty() || size.width > 8192 || size.height > 8192) throw new Error("此图片格式无法读取或尺寸过大，请先转换为 PNG 图片");
+    data = image.toPNG();
+    name = `${String(name)}.png`;
+    mime = "image/png";
+  }
+  return saveClipboardFile(app.getPath("userData"), name, mime, data);
 });
 ipcMain.handle("tuyan:save-conversation-image", async (event, dataUrl: unknown, kind: unknown) => {
   assertSender(event);

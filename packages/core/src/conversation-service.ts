@@ -1764,9 +1764,9 @@ export class ConversationService {
       for (const attachment of attachments) {
         if (!attachment || !["localImage", "mention"].includes(attachment.type) || typeof attachment.name !== "string" || !attachment.name.trim() ||
             typeof attachment.path !== "string" || !path.isAbsolute(attachment.path) ||
-            /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(attachment.path)) throw new Error("附件路径或类型不可用");
+            /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(attachment.path)) throw new Error("附件路径或类型不可用");
         const resolved = await fs.realpath(attachment.path);
-        if (/(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(resolved)) throw new Error("附件目标属于受保护路径");
+        if (/(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(resolved)) throw new Error("附件目标属于受保护路径");
         const attachmentStat = await fs.stat(resolved);
         if (attachment.type === "localImage" && !attachmentStat.isFile()) throw new Error("图片附件必须是文件");
         if (!attachmentStat.isFile() && !(attachment.type === "mention" && attachmentStat.isDirectory())) throw new Error("附件必须是已有文件或文件夹");

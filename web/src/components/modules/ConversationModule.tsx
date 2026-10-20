@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
@@ -20,6 +20,7 @@ import { emptyRuntime, runtimeEvent, type ConversationControls } from "../../lib
 import { aiProviderApi } from "../../lib/ai-provider-client.js";
 import type { AiProviderId } from "@core/ai-provider-types.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
+import { pastedAttachment, pastedFiles } from "../../lib/clipboard-attachments.js";
 import { ConversationVisualInput } from "../ConversationVisualInput.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
 import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
@@ -189,6 +190,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [draft, setDraft] = useState("");
   const [controlsByThread, setControlsByThread] = useState<Record<string, ConversationControls>>({});
   const [attachments, setAttachments] = useState<NonNullable<ConversationTurnInput["attachments"]>>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const [pasteBusy, setPasteBusy] = useState(false);
+  const pasteBusyRef = useRef(false);
   const [runtime, setRuntime] = useState(() => emptyRuntime());
   const [manageOpen, setManageOpen] = useState(false);
   const [inputAction, setInputAction] = useState<"steer" | "queue" | "switch">("steer");
@@ -836,7 +841,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function send(override?: ConversationTurnInput) {
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : ""));
-    if (!text || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
+    if (!text || pasteBusyRef.current || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
     if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
@@ -908,7 +913,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const id = threadId;
     const turnId = session.ref.current.activeTurn?.turnId || runtime.turnId || lastTurn?.id;
     const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : "");
-    if (!id || !turnId || !text || working || sendLock.current || stopPending) return;
+    if (!id || !turnId || !text || pasteBusyRef.current || working || sendLock.current || stopPending) return;
     if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
@@ -933,6 +938,21 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
     finally { setWorking(false); }
   }
+  function addAttachments(files: NonNullable<ConversationTurnInput["attachments"]>): boolean {
+    const current = attachmentsRef.current;
+    const known = new Set(current.map((file) => file.path));
+    const additions = files.filter((file) => { if (known.has(file.path)) return false; known.add(file.path); return true; });
+    if (current.length + additions.length > 16) { setError("一条消息最多可附加 16 个文件。"); return false; }
+    const next = [...current, ...additions];
+    attachmentsRef.current = next;
+    setAttachments(next);
+    return true;
+  }
+  function removeAttachment(filePath: string) {
+    const next = attachmentsRef.current.filter((file) => file.path !== filePath);
+    attachmentsRef.current = next;
+    setAttachments(next);
+  }
   async function chooseAttachments(kind: "files" | "folders" = "files") {
     const epoch = threadEpoch.current;
     try {
@@ -940,8 +960,32 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (!bridge?.selectConversationFiles) throw new Error("当前入口没有本机文件选择能力，可在消息中明确引用文件路径。");
       const files = await bridge.selectConversationFiles(kind);
       if (epoch !== threadEpoch.current) return;
-      setAttachments((old) => [...old, ...files.filter((file) => !old.some((entry) => entry.path === file)).map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const }))]);
+      addAttachments(files.map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const })));
     } catch (cause) { setError(conversationError(cause)); }
+  }
+  async function attachPastedFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = pastedFiles(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault();
+    if (preparation) { setError("只读准备会话请通过原资料入口选择内容。"); return; }
+    if (pasteBusyRef.current) { setError("请等待上一批粘贴附件完成。"); return; }
+    if (attachmentsRef.current.length + files.length > 16) { setError("一条消息最多可附加 16 个文件。"); return; }
+    const bridge = getNativeBridge();
+    if (!bridge?.clipboardFilePath || !bridge.saveClipboardFile) { setError("当前入口无法粘贴文件或图片，请使用桌面版的「文件和图片」入口。"); return; }
+    const epoch = threadEpoch.current, owner = currentDraftKey.current;
+    const added: NonNullable<ConversationTurnInput["attachments"]> = [];
+    pasteBusyRef.current = true; setPasteBusy(true); setError("");
+    try {
+      for (const file of files) added.push(await pastedAttachment(file, { clipboardFilePath: bridge.clipboardFilePath, saveClipboardFile: bridge.saveClipboardFile }));
+    } catch (cause) {
+      if (epoch === threadEpoch.current) setError(`${added.length ? `已附加 ${added.length} 个文件，其余文件未附加。` : "未附加文件。"}${conversationError(cause)}`);
+    }
+    finally {
+      if (epoch === threadEpoch.current && owner === currentDraftKey.current) {
+        addAttachments(added);
+      } else if (added.length) setNotice("会话已切换，刚才粘贴的附件未加入当前草稿，请返回原会话重新粘贴。");
+      pasteBusyRef.current = false; setPasteBusy(false);
+    }
   }
   async function attachVisual(dataUrl: string, kind: "sketch" | "snapshot", isActive: () => boolean) {
     const epoch = threadEpoch.current;
@@ -950,8 +994,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const file = await bridge.saveConversationImage(dataUrl, kind);
     if (!file) return false;
     if (epoch !== threadEpoch.current || !isActive()) { setNotice("图片已保存，操作已取消或会话已切换，未自动附加。可在对应会话中选择该图片。"); return false; }
-    setAttachments((old) => [...old, { path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage" }]);
-    return true;
+    return addAttachments([{ path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage" }]);
   }
   async function compactContext() {
     if (!threadId || running || working) return;
@@ -1170,7 +1213,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           if (!generated.length) return null;
           return <section className="conversation__result-images" key={turnId} aria-label="本轮成品图片">{generated.map((entry, index) => {
             const file = artifactPaths(entry.item).find(isImage), src = conversationMediaUrl(entry.item.mediaUrl) || (file ? toFileUrl(file) : "");
-            return <article key={entry.key}><button onClick={() => showArtifact(src || file || "")}><img src={src} alt={`成品图片 ${index + 1}`} loading="lazy" /></button><button disabled={!file} title={file ? "把此图附加到下一条消息" : "该记录没有可引用的本地文件"} onClick={() => { if (file) setAttachments((old) => old.some((attachment) => attachment.path === file) ? old : [...old, { type: "localImage", path: file, name: file.split(/[\\/]/).at(-1) || "成品图片" }]); }}>选择此图继续修改</button></article>;
+            return <article key={entry.key}><button onClick={() => showArtifact(src || file || "")}><img src={src} alt={`成品图片 ${index + 1}`} loading="lazy" /></button><button disabled={!file} title={file ? "把此图附加到下一条消息" : "该记录没有可引用的本地文件"} onClick={() => { if (file) addAttachments([{ type: "localImage", path: file, name: file.split(/[\\/]/).at(-1) || "成品图片" }]); }}>选择此图继续修改</button></article>;
           })}</section>;
         } : undefined}
           onSubtask={(childId) => { setManageOpen(false); setSubtaskView({ parentId: threadId, childId }); setPreviewOpen(false); }}
@@ -1201,7 +1244,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
         </div>
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
-        {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => setAttachments((old) => old.filter((entry) => entry.path !== file.path))}>×</button></span>)}</div>}
+        {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
+        {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
@@ -1225,7 +1269,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
-        <textarea value={draft} onChange={(event) => updateDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
+        <textarea value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
           if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (skillMenuOpen) {
             if (event.key === "Escape") { event.preventDefault(); setSkillMenuOpen(false); return; }
@@ -1237,15 +1281,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer">
 <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={<>
-  <button aria-label="文件和图片" disabled={!!preparation} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
-  <button aria-label="参考文件夹" disabled={!!preparation} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
+  <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
+  <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}
   {project && <button aria-label="引用项目正文" onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}><ComposerMenuIcon kind="quote"/><span>引用项目正文</span></button>}
   <button aria-label="绘制草图" disabled={!!preparation} onClick={() => setVisualInput("sketch")}><ComposerMenuIcon kind="sketch"/><span>绘图</span><small>绘制草图</small></button>
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
   <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
+</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>
 {manageOpen && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}

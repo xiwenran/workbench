@@ -112,6 +112,7 @@ test("文件夹以原生目录引用发送，目录不能冒充图片", async ()
   const { service, client, root } = await fixture();
   try {
     await assert.rejects(service.startTurn("fixture-thread", { text: "读取资料", attachments: [{ path: root, name: "资料目录", type: "localImage" }] }), /图片附件必须是文件/);
+    await assert.rejects(service.startTurn("fixture-thread", { text: "读取资料", attachments: [{ path: `${root}/.git/config`, name: "配置", type: "mention" }] }), /附件路径或类型不可用/);
     await service.startTurn("fixture-thread", { text: "读取资料", attachments: [{ path: root, name: "资料目录", type: "mention" }] });
     assert.deepEqual((client.calls.find((call) => call.method === "turn/start")!.params.input as unknown[])[1], { type: "mention", path: root, name: "资料目录" });
   } finally { await service.dispose(); }

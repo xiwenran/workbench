@@ -1,9 +1,11 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   platform: process.platform,
   selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("tuyan:select-directory"),
   selectConversationFiles: (kind: "files" | "folders" = "files"): Promise<string[]> => ipcRenderer.invoke("tuyan:select-conversation-files", kind),
+  clipboardFilePath: (file: File): string => webUtils.getPathForFile(file),
+  saveClipboardFile: (name: string, mime: string, data: Uint8Array): Promise<string> => ipcRenderer.invoke("tuyan:save-clipboard-file", name, mime, data),
   saveConversationImage: (dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null> => ipcRenderer.invoke("tuyan:save-conversation-image", dataUrl, kind),
   listSnapshotWindows: (): Promise<Array<{ token: string; name: string }>> => ipcRenderer.invoke("tuyan:list-snapshot-windows"),
   captureSnapshotWindow: (token: string): Promise<string> => ipcRenderer.invoke("tuyan:capture-snapshot-window", token),
