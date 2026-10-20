@@ -1,0 +1,41 @@
+// Motion Prompt #069 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#069
+//
+// 骨架屏 / Skeleton screen
+// 分类: ui (UI 组件名称) · element 21 · 类别: 导航与状态
+// 画面内容: 点击刷新后，列表内容变成形状相同的灰色块，高光横向扫过；加载完成后内容恢复。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。两行列表（图片 96×56 与三行文字）。光标在 1.0 秒点击右上角的刷新图标
+//   - 1.05～1.2 秒内以线性切换，将内容替换为位置和大小相同的灰色 #e9e7e5 圆角块
+//   - 高光：一条白色光带（宽 160，两端透明・中心不透明度 0.75）每 0.9 秒从左（x −200）扫到右（x 742）。仅叠加在占位块上
+//   - 3.0～3.3 秒内以线性恢复内容
+// 适用场景: 列表或卡片加载需要一些时间，需要让用户在等待时仍能看到页面结构时。
+// 标签: skeleton, skeleton-screen, placeholder, shimmer, loading, ghost-content
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#069
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 21
+// 21 スケルトン（Skeleton screen）
+CELLS[20] = ui((w, h, t) => {
+  const sk = seg(t, 1.05, 1.2) * (1 - seg(t, 3.0, 3.3));
+  ring(w - 40, 26, 14, C.line2, 1.8); X.beginPath(); X.arc(w - 40, 26, 7, -Math.PI * .1, Math.PI * 1.4); X.strokeStyle = '#666'; X.lineWidth = 2.2; X.stroke();
+  bar(24, 20, 160, C.line2, 12);
+  for (let k = 0; k < 2; k++) {
+    const y = 56 + k * 66;
+    X.save(); X.globalAlpha = 1 - sk; mountains(24, y, 96, 56, k); bar(136, y + 6, 200, C.ink, 11); bar(136, y + 26, 340); bar(136, y + 42, 260); X.restore();
+    if (sk > 0) {
+      X.save(); X.globalAlpha = sk; const g = '#e9e7e5';
+      fillRR(24, y, 96, 56, 8, g); fillRR(136, y + 4, 200, 14, 7, g); fillRR(136, y + 26, 340, 10, 5, g); fillRR(136, y + 42, 260, 10, 5, g);
+      // 光が横に流れる
+      const sx = -200 + ((t - 1.1) % 0.9) / 0.9 * (w + 400);
+      X.globalCompositeOperation = 'source-atop';
+      const gr = X.createLinearGradient(sx - 80, 0, sx + 80, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(.5, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      X.fillStyle = gr; X.fillRect(0, y - 2, w, 64);
+      X.restore();
+    }
+  }
+  pointer([[.3, w + 30, h + 30], [.95, w - 38, 30], [1.4, w - 38, 30], [2.1, w + 30, h + 30]], [1.0], t);
+});

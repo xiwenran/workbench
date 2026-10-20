@@ -1,0 +1,35 @@
+// Motion Prompt #100 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#100
+//
+// 分割光 / Split lighting
+// 分类: photo (照片质感、光线与风格) · element 04 · 类别: 光线与时段
+// 画面内容: 光线从接近正面（20°）转向正侧方（90°）；头部阴影由月牙形扩展到正好一半，面部沿鼻梁分成明暗两半。
+// 实现规格:
+//   - 场景①：地平线（y150）前一名半身人物（头部中心 x270, y78，半径29px，无面部和头发）。背景转为更暗的场景（天空 #E7E5E1）。
+//   - 光：来自画面左侧，角度 20° → 90°（右下角示意图，右上角读数“90° · ↑0°”）。
+//   - 头部：x = 270 + cos(角度)·√(29² − dy²) 右侧为阴影 #33405A，左侧为受光 #FFC75A；90°时边界为正中直线。
+//   - 躯干（半宽56px）：x = 270 + cos(角度)·56 右侧为阴影，左缘一条带受光。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于需要力量感、紧张感或情绪张力的人像。
+// 标签: split lighting, side light, portrait lighting, half face, dramatic, chiaroscuro
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#100
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 04
+// スプリットライティング: 光が真横（90°）へ回り、顔の右半分が影に沈む
+CELLS[3] = cell((k, u) => {
+  const a = env(u), az = lerp(0.35, Math.PI / 2, a);
+  stagePortrait(k, pal(BASE, DIM, a));
+  const lit = mixc(BASE.person, BASE.lit, a), sh = mixc(BASE.person, BASE.shade, a), W = torsoW(PR);
+  bust(k, PX, PY, PR, BASE.person, kk => {
+    kk.fillStyle = lit; kk.beginPath(); kk.arc(PX, PY, PR, 0, TAU); kk.fill();
+    headShade(kk, PX, PY, PR, az, 1, sh);
+    torso(kk, PX, PY, PR, PX - W, PX - Math.cos(az) * 0.4 * W - 0.4 * W, lit);
+    torso(kk, PX, PY, PR, PX + Math.cos(az) * W, PX + W, sh);
+  });
+  plan(k, [[az, a]]);
+  hud(k, `${Math.round(az * 180 / Math.PI)}° · ↑0°`);
+});

@@ -1,0 +1,45 @@
+// Motion Prompt #105 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#105
+//
+// 散景 / Bokeh
+// 分类: photo (照片质感、光线与风格) · element 09 · 类别: 镜头与相机效果
+// 画面内容: 光圈开大后，处于焦点的人物保持清晰，背景建筑变柔，路灯与远处灯光扩散成又大又淡的光斑。
+// 实现规格:
+//   - 场景②：街角。后方有建筑列、树木与路灯（x114, 292, 494），道路位于 y132～162，人物站在左前方（脚底 x176, y200，身高124px）。背景转为更暗的场景（天空 #E7E5E1）。
+//   - 背景（人物以外）虚化：0 → 6px。
+//   - 灯光：三盏路灯（大小1.25）以及每隔45px排列的12个光点（高度 y44～114、大小0.6～1.2，固定随机种子）；光斑半径 = (2.4 + 15 × 效果量) × 大小。
+//   - 光斑：不透明度 100% → 55%，路灯为琥珀色 #FFC75A，远处灯光为 #FFE3A3，边缘有1.2px琥珀色描边。
+//   - 人物保持清晰。右上角光圈 f/16 → f/1.4（8档）。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于让人物或产品从背景中浮出，营造柔和、节庆感的夜色。
+// 标签: bokeh, shallow depth of field, background blur, wide aperture, f/1.4, out of focus, lights
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#105
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 09
+// ボケ: 絞りを開けると、人物はくっきりのまま、背景の灯りが大きな丸になってにじむ
+CELLS[8] = cell((k, u) => {
+  const a = env(u), p = pal(BASE, DIM, a);
+  const [B, kb] = layer('bokeh'); stageStreet(kb, p, { person: false });
+  const [Bb, kbb] = layer('bokeh-b'); kbb.filter = `blur(${(6 * a).toFixed(2)}px)`; kbb.drawImage(B, 0, 0); kbb.filter = 'none';
+  k.drawImage(B, 0, 0); k.drawImage(Bb, 0, 0);
+  // 灯り: 街灯3つと、窓や遠くの灯り12個（横に45pxおき・高さと大きさは固定シード）。絞りを開くほど丸が大きく薄くなる
+  const pts = once('bokeh-pts', () => {
+    const o = LAMPS.map(x => [x + 9, ROAD - 53, 1.25, 0]), r = rng(9);
+    for (let i = 0; i < 12; i++) o.push([22 + i * 45 + r() * 20, 44 + r() * 70, 0.6 + r() * 0.6, 1]);
+    return o;
+  });
+  k.save();
+  for (const [x, y, s, w] of pts) {
+    const r = (2.4 + 15 * a) * s;
+    k.globalAlpha = lerp(1, 0.55, a); k.fillStyle = w ? BASE.glow : BASE.lit; k.beginPath(); k.arc(x, y, r, 0, TAU); k.fill();
+    k.globalAlpha = 0.7 * a; k.strokeStyle = BASE.lit; k.lineWidth = 1.2; k.stroke();
+  }
+  k.restore();
+  figure(pen(k), FIG[0], FIG[1], FIG[2], p.person);
+  const stops = ['f/16', 'f/11', 'f/8', 'f/5.6', 'f/4', 'f/2.8', 'f/2', 'f/1.4'];
+  hud(k, stops[Math.round(a * 7)]);
+});

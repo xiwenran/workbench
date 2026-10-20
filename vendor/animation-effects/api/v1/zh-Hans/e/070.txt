@@ -1,0 +1,35 @@
+// Motion Prompt #070 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#070
+//
+// Spinner / Spinner
+// 分类: ui (UI 组件名称) · element 22 · 类别: 导航与状态
+// 画面内容: 点击「发送」后，页面被白色蒙层覆盖，中央有蓝色圆弧旋转；完成后变成对勾并消失。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。光标在 1.0 秒点击底部中央的「发送」（120×40）
+//   - 1.05～1.2 秒内以线性显示覆盖整张卡片的白色蒙层（不透明度 0.78）和 Spinner
+//   - Spinner：在 (271, 92) 有半径 26・粗细 6 的浅色圆环，上方叠加长度 243°（1.35π）的蓝色弧线（端点为圆头）。以每秒 1.3 圈（468°/秒）旋转
+//   - 2.95～3.05 秒 Spinner 消失，2.95～3.2 秒出现蓝色圆形（半径 28）与白色对勾，缩放从 0.7→1（easeOutCubic）
+//   - 3.75～4.0 秒内以线性连同蒙层一起消失
+// 适用场景: 发送、保存等短暂等待、且无法预估完成时间时。
+// 标签: spinner, loading, loader, activity-indicator, progress-circle, busy
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#070
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 22
+// 22 スピナー（Spinner）
+CELLS[21] = ui((w, h, t) => {
+  const load = seg(t, 1.05, 1.2) * (1 - seg(t, 2.95, 3.05));
+  const done = seg(t, 2.95, 3.15) * (1 - seg(t, 3.75, 4.0));
+  pageLines(24, 18, 494); strokeRR(24, 90, 494, 34, 7, C.line2, 1.5);
+  fillRR(w / 2 - 60, 140, 120, 40, 8, C.blue); text('送信', w / 2, 160, 16, '#fff', 600, 'center');
+  const ov = Math.max(load, done);
+  if (ov > 0) {
+    X.fillStyle = `rgba(255,255,255,${.78 * ov})`; X.fillRect(0, 0, w, h);
+    if (load > 0) { X.save(); X.globalAlpha = load; ring(w / 2, 92, 26, '#e3e8f5', 6); X.beginPath(); const a0 = t * Math.PI * 2 * 1.3; X.arc(w / 2, 92, 26, a0, a0 + Math.PI * 1.35); X.strokeStyle = C.blue; X.lineWidth = 6; X.lineCap = 'round'; X.stroke(); X.restore(); }
+    if (done > 0) { X.save(); X.globalAlpha = done; const s = .7 + .3 * eo(seg(t, 2.95, 3.2)); X.translate(w / 2, 92); X.scale(s, s); circle(0, 0, 28, C.blue); check(0, 0, 11, '#fff', 4); X.restore(); }
+  }
+  pointer([[.3, w + 30, h + 30], [.95, w / 2 + 6, 166], [1.5, w / 2 + 6, 166], [2.2, w + 30, h + 30]], [1.0], t);
+});

@@ -1,0 +1,36 @@
+// Motion Prompt #020 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#020
+//
+// 穿越推近 / Zoom through
+// 分类: motion (动态图形动效) · element 20 · 类别: 转场与高光
+// 画面内容: 镜头冲进字母“O”的孔洞，从另一侧进入下一画面。
+// 实现规格:
+//   - 画面 X（黄底，ZOOM）→ 画面 Y（蓝底，GO!）→ 画面 X，各 2.35 秒。
+//   - 以「O」的孔洞中心（半径 24.5）为基准放大当前画面。最大倍率为孔洞覆盖整个画面所需倍率的 1.08 倍（约 14 倍）。
+//   - 倍率 = 最大倍率^p（指数式放大，观感上速度恒定）。
+//   - p = 0.8 × easeIn（三次方，0.25–1.2 秒）+ 0.2 × easeOut（三次方，1.2–1.65 秒）。先加速冲入，最后减速。
+//   - 孔洞内放置按 1/最大倍率 缩小的下一画面。放大结束时它恰好为原尺寸，随后直接切换到下一画面。
+// 适用场景: 需要钻入 Logo 或文字、带着冲劲进入下一场景时使用。
+// 标签: zoom, zoom-through, transition, push-in, scale, tunnel, scene-change
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#020
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 20
+// 20 ズームスルー（文字の「O」の穴へ突っ込んで、その先の画面へ抜ける）
+function ring(k, x, y, col) { k.strokeStyle = col; k.lineWidth = 21; k.beginPath(); k.arc(x, y, 35, 0, 7); k.stroke(); }
+const ZP = [{ x: 228, y: 106, r: 24.5 }, { x: 300, y: 106, r: 24.5 }];
+function scrX(k, w, h) { k.fillStyle = C.yel; k.fillRect(0, 0, w, h); const f = `800 118px ${DISP}`; txt(k, 'Z', 128, 110, f, C.navy, 'center', 'middle'); ring(k, 228, 106, C.navy); ring(k, 324, 106, C.navy); txt(k, 'M', 432, 110, f, C.navy, 'center', 'middle'); }
+function scrY(k, w, h) { k.fillStyle = C.blue; k.fillRect(0, 0, w, h); const f = `800 118px ${DISP}`; txt(k, 'G', 208, 110, f, '#fff', 'center', 'middle'); ring(k, 300, 106, '#fff'); txt(k, '!', 372, 110, f, C.yel, 'center', 'middle'); }
+const SCZ = [scrX, scrY], ZBG = [C.yel, C.blue];
+CELLS[19] = abCell((k, w, h, u, a, b) => {
+  const po = ZP[a], Smax = Math.hypot(Math.max(po.x, w - po.x), Math.max(po.y, h - po.y)) / po.r * 1.08;
+  const p = eIn(P(u, TA - 0.25, TB - 0.3)) * 0.8 + eOut(P(u, TB - 0.3, TB + 0.15)) * 0.2;
+  if (p >= 1) return SCZ[b](k, w, h);
+  const s = Math.pow(Smax, p), Z = (kk, sc) => { kk.translate(po.x, po.y); kk.scale(sc, sc); kk.translate(-po.x, -po.y); };
+  k.save(); Z(k, s); SCZ[a](k, w, h);
+  k.save(); k.beginPath(); k.arc(po.x, po.y, po.r, 0, 7); k.clip(); k.fillStyle = ZBG[b]; k.fillRect(0, 0, w, h); Z(k, 1 / Smax); SCZ[b](k, w, h); k.restore();
+  k.restore();
+});

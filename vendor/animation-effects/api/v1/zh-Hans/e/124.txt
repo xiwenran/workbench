@@ -1,0 +1,43 @@
+// Motion Prompt #124 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#124
+//
+// 抖动 / Wiggle
+// 分类: motion2 (动态图形动效 第2辑) · element 04 · 类别: 动效技巧
+// 画面内容: 铃铛持续不规则地小幅颤动。不是一次冲击，而是持续不断的细碎摇晃。
+// 实现规格:
+//   - 黄色铃铛。以上端（中央，y=34）为支点，持续摆动（没有停止区间）。
+//   - 角度 = 4 个正弦波之和。每 4.7 秒 23、31、43、59 次（约 4.9、6.6、9.1、12.6Hz），振幅 0.085、0.065、0.05、0.035rad（叠加时最大约 0.235rad＝13.5°）。
+//   - 位置也抖动：横向 29、47、61 次，振幅 4、3、2px；纵向 37、53 次，振幅 2.4、1.8px。
+//   - 所有频率在 4.7 秒内都是整数次，因此循环可以衔接。混入彼此不能整除的次数，使其看起来不规律。
+//   - 铃舌（珊瑚色，半径 13）向相反方向摆动（角度×70px）。两侧的白色振动弧（半径 86 和 110、线宽 6）持续明灭。
+// 适用场景: 用于通知、来电或任何需要吸引注意的物体。想用持续的小幅摇晃表现不安定感或手持感时。
+// 标签: wiggle, jitter, shake, random, noise, bell, notification
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#124
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 04
+// 04 ウィグル（ベルが、小刻みに不規則に揺れ続ける。1回の衝撃ではなく、ずっと続く細かい揺れ）
+const WGF = 2 * Math.PI / CYC;
+const wsum = (u, arr) => arr.reduce((s, [kk, am, ph]) => s + am * Math.sin(WGF * kk * u + ph), 0);
+CELLS[3] = (k, w, h, u) => {
+  stage(k);
+  const rot = wsum(u, [[23, 0.085, 0.3], [31, 0.065, 1.9], [43, 0.05, 4.2], [59, 0.035, 2.6]]);
+  const dx = wsum(u, [[29, 4, 0.7], [47, 3, 3.1], [61, 2, 5.0]]), dy = wsum(u, [[37, 2.4, 2.2], [53, 1.8, 0.4]]);
+  const X = w / 2 + dx, Y = 34 + dy;
+  // 両わきの振動の線（揺れているあいだ、ずっと出ている）
+  k.strokeStyle = '#fff'; k.lineCap = 'round'; k.lineWidth = 6;
+  [[86, 0.85], [110, 0.5]].forEach(([r, al], j) => { const fl = 0.55 + 0.45 * Math.abs(Math.sin(WGF * (41 + j * 12) * u)); k.globalAlpha = al * fl;[0, Math.PI].forEach(base => { k.beginPath(); k.arc(w / 2, 104, r, base - 0.42, base + 0.42); k.stroke(); }); });
+  k.globalAlpha = 1;
+  k.save(); k.translate(X, Y); k.rotate(rot);
+  // 舌（ベルと逆にふれる）
+  k.fillStyle = C.coral; k.beginPath(); k.arc(-rot * 70, 128, 13, 0, 7); k.fill();
+  k.fillStyle = C.yel;
+  k.beginPath(); k.arc(0, 8, 10, 0, 7); k.fill();
+  k.beginPath(); k.moveTo(-50, 112); k.quadraticCurveTo(-42, 100, -42, 76); k.bezierCurveTo(-42, 36, -22, 18, 0, 18); k.bezierCurveTo(22, 18, 42, 36, 42, 76); k.quadraticCurveTo(42, 100, 50, 112); k.closePath(); k.fill();
+  rr(k, -60, 106, 120, 16, 8); k.fill();
+  k.fillStyle = 'rgba(255,255,255,.35)'; rr(k, -28, 40, 12, 50, 6); k.fill();
+  k.restore();
+};

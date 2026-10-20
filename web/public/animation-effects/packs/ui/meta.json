@@ -1,0 +1,1344 @@
+{
+  "pack": "ui",
+  "order": 3,
+  "title": {
+    "ja": "UIパーツの名前",
+    "en": "UI component names",
+    "zh-Hans": "UI 组件名称"
+  },
+  "categories": [
+    {
+      "slug": "open-overlay",
+      "ja": "開く・重なるパーツ",
+      "en": "Opening & overlays",
+      "zh-Hans": "打开与浮层"
+    },
+    {
+      "slug": "select-switch",
+      "ja": "選ぶ・切り替えるパーツ",
+      "en": "Choosing & switching",
+      "zh-Hans": "选择与切换"
+    },
+    {
+      "slug": "navigate-status",
+      "ja": "案内する・状態を伝えるパーツ",
+      "en": "Navigation & status",
+      "zh-Hans": "导航与状态"
+    }
+  ],
+  "elements": [
+    {
+      "no": "01",
+      "slug": "modal-dialog",
+      "category": "open-overlay",
+      "name": {
+        "ja": "モーダル",
+        "en": "Modal dialog",
+        "zh-Hans": "模态框"
+      },
+      "meaning": {
+        "ja": "画面を暗くして中央に窓が出る",
+        "en": "A window opens in the middle while the page behind dims",
+        "zh-Hans": "页面变暗，中央浮现一个窗口"
+      },
+      "ask": {
+        "ja": "削除ボタンを押したらモーダルで確認を出して。背景は4割ほど暗くし、0.3秒で少し拡大しながらフェードイン。",
+        "en": "When the delete button is pressed, show a confirmation in a modal dialog. Dim the page about 40% and fade it in over 0.3 s with a slight scale-up.",
+        "zh-Hans": "按下删除按钮后，用模态框弹出确认。背景变暗约四成，用 0.3 秒淡入，同时轻微放大。"
+      },
+      "summary": {
+        "ja": "「開く」ボタンを押すと画面全体が暗くなり、中央に小窓が少し拡大しながら出る。×を押すと閉じる。",
+        "en": "Clicking \"Open\" dims the whole page and a small window scales up slightly into the centre; clicking × closes it.",
+        "zh-Hans": "点击「打开」后整页变暗，中间的小窗会略微放大出现；点 × 即可关闭。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。カーソルが0.95秒に左下の「開く」ボタン（120×36）へ着き、1.0秒にクリック",
+          "開く量 a: 1.0〜1.32秒に easeOutCubic で 0→1。全面に rgba(18,20,28) の幕を不透明度 0.42×a で敷く",
+          "窓: 白 280×140・角丸12を (271, 97) 中心に置き、影 blur 24・下へ8・濃さ0.25。拡大率 0.9+0.1×a、不透明度 a",
+          "窓の中: 見出しの太線・本文2行・右下に青いボタン 88×30・右上に×",
+          "閉じる: カーソルが3.0秒に×へ移り3.3秒にクリック。a に (1 − easeInOutCubic(3.3〜3.58秒)) を掛けて消す"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. The cursor reaches the \"Open\" button (120×36, lower left) at 0.95 s and clicks at 1.0 s.",
+          "Open amount a: 0→1 over 1.0–1.32 s with easeOutCubic. A full-card scrim rgba(18,20,28) at opacity 0.42·a.",
+          "Window: white 280×140, radius 12, centred at (271, 97), shadow blur 24, offset y 8, alpha 0.25. Scale 0.9 + 0.1·a, opacity a.",
+          "Inside: a bold title bar, two text lines, a blue 88×30 button at lower right and × at top right.",
+          "Close: the cursor moves to × by 3.0 s and clicks at 3.3 s; a is multiplied by (1 − easeInOutCubic over 3.3–3.58 s)."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。光标在 0.95 秒到达左下角的「打开」按钮（120×36），1.0 秒点击","打开量 a：1.0～1.32 秒以 easeOutCubic 从 0→1。全卡片覆盖 rgba(18,20,28) 遮罩，不透明度为 0.42×a","窗口：白色 280×140、圆角 12，中心位于 (271, 97)，阴影 blur 24、向下偏移 8、强度 0.25。缩放 0.9+0.1×a，不透明度 a","窗口内：粗线标题、两行正文、右下角蓝色按钮 88×30、右上角 ×","关闭：光标在 3.0 秒移到 ×，3.3 秒点击。a 乘以 (1 − easeInOutCubic(3.3～3.58 秒)) 后消失"]
+      },
+      "use": {
+        "ja": "確認・入力など、今の作業を止めて1つのことに集中させたいとき。",
+        "en": "Use it when the user must stop and deal with one thing, such as a confirmation or a short form.",
+        "zh-Hans": "需要让用户暂停当前操作、专注于确认或输入等单一任务时。"
+      },
+      "tags": [
+        "modal",
+        "modal-dialog",
+        "dialog",
+        "popup",
+        "overlay",
+        "backdrop",
+        "lightbox",
+        "confirm"
+      ]
+    },
+    {
+      "no": "02",
+      "slug": "drawer",
+      "category": "open-overlay",
+      "name": {
+        "ja": "ドロワー",
+        "en": "Drawer (Off-canvas)",
+        "zh-Hans": "抽屉"
+      },
+      "meaning": {
+        "ja": "横からメニューが引き出される",
+        "en": "A menu panel slides in from the side of the screen",
+        "zh-Hans": "菜单面板从屏幕侧边滑出"
+      },
+      "ask": {
+        "ja": "メニューボタンを押したら左からドロワーを出して。幅は画面の4割、0.4秒で引き出し、背景は少し暗く。",
+        "en": "Open a drawer from the left when the menu button is pressed: 40% of the screen wide, sliding in over 0.4 s, with the page slightly dimmed.",
+        "zh-Hans": "按下菜单按钮后，从左侧滑出抽屉。宽度为屏幕的四成，用 0.4 秒滑出，背景稍微变暗。"
+      },
+      "summary": {
+        "ja": "「メニュー」を押すと左から縦長のパネルが引き出され、外側を押すと戻る。",
+        "en": "Clicking \"Menu\" slides a tall panel in from the left; clicking outside slides it back.",
+        "zh-Hans": "点击「菜单」后，一块纵向面板从左侧滑出；点击面板外侧即可收回。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。カーソルが左上の「メニュー」ボタン（110×34）を1.0秒にクリック",
+          "開く量 a: 1.0〜1.38秒に easeOutCubic で 0→1。全面に rgba(18,20,28) の幕を不透明度 0.36×a",
+          "パネル: 白・幅210・カードの高さいっぱい。x = −210 + 210×a で左端から出る。影 blur 22・濃さ0.25",
+          "パネルの中: 上に丸アイコン（半径14）と名前、下に32px間隔で4行のメニュー。1行目は薄い青の帯で選択中",
+          "閉じる: カーソルがパネルの外 (420, 120) を3.3秒にクリック。a に (1 − easeInOutCubic(3.3〜3.65秒)) を掛けて左へ戻す"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. The cursor clicks the \"Menu\" button (110×34, top left) at 1.0 s.",
+          "Open amount a: 0→1 over 1.0–1.38 s with easeOutCubic. Full-card scrim rgba(18,20,28) at opacity 0.36·a.",
+          "Panel: white, 210 wide, full card height, x = −210 + 210·a so it slides in from the left edge. Shadow blur 22, alpha 0.25.",
+          "Inside: an avatar (radius 14) and name at the top, then four menu rows 32 px apart; the first row is selected with a light-blue band.",
+          "Close: the cursor clicks outside at (420, 120) at 3.3 s; a is multiplied by (1 − easeInOutCubic over 3.3–3.65 s) and the panel slides back."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。光标在 1.0 秒点击左上角的「菜单」按钮（110×34）","打开量 a：1.0～1.38 秒以 easeOutCubic 从 0→1。全卡片覆盖 rgba(18,20,28) 遮罩，不透明度为 0.36×a","面板：白色、宽 210、与卡片等高。x = −210 + 210×a，从左侧边缘滑出。阴影 blur 22、强度 0.25","面板内：上方为圆形头像（半径 14）和姓名，下方为四行菜单，行距 32px。第一行以浅蓝底色标示为选中","关闭：光标在 3.3 秒点击面板外 (420, 120)。a 乘以 (1 − easeInOutCubic(3.3～3.65 秒))，面板向左收回"]
+      },
+      "use": {
+        "ja": "スマホの全体メニューや、絞り込み条件など、場所を取る操作を横に隠しておきたいとき。",
+        "en": "Use it to keep navigation or filters off screen until needed, especially on mobile.",
+        "zh-Hans": "需要把占空间的导航或筛选条件藏在侧边、按需展开时，尤其适合手机端。"
+      },
+      "tags": [
+        "drawer",
+        "off-canvas",
+        "offcanvas",
+        "side-menu",
+        "navigation-drawer",
+        "sheet",
+        "sidebar",
+        "slide-in"
+      ]
+    },
+    {
+      "no": "03",
+      "slug": "bottom-sheet",
+      "category": "open-overlay",
+      "name": {
+        "ja": "ボトムシート",
+        "en": "Bottom sheet",
+        "zh-Hans": "底部弹层"
+      },
+      "meaning": {
+        "ja": "下からパネルがせり上がる",
+        "en": "A panel slides up from the bottom of the screen",
+        "zh-Hans": "面板从屏幕底部升起"
+      },
+      "ask": {
+        "ja": "「詳細を見る」を押したらボトムシートで詳細を出して。高さは画面の4割、0.4秒でせり上げ、下へ引くと閉じる。",
+        "en": "Show the details in a bottom sheet when \"View details\" is tapped: 40% of the screen tall, rising over 0.4 s, closing when dragged down.",
+        "zh-Hans": "点击「查看详情」后，用底部弹层显示详情。高度为屏幕的四成，用 0.4 秒升起，向下拖动即可关闭。"
+      },
+      "summary": {
+        "ja": "指で「詳細を見る」を押すと下からパネルがせり上がり、上端のつまみを下へ引くと閉じる。",
+        "en": "A finger taps \"View details\" and a panel rises from the bottom; dragging its handle down closes it.",
+        "zh-Hans": "手指点击「查看详情」后，面板从底部升起；向下拖动顶部把手即可关闭。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。指（半径17の半透明の丸＋白い縁）が下中央の「詳細を見る」（170×36の青い角丸）を1.0秒に押す",
+          "開く量: 1.05〜1.45秒に easeOutCubic で 0→1。全面に rgba(18,20,28) の幕を不透明度 0.36×a",
+          "シート: 白・高さ136・上の角丸18。上端 y = 191 − 136×a。影 blur 22・上へ4。上端中央につまみ 52×6",
+          "シートの中: 見出しの太線と、アイコン（26×26）付きの2行",
+          "閉じる: 指が2.75秒につまみ (271, 68) に乗り、3.0〜3.6秒に下へ引く。a に (1 − easeInOutCubic(3.0〜3.6秒)) を掛け、シートが指と一緒に下へ消える"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A finger (semi-transparent circle, radius 17, white rim) taps the \"View details\" pill (170×36, bottom centre) at 1.0 s.",
+          "Open amount: 0→1 over 1.05–1.45 s with easeOutCubic. Full-card scrim rgba(18,20,28) at opacity 0.36·a.",
+          "Sheet: white, 136 tall, top corners radius 18, top edge at y = 191 − 136·a. Shadow blur 22, offset y −4. A 52×6 grab handle at top centre.",
+          "Inside: a bold title bar and two rows with 26×26 icons.",
+          "Close: the finger lands on the handle (271, 68) at 2.75 s and drags down over 3.0–3.6 s; a is multiplied by (1 − easeInOutCubic over 3.0–3.6 s), so the sheet follows the finger off the bottom."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。手指（半径 17 的半透明圆形＋白色描边）在 1.0 秒按下底部中央的「查看详情」（170×36 的蓝色圆角按钮）","打开量：1.05～1.45 秒以 easeOutCubic 从 0→1。全卡片覆盖 rgba(18,20,28) 遮罩，不透明度为 0.36×a","弹层：白色、高 136、顶部圆角 18。上边缘 y = 191 − 136×a。阴影 blur 22、向上偏移 4。顶部中央有把手 52×6","弹层内：粗线标题栏，以及带图标（26×26）的两行内容","关闭：手指在 2.75 秒落到把手 (271, 68)，3.0～3.6 秒向下拖。a 乘以 (1 − easeInOutCubic(3.0～3.6 秒))，弹层随手指一起向下消失"]
+      },
+      "use": {
+        "ja": "スマホで、今の画面を残したまま詳細や選択肢を出したいとき。",
+        "en": "Use it on mobile to show details or choices while keeping the current screen in view.",
+        "zh-Hans": "在手机上需要保留当前画面、同时展示详情或选项时。"
+      },
+      "tags": [
+        "bottom-sheet",
+        "sheet",
+        "modal-sheet",
+        "mobile",
+        "slide-up",
+        "drag-to-dismiss",
+        "panel"
+      ]
+    },
+    {
+      "no": "04",
+      "slug": "accordion",
+      "category": "open-overlay",
+      "name": {
+        "ja": "アコーディオン",
+        "en": "Accordion",
+        "zh-Hans": "折叠面板"
+      },
+      "meaning": {
+        "ja": "押すと中身が開閉する",
+        "en": "Click a heading to show or hide its content",
+        "zh-Hans": "点击标题即可展开或收起内容"
+      },
+      "ask": {
+        "ja": "よくある質問をアコーディオンにして。押した項目だけ0.35秒で開き、矢印を180度回して。",
+        "en": "Make the FAQ an accordion: the clicked item opens over 0.35 s and its arrow turns 180°.",
+        "zh-Hans": "把常见问题做成折叠面板。只展开被点击的那一项，用 0.35 秒展开，并把箭头旋转 180 度。"
+      },
+      "summary": {
+        "ja": "3段の見出しのうち1段目を押すと下に本文が開き、下の段が押し下げられる。もう一度押すと閉じる。",
+        "en": "Clicking the first of three headings opens its content and pushes the rows below down; clicking again closes it.",
+        "zh-Hans": "三个标题中，点击第一个会在下方展开正文，并把下面的行向下推；再次点击则收起。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。3段の見出し（幅494・高さ34・角丸8・間隔6）。右端に下向きの矢印",
+          "カーソルが0.95秒に1段目に着き、1.0秒と3.3秒にクリック",
+          "開く量 ex: 1.0〜1.35秒に easeInOutCubic で 0→1、3.3〜3.62秒に同じく 1→0",
+          "1段目の高さを 34 → 92（+58×ex）に伸ばし、下の段をその分押し下げる。本文2行は枠の中に切り抜いて不透明度 ex で出す",
+          "開いている間、矢印は 180°×ex 回り、枠は薄い青・見出しは青になる"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Three headings (494 wide, 34 tall, radius 8, gap 6) with a down chevron at the right.",
+          "The cursor reaches the first heading at 0.95 s and clicks at 1.0 s and 3.3 s.",
+          "Open amount ex: 0→1 over 1.0–1.35 s with easeInOutCubic, then 1→0 over 3.3–3.62 s.",
+          "The first row grows from 34 to 92 tall (+58·ex) and pushes the rows below down; its two content lines are clipped to the row and fade in with opacity ex.",
+          "While open, the chevron rotates 180°·ex, the border turns light blue and the heading blue."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。三个标题（宽 494・高 34・圆角 8・间距 6）。右端有向下箭头","光标在 0.95 秒到达第一行，1.0 秒和 3.3 秒点击","展开量 ex：1.0～1.35 秒以 easeInOutCubic 从 0→1，3.3～3.62 秒以同样方式从 1→0","第一行高度从 34 → 92（+58×ex），下方各行相应下移。两行正文裁剪在行内，并以不透明度 ex 显示","展开期间，箭头旋转 180°×ex，边框变为浅蓝、标题变为蓝色"]
+      },
+      "use": {
+        "ja": "FAQや詳細な説明など、見出しだけ並べて中身は必要な人にだけ見せたいとき。",
+        "en": "Use it for FAQs or long details where people scan the headings and open only what they need.",
+        "zh-Hans": "FAQ 或较长的说明中，只展示标题、让需要的人展开内容时。"
+      },
+      "tags": [
+        "accordion",
+        "collapsible",
+        "expand",
+        "collapse",
+        "disclosure",
+        "faq",
+        "details"
+      ]
+    },
+    {
+      "no": "05",
+      "slug": "dropdown-menu",
+      "category": "open-overlay",
+      "name": {
+        "ja": "ドロップダウン",
+        "en": "Dropdown (select)",
+        "zh-Hans": "下拉菜单"
+      },
+      "meaning": {
+        "ja": "押すと選択肢が下に広がる",
+        "en": "Click a field to drop a list of options below it",
+        "zh-Hans": "点击输入框，下方展开选项列表"
+      },
+      "ask": {
+        "ja": "都道府県の入力欄をドロップダウンにして。押したら0.25秒で選択肢を下に開き、選んだら閉じて値を入れて。",
+        "en": "Make the prefecture field a dropdown: open the options below it in 0.25 s and close it with the value filled in once one is picked.",
+        "zh-Hans": "把都道府县输入框做成下拉菜单。点击后用 0.25 秒在下方展开选项，选中后关闭并填入取值。"
+      },
+      "summary": {
+        "ja": "入力欄を押すと下に4つの選択肢が開き、「名古屋」を選ぶと閉じて欄に入る。",
+        "en": "Clicking the field opens four options below it; picking \"Nagoya\" closes the list and fills the field.",
+        "zh-Hans": "点击输入框后，下方展开四个选项；选择「名古屋」后列表关闭并填入输入框。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。入力欄 260×38（角丸8）に「選択してください」と右端の矢印。カーソルが1.0秒にクリック",
+          "開く量: 1.0〜1.25秒に easeOutCubic で 0→1。一覧（白 260×112・影 blur 18）が不透明度とともに上から6px下りて出る。矢印は180°回り、枠は青2px",
+          "一覧は26px間隔の4行（東京・大阪・名古屋・福岡）。カーソルが下りるにつれ1.55秒から大阪、1.95秒から名古屋の行を薄い青で強調",
+          "2.3秒に名古屋をクリック: 一覧は2.3〜2.45秒に (1 − easeInOutCubic) で閉じ、プレースホルダーは2.2〜2.3秒に消え、「名古屋」が2.32〜2.42秒に出る",
+          "戻し: 名古屋は3.9〜4.08秒に消え、プレースホルダーが4.1〜4.3秒に戻る（文字を重ねない）"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A 260×38 field (radius 8) shows a placeholder and a chevron; the cursor clicks it at 1.0 s.",
+          "Open amount: 0→1 over 1.0–1.25 s with easeOutCubic. The list (white 260×112, shadow blur 18) fades in while dropping 6 px. The chevron turns 180° and the field border becomes 2 px blue.",
+          "Four options 26 px apart (Tokyo, Osaka, Nagoya, Fukuoka in Japanese). As the cursor moves down, Osaka is highlighted light blue from 1.55 s and Nagoya from 1.95 s.",
+          "Click on Nagoya at 2.3 s: the list closes over 2.3–2.45 s (1 − easeInOutCubic); the placeholder fades out over 2.2–2.3 s and \"Nagoya\" fades in over 2.32–2.42 s.",
+          "Reset: Nagoya fades out over 3.9–4.08 s, then the placeholder returns over 4.1–4.3 s, so the two texts never overlap."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。输入框 260×38（圆角 8），显示「请选择」和右端箭头。光标在 1.0 秒点击","打开量：1.0～1.25 秒以 easeOutCubic 从 0→1。列表（白色 260×112・阴影 blur 18）随不透明度一起从上方 6px 处下落出现。箭头旋转 180°，边框变为 2px 蓝色","列表为四行，行距 26px（东京・大阪・名古屋・福冈）。随着光标向下移动，大阪一行从 1.55 秒起、名古屋一行从 1.95 秒起以浅蓝色高亮","2.3 秒点击名古屋：列表在 2.3～2.45 秒以 (1 − easeInOutCubic) 关闭，占位文字在 2.2～2.3 秒消失，「名古屋」在 2.32～2.42 秒出现","复位：名古屋在 3.9～4.08 秒消失，占位文字在 4.1～4.3 秒恢复（两段文字不重叠）"]
+      },
+      "use": {
+        "ja": "フォームで、決まった候補の中から1つを選ばせたいとき。",
+        "en": "Use it in a form when people pick one value from a fixed list.",
+        "zh-Hans": "在表单中，需要用户从固定候选中选择一个值时。"
+      },
+      "tags": [
+        "dropdown",
+        "dropdown-menu",
+        "select",
+        "picker",
+        "combobox",
+        "options",
+        "form"
+      ]
+    },
+    {
+      "no": "06",
+      "slug": "tooltip",
+      "category": "open-overlay",
+      "name": {
+        "ja": "ツールチップ",
+        "en": "Tooltip",
+        "zh-Hans": "工具提示"
+      },
+      "meaning": {
+        "ja": "乗せると小さな説明が出る",
+        "en": "Hover over something to show a short label",
+        "zh-Hans": "悬停时显示一段简短说明"
+      },
+      "ask": {
+        "ja": "「?」アイコンにツールチップを付けて。カーソルを乗せて0.2秒で上に説明を出し、離れたら消して。",
+        "en": "Add a tooltip to the \"?\" icon: show the note above it 0.2 s after hover, and hide it when the cursor leaves.",
+        "zh-Hans": "给「?」图标加上工具提示。光标停留 0.2 秒后在上方显示说明，移开即隐藏。"
+      },
+      "summary": {
+        "ja": "カーソルを「?」に乗せると、上に黒い吹き出しで短い説明が出る。離れると消える。",
+        "en": "Hovering over a \"?\" icon shows a short note in a dark bubble above it; it disappears when the cursor leaves.",
+        "zh-Hans": "光标移到「?」上时，上方会弹出黑色气泡显示简短说明；移开即消失。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。見出しの横に「?」（半径13の青い丸枠）を (196, 121) に置く",
+          "カーソルは押さずに乗せるだけ: 1.05秒に「?」へ着き、3.15秒まで留まり、4.1秒にカードの外へ出る",
+          "出る量 a: 1.15〜1.35秒に easeOutCubic で 0→1。不透明度 a で、6px下から所定の位置へ上がる",
+          "吹き出し: #26282c の 184×36・角丸8、上端 y 64。下に幅16・高さ8の三角で「?」を指す。白い15pxの文字「小さな説明が出る」",
+          "消える: 3.25〜3.45秒に直線で 1→0"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A \"?\" icon (blue ring, radius 13) at (196, 121) next to a label.",
+          "The cursor only hovers, no click: it arrives on \"?\" at 1.05 s, stays until 3.15 s and leaves the card by 4.1 s.",
+          "Show amount a: 0→1 over 1.15–1.35 s with easeOutCubic; opacity a, rising 6 px into place.",
+          "Bubble: #26282c, 184×36, radius 8, top at y 64, with a 16-wide, 8-tall triangle pointing down at the icon; white 15 px text.",
+          "Hide: linear 1→0 over 3.25–3.45 s."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。标题旁在 (196, 121) 放置「?」（蓝色圆环，半径 13）","光标只悬停、不点击：1.05 秒到达「?」，停留到 3.15 秒，4.1 秒移出卡片","显示量 a：1.15～1.35 秒以 easeOutCubic 从 0→1。以不透明度 a 显示，并从下方 6px 处升到目标位置","气泡：#26282c、184×36、圆角 8，上边缘 y 64。下方有宽 16、高 8 的三角形指向「?」。白色 15px 文字「显示简短说明」","消失：3.25～3.45 秒以线性从 1→0"]
+      },
+      "use": {
+        "ja": "アイコンや略語など、見ればすぐ分かる補足を1行だけ添えたいとき。",
+        "en": "Use it to add a one-line hint to an icon or abbreviation without taking space on the page.",
+        "zh-Hans": "需要给图标或缩写补一行一看就懂的提示、又不占用页面空间时。"
+      },
+      "tags": [
+        "tooltip",
+        "hint",
+        "hover",
+        "help",
+        "info",
+        "title"
+      ]
+    },
+    {
+      "no": "07",
+      "slug": "popover",
+      "category": "open-overlay",
+      "name": {
+        "ja": "ポップオーバー",
+        "en": "Popover",
+        "zh-Hans": "Popover"
+      },
+      "meaning": {
+        "ja": "押すと吹き出しの小窓が出る",
+        "en": "Click a button to open a small panel pointing at it",
+        "zh-Hans": "点击按钮，出现一个指向它的小面板"
+      },
+      "ask": {
+        "ja": "「詳細」ボタンにポップオーバーを付けて。押したら右に吹き出しの小窓を0.3秒で出し、OKで閉じて。",
+        "en": "Attach a popover to the \"Details\" button: clicking opens a small panel to its right over 0.3 s, and OK closes it.",
+        "zh-Hans": "给「详情」按钮加上 Popover。点击后用 0.3 秒在右侧弹出小面板，点 OK 关闭。"
+      },
+      "summary": {
+        "ja": "「詳細」を押すと右に、三角でボタンを指す白い小窓が出る。小窓のOKを押すと閉じる。",
+        "en": "Clicking \"Details\" opens a small white panel to its right with a pointer at the button; clicking OK inside closes it.",
+        "zh-Hans": "点击「详情」后，右侧出现一个白色小面板，用三角形指向按钮；点击面板内的 OK 即关闭。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。青い枠のボタン「詳細」108×36 を (24, 112) に置く。カーソルが1.0秒にクリック",
+          "出る量 a: 1.0〜1.28秒に easeOutCubic で 0→1。不透明度 a で、6px右から所定の位置へ寄る",
+          "小窓: 白 300×120・角丸10を (156, 62) に置き、1pxの枠線、影 blur 22・下へ6。左辺の y 122〜138 に幅10の三角でボタンを指す",
+          "中身: 見出しの太線・本文2行・下に枠のボタン 70×26 と青いOK 72×26",
+          "閉じる: カーソルが3.0秒にOK (402, 157) へ移り3.3秒にクリック。a に (1 − easeInOutCubic(3.3〜3.5秒)) を掛ける"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. An outlined blue \"Details\" button (108×36) at (24, 112); the cursor clicks it at 1.0 s.",
+          "Show amount a: 0→1 over 1.0–1.28 s with easeOutCubic; opacity a, sliding 6 px in from the right.",
+          "Panel: white 300×120, radius 10, at (156, 62), 1 px border, shadow blur 22, offset y 6. A 10-wide triangle on its left edge (y 122–138) points at the button.",
+          "Inside: a bold title bar, two text lines, an outlined 70×26 button and a blue 72×26 OK button.",
+          "Close: the cursor moves to OK (402, 157) by 3.0 s and clicks at 3.3 s; a is multiplied by (1 − easeInOutCubic over 3.3–3.5 s)."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。在 (24, 112) 放置蓝色描边按钮「详情」108×36。光标在 1.0 秒点击","显示量 a：1.0～1.28 秒以 easeOutCubic 从 0→1。以不透明度 a 显示，并从右侧 6px 处滑到目标位置","面板：白色 300×120・圆角 10，位于 (156, 62)，1px 边框，阴影 blur 22、向下偏移 6。左边缘 y 122～138 处有宽 10 的三角形指向按钮","内容：粗线标题、两行正文，下方为描边按钮 70×26 和蓝色 OK 按钮 72×26","关闭：光标在 3.0 秒移到 OK (402, 157)，3.3 秒点击。a 乘以 (1 − easeInOutCubic(3.3～3.5 秒))"]
+      },
+      "use": {
+        "ja": "ボタンの近くで、短い設定や確認をその場で済ませたいとき。",
+        "en": "Use it for a short setting or confirmation that belongs right next to the button that opened it.",
+        "zh-Hans": "需要在按钮附近就地完成简短设置或确认时。"
+      },
+      "tags": [
+        "popover",
+        "popup",
+        "callout",
+        "bubble",
+        "flyout",
+        "overlay"
+      ]
+    },
+    {
+      "no": "08",
+      "slug": "toast",
+      "category": "open-overlay",
+      "name": {
+        "ja": "トースト",
+        "en": "Toast notification",
+        "zh-Hans": "Toast 通知"
+      },
+      "meaning": {
+        "ja": "隅に通知が出て自動で消える",
+        "en": "A short message appears in a corner and goes away on its own",
+        "zh-Hans": "角落弹出通知，并自动消失"
+      },
+      "ask": {
+        "ja": "保存したら右下にトーストで「保存しました」と出して。0.35秒で右から出し、2秒後に自動で消して。",
+        "en": "After saving, show \"Saved\" as a toast at the bottom right: slide it in from the right in 0.35 s and dismiss it automatically after 2 s.",
+        "zh-Hans": "保存后，在右下角用 Toast 通知显示「已保存」。用 0.35 秒从右侧滑入，2 秒后自动消失。"
+      },
+      "summary": {
+        "ja": "「保存」を押すと右下に黒い通知が右から滑り込み、残り時間の線が縮みきると右へ消える。",
+        "en": "Clicking \"Save\" slides a dark notice into the bottom-right corner; when its time bar runs out it slides away.",
+        "zh-Hans": "点击「保存」后，右下角滑入一条深色通知；剩余时间的进度线走完后，通知向右滑出。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。左下の青い「保存」ボタン（110×36）をカーソルが1.0秒にクリックし、左下へ去る",
+          "通知: #26282c の 214×52・角丸10。右端から18px・下端から16pxの位置に、1.05〜1.4秒に easeOutCubic で右から240px滑り込む",
+          "中身: 青い丸に白いチェックと、白い15pxの「保存しました」",
+          "下端に残り時間の線（幅194→0・高さ3）を1.4〜3.2秒に直線で縮める",
+          "消える: 3.2〜3.55秒に easeInOutCubic で右へ240px滑り出る"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. The cursor clicks the blue \"Save\" button (110×36, bottom left) at 1.0 s and leaves to the bottom left.",
+          "Toast: #26282c, 214×52, radius 10, 18 px from the right and 16 px from the bottom; slides in 240 px from the right over 1.05–1.4 s with easeOutCubic.",
+          "Inside: a white check in a blue circle and white 15 px text \"Saved\".",
+          "A time-left line along the bottom (3 px tall) shrinks linearly from 194 px to 0 over 1.4–3.2 s.",
+          "Exit: slides 240 px out to the right over 3.2–3.55 s with easeInOutCubic."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。光标在 1.0 秒点击左下角蓝色「保存」按钮（110×36），随后移向左下离开","通知：#26282c、214×52、圆角 10。距右边缘 18px、距下边缘 16px，1.05～1.4 秒以 easeOutCubic 从右侧 240px 处滑入","内容：蓝色圆形内有白色对勾，以及白色 15px 的「已保存」","底部剩余时间线（宽 194→0・高 3）在 1.4～3.2 秒内线性缩短","消失：3.2～3.55 秒以 easeInOutCubic 向右滑出 240px"]
+      },
+      "use": {
+        "ja": "保存・送信などの結果を、作業を止めずに短く知らせたいとき。",
+        "en": "Use it to confirm a result such as a save or send without interrupting the user.",
+        "zh-Hans": "保存、发送等操作完成后，需要不打断用户地简短告知结果时。"
+      },
+      "tags": [
+        "toast",
+        "snackbar",
+        "notification",
+        "alert",
+        "message",
+        "auto-dismiss"
+      ]
+    },
+    {
+      "no": "09",
+      "slug": "tabs",
+      "category": "select-switch",
+      "name": {
+        "ja": "タブ",
+        "en": "Tabs",
+        "zh-Hans": "标签页"
+      },
+      "meaning": {
+        "ja": "見出しを押して中身を切り替える",
+        "en": "Click a label to switch which panel is shown",
+        "zh-Hans": "点击标签，切换显示的内容"
+      },
+      "ask": {
+        "ja": "料金ページの上にタブを3つ置いて。押したら下線を0.25秒で滑らせ、中身を0.2秒のクロスフェードで切り替えて。",
+        "en": "Put three tabs at the top of the pricing page. On click, slide the underline over 0.25 s and cross-fade the content in 0.2 s.",
+        "zh-Hans": "在定价页顶部放三个标签页。点击后用 0.25 秒滑动下划线，并用 0.2 秒交叉淡入淡出切换内容。"
+      },
+      "summary": {
+        "ja": "「概要・料金・レビュー」のタブを順に押すと、青い下線が滑って移り、下の中身が入れ替わる。",
+        "en": "Clicking the tabs \"Overview, Pricing, Reviews\" in turn slides a blue underline across and swaps the content below.",
+        "zh-Hans": "依次点击「概览・定价・评价」标签页时，蓝色下划线滑向新标签，下方内容随之切换。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。タブ3つ（x 24・114・204、幅 70・70・100）。下に2pxの区切り線（y 50）と、4pxの青い下線",
+          "カーソルが1.0秒に2つ目、2.2秒に3つ目、3.4秒に1つ目をクリック",
+          "下線: 位置と幅を各クリックから0.25秒、easeInOutCubic で次のタブへ移す（3つ目から1つ目へは中央を通って戻る）",
+          "文字: 選択中は青・太字、それ以外は灰色。切り替わりは1.1・2.3・3.5秒",
+          "中身: 前のパネルが0.2秒で直線的に消え、0.1秒後に次のパネルが0.2秒で出る（出るとき8px下から上がる）"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Three tabs at x 24, 114, 204, widths 70, 70, 100; a 2 px divider at y 50 and a 4 px blue underline.",
+          "The cursor clicks the second tab at 1.0 s, the third at 2.2 s and the first at 3.4 s.",
+          "Underline: position and width move to the new tab over 0.25 s from each click with easeInOutCubic (from the third back to the first it passes through the middle).",
+          "Labels: selected is blue and bold, others grey; the switch happens at 1.1, 2.3 and 3.5 s.",
+          "Content: the old panel fades out linearly in 0.2 s; 0.1 s later the new one fades in over 0.2 s while rising 8 px."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。三个标签页（x 24・114・204，宽 70・70・100）。下方有 2px 分隔线（y 50）和 4px 蓝色下划线","光标在 1.0 秒点击第二个、2.2 秒点击第三个、3.4 秒点击第一个","下划线：每次点击后，用 0.25 秒以 easeInOutCubic 将位置和宽度移到下一个标签页（从第三个回到第一个时经过中间）","文字：选中项为蓝色、加粗，其他为灰色。切换发生在 1.1・2.3・3.5 秒","内容：前一个面板用 0.2 秒线性淡出，0.1 秒后新面板用 0.2 秒淡入（出现时从下方 8px 处上移）"]
+      },
+      "use": {
+        "ja": "同じ場所で、並んだ種類の情報を切り替えて見せたいとき。",
+        "en": "Use it to show several related views in the same space and let people switch between them.",
+        "zh-Hans": "需要在同一区域展示并列的几类信息并相互切换时。"
+      },
+      "tags": [
+        "tabs",
+        "tab-bar",
+        "tabbed",
+        "navigation",
+        "switch-view",
+        "underline"
+      ]
+    },
+    {
+      "no": "10",
+      "slug": "carousel",
+      "category": "select-switch",
+      "name": {
+        "ja": "カルーセル",
+        "en": "Carousel",
+        "zh-Hans": "轮播图"
+      },
+      "meaning": {
+        "ja": "横に送って順番に見せる",
+        "en": "Slides that move sideways to show one item at a time",
+        "zh-Hans": "横向切换，依次展示内容"
+      },
+      "ask": {
+        "ja": "トップの画像をカルーセルにして。右矢印で1枚ずつ0.4秒で送り、下に今の位置の点を出して。",
+        "en": "Turn the top images into a carousel: the right arrow moves one slide in 0.4 s, with position dots below.",
+        "zh-Hans": "把顶部图片做成轮播图。点右箭头，用 0.4 秒切换一张，并在下方显示当前位置圆点。"
+      },
+      "summary": {
+        "ja": "右の矢印を押すたびに、横に並んだ3種類の絵が1枚ずつ左へ送られ、下の点が移る。",
+        "en": "Each click on the right arrow slides a row of three different images one step to the left, and the dot below moves.",
+        "zh-Hans": "每点击一次右箭头，横向排列的三张图就整体左移一张，下方圆点也随之切换。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。スライド 330×138・角丸8を中央に置き、間隔18。両隣が端から少し見える",
+          "左右に白い丸ボタン（半径18・影 blur 10）と矢印。下に点3つ（今の位置は青の 16×8、他は 8×8）",
+          "カーソルが右の矢印 (514, 88) を1.0・2.1・3.2秒にクリック",
+          "各クリックで、0.4秒かけて easeInOutCubic で列を左へ348px（1枚＋間隔）送る",
+          "絵は3種類（山の風景・丸3つ・棒グラフ）の繰り返しなので、3回送ると最初の絵に戻る"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Slides 330×138, radius 8, centred with an 18 px gap; the neighbours peek in at the edges.",
+          "White round buttons (radius 18, shadow blur 10) with chevrons at left and right; three dots below (current one blue 16×8, others 8×8).",
+          "The cursor clicks the right arrow (514, 88) at 1.0, 2.1 and 3.2 s.",
+          "Each click moves the row 348 px left (one slide plus gap) over 0.4 s with easeInOutCubic.",
+          "The three pictures (landscape, three circles, bar chart) repeat, so after three moves the first is back."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。幻灯片 330×138・圆角 8 居中，间距 18。两侧相邻幻灯片在边缘露出一点","左右两侧有白色圆形按钮（半径 18・阴影 blur 10）和箭头。下方三个圆点（当前为蓝色 16×8，其他为 8×8）","光标在 1.0・2.1・3.2 秒点击右箭头 (514, 88)","每次点击后，用 0.4 秒以 easeInOutCubic 将整列向左移动 348px（一张＋间距）","图片为三种（山景・三个圆・柱状图）循环，所以移动三次后回到第一张"]
+      },
+      "use": {
+        "ja": "限られた場所で、画像やおすすめを何枚も順に見せたいとき。",
+        "en": "Use it to show several images or featured items in limited space, one at a time.",
+        "zh-Hans": "空间有限，需要一次一张地依次展示多张图片或推荐内容时。"
+      },
+      "tags": [
+        "carousel",
+        "slider",
+        "slideshow",
+        "gallery",
+        "swipe",
+        "paging-dots"
+      ]
+    },
+    {
+      "no": "11",
+      "slug": "toggle-switch",
+      "category": "select-switch",
+      "name": {
+        "ja": "トグルスイッチ",
+        "en": "Toggle switch",
+        "zh-Hans": "开关"
+      },
+      "meaning": {
+        "ja": "オン・オフを切り替える",
+        "en": "Flip a setting on or off",
+        "zh-Hans": "切换开启或关闭"
+      },
+      "ask": {
+        "ja": "通知設定の各行にトグルスイッチを置いて。押したら0.2秒でつまみを滑らせ、オンは青にして。",
+        "en": "Put a toggle switch on each notification setting: the knob slides in 0.2 s and the track turns blue when on.",
+        "zh-Hans": "在每条通知设置旁放置开关。按下后用 0.2 秒滑动滑块，开启时变为蓝色。"
+      },
+      "summary": {
+        "ja": "設定の3行のうち上の2つのスイッチを順にオンにし、その後オフに戻す。",
+        "en": "The switches on the first two of three setting rows are turned on in turn, then off again.",
+        "zh-Hans": "将三行设置中前两行的开关依次打开，然后再关闭。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。設定の行3つ（60px間隔・区切り線あり）。右端 x 450 に 64×34・角丸17 の溝と、白いつまみ（半径13・影）",
+          "カーソルのクリック: 1行目オン1.0秒、2行目オン1.8秒、1行目オフ3.0秒、2行目オフ3.6秒。3行目はオフのまま",
+          "1回の切り替えは0.2秒・easeOutCubic。つまみを30px（17→47）滑らせる",
+          "溝の色は灰色 #d9d7d5 から青 #1f5ae8 へ、切り替えの進み具合で重ねて変える"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Three setting rows 60 px apart with dividers. At x 450 a 64×34 track (radius 17) and a white knob (radius 13, shadow).",
+          "Clicks: row 1 on at 1.0 s, row 2 on at 1.8 s, row 1 off at 3.0 s, row 2 off at 3.6 s. Row 3 stays off.",
+          "Each switch takes 0.2 s with easeOutCubic; the knob slides 30 px (17 → 47).",
+          "The track colour blends from grey #d9d7d5 to blue #1f5ae8 with the switch progress."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。三行设置（间距 60px・带分隔线）。右端 x 450 处有 64×34・圆角 17 的轨道和白色滑块（半径 13・带阴影）","光标点击：第一行开启 1.0 秒，第二行开启 1.8 秒，第一行关闭 3.0 秒，第二行关闭 3.6 秒。第三行保持关闭","每次切换为 0.2 秒・easeOutCubic。滑块移动 30px（17→47）","轨道颜色依据切换进度，从灰色 #d9d7d5 过渡到蓝色 #1f5ae8"]
+      },
+      "use": {
+        "ja": "設定画面で、すぐ反映されるオン・オフを並べたいとき。",
+        "en": "Use it for settings that take effect immediately and have only two states.",
+        "zh-Hans": "在设置界面中，排列立即生效、只有开与关两种状态的选项时。"
+      },
+      "tags": [
+        "toggle",
+        "switch",
+        "toggle-switch",
+        "on-off",
+        "boolean",
+        "settings"
+      ]
+    },
+    {
+      "no": "12",
+      "slug": "segmented-control",
+      "category": "select-switch",
+      "name": {
+        "ja": "セグメントコントロール",
+        "en": "Segmented control",
+        "zh-Hans": "分段控件"
+      },
+      "meaning": {
+        "ja": "並んだボタンで表示を切り替える",
+        "en": "A row of joined buttons that switches the view",
+        "zh-Hans": "用一排相连按钮切换显示"
+      },
+      "ask": {
+        "ja": "グラフの上に「日・週・月」のセグメントコントロールを置いて。押したら選択の背景を0.25秒で滑らせ、グラフも同時に変えて。",
+        "en": "Put a Day / Week / Month segmented control above the chart: the selected background slides over 0.25 s and the chart changes with it.",
+        "zh-Hans": "在图表上方放置「日・周・月」分段控件。点击后用 0.25 秒移动选中背景，并同步切换图表。"
+      },
+      "summary": {
+        "ja": "「日・週・月」を押すと青い選択部分が滑って移り、下の棒グラフの高さが変わる。",
+        "en": "Clicking Day, Week or Month slides a blue highlight across and the bar chart below changes height.",
+        "zh-Hans": "点击「日・周・月」时，蓝色选中块随之滑动，下方柱状图的高度随之变化。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。灰色の台 300×40・角丸10 を (121, 12) に置き、3等分（各100）に「日・週・月」",
+          "選択部分: 青の 92×32・角丸8（影 blur 6）。選ばれた文字は白",
+          "カーソルが1.0秒に「週」、2.1秒に「月」、3.3秒に「日」をクリック。選択部分は各0.25秒、easeInOutCubic で滑る",
+          "下の棒グラフ: 幅34・58px間隔の7本（6本目だけ青）。高さを3組のデータ（例 30〜85 / 40〜100 / 60〜115）の間で、選択部分と同時に easeInOutCubic で変える"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A grey 300×40 base (radius 10) at (121, 12), split into three 100-wide segments: Day, Week, Month (in Japanese).",
+          "Selection: blue 92×32, radius 8, shadow blur 6; the selected label is white.",
+          "The cursor clicks Week at 1.0 s, Month at 2.1 s and Day at 3.3 s; the selection slides over 0.25 s each with easeInOutCubic.",
+          "Chart below: seven bars 34 wide, 58 px apart (the sixth is blue). Heights move between three data sets (about 30–85, 40–100, 60–115) together with the selection, eased the same way."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。在 (121, 12) 放置灰色底座 300×40・圆角 10，等分为三份（各 100），标为「日・周・月」","选中块：蓝色 92×32・圆角 8（阴影 blur 6）。选中的文字为白色","光标在 1.0 秒点击「周」、2.1 秒点击「月」、3.3 秒点击「日」。选中块每次用 0.25 秒以 easeInOutCubic 滑动","下方柱状图：7 根柱，宽 34・间距 58px（仅第 6 根为蓝色）。高度在三组数据（例如 30～85 / 40～100 / 60～115）之间，与选中块同时以 easeInOutCubic 变化"]
+      },
+      "use": {
+        "ja": "同じデータの見え方を、2〜4通りから切り替えたいとき。",
+        "en": "Use it to switch between two to four views of the same content, such as day, week and month.",
+        "zh-Hans": "需要在 2 至 4 种呈现方式之间切换同一份数据时。"
+      },
+      "tags": [
+        "segmented-control",
+        "segmented-button",
+        "button-group",
+        "toggle-group",
+        "switcher",
+        "view-switch"
+      ]
+    },
+    {
+      "no": "13",
+      "slug": "filter-chips",
+      "category": "select-switch",
+      "name": {
+        "ja": "チップ",
+        "en": "Filter chips",
+        "zh-Hans": "筛选标签"
+      },
+      "meaning": {
+        "ja": "押して絞り込み条件を付け外し",
+        "en": "Small pills you click to add or remove a filter",
+        "zh-Hans": "点击小标签，添加或移除筛选条件"
+      },
+      "ask": {
+        "ja": "一覧の上に絞り込みのチップを並べて。押したらチェックを付けて青くし、0.15秒で一覧を絞り込んで。",
+        "en": "Add filter chips above the list: a clicked chip gets a check mark and turns blue, and the list filters within 0.15 s.",
+        "zh-Hans": "在列表上方放一排筛选标签。点击后加上对勾并变蓝，用 0.15 秒筛选列表。"
+      },
+      "summary": {
+        "ja": "「新着」「無料」のチップを押すとチェックが付いて青くなり、条件に合わないカードが薄くなる。",
+        "en": "Clicking the \"New\" and \"Free\" chips adds a check mark and turns them blue, and cards that do not match fade out.",
+        "zh-Hans": "点击「新品」「免费」标签后，标签出现对勾并变蓝，不符合条件的卡片变淡。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。チップ4つ「すべて・新着・人気・無料」: 高さ34・角丸17、幅は文字幅+32、10px間隔で左から並べる",
+          "カーソルのクリック: 新着オン0.95秒、無料オン1.75秒、新着オフ3.0秒、無料オフ3.6秒",
+          "1回の切り替えは0.15秒・easeOutCubic。チップが18px広がって左にチェックが出て、地は薄い青・枠と文字は青",
+          "下の一覧: カード4枚（242×54、2列2段）。条件に合わないカードは不透明度を 1 → 0.12 に下げる"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Four chips (\"All, New, Popular, Free\" in Japanese): 34 tall, radius 17, width = text + 32, 10 px apart from the left.",
+          "Clicks: New on at 0.95 s, Free on at 1.75 s, New off at 3.0 s, Free off at 3.6 s.",
+          "Each change takes 0.15 s with easeOutCubic: the chip widens 18 px to make room for a check mark; fill light blue, border and text blue.",
+          "List below: four cards (242×54, two columns, two rows); cards that do not match drop from opacity 1 to 0.12."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。四个标签「全部・新品・热门・免费」：高 34・圆角 17，宽度为文字宽度+32，从左侧以 10px 间距排列","光标点击：新品开启 0.95 秒，免费开启 1.75 秒，新品关闭 3.0 秒，免费关闭 3.6 秒","每次切换为 0.15 秒・easeOutCubic。标签加宽 18px 以在左侧容纳对勾，底色为浅蓝，边框和文字为蓝色","下方列表：四张卡片（242×54，两列两行）。不符合条件的卡片不透明度从 1 降到 0.12"]
+      },
+      "use": {
+        "ja": "一覧や検索結果を、条件を重ねて手早く絞り込ませたいとき。",
+        "en": "Use it to let people narrow a list or search results by combining a few quick filters.",
+        "zh-Hans": "需要让用户叠加多个条件、快速缩小列表或搜索结果范围时。"
+      },
+      "tags": [
+        "chips",
+        "filter-chips",
+        "tags",
+        "filter",
+        "facets",
+        "pills"
+      ]
+    },
+    {
+      "no": "14",
+      "slug": "range-slider",
+      "category": "select-switch",
+      "name": {
+        "ja": "レンジスライダー",
+        "en": "Range slider",
+        "zh-Hans": "范围滑块"
+      },
+      "meaning": {
+        "ja": "つまみ2つで範囲を選ぶ",
+        "en": "Two handles on one track pick a minimum and a maximum",
+        "zh-Hans": "用两个滑块选择一个范围"
+      },
+      "ask": {
+        "ja": "価格の絞り込みをレンジスライダーにして。つまみは2つ、動かしている間は値を吹き出しで出して。",
+        "en": "Make the price filter a range slider with two handles, showing each value in a bubble while it is dragged.",
+        "zh-Hans": "把价格筛选做成范围滑块。使用两个滑块，拖动期间用气泡显示数值。"
+      },
+      "summary": {
+        "ja": "価格のスライダーで、左のつまみを右へ、右のつまみを左へ動かして範囲を狭め、元に戻す。",
+        "en": "On a price slider, the left handle is dragged right and the right handle left to narrow the range, then both go back.",
+        "zh-Hans": "在价格滑块上，将左侧滑块向右、右侧滑块向左拖动以缩小范围，然后再恢复。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。溝: x 54〜488・高さ8・y 120。つまみ2つの間を青で塗る。範囲は ¥0〜¥10,000",
+          "つまみ: 白・半径13・青い3pxの縁。ドラッグ中は半径15になり、半径24の薄い青の円が付く",
+          "下限: 1.0〜1.6秒に 0.1→0.3（¥1,000→¥3,000）、3.55〜3.9秒に戻す。上限: 2.1〜2.6秒に 1.0→0.8（¥10,000→¥8,000）、2.95〜3.3秒に戻す。どれも easeInOutCubic",
+          "各つまみの上に値の吹き出し（高さ28・ドラッグ中は青地に白文字）。右上に「¥1,000 〜 ¥10,000」の形で範囲を青で出し、100円単位で更新",
+          "カーソルがつまみに乗って一緒に動く（押す時刻 1.0・2.1・2.95・3.55秒）"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Track: x 54–488, 8 tall, at y 120; the part between the two handles is blue. Range ¥0–¥10,000.",
+          "Handles: white, radius 13, 3 px blue rim; while dragged, radius 15 with a light-blue halo of radius 24.",
+          "Low handle: 0.1 → 0.3 (¥1,000 → ¥3,000) over 1.0–1.6 s, back over 3.55–3.9 s. High handle: 1.0 → 0.8 (¥10,000 → ¥8,000) over 2.1–2.6 s, back over 2.95–3.3 s. All easeInOutCubic.",
+          "A value bubble (28 tall) above each handle, blue with white text while dragged. The range \"¥1,000 – ¥10,000\" is shown in blue at top right, updated in ¥100 steps.",
+          "The cursor sits on the handle it drags (presses at 1.0, 2.1, 2.95 and 3.55 s)."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。轨道：x 54～488・高 8・y 120。两个滑块之间填为蓝色。范围为 ¥0～¥10,000","滑块：白色・半径 13・3px 蓝色边框。拖动中半径变为 15，并出现半径 24 的浅蓝色圆","下限：1.0～1.6 秒从 0.1→0.3（¥1,000→¥3,000），3.55～3.9 秒复位。上限：2.1～2.6 秒从 1.0→0.8（¥10,000→¥8,000），2.95～3.3 秒复位。均使用 easeInOutCubic","每个滑块上方有数值气泡（高 28，拖动中为蓝底白字）。右上角以「¥1,000 ～ ¥10,000」的形式用蓝色显示范围，并按 100 日元为单位更新","光标停在所拖动的滑块上并一起移动（按下时刻为 1.0・2.1・2.95・3.55 秒）"]
+      },
+      "use": {
+        "ja": "価格・日付・数量などを、下限と上限の範囲で絞り込ませたいとき。",
+        "en": "Use it to filter by a range, such as price, date or size, with a minimum and a maximum.",
+        "zh-Hans": "需要按上下限范围筛选价格、日期或数量等条件时。"
+      },
+      "tags": [
+        "range-slider",
+        "slider",
+        "dual-thumb",
+        "min-max",
+        "price-filter",
+        "range"
+      ]
+    },
+    {
+      "no": "15",
+      "slug": "stepper",
+      "category": "select-switch",
+      "name": {
+        "ja": "ステッパー",
+        "en": "Stepper (+/−)",
+        "zh-Hans": "步进器"
+      },
+      "meaning": {
+        "ja": "＋/−ボタンで数を増減する",
+        "en": "Plus and minus buttons that change a number by one",
+        "zh-Hans": "用＋/−按钮增减数值"
+      },
+      "ask": {
+        "ja": "数量の欄をステッパーにして。＋と−で1ずつ増減し、押すたびに数字を0.25秒で少し弾ませて。",
+        "en": "Make the quantity field a stepper: + and − change it by one, and the number pops slightly for 0.25 s on each press.",
+        "zh-Hans": "把数量栏做成步进器。用＋和−每次增减 1，每次按下时让数字用 0.25 秒轻微弹一下。"
+      },
+      "summary": {
+        "ja": "＋を3回押して数が1から4に増え、−を3回押して1に戻る。押すたびに数字が少し弾む。",
+        "en": "Pressing + three times raises the number from 1 to 4, and pressing − three times brings it back to 1; the number pops on each press.",
+        "zh-Hans": "按三次＋，数字从 1 增至 4；再按三次−，回到 1。每次按下数字都会轻微弹动。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。枠 200×60・角丸12 を (171, 52) に置く。左60pxに「−」、右60pxに「＋」（青）、中央に30pxの太い数字",
+          "カーソルのクリック: ＋を0.9・1.35・1.8秒（1→4）、−を2.8・3.25・3.7秒（4→1）",
+          "押した側の区画を、押す0.05秒前から0.15秒後まで薄い青にする",
+          "数字: 押すたびに拡大率 1.18 → 1 を0.25秒で直線的に戻し、その間は青"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A 200×60 box (radius 12) at (171, 52): \"−\" in the left 60 px, a blue \"+\" in the right 60 px, and a bold 30 px number in the middle.",
+          "Clicks: + at 0.9, 1.35, 1.8 s (1 → 4), − at 2.8, 3.25, 3.7 s (4 → 1).",
+          "The pressed segment is tinted light blue from 0.05 s before to 0.15 s after each click.",
+          "Number: on each press its scale goes linearly from 1.18 back to 1 over 0.25 s, and it is blue meanwhile."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。在 (171, 52) 放置边框 200×60・圆角 12。左侧 60px 为「−」，右侧 60px 为「＋」（蓝色），中央为 30px 粗体数字","光标点击：＋在 0.9・1.35・1.8 秒（1→4），−在 2.8・3.25・3.7 秒（4→1）","被按下的分区从点击前 0.05 秒到点击后 0.15 秒显示为浅蓝色","数字：每次按下后，缩放从 1.18 → 1 在 0.25 秒内线性恢复，期间为蓝色"]
+      },
+      "use": {
+        "ja": "カートの数量や人数など、小さな数を1つずつ変えさせたいとき。",
+        "en": "Use it for small whole numbers changed one at a time, such as quantity or number of guests.",
+        "zh-Hans": "需要以 1 为单位调整购物车数量、人数等较小整数时。"
+      },
+      "tags": [
+        "stepper",
+        "quantity",
+        "number-input",
+        "increment",
+        "decrement",
+        "plus-minus",
+        "spin-button"
+      ]
+    },
+    {
+      "no": "16",
+      "slug": "pagination",
+      "category": "select-switch",
+      "name": {
+        "ja": "ページネーション",
+        "en": "Pagination",
+        "zh-Hans": "分页"
+      },
+      "meaning": {
+        "ja": "番号でページを送る",
+        "en": "Numbered buttons that move between pages",
+        "zh-Hans": "用页码切换页面"
+      },
+      "ask": {
+        "ja": "検索結果の下にページネーションを付けて。今のページは青い丸にし、押したら0.2秒で丸を移して一覧を入れ替えて。",
+        "en": "Add pagination under the search results: the current page is a blue circle that moves in 0.2 s on click, and the list is replaced.",
+        "zh-Hans": "在搜索结果下方加上分页。当前页用蓝色圆形标记，点击后用 0.2 秒移动圆形并替换列表。"
+      },
+      "summary": {
+        "ja": "下の番号で2、3と押すと青い丸が移り、上の一覧が切り替わる。最後に1へ戻る。",
+        "en": "Clicking 2 and then 3 in the page numbers moves the blue circle and swaps the list above; finally it goes back to 1.",
+        "zh-Hans": "点击下方页码 2、3 时，蓝色圆形随之移动，上方列表也切换；最后回到 1。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。「‹ 1 2 3 4 5 ›」を直径36・間隔8で中央に並べる（y 160）。今のページに青い丸（半径18）、文字は白",
+          "カーソルが1.0秒に2、2.1秒に3、3.3秒に1をクリック",
+          "青い丸は各0.2秒、easeInOutCubic で1ページ44pxずつ移る（3から1へは一度に88px）",
+          "上の一覧（3行）は1.05・2.15・3.35秒の前後0.2秒で不透明度を 1→0→1 と下げて、中身を入れ替える"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. \"‹ 1 2 3 4 5 ›\" centred, each 36 in diameter with 8 px gaps, at y 160. A blue circle (radius 18) marks the current page, with white text.",
+          "The cursor clicks 2 at 1.0 s, 3 at 2.1 s and 1 at 3.3 s.",
+          "The blue circle moves 44 px per page over 0.2 s each with easeInOutCubic (88 px at once from 3 back to 1).",
+          "The three-row list above dips in opacity 1 → 0 → 1 within 0.2 s either side of 1.05, 2.15 and 3.35 s, and its content changes at the dip."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。「‹ 1 2 3 4 5 ›」居中排列，直径 36・间距 8（y 160）。当前页有蓝色圆形（半径 18），文字为白色","光标在 1.0 秒点击 2，2.1 秒点击 3，3.3 秒点击 1","蓝色圆形每次用 0.2 秒以 easeInOutCubic 移动 44px（每页）（从 3 回到 1 时一次移动 88px）","上方三行列表在 1.05・2.15・3.35 秒前后 0.2 秒内，将不透明度降到 1→0→1，并在最低点替换内容"]
+      },
+      "use": {
+        "ja": "検索結果や記事一覧など、長い一覧をページに分けて見せたいとき。",
+        "en": "Use it to split a long list, such as search results or articles, into numbered pages.",
+        "zh-Hans": "需要把搜索结果或文章列表等长列表分页展示时。"
+      },
+      "tags": [
+        "pagination",
+        "pager",
+        "page-numbers",
+        "paging",
+        "next-prev",
+        "navigation"
+      ]
+    },
+    {
+      "no": "17",
+      "slug": "hamburger-menu",
+      "category": "navigate-status",
+      "name": {
+        "ja": "ハンバーガーメニュー",
+        "en": "Hamburger menu",
+        "zh-Hans": "汉堡菜单"
+      },
+      "meaning": {
+        "ja": "三本線を押すとメニューが開く",
+        "en": "A three-line icon that opens the menu",
+        "zh-Hans": "点击三条横线图标打开菜单"
+      },
+      "ask": {
+        "ja": "スマホのヘッダー右にハンバーガーメニューを置いて。押したら三本線を0.3秒で×に変え、メニューを上から下ろして。",
+        "en": "Put a hamburger menu at the right of the mobile header: on tap, morph the three lines into × in 0.3 s and drop the menu down from the top.",
+        "zh-Hans": "在手机端页头右侧放置汉堡菜单。点击后用 0.3 秒把三条横线变成 ×，并让菜单从顶部下拉。"
+      },
+      "summary": {
+        "ja": "ヘッダー右の三本線を押すと×に変わり、ヘッダーの下からメニューが下りてくる。もう一度押すと閉じる。",
+        "en": "Clicking the three-line icon at the header's right turns it into ×, and a menu drops down from under the header; clicking again closes it.",
+        "zh-Hans": "点击页头右侧的三条横线后变为 ×，菜单从页头下方下拉；再次点击即可关闭。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。高さ44の白いヘッダー。右の (500, 22) に三本線（長さ24・太さ3・8px間隔）",
+          "カーソルが1.0秒と3.3秒にクリック。開く量 a: 1.0〜1.3秒に easeInOutCubic で 0→1、3.3〜3.6秒に 1→0",
+          "三本線→×: 上下の線を中央へ8px寄せつつ ±45°回し、中の線を不透明度 1−a で消す。開いている間は青",
+          "メニュー: 白・高さ140。上端 y = 44 − 140 + 140×a でヘッダーの下から下りる（ヘッダーの下だけ見せる）。影 blur 16。中に4項目、1つ目は青"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A white 44-tall header; three lines (24 long, 3 thick, 8 px apart) at (500, 22) on the right.",
+          "The cursor clicks at 1.0 s and 3.3 s. Open amount a: 0→1 over 1.0–1.3 s, 1→0 over 3.3–3.6 s, easeInOutCubic.",
+          "Lines to ×: the top and bottom lines move 8 px to the centre and rotate ±45°; the middle line fades with opacity 1 − a. Blue while open.",
+          "Menu: white, 140 tall, top at y = 44 − 140 + 140·a so it drops from under the header (clipped below the header), shadow blur 16, four items, the first blue."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。高 44 的白色页头。在右侧 (500, 22) 放置三条横线（长 24・粗 3・间距 8px）","光标在 1.0 秒和 3.3 秒点击。打开量 a：1.0～1.3 秒以 easeInOutCubic 从 0→1，3.3～3.6 秒从 1→0","三条横线→×：上下两条线向中心移动 8px 并旋转 ±45°，中间线以不透明度 1−a 消失。展开期间为蓝色","菜单：白色・高 140。上边缘 y = 44 − 140 + 140×a，从页头下方下拉（只在页头下方显示）。阴影 blur 16。内含 4 项，第一项为蓝色"]
+      },
+      "use": {
+        "ja": "スマホなど幅の狭い画面で、全体メニューを1つのボタンにしまいたいとき。",
+        "en": "Use it on narrow screens to tuck the main navigation behind one button.",
+        "zh-Hans": "在手机等窄屏上，需要把完整导航收进一个按钮时。"
+      },
+      "tags": [
+        "hamburger-menu",
+        "hamburger",
+        "menu-icon",
+        "nav-toggle",
+        "mobile-menu",
+        "menu"
+      ]
+    },
+    {
+      "no": "18",
+      "slug": "breadcrumbs",
+      "category": "navigate-status",
+      "name": {
+        "ja": "パンくずリスト",
+        "en": "Breadcrumbs",
+        "zh-Hans": "面包屑导航"
+      },
+      "meaning": {
+        "ja": "今いる場所を階層で示す",
+        "en": "A trail of links showing where the page sits in the site",
+        "zh-Hans": "用层级路径标明当前位置"
+      },
+      "ask": {
+        "ja": "記事ページの上にパンくずリストを付けて。「ホーム › 講座 › Web制作」の形で、今のページは太字でリンクなし。",
+        "en": "Add breadcrumbs above the article: \"Home › Courses › Web design\", with the current page in bold and not linked.",
+        "zh-Hans": "在文章页上方添加面包屑导航。采用「首页 › 课程 › Web 制作」的形式，当前页加粗且不带链接。"
+      },
+      "summary": {
+        "ja": "パンくずの「講座」を押すと一つ上の一覧ページに戻り、一覧のカードを押すと元の詳細ページへ進む。",
+        "en": "Clicking \"Courses\" in the breadcrumbs goes up to the list page; clicking a card there returns to the detail page.",
+        "zh-Hans": "点击面包屑中的「课程」会返回上一级列表页；点击列表中的卡片又会进入原来的详情页。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。上に「ホーム › 講座 › Web制作」（17px）。リンクは青、今のページは黒の太字。下に区切り線（y 46）",
+          "カーソルが「講座」に乗ると0.9〜1.2秒に下線、1.0秒にクリック",
+          "上へ戻る量 up: 1.0〜1.25秒に easeInOutCubic で 0→1。「› Web制作」が消え、「講座」が今のページ（黒の太字）になる",
+          "中身: 詳細ページ（見出しと本文）から、3枚のカード（158×118・山の絵付き）の一覧へ不透明度で切り替える",
+          "戻る: カーソルが1枚目のカードに乗り（2.45〜2.8秒に青い枠）、2.7秒にクリック。2.7〜2.95秒に元の詳細ページへ"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. At the top \"Home › Courses › Web design\" (in Japanese, 17 px): links blue, current page black and bold; a divider at y 46.",
+          "The cursor hovers \"Courses\" (underline 0.9–1.2 s) and clicks at 1.0 s.",
+          "Up amount: 0→1 over 1.0–1.25 s with easeInOutCubic. \"› Web design\" fades out and \"Courses\" becomes the current page (black, bold).",
+          "Content cross-fades from a detail page (title and text) to a list of three cards (158×118, with a landscape picture).",
+          "Back: the cursor moves onto the first card (blue outline 2.45–2.8 s) and clicks at 2.7 s; the detail page returns over 2.7–2.95 s."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。顶部为「首页 › 课程 › Web 制作」（17px）。链接为蓝色，当前页为黑色粗体。下方有分隔线（y 46）","光标移到「课程」上时，0.9～1.2 秒出现下划线，1.0 秒点击","向上返回量 up：1.0～1.25 秒以 easeInOutCubic 从 0→1。「› Web 制作」消失，「课程」成为当前页（黑色粗体）","内容：从详情页（标题与正文）通过不透明度交叉切换到三张卡片（158×118・带山景图）的列表","返回：光标移到第一张卡片上（2.45～2.8 秒出现蓝色边框），2.7 秒点击。2.7～2.95 秒回到原来的详情页"]
+      },
+      "use": {
+        "ja": "階層の深いサイトで、今いる場所と上の階層への戻り道を示したいとき。",
+        "en": "Use it on sites with deep hierarchies to show where the page is and give a way back up.",
+        "zh-Hans": "在层级较深的网站中，需要标明当前位置并提供返回上级的路径时。"
+      },
+      "tags": [
+        "breadcrumbs",
+        "breadcrumb",
+        "trail",
+        "hierarchy",
+        "navigation",
+        "path"
+      ]
+    },
+    {
+      "no": "19",
+      "slug": "mega-menu",
+      "category": "navigate-status",
+      "name": {
+        "ja": "メガメニュー",
+        "en": "Mega menu",
+        "zh-Hans": "Mega Menu"
+      },
+      "meaning": {
+        "ja": "大きな一覧メニューが広がる",
+        "en": "A wide panel of grouped links that opens from the main menu",
+        "zh-Hans": "展开一块包含分组链接的大面板"
+      },
+      "ask": {
+        "ja": "ヘッダーの「製品」にメガメニューを付けて。乗せたら0.25秒で全幅のパネルを下ろし、3列のリンクと画像を並べて。",
+        "en": "Give \"Products\" in the header a mega menu: on hover, drop a full-width panel in 0.25 s with three columns of links and an image.",
+        "zh-Hans": "给页头中的「产品」加上 Mega Menu。悬停后用 0.25 秒下拉全宽面板，排列三列链接和一张图片。"
+      },
+      "summary": {
+        "ja": "ヘッダーの「製品」にカーソルを乗せると、全幅のパネルが下りて3列のリンクと画像が並ぶ。離れると閉じる。",
+        "en": "Hovering over \"Products\" in the header drops a full-width panel with three columns of links and an image; it closes when the cursor leaves.",
+        "zh-Hans": "光标移到页头的「产品」上时，全宽面板下拉，展示三列链接和一张图片；移开即关闭。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。高さ42のヘッダーに「製品・料金・サポート」（各16px、下向き矢印付き）",
+          "カーソルは押さずに乗せるだけ: 1.0秒に「製品」へ着く。開く量 a: 1.05〜1.3秒に easeOutCubic で 0→1。「製品」は青・下線付きになる",
+          "パネル: 白・全幅・高さ146。ヘッダーの下から12px上から下りつつ不透明度 a で出る。影 blur 18・下へ8",
+          "中身: 130px間隔の3列（青い見出しと3つのリンク）と、右に絵 104×112。カーソルが下りて1.75〜2.9秒に2列目の2つ目のリンクを薄い青で強調",
+          "閉じる: カーソルが2.9秒からパネルの外へ出て、3.15〜3.4秒に (1 − easeInOutCubic) で消える"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A 42-tall header with \"Products, Pricing, Support\" (in Japanese, 16 px, each with a down chevron).",
+          "The cursor only hovers: it reaches \"Products\" at 1.0 s. Open amount a: 0→1 over 1.05–1.3 s with easeOutCubic; \"Products\" turns blue with an underline.",
+          "Panel: white, full width, 146 tall, dropping 12 px into place under the header while fading in with a. Shadow blur 18, offset y 8.",
+          "Inside: three columns 130 px apart (a blue heading and three links each) and a 104×112 picture at the right. The cursor moves down and the second link of the second column is highlighted light blue from 1.75 to 2.9 s.",
+          "Close: the cursor leaves the panel from 2.9 s; it fades over 3.15–3.4 s (1 − easeInOutCubic)."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。高 42 的页头，包含「产品・定价・支持」（各 16px，带向下箭头）","光标只悬停、不点击：1.0 秒到达「产品」。打开量 a：1.05～1.3 秒以 easeOutCubic 从 0→1。「产品」变为蓝色并加下划线","面板：白色・全宽・高 146。从页头下方、高出 12px 的位置下落到位，同时以不透明度 a 淡入。阴影 blur 18、向下偏移 8","内容：间距 130px 的三列（蓝色标题和三个链接），右侧一张 104×112 的图片。光标下移，1.75～2.9 秒时第二列第二个链接以浅蓝色高亮","关闭：光标从 2.9 秒起移出面板，3.15～3.4 秒以 (1 − easeInOutCubic) 消失"]
+      },
+      "use": {
+        "ja": "製品やサービスが多いサイトで、全体を一度に見渡せるメニューにしたいとき。",
+        "en": "Use it on sites with many products or sections so visitors can see the whole range at once.",
+        "zh-Hans": "产品线或服务较多的网站，需要让访客一眼看到完整菜单范围时。"
+      },
+      "tags": [
+        "mega-menu",
+        "megamenu",
+        "dropdown-navigation",
+        "navigation",
+        "header-menu",
+        "multi-column"
+      ]
+    },
+    {
+      "no": "20",
+      "slug": "step-indicator",
+      "category": "navigate-status",
+      "name": {
+        "ja": "ステップインジケーター",
+        "en": "Step indicator",
+        "zh-Hans": "步骤条"
+      },
+      "meaning": {
+        "ja": "手続きの何番目かを示す",
+        "en": "Shows which step of a process you are on",
+        "zh-Hans": "显示流程当前进行到第几步"
+      },
+      "ask": {
+        "ja": "申し込みフォームの上にステップインジケーターを付けて。入力・確認・支払い・完了の4段階で、済んだ段階はチェックにして。",
+        "en": "Add a step indicator above the sign-up form with four steps: Details, Review, Payment, Done; completed steps show a check.",
+        "zh-Hans": "在报名表单上方添加步骤条。共「填写・确认・支付・完成」四个阶段，已完成的阶段显示对勾。"
+      },
+      "summary": {
+        "ja": "「次へ」を押すたびに、4段階の丸が順にチェックに変わり、青い線が次の段階へ伸びる。",
+        "en": "Each click on \"Next\" turns the next of four step circles into a check and extends the blue line to the following step.",
+        "zh-Hans": "每点击一次「下一步」，四个阶段的圆形标记就依次变成对勾，蓝色线条也向下一个阶段延伸。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。4つの段階「入力・確認・支払い・完了」を x 80・207・334・461、y 35 に置く。丸は半径17、間を灰色の4pxの線でつなぐ",
+          "カーソルが右下の「次へ」（110×38）を0.9・1.7・2.5秒にクリック",
+          "押すたびに、今の段階は青い丸に白いチェック、次の段階は青い丸に白い番号になる。未到達は白い丸に灰色の縁と番号",
+          "青い線は1回につき127px、0.3秒の easeInOutCubic で伸びる。3回目で4つすべてがチェックになる",
+          "戻し: 3.75〜4.05秒に段階の表示ごと消し、4.05〜4.3秒に1段目の状態で出し直す"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. Four steps (\"Details, Review, Payment, Done\" in Japanese) at x 80, 207, 334, 461, y 35; circles of radius 17 joined by a 4 px grey line.",
+          "The cursor clicks \"Next\" (110×38, bottom right) at 0.9, 1.7 and 2.5 s.",
+          "On each click the current step becomes a blue circle with a white check and the next becomes the current one (blue circle, white number). Steps not reached are white with a grey rim.",
+          "The blue line grows 127 px per click over 0.3 s with easeInOutCubic; after the third click all four are checked.",
+          "Reset: the indicator fades out over 3.75–4.05 s and fades back in at step 1 over 4.05–4.3 s."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。四个阶段「填写・确认・支付・完成」位于 x 80・207・334・461，y 35。圆形半径为 17，之间用 4px 灰色线连接","光标在 0.9・1.7・2.5 秒点击右下角的「下一步」（110×38）","每次按下后，当前阶段变为蓝色圆形加白色对勾，下一阶段变为蓝色圆形加白色数字。尚未到达的阶段为白色圆形、灰色边框和数字","蓝色线条每次延伸 127px，用 0.3 秒以 easeInOutCubic 伸长。第三次点击后四个阶段全部为对勾","复位：3.75～4.05 秒整个步骤指示器消失，4.05～4.3 秒以第一阶段的状态重新出现"]
+      },
+      "use": {
+        "ja": "申し込みや購入など、何段階かに分かれた手続きで今の位置を示したいとき。",
+        "en": "Use it in multi-step flows such as sign-up or checkout to show progress and what is left.",
+        "zh-Hans": "报名、购买等多阶段流程中，需要提示当前进度和剩余步骤时。"
+      },
+      "tags": [
+        "step-indicator",
+        "stepper",
+        "steps",
+        "progress-steps",
+        "wizard",
+        "multi-step",
+        "checkout"
+      ]
+    },
+    {
+      "no": "21",
+      "slug": "skeleton-screen",
+      "category": "navigate-status",
+      "name": {
+        "ja": "スケルトン",
+        "en": "Skeleton screen",
+        "zh-Hans": "骨架屏"
+      },
+      "meaning": {
+        "ja": "読み込み中に灰色の枠を出す",
+        "en": "Grey shapes stand in for content while it loads",
+        "zh-Hans": "加载时用灰色占位块替代内容"
+      },
+      "ask": {
+        "ja": "一覧の読み込み中はスケルトンを出して。中身と同じ形の灰色の枠にして、光が左から右へ0.9秒で流れるように。",
+        "en": "While the list loads, show a skeleton screen: grey blocks in the shape of the content, with a shine sweeping left to right every 0.9 s.",
+        "zh-Hans": "列表加载期间显示骨架屏。用与内容形状相同的灰色块，并让高光从左向右扫过，每 0.9 秒一次。"
+      },
+      "summary": {
+        "ja": "再読み込みを押すと、一覧の中身が同じ形の灰色の枠に変わり、光が横に流れる。読み込みが済むと中身に戻る。",
+        "en": "Clicking reload turns the list into grey blocks of the same shape with a sweeping shine; the content returns when loading ends.",
+        "zh-Hans": "点击刷新后，列表内容变成形状相同的灰色块，高光横向扫过；加载完成后内容恢复。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。2行の一覧（絵 96×56 と文字3行）。右上の再読み込みアイコンをカーソルが1.0秒にクリック",
+          "1.05〜1.2秒に直線で、中身から同じ位置・同じ大きさの灰色 #e9e7e5 の角丸の枠へ切り替える",
+          "光: 白の帯（幅160、両端は透明・中央は不透明度0.75）を、0.9秒ごとに左（x −200）から右（x 742）へ流す。枠の上だけに重ねる",
+          "3.0〜3.3秒に直線で中身へ戻す"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A two-row list (a 96×56 picture and three text lines each). The cursor clicks the reload icon at top right at 1.0 s.",
+          "Over 1.05–1.2 s (linear) the content switches to grey #e9e7e5 rounded blocks of the same size and position.",
+          "Shine: a white band 160 wide (transparent at the edges, opacity 0.75 in the middle) sweeps from x −200 to x 742 every 0.9 s, drawn only over the blocks.",
+          "The content returns over 3.0–3.3 s (linear)."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。两行列表（图片 96×56 与三行文字）。光标在 1.0 秒点击右上角的刷新图标","1.05～1.2 秒内以线性切换，将内容替换为位置和大小相同的灰色 #e9e7e5 圆角块","高光：一条白色光带（宽 160，两端透明・中心不透明度 0.75）每 0.9 秒从左（x −200）扫到右（x 742）。仅叠加在占位块上","3.0～3.3 秒内以线性恢复内容"]
+      },
+      "use": {
+        "ja": "読み込みに少し時間がかかる一覧やカードで、待っている間も画面の形を見せたいとき。",
+        "en": "Use it for lists or cards that take a moment to load, so the layout is visible while people wait.",
+        "zh-Hans": "列表或卡片加载需要一些时间，需要让用户在等待时仍能看到页面结构时。"
+      },
+      "tags": [
+        "skeleton",
+        "skeleton-screen",
+        "placeholder",
+        "shimmer",
+        "loading",
+        "ghost-content"
+      ]
+    },
+    {
+      "no": "22",
+      "slug": "spinner",
+      "category": "navigate-status",
+      "name": {
+        "ja": "スピナー",
+        "en": "Spinner",
+        "zh-Hans": "Spinner"
+      },
+      "meaning": {
+        "ja": "くるくる回って待ちを示す",
+        "en": "A spinning circle that means \"please wait\"",
+        "zh-Hans": "持续旋转以表示等待"
+      },
+      "ask": {
+        "ja": "送信中はボタンの上にスピナーを出して。1秒に1回転強で回し、終わったら青い丸のチェックに替えて。",
+        "en": "While sending, show a spinner over the form, turning a little over once per second, then replace it with a blue check when done.",
+        "zh-Hans": "发送期间在按钮上方显示 Spinner。以每秒 1.3 圈旋转，完成后替换为蓝色圆形对勾。"
+      },
+      "summary": {
+        "ja": "「送信」を押すと画面が白くかすみ、中央で青い弧が回る。済むとチェックに変わって消える。",
+        "en": "Clicking \"Send\" washes the card white and a blue arc spins in the middle; when finished it changes to a check and fades.",
+        "zh-Hans": "点击「发送」后，页面被白色蒙层覆盖，中央有蓝色圆弧旋转；完成后变成对勾并消失。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。下中央の「送信」（120×40）をカーソルが1.0秒にクリック",
+          "1.05〜1.2秒に直線で、全面に白の幕（不透明度0.78）とスピナーを出す",
+          "スピナー: (271, 92) に半径26・太さ6の薄い輪と、その上に長さ243°（1.35π）の青い弧（端は丸）。1秒に1.3回転（468°/秒）で回す",
+          "2.95〜3.05秒にスピナーを消し、2.95〜3.2秒に青い丸（半径28）と白いチェックを拡大率 0.7→1（easeOutCubic）で出す",
+          "3.75〜4.0秒に直線で幕ごと消す"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. The cursor clicks \"Send\" (120×40, bottom centre) at 1.0 s.",
+          "Over 1.05–1.2 s (linear) a white scrim (opacity 0.78) and the spinner fade in over the whole card.",
+          "Spinner at (271, 92): a pale ring, radius 26, 6 thick, with a blue 243° (1.35π) arc on top (round caps), turning 1.3 times per second (468°/s).",
+          "Over 2.95–3.05 s the spinner fades; over 2.95–3.2 s a blue circle (radius 28) with a white check scales 0.7 → 1 (easeOutCubic).",
+          "Everything fades out linearly over 3.75–4.0 s."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。光标在 1.0 秒点击底部中央的「发送」（120×40）","1.05～1.2 秒内以线性显示覆盖整张卡片的白色蒙层（不透明度 0.78）和 Spinner","Spinner：在 (271, 92) 有半径 26・粗细 6 的浅色圆环，上方叠加长度 243°（1.35π）的蓝色弧线（端点为圆头）。以每秒 1.3 圈（468°/秒）旋转","2.95～3.05 秒 Spinner 消失，2.95～3.2 秒出现蓝色圆形（半径 28）与白色对勾，缩放从 0.7→1（easeOutCubic）","3.75～4.0 秒内以线性连同蒙层一起消失"]
+      },
+      "use": {
+        "ja": "送信・保存など、終わるまでの時間が読めない短い待ちを示したいとき。",
+        "en": "Use it for short waits of unknown length, such as sending or saving.",
+        "zh-Hans": "发送、保存等短暂等待、且无法预估完成时间时。"
+      },
+      "tags": [
+        "spinner",
+        "loading",
+        "loader",
+        "activity-indicator",
+        "progress-circle",
+        "busy"
+      ]
+    },
+    {
+      "no": "23",
+      "slug": "badge",
+      "category": "navigate-status",
+      "name": {
+        "ja": "バッジ",
+        "en": "Badge",
+        "zh-Hans": "数字角标"
+      },
+      "meaning": {
+        "ja": "件数を小さな丸で示す",
+        "en": "A small dot with a number showing a count",
+        "zh-Hans": "用小圆点显示数量"
+      },
+      "ask": {
+        "ja": "ヘッダーのベルにバッジを付けて未読数を出して。増えるたびに0.3秒で少し弾ませ、開いたら消して。",
+        "en": "Add a badge to the bell in the header to show the unread count: it pops for 0.3 s each time the count goes up and disappears when opened.",
+        "zh-Hans": "在页头的铃铛上加数字角标显示未读数。每次增加时用 0.3 秒轻微弹动，打开后清除。"
+      },
+      "summary": {
+        "ja": "ヘッダーのベルに通知が届くたび、右上の青い丸の数が1・2・3と増える。ベルを押すと消える。",
+        "en": "Each time a notification arrives, the blue dot on the bell in the header counts up 1, 2, 3; clicking the bell clears it.",
+        "zh-Hans": "每当通知到达，页头铃铛右上角的蓝色圆形数字就按 1、2、3 增加；点击铃铛后清空。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。高さ54のヘッダー。右の (482, 27) にベルの線画",
+          "バッジ: ベル右上（+12, −12）に半径12の青い丸、白い2.5pxの縁、白い14pxの数字",
+          "通知が0.7・1.3・1.9秒に届き、数が 1→2→3。1つ目は0.7〜0.9秒に easeOutCubic で拡大して出る",
+          "届くたびに拡大率 1.3→1 を0.3秒で戻し、同時に波紋（半径 12→28、不透明度 0.5→0）を0.5秒で広げる",
+          "カーソルが2.95秒にベルへ着き3.0秒にクリック。3.0〜3.25秒に easeInOutCubic でバッジを0まで縮める"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A 54-tall header with a line-drawn bell at (482, 27) on the right.",
+          "Badge: a blue circle of radius 12 at the bell's top right (+12, −12), 2.5 px white rim, white 14 px number.",
+          "Notifications arrive at 0.7, 1.3 and 1.9 s: the count goes 1 → 2 → 3. The first scales in over 0.7–0.9 s with easeOutCubic.",
+          "Each arrival pops the scale from 1.3 back to 1 over 0.3 s and sends out a ripple ring (radius 12 → 28, opacity 0.5 → 0) over 0.5 s.",
+          "The cursor reaches the bell at 2.95 s and clicks at 3.0 s; the badge shrinks to 0 over 3.0–3.25 s with easeInOutCubic."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。高 54 的页头。右侧 (482, 27) 有线条风格的铃铛","角标：在铃铛右上角（+12, −12）有半径 12 的蓝色圆形，2.5px 白色描边，白色 14px 数字","通知在 0.7・1.3・1.9 秒到达，数字依次为 1→2→3。第一个角标在 0.7～0.9 秒以 easeOutCubic 放大出现","每次到达时，缩放从 1.3→1 在 0.3 秒内恢复，同时扩散一圈涟漪（半径 12→28、不透明度 0.5→0），历时 0.5 秒","光标在 2.95 秒移到铃铛，3.0 秒点击。3.0～3.25 秒以 easeInOutCubic 将角标缩小到 0"]
+      },
+      "use": {
+        "ja": "未読・新着・カートの中身など、件数を目立たせたいとき。",
+        "en": "Use it to call attention to a count, such as unread messages or items in a cart.",
+        "zh-Hans": "未读消息、新内容、购物车数量等需要突出显示数量时。"
+      },
+      "tags": [
+        "badge",
+        "notification-badge",
+        "counter",
+        "count",
+        "dot",
+        "unread"
+      ]
+    },
+    {
+      "no": "24",
+      "slug": "empty-state",
+      "category": "navigate-status",
+      "name": {
+        "ja": "エンプティステート",
+        "en": "Empty state",
+        "zh-Hans": "空状态"
+      },
+      "meaning": {
+        "ja": "中身がないときの案内画面",
+        "en": "The screen shown when there is nothing to list yet",
+        "zh-Hans": "没有内容时显示的引导界面"
+      },
+      "ask": {
+        "ja": "リストが空になったらエンプティステートを出して。線画のアイコン、「まだ何もありません」、追加するボタンを0.35秒で出して。",
+        "en": "When the list is empty, show an empty state: a line icon, \"Nothing here yet\" and an add button, fading in over 0.35 s.",
+        "zh-Hans": "列表为空时显示空状态。用 0.35 秒显示线稿图标、「暂无内容」和添加按钮。"
+      },
+      "summary": {
+        "ja": "一覧の2行をごみ箱で順に消すと、空の箱の線画と「まだ何もありません」「追加する」ボタンが出る。",
+        "en": "Deleting the two list rows with their trash icons brings up an empty-box drawing, \"Nothing here yet\" and an \"Add\" button.",
+        "zh-Hans": "用垃圾箱图标依次删除列表的两行后，会出现空箱子的线稿、「暂无内容」和「添加」按钮。"
+      },
+      "spec": {
+        "ja": [
+          "4.5秒周期・カード542×191。2行の一覧（494×48・角丸8、右端にごみ箱）",
+          "カーソルがごみ箱を0.95秒と1.65秒にクリック。各行は0.3秒の easeInOutCubic で左へ60px動きながら消え、2行目は1行目の位置へ58px上がる",
+          "1.95〜2.3秒に直線で、空の状態を8px下から上げつつ出す: 青い線画の受け箱、「まだ何もありません」（16px）、青い「追加する」ボタン（112×34）",
+          "カーソルが3.3秒に「追加する」をクリック。空の状態は3.25〜3.45秒に消え、2行が3.35〜3.7秒に easeOutCubic で左から戻る"
+        ],
+        "en": [
+          "4.5 s cycle on a 542×191 card. A two-row list (494×48, radius 8, a trash icon at the right).",
+          "The cursor clicks the trash icons at 0.95 s and 1.65 s. Each row slides 60 px left while fading out over 0.3 s (easeInOutCubic); the second row moves up 58 px into the first slot.",
+          "Over 1.95–2.3 s (linear) the empty state fades in while rising 8 px: a blue line drawing of an inbox tray, \"Nothing here yet\" (16 px, in Japanese) and a blue \"Add\" button (112×34).",
+          "The cursor clicks \"Add\" at 3.3 s; the empty state fades over 3.25–3.45 s and the two rows come back from the left over 3.35–3.7 s with easeOutCubic."
+        ],
+        "zh-Hans": ["4.5 秒周期・卡片 542×191。两行列表（494×48・圆角 8，右端有垃圾箱图标）","光标在 0.95 秒和 1.65 秒点击垃圾箱。每行用 0.3 秒以 easeInOutCubic 向左移动 60px 并淡出，第二行上移 58px 到第一行的位置","1.95～2.3 秒内以线性显示空状态，同时从下方 8px 处上移：蓝色线稿的收纳盒、「暂无内容」（16px）、蓝色「添加」按钮（112×34）","光标在 3.3 秒点击「添加」。空状态在 3.25～3.45 秒消失，两行在 3.35～3.7 秒以 easeOutCubic 从左侧恢复"]
+      },
+      "use": {
+        "ja": "初めて使う画面や、検索で何も見つからないときに、次にすることを案内したいとき。",
+        "en": "Use it for first-use screens or no-results pages to tell people what to do next.",
+        "zh-Hans": "首次使用的页面或搜索无结果时，需要提示用户下一步做什么时。"
+      },
+      "tags": [
+        "empty-state",
+        "no-data",
+        "zero-state",
+        "blank-state",
+        "no-results",
+        "onboarding"
+      ]
+    }
+  ]
+}

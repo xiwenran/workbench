@@ -1,0 +1,30 @@
+// Motion Prompt #118 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#118
+//
+// 胶片颗粒 / Film grain
+// 分类: photo (照片质感、光线与风格) · element 22 · 类别: 色调与风格
+// 画面内容: 同一风景整体覆上细颗粒，色彩略微偏向温暖的奶油色。
+// 实现规格:
+//   - 场景③：左侧半身像（头部中心 x140, y82，半径28px），右侧山丘、房屋、树木与太阳（x432, y54，半径15px）。
+//   - 颗粒：2600个（固定随机种子），大小为0.8～1.7px的方块。55%为暗色 #3A3530，45%为白色。
+//   - 颗粒不透明度：16～38% × 效果量。颗粒位置固定（不闪烁）。
+//   - 颜色：所有颜色向 #F2DDBE 偏移16%。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于去除数字画面的洁净感，增添胶片质感。
+// 标签: film grain, grain, noise, analog, 35mm film, texture, warm tone
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#118
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 22
+// フィルムグレイン: 細かい粒子が全体に乗り、全体が少し暖かい色に寄る
+CELLS[21] = cell((k, u) => {
+  const a = env(u);
+  const FILM = mapPal(BASE, c => mixc(c, '#F2DDBE', 0.16));
+  const p = pal(BASE, FILM, a);
+  const G = once('grain', () => { const r = rng(22), o = []; for (let i = 0; i < 2600; i++) o.push([r() * CW, r() * CH, 0.8 + r() * 0.9, r() < 0.55 ? 0 : 1, 0.16 + r() * 0.22]); return o; });
+  const grain = kk => { kk.save(); for (const [x, y, s, d, al] of G) { kk.globalAlpha = al * a; kk.fillStyle = d ? '#FFFFFF' : '#3A3530'; kk.fillRect(x, y, s, s); } kk.restore(); };
+  stageLand(k, p); grain(k);
+});

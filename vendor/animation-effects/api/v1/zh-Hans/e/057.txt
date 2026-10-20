@@ -1,0 +1,45 @@
+// Motion Prompt #057 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#057
+//
+// 标签页 / Tabs
+// 分类: ui (UI 组件名称) · element 09 · 类别: 选择与切换
+// 画面内容: 依次点击「概览・定价・评价」标签页时，蓝色下划线滑向新标签，下方内容随之切换。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。三个标签页（x 24・114・204，宽 70・70・100）。下方有 2px 分隔线（y 50）和 4px 蓝色下划线
+//   - 光标在 1.0 秒点击第二个、2.2 秒点击第三个、3.4 秒点击第一个
+//   - 下划线：每次点击后，用 0.25 秒以 easeInOutCubic 将位置和宽度移到下一个标签页（从第三个回到第一个时经过中间）
+//   - 文字：选中项为蓝色、加粗，其他为灰色。切换发生在 1.1・2.3・3.5 秒
+//   - 内容：前一个面板用 0.2 秒线性淡出，0.1 秒后新面板用 0.2 秒淡入（出现时从下方 8px 处上移）
+// 适用场景: 需要在同一区域展示并列的几类信息并相互切换时。
+// 标签: tabs, tab-bar, tabbed, navigation, switch-view, underline
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#057
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 09
+// 09 タブ（Tabs）
+CELLS[8] = ui((w, h, t) => {
+  const labs = ['概要', '料金', 'レビュー'], xs = [24, 114, 204], ws = [70, 70, 100];
+  const c1 = eio(seg(t, 1.0, 1.25)), c2 = eio(seg(t, 2.2, 2.45)), c3 = eio(seg(t, 3.4, 3.65));
+  const pos = c1 + c2 - 2 * c3; // 0 -> 1 -> 2 -> 0
+  const fi = Math.floor(pos), fr = pos - fi, gi = Math.min(2, fi + 1);
+  const ux = lerp(xs[fi], xs[gi], fr), uw = lerp(ws[fi], ws[gi], fr);
+  const act = t < 1.1 ? 0 : t < 2.3 ? 1 : t < 3.5 ? 2 : 0;
+  labs.forEach((s, i) => text(s, xs[i] + ws[i] / 2, 28, 17, i === act ? C.blue : '#8a8886', i === act ? 700 : 500, 'center'));
+  X.fillStyle = C.line; X.fillRect(0, 50, w, 2); fillRR(ux, 48, uw, 4, 2, C.blue);
+  // 中身（切替時にクロスフェード）
+  const tabAlpha = [
+    1 - seg(t, 1.0, 1.2) + seg(t, 3.45, 3.65),
+    seg(t, 1.1, 1.3) - seg(t, 2.2, 2.4),
+    seg(t, 2.3, 2.5) - seg(t, 3.4, 3.6)];
+  tabAlpha.forEach((a, i) => {
+    a = clamp(a); if (a <= 0) return; X.save(); X.globalAlpha = a; X.translate(0, 8 * (1 - a));
+    if (i === 0) { bar(24, 70, 220, C.line2, 11); bar(24, 94, 494); bar(24, 112, 400); fillRR(24, 134, 494, 46, 8, C.block); }
+    if (i === 1) { for (let k = 0; k < 3; k++) { const x = 24 + k * 168; fillRR(x, 68, 158, 112, 10, k === 1 ? C.lb : '#f6f5f3'); strokeRR(x, 68, 158, 112, 10, k === 1 ? C.sb : C.line, 1.5); bar(x + 16, 84, 60, k === 1 ? C.blue : C.line2, 10); text(['¥0', '¥980', '¥1,980'][k], x + 16, 118, 22, k === 1 ? C.blue : '#555', 700, 'left', NUMF); bar(x + 16, 148, 110); } }
+    if (i === 2) { for (let k = 0; k < 3; k++) { const y = 70 + k * 38; circle(40, y + 14, 14, k === 0 ? C.mb : C.line); bar(64, y + 4, 120, C.line2, 10); bar(64, y + 20, 360); } }
+    X.restore();
+  });
+  pointer([[.3, w + 30, h + 30], [.95, 152, 34], [1.6, 152, 34], [2.15, 256, 34], [2.8, 256, 34], [3.35, 62, 34], [3.7, 62, 34], [4.25, w + 30, h + 30]], [1.0, 2.2, 3.4], t);
+});

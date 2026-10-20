@@ -1,0 +1,37 @@
+// Motion Prompt #019 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#019
+//
+// 流体转场 / Liquid transition
+// 分类: motion (动态图形动效) · element 19 · 类别: 转场与高光
+// 画面内容: 像颜料一样的液体从上方流下、灌满画面，变成下一场景。
+// 实现规格:
+//   - 白天 → 夜晚 → 白天，各 2.35 秒。液体分 2 层，均自上而下，easeInOut（二次方）。
+//   - 第 1 层（纯色；白天→夜晚为蓝，夜晚→白天为珊瑚）：0.35–1.5 秒。第 2 层（下一画面本身，按液体形状裁切）：0.7–1.8 秒。
+//   - 液面从 y = −110 下降到画面底边以下 130px。边缘由两个正弦波（振幅 13px 和 8px）起伏，波幅在中途最大。
+//   - 从液面垂下 7 道滴液（宽 30–54px，端头圆润）。长度 = 基准 30–110px × (0.25 + 0.9 × 波强)，中途最长。
+//   - 融合质感：用白色画形状 → 模糊 7px → 对透明度做阈值裁切 → 填充颜色（或下一画面）。
+// 适用场景: 需要柔和、有机地切换场景时使用，例如食品、美妆、创意类视频。
+// 标签: liquid, transition, drip, paint, goo, fluid, wipe, scene-change
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#019
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 19
+// 19 リキッドトランジション（ペンキのような液体が上から垂れて流れ込み、次の画面になる）
+const DRIPS = [0, 1].map(s => { const R = rand(190 + s * 7), a = []; for (let i = 0; i < 7; i++) a.push({ x: 36 + i * 78 + (R() - 0.5) * 30, len: 30 + R() * 80, wd: 15 + R() * 12, ph: R() * 6 }); return a; });
+function liquidShape(g, w, h, p, set, u) {
+  const base = lerp(-110, h + 130, p), amp = Math.sin(Math.PI * clamp(p * 1.1));
+  g.beginPath(); g.moveTo(-20, -40);
+  for (let x = -20; x <= w + 20; x += 10) g.lineTo(x, base + amp * (13 * Math.sin(x * 0.021 + u * 3 + set) + 8 * Math.sin(x * 0.05 + u * 4.3)));
+  g.lineTo(w + 20, -40); g.closePath(); g.fill();
+  for (const d of DRIPS[set]) { const L = d.len * (0.25 + amp * 0.9), y0 = base - 20; g.beginPath(); g.roundRect(d.x - d.wd, y0, d.wd * 2, L + 20, d.wd); g.fill(); g.beginPath(); g.arc(d.x, y0 + L + 18, d.wd * 1.25, 0, 7); g.fill(); }
+}
+CELLS[18] = abCell((k, w, h, u, a, b) => {
+  const p1 = eIOs(P(u, TA - 0.15, TB)), p2 = eIOs(P(u, TA + 0.2, TB + 0.3));
+  SCR[a](k, w, h);
+  if (p1 > 0 && p2 < 1) k.drawImage(goo(g => liquidShape(g, w, h, p1, 0, u), 7, g => { g.fillStyle = a === 0 ? C.blue : C.coral; g.fillRect(0, 0, w, h); }), 0, 0);
+  if (p2 >= 1) SCR[b](k, w, h);
+  else if (p2 > 0) k.drawImage(goo(g => liquidShape(g, w, h, p2, 1, u + 1), 7, g => SCR[b](g, w, h)), 0, 0);
+});

@@ -45,6 +45,8 @@ await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], d
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+if (mode.protectedMode) await copyRuntimeDirectory(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"));
+else await fs.cp(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"), { recursive: true, force: true });
 if (mode.protectedMode && !mode.rongjingWorkerRoot) throw new Error("保护构建须提供 --rongjing-worker-root 冻结融景程序");
 if (mode.rongjingWorkerRoot) {
   const target = `${codexPlatform}-${codexArch}`;

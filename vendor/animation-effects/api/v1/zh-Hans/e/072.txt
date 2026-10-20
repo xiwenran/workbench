@@ -1,0 +1,47 @@
+// Motion Prompt #072 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#072
+//
+// 空状态 / Empty state
+// 分类: ui (UI 组件名称) · element 24 · 类别: 导航与状态
+// 画面内容: 用垃圾箱图标依次删除列表的两行后，会出现空箱子的线稿、「暂无内容」和「添加」按钮。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。两行列表（494×48・圆角 8，右端有垃圾箱图标）
+//   - 光标在 0.95 秒和 1.65 秒点击垃圾箱。每行用 0.3 秒以 easeInOutCubic 向左移动 60px 并淡出，第二行上移 58px 到第一行的位置
+//   - 1.95～2.3 秒内以线性显示空状态，同时从下方 8px 处上移：蓝色线稿的收纳盒、「暂无内容」（16px）、蓝色「添加」按钮（112×34）
+//   - 光标在 3.3 秒点击「添加」。空状态在 3.25～3.45 秒消失，两行在 3.35～3.7 秒以 easeOutCubic 从左侧恢复
+// 适用场景: 首次使用的页面或搜索无结果时，需要提示用户下一步做什么时。
+// 标签: empty-state, no-data, zero-state, blank-state, no-results, onboarding
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#072
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 24
+// 24 エンプティステート（Empty state）
+CELLS[23] = ui((w, h, t) => {
+  const r1 = eio(seg(t, 0.95, 1.25)), r2 = eio(seg(t, 1.65, 1.95));
+  const back = eo(seg(t, 3.35, 3.7));
+  const empty = seg(t, 1.95, 2.3) * (1 - seg(t, 3.25, 3.45));
+  bar(24, 14, 130, C.line2, 11);
+  const rows = [[r1, 0], [r2, 1]];
+  rows.forEach(([g, i]) => {
+    const gone = back > 0 ? 1 - back : g; if (gone >= 1) return;
+    const y = 40 + i * 58 - (i === 1 ? 58 * (back > 0 ? 0 : r1) : 0);
+    X.save(); X.globalAlpha = 1 - gone; X.translate(-60 * gone, 0);
+    strokeRR(24, y, 494, 48, 8, C.line2, 1.5); ring(48, y + 24, 9, C.line2, 2); bar(70, y + 12, 200, C.line2, 10); bar(70, y + 28, 140, C.line, 7);
+    // ゴミ箱
+    X.strokeStyle = '#888'; X.lineWidth = 2; X.lineJoin = 'round'; X.strokeRect(476, y + 18, 16, 18); X.beginPath(); X.moveTo(472, y + 17); X.lineTo(496, y + 17); X.moveTo(480, y + 13); X.lineTo(488, y + 13); X.stroke();
+    X.restore();
+  });
+  if (empty > 0) {
+    X.save(); X.globalAlpha = empty; const cy = 70 + 8 * (1 - empty);
+    X.strokeStyle = C.blue; X.lineWidth = 2.6; X.lineJoin = 'round';
+    X.beginPath(); X.moveTo(w / 2 - 26, cy - 4); X.lineTo(w / 2 - 18, cy - 22); X.lineTo(w / 2 + 18, cy - 22); X.lineTo(w / 2 + 26, cy - 4); X.lineTo(w / 2 + 26, cy + 16); X.lineTo(w / 2 - 26, cy + 16); X.closePath(); X.stroke();
+    X.beginPath(); X.moveTo(w / 2 - 26, cy - 4); X.lineTo(w / 2 - 9, cy - 4); X.lineTo(w / 2 - 6, cy + 3); X.lineTo(w / 2 + 6, cy + 3); X.lineTo(w / 2 + 9, cy - 4); X.lineTo(w / 2 + 26, cy - 4); X.stroke();
+    text('まだ何もありません', w / 2, cy + 40, 16, '#555', 600, 'center');
+    fillRR(w / 2 - 56, cy + 62, 112, 34, 8, C.blue); text('追加する', w / 2, cy + 79, 15, '#fff', 600, 'center');
+    X.restore();
+  }
+  pointer([[.3, w + 30, h + 30], [.9, 486, 67], [1.25, 486, 67], [1.6, 486, 67], [2.4, 486, 67], [3.2, w / 2 + 4, 156], [3.5, w / 2 + 4, 156], [4.2, w + 30, h + 30]], [0.95, 1.65, 3.3], t);
+});

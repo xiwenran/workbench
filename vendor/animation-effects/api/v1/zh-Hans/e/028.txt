@@ -1,0 +1,25 @@
+// Motion Prompt #028 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#028
+//
+// 变焦拉近 / Zoom in
+// 分类: camera (运镜与转场) · element 04 · 类别: 镜头运动
+// 画面内容: 摄影机位置不动，只增加镜头焦距，整个画面按相同比例放大。
+// 实现规格:
+//   - 摄影机：位置与朝向固定（高度 1.5 m）；仅焦距由 330 px → 1200 px（显示为 24mm → 87mm，约 3.6 倍）
+//   - 倍率采用指数插值：f = 330 × (8/2.2)^p。p 为 0.5 秒至 3.4 秒（2.9 秒）的三次方缓入缓出
+//   - 主体：人物站在前方 8 m 处不动；最终大小与 03 推镜相同，约 3.6 倍
+//   - 无视差：前景木桩与岩石、人物、建筑、山都按相同比例放大（遮挡关系不变）
+//   - 回位：3.4–4.2 秒停顿，最后 0.5 秒交叉淡化回起始状态（一轮 4.7 秒）
+//   - 右上角以 mm 显示焦距（24mm → 87mm）
+// 适用场景: 用于机位不动地把注意力集中到一点；相比推镜更平面化，带有观察感。
+// 标签: zoom, zoom in, focal length, lens, magnify, telephoto, camera move
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#028
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 04
+// 04 ズームイン: 位置は固定・焦点距離だけ伸びる（全体が同じ比率で拡大）
+CELLS[3] = shot(camCell((k, w, h, p) => world(k, w, h, cam({ f: F0 * Math.pow(8 / 2.2, p) }), { person: { z: 8 }, fg: [[-1.5, 3.6], [1.6, 4.8, 'rock']] }),
+  p => mm(F0 * Math.pow(8 / 2.2, p))));

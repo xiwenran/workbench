@@ -1,0 +1,26 @@
+// Motion Prompt #115 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#115
+//
+// 黑白 / Black and white
+// 分类: photo (照片质感、光线与风格) · element 19 · 类别: 色调与风格
+// 画面内容: 同一风景褪去色彩；太阳与人物边缘的光都变成灰色，仅凭明暗差异辨认形体。
+// 实现规格:
+//   - 场景③：左侧半身像（头部中心 x140, y82，半径28px），右侧山丘、房屋、树木与太阳（x432, y54，半径15px）。
+//   - 转换：将每种颜色替换为其明度的灰色（0.2126R + 0.7152G + 0.0722B），对比度 ×1.25（以140为中心）。
+//   - 示例：人物 #4D5A75 → 约 #4D4D4D，太阳 #F5A524 → 约 #B5B5B5。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于营造年代感，或当形体、光线与表情比色彩更重要时。
+// 标签: black and white, monochrome, b&w, grayscale, desaturated, classic
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#115
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 19
+// モノクロ: 色を抜き、明るさだけで見せる（コントラストを少し強める）
+CELLS[18] = cell((k, u) => {
+  const a = env(u);
+  const GRAY = mapPal(BASE, c => { const g = clamp((lum(c) - 140) * 1.25 + 140, 0, 255); return toHex([g, g, g]); });
+  stageLand(k, pal(BASE, GRAY, a));
+});

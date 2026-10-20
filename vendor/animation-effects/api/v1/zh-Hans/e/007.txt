@@ -1,0 +1,49 @@
+// Motion Prompt #007 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#007
+//
+// 数字递增 / Count-up
+// 分类: motion (动态图形动效) · element 07 · 类别: 入场与文字
+// 画面内容: 数字快速攀升，最后稳稳停在终值。
+// 实现规格:
+//   - 每 4.7 秒一次。0.1–0.4 秒淡入，4.0–4.4 秒淡出。
+//   - 数字（粗体 104px）：0.45–2.9 秒从 0→2,480。值 = round(目标 × (1 − (1 − p)^4))（先快后慢）。
+//   - 带千位分隔逗号。各位数字等宽、右对齐（数字变化时不会左右抖动）。
+//   - 2.9 秒定格：颜色由白变黄，缩放以 1 + 0.07·e^(−7t)·cos(15t) 做轻微弹跳。
+//   - 左侧上箭头角标（薄荷绿圆形，半径 34）：从 0.35 秒起用弹簧 1 − e^(−7t)·cos(14t) 出现；计数期间上下抖动 6px × (1 − p)^3 × sin(30u)。
+//   - 下方进度条（330 × 12，蓝→薄荷绿渐变）：按 值 ÷ 目标 的比例增长。
+// 适用场景: 需要让销售额、人数、达成率等数字显得更大或正在增长时使用。
+// 标签: count-up, counter, number, odometer, stats, kpi, progress
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#007
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 07
+// 07 カウントアップ（数字が勢いよく増えて、最後にピタッと決まる）
+CELLS[6] = (k, w, h, u) => {
+  stage(k);
+  const TARGET = 2480, a = P(u, 0.1, 0.4) * (1 - P(u, 4.0, 4.4));
+  const p = P(u, 0.45, 2.9), v = Math.round(TARGET * (1 - Math.pow(1 - p, 4)));
+  const s = v.toLocaleString('en-US'), f = `800 104px ${DISP}`;
+  k.font = f; const dw = k.measureText('0').width + 2, cw = k.measureText(',').width;
+  const full = TARGET.toLocaleString('en-US'); let tot = 0; for (const ch of full) tot += ch === ',' ? cw : dw;
+  const land = u - 2.9, pop = 1 + (land > 0 ? 0.07 * Math.exp(-7 * land) * Math.cos(15 * land) : 0);
+  const X = w / 2 + 42, Y = 96;
+  k.save(); k.globalAlpha = a; k.translate(X, Y); k.scale(pop, pop);
+  let x = tot / 2;   // 右そろえ
+  const speed = p < 1 ? Math.pow(1 - p, 3) : 0;
+  for (const ch of [...s].reverse()) {
+    const cwid = ch === ',' ? cw : dw; x -= cwid;
+    txt(k, ch, x + cwid / 2, 0, f, land > 0 ? C.yel : '#fff', 'center', 'middle');
+  }
+  k.restore();
+  // 上向きの矢印チップ
+  const ar = spring(u - 0.35, 14, 7) * (1 - P(u, 4.0, 4.3)), bob = speed * 6 * Math.sin(u * 30);
+  if (ar > 0.01) { k.save(); k.translate(X - tot / 2 - 58, Y - 2 + bob); k.scale(ar, ar); k.fillStyle = C.mint; k.beginPath(); k.arc(0, 0, 34, 0, 7); k.fill(); k.strokeStyle = C.navy; k.lineWidth = 8; k.lineCap = 'round'; k.lineJoin = 'round'; k.beginPath(); k.moveTo(0, 15); k.lineTo(0, -14); k.moveTo(-13, -1); k.lineTo(0, -15); k.lineTo(13, -1); k.stroke(); k.restore(); }
+  // 下のバー
+  const bw = 330, bx = w / 2 - bw / 2, by = 168;
+  k.globalAlpha = a; k.fillStyle = C.navy3; rr(k, bx, by, bw, 12, 6); k.fill();
+  const g = k.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, C.blue); g.addColorStop(1, C.mint);
+  k.fillStyle = g; rr(k, bx, by, Math.max(12, bw * (v / TARGET)), 12, 6); k.fill(); k.globalAlpha = 1;
+};

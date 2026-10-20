@@ -1,0 +1,44 @@
+// Motion Prompt #042 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#042
+//
+// 匹配剪辑 / Match cut
+// 分类: camera (运镜与转场) · element 18 · 类别: 转场
+// 画面内容: 抛起的球在下一个镜头中变成相同位置、相同大小的太阳；通过共同的形状连接不同场景。
+// 实现规格:
+//   - 连接：2.3 秒硬切（0 帧）。切点前后蓝色圆的位置（中心向右 120 px、向上 46 px）与半径 17 px 保持一致
+//   - 前一个画面（0–2.3 秒）：固定摄影机（高度 1.4 m）。人物（左侧 1.2 m、纵深 7 m）从 0.5 秒起双臂上举抛出球。三次缓出（约 cubic-bezier(0.33,1,0.68,1)）
+//   - 球：从人物头顶（高 2.3 m）移向匹配点；半径 5 px → 17 px，轨迹为中途最多向上鼓起 30 px 的弧线
+//   - 后一个画面（2.3–4.7 秒）：另一地点（无建筑、高度 1.2 m）。同一位置的蓝圆变成太阳，并在 2.4 秒内下移 14 px
+//   - 标记：半径 26 px 的蓝色虚线圆，仅在切点前后 0.7 秒内淡入淡出
+//   - 右上角显示“SHOT 1”→“SHOT 2”。4.7 秒时直接切回 SHOT 1
+// 适用场景: 用于通过共同的形状或动作，把时间、地点相距很远的两场戏建立联系与含义。
+// 标签: match cut, graphic match, shape match, cut, transition, edit
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#042
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 18
+// 18 マッチカット（投げたボール → 同じ位置・大きさの太陽）
+CELLS[17] = shot((k, w, h, u) => {
+  const cut = 2.3;
+  const BX = 120, BY = -46, BR = 17;
+  if (u < cut) {
+    const q = eOut(P(u, 0.5, cut));
+    world(k, w, h, cam({ y: 1.4 }), {
+      person: { x: -1.2, z: 7, armUp: q > 0.05 }, sun: null,
+      after: (kk, cc) => { const s = proj(cc, -1.2, 2.3, 7); const x = lerp(s.x, BX, q), y = lerp(s.y, BY, q) - Math.sin(q * Math.PI) * 30, r = lerp(5, BR, q); kk.fillStyle = C.blue; kk.beginPath(); kk.arc(x, y, r, 0, 7); kk.fill(); }
+    });
+  } else {
+    const q = P(u, cut, CYC);
+    world(k, w, h, cam({ y: 1.2 }), {
+      buildings: false, sun: null, trees: true,
+      after: (kk) => { kk.fillStyle = C.blue; kk.beginPath(); kk.arc(BX, BY + q * 14, BR, 0, 7); kk.fill(); }
+    });
+  }
+  // 形がそろっていることを示す点線の円
+  const g = Math.max(0, 1 - Math.abs(u - cut) / 0.7);
+  if (g > 0) { k.save(); k.translate(w / 2, h / 2); k.globalAlpha = g; k.strokeStyle = C.blue; k.lineWidth = 2; k.setLineDash([5, 4]); k.beginPath(); k.arc(BX, BY + (u > cut ? P(u, cut, CYC) * 14 : 0), BR + 9, 0, 7); k.stroke(); k.restore(); }
+  return u < cut ? 'SHOT 1' : 'SHOT 2';
+});

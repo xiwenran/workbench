@@ -1,0 +1,40 @@
+// Motion Prompt #061 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#061
+//
+// 筛选标签 / Filter chips
+// 分类: ui (UI 组件名称) · element 13 · 类别: 选择与切换
+// 画面内容: 点击「新品」「免费」标签后，标签出现对勾并变蓝，不符合条件的卡片变淡。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。四个标签「全部・新品・热门・免费」：高 34・圆角 17，宽度为文字宽度+32，从左侧以 10px 间距排列
+//   - 光标点击：新品开启 0.95 秒，免费开启 1.75 秒，新品关闭 3.0 秒，免费关闭 3.6 秒
+//   - 每次切换为 0.15 秒・easeOutCubic。标签加宽 18px 以在左侧容纳对勾，底色为浅蓝，边框和文字为蓝色
+//   - 下方列表：四张卡片（242×54，两列两行）。不符合条件的卡片不透明度从 1 降到 0.12
+// 适用场景: 需要让用户叠加多个条件、快速缩小列表或搜索结果范围时。
+// 标签: chips, filter-chips, tags, filter, facets, pills
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#061
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 13
+// 13 チップ（Filter chips）
+CELLS[12] = ui((w, h, t) => {
+  const chips = ['すべて', '新着', '人気', '無料']; let x = 24; const pos = [];
+  const on = [0, eo(seg(t, 0.95, 1.1)) * (1 - eo(seg(t, 3.0, 3.15))), 0, eo(seg(t, 1.75, 1.9)) * (1 - eo(seg(t, 3.6, 3.75)))];
+  chips.forEach((s, i) => {
+    const k = on[i], cw0 = tw(s, 15, 600) + 32 + (k > 0 ? 18 * k : 0);
+    fillRR(x, 12, cw0, 34, 17, k > .5 ? C.lb : '#fff'); strokeRR(x, 12, cw0, 34, 17, k > .5 ? C.blue : C.line2, 1.5);
+    if (k > 0) { X.globalAlpha = k; check(x + 18, 29, 5, C.blue, 2.4); X.globalAlpha = 1; }
+    text(s, x + 16 + 18 * k, 30, 15, k > .5 ? C.blue : '#555', 600);
+    pos.push(x + cw0 / 2); x += cw0 + 10;
+  });
+  // 一覧：条件に合わないカードが消える
+  const vis = [1, 1 - Math.max(on[1], on[3]), 1 - on[3], 1];
+  for (let i = 0; i < 4; i++) {
+    const cx = 24 + (i % 2) * 252, cy = 60 + Math.floor(i / 2) * 64, a = clamp(.12 + .88 * vis[i]);
+    X.save(); X.globalAlpha = a; strokeRR(cx, cy, 242, 54, 8, C.line2, 1.5); fillRR(cx + 10, cy + 10, 34, 34, 6, i === 0 ? C.mb : C.line); bar(cx + 54, cy + 14, 120, C.line2, 10); bar(cx + 54, cy + 32, 150, C.line, 7); X.restore();
+  }
+  const p1 = pos[1] || 120, p3 = pos[3] || 300;
+  pointer([[.3, w + 30, h + 30], [.9, 130, 32], [1.3, 130, 32], [1.7, 300, 32], [2.5, 300, 32], [2.95, 130, 32], [3.2, 130, 32], [3.55, 296, 32], [3.85, 296, 32], [4.3, w + 30, h + 30]], [0.95, 1.75, 3.0, 3.6], t);
+});

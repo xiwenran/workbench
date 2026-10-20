@@ -1,0 +1,42 @@
+// Motion Prompt #075 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#075
+//
+// 吸顶页头 / Sticky header
+// 分类: lp (落地页与网页动效) · element 03 · 类别: 滚动动效
+// 画面内容: 公告条会随滚动消失，但其下方的页头到达视口顶部后停住，正文从它下方滚过。
+// 实现规格:
+//   - 滚动：0.4–1.3 秒从 0→110 px，1.9–2.8 秒从 110→250 px，3.4–4.4 秒从 250→0（cubic ease-in-out）。
+//   - 页面最顶部是高度 22 px 的公告条（深蓝色），其下是高度 34 px 的页头（Logo、三个菜单项、按钮）。
+//   - 页头位置 = max(22 − 滚动量, 0)。公告条消失后，页头停在顶部（position: sticky; top: 0）。
+//   - 吸顶后的接下来 24 px 滚动中，页头下方的 12 px 阴影从不透明度 0→0.16。
+//   - 正文（照片、标题、三张卡片）沿页头下方正常滚动。
+// 适用场景: 用于长页面，让菜单和行动按钮始终触手可及。
+// 标签: sticky, sticky-header, fixed-header, position-sticky, navigation, header, scroll
+// 尺寸: 539x208 px · 循环: 4.8 s
+// 依赖: kit lp -> http://localhost:8000/api/v1/kit/lp.js
+// 动态示例: http://localhost:8000/#075
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 03
+// 03 追従ヘッダー（スクロールすると、ヘッダーが画面の上で止まってついてくる）
+CELLS[2] = (k, w, h, u) => {
+  frame(k);
+  const y = steps([[0.4, 0], [1.3, 110], [1.9, 110], [2.8, 250], [3.4, 250], [4.4, 0]], u);
+  const STRIP = 22;
+  view(k, () => {
+    k.save(); k.translate(0, -y);
+    pic(k, 24, 70, 214, 112, 0, 8);
+    txt(k, '新しい毎日を、', 262, 104, `800 22px ${JP}`, C.ink); bars(k, 262, 120, 210, 3); btn(k, 262, 160, 100, 26, '詳しく見る');
+    k.fillStyle = C.soft; k.fillRect(0, 212, VW, 240);
+    txt(k, '特長', VW / 2, 246, `800 18px ${JP}`, C.ink, 'center');
+    for (let i = 0; i < 3; i++) { const x = 34 + i * 152; k.fillStyle = '#fff'; rr(k, x, 262, 136, 120, 8); k.fill(); pic(k, x + 8, 270, 120, 58, i, 5); bars(k, x + 10, 340, 110, 3, C.faint, 6, 11); }
+    k.fillStyle = C.ink; k.fillRect(0, 0, VW, STRIP);
+    txt(k, '期間限定キャンペーン実施中', VW / 2, STRIP / 2 + 0.5, `600 11px ${JP}`, '#fff', 'center', 'middle');
+    k.restore();
+    const hy = Math.max(STRIP - y, 0), sh = clamp((y - STRIP) / 24);
+    if (sh > 0) { const g = k.createLinearGradient(0, hy + 34, 0, hy + 46); g.addColorStop(0, `rgba(28,35,51,${0.16 * sh})`); g.addColorStop(1, 'rgba(28,35,51,0)'); k.fillStyle = g; k.fillRect(0, hy + 34, VW, 12); }
+    header(k, hy);
+    sbar(k, y / 250, 0.42);
+  });
+};

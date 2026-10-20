@@ -1,0 +1,38 @@
+// Motion Prompt #005 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#005
+//
+// 遮罩揭示 / Mask reveal
+// 分类: motion (动态图形动效) · element 05 · 类别: 入场与文字
+// 画面内容: 以一条线为界，标题从看不见的框后面升起。
+// 实现规格:
+//   - 每 2.35 秒一次。分隔线（珊瑚色，380 × 6，y=124）：0.1–0.5 秒从中央向左右延展（easeInOut 三次方）；2.05–2.3 秒收缩消失。
+//   - 上方文字（粗体 98px，白色）：裁切为线以上区域（y=8–119），从下方 120px 移到定位。0.35–1.0 秒，easeOut（五次方）。
+//   - 下方文字（32px，黄色）：裁切为线以下区域（y=129–181），从上方 60px 移到定位。0.55–1.15 秒，easeOut（五次方）。
+//   - 退场：上方文字 1.7–2.05 秒向上移动 150px（backIn s=1.2，先略微下沉）；下方文字 1.75–2.05 秒向下移动 70px（easeIn 三次方）。
+//   - 不改变文字透明度，只是移出裁切区域后看不见。
+// 适用场景: 需要让标题或小标题以沉稳干净的方式出现时使用。
+// 标签: mask, reveal, clip, wipe, title, text, slide-up, headline
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#005
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 05
+// 05 マスクリビール（見えない枠＝線の向こうから、見出しがせり上がる）
+CELLS[4] = (k, w, h, u) => {
+  stage(k);
+  const T = CYC / 2, lu = mod(u, T), X = w / 2, LY = 124;
+  const lg = eIO(P(lu, 0.1, 0.5)) * (1 - eIO(P(lu, 2.05, 2.3)));
+  // 上の段：線の下から上へ
+  const up = (1 - eOut5(P(lu, 0.35, 1.0))) * 120 + backIn(P(lu, 1.7, 2.05), 1.2) * -150;
+  k.save(); k.beginPath(); k.rect(0, 8, w, LY - 8 - 5); k.clip();
+  txt(k, 'Hello!', X, LY - 14 + up, `800 98px ${DISP}`, '#fff', 'center', 'alphabetic', '1px');
+  k.restore();
+  // 下の段：線の上から下へ
+  const dn = (1 - eOut5(P(lu, 0.55, 1.15))) * -60 + eIn(P(lu, 1.75, 2.05)) * 70;
+  k.save(); k.beginPath(); k.rect(0, LY + 5, w, 52); k.clip();
+  txt(k, 'はじめまして', X, LY + 44 + dn, `700 32px ${JP}`, C.yel, 'center', 'alphabetic', '6px');
+  k.restore();
+  if (lg > 0.005) { k.fillStyle = C.coral; rr(k, X - 190 * lg, LY - 3, 380 * lg, 6, 3); k.fill(); }
+};

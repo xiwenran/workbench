@@ -845,7 +845,7 @@ export function App() {
             onClick={() => setActiveModule("skills")}
           >
             <ModuleIcon kind="skills" />
-            <span className="nav-rail__group-label">技能管理</span>
+            <span className="nav-rail__group-label">第三方技能</span>
           </button>
 
           <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
@@ -924,7 +924,7 @@ export function App() {
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
         {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa"].includes(activeModule) ? "none" : undefined }}>
-          {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} onChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
+          {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
           {activeModule === "knowledge" && <KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => setKnowledgeDialog("capture")} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
@@ -987,7 +987,7 @@ export function App() {
           {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
-              onOpenSkills={() => setActiveModule("skills")}
+              onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)}
               initialIntegration={integrationSettingsRequested}
               initialKnowledge={knowledgeSettingsRequested}
               onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}

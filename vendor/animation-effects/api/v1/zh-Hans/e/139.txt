@@ -1,0 +1,50 @@
+// Motion Prompt #139 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#139
+//
+// 立方体转场 / Cube transition
+// 分类: motion2 (动态图形动效 第2辑) · element 19 · 类别: 转场与高光
+// 画面内容: 像立方体转动一样，前一面转离，下一面转入。
+// 实现规格:
+//   - 面 A（珊瑚色底上的「A」）和面 B（薄荷绿底上的「B」），各 250×146。各 2.35 秒，A→B→A。
+//   - 0.45–1.6 秒（1.15 秒）内旋转 0→90°，easeInOut（三次方）。旋转轴为穿过立方体中心的竖直线（深度与面宽相同，为 250）。
+//   - 透视：到相机的距离 820px。把面分成宽 2px 的纵向细条，按各条的透视倍率确定高度和位置后绘制。
+//   - 转离的面最多变暗 55%（0.55·sinφ），转入的面从 55% 暗度开始变亮（0.55·cosφ）。地面阴影宽度跟随可见宽度。
+// 适用场景: 用于依次展示商品、方案或画面。想表现立体感，并横向排列展示多个对象时。
+// 标签: cube, cube-transition, 3d, rotate, transition, perspective
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#139
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 19
+// 19 キューブ（立方体が回るように、前の面が奥へ倒れて次の面が現れる）
+const CFW = 250, CFH = 146, CF = [mkCanvas(CFW, CFH), mkCanvas(CFW, CFH)];
+function cubeFace(i) {
+  const g = CF[i].getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, CFW, CFH);
+  g.fillStyle = i ? C.mint : C.coral; g.fillRect(0, 0, CFW, CFH);
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 4; g.strokeRect(12, 12, CFW - 24, CFH - 24);
+  txt(g, i ? 'B' : 'A', 78, CFH / 2 + 4, `800 104px ${DISP}`, i ? C.navy : '#fff', 'center', 'middle');
+  g.fillStyle = i ? C.navy : '#fff'; g.globalAlpha = 0.8; rr(g, 140, 46, 78, 14, 7); g.fill(); g.globalAlpha = 0.45; rr(g, 140, 72, 60, 12, 6); g.fill(); rr(g, 140, 94, 70, 12, 6); g.fill(); g.globalAlpha = 1;
+  return CF[i];
+}
+CELLS[18] = abCell((k, w, h, u, a, b) => {
+  stage(k);
+  const phi = (Math.PI / 2) * eIO(P(u, TA - 0.05, TB + 0.1)), c = Math.cos(phi), s = Math.sin(phi), HW = CFW / 2, D = 820, X = w / 2, Y = h / 2 - 4;
+  const rot = (x, z) => [x * c - z * s, x * s + z * c];
+  const FL = rot(-HW, HW), FR = rot(HW, HW), BR = rot(HW, -HW);
+  const pj = p => { const f = D / (D - (p[1] - HW)); return [X + p[0] * f, f]; };
+  k.fillStyle = 'rgba(0,0,0,.3)'; k.beginPath(); k.ellipse(X, h - 16, HW * (c + s) * 0.95, 7, 0, 0, 7); k.fill();
+  const face = (img, P0, P1, shade) => {
+    const A0 = pj(P0), A1 = pj(P1); if (A1[0] - A0[0] < 1) return;
+    const STEP = 2;
+    for (let sx = 0; sx < CFW; sx += STEP) {
+      const t0 = sx / CFW, t1 = Math.min(1, (sx + STEP) / CFW);
+      const q0 = pj([lerp(P0[0], P1[0], t0), lerp(P0[1], P1[1], t0)]), q1 = pj([lerp(P0[0], P1[0], t1), lerp(P0[1], P1[1], t1)]);
+      const hh = CFH * q0[1]; k.drawImage(img, sx, 0, STEP, CFH, q0[0], Y - hh / 2, q1[0] - q0[0] + 0.7, hh);
+    }
+    if (shade > 0.01) { k.fillStyle = `rgba(8,14,40,${shade})`; k.beginPath(); k.moveTo(A0[0], Y - CFH * A0[1] / 2); k.lineTo(A1[0], Y - CFH * A1[1] / 2); k.lineTo(A1[0], Y + CFH * A1[1] / 2); k.lineTo(A0[0], Y + CFH * A0[1] / 2); k.closePath(); k.fill(); }
+  };
+  face(cubeFace(a), FL, FR, 0.55 * s);
+  face(cubeFace(b), FR, BR, 0.55 * c);
+});

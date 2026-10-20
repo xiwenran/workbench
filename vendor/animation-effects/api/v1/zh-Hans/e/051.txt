@@ -1,0 +1,39 @@
+// Motion Prompt #051 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#051
+//
+// 底部弹层 / Bottom sheet
+// 分类: ui (UI 组件名称) · element 03 · 类别: 打开与浮层
+// 画面内容: 手指点击「查看详情」后，面板从底部升起；向下拖动顶部把手即可关闭。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。手指（半径 17 的半透明圆形＋白色描边）在 1.0 秒按下底部中央的「查看详情」（170×36 的蓝色圆角按钮）
+//   - 打开量：1.05～1.45 秒以 easeOutCubic 从 0→1。全卡片覆盖 rgba(18,20,28) 遮罩，不透明度为 0.36×a
+//   - 弹层：白色、高 136、顶部圆角 18。上边缘 y = 191 − 136×a。阴影 blur 22、向上偏移 4。顶部中央有把手 52×6
+//   - 弹层内：粗线标题栏，以及带图标（26×26）的两行内容
+//   - 关闭：手指在 2.75 秒落到把手 (271, 68)，3.0～3.6 秒向下拖。a 乘以 (1 − easeInOutCubic(3.0～3.6 秒))，弹层随手指一起向下消失
+// 适用场景: 在手机上需要保留当前画面、同时展示详情或选项时。
+// 标签: bottom-sheet, sheet, modal-sheet, mobile, slide-up, drag-to-dismiss, panel
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#051
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 03
+// 03 ボトムシート（Bottom sheet）
+CELLS[2] = ui((w, h, t) => {
+  pageLines(24, 16, 494); fillRR(24, 76, 239, 54, 8, C.block); fillRR(279, 76, 239, 54, 8, C.block);
+  fillRR(186, 144, 170, 36, 18, C.blue); text('詳細を見る', 271, 162, 15, '#fff', 600, 'center');
+  const open = eo(seg(t, 1.05, 1.45));
+  const drag = eio(seg(t, 3.0, 3.6));
+  const a = open * (1 - drag);
+  if (open > 0 && a > 0.001) {
+    X.fillStyle = `rgba(18,20,28,${.36 * a})`; X.fillRect(0, 0, w, h);
+    const sh = 136, sy = h - sh * a;
+    shadowed(() => { rr(0, sy, w, sh + 20, 18); X.fillStyle = '#fff'; X.fill(); }, 22, -4, .2);
+    fillRR(w / 2 - 26, sy + 10, 52, 6, 3, C.line2);
+    bar(28, sy + 30, 160, C.ink, 11);
+    for (let i = 0; i < 2; i++) { const y = sy + 56 + i * 36; fillRR(28, y, 26, 26, 6, i ? C.mb : C.blue); bar(66, y + 4, 220, C.line); bar(66, y + 17, 140, C.line, 7); }
+  }
+  const sy = h - 136 * a;
+  finger([[.3, 271, 162], [1.6, 271, 162], [2.75, w / 2, h - 136 + 13], [3.0, w / 2, h - 136 + 13], [3.6, w / 2, h + 10]], [1.0, 3.0], t, (t > .6 && t < 1.6) || (t > 2.75 && t < 3.6));
+});

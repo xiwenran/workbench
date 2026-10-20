@@ -1,0 +1,28 @@
+// Motion Prompt #114 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#114
+//
+// 低调 / Low-key
+// 分类: photo (照片质感、光线与风格) · element 18 · 类别: 色调与风格
+// 画面内容: 画面大部分沉入黑暗，太阳也熄灭；只有从侧面受光的半身像右缘仍然发亮。直方图的峰移向左端。
+// 实现规格:
+//   - 场景③：左侧半身像（头部中心 x140, y82，半径28px），右侧山丘、房屋、树木与太阳（x432, y54，半径15px）。
+//   - 颜色：天空 #FAF9F7 → #2B2D33，山丘 → #313339、#36383E，地面 → #24252A，人物 → #25272E。太阳与光环变为与天空相同的颜色并消失。
+//   - 半身像右侧受光边缘保留，#FFC75A → #FFB547。
+//   - 直方图：峰中心 0.56 → 0.14，宽度 0.2 → 0.08。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于奢华、紧张或神秘感的画面。
+// 标签: low-key, low key, dark, black background, moody, dramatic, chiaroscuro
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#114
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 18
+// ローキー: 画面の大半が暗く沈み、横からの光が当たる縁だけが浮かぶ
+CELLS[17] = cell((k, u) => {
+  const a = env(u);
+  const LOW = Object.assign({}, DARK, { sun: DARK.sky, glow: DARK.sky, person: '#25272E', lit: '#FFB547' });
+  stageLand(k, pal(BASE, LOW, a));
+  histo(k, lerp(0.56, 0.14, a), lerp(0.2, 0.08, a));
+});

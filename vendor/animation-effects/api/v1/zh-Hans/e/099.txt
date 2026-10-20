@@ -1,0 +1,31 @@
+// Motion Prompt #099 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#099
+//
+// 剪影 / Silhouette
+// 分类: photo (照片质感、光线与风格) · element 03 · 类别: 光线与时段
+// 画面内容: 按明亮暮色天空曝光后，人物、建筑、路灯与树都变成没有细节的黑色形状，只有天空保持明亮。
+// 实现规格:
+//   - 场景①：地平线（y150）前一名半身人物（头部中心 x270, y78，半径29px，无面部和头发）。
+//   - 天空：#FAF9F7 → 顶部 #FFEDC4，地平线附近带状区域（y92～150）#FFCF73。
+//   - 除天空外的所有形状均为 #2A2D36，远山为 #4A4546；人物为 #22252D。
+//   - 太阳：半径20px，位于 x404，从 y60 沉至 y128，被山丘遮住一半。
+//   - 右上角读数：±0.0 EV → −2.0 EV。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 当画面靠形体与姿态传达印象时，适合逆着夕阳或明亮窗户拍摄。
+// 标签: silhouette, backlit, sunset, contre-jour, black shape, underexposed
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#099
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 03
+// シルエット: 露出を明るい空に合わせると、人物も建物も木も黒い形だけになる
+CELLS[2] = cell((k, u) => {
+  const a = env(u), INK = '#2A2D36';
+  const SILH = mapPal(BASE, () => INK);
+  Object.assign(SILH, { sky: '#FFEDC4', sky2: '#FFCF73', far: '#4A4546', sun: BASE.sun, glow: BASE.glow });
+  stagePortrait(k, pal(BASE, SILH, a), { sun: [404, lerp(60, 128, a), 20, a] });
+  bust(k, PX, PY, PR, mixc(BASE.person, '#22252D', a));
+  hud(k, `${(-2 * a).toFixed(1).replace('-0.0', '±0.0')} EV`);
+});

@@ -1,0 +1,38 @@
+// Motion Prompt #094 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#094
+//
+// 跑马灯 / Marquee
+// 分类: lp (落地页与网页动效) · element 22 · 类别: 加载、导航与氛围循环
+// 画面内容: 在深蓝色横幅中，大号英文服务名称与朱色圆点无缝地向左持续滚动。
+// 实现规格:
+//   - 横幅：高 58，深蓝色，铺满视口宽度。文字：30 px，粗体，字距 1 px，白色。
+//   - 一组为四个词（WEB DESIGN / BRANDING / MOTION / UI/UX），词间距 64 px，每个间隔正中有一个朱色圆点（半径 6）。
+//   - 每个周期（4.8 秒）以匀速向左移动一组词的距离（此环境中约 881 px）。测量一组词的宽度并按该宽度循环偏移，因此没有可见接缝。
+//   - 重复排列该组内容，直到填满视口宽度。
+// 适用场景: 用于有活力地展示服务名称、客户 Logo 或标语。
+// 标签: marquee, ticker, infinite-loop, scrolling-text, logo-strip, band, loop
+// 尺寸: 539x208 px · 循环: 4.8 s
+// 依赖: kit lp -> http://localhost:8000/api/v1/kit/lp.js
+// 动态示例: http://localhost:8000/#094
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 22
+// 22 マーキー（文字の帯が、途切れずに横へ流れ続ける）
+CELLS[21] = (k, w, h, u) => {
+  frame(k);
+  const WORDS = ['WEB DESIGN', 'BRANDING', 'MOTION', 'UI/UX'], F = `800 30px ${EN}`, GAPW = 64;
+  view(k, () => {
+    bars(k, 34, 20, 180, 1, C.ink, 10); bars(k, 34, 38, 300, 1);
+    k.fillStyle = C.ink; k.fillRect(0, 58, VW, 58);
+    k.font = F; k.letterSpacing = '1px'; const ws = WORDS.map(s => k.measureText(s).width); k.letterSpacing = '0px';
+    const unit = ws.reduce((a, b) => a + b + GAPW, 0);
+    let x = -mod(u / CYC, 1) * unit;                 // 1周期で1組ぶん左へ
+    for (let rep = 0; x < VW; rep++) WORDS.forEach((s, i) => {
+      txt(k, s, x, 88, F, '#fff', 'left', 'middle', '1px');
+      k.fillStyle = C.acc; k.beginPath(); k.arc(x + ws[i] + GAPW / 2, 88, 6, 0, 7); k.fill();
+      x += ws[i] + GAPW;
+    });
+    for (let i = 0; i < 3; i++) { k.fillStyle = C.soft; rr(k, 34 + i * 152, 130, 136, 30, 6); k.fill(); bars(k, 46 + i * 152, 142, 90, 1, C.faint); }
+  });
+};

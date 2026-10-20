@@ -42,7 +42,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor", "rongjing"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
@@ -70,6 +70,10 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   }
   await walk(external);
   for (const prefix of externalRuntimeRoots) if (!externalEntries.some((file) => file.startsWith(prefix + "/"))) throw new Error(`外置资源缺项：${prefix}`);
+  const animationRoot = path.join(external, "animation-effects");
+  const animationSkill = await fs.readFile(path.join(animationRoot, "SKILL.md"), "utf8");
+  const animationCatalog = JSON.parse(await fs.readFile(path.join(animationRoot, "api/v1/catalog.json"), "utf8"));
+  if (!animationSkill.startsWith("---\nname: animation-effects\n") || animationCatalog.count !== 144 || animationCatalog.elements?.length !== 144) throw new Error("动画效果 Skill 或中文词库不完整");
   await verifyCodexResources(path.join(external, "vendor/codex", info.codexTarget), manifest.targets[info.codexTarget]);
   const fuseWire = await getCurrentFuseWire(appPath);
   for (const [key, expected] of Object.entries(protectedFuses)) {

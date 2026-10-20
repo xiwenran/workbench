@@ -1,0 +1,35 @@
+// Motion Prompt #018 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#018
+//
+// 形状转场 / Shape transition
+// 分类: motion (动态图形动效) · element 18 · 类别: 转场与高光
+// 画面内容: 彩色条带扫过并遮住画面，条带离开时已经是下一场景。
+// 实现规格:
+//   - 白天 → 夜晚 → 白天，各 2.35 秒。4 条横向长条（高 52；蓝、珊瑚、黄、薄荷绿）。长条两端为 80px 斜切。
+//   - 覆盖：0.38–1.0 秒。每条的前端从画面一侧推进到另一侧。每条依次延迟该段的 14%，单条用时为该段的 58%，easeInOut（三次方）。
+//   - 1.0 秒（完全覆盖的瞬间）把下层画面替换为下一画面。
+//   - 揭开：1.12–1.75 秒。每条的后端以相同延迟和曲线跟上，露出下一画面。
+//   - 方向：白天→夜晚从左到右，夜晚→白天左右镜像。
+// 适用场景: 需要用品牌色形状切换场景时使用：章节分隔、话题转换。
+// 标签: shape-transition, transition, wipe, bands, stripes, cover, scene-change
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#018
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 18
+// 18 シェイプトランジション（色のついた帯が画面を覆い隠し、抜けると次の画面になっている）
+CELLS[17] = abCell((k, w, h, u, a, b) => {
+  const p1 = P(u, TA - 0.12, TA + 0.5), p2 = P(u, TA + 0.62, TA + 1.25), N = 4, sk = 80;
+  SCR[p1 >= 1 ? b : a](k, w, h);
+  const cols = [C.blue, C.coral, C.yel, C.mint];
+  for (let i = 0; i < N; i++) {
+    const d = i * 0.14, e1 = eIO(clamp((p1 - d) / (1 - 0.42))), e2 = eIO(clamp((p2 - d) / (1 - 0.42)));
+    if (e1 <= 0 || e2 >= 1) continue;
+    const bh = h / N + 1, y = i * h / N, span = w + sk + 20, dir = a === 0 ? 1 : -1;
+    let xa = -sk - 10 + e2 * span, xb = -sk - 10 + e1 * span;
+    k.save(); if (dir < 0) { k.translate(w, 0); k.scale(-1, 1); }
+    k.fillStyle = cols[i]; k.beginPath(); k.moveTo(xa + sk, y); k.lineTo(xb + sk, y); k.lineTo(xb, y + bh); k.lineTo(xa, y + bh); k.closePath(); k.fill(); k.restore();
+  }
+});

@@ -1,0 +1,31 @@
+// Motion Prompt #017 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#017
+//
+// 遮罩转场 / Mask transition
+// 分类: motion (动态图形动效) · element 17 · 类别: 转场与高光
+// 画面内容: 圆形或星形的“窗口”扩大，里面露出下一画面。
+// 实现规格:
+//   - 白天画面 → 夜晚画面 → 白天画面，各 2.35 秒。每段在 0.45–1.6 秒（1.15 秒）内切换，easeInOut（三次方）。
+//   - 在当前画面之上，叠加以形状裁切的下一画面。形状扩大到覆盖整个画面即完成。
+//   - 白天→夜晚：圆形。从太阳中心（112, 104）开始，半径 0→470。
+//   - 夜晚→白天：五角星。从月亮中心（427, 104）开始，外半径 0→1150，同时旋转 1.2rad（约 69°）。
+//   - 扩张期间，形状边缘带白色描边（线宽 7）。
+// 适用场景: 需要以画面中的物体（太阳、Logo、按钮）为起点切换场景时使用。
+// 标签: mask, transition, iris, wipe, shape-wipe, reveal, scene-change
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#017
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 17
+// 17 マスクトランジション（丸や星の形の「窓」が広がり、その中に次の画面が見える）
+CELLS[16] = abCell((k, w, h, u, a, b) => {
+  const p = eIO(P(u, TA - 0.05, TB + 0.1));
+  SCR[a](k, w, h);
+  if (p > 0) {
+    const c = a === 0 ? SUN : MOON, shape = () => { if (a === 0) { k.beginPath(); k.arc(c[0], c[1], lerp(0, 470, p), 0, 7); } else star(k, c[0], c[1], lerp(0, 1150, p), p * 1.2, 0.5); };
+    k.save(); shape(); k.clip(); SCR[b](k, w, h); k.restore();
+    if (p < 1) { k.strokeStyle = '#fff'; k.lineWidth = 7; k.lineJoin = 'round'; shape(); k.stroke(); }
+  }
+});

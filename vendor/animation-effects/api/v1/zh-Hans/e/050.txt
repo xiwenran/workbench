@@ -1,0 +1,35 @@
+// Motion Prompt #050 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#050
+//
+// 抽屉 / Drawer (Off-canvas)
+// 分类: ui (UI 组件名称) · element 02 · 类别: 打开与浮层
+// 画面内容: 点击「菜单」后，一块纵向面板从左侧滑出；点击面板外侧即可收回。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。光标在 1.0 秒点击左上角的「菜单」按钮（110×34）
+//   - 打开量 a：1.0～1.38 秒以 easeOutCubic 从 0→1。全卡片覆盖 rgba(18,20,28) 遮罩，不透明度为 0.36×a
+//   - 面板：白色、宽 210、与卡片等高。x = −210 + 210×a，从左侧边缘滑出。阴影 blur 22、强度 0.25
+//   - 面板内：上方为圆形头像（半径 14）和姓名，下方为四行菜单，行距 32px。第一行以浅蓝底色标示为选中
+//   - 关闭：光标在 3.3 秒点击面板外 (420, 120)。a 乘以 (1 − easeInOutCubic(3.3～3.65 秒))，面板向左收回
+// 适用场景: 需要把占空间的导航或筛选条件藏在侧边、按需展开时，尤其适合手机端。
+// 标签: drawer, off-canvas, offcanvas, side-menu, navigation-drawer, sheet, sidebar, slide-in
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#050
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 02
+// 02 ドロワー（Drawer (Off-canvas)）
+CELLS[1] = ui((w, h, t) => {
+  strokeRR(24, 14, 110, 34, 8, C.line2, 1.5); text('メニュー', 79, 31, 15, '#555', 600, 'center');
+  bar(160, 26, 140, C.line2, 11); pageLines(24, 70, 494); fillRR(24, 138, 494, 42, 8, C.block);
+  const a = eo(seg(t, 1.0, 1.38)) * (1 - eio(seg(t, 3.3, 3.65)));
+  if (a > 0) {
+    X.fillStyle = `rgba(18,20,28,${.36 * a})`; X.fillRect(0, 0, w, h);
+    const pw = 210, px = -pw + pw * a;
+    shadowed(() => { X.fillStyle = '#fff'; X.fillRect(px, 0, pw, h); }, 22, 0, .25);
+    circle(px + 34, 32, 14, C.mb); bar(px + 58, 27, 100, C.line2, 10);
+    for (let i = 0; i < 4; i++) { const y = 62 + i * 32; if (i === 0) fillRR(px + 12, y - 2, pw - 24, 28, 6, C.lb); fillRR(px + 22, y + 5, 14, 14, 3, i === 0 ? C.blue : C.line2); bar(px + 46, y + 7, 90 + (i % 2) * 30, i === 0 ? C.sb : C.line); }
+  }
+  pointer([[.3, w + 30, h + 30], [.95, 70, 34], [1.6, 70, 34], [3.0, 420, 120], [3.6, 420, 120], [4.2, w + 30, h + 30]], [1.0, 3.3], t);
+});

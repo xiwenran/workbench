@@ -1,0 +1,43 @@
+// Motion Prompt #109 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#109
+//
+// 镜头光晕 / Lens flare
+// 分类: photo (照片质感、光线与风格) · element 13 · 类别: 镜头与相机效果
+// 画面内容: 太阳从建筑后露向天空，周围出现光芒；从太阳穿过画面中心到对侧，一列光点、六边形与圆环排成一线。
+// 实现规格:
+//   - 场景②：街角。后方有建筑列、树木与路灯（x114, 292, 494），道路位于 y132～162，人物站在左前方（脚底 x176, y200，身高124px）。
+//   - 太阳：半径13px，从建筑后方（x428, y74）移至开阔天空（x474, y30）。
+//   - 光芒：8条，从距太阳中心17px处延伸至26px或44px处，交替排列（长9px和27px；琥珀色，1.6px，75%）。
+//   - 光斑：沿太阳穿过画面中心的直线，在 t = 0.45、0.8、1.15、1.45、1.75、2.0 处（t=1 为画面中心），依次为半径7px圆、13px六边形、5px圆、22px六边形、9px圆、30px圆环（线宽3px）。
+//   - 颜色为琥珀色 #FFC75A 和 #FFE3A3，不透明度 40～70% × 效果量。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于添加阳光眩光、夏日气息或电影感光线。
+// 标签: lens flare, flare, ghosting, sun flare, starburst, cinematic
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#109
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 13
+// レンズフレア: 建物の陰から太陽が出ると、画面の中心をはさんで反対側へ光の玉が並ぶ
+CELLS[12] = cell((k, u) => {
+  const a = env(u), sx = lerp(428, 474, a), sy = lerp(74, 30, a);
+  stageStreet(k, BASE, { sun: [sx, sy, 13, 1] });
+  const cx = CW / 2, cy = CH / 2, dx = cx - sx, dy = cy - sy;
+  k.save();
+  // 太陽の光の筋
+  k.globalAlpha = 0.75 * a; k.strokeStyle = BASE.lit; k.lineWidth = 1.6; k.lineCap = 'round';
+  for (let i = 0; i < 8; i++) { const t = i / 8 * TAU + 0.2, L = i % 2 ? 26 : 44; k.beginPath(); k.moveTo(sx + Math.cos(t) * 17, sy + Math.sin(t) * 17); k.lineTo(sx + Math.cos(t) * L, sy + Math.sin(t) * L); k.stroke(); }
+  // 光の玉: 太陽から中心を通る線の上（t = 0.45〜2.0）
+  const G = [[0.45, 7, 'c', 0.6], [0.8, 13, 'h', 0.55], [1.15, 5, 'c', 0.7], [1.45, 22, 'h', 0.4], [1.75, 9, 'c', 0.55], [2.0, 30, 'r', 0.55]];
+  for (const [t, r, kind, al] of G) {
+    const x = sx + dx * t, y = sy + dy * t;
+    k.globalAlpha = al * a;
+    if (kind === 'r') { k.strokeStyle = BASE.lit; k.lineWidth = 3; k.beginPath(); k.arc(x, y, r, 0, TAU); k.stroke(); continue; }
+    k.fillStyle = kind === 'h' ? BASE.glow : BASE.lit; k.beginPath();
+    if (kind === 'h') for (let i = 0; i < 6; i++) { const t2 = i / 6 * TAU; k.lineTo(x + Math.cos(t2) * r, y + Math.sin(t2) * r); } else k.arc(x, y, r, 0, TAU);
+    k.closePath(); k.fill();
+  }
+  k.restore();
+});

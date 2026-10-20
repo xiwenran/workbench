@@ -1,0 +1,37 @@
+// Motion Prompt #131 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#131
+//
+// 路径文字 / Text on a path
+// 分类: motion2 (动态图形动效 第2辑) · element 11 · 类别: 文字与图形
+// 画面内容: 一行文字沿波浪线流动，每个字母都随路径转向。
+// 实现规格:
+//   - 路径：y = 118 + 42·sin(2πx÷330 + 0.6)，x = −70～609。在下方 6px 处显示为深蓝色虚线（14/10、线宽 5）。
+//   - 重复排列「ALONG THE LINE • 」（42px、粗体、字距 2px）。逐字符放在路径上的弧长位置，并旋转到路径方向。
+//   - 每 4.7 秒沿路径前进相当于一遍字符串的长度（使循环衔接）。
+//   - 字符为白色，「•」为黄色。
+// 适用场景: 用于 Logo 周围、道路或河流、波浪之上等需要让文字沿形状流动的场景，也用于循环文字带。
+// 标签: text-on-path, path-text, curved-text, text, marquee, wave, scroll
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#131
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 11
+// 11 テキストオンパス（文字列が、波打つ線に沿って流れていく）
+const TOP = (() => { const pts = []; for (let x = -70; x <= CW + 70; x += 4) pts.push([x, 118 + 42 * Math.sin(x * 2 * Math.PI / 330 + 0.6)]); return { pts, cum: pathLen(pts) }; })();
+CELLS[10] = (k, w, h, u) => {
+  stage(k);
+  k.save(); k.setLineDash([14, 10]); k.strokeStyle = C.navy3; k.lineWidth = 5; k.lineCap = 'round'; k.beginPath(); TOP.pts.forEach((p, i) => i ? k.lineTo(p[0], p[1] + 6) : k.moveTo(p[0], p[1] + 6)); k.stroke(); k.restore();
+  const f = `800 42px ${DISP}`, S = 'ALONG THE LINE • '; k.font = f;
+  const ws = [...S].map(ch => k.measureText(ch).width + 2), run = ws.reduce((a, b) => a + b, 0), L = TOP.cum[TOP.cum.length - 1], shift = (u / CYC) * run;
+  for (let r = -2; r * run + shift < L; r++) {
+    let s = r * run + shift;
+    [...S].forEach((ch, j) => {
+      const c = s + ws[j] / 2; s += ws[j];
+      if (c < 0 || c > L || ch === ' ') return;
+      const p = ptAt(TOP.pts, TOP.cum, c / L);
+      k.save(); k.translate(p[0], p[1]); k.rotate(p[2]); txt(k, ch, 0, 0, f, ch === '•' ? C.yel : '#fff', 'center', 'alphabetic'); k.restore();
+    });
+  }
+};

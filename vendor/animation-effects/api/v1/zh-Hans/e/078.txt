@@ -1,0 +1,39 @@
+// Motion Prompt #078 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#078
+//
+// 滚动吸附 / Scroll snap
+// 分类: lp (落地页与网页动效) · element 06 · 类别: 滚动动效
+// 画面内容: 轻轻滚动一下后，页面会自动补完剩余距离，直到下一区块的顶部与视口顶部对齐。
+// 实现规格:
+//   - 每个区块的高度等于视口高度（168 px）。第一个为浅蓝色，第二个为深蓝色。
+//   - 每 2.4 秒吸附一次。0.45–0.85 秒时，用户仅滚动 34 px（cubic ease-out）。
+//   - 0.9–1.5 秒时，页面自动补上剩余的 134 px，对齐下一区块的顶部（cubic ease-out）。
+//   - 接下来的 2.4 秒反向重复同样动作，回到第一个区块（scroll-snap-type: y mandatory 的行为）。
+// 适用场景: 用于需要一屏一屏阅读、像幻灯片一样的落地页。
+// 标签: scroll-snap, snap, full-page, sections, css, mandatory, scroll
+// 尺寸: 539x208 px · 循环: 4.8 s
+// 依赖: kit lp -> http://localhost:8000/api/v1/kit/lp.js
+// 动态示例: http://localhost:8000/#078
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 06
+// 06 スクロールスナップ（少しスクロールすると、次のセクションの頭までピタッと送られる）
+CELLS[5] = (k, w, h, u) => {
+  frame(k);
+  const T = CYC / 2, lu = mod(u, T), dir = u < T ? 1 : -1, from = u < T ? 0 : VH, DRIFT = 34;
+  const y = from + dir * (DRIFT * eOut(P(lu, 0.45, 0.85)) + (VH - DRIFT) * eOut(P(lu, 0.9, 1.5)));
+  view(k, () => {
+    k.save(); k.translate(0, -y);
+    for (let i = 0; i < 2; i++) {
+      const y0 = i * VH, dark = i === 1;
+      k.fillStyle = dark ? C.ink : C.blueL; k.fillRect(0, y0, VW, VH);
+      txt(k, '0' + (i + 1), 34, y0 + 70, `800 46px ${EN}`, C.acc);
+      txt(k, dark ? '使ってみる' : '知ってもらう', 34, y0 + 102, `800 18px ${JP}`, dark ? '#fff' : C.ink);
+      bars(k, 34, y0 + 118, 170, 2, dark ? 'rgba(255,255,255,.3)' : '#C3CDEA');
+      pic(k, 262, y0 + 24, 220, 120, dark ? 2 : 0, 8);
+    }
+    k.restore();
+    sbar(k, y / VH, 0.5);
+  });
+};

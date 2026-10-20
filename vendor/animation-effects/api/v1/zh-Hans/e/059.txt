@@ -1,0 +1,32 @@
+// Motion Prompt #059 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#059
+//
+// 开关 / Toggle switch
+// 分类: ui (UI 组件名称) · element 11 · 类别: 选择与切换
+// 画面内容: 将三行设置中前两行的开关依次打开，然后再关闭。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。三行设置（间距 60px・带分隔线）。右端 x 450 处有 64×34・圆角 17 的轨道和白色滑块（半径 13・带阴影）
+//   - 光标点击：第一行开启 1.0 秒，第二行开启 1.8 秒，第一行关闭 3.0 秒，第二行关闭 3.6 秒。第三行保持关闭
+//   - 每次切换为 0.2 秒・easeOutCubic。滑块移动 30px（17→47）
+//   - 轨道颜色依据切换进度，从灰色 #d9d7d5 过渡到蓝色 #1f5ae8
+// 适用场景: 在设置界面中，排列立即生效、只有开与关两种状态的选项时。
+// 标签: toggle, switch, toggle-switch, on-off, boolean, settings
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#059
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 11
+// 11 トグルスイッチ（Toggle switch）
+CELLS[10] = ui((w, h, t) => {
+  const st = [eo(seg(t, 1.0, 1.2)) * (1 - eo(seg(t, 3.0, 3.2))), eo(seg(t, 1.8, 2.0)) * (1 - eo(seg(t, 3.6, 3.8))), 0];
+  for (let i = 0; i < 3; i++) {
+    const y = 14 + i * 60; bar(24, y + 10, [170, 140, 190][i], C.line2, 11); bar(24, y + 30, [260, 220, 240][i], C.line, 8);
+    if (i < 2) { X.fillStyle = C.line; X.fillRect(24, y + 52, 494, 1.5); }
+    const k = st[i], tx = 450, ty = y + 10;
+    fillRR(tx, ty, 64, 34, 17, k > .5 ? C.blue : '#d9d7d5'); if (k > 0 && k < 1) { X.globalAlpha = k; fillRR(tx, ty, 64, 34, 17, C.blue); X.globalAlpha = 1; }
+    shadowed(() => circle(tx + 17 + 30 * k, ty + 17, 13, '#fff'), 4, 1, .25);
+  }
+  pointer([[.3, w + 30, h + 30], [.95, 486, 30], [1.35, 486, 30], [1.75, 486, 90], [2.5, 486, 90], [2.95, 486, 30], [3.25, 486, 30], [3.55, 486, 90], [3.85, 486, 90], [4.3, w + 30, h + 30]], [1.0, 1.8, 3.0, 3.6], t);
+});

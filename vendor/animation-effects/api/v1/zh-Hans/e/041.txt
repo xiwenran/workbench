@@ -1,0 +1,31 @@
+// Motion Prompt #041 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#041
+//
+// 跳切 / Jump cut
+// 分类: camera (运镜与转场) · element 17 · 类别: 转场
+// 画面内容: 摄影机位置与景别保持不变，只有人物的位置和时间跳变；这是在同一个场景内省略时间的剪法。
+// 实现规格:
+//   - 连接：无特效硬切（0 帧）。5 个镜头各 0.94 秒（4.7 秒 ÷ 5）
+//   - 摄影机：所有镜头位置与景别完全相同（高度 1.4 m，正前方）；背景一像素也不动
+//   - 变化内容：人物（前方 7 m）的横向位置依次跳到 -2.2 m → 1.4 m → -0.4 m → 2.4 m → 0.6 m；第 2、4 个镜头双臂上举
+//   - 每个镜头内人物不动（只靠位置与姿势差异表现跳变）
+//   - 右上角时钟：10:02 → 10:17 → 10:41 → 11:06 → 11:30，表示同一地点的时间被跳过
+//   - 第 5 个镜头也直接切回第 1 个
+// 适用场景: 用于压缩对话或工作中的停顿、提高节奏，或简短表示时间流逝。
+// 标签: jump cut, cut, time skip, same framing, vlog, ellipsis, edit
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#041
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 17
+// 17 ジャンプカット（同じ画角で人物の位置と時刻だけ飛ぶ）
+CELLS[16] = shot((k, w, h, u) => {
+  const shots = [[-2.2, 0], [1.4, 1], [-0.4, 0], [2.4, 1], [0.6, 0]];
+  const times = ['10:02', '10:17', '10:41', '11:06', '11:30'];
+  const i = Math.min(4, Math.floor(u / (CYC / 5)));
+  const [x, arm] = shots[i];
+  world(k, w, h, cam({ y: 1.4 }), { person: { x, z: 7, armUp: !!arm } });
+  return times[i];
+});

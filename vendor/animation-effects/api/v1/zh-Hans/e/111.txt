@@ -1,0 +1,32 @@
+// Motion Prompt #111 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#111
+//
+// 色差 / Chromatic aberration
+// 分类: photo (照片质感、光线与风格) · element 15 · 类别: 镜头与相机效果
+// 画面内容: 街景被拆成红、绿、蓝三份，以略有差异的尺寸重新叠合；人物、建筑和路灯边缘出现红与青色边，越靠画面两侧越明显。
+// 实现规格:
+//   - 场景②：街角。后方有建筑列、树木与路灯（x114, 292, 494），道路位于 y132～162，人物站在左前方（脚底 x176, y200，身高124px）。
+//   - 拆分：将画面分别乘以红 #FF0000、绿 #00FF00、蓝 #0000FF 得到三份，再在黑底上以加色方式叠合。
+//   - 缩放（相对画面中心）：红 1 + 2s，绿 1 + s，蓝 1；s = 0 → 0.02。
+//   - 偏移：画面左右边缘处红与蓝相距约11px，中心为0。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于添加旧镜头、VHS 或故障般的轻微失真质感。
+// 标签: chromatic aberration, color fringing, rgb split, lens aberration, fringe, glitch
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#111
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 15
+// 色収差: 赤・緑・青を少しずつ違う大きさで重ね、画面の端ほど縁に赤と青のずれが出る
+CELLS[14] = cell((k, u) => {
+  const a = env(u), s = 0.02 * a, cx = CW / 2, cy = CH / 2;
+  if (s < 0.0005) { stageStreet(k, BASE); return; }
+  const [S, ks] = layer('ca'); stageStreet(ks, BASE);
+  k.fillStyle = '#000000'; k.fillRect(0, 0, CW, CH);
+  for (const [col, sc] of [['#FF0000', 1 + 2 * s], ['#00FF00', 1 + s], ['#0000FF', 1]]) {
+    const [L, kl] = layer('ca-' + col); kl.drawImage(S, 0, 0); kl.globalCompositeOperation = 'multiply'; kl.fillStyle = col; kl.fillRect(0, 0, CW, CH); kl.globalCompositeOperation = 'source-over';
+    k.save(); k.globalCompositeOperation = 'lighter'; k.translate(cx, cy); k.scale(sc, sc); k.translate(-cx, -cy); k.drawImage(L, 0, 0); k.restore();
+  }
+});

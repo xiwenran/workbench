@@ -106,9 +106,12 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
+  pinnedSkill?: { name: string; path?: string };
+  insertTextRequest?: { requestId: string; text: string } | null;
+  composerPlaceholder?: string;
   workflow?: ConversationWorkflow;
   active?: boolean;
   openThreadRequest?: { requestId: string; threadId: string; cwd: string } | null;
@@ -253,6 +256,18 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [notice, setNotice] = useState("");
   const [skills, setSkills] = useState<NativeSkill[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<Array<{ name: string; path: string }>>([]);
+  const pinnedSkillMatch = pinnedSkill ? skills.filter((skill) => skill.name === pinnedSkill.name && (!pinnedSkill.path || skill.path === pinnedSkill.path) && skill.enabled !== false) : [];
+  const pinnedSkillAvailable = !pinnedSkill || pinnedSkillMatch.length === 1;
+  const effectiveSkills = pinnedSkill && pinnedSkillAvailable
+    ? [...selectedSkills.filter((skill) => skill.name !== pinnedSkill.name), { name: pinnedSkill.name, path: pinnedSkillMatch[0]!.path }]
+    : selectedSkills;
+  useEffect(() => { if (pinnedSkill) setSkillsRequested(true); }, [pinnedSkill?.name, pinnedSkill?.path]);
+  const lastInsertTextRequest = useRef("");
+  useEffect(() => {
+    if (!clientStateLoaded || !insertTextRequest || lastInsertTextRequest.current === insertTextRequest.requestId) return;
+    lastInsertTextRequest.current = insertTextRequest.requestId;
+    setDraft((current) => current.trim() ? `${current.trimEnd()}\n${insertTextRequest.text}` : insertTextRequest.text);
+  }, [clientStateLoaded, insertTextRequest]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [subtaskView, setSubtaskView] = useState<{ parentId: string; childId: string } | null>(null);
@@ -595,6 +610,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   function chooseSkill(selected: NativeSkill) {
+    if (pinnedSkill?.name === selected.name) return;
     if (skillsPending || skillsError || selected.enabled === false || !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)) return;
     if (slashStart !== null) setDraft((current) => current.slice(0, slashStart).trimEnd() + (current.slice(0, slashStart).trimEnd() ? " " : ""));
     const previous = selectedSkills.find((skill) => skill.name === selected.name);
@@ -821,7 +837,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : ""));
     if (!text || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
-    if (selectedSkills.length && (skillsPending || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
+    if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
+    if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     if (!isAbsoluteDirectory(cwd)) { setError("工作目录请输入绝对路径。"); return; }
@@ -852,8 +869,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const started = await conversationApi.send(id, {
         ...controls,
         ...workflowInput(text + sourceHint),
-        skillPaths: selectedSkills.map(({ name, path }) => ({ name, path })),
-        ...override
+        ...override,
+        skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       });
       if (epoch !== threadEpoch.current) return;
       session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
@@ -892,11 +909,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const turnId = session.ref.current.activeTurn?.turnId || runtime.turnId || lastTurn?.id;
     const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : "");
     if (!id || !turnId || !text || working || sendLock.current || stopPending) return;
-    if (selectedSkills.length && (skillsPending || skillsError || selectedSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
+    if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
+    if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     const snapshot = draft, epoch = threadEpoch.current;
-    const input: ConversationTurnInput = { ...controls, ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), skillPaths: selectedSkills };
+    const input: ConversationTurnInput = { ...controls, ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), skillPaths: effectiveSkills };
     setWorking(true); setError("");
     try {
       if (inputAction === "steer") await conversationApi.steer(id, { expectedTurnId: turnId, text: input.text, skillPaths: input.skillPaths, attachments: input.attachments });
@@ -1215,7 +1233,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             if (event.key === "Enter" && !event.shiftKey && commandCount+selectableSkillChoices.length>0) { event.preventDefault(); if(skillFocus<commandCount)chooseCommand(skillFocus);else if(selectableSkillChoices[skillFocus-commandCount]?.path)chooseSkill(selectableSkillChoices[skillFocus-commandCount]);return; }
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
-        }} placeholder={preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…"} rows={2} />
+        }} placeholder={composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer">
 <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={<>

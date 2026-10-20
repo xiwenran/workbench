@@ -1,0 +1,25 @@
+// Motion Prompt #026 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#026
+//
+// 俯仰 / Tilt
+// 分类: camera (运镜与转场) · element 02 · 类别: 镜头运动
+// 画面内容: 摄影机位置不变，镜头上仰，从地面的人物一直看到塔顶。
+// 实现规格:
+//   - 摄影机：位置固定（高度 1.4 m），仅俯仰由 -0.06 rad → +0.36 rad（-3° → +21°，合计约 24°）
+//   - 时间：0.5 秒至 3.4 秒，历时 2.9 秒；三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)）
+//   - 主体：人物站在前方 7 m 处不动；其后 26 m 处有一座高 9.5 m 的塔（顶部天线高至 11.8 m）
+//   - 画面中整体由上向下移动，人物从下方出画，塔的上部与顶部天线进入画面
+//   - 回位：3.4–4.2 秒停顿，最后 0.5 秒交叉淡化回起始状态（一轮 4.7 秒）
+//   - 右上角以整数度显示角度（-3° → +21°）
+// 适用场景: 用于展现建筑或人物的高度与体量。
+// 标签: tilt, tilt up, pitch, vertical, look up, camera move
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#026
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 02
+// 02 ティルト
+CELLS[1] = shot(camCell((k, w, h, p) => world(k, w, h, cam({ pitch: lerp(-0.06, 0.36, p), y: 1.4 }), { person: { z: 7 }, tower: [0, 26], buildings: false, sun: [7, 13, 40], sunScale: 0.4 }),
+  p => `${Math.round(lerp(-0.06, 0.36, p) * 57.3)}°`.replace(/^(\d)/, '+$1')));

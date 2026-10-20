@@ -1,0 +1,37 @@
+// Motion Prompt #134 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#134
+//
+// 中继器 / Repeater
+// 分类: motion2 (动态图形动效 第2辑) · element 14 · 类别: 文字与图形
+// 画面内容: 一个图形被复制并排成圆形，各副本错开时间旋转与脉动。
+// 实现规格:
+//   - 圆角条（24×60、圆角 12）围绕中心半径 58 的圆最多排列 12 个，各自朝外旋转（角度 + 90°）。
+//   - 数量：0.35–1.7 秒由 1→12，3.6–4.45 秒由 12→1（easeInOut·二次方）。每个新副本从上一个位置滑向自己前方 30° 的位置（easeOut·三次方）。
+//   - 整体在 4.7 秒内旋转一圈。每个副本的大小以 1 ± 0.22 在 4.7 秒内脉动两次，每个比前一个延迟 0.55rad（形成绕环传播的波）。
+//   - 颜色按蓝、珊瑚、黄、薄荷绿循环。原始副本有白色描边。右上方显示「×数量」。
+// 适用场景: 用于加载、背景图案、花朵或放射光等需要重复排列同一形状的场景。
+// 标签: repeater, duplicate, radial, array, clone, pattern, loader
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#134
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 14
+// 14 リピーター（1つの図形が複製されて円に並び、少しずつずれながら回る）
+CELLS[13] = (k, w, h, u) => {
+  u = snapU(u);
+  stage(k);
+  const N = 12, X = w / 2, Y = h / 2, R = 58, spin = 2 * Math.PI * u / CYC;
+  const cnt = 1 + (N - 1) * (eIOs(P(u, 0.35, 1.7)) - eIOs(P(u, 3.6, 4.45)));
+  for (let i = N - 1; i >= 0; i--) {
+    const vis = i === 0 ? 1 : clamp(cnt - i); if (vis <= 0) continue;
+    const ang = spin + (i === 0 ? 0 : (i - 1 + eOut(vis))) * 2 * Math.PI / N;
+    const pul = (1 + 0.22 * Math.sin(2 * Math.PI * 2 * u / CYC - i * 0.55)) * (0.55 + 0.45 * vis);
+    k.save(); k.translate(X + Math.cos(ang) * R, Y + Math.sin(ang) * R); k.rotate(ang + Math.PI / 2); k.scale(pul, pul);
+    k.fillStyle = PAL[i % 4]; rr(k, -12, -30, 24, 60, 12); k.fill();
+    if (i === 0) { k.strokeStyle = '#fff'; k.lineWidth = 4; rr(k, -12, -30, 24, 60, 12); k.stroke(); }
+    k.restore();
+  }
+  txt(k, '×' + Math.round(cnt), w - 34, 46, `800 40px ${DISP}`, C.yel, 'right', 'middle');
+};

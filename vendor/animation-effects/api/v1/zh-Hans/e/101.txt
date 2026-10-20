@@ -1,0 +1,41 @@
+// Motion Prompt #101 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#101
+//
+// 伦勃朗光 / Rembrandt lighting
+// 分类: photo (照片质感、光线与风格) · element 05 · 类别: 光线与时段
+// 画面内容: 侧方45°、上方45°的光照入；面部右侧沉入阴影，只有暗侧脸颊留着一个小的倒三角形光。
+// 实现规格:
+//   - 场景①：地平线（y150）前一名半身人物（头部中心 x270, y78，半径29px，无面部和头发）。背景转为更暗的场景（天空 #E7E5E1）。
+//   - 头部：x = 270 + 0.04·29 右侧为阴影 #33405A，左侧为受光 #FFC75A。
+//   - 受光三角形：(x270+0.24R, y78−0.12R)、(x270+0.7R, y78−0.12R)、(x270+0.24R, y78+0.5R)，R=29（约宽13px、高18px）。与受光面之间隔约6px宽的阴影带。
+//   - 躯干：中心 −0.45×56px 以左受光，+0.3×56px 以右为阴影。右下角示意图显示光在45°，右上角读数“45° · ↑45°”。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于具有绘画般分量与立体感的经典人像。
+// 标签: rembrandt lighting, portrait lighting, triangle, 45 degree light, chiaroscuro, painterly
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#101
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 05
+// レンブラントライティング: 斜め45°・上からの光。影側の頬に三角形の光が残る
+CELLS[4] = cell((k, u) => {
+  const a = env(u), R = PR, W = torsoW(R);
+  stagePortrait(k, pal(BASE, DIM, a));
+  const lit = mixc(BASE.person, BASE.lit, a), sh = mixc(BASE.person, BASE.shade, a);
+  bust(k, PX, PY, R, BASE.person, kk => {
+    kk.fillStyle = lit; kk.beginPath(); kk.arc(PX, PY, R, 0, TAU); kk.fill();
+    kk.fillStyle = sh; kk.fillRect(PX + 0.04 * R, PY - R - 2, R * 2, R * 2 + 4);       // 鼻筋から右は影
+    kk.beginPath(); kk.arc(PX, PY, R, 0, TAU); kk.clip();
+    kk.fillStyle = lit; kk.beginPath();                                                   // 影側の頬に残る光の三角形
+    kk.moveTo(PX + 0.24 * R, PY - 0.12 * R); kk.lineTo(PX + 0.7 * R, PY - 0.12 * R); kk.lineTo(PX + 0.24 * R, PY + 0.5 * R); kk.closePath(); kk.fill();
+  });
+  bust(k, PX, PY, R, 'rgba(0,0,0,0)', kk => {
+    kk.fillStyle = 'rgba(0,0,0,0)';
+    torso(kk, PX, PY, R, PX - W, PX - 0.45 * W, lit);
+    torso(kk, PX, PY, R, PX + 0.3 * W, PX + W, sh);
+  });
+  plan(k, [[Math.PI / 4, a]]);
+  hud(k, '45° · ↑45°');
+});

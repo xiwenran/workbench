@@ -1,0 +1,46 @@
+// Motion Prompt #107 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#107
+//
+// 长曝光 / Long exposure
+// 分类: photo (照片质感、光线与风格) · element 11 · 类别: 镜头与相机效果
+// 画面内容: 街道转入夜色；行驶中的车身淡到几乎消失，车后拖出红色尾灯线，对向车道掠过白与琥珀色光轨。
+// 实现规格:
+//   - 场景②：街角。后方有建筑列、树木与路灯（x114, 292, 494），道路位于 y132～162，人物站在左前方（脚底 x176, y200，身高124px）。色调转为夜景（天空 #2C3B5E，每三扇窗中有一扇为 #FFC75A）。
+//   - 汽车：每5秒从 x−60 行驶到 600。车身不透明度 100% → 10%。
+//   - 尾灯线：从 x−60 到汽车当前位置。y145 处为 #FF5B4D 2.6px，y149 处为 #FF8A6E 1.4px。
+//   - 对向车道：贯穿整个画面宽度。y135 处 #FFE9B8 2.6px，y138.5 处 #FFC75A 1.6px，y141.5 处 #FFE9B8 1.2px（随效果量加深）。
+//   - 右上角快门速度 1/250 → 8″。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于在单张照片中表现车流，或丝滑的水与云。
+// 标签: long exposure, light trails, slow shutter, night photography, car trails, motion
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#107
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 11
+// 長時間露光: シャッターを開け続けると、夜道の車は消え、ライトだけが光の線になる
+CELLS[10] = cell((k, u) => {
+  const a = env(u), x = lerp(-60, 600, u / CYC);
+  const p = pal(BASE, NIGHT, a);
+  stageStreet(k, p, {
+    car: false, person: false,
+    after: D => {
+      const kk = D.k;
+      // 車の通った跡: 尾灯（赤）と前照灯（白〜アンバー）の線。車の後ろに伸びる
+      kk.save(); kk.globalAlpha = a; kk.lineCap = 'round';
+      const x0 = -60, x1 = Math.min(x, CW + 40);
+      const ln = (ya, yb, c1, c2, w1, w2) => { kk.strokeStyle = c1; kk.lineWidth = w1; kk.beginPath(); kk.moveTo(x0, ya); kk.lineTo(x1, ya); kk.stroke(); kk.strokeStyle = c2; kk.lineWidth = w2; kk.beginPath(); kk.moveTo(x0, yb); kk.lineTo(x1, yb); kk.stroke(); };
+      ln(145, 149, '#FF5B4D', '#FF8A6E', 2.6, 1.4);
+      // 反対車線の車たちの跡（画面いっぱい）
+      for (const [y, c, lw] of [[135, '#FFE9B8', 2.6], [138.5, BASE.lit, 1.6], [141.5, '#FFE9B8', 1.2]]) { kk.strokeStyle = c; kk.lineWidth = lw; kk.beginPath(); kk.moveTo(-10, y); kk.lineTo(CW + 10, y); kk.stroke(); }
+      kk.restore();
+    }
+  });
+  // 車の本体は露光が長いほど薄く写る
+  k.save(); k.globalAlpha = 1 - 0.9 * a; const D = pen(k);
+  car(D, x, p, { head: BASE.lit, tail: '#FF5B4D' }); k.restore();
+  figure(pen(k), FIG[0], FIG[1], FIG[2], p.person);
+  hud(k, a > 0.5 ? '8″' : '1/250');
+});

@@ -1,0 +1,41 @@
+// Motion Prompt #065 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#065
+//
+// 汉堡菜单 / Hamburger menu
+// 分类: ui (UI 组件名称) · element 17 · 类别: 导航与状态
+// 画面内容: 点击页头右侧的三条横线后变为 ×，菜单从页头下方下拉；再次点击即可关闭。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。高 44 的白色页头。在右侧 (500, 22) 放置三条横线（长 24・粗 3・间距 8px）
+//   - 光标在 1.0 秒和 3.3 秒点击。打开量 a：1.0～1.3 秒以 easeInOutCubic 从 0→1，3.3～3.6 秒从 1→0
+//   - 三条横线→×：上下两条线向中心移动 8px 并旋转 ±45°，中间线以不透明度 1−a 消失。展开期间为蓝色
+//   - 菜单：白色・高 140。上边缘 y = 44 − 140 + 140×a，从页头下方下拉（只在页头下方显示）。阴影 blur 16。内含 4 项，第一项为蓝色
+// 适用场景: 在手机等窄屏上，需要把完整导航收进一个按钮时。
+// 标签: hamburger-menu, hamburger, menu-icon, nav-toggle, mobile-menu, menu
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#065
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 17
+// 17 ハンバーガーメニュー（Hamburger menu）
+CELLS[16] = ui((w, h, t) => {
+  const a = eio(seg(t, 1.0, 1.3)) * (1 - eio(seg(t, 3.3, 3.6)));
+  pageLines(24, 66, 494); fillRR(24, 134, 494, 46, 8, C.block);
+  if (a > 0) {
+    X.save(); X.beginPath(); X.rect(0, 44, w, h); X.clip();
+    const mh = 140, my = 44 - mh + mh * a;
+    shadowed(() => { X.fillStyle = '#fff'; X.fillRect(0, my, w, mh); }, 16, 6, .16);
+    for (let k = 0; k < 4; k++) { const y = my + 14 + k * 32; bar(24, y + 6, [110, 150, 90, 130][k], k === 0 ? C.blue : C.line2, 11); if (k < 3) { X.fillStyle = C.line; X.fillRect(24, y + 26, w - 48, 1); } }
+    X.restore();
+  }
+  X.fillStyle = '#fff'; X.fillRect(0, 0, w, 44); X.fillStyle = C.line; X.fillRect(0, 44, w, 1.5);
+  fillRR(24, 15, 76, 16, 4, C.mb);
+  // 三本線 → ×
+  const hx = w - 42, hy = 22; X.save(); X.translate(hx, hy); X.strokeStyle = a > .02 ? C.blue : '#333'; X.lineWidth = 3; X.lineCap = 'round';
+  X.save(); X.translate(0, -8 * (1 - a)); X.rotate(Math.PI / 4 * a); X.beginPath(); X.moveTo(-12, 0); X.lineTo(12, 0); X.stroke(); X.restore();
+  X.globalAlpha = 1 - a; X.beginPath(); X.moveTo(-12, 0); X.lineTo(12, 0); X.stroke(); X.globalAlpha = 1;
+  X.save(); X.translate(0, 8 * (1 - a)); X.rotate(-Math.PI / 4 * a); X.beginPath(); X.moveTo(-12, 0); X.lineTo(12, 0); X.stroke(); X.restore();
+  X.restore();
+  pointer([[.3, w + 30, h + 30], [.95, w - 38, 26], [3.5, w - 38, 26], [4.2, w + 30, h + 30]], [1.0, 3.3], t);
+});

@@ -1,0 +1,35 @@
+// Motion Prompt #083 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#083
+//
+// 光标跟随 / Cursor follower
+// 分类: lp (落地页与网页动效) · element 11 · 类别: 悬停与点击交互
+// 画面内容: 光标在页面上移动时，一个朱色圆点稍有延迟地跟在后面。
+// 实现规格:
+//   - 光标路径：x = 255 + 175·sin(2πt/4.8)，y = 86 + 46·sin(4πt/4.8)（横放的 8 字形，4.8 秒一圈）。
+//   - 圆：半径 17，朱色，不透明度 0.88，绘制在光标下方。
+//   - 跟随规则：每帧（60 fps）向剩余距离靠近 12%（x += (光标 x − x) × 0.12）。
+//   - 箭头光标保持可见。
+// 适用场景: 用于品牌网站和作品集，增加亲手操作和趣味感。
+// 标签: cursor, custom-cursor, cursor-follower, mouse-follow, lerp, trail, interaction
+// 尺寸: 539x208 px · 循环: 4.8 s
+// 依赖: kit lp -> http://localhost:8000/api/v1/kit/lp.js
+// 动态示例: http://localhost:8000/#083
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 11
+// 11 マウスストーカー（カーソルのあとを、丸が少し遅れて追いかける）
+CELLS[10] = (k, w, h, u) => {
+  frame(k);
+  const cur = t => [255 + 175 * Math.sin(2 * Math.PI * t / CYC), 86 + 46 * Math.sin(4 * Math.PI * t / CYC)];
+  // 毎フレーム（60fps）残りの距離の 12% ずつ近づく
+  let t = u - 2, [fx, fy] = cur(t);
+  for (let i = 0; i < 120; i++) { t += 1 / 60; const [tx, ty] = cur(t); fx += (tx - fx) * 0.12; fy += (ty - fy) * 0.12; }
+  view(k, () => {
+    txt(k, 'CREATIVE STUDIO', VW / 2, 74, `800 34px ${EN}`, C.ink, 'center', 'alphabetic', '3px');
+    bars(k, VW / 2 - 120, 96, 240, 2, C.faint, 6, 12, 0.7);
+    btn(k, VW / 2 - 50, 128, 100, 24, '作品を見る', C.ink);
+    k.fillStyle = C.acc; k.globalAlpha = 0.88; k.beginPath(); k.arc(fx, fy, 17, 0, 7); k.fill(); k.globalAlpha = 1;
+    const [cx, cy] = cur(u); cursor(k, cx, cy);
+  });
+};

@@ -1,0 +1,41 @@
+// Motion Prompt #053 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#053
+//
+// 下拉菜单 / Dropdown (select)
+// 分类: ui (UI 组件名称) · element 05 · 类别: 打开与浮层
+// 画面内容: 点击输入框后，下方展开四个选项；选择「名古屋」后列表关闭并填入输入框。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。输入框 260×38（圆角 8），显示「请选择」和右端箭头。光标在 1.0 秒点击
+//   - 打开量：1.0～1.25 秒以 easeOutCubic 从 0→1。列表（白色 260×112・阴影 blur 18）随不透明度一起从上方 6px 处下落出现。箭头旋转 180°，边框变为 2px 蓝色
+//   - 列表为四行，行距 26px（东京・大阪・名古屋・福冈）。随着光标向下移动，大阪一行从 1.55 秒起、名古屋一行从 1.95 秒起以浅蓝色高亮
+//   - 2.3 秒点击名古屋：列表在 2.3～2.45 秒以 (1 − easeInOutCubic) 关闭，占位文字在 2.2～2.3 秒消失，「名古屋」在 2.32～2.42 秒出现
+//   - 复位：名古屋在 3.9～4.08 秒消失，占位文字在 4.1～4.3 秒恢复（两段文字不重叠）
+// 适用场景: 在表单中，需要用户从固定候选中选择一个值时。
+// 标签: dropdown, dropdown-menu, select, picker, combobox, options, form
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#053
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 05
+// 05 ドロップダウン（Dropdown menu）
+CELLS[4] = ui((w, h, t) => {
+  bar(24, 14, 90, C.line2, 10);
+  const open = eo(seg(t, 1.0, 1.25)) * (1 - eio(seg(t, 2.3, 2.45)));
+  const chosen = seg(t, 2.32, 2.42) * (1 - seg(t, 3.9, 4.08));
+  const ph = (1 - seg(t, 2.2, 2.3)) + seg(t, 4.1, 4.3); // プレースホルダーは先に消し、名前が消えてから戻す（重ねない）
+  strokeRR(24, 34, 260, 38, 8, open > .1 || (chosen > 0 && t < 2.9) ? C.blue : C.line2, open > .1 ? 2 : 1.5);
+  if (ph > 0) { X.globalAlpha = clamp(ph); text('選択してください', 40, 53, 15, '#9a9896', 500); X.globalAlpha = 1; }
+  if (chosen > 0) { X.globalAlpha = chosen; text('名古屋', 40, 53, 16, C.ink, 600); X.globalAlpha = 1; }
+  chevron(262, 52, 5, Math.PI * open, '#777');
+  fillRR(310, 34, 208, 70, 8, C.block); bar(310, 120, 208); bar(310, 138, 160); bar(24, 150, 200); bar(24, 168, 150);
+  if (open > 0) {
+    X.save(); X.globalAlpha = open; const oy = 78 - 6 * (1 - open);
+    shadowed(() => fillRR(24, oy, 260, 112, 8, '#fff'), 18, 6, .18); strokeRR(24, oy, 260, 112, 8, C.border, 1);
+    const hi = seg(t, 1.55, 1.75) > 0 ? (t < 1.95 ? 1 : 2) : -1;
+    ['東京', '大阪', '名古屋', '福岡'].forEach((s, i) => { const yy = oy + 4 + i * 26; if (i === hi + (hi === 1 ? 0 : 0) && hi >= 0) fillRR(28, yy, 252, 26, 5, C.lb); text(s, 40, yy + 13, 15, i === hi ? C.blue : '#444', i === hi ? 600 : 500); });
+    X.restore();
+  }
+  pointer([[.3, w + 30, h + 30], [.95, 200, 56], [1.25, 200, 56], [1.6, 170, 121], [2.0, 170, 147], [2.45, 170, 147], [3.2, 170, 147], [4.2, w + 30, h + 30]], [1.0, 2.3], t);
+});

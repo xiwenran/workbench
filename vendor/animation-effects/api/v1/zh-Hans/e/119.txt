@@ -1,0 +1,30 @@
+// Motion Prompt #119 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#119
+//
+// 漏光 / Light leak
+// 分类: photo (照片质感、光线与风格) · element 23 · 类别: 色调与风格
+// 画面内容: 同一风景的右缘涌入一条漏光带，内侧是淡黄、边缘是红色，并缓慢摇曳。
+// 实现规格:
+//   - 场景③：左侧半身像（头部中心 x140, y82，半径28px），右侧山丘、房屋、树木与太阳（x432, y54，半径15px）。
+//   - 形状：4个纵向长椭圆。中心位于右边缘外30px（一轮中左右摆动 ±6px），纵向半径为画面高度的1.1倍。
+//   - 横向半径与颜色：250px #FFD089 35%，170px #FF9A3D 40%，95px #FF5A3A 45%，45px #FF3B30 50%（横向半径由 0 → 该值增长）。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于怀旧、夏日、带有偶然感的记忆氛围。
+// 标签: light leak, film leak, vintage, analog, lomo, warm glow
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#119
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 23
+// ライトリーク: 右端から、フィルムに光がもれたような赤と橙のにじみが帯になって入る
+CELLS[22] = cell((k, u) => {
+  const a = env(u), w = Math.sin(u / CYC * TAU);
+  stageLand(k, BASE);
+  k.save();
+  // 縦長の楕円を右端の外に中心を置いて重ねる（外ほど淡い黄、端ほど赤）
+  const band = (rx, col, al) => { k.globalAlpha = al * a; k.fillStyle = col; k.beginPath(); k.ellipse(CW + 30 + 6 * w, CH / 2, rx * a, CH * 1.1, 0, 0, TAU); k.fill(); };
+  band(250, '#FFD089', 0.35); band(170, '#FF9A3D', 0.4); band(95, '#FF5A3A', 0.45); band(45, '#FF3B30', 0.5);
+  k.restore();
+});

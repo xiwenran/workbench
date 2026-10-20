@@ -1,0 +1,33 @@
+// Motion Prompt #104 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#104
+//
+// 蓝调时刻 / Blue hour
+// 分类: photo (照片质感、光线与风格) · element 08 · 类别: 光线与时段
+// 画面内容: 太阳落山后，天空分成两层深蓝，建筑窗户与路灯亮起琥珀色光，人物化为深蓝色暗影。
+// 实现规格:
+//   - 场景①：地平线（y150）前一名半身人物（头部中心 x270, y78，半径29px，无面部和头发）。
+//   - 太阳：半径18px，位于 x120，从 y40 沉至 y190（直到效果量达到70%）；在40%至80%之间淡出。
+//   - 颜色：天空顶部 #2C3B5E、地平线附近 #4A6191；地面 #283452，建筑 #34446B，人物 #1C2439。
+//   - 灯光：每三扇窗中有一扇及路灯灯泡变为 #FFC75A。灯泡周围有半径13px和8px的平涂光环（#FFE3A3，35%和60%）。
+//   - 右上角时间 12:00 → 18:35。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于同时呈现蓝调天空与城市灯火、尚未全黑的夜景。
+// 标签: blue hour, twilight, dusk, night city, cityscape, deep blue sky
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#104
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 08
+// ブルーアワー: 日が沈んだ後、空が深い青になり、窓と街灯の暖かい光が灯る
+CELLS[7] = cell((k, u) => {
+  const a = env(u);
+  const p = pal(BASE, NIGHT, a);
+  stagePortrait(k, p, {
+    sun: [120, lerp(40, 190, P(a, 0, 0.7)), 18, 1 - P(a, 0.4, 0.8)],
+    after: D => { const k2 = D.k; k2.save(); k2.globalAlpha = 0.35 * a; D.circ(413, HZ - 53, 13, BASE.glow); k2.globalAlpha = 0.6 * a; D.circ(413, HZ - 53, 8, BASE.glow); k2.restore(); D.circ(413, HZ - 53, 4, p.bulb); }
+  });
+  bust(k, PX, PY, PR, p.person);
+  hud(k, clock(lerp(720, 1115, a)));
+});

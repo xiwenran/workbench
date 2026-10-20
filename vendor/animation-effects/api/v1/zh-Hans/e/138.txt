@@ -1,0 +1,26 @@
+// Motion Prompt #138 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#138
+//
+// 百叶窗转场 / Blinds transition
+// 分类: motion2 (动态图形动效 第2辑) · element 18 · 类别: 转场与高光
+// 画面内容: 一排细带的缝隙逐渐变宽，直到下一个画面完全展开。
+// 实现规格:
+//   - 白天画面 → 夜晚画面 → 白天，各 2.35 秒。7 条横向细带（每条 208÷7 约 29.7px）。
+//   - 0.4–1.65 秒（1.25 秒），easeInOut（二次方）：所有细带同时从各自上缘向下展开下一画面，从 0 到整条细带高度。
+//   - 前一个画面留在下方不动。两边的画面内容都不移动。
+// 适用场景: 用于昼夜、季节、前后等需要明确切换两个场景的场合，也适合营造复古氛围。
+// 标签: blinds, venetian-blinds, stripes, transition, wipe, scene-change
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#138
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 18
+// 18 ブラインド（細い帯ごとのすき間がだんだん広がって、次の画面が開く）
+CELLS[17] = abCell((k, w, h, u, a, b) => {
+  const p = eIOs(P(u, TA - 0.1, TB + 0.15)), N = 7, sh = h / N, S = [scrA, scrB];
+  S[a](k, w, h);
+  if (p <= 0) return;
+  k.save(); k.beginPath(); for (let i = 0; i < N; i++) k.rect(0, i * sh, w, sh * p + (p > 0.999 ? 1 : 0)); k.clip(); S[b](k, w, h); k.restore();
+});

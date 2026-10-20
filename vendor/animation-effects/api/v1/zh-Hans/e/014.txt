@@ -1,0 +1,36 @@
+// Motion Prompt #014 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#014
+//
+// 运动拖尾 / Motion trail
+// 分类: motion (动态图形动效) · element 14 · 类别: 动效润色
+// 画面内容: 圆球沿 8 字形运动，身后拖着渐隐的残影。
+// 实现规格:
+//   - 圆球（珊瑚色，半径 25，中心白色半径 11）每 4.7 秒沿 8 字形走一圈：x = 196·sin(a)，y = 62·sin(2a)。a 匀速推进。
+//   - 15 个残影：每个放在沿路径回溯 0.105rad（约 0.079 秒）的位置。
+//   - 残影半径 22→6，透明度 0.9 × (1 − i/15) + 0.05，越旧越淡越小。
+//   - 残影颜色由新到旧为 珊瑚 → 黄 → 蓝。
+//   - 先画最旧的残影，最后叠上主体。
+// 适用场景: 需要表现速度或轨迹时使用：飞行物、光标、光点。
+// 标签: trail, motion-trail, echo, afterimage, ghost, path, speed
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#014
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 14
+// 14 モーショントレイル（動いた跡に、残像が尾を引く）
+CELLS[13] = (k, w, h, u) => {
+  stage(k);
+  const X = w / 2, Y = h / 2 + 2, A = 196, B = 62, th = u / CYC * Math.PI * 2;
+  const pt = a => [X + A * Math.sin(a), Y + B * Math.sin(2 * a)];
+  const N = 15;
+  for (let i = N; i >= 1; i--) {
+    const [x, y] = pt(th - i * 0.105), f = i / N;
+    k.globalAlpha = 0.9 * (1 - f) + 0.05; k.fillStyle = f < 0.5 ? mix(C.coral, C.yel, f * 2) : mix(C.yel, C.blue, (f - 0.5) * 2);
+    k.beginPath(); k.arc(x, y, lerp(22, 6, f), 0, 7); k.fill();
+  }
+  k.globalAlpha = 1; const [x, y] = pt(th);
+  k.fillStyle = C.coral; k.beginPath(); k.arc(x, y, 25, 0, 7); k.fill();
+  k.fillStyle = '#fff'; k.beginPath(); k.arc(x, y, 11, 0, 7); k.fill();
+};

@@ -1,0 +1,45 @@
+// Motion Prompt #001 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#001
+//
+// 弹入 / Pop-in
+// 分类: motion (动态图形动效) · element 01 · 类别: 入场与文字
+// 画面内容: 应用图标弹一下出现，通知角标稍后跟着弹出。
+// 实现规格:
+//   - 每 2.35 秒一次（4.7 秒一个周期内两次：第一次是珊瑚色背景上的星形，第二次是蓝色背景上的心形）。
+//   - 图标：116px 圆角方形（圆角 30）。从 0.28 秒开始，缩放 0→1 用弹簧：1 − e^(−6.5t)·cos(15t)（峰值约 1.26）。
+//   - 同时，旋转 −0.35rad（约 −20°）→ 0，用弹簧：1 − e^(−6t)·cos(11t)。
+//   - 通知角标：黄色圆形，半径 25，内含「1」。位于图标右上（+52, −52），从 0.62 秒开始，用弹簧 1 − e^(−7t)·cos(17t) 出现。
+//   - 退场：1.86–2.12 秒。缩放乘以 (1 − backIn(s=2.2))，即先略微鼓起，再缩到 0。
+//   - 地面阴影：62 × 8 的椭圆，随图标缩放（限制在 0–1）。
+// 适用场景: 需要让图标、按钮、角标等小元素轻巧地吸引注意时使用。
+// 标签: pop, pop-in, spring, bounce, scale, icon, badge, entrance
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#001
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 01
+// 01 ポップイン（アプリのアイコンがポンと弾んで現れ、通知バッジが遅れてポン）
+CELLS[0] = (k, w, h, u) => {
+  stage(k);
+  const T = CYC / 2, n = Math.floor(u / T), lu = u - n * T, X = w / 2, Y = h / 2 + 4, S = 116;
+  const col = n % 2 ? C.blue : C.coral;
+  const out = backIn(P(lu, 1.86, 2.12), 2.2);
+  const sc = spring(lu - 0.28, 15, 6.5) * (1 - out);
+  const rot = (1 - spring(lu - 0.28, 11, 6)) * -0.35;
+  // 床の影
+  k.fillStyle = 'rgba(0,0,0,.28)'; k.beginPath(); k.ellipse(X, Y + 78, 62 * clamp(sc), 8 * clamp(sc), 0, 0, 7); k.fill();
+  if (sc > 0.002) {
+    k.save(); k.translate(X, Y); k.rotate(rot); k.scale(sc, sc);
+    k.fillStyle = col; rr(k, -S / 2, -S / 2, S, S, 30); k.fill();
+    k.fillStyle = 'rgba(255,255,255,.16)'; rr(k, -S / 2, -S / 2, S, S / 2, [30, 30, 0, 0]); k.fill();
+    k.fillStyle = '#fff';
+    if (n % 2) { k.save(); k.translate(0, 2); heartPath(k, 30); k.fill(); k.restore(); }
+    else { star(k, 0, 2, 36, 0, 0.48); k.lineJoin = 'round'; k.strokeStyle = '#fff'; k.lineWidth = 6; k.stroke(); k.fill(); }
+    k.restore();
+    // 通知バッジ
+    const bs = spring(lu - 0.62, 17, 7) * (1 - out);
+    if (bs > 0.002) { k.save(); k.translate(X + 52 * sc, Y - 52 * sc); k.scale(bs, bs); k.fillStyle = C.yel; k.beginPath(); k.arc(0, 0, 25, 0, 7); k.fill(); k.strokeStyle = C.navy; k.lineWidth = 5; k.stroke(); txt(k, '1', 0, 2, `800 30px ${DISP}`, C.navy, 'center', 'middle'); k.restore(); }
+  }
+};

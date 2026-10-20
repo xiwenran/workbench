@@ -1,0 +1,29 @@
+// Motion Prompt #110 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#110
+//
+// 鱼眼镜头 / Fisheye lens
+// 分类: photo (照片质感、光线与风格) · element 14 · 类别: 镜头与相机效果
+// 画面内容: 街角中央向外膨胀；建筑竖线与道路横线向外弯成弧形，四角保持原位。
+// 实现规格:
+//   - 场景②：街角。后方有建筑列、树木与路灯（x114, 292, 494），道路位于 y132～162，人物站在左前方（脚底 x176, y200，身高124px）。
+//   - 变形：距中心 d 的点移动到原来的 g = (1 + k) / (1 + k·d²/R²) 倍，R = 中心到角的距离（289px）。
+//   - k：0 → 1.25。中心放大2.25倍，四角不动。
+//   - 所有轮廓在变形前按6px间隔切分，因此直线变为曲线。
+//   - 右上角焦距 24mm → 8mm。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于营造强烈、俏皮或窥视孔般的视角（滑板、音乐视频等）。
+// 标签: fisheye, fisheye lens, barrel distortion, ultra wide, 8mm, distortion
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#110
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 14
+// 魚眼レンズ: 中心がふくらみ、建物の縦の線が外側へ丸く曲がる
+CELLS[13] = cell((k, u) => {
+  const a = env(u), kk = 1.25 * a, cx = CW / 2, cy = CH / 2, R2 = cx * cx + cy * cy;
+  const M = kk < 0.002 ? null : (x, y) => { const dx = x - cx, dy = y - cy, g = (1 + kk) / (1 + kk * (dx * dx + dy * dy) / R2); return [cx + dx * g, cy + dy * g]; };
+  stageStreet(k, BASE, { M });
+  hud(k, `${Math.round(lerp(24, 8, a))}mm`);
+});

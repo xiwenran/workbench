@@ -1,0 +1,47 @@
+// Motion Prompt #140 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#140
+//
+// 页面卷曲 / Page curl
+// 分类: motion2 (动态图形动效 第2辑) · element 20 · 类别: 转场与高光
+// 画面内容: 页面从角上卷起并翻折过去，露出下方的下一页。
+// 实现规格:
+//   - 第 1 页（白色）→ 第 2 页（奶油色）→ 第 1 页，各 2.35 秒。从右下角开始，0.35–1.75 秒（1.4 秒），easeInOut（二次方）。
+//   - 折线从角上沿方向 (−1, −0.42)（归一化长度 1）移动 0→600px。
+//   - 折线靠角一侧的部分沿折线镜像，形成翻起的页面背面（浅灰色或米色）。添加阴影（模糊 14、偏移 4, 4）和白色边缘（线宽 2）。
+//   - 翻起的位置露出下一页，并沿折线有 50px 的阴影渐变。
+// 适用场景: 用于书籍、目录、相册或章节切换。想表现纸张触感或翻阅故事的感觉时。
+// 标签: page-curl, page-turn, page-peel, paper, book, transition
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#140
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 20
+// 20 ページめくり（角から紙がめくれて裏返り、下から次のページが現れる）
+function paper(k, w, h, i) {
+  k.fillStyle = i ? C.cream : '#FFFFFF'; k.fillRect(0, 0, w, h);
+  txt(k, i ? 'PAGE 2' : 'PAGE 1', 30, 58, `800 46px ${DISP}`, C.navy, 'left', 'middle', '1px');
+  k.fillStyle = i ? '#EBD9B4' : '#D7DCEA';[[96, 230], [122, 250], [148, 200], [174, 236]].forEach(([y, ww]) => { rr(k, 30, y, ww, 12, 6); k.fill(); });
+  k.fillStyle = i ? C.mint : C.coral; rr(k, 310, 26, 200, 156, 14); k.fill();
+  k.fillStyle = '#fff'; k.beginPath(); k.arc(462, 66, 18, 0, 7); k.fill();
+  k.beginPath(); k.moveTo(326, 168); k.lineTo(390, 92); k.lineTo(440, 150); k.lineTo(462, 126); k.lineTo(496, 168); k.closePath(); k.fill();
+}
+function clipHalf(poly, d, s0, keepLess) { const out = [], f = p => (p[0] - CW) * d[0] + (p[1] - CH) * d[1] - s0; for (let i = 0; i < poly.length; i++) { const A = poly[i], B = poly[(i + 1) % poly.length], fa = f(A), fb = f(B), ia = keepLess ? fa <= 0 : fa >= 0, ib = keepLess ? fb <= 0 : fb >= 0; if (ia) out.push(A); if (ia !== ib) { const t = fa / (fa - fb); out.push([lerp(A[0], B[0], t), lerp(A[1], B[1], t)]); } } return out; }
+CELLS[19] = abCell((k, w, h, u, a, b) => {
+  const dl = Math.hypot(1, 0.42), d = [-1 / dl, -0.42 / dl], sM = 600 * eIOs(P(u, TA - 0.15, TB + 0.25));
+  paper(k, w, h, b);
+  if (sM >= 599) return;
+  const rect = [[0, 0], [w, 0], [w, h], [0, h]], rest = clipHalf(rect, d, sM, false), corner = clipHalf(rect, d, sM, true);
+  if (rest.length > 2) { k.save(); polyPath(k, rest); k.clip(); paper(k, w, h, a); k.restore(); }
+  if (corner.length > 2 && sM > 0.5) {
+    // 折り目の影（下のページ側）
+    k.save(); polyPath(k, corner); k.clip();
+    const mx = w + d[0] * sM, my = h + d[1] * sM, gr = k.createLinearGradient(mx, my, mx - d[0] * 50, my - d[1] * 50);
+    gr.addColorStop(0, 'rgba(15,26,61,.35)'); gr.addColorStop(1, 'rgba(15,26,61,0)'); k.fillStyle = gr; k.fillRect(0, 0, w, h); k.restore();
+    const flap = corner.map(p => { const s = (p[0] - w) * d[0] + (p[1] - h) * d[1], m = 2 * (sM - s); return [p[0] + m * d[0], p[1] + m * d[1]]; });
+    k.save(); k.shadowColor = 'rgba(0,0,0,.35)'; k.shadowBlur = 14; k.shadowOffsetX = 4; k.shadowOffsetY = 4;
+    polyPath(k, flap); k.fillStyle = a ? '#EADBB8' : '#E3E6EF'; k.fill(); k.restore();
+    k.strokeStyle = 'rgba(255,255,255,.8)'; k.lineWidth = 2; polyPath(k, flap); k.stroke();
+  }
+});

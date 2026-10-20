@@ -1,0 +1,35 @@
+// Motion Prompt #056 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#056
+//
+// Toast 通知 / Toast notification
+// 分类: ui (UI 组件名称) · element 08 · 类别: 打开与浮层
+// 画面内容: 点击「保存」后，右下角滑入一条深色通知；剩余时间的进度线走完后，通知向右滑出。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。光标在 1.0 秒点击左下角蓝色「保存」按钮（110×36），随后移向左下离开
+//   - 通知：#26282c、214×52、圆角 10。距右边缘 18px、距下边缘 16px，1.05～1.4 秒以 easeOutCubic 从右侧 240px 处滑入
+//   - 内容：蓝色圆形内有白色对勾，以及白色 15px 的「已保存」
+//   - 底部剩余时间线（宽 194→0・高 3）在 1.4～3.2 秒内线性缩短
+//   - 消失：3.2～3.55 秒以 easeInOutCubic 向右滑出 240px
+// 适用场景: 保存、发送等操作完成后，需要不打断用户地简短告知结果时。
+// 标签: toast, snackbar, notification, alert, message, auto-dismiss
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#056
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 08
+// 08 トースト（Toast notification）
+CELLS[7] = ui((w, h, t) => {
+  bar(24, 16, 90, C.line2, 10); strokeRR(24, 34, 300, 34, 7, C.line2, 1.5); bar(24, 82, 90, C.line2, 10); strokeRR(24, 100, 300, 34, 7, C.line2, 1.5);
+  fillRR(24, 146, 110, 36, 8, C.blue); text('保存', 79, 164, 16, '#fff', 600, 'center');
+  const tin = eo(seg(t, 1.05, 1.4)), tout = eio(seg(t, 3.2, 3.55));
+  if (tin > 0 && tout < 1) {
+    const tw0 = 214, th = 52, tx = w - 18 - tw0 + (1 - tin) * 240 + tout * 240, ty = h - 16 - th;
+    shadowed(() => fillRR(tx, ty, tw0, th, 10, C.dark), 18, 6, .25);
+    circle(tx + 26, ty + 24, 11, C.blue); check(tx + 26, ty + 24, 5, '#fff', 2.4);
+    text('保存しました', tx + 46, ty + 24, 15, '#fff', 600);
+    const life = 1 - seg(t, 1.4, 3.2); fillRR(tx + 10, ty + th - 7, (tw0 - 20) * life, 3, 1.5, C.sb);
+  }
+  pointer([[.3, -30, h + 30], [.95, 84, 168], [1.5, 84, 168], [2.2, -40, h + 40]], [1.0], t);
+});

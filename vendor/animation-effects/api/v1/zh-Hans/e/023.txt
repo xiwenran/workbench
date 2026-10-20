@@ -1,0 +1,42 @@
+// Motion Prompt #023 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#023
+//
+// 故障 / Glitch
+// 分类: motion (动态图形动效) · element 23 · 类别: 转场与高光
+// 画面内容: 文字横向错位、颜色分离、色带掠过，但不做亮度闪烁。
+// 实现规格:
+//   - 白色粗体文字（104px）。每 4.7 秒故障两次：0.55–1.25 秒（5 步）和 2.9–3.74 秒（6 步），其余时间静止。
+//   - 每一步持续 0.14 秒。逐步显示预设的扰动（不做平滑动画，按步跳变）。
+//   - 色差：珊瑚色文字副本向左 7–16px、向下 2px；青色（#22D3EE）副本向右同样距离、向上 2px；白色文字叠在最上层。
+//   - 横向错位：2–4 条高 10–35px 的横带（y=40–150）向左或向右偏移 18–64px。
+//   - 3 条小色带（珊瑚、青、黄，宽 30–120 × 高 5–12）放在随机位置。
+//   - 背景亮度不变（不做全屏闪烁）。随机数使用固定种子。
+// 适用场景: 需要营造数字感、错误感或不安感时使用：标题或转场点缀。
+// 标签: glitch, rgb-split, chromatic-aberration, distortion, digital, error, slice
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion -> http://localhost:8000/api/v1/kit/motion.js
+// 动态示例: http://localhost:8000/#023
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 23
+// 23 グリッチ（文字が横にずれ、色がずれ、帯が走る。明るさの点滅はさせない）
+const TMP = mkCanvas(CW, CH), TK = TMP.getContext('2d');
+const GL = (() => { const R = rand(231), st = []; for (let s = 0; s < 12; s++) { const sl = [], n = 2 + Math.floor(R() * 3); for (let i = 0; i < n; i++) sl.push({ y: Math.floor(40 + R() * 110), h: 10 + Math.floor(R() * 26), dx: Math.round((R() < .5 ? -1 : 1) * (18 + R() * 46)) }); const bars = []; for (let i = 0; i < 3; i++) bars.push({ x: 30 + R() * 420, y: 30 + R() * 150, w: 30 + R() * 90, h: 5 + R() * 7, c: i }); st.push({ sl, bars, rgb: 7 + Math.round(R() * 9) }); } return st; })();
+const GLC = mkCanvas(CW, CH), GK = GLC.getContext('2d'), GLT = mkCanvas(CW, CH), GT = GLT.getContext('2d');
+CELLS[22] = (k, w, h, u) => {
+  const content = kk => { txt(kk, 'GLITCH', w / 2, h / 2 + 4, `800 104px ${DISP}`, '#fff', 'center', 'middle', '2px'); };
+  const step = 0.14; let si = -1;
+  if (u >= 0.55 && u < 0.55 + step * 5) si = Math.floor((u - 0.55) / step);
+  else if (u >= 2.9 && u < 2.9 + step * 6) si = 5 + Math.floor((u - 2.9) / step);
+  stage(k);
+  if (si < 0) { content(k); return; }
+  const S = GL[si];
+  TK.setTransform(1, 0, 0, 1, 0, 0); TK.clearRect(0, 0, w, h); content(TK);
+  const tint = col => { GT.setTransform(1, 0, 0, 1, 0, 0); GT.globalCompositeOperation = 'source-over'; GT.clearRect(0, 0, w, h); GT.drawImage(TMP, 0, 0); GT.globalCompositeOperation = 'source-in'; GT.fillStyle = col; GT.fillRect(0, 0, w, h); GT.globalCompositeOperation = 'source-over'; return GLT; };
+  GK.setTransform(1, 0, 0, 1, 0, 0); GK.fillStyle = C.navy; GK.fillRect(0, 0, w, h);
+  GK.drawImage(tint(C.coral), -S.rgb, 2); GK.drawImage(tint('#22D3EE'), S.rgb, -2); GK.drawImage(TMP, 0, 0);
+  k.drawImage(GLC, 0, 0);
+  for (const sl of S.sl) { k.fillStyle = C.navy; k.fillRect(0, sl.y, w, sl.h); k.drawImage(GLC, 0, sl.y, w, sl.h, sl.dx, sl.y, w, sl.h); }
+  for (const b of S.bars) { k.fillStyle = [C.coral, '#22D3EE', C.yel][b.c]; k.fillRect(b.x, b.y, b.w, b.h); }
+};

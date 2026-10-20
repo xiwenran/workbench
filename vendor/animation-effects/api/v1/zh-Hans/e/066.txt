@@ -1,0 +1,37 @@
+// Motion Prompt #066 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#066
+//
+// 面包屑导航 / Breadcrumbs
+// 分类: ui (UI 组件名称) · element 18 · 类别: 导航与状态
+// 画面内容: 点击面包屑中的「课程」会返回上一级列表页；点击列表中的卡片又会进入原来的详情页。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。顶部为「首页 › 课程 › Web 制作」（17px）。链接为蓝色，当前页为黑色粗体。下方有分隔线（y 46）
+//   - 光标移到「课程」上时，0.9～1.2 秒出现下划线，1.0 秒点击
+//   - 向上返回量 up：1.0～1.25 秒以 easeInOutCubic 从 0→1。「› Web 制作」消失，「课程」成为当前页（黑色粗体）
+//   - 内容：从详情页（标题与正文）通过不透明度交叉切换到三张卡片（158×118・带山景图）的列表
+//   - 返回：光标移到第一张卡片上（2.45～2.8 秒出现蓝色边框），2.7 秒点击。2.7～2.95 秒回到原来的详情页
+// 适用场景: 在层级较深的网站中，需要标明当前位置并提供返回上级的路径时。
+// 标签: breadcrumbs, breadcrumb, trail, hierarchy, navigation, path
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#066
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 18
+// 18 パンくずリスト（Breadcrumbs）
+CELLS[17] = ui((w, h, t) => {
+  const up = eio(seg(t, 1.0, 1.25)) * (1 - eio(seg(t, 2.7, 2.95))); // 1=「講座」の階層にいる
+  let x = 24; const y = 24;
+  text('ホーム', x, y, 17, C.blue, 600); x += tw('ホーム', 17, 600) + 10; text('›', x, y, 17, '#aaa', 500); x += 18;
+  const kx = x, kw = tw('講座', 17, 700);
+  const hoverK = t > .9 && t < 1.2;
+  text('講座', x, y, 17, up > .5 ? C.ink : C.blue, up > .5 ? 700 : 600); if (hoverK) { X.fillStyle = C.blue; X.fillRect(x, y + 12, kw, 2); }
+  x += kw + 10;
+  X.globalAlpha = 1 - up; text('›', x, y, 17, '#aaa', 500); text('Web制作', x + 18, y, 17, C.ink, 700); X.globalAlpha = 1;
+  X.fillStyle = C.line; X.fillRect(24, 46, 494, 1.5);
+  // 中身：詳細ページ ⇄ 一覧ページ
+  if (up < 1) { X.save(); X.globalAlpha = 1 - up; bar(24, 64, 200, C.ink, 13); bar(24, 92, 494); bar(24, 110, 420); fillRR(24, 132, 494, 48, 8, C.block); X.restore(); }
+  if (up > 0) { X.save(); X.globalAlpha = up; for (let k = 0; k < 3; k++) { const cx = 24 + k * 168, hov = k === 0 && t > 2.45 && t < 2.8; strokeRR(cx, 62, 158, 118, 8, hov ? C.blue : C.line2, hov ? 2 : 1.5); mountains(cx + 10, 72, 138, 58, k % 2); bar(cx + 10, 142, 90, k === 0 ? C.sb : C.line2, 10); bar(cx + 10, 160, 120, C.line, 7); } X.restore(); }
+  pointer([[.3, w + 30, h + 30], [.95, kx + kw / 2, 30], [1.6, kx + kw / 2, 30], [2.4, 104, 120], [3.1, 104, 120], [3.9, w + 30, h + 30]], [1.0, 2.7], t);
+});

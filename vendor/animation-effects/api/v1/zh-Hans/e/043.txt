@@ -1,0 +1,34 @@
+// Motion Prompt #043 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#043
+//
+// 甩镜 / Whip pan
+// 分类: camera (运镜与转场) · element 19 · 类别: 转场
+// 画面内容: 摄影机快速横向甩动，在拉丝模糊中换成下一场。
+// 实现规格:
+//   - 连接：1.7 秒至 2.5 秒，共 0.8 秒。前 0.4 秒前一画面甩出，后 0.4 秒下一画面甩入并停稳
+//   - 前半段：前一画面的偏航由 0 → +0.45 rad（约 26°），二次方缓入缓出；后半段：下一画面的偏航由 -0.45 rad → 0，相同缓动
+//   - 替换：在进度 50% 的瞬间硬切替换。此时模糊最强，接缝不可见
+//   - 模糊：对前后各 1.6 帧（30fps）的范围渲染 9 张并取平均
+//   - 摄影机：高度 1.4 m。除甩动期间外固定。主体（A 中的人物，B 中的汽车与城市）不动
+//   - 每 4.7 秒在 A→B、B→A 间交替（往返共 9.4 秒）。右上角显示“A → B”“B → A”
+// 适用场景: 用于在保持动势的同时切换地点或话题。
+// 标签: whip pan, swish pan, motion blur, fast pan, transition, energy
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#043
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 19
+// 19 ホイップパン（ブレで次の場面へ）
+CELLS[18] = shot(abCell((k, w, h, u, A, B) => {
+  const t0 = 1.7, t1 = 2.5;
+  const at = (kk, s) => {   // s: 0..1 の進み。前半 A を右へ振り、後半 B が左から止まる
+    if (s < .5) world(kk, w, h, cam({ y: 1.4, yaw: eIOs(s * 2) * 0.45 }), A === sceneA ? { person: { x: -0.6, z: 7 } } : SB);
+    else world(kk, w, h, cam({ y: 1.4, yaw: -(1 - eIOs((s - .5) * 2)) * 0.45 }), B === sceneA ? { person: { x: -0.6, z: 7 } } : SB);
+  };
+  if (u < t0) return A(k, w, h);
+  if (u > t1) return B(k, w, h);
+  const s = P(u, t0, t1), ds = 1 / FPS / (t1 - t0);
+  mblur(k, at, clamp(s - ds * 1.6), clamp(s + ds * 1.6), 9);
+}));

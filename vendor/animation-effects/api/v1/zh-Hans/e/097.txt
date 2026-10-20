@@ -1,0 +1,32 @@
+// Motion Prompt #097 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#097
+//
+// 逆光 / Backlighting
+// 分类: photo (照片质感、光线与风格) · element 01 · 类别: 光线与时段
+// 画面内容: 太阳从画面外移动到人物头部正后方；人物边缘出现一圈细亮边，画面覆盖一层浅暖雾霭，朝向镜头的一侧变暗。
+// 实现规格:
+//   - 场景①：地平线（y150）前一名半身人物（头部中心 x270, y78，半径29px，无面部和头发）。光为平涂琥珀色 #FFC75A，阴影为平涂 #33405A。
+//   - 太阳：半径20px，从画面外左上（x40, y−40）移至头部正后方（x270, y56），周围有半径为太阳半径2.6倍和1.7倍的平涂光环（#FFE3A3，35%和60%）。
+//   - 轮廓：沿半身像形状以7px线条描边后填充，仅保留外侧3.5px的亮边。
+//   - 人物 #4D5A75 → #33405A；天空 #FAF9F7 → #FFF4DC；整体叠加22%的 #FFE3A3。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 适合通透发亮的人像，或任何需要沐浴在光线中的画面。
+// 标签: backlighting, backlit, contre-jour, sun behind, haze, glow, halo
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#097
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 01
+// 逆光: 太陽が画面の外から頭の真後ろへ回り込み、輪郭が光って人物は暗くなる
+CELLS[0] = cell((k, u) => {
+  const a = env(u);
+  const BACK = Object.assign({}, BASE, { sky: '#FFF4DC', sky2: '#FFEBC4', far: '#F6E2BE', ground: '#F7EAD3', bld: '#F7E9D2', winOff: '#EEDCBF', win: '#EEDCBF', tree: '#EEDCBF', edge: '#E3CFAE', post: '#CDB894', trunk: '#E3CFAE', bulb: '#E3CFAE' });
+  stagePortrait(k, pal(BASE, BACK, a), { sun: [lerp(40, PX, a), lerp(-40, PY - 22, a), 20, 1] });
+  // 輪郭の光: 胸像の形を太い線でなぞってから中を塗り、縁だけを残す
+  k.save(); k.globalAlpha = a; bustPath(k, PX, PY, PR); k.strokeStyle = BASE.lit; k.lineWidth = 7; k.lineJoin = 'round'; k.stroke(); k.restore();
+  bust(k, PX, PY, PR, mixc(BASE.person, BASE.shade, a));
+  // かすみ: 全体に光の色を薄く重ねる
+  k.save(); k.globalAlpha = 0.22 * a; k.fillStyle = BASE.glow; k.fillRect(0, 0, CW, CH); k.restore();
+});

@@ -1,0 +1,36 @@
+// Motion Prompt #054 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#054
+//
+// 工具提示 / Tooltip
+// 分类: ui (UI 组件名称) · element 06 · 类别: 打开与浮层
+// 画面内容: 光标移到「?」上时，上方会弹出黑色气泡显示简短说明；移开即消失。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。标题旁在 (196, 121) 放置「?」（蓝色圆环，半径 13）
+//   - 光标只悬停、不点击：1.05 秒到达「?」，停留到 3.15 秒，4.1 秒移出卡片
+//   - 显示量 a：1.15～1.35 秒以 easeOutCubic 从 0→1。以不透明度 a 显示，并从下方 6px 处升到目标位置
+//   - 气泡：#26282c、184×36、圆角 8，上边缘 y 64。下方有宽 16、高 8 的三角形指向「?」。白色 15px 文字「显示简短说明」
+//   - 消失：3.25～3.45 秒以线性从 1→0
+// 适用场景: 需要给图标或缩写补一行一看就懂的提示、又不占用页面空间时。
+// 标签: tooltip, hint, hover, help, info, title
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#054
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 06
+// 06 ツールチップ（Tooltip）
+CELLS[5] = ui((w, h, t) => {
+  pageLines(24, 16, 494);
+  bar(24, 116, 150, C.line2, 11); ring(196, 121, 13, C.blue, 2.2); text('?', 196, 122, 16, C.blue, 700, 'center', NUMF);
+  fillRR(24, 146, 494, 34, 8, C.block);
+  const a = eo(seg(t, 1.15, 1.35)) * (1 - seg(t, 3.25, 3.45));
+  if (a > 0) {
+    X.save(); X.globalAlpha = a; const yy = 64 + 6 * (1 - a);
+    fillRR(196 - 92, yy, 184, 36, 8, C.dark);
+    X.beginPath(); X.moveTo(196 - 8, yy + 36); X.lineTo(196, yy + 44); X.lineTo(196 + 8, yy + 36); X.fillStyle = C.dark; X.fill();
+    text('小さな説明が出る', 196, yy + 18, 15, '#fff', 600, 'center'); X.restore();
+  }
+  // 乗せるだけ（クリックしない）
+  pointer([[.3, w + 30, h + 30], [1.05, 200, 126], [3.15, 200, 126], [4.1, w + 30, h + 30]], [], t);
+});

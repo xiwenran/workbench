@@ -1,0 +1,31 @@
+// Motion Prompt #113 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#113
+//
+// 高调 / High-key
+// 分类: photo (照片质感、光线与风格) · element 17 · 类别: 色调与风格
+// 画面内容: 风景与人物化为接近白色的明亮色调，阴影极淡，右下角直方图的峰向右端移动。
+// 实现规格:
+//   - 场景③：左侧半身像（头部中心 x140, y82，半径28px），右侧山丘、房屋、树木与太阳（x432, y54，半径15px）。
+//   - 颜色：天空 #FAF9F7 → #FFFFFF，山丘 #EAEDF1 → #F5F6F8，人物 #4D5A75 → #B9C0CE，阴影 #33405A → #A6AEBF，太阳 #F5A524 → #FFD889。
+//   - 直方图（96×46px、20条）：峰中心 0.56 → 0.85，宽度 0.2 → 0.09。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于干净、轻盈、柔和的商品图与人像。
+// 标签: high-key, high key, bright, white background, airy, low contrast
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#113
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 17
+// ハイキー: 明るい色だけになり、影はごく薄く、明るさの山が右端へ寄る
+CELLS[16] = cell((k, u) => {
+  const a = env(u);
+  const HIGH = {
+    sky: '#FFFFFF', sky2: '#FFFFFF', far: '#F5F6F8', mid: '#EEF0F3', ground: '#FBFBFA', ground2: '#F3F3F1', mark: '#FFFFFF', cast: '#F3F3F1',
+    bld: '#FBFBFA', edge: '#E9E9E7', win: '#F2F2F0', winOff: '#F2F2F0', tree: '#F0F0EE', trunk: '#E5E5E3', post: '#DADAD8', bulb: '#E5E5E3',
+    person: '#B9C0CE', shade: '#A6AEBF', lit: '#FFE6AE', car: '#E4E7EC', glass: '#FFFFFF', tire: '#C5CAD3', sun: '#FFD889', glow: '#FFF3D8'
+  };
+  stageLand(k, pal(BASE, HIGH, a));
+  histo(k, lerp(0.56, 0.85, a), lerp(0.2, 0.09, a));
+});

@@ -1,0 +1,31 @@
+// Motion Prompt #130 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#130
+//
+// 波浪文字 / Wave text
+// 分类: motion2 (动态图形动效 第2辑) · element 10 · 类别: 文字与图形
+// 画面内容: 「WAVE TEXT」的字母逐字依次上下起伏，像波浪一样。
+// 实现规格:
+//   - 「WAVE TEXT」（70px、粗体、字距 4px）。每 4.7 秒 3 个波（1 个波 1.567 秒）。
+//   - 第 i 个字符的纵向位置 = −28·sin(φ − 0.62i)。φ = 2π×3×时间÷4.7（相邻字符依次延迟 0.62rad）。
+//   - 上浮越高的字符纵向拉伸越多（1 + 0.06·s），颜色从白色偏向黄色（s 为正弦值，限制在 0–1 后混合）。
+//   - 每个字符下方有影子椭圆。字符越靠上，影子越小。
+// 适用场景: 用于 Logo、短标题或配合 BGM 的字幕。想表现趣味或节奏感时。
+// 标签: wave-text, wave, text, letters, stagger, bounce, kinetic-type
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#130
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 10
+// 10 ウェーブテキスト（1文字ずつ、波のように順に上下する）
+CELLS[9] = (k, w, h, u) => {
+  stage(k);
+  const f = `800 70px ${DISP}`, cs = chars(k, 'WAVE TEXT', f, 4), Y = h / 2 + 2, ph = 2 * Math.PI * 3 * u / CYC;
+  cs.forEach((c, i) => {
+    if (c.ch === ' ') return;
+    const s = Math.sin(ph - i * 0.62), y = -28 * s;
+    k.fillStyle = 'rgba(0,0,0,.3)'; k.beginPath(); k.ellipse(w / 2 + c.x, Y + 62, c.w * (0.42 - 0.12 * s), 4, 0, 0, 7); k.fill();
+    k.save(); k.translate(w / 2 + c.x, Y + y); k.scale(1, 1 + 0.06 * s); txt(k, c.ch, 0, 0, f, mix('#FFFFFF', C.yel, clamp(s)), 'center', 'middle'); k.restore();
+  });
+};

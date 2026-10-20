@@ -1,0 +1,25 @@
+// Motion Prompt #025 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#025
+//
+// 横摇 / Pan
+// 分类: camera (运镜与转场) · element 01 · 类别: 镜头运动
+// 画面内容: 摄影机位置不变，镜头从左向右横摇；因为是旋转，前后景横向移动的幅度相同。
+// 实现规格:
+//   - 摄影机：位置固定（高度 1.5 m），仅偏航由 -0.32 rad → +0.32 rad（-18° → +18°，合计约 37°）
+//   - 时间：0.5 秒至 3.4 秒，历时 2.9 秒；缓动为三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)）
+//   - 主体：人物（身高约 1.8 m）站在前方 8 m 处不动，在画面中从右向左移动
+//   - 无视差：山、建筑、树和人物都按相同角度移动（焦距 330 px，卡片 539×208）
+//   - 回位：3.4–4.2 秒停顿，最后 0.5 秒交叉淡化回起始状态（一轮 4.7 秒）
+//   - 右上角以整数度显示角度（-18° → +18°）
+// 适用场景: 用于展示横向开阔的场景，或将注意力从画面一侧转移到另一侧。
+// 标签: pan, panning, yaw, rotate, horizontal, camera move, reveal
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#025
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 01
+// 01 パン: 回転なので全ての層が同じだけ横に流れる
+CELLS[0] = shot(camCell((k, w, h, p) => world(k, w, h, cam({ yaw: lerp(-0.32, 0.32, p) }), { person: { x: 0, z: 8 } }),
+  p => `${Math.round(lerp(-0.32, 0.32, p) * 57.3)}°`.replace(/^(\d)/, '+$1')));

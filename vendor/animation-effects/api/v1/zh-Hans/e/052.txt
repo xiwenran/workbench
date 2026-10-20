@@ -1,0 +1,35 @@
+// Motion Prompt #052 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#052
+//
+// 折叠面板 / Accordion
+// 分类: ui (UI 组件名称) · element 04 · 类别: 打开与浮层
+// 画面内容: 三个标题中，点击第一个会在下方展开正文，并把下面的行向下推；再次点击则收起。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。三个标题（宽 494・高 34・圆角 8・间距 6）。右端有向下箭头
+//   - 光标在 0.95 秒到达第一行，1.0 秒和 3.3 秒点击
+//   - 展开量 ex：1.0～1.35 秒以 easeInOutCubic 从 0→1，3.3～3.62 秒以同样方式从 1→0
+//   - 第一行高度从 34 → 92（+58×ex），下方各行相应下移。两行正文裁剪在行内，并以不透明度 ex 显示
+//   - 展开期间，箭头旋转 180°×ex，边框变为浅蓝、标题变为蓝色
+// 适用场景: FAQ 或较长的说明中，只展示标题、让需要的人展开内容时。
+// 标签: accordion, collapsible, expand, collapse, disclosure, faq, details
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#052
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 04
+// 04 アコーディオン（Accordion）
+CELLS[3] = ui((w, h, t) => {
+  const ex = eio(seg(t, 1.0, 1.35)) * (1 - eio(seg(t, 3.3, 3.62)));
+  let y = 12; const H0 = 34, EX = 58;
+  for (let i = 0; i < 3; i++) {
+    const extra = i === 0 ? EX * ex : 0;
+    strokeRR(24, y, 494, H0 + extra, 8, i === 0 && ex > .05 ? C.sb : C.line2, 1.5);
+    bar(42, y + 12, [180, 220, 150][i], i === 0 && ex > .05 ? C.blue : C.line2, 10);
+    chevron(494, y + 17, 6, i === 0 ? Math.PI * ex : 0, i === 0 && ex > .05 ? C.blue : '#9a9896');
+    if (i === 0 && ex > 0) { X.save(); rr(24, y, 494, H0 + extra, 8); X.clip(); X.globalAlpha = ex; bar(42, y + H0 + 6, 420); bar(42, y + H0 + 24, 320); X.restore(); }
+    y += H0 + extra + 6;
+  }
+  pointer([[.3, w + 30, h + 30], [.95, 300, 31], [1.6, 300, 31], [3.0, 300, 31], [3.55, 300, 31], [4.2, w + 30, h + 30]], [1.0, 3.3], t);
+});

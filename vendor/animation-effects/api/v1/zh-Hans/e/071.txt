@@ -1,0 +1,41 @@
+// Motion Prompt #071 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#071
+//
+// 数字角标 / Badge
+// 分类: ui (UI 组件名称) · element 23 · 类别: 导航与状态
+// 画面内容: 每当通知到达，页头铃铛右上角的蓝色圆形数字就按 1、2、3 增加；点击铃铛后清空。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。高 54 的页头。右侧 (482, 27) 有线条风格的铃铛
+//   - 角标：在铃铛右上角（+12, −12）有半径 12 的蓝色圆形，2.5px 白色描边，白色 14px 数字
+//   - 通知在 0.7・1.3・1.9 秒到达，数字依次为 1→2→3。第一个角标在 0.7～0.9 秒以 easeOutCubic 放大出现
+//   - 每次到达时，缩放从 1.3→1 在 0.3 秒内恢复，同时扩散一圈涟漪（半径 12→28、不透明度 0.5→0），历时 0.5 秒
+//   - 光标在 2.95 秒移到铃铛，3.0 秒点击。3.0～3.25 秒以 easeInOutCubic 将角标缩小到 0
+// 适用场景: 未读消息、新内容、购物车数量等需要突出显示数量时。
+// 标签: badge, notification-badge, counter, count, dot, unread
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#071
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 23
+// 23 バッジ（Badge）
+CELLS[22] = ui((w, h, t) => {
+  X.fillStyle = '#fff'; X.fillRect(0, 0, w, 54); X.fillStyle = C.line; X.fillRect(0, 54, w, 1.5);
+  fillRR(24, 19, 76, 16, 4, C.mb);
+  // ベル
+  const bx = w - 60, by = 27; X.save(); X.translate(bx, by);
+  X.beginPath(); X.moveTo(-12, 8); X.quadraticCurveTo(-11, -12, 0, -13); X.quadraticCurveTo(11, -12, 12, 8); X.lineTo(15, 11); X.lineTo(-15, 11); X.closePath();
+  X.strokeStyle = '#333'; X.lineWidth = 2.4; X.lineJoin = 'round'; X.stroke(); X.beginPath(); X.arc(0, 14, 4, 0, Math.PI); X.stroke(); X.restore();
+  const arr = [.7, 1.3, 1.9]; let n = 0; arr.forEach(c => { if (t >= c) n++; });
+  const clear = eio(seg(t, 3.0, 3.25));
+  if (n > 0 && clear < 1) {
+    const last = arr.filter(c => t >= c).pop(), pop = 1 - seg(t, last, last + .3);
+    const s = (n === 1 ? eo(seg(t, .7, .9)) : 1) * (1 + .3 * pop) * (1 - clear);
+    // 届いた合図の波紋
+    const k = seg(t, last, last + .5); if (k > 0 && k < 1) ring(bx + 12, by - 12, 12 + 16 * k, `rgba(31,90,232,${.5 * (1 - k)})`, 2.5);
+    X.save(); X.translate(bx + 12, by - 12); X.scale(s, s); circle(0, 0, 12, C.blue); ring(0, 0, 12, '#fff', 2.5); text(String(n), 0, 1, 14, '#fff', 800, 'center', NUMF); X.restore();
+  }
+  bar(24, 76, 220, C.line2, 12); bar(24, 102, 494); bar(24, 120, 400); fillRR(24, 140, 494, 40, 8, C.block);
+  pointer([[.3, w + 30, h + 30], [2.3, w + 30, h + 30], [2.95, bx + 2, by + 4], [3.4, bx + 2, by + 4], [4.1, w + 30, h + 30]], [3.0], t);
+});

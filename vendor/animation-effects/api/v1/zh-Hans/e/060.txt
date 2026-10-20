@@ -1,0 +1,33 @@
+// Motion Prompt #060 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#060
+//
+// 分段控件 / Segmented control
+// 分类: ui (UI 组件名称) · element 12 · 类别: 选择与切换
+// 画面内容: 点击「日・周・月」时，蓝色选中块随之滑动，下方柱状图的高度随之变化。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。在 (121, 12) 放置灰色底座 300×40・圆角 10，等分为三份（各 100），标为「日・周・月」
+//   - 选中块：蓝色 92×32・圆角 8（阴影 blur 6）。选中的文字为白色
+//   - 光标在 1.0 秒点击「周」、2.1 秒点击「月」、3.3 秒点击「日」。选中块每次用 0.25 秒以 easeInOutCubic 滑动
+//   - 下方柱状图：7 根柱，宽 34・间距 58px（仅第 6 根为蓝色）。高度在三组数据（例如 30～85 / 40～100 / 60～115）之间，与选中块同时以 easeInOutCubic 变化
+// 适用场景: 需要在 2 至 4 种呈现方式之间切换同一份数据时。
+// 标签: segmented-control, segmented-button, button-group, toggle-group, switcher, view-switch
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#060
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 12
+// 12 セグメントコントロール（Segmented control）
+CELLS[11] = ui((w, h, t) => {
+  const pos = eio(seg(t, 1.0, 1.25)) + eio(seg(t, 2.1, 2.35)) - 2 * eio(seg(t, 3.3, 3.55));
+  const sx = 121, sy = 12, sw = 300, sh = 40, cw = sw / 3;
+  fillRR(sx, sy, sw, sh, 10, '#efedeb');
+  shadowed(() => fillRR(sx + 4 + pos * cw, sy + 4, cw - 8, sh - 8, 8, C.blue), 6, 2, .2);
+  ['日', '週', '月'].forEach((s, i) => { const near = 1 - clamp(Math.abs(pos - i)); text(s, sx + cw * i + cw / 2, sy + sh / 2 + 1, 17, near > .5 ? '#fff' : '#6d6b69', 700, 'center'); });
+  const sets = [[30, 55, 40, 70, 50, 85, 60], [60, 40, 90, 75, 100, 55, 80], [95, 70, 110, 60, 85, 115, 100]];
+  const fi = Math.floor(pos), fr = pos - fi, gi = Math.min(2, fi + 1);
+  X.fillStyle = C.line; X.fillRect(60, 182, 422, 1.5);
+  for (let k = 0; k < 7; k++) { const bh = lerp(sets[fi][k], sets[gi][k], eio(fr)); fillRR(72 + k * 58, 180 - bh, 34, bh, 5, k === 5 ? C.blue : C.mb); }
+  pointer([[.3, w + 30, h + 30], [.95, 276, 36], [1.6, 276, 36], [2.05, 376, 36], [2.8, 376, 36], [3.25, 176, 36], [3.7, 176, 36], [4.25, w + 30, h + 30]], [1.0, 2.1, 3.3], t);
+});

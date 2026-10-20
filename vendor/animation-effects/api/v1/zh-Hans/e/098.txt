@@ -1,0 +1,32 @@
+// Motion Prompt #098 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#098
+//
+// 轮廓光 / Rim light
+// 分类: photo (照片质感、光线与风格) · element 02 · 类别: 光线与时段
+// 画面内容: 周围暗下来，人物斜后方左右两盏灯，只沿头部与肩部两侧勾出细亮边；右下角示意图标出两盏灯的位置。
+// 实现规格:
+//   - 场景①：地平线（y150）前一名半身人物（头部中心 x270, y78，半径29px，无面部和头发）。
+//   - 背景：亮场景 → 暗场景（天空 #2B2D33，地面 #24252A）；人物 #4D5A75 → #1F2128。
+//   - 亮边：两幅与半身像同形的琥珀色 #FFC75A 副本，分别向左、向右偏移3.5px、向上偏移2.5px，置于暗色半身像之后（边缘宽3.5px）。
+//   - 右下角示意图（66×66px）：从正上方看，光位于 ±135°（后方左右）；右上角读数“±135°”。
+//   - 时间：0.4秒至1.4秒效果进入，保持至4.0秒，到4.8秒时复原（一轮5秒，三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)））。
+// 适用场景: 用于将人物或产品从暗背景中分离，突出其轮廓。
+// 标签: rim light, rim lighting, edge light, backlight, kicker, outline, studio
+// 尺寸: 539x208 px · 循环: 5 s
+// 依赖: kit photo -> http://localhost:8000/api/v1/kit/photo.js
+// 动态示例: http://localhost:8000/#098
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 02
+// リムライト: 周りが暗くなり、斜め後ろ左右の2灯で頭と肩の輪郭だけが細く光る
+CELLS[1] = cell((k, u) => {
+  const a = env(u);
+  stagePortrait(k, pal(BASE, DARK, a));
+  k.save(); k.globalAlpha = a; k.fillStyle = BASE.lit;
+  for (const dx of [-3.5, 3.5]) { k.save(); k.translate(dx, -2.5); bustPath(k, PX, PY, PR); k.fill(); k.restore(); }
+  k.restore();
+  bust(k, PX, PY, PR, mixc(BASE.person, DARK.person, a));
+  plan(k, [[Math.PI * 0.75, a], [-Math.PI * 0.75, a]]);
+  hud(k, '±135°');
+});

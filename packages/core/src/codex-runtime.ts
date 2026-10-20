@@ -53,6 +53,19 @@ export async function resolveBundledCodexRuntime(options: {
     }
     if (platform !== "win32") await fs.access(path.join(directory, entry.executable), constants.X_OK);
     await fs.mkdir(options.codexHome, { recursive: true, mode: 0o700 });
+    const bundledSkill = path.join(options.resourceRoot, "animation-effects");
+    const skillHome = path.join(options.codexHome, "skills", "animation-effects");
+    const source = await fs.realpath(bundledSkill);
+    if (source !== path.join(await fs.realpath(options.resourceRoot), "animation-effects")) throw new Error("动画效果资源目录不能重定向");
+    await fs.access(path.join(source, "SKILL.md"));
+    await fs.access(path.join(source, "api", "v1", "catalog.json"));
+    await fs.mkdir(path.dirname(skillHome), { recursive: true, mode: 0o700 });
+    try {
+      if (!(await fs.lstat(skillHome)).isDirectory()) throw new Error("动画效果技能目录不可写");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    await fs.cp(source, skillHome, { recursive: true, force: true });
   } catch (error) {
     throw new CodexRuntimeUnavailableError("内置 ChatGPT 引擎缺失、损坏或不可执行，请重新准备桌面资源。", { cause: error });
   }

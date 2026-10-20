@@ -1,0 +1,31 @@
+// Motion Prompt #137 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#137
+//
+// 推挤转场 / Push transition
+// 分类: motion2 (动态图形动效 第2辑) · element 17 · 类别: 转场与高光
+// 画面内容: 下一个画面从侧边进入，并将当前画面一起推出。
+// 实现规格:
+//   - 海景画面 → 山景画面 → 海景画面，各 2.35 秒。每段在 0.45–1.6 秒（1.15 秒）切换，easeInOut（三次方）。
+//   - 两个画面保持相连，一起移动整个画面宽度（539px）。不重叠，也不淡化。
+//   - 方向：海→山向左（下一画面从右侧进入），山→海向右。
+//   - 两个画面的交界处有深蓝色线（宽 6）。
+// 适用场景: 用于依次切换幻灯片、照片或步骤。想让切换显得连续、向前推进时。
+// 标签: push, push-transition, slide, transition, scene-change, carousel
+// 尺寸: 539x208 px · 循环: 4.7 s
+// 依赖: kit motion2 -> http://localhost:8000/api/v1/kit/motion2.js
+// 动态示例: http://localhost:8000/#137
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 17
+// 17 プッシュ（次の画面が横から入ってきて、前の画面を一緒に押し出す）
+const SC17 = [scSea, scMtn];
+CELLS[16] = abCell((k, w, h, u, a, b) => {
+  const p = eIO(P(u, TA - 0.05, TB + 0.1)), dir = a === 0 ? -1 : 1;
+  if (p <= 0) return SC17[a](k, w, h);
+  if (p >= 1) return SC17[b](k, w, h);
+  k.save(); k.translate(dir * p * w, 0); SC17[a](k, w, h); k.restore();
+  k.save(); k.translate(dir * (p - 1) * w, 0); SC17[b](k, w, h); k.restore();
+  const ex = dir < 0 ? w * (1 - p) : w * p;
+  k.fillStyle = C.navy; k.fillRect(ex - 3, 0, 6, h);
+});

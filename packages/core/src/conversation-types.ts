@@ -157,6 +157,7 @@ export interface RegisteredSkill {
   path: string;
   source: string;
   version?: string;
+  inWorkbench?: boolean;
 }
 
 export interface ConversationReadResult {

@@ -1,0 +1,39 @@
+// Motion Prompt #055 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#055
+//
+// Popover / Popover
+// 分类: ui (UI 组件名称) · element 07 · 类别: 打开与浮层
+// 画面内容: 点击「详情」后，右侧出现一个白色小面板，用三角形指向按钮；点击面板内的 OK 即关闭。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。在 (24, 112) 放置蓝色描边按钮「详情」108×36。光标在 1.0 秒点击
+//   - 显示量 a：1.0～1.28 秒以 easeOutCubic 从 0→1。以不透明度 a 显示，并从右侧 6px 处滑到目标位置
+//   - 面板：白色 300×120・圆角 10，位于 (156, 62)，1px 边框，阴影 blur 22、向下偏移 6。左边缘 y 122～138 处有宽 10 的三角形指向按钮
+//   - 内容：粗线标题、两行正文，下方为描边按钮 70×26 和蓝色 OK 按钮 72×26
+//   - 关闭：光标在 3.0 秒移到 OK (402, 157)，3.3 秒点击。a 乘以 (1 − easeInOutCubic(3.3～3.5 秒))
+// 适用场景: 需要在按钮附近就地完成简短设置或确认时。
+// 标签: popover, popup, callout, bubble, flyout, overlay
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#055
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 07
+// 07 ポップオーバー（Popover）
+CELLS[6] = ui((w, h, t) => {
+  pageLines(24, 16, 494);
+  strokeRR(24, 112, 108, 36, 8, C.blue, 2); text('詳細', 78, 130, 15, C.blue, 600, 'center');
+  fillRR(24, 160, 494, 22, 6, C.block);
+  const a = eo(seg(t, 1.0, 1.28)) * (1 - eio(seg(t, 3.3, 3.5)));
+  if (a > 0) {
+    X.save(); X.globalAlpha = a; X.translate(6 * (1 - a), 0);
+    const px = 156, py = 62, pw = 300, ph = 120;
+    shadowed(() => { fillRR(px, py, pw, ph, 10, '#fff'); }, 22, 6, .2); strokeRR(px, py, pw, ph, 10, C.border, 1);
+    X.beginPath(); X.moveTo(px + 1, 122); X.lineTo(px - 10, 130); X.lineTo(px + 1, 138); X.fillStyle = '#fff'; X.fill();
+    X.beginPath(); X.moveTo(px, 122); X.lineTo(px - 10, 130); X.lineTo(px, 138); X.strokeStyle = C.border; X.lineWidth = 1; X.stroke();
+    bar(px + 18, py + 18, 130, C.ink, 11); bar(px + 18, py + 42, 250); bar(px + 18, py + 60, 200);
+    strokeRR(px + 130, py + 82, 70, 26, 6, C.line2, 1.5); fillRR(px + 210, py + 82, 72, 26, 6, C.blue); text('OK', px + 246, py + 95, 14, '#fff', 700, 'center', NUMF);
+    X.restore();
+  }
+  pointer([[.3, w + 30, h + 30], [.95, 84, 134], [1.6, 84, 134], [3.0, 402, 157], [3.5, 402, 157], [4.2, w + 30, h + 30]], [1.0, 3.3], t);
+});

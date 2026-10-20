@@ -1,0 +1,38 @@
+// Motion Prompt #058 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#058
+//
+// 轮播图 / Carousel
+// 分类: ui (UI 组件名称) · element 10 · 类别: 选择与切换
+// 画面内容: 每点击一次右箭头，横向排列的三张图就整体左移一张，下方圆点也随之切换。
+// 实现规格:
+//   - 4.5 秒周期・卡片 542×191。幻灯片 330×138・圆角 8 居中，间距 18。两侧相邻幻灯片在边缘露出一点
+//   - 左右两侧有白色圆形按钮（半径 18・阴影 blur 10）和箭头。下方三个圆点（当前为蓝色 16×8，其他为 8×8）
+//   - 光标在 1.0・2.1・3.2 秒点击右箭头 (514, 88)
+//   - 每次点击后，用 0.4 秒以 easeInOutCubic 将整列向左移动 348px（一张＋间距）
+//   - 图片为三种（山景・三个圆・柱状图）循环，所以移动三次后回到第一张
+// 适用场景: 空间有限，需要一次一张地依次展示多张图片或推荐内容时。
+// 标签: carousel, slider, slideshow, gallery, swipe, paging-dots
+// 尺寸: 542x191 px · 循环: 4.5 s
+// 依赖: kit ui -> http://localhost:8000/api/v1/kit/ui.js
+// 动态示例: http://localhost:8000/#058
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 10
+// 10 カルーセル（Carousel）
+CELLS[9] = ui((w, h, t) => {
+  const p = eio(seg(t, 1.0, 1.4)) + eio(seg(t, 2.1, 2.5)) + eio(seg(t, 3.2, 3.6));
+  const sw = 330, gap = 18, cx = w / 2;
+  X.save(); X.beginPath(); X.rect(0, 0, w, 160); X.clip();
+  for (let j = Math.floor(p) - 2; j <= Math.floor(p) + 2; j++) {
+    const x = cx - sw / 2 + (j - p) * (sw + gap), idx = ((j % 3) + 3) % 3;
+    if (idx === 0) mountains(x, 14, sw, 138);
+    if (idx === 1) { fillRR(x, 14, sw, 138, 8, '#e3ebfd'); circle(x + 90, 83, 34, C.mb); circle(x + 165, 83, 34, C.sb); circle(x + 240, 83, 34, C.mb); }
+    if (idx === 2) { fillRR(x, 14, sw, 138, 8, C.lb); for (let k = 0; k < 5; k++) { const bh = [40, 70, 55, 95, 80][k]; fillRR(x + 60 + k * 46, 132 - bh, 30, bh, 4, k === 3 ? C.blue : C.mb); } }
+  }
+  X.restore();
+  [[30, 83, Math.PI / 2], [w - 30, 83, -Math.PI / 2]].forEach(([x, y, r]) => { shadowed(() => circle(x, y, 18, '#fff'), 10, 3, .2); chevron(x, y, 5, r, '#555'); });
+  const act = Math.round(p) % 3;
+  for (let k = 0; k < 3; k++) { const on = k === act; fillRR(w / 2 - 30 + k * 22 - (on ? 4 : 0), 172, on ? 16 : 8, 8, 4, on ? C.blue : C.line2); }
+  pointer([[.3, w + 30, h + 30], [.95, w - 28, 88], [3.4, w - 28, 88], [4.2, w + 30, h + 30]], [1.0, 2.1, 3.2], t);
+});

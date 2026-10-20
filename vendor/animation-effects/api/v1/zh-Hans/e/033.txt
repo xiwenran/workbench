@@ -1,0 +1,36 @@
+// Motion Prompt #033 · MIT License (c) 2026 Shohei Ohtaki · http://localhost:8000/#033
+//
+// 移焦 / Rack focus
+// 分类: camera (运镜与转场) · element 09 · 类别: 拍摄手法与时间
+// 画面内容: 摄影机不动，焦点从前景的花移到后方人物，模糊的一侧随之互换。
+// 实现规格:
+//   - 摄影机：位置、朝向、焦距全部固定（高度 1.1 m）；只有模糊量变化
+//   - 模糊：前景的花（左侧 0.75 m、距 2 m）由 0 px → 7 px，人物与背景（人物右侧 0.9 m、距 9 m）由 6 px → 0 px；地面网格使用背景模糊量的 0.6 倍
+//   - 时间：1.0 秒至 2.6 秒，历时 1.6 秒；三次方缓入缓出（约 cubic-bezier(0.65,0,0.35,1)）
+//   - 对焦框：蓝色四角框从花直线移动到人物，半边长由 46 px → 30 px 缩小
+//   - 主体：花和人物都不动
+//   - 回位：2.6–4.2 秒停顿，最后 0.5 秒交叉淡化回起始状态；右上角显示对焦距离（◎ 2m → ◎ 9m）
+// 适用场景: 用于不切镜头，把需要关注的对象由前景移向背景（或反向）。
+// 标签: rack focus, focus pull, pull focus, depth of field, blur, bokeh, foreground
+// 尺寸: 539x208 px · 循环: 9.4 s
+// 依赖: kit camera -> http://localhost:8000/api/v1/kit/camera.js
+// 动态示例: http://localhost:8000/#033
+//
+// cells[i](k, w, h, u)：k 是 CanvasRenderingContext2D（调用方已清空画布并执行 save/restore），w、h 是尺寸，u 是循环内的秒数。画面只由 u 决定。
+// 元素代码从这里开始。CELLS、常量和辅助函数位于 kit。
+
+// @element 09
+// 09 ラックフォーカス
+CELLS[8] = shot(camCell((k, w, h, p) => {
+  world(k, w, h, cam({ y: 1.1 }), {
+    person: { x: 0.9, z: 9 }, blurFg: 7 * p, blurBg: 6 * (1 - p),
+    extra: [[-0.75, 0, 2.0, (kk, s) => { kk.fillStyle = C.g3; kk.fillRect(-0.025, 0, 0.05, 0.75); kk.fillStyle = C.blueM; for (let i = 0; i < 6; i++) { kk.beginPath(); kk.ellipse(Math.cos(i) * 0.09, 0.8 + Math.sin(i) * 0.09, 0.08, 0.05, i, 0, 7); kk.fill(); } kk.fillStyle = C.blue; kk.beginPath(); kk.arc(0, 0.8, 0.05, 0, 7); kk.fill(); }, true]],
+    after: (kk, cc) => {   // ピント位置の枠
+      const a = proj(cc, -0.75, 0.8, 2.0), b = proj(cc, 0.9, 0.9, 9);
+      const x = lerp(a.x, b.x, p), y = lerp(a.y, b.y, p), r = lerp(46, 30, p);
+      kk.strokeStyle = C.blue; kk.lineWidth = 2; kk.beginPath();
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { kk.moveTo(x + sx * r, y + sy * r - sy * 9); kk.lineTo(x + sx * r, y + sy * r); kk.lineTo(x + sx * r - sx * 9, y + sy * r); });
+      kk.stroke();
+    }
+  });
+}, p => `◎ ${lerp(2, 9, p).toFixed(0)}m`, 1.0, 2.6));
