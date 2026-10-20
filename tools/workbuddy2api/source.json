@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/Zhengyuuuui/workbuddy2api",
+  "commit": "41ab3d5edb71542b96c4abf701bfee04506bf2b3",
+  "license": "MIT",
+  "adaptation": "Node.js in-process login and protocol adapter; no Python runtime, multi-account automation or desktop credential extraction."
+}

@@ -391,8 +391,8 @@ export class ConversationService {
         const hooks = await this.options.echoHooks?.configForBinding(link.echoHooks, link.cwd);
         return { instructions: rules.developerInstructions, config: hooks?.config ?? {} };
       },
-      execution: (parent) => (parent.provider ?? 'openai') === 'deepseek'
-        ? options.getExecutionConfig!(undefined, 'deepseek')
+      execution: (parent) => (parent.provider ?? 'openai') !== 'openai'
+        ? options.getExecutionConfig!(undefined, parent.provider)
         : options.getExecutionConfig!({ model: "gpt-6.1-sol", effort: "medium" }, 'openai'),
       providerConfig: options.providerConfig,
       publish: (task) => this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId,
@@ -585,7 +585,7 @@ export class ConversationService {
           limit: 30 - threads.length,
           sortKey: "recency_at",
           sourceKinds: ["cli", "vscode", "appServer"],
-          ...(this.options.providerConfig ? { modelProviders: ['openai', 'deepseek'] } : {}),
+          ...(this.options.providerConfig ? { modelProviders: ['openai', 'deepseek', 'workbuddy'] } : {}),
           useStateDbOnly: !scan
         });
         threads.push(...response.data.filter((thread) => !managed || this.#links.has(thread.id) && !this.#links.get(thread.id)?.hostTask));
@@ -611,7 +611,7 @@ export class ConversationService {
   async saveClientState(key: string, value: { draft: string; controls?: Record<string, unknown>; attachments?: Array<{ path: string; name: string; type: string }> }) {
     if (typeof key !== "string" || !key || key.length > 4096 || !value || typeof value.draft !== "string" || value.draft.length > 250_000) throw new Error("会话草稿或选择无效");
     if (value.controls && Object.keys(value.controls).some((field) => !["provider", "model", "effort", "mode", "serviceTier", "permissions", "approvalMode", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
-    if(value.controls?.provider!==undefined&&!['openai','deepseek'].includes(String(value.controls.provider)))throw new Error('草稿中的 AI 服务无效。');
+    if(value.controls?.provider!==undefined&&!['openai','deepseek','workbuddy'].includes(String(value.controls.provider)))throw new Error('草稿中的 AI 服务无效。');
     const write = this.#clientStateSaving.catch(() => {}).then(async () => {
       const state = await this.clientState();
       if (!Object.hasOwn(state, key) && Object.keys(state).length >= MAX_PREFERENCES) throw new Error("已保存草稿达到上限，请整理后再保存");
@@ -794,7 +794,7 @@ export class ConversationService {
       await requireDirectory(input.cwd);
       const cwd = await fs.realpath(input.cwd);
       const provider=input.provider??'openai';
-      if(provider!=='openai'&&provider!=='deepseek')throw new SourceCodexSessionError('AI 服务无效');
+      if(provider!=='openai'&&provider!=='deepseek'&&provider!=='workbuddy')throw new SourceCodexSessionError('AI 服务无效');
       const execution = await this.options.getExecutionConfig?.(undefined,provider);
       if (!execution) throw new SourceCodexSessionError("当前账户执行设置不可用", 503);
       await this.#loadLinks();
@@ -929,7 +929,7 @@ export class ConversationService {
   }
 
   async start(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
-    if (input.provider !== undefined && input.provider !== 'openai' && input.provider !== 'deepseek') throw new Error('AI 服务无效');
+    if (input.provider !== undefined && input.provider !== 'openai' && input.provider !== 'deepseek' && input.provider !== 'workbuddy') throw new Error('AI 服务无效');
     ++this.#pendingStarts;
     try { return await this.#startValidated(input); } finally { --this.#pendingStarts; }
   }
@@ -1163,7 +1163,7 @@ export class ConversationService {
         JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo) || JSON.stringify(existing.workflowExecution) !== JSON.stringify(input.execution))) {
       throw new Error("此原生会话已属于其他关联，拒绝覆盖");
     }
-    const link: ConversationLink = existing ?? { threadId: thread.id, provider: input.provider ?? (thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai'), cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
+    const link: ConversationLink = existing ?? { threadId: thread.id, provider: input.provider ?? (thread.modelProvider === 'workbuddy' ? 'workbuddy' : thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai'), cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
       ...(input.echo ? { echo: input.echo } : {}), ...(input.echoHooks ? { echoHooks: input.echoHooks } : {}),
       ...(input.execution ? { workflowExecution: { ...input.execution } } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}), createdAt: new Date().toISOString() };
@@ -1800,7 +1800,7 @@ export class ConversationService {
               ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
               ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : undefined
           : [echo?.developerInstructions, this.#hostTasks && preparationLink?.hostTaskTools === 1 ? ECHO_TASK_INSTRUCTIONS : ""].filter(Boolean).join("\n\n") || undefined;
-        const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
+        const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
         if (current.thread.modelProvider && current.thread.modelProvider !== provider) throw new Error('会话服务归属不一致，已拒绝继续。');
         const providerConfig = await this.options.providerConfig?.(provider);
         const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, modelProvider: provider, ...(developerInstructions ? { developerInstructions } : {}),
@@ -1843,7 +1843,7 @@ export class ConversationService {
       }
       this.#startingTurns.add(threadId);
       try {
-        const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
+        const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
         if ((input as unknown as { provider?: unknown }).provider !== undefined && (input as unknown as { provider?: unknown }).provider !== provider) throw new Error('已有会话不能切换 AI 服务，请新建聊天。');
         const execution = await this.options.getExecutionConfig?.(hasOverride ? { model: input.model!, effort: input.effort! } : undefined, provider);
         if (input.mode && !["default", "plan"].includes(input.mode)) throw new Error("会话模式不可用");

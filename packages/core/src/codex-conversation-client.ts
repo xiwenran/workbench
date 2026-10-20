@@ -56,7 +56,7 @@ export class CodexRpcError extends Error {
 }
 
 export class CodexConversationClient extends EventEmitter {
-  constructor(readonly runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void> } = {}) { super(); }
+  constructor(readonly runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; getWorkBuddyRuntime?:()=>Promise<{id:string;baseUrl:string;apiKey:string;catalogPath:string}> } = {}) { super(); }
   get connectionNonce(): string | undefined { return this.#connectionNonce; }
   #child?: ChildProcessWithoutNullStreams;
   #connecting?: Promise<void>;
@@ -81,7 +81,8 @@ export class CodexConversationClient extends EventEmitter {
     const childEnv = { ...process.env };
     delete childEnv["TUYAN_SESSION_TOKEN"];
     const deepseekApiKey = await this.launchOptions.getDeepSeekKey?.();
-    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime, { ...(deepseekApiKey ? { deepseekApiKey } : {}), ...(this.launchOptions.deepseekCatalogPath?{deepseekCatalogPath:this.launchOptions.deepseekCatalogPath}:{}) }) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
+    const workbuddy = await this.launchOptions.getWorkBuddyRuntime?.();
+    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime, { ...(workbuddy ? { workbuddy } : {}), ...(deepseekApiKey ? { deepseekApiKey } : {}), ...(this.launchOptions.deepseekCatalogPath?{deepseekCatalogPath:this.launchOptions.deepseekCatalogPath}:{}) }) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
       stdio: ["pipe", "pipe", "pipe"], env: childEnv, detached: process.platform !== "win32", windowsHide: true
     });
     this.#owned.add(child);

@@ -8,7 +8,7 @@ import { ConversationService } from './conversation-service.js';
 import type { CodexThread } from './conversation-types.js';
 class Fake extends CodexConversationClient {
  calls:Array<{method:string;params:any}>=[];counter=0;fallback=false;
- constructor(readonly provider:'openai'|'deepseek',readonly threads:Map<string,CodexThread>){super();}
+ constructor(readonly provider:'openai'|'deepseek'|'workbuddy',readonly threads:Map<string,CodexThread>){super();}
  override get connectionNonce(){return this.provider+'-nonce';}
  override async connect(){}
  override async dispose(){}
@@ -36,4 +36,12 @@ test('会话服务开始、首轮与断连清理不串服务',async()=>{
  try{const [a,b]=await Promise.all([service.start({cwd:root,provider:'openai'}),service.start({cwd:root,provider:'deepseek'})]);assert.equal(a.link.provider,'openai');assert.equal(b.link.provider,'deepseek');await service.startTurn(a.thread.id,{text:'hello'});await service.startTurn(b.thread.id,{text:'hello'});assert.ok(service.hasActiveWork());deepseek.emit('disconnect',new Error('fixture'));await service.interrupt(a.thread.id);assert.ok(openai.calls.some(c=>c.method==='turn/interrupt'&&c.params.threadId===a.thread.id));
   deepseek.fallback=true;await assert.rejects(service.start({cwd:root,provider:'deepseek'}),/归属不匹配/);const saved=await fs.readFile(path.join(root,'conversation-links.json'),'utf8');assert.equal(saved.includes('deepseek-2'),false);
  }finally{await service.dispose();await routed.dispose();}
+});
+
+test('WorkBuddy 新建、恢复与审批绑定独立连接，归属拒绝发生在原生请求之前',async()=>{
+ const threads=new Map<string,CodexThread>(),openai=new Fake('openai',threads),deepseek=new Fake('deepseek',threads),workbuddy=new Fake('workbuddy',threads);let account='account-a';const owners=new Map<string,string>();
+ const client=new ProviderConversationClient(openai,deepseek,workbuddy,{identity:async()=>account,assertThread:async id=>{if(owners.get(id)!==account)throw new Error('账号不一致');},recordThread:async(id,owner)=>{if(owner!==account)throw new Error('账号切换');owners.set(id,owner);}});
+ try{const result=await client.run('workbuddy',()=>client.request<{thread:CodexThread}>('thread/start',{cwd:'/fixture',modelProvider:'workbuddy'}));assert.equal(result.thread.modelProvider,'workbuddy');assert.equal(owners.get(result.thread.id),'account-a');await client.forThread(result.thread.id,async()=>{assert.equal(client.connectionNonce,'workbuddy-nonce');await client.request('turn/start',{threadId:result.thread.id});client.respondApproval(result.thread.id,'approval',{},'workbuddy-nonce');});
+ account='account-b';const before=workbuddy.calls.length;await assert.rejects(client.forThread(result.thread.id,()=>client.request('turn/start',{threadId:result.thread.id})),/账号不一致/);assert.equal(workbuddy.calls.length,before);
+ }finally{await client.dispose();}
 });

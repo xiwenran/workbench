@@ -412,7 +412,7 @@ export class EchoHookPackageManager {
     }
     this.#providerAdapter = { selected, binding: { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: '0.160.0' } };
   }); }
-  async configForProviderNew(provider: 'openai' | 'deepseek', cwd: string) {
+  async configForProviderNew(provider: import('./ai-provider-types.js').AiProviderId, cwd: string) {
     if (provider === 'openai') return this.configForNew(cwd);
     if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();

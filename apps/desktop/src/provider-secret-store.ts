@@ -7,8 +7,8 @@ export interface Encryption { isEncryptionAvailable():boolean; getSelectedStorag
 /** One fixed application-owned encrypted file; no caller-supplied path or key name. */
 export class ProviderSecretStore {
   #queue:Promise<unknown>=Promise.resolve();
-  constructor(readonly directory:string,readonly encryption:Encryption, private slot?: "aiApiKey" | "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" | "aiWritingApiKey" | "yixiaoerApiKey"){
-    if (slot !== undefined && !["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey"].includes(slot)) throw new Error("凭据名称无效。");
+  constructor(readonly directory:string,readonly encryption:Encryption, private slot?: "workbuddySession" | "aiApiKey" | "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" | "aiWritingApiKey" | "yixiaoerApiKey"){
+    if (slot !== undefined && !["workbuddySession", "aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey"].includes(slot)) throw new Error("凭据名称无效。");
   }
   #available(){if(!this.encryption.isEncryptionAvailable()||this.encryption.getSelectedStorageBackend?.()==='basic_text')throw new Error('系统安全存储不可用。');}
   async #file(){await fs.mkdir(this.directory,{recursive:true,mode:0o700});const root=await fs.realpath(this.directory);return path.join(root,this.slot ? `integration-${this.slot}.bin` : 'ai-provider-vault.bin');}

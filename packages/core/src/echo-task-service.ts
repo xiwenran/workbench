@@ -128,7 +128,7 @@ export class EchoTaskService {
       const provider = parent.provider ?? 'openai';
       const target = await this.host.execution(parent);
       if (provider === 'openai' && (target.model !== "gpt-6.1-sol" || target.effort !== "medium")) throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
-      if (provider === 'deepseek' && target.provider !== 'deepseek') throw new Error('子任务 AI 服务与父会话不一致。');
+      if (provider !== 'openai' && target.provider !== provider) throw new Error('子任务 AI 服务与父会话不一致。');
       const fixed = await this.host.instructions(parent);
       const taskId = randomUUID(); const profileId = `tuyan-task-${taskId}`;
       const profile = { extends: ":read-only", filesystem: Object.fromEntries(writableFiles.map((file) => [file, "write"])), network: { enabled: false } };
@@ -166,7 +166,7 @@ export class EchoTaskService {
   }
 
   #assertSession(session: NativeSession, task: EchoHostTask, profileId: string) {
-    if(task.provider==='deepseek'&&session.thread.modelProvider!=='deepseek')throw new Error('子任务实际 AI 服务与父会话不一致。');
+    if((task.provider??'openai')!=='openai'&&session.thread.modelProvider!==task.provider)throw new Error('子任务实际 AI 服务与父会话不一致。');
     if (session.model !== task.model || session.reasoningEffort !== task.effort || session.approvalPolicy !== "never" || session.thread.cwd !== task.cwd || session.sandbox.networkAccess !== false ||
       !Array.isArray(session.thread.environments) || session.thread.environments.length !== 1 || record(session.thread.environments[0]).environmentId !== "local" || record(session.thread.environments[0]).cwd !== task.cwd) throw new Error("子任务实际模型、权限或环境与合同不一致");
     const sandbox = session.sandbox;

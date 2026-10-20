@@ -134,6 +134,7 @@ async function start(): Promise<void> {
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
   const providerVault = new ProviderSecretStore(appData, safeStorage);
+  const workbuddyVault = new ProviderSecretStore(appData, safeStorage, "workbuddySession");
   const integrationVault = new IntegrationSecretStore(appData, safeStorage);
   window = new BrowserWindow({ title: "工作台", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 15 } } : {}),
@@ -193,10 +194,11 @@ async function start(): Promise<void> {
       void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, value: result }); }, () => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, error: "系统安全存储操作失败。" }); });
       return;
     }
-    if (value?.type === 'ai-provider-secret' && typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id)) {
+    if ((value?.type === 'ai-provider-secret' || value?.type === 'workbuddy-secret') && typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
-      const action = value.action === 'read' ? providerVault.read() : value.action === 'has' ? providerVault.has()
-        : value.action === 'write' && (value.key === null || typeof value.key === 'string' && value.key.length <= 8192) ? providerVault.write(value.key) : Promise.reject(new Error('凭据操作无效'));
+      const store = value.type === 'workbuddy-secret' ? workbuddyVault : providerVault;
+      const action = value.action === 'read' ? store.read() : value.action === 'has' ? store.has()
+        : value.action === 'write' && (value.key === null || typeof value.key === 'string' && value.key.length <= 8192) ? store.write(value.key) : Promise.reject(new Error('凭据操作无效'));
       void action.then(result => { if(child && child === service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,value:result}); },()=>{if(child && child===service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,error:'系统安全存储操作失败。'});});
       return;
     }

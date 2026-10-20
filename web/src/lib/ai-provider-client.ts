@@ -3,7 +3,7 @@ import type { AiProviderId, AiProvidersSnapshot, AiProviderStatus } from "@core/
 const subscribers = new Set<{ onStatus: (snapshot: AiProvidersSnapshot) => void; onError: () => void }>();
 let statusSource: EventSource | undefined;
 
-async function request(method: string, action = "", body?: unknown): Promise<AiProvidersSnapshot> {
+async function request<T = AiProvidersSnapshot>(method: string, action = "", body?: unknown): Promise<T> {
   const response = await fetch(`/api/ai/providers${action}`, {
     method, credentials: "same-origin", cache: "no-store",
     headers: { "Content-Type": "application/json" },
@@ -11,7 +11,7 @@ async function request(method: string, action = "", body?: unknown): Promise<AiP
   });
   // A server error must never echo a submitted credential into the interface.
   if (!response.ok) throw new Error(response.status === 409 ? "请先结束此服务正在执行的任务。" : "AI 服务操作失败，请检查连接后重试。");
-  return response.json() as Promise<AiProvidersSnapshot>;
+  return response.json() as Promise<T>;
 }
 export const aiProviderApi = {
   status: () => request("GET"),
@@ -20,6 +20,10 @@ export const aiProviderApi = {
   disconnect: () => request("POST", "/deepseek/disconnect"),
   test: () => request("POST", "/deepseek/test"),
   preference: (provider: AiProviderId, model: string, effort: string) => request("PUT", `/${provider}/preference`, { model, effort }),
+  workbuddyLogin: (region: string) => request<{loginId:string;authUrl:string}>("POST", "/workbuddy/login", {region}),
+  workbuddyCancel: () => request("POST", "/workbuddy/cancel"),
+  workbuddyDisconnect: () => request("POST", "/workbuddy/disconnect"),
+  workbuddyTest: () => request("POST", "/workbuddy/test"),
   subscribe(onStatus: (snapshot: AiProvidersSnapshot) => void, onError: () => void) {
     const subscriber = { onStatus, onError }; subscribers.add(subscriber);
     if (!statusSource) {
@@ -45,8 +49,9 @@ export function providerPreference(status?: AiProviderStatus | null) {
 }
 export function providerStateLabel(status?: AiProviderStatus) {
   if (!status) return "正在读取服务状态…";
+  if (status.state === "logging-in") return "等待系统浏览器完成登录";
   if (status.state === "error") return status.error || "连接失败，请检查密钥或稍后重试。";
   if (status.state === "ready") return "连接可用";
-  if (status.state === "unavailable") return "服务暂不可用";
+  if (status.state === "unavailable") return status.error || "服务暂不可用";
   return status.configured ? "已保存，尚未验证连接" : "尚未配置";
 }

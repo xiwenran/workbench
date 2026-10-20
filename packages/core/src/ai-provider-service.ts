@@ -1,3 +1,4 @@
+import type { WorkBuddyService } from './workbuddy-service.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -7,7 +8,7 @@ import type { CodexAccountService } from './codex-account-service.js';
 import type { CodexConversationClient } from './codex-conversation-client.js';
 export interface ProviderKeyVault { read(): Promise<string | null>; write(key: string | null): Promise<void>; has(): Promise<boolean> }
 export class AiProviderError extends Error { constructor(message: string, readonly status = 400, readonly code = 'PROVIDER_INVALID') { super(message); } }
-export function aiProviderId(value: unknown): AiProviderId { if (value !== 'openai' && value !== 'deepseek') throw new AiProviderError('AI 服务无效'); return value; }
+export function aiProviderId(value: unknown): AiProviderId { if (value !== 'openai' && value !== 'deepseek' && value !== 'workbuddy') throw new AiProviderError('AI 服务无效'); return value; }
 const models = catalog.models.map((m,index) => ({ id:m.slug, model:m.slug, displayName:m.display_name, isDefault:index === 0, defaultReasoningEffort:m.default_reasoning_level, supportedReasoningEfforts:m.supported_reasoning_levels.map(e=>e.effort), inputModalities:m.input_modalities }));
 export function deepseekCatalogPath(directory:string){return path.join(directory,`deepseek-models-${createHash('sha256').update(JSON.stringify(catalog)).digest('hex').slice(0,16)}.json`);}
 /** The catalog is a fixed snapshot of DeepSeek's official Codex integration, not fetched at runtime. */
@@ -22,9 +23,10 @@ export class AiProviderService {
   #listeners = new Set<(snapshot: AiProvidersSnapshot) => void>();
   readonly statePath: string;
   readonly catalogPath: string;
-  constructor(readonly options: { appDataDir:string; client:CodexConversationClient; account?:CodexAccountService; vault?:ProviderKeyVault; busy:()=>boolean; fetch?:typeof fetch }) {
+  constructor(readonly options: { appDataDir:string; client:CodexConversationClient; account?:CodexAccountService; vault?:ProviderKeyVault; workbuddy?:WorkBuddyService; busy:()=>boolean; fetch?:typeof fetch }) {
     this.statePath=path.join(options.appDataDir,'ai-provider-preferences.json');
     this.catalogPath=deepseekCatalogPath(options.appDataDir);
+    options.workbuddy?.on("change",()=>{ void this.#publish().catch(error=>console.error("WorkBuddy 状态更新失败", error instanceof Error ? error.message : "未知错误")); });
   }
   async #load() { return this.#loaded ??= (async()=>{
     try { const state=JSON.parse(await fs.readFile(this.statePath,'utf8')); this.#default=aiProviderId(state.defaultProvider); this.#preference=this.#validate(state.preference); }
@@ -42,9 +44,10 @@ export class AiProviderService {
   }
   async defaultProvider(){await this.#load();return this.#default;}
   async prepare(){await this.#load();}
-  async config(provider:AiProviderId):Promise<Record<string,unknown>> {await this.#load();return provider==='deepseek'?{model_catalog_json:this.catalogPath,model_providers:{deepseek:{name:'DeepSeek',base_url:'https://api.deepseek.com/',wire_api:'responses',env_key:'DEEPSEEK_API_KEY',requires_openai_auth:false,supports_websockets:false}},web_search:'disabled'}:{};}
+  async config(provider:AiProviderId):Promise<Record<string,unknown>> {await this.#load();if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);return this.options.workbuddy.config();}return provider==='deepseek'?{model_catalog_json:this.catalogPath,model_providers:{deepseek:{name:'DeepSeek',base_url:'https://api.deepseek.com/',wire_api:'responses',env_key:'DEEPSEEK_API_KEY',requires_openai_auth:false,supports_websockets:false}},web_search:'disabled'}:{};}
   async execution(override?:{model:string;effort:string},provider:AiProviderId='openai'):Promise<AiExecution>{
     await this.#load(); if(this.#updating)throw new AiProviderError('AI 服务正在更新，请稍后重试。',409,'PROVIDER_BUSY');
+    if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);return this.options.workbuddy.execution(override);}
     if(provider==='openai'){if(!this.options.account)throw new AiProviderError('内置引擎不可用。',503);return {provider,...await this.options.account.getExecutionConfig(override)};}
     if(!this.options.vault || !await this.options.vault.has())throw new AiProviderError('请先在 AI 服务中保存 DeepSeek 密钥。',409);
     if(!this.#verified)await this.test();
@@ -55,14 +58,19 @@ export class AiProviderService {
     try{configured=await this.options.vault?.has()??false;}catch{this.#error='安全存储不可用，请重新打开工作台后重试。';}
     const openai:AiProviderStatus={id:'openai',label:'ChatGPT',state:a?.state==='ready'?'ready':a?.engine.available?'unconfigured':'unavailable',configured:a?.state==='ready',models:a?.models??[],preference:a?.preference?{provider:'openai',...a.preference}:null,quota:{state:a?.rateLimits.length?'available':'unavailable'},capabilities:{imageGeneration:a?.imageGeneration==='available',realtime:true,webSearch:true}};
     const deepseek:AiProviderStatus={id:'deepseek',label:'DeepSeek',state:!this.options.vault?'unavailable':this.#error?'error':configured&&this.#verified?'ready':'unconfigured',configured,models:structuredClone(models),preference:{provider:'deepseek',...this.#preference},quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(this.#error?{error:this.#error}:{})};
-    return {defaultProvider:this.#default,providers:[openai,deepseek]};
+    return {defaultProvider:this.#default,providers:[openai,deepseek,...(this.options.workbuddy?[await this.options.workbuddy.status()]:[])]};
   }
   subscribe(listener:(snapshot:AiProvidersSnapshot)=>void){this.#listeners.add(listener);return()=>this.#listeners.delete(listener);}
   async #publish(){const snapshot=await this.status();for(const listener of this.#listeners)listener(snapshot);return snapshot;}
   async #save(){const temp=`${this.statePath}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify({defaultProvider:this.#default,preference:this.#preference}),{mode:0o600});await fs.rename(temp,this.statePath);}
   #change(action:()=>Promise<void>,idle=false){const next=this.#mutation.then(async()=>{await this.#load();this.#updating=idle;try{if(idle&&this.options.busy())throw new AiProviderError('请先结束正在执行或排队的任务。',409,'PROVIDER_BUSY');await action();return await this.#publish();}catch(error){await this.#publish();throw error;}finally{this.#updating=false;}});this.#mutation=next.catch(()=>undefined);return next;}
   setDefault(provider:AiProviderId){return this.#change(async()=>{this.#default=provider;await this.#save();});}
-  setPreference(provider:AiProviderId,value:{model:string;effort:string}){return this.#change(async()=>{if(provider==='openai'){if(!this.options.account)throw new AiProviderError('账户不可用。',503);await this.options.account.setPreference(value);}else{this.#preference=this.#validate(value);await this.#save();}});}
+  setPreference(provider:AiProviderId,value:{model:string;effort:string}){return this.#change(async()=>{if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);await this.options.workbuddy.preference(value);}else if(provider==='openai'){if(!this.options.account)throw new AiProviderError('账户不可用。',503);await this.options.account.setPreference(value);}else{this.#preference=this.#validate(value);await this.#save();}});}
+  workbuddyAction(action:'login'|'cancel'|'disconnect'|'test',value?:unknown){
+    const service=this.options.workbuddy;if(!service)throw new AiProviderError('WorkBuddy 不可用。',503);
+    if(action==='login'){let result:Awaited<ReturnType<WorkBuddyService['login']>>;return this.#change(async()=>{result=await service.login(value);},true).then(()=>result!);}
+    return this.#change(async()=>{if(action==='cancel')await service.cancel();else if(action==='disconnect')await service.disconnect();else await service.test();},action!=='cancel');
+  }
   saveKey(key:unknown){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('请在桌面版使用系统安全存储。',503);if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x20\x7f]/.test(key.trim()))throw new AiProviderError('密钥格式无效。');await this.options.vault.write(key.trim());this.#verified=false;this.#error='';await this.options.client.restart();},true);}
   disconnect(){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('安全存储不可用。',503);await this.options.vault.write(null);this.#verified=false;this.#error='';await this.options.client.restart();},true);}
   test(){return this.#change(async()=>{

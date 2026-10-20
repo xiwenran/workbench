@@ -1,3 +1,4 @@
+import { WorkBuddyPanel } from "./WorkBuddyPanel.js";
 import { useEffect, useRef, useState } from "react";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { accountPreference, codexAccountApi, remainingPercent, resetTime, validPreference } from "../lib/codex-account-api.js";
@@ -37,7 +38,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const selected = status?.models.find((item) => item.model === model);
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
-  return <><AiProviderPanel /><section className="studio-settings-ai-block settings-service-card" aria-label="ChatGPT 账号">
+  return <><AiProviderPanel /><WorkBuddyPanel /><section className="studio-settings-ai-block settings-service-card" aria-label="ChatGPT 账号">
     <div className="studio-settings-ai-block__head"><h4>ChatGPT 账号</h4>
       <p className="muted">在系统浏览器登录个人账号。本地导入、格式转换与历史记录可继续使用。</p></div>
     <p role="status">{disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</p>
@@ -107,7 +108,7 @@ function AiProviderPanel() {
   const selected = status?.models.find(entry => entry.model === model);
   return <section className="studio-settings-ai-block settings-service-card" aria-label="AI 服务">
     <div className="studio-settings-ai-block__head"><h4>新聊天默认服务</h4><p className="muted">已有会话继续使用原服务。生成图片使用 OpenAI。</p></div>
-    <WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek"))} />
+    <WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }, { value: "workbuddy", label: "WorkBuddy" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek" | "workbuddy"))} />
     <h4>DeepSeek</h4>
     <p className="muted">按 API 用量计费，与 ChatGPT 套餐额度分开。</p>
     <ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol>
