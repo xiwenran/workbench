@@ -1,0 +1,59 @@
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("android_runtime", Path(__file__).with_name("runtime.py"))
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class RuntimeBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.device = {"adbPort": 5038, "emulatorPort": 5560, "serial": "emulator-5560", "name": "owned-avd"}
+        (self.root / "device.json").write_text(json.dumps(self.device))
+        (self.root / "runtime-env.json").write_text("{}")
+        self.runtime = module.Runtime(self.root)
+
+    def test_recycled_pid_from_other_avd_is_not_owned(self):
+        (self.root / "emulator-process.json").write_text('{"pid":123}')
+        responses = [
+            subprocess.CompletedProcess([], 0, stdout=str(self.root / "sdk/emulator/qemu") + "\n"),
+            subprocess.CompletedProcess([], 0, stdout="qemu -avd different-avd -port 5560 -no-window"),
+        ]
+        with patch.object(module.subprocess, "run", side_effect=responses), patch.object(module.os, "kill") as kill:
+            with self.assertRaisesRegex(RuntimeError, "其他虚拟设备"):
+                self.runtime.stop()
+            kill.assert_not_called()
+
+    def test_serial_collision_cannot_be_reported_ready(self):
+        with patch.object(module.socket, "create_connection"), patch.object(self.runtime, "adb_run", side_effect=[
+            subprocess.CompletedProcess([], 0, stdout=b"1"),
+            subprocess.CompletedProcess([], 0, stdout=b"other-avd\nOK\n"),
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "其他虚拟设备"):
+                self.runtime.status()
+
+    def test_missing_adb_does_not_mean_running_emulator_stopped(self):
+        with patch.object(module.socket, "create_connection", side_effect=ConnectionRefusedError), patch.object(
+            self.runtime, "owned_process", return_value=123
+        ):
+            self.assertEqual(self.runtime.status()["state"], "adb_unavailable")
+
+    def test_failed_screenshot_is_not_saved_as_png(self):
+        with patch.object(self.runtime, "status", return_value={"state": "ready"}), patch.object(
+            self.runtime, "adb_run", return_value=subprocess.CompletedProcess([], 0, stdout=b"error")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "截图未成功"):
+                self.runtime.capture()
+        self.assertFalse((self.root / "evidence").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
