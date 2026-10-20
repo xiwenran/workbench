@@ -8,6 +8,7 @@ import { EchoRulePanel } from "./EchoRulePanel.js";
 
 test("任务规则显示新版入口，明确更新后供新会话使用，读取失败保持异常", async () => {
   const original = { ...echoApi }, calls: string[] = [], hash = "a".repeat(64);
+  let hookChanged = false;
   const pack: EchoRulePackage = { adapterVersion: 1, scope: "common-kernel", sourcePath: "/fixture/Echo/config/AGENTS.md", sha256: hash, bytes: 100, readAt: "2026-10-04T01:00:00.000Z", sections: { commonKernel: { startByte: 10, endByte: 60 }, desktopMechanism: { startByte: 60, endByte: 100 } }, content: "内部机制不进入个人规则展示", commonKernel: "<script>fixture</script>\n# 个人规则\n个人约定" };
   let status: EchoRuleStatus = { enabled: false, sourcePath: pack.sourcePath, snapshot: null };
   let hooks: Awaited<ReturnType<typeof echoApi.hookStatus>> = { enabled: false, available: false, registeredChecks: 0, engineVersion: "0.160.0", limitation: "内部施工说明", checks: [{ id: "internal", label: "内部检查标识", state: "pending", reason: "原生字段差异" }] };
@@ -20,7 +21,7 @@ test("任务规则显示新版入口，明确更新后供新会话使用，读�
   echoApi.package = async value => { calls.push(`package:${value}`); return pack; };
   echoApi.checkSource = async () => { calls.push("check"); return { sourcePath: pack.sourcePath, sha256: "b".repeat(64), bytes: 120, changed: true, snapshotSha256: hash }; };
   echoApi.checkSynchronization = async () => ({ consistent: true, codexSha256: hash, claudeSha256: hash, commonKernelSha256: hash });
-  echoApi.checkHookSource = async () => ({ selectedSha256: hash, changed: false, files: [] });
+  echoApi.checkHookSource = async () => { calls.push("hookCheck"); return { selectedSha256: hash, changed: hookChanged, files: [] }; };
   echoApi.checkMatrix = async () => ({ state: "attention", checkedRules: 1, issues: ["83 个内部章节差异"], sources: [], coverage: "matrix-routes-registries-and-policy", policyChecks: [{ id: "internal", state: "attention", detail: "内部断言" }] });
   echoApi.runtimeStatus = async () => { throw new Error("产品页不应请求工程诊断"); };
   const { window } = parseHTML("<html><body></body></html>");
@@ -35,18 +36,22 @@ test("任务规则显示新版入口，明确更新后供新会话使用，读�
   const noInternals = () => assert.doesNotMatch(host.textContent!, /SHA-256|通用核|Codex 机制|Hooks|原生|施工|内部|83 个|工程诊断|\/fixture\/|aaaaaaaaaaaa|T01:00/);
   try {
     await act(async () => root.render(<EchoRulePanel />));
-    assert.deepEqual(calls, ["status", "check"]);
+    assert.deepEqual(calls, ["status", "check", "hookCheck"]);
     assert.match(host.textContent!, /状态需要核对/);
     assert.match(host.textContent!, /新会话/);
     noInternals();
-    status = { ...status, enabled: true, snapshot: pack }; hooks = { ...hooks, available: true, enabled: true };
+    status = { ...status, enabled: true, snapshot: pack }; hooks = { ...hooks, available: true, enabled: true }; hookChanged = true;
     await act(async () => root.render(<EchoRulePanel key="ready" />));
     assert.match(host.textContent!, /Echo 规则已有新版本/);
     const update = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("更新新会话规则"));
     assert.ok(update);
     await act(async () => update.click());
     assert.match(host.textContent!, /规则与检查可用/);
-    assert.deepEqual(calls, ["status", "check", "status", "check", "read"], "只有明确点击才更新版本");
+    const hookUpdate = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("更新操作检查"));
+    assert.ok(hookUpdate);
+    await act(async () => hookUpdate.click());
+    assert.match(host.textContent!, /请重开工作台后新建会话/);
+    assert.deepEqual(calls, ["status", "check", "hookCheck", "status", "check", "hookCheck", "read", "import"], "只有明确点击才更新所选版本");
     echoApi.status = async () => { throw new Error("private-source"); };
     await act(async () => root.render(<EchoRulePanel key="failed" />));
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /无法确认/);

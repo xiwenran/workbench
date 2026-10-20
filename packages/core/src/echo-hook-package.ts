@@ -75,7 +75,27 @@ export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Obje
   "scripts/shared/precheck-capture-route.sh": "689c0ff603bb0b965a274dbf922c292db9febacaf174ad2324aa43e7ede701d8",
   "scripts/codex/precheck-zhifa.sh": "c854d897c3e3d7ee9787a6cd012bf638dabe74260262ca4f44fc3517864fd201"
 });
+const previousCaptureDependencies = new Set([
+  "scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py",
+  "scripts/obsidian_lint/fm_compat.py", "scripts/obsidian_lint/nx_compat.py"
+]);
+const previousFrozenSources = Object.freeze(Object.fromEntries(Object.entries(ECHO_HOOK_FROZEN_SOURCES)
+  .filter(([name]) => !previousCaptureDependencies.has(name))
+  .map(([name, sha]) => [name, ({
+    "scripts/shared/pretool-cross-project-check.sh": "2405bf08c72d599b498761ccf7270349d30ff23d58b1328bf23baa5f8b665501",
+    "scripts/shared/pretool-skill-entry-check.sh": "600cd7d2b92146bab13abf5c55bcc623c3f2eab7f50f694bf57b97ea149008b8",
+    "scripts/pre-push-sanitize.sh": "8c24b5dc4125383c5324b6941e32cd96c7985ce6a5f2ae765bd8d8b74441c304"
+  } as Record<string, string>)[name] ?? sha])));
+const previousWorkflowSources = Object.freeze({
+  ...previousFrozenSources,
+  "scripts/shared/precheck-self-claim.sh": "1510ce1f55ee94bc0b8f59d9fd8aa78717d4f7b16d7349e4e1d5596e571183ed",
+  "scripts/shared/precheck-capture-route.sh": ECHO_WORKFLOW_HOOK_SOURCES["scripts/shared/precheck-capture-route.sh"],
+  "scripts/codex/precheck-zhifa.sh": ECHO_WORKFLOW_HOOK_SOURCES["scripts/codex/precheck-zhifa.sh"]
+});
 const sourcesFor = (version: 1 | 2) => version === 2 ? ECHO_WORKFLOW_HOOK_SOURCES : ECHO_HOOK_FROZEN_SOURCES;
+const previousSourcesFor = (version: 1 | 2) => version === 2 ? previousWorkflowSources : previousFrozenSources;
+export const isKnownEchoHookSourceSet = (version: 1 | 2, sources: Record<string, string>) =>
+  [sourcesFor(version), previousSourcesFor(version)].some(known => JSON.stringify(sources) === JSON.stringify(known));
 const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
 /** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
 const nativeSkillParser = `def loaded_native_skill(text):
@@ -161,7 +181,10 @@ function adapt(relative: string, input: string): string {
   }
   if (relative.endsWith("precheck-self-claim.sh")) {
     // 产品交互会话由宿主及原生回合确认执行身份，不套用开发端的强制派发流程。
-    replace('    """计算分工建议；调用端仅提醒，真实权限检查由独立门禁负责。"""', '    """计算分工建议；调用端仅提醒，真实权限检查由独立门禁负责。"""\n    host = data.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") == "tuyan-conversation" and host.get("validated") is True:\n        return ""');
+    const decisionDescription = input.includes('    """计算分工建议；调用端仅提醒，真实权限检查由独立门禁负责。"""')
+      ? '    """计算分工建议；调用端仅提醒，真实权限检查由独立门禁负责。"""'
+      : '    """Codex 首个非轻量执行责任调用的 fail-closed 派发判定。"""';
+    replace(decisionDescription, `${decisionDescription}\n    host = data.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") == "tuyan-conversation" and host.get("validated") is True:\n        return ""`);
     replace('def get_last_user_text(path):', nativeSkillParser + '\n\ndef get_last_user_text(path):');
     replace('text = content_text(message.get("content", []))\n                    if text:', 'text = content_text(message.get("content", []))\n                    if text and not loaded_native_skill(text):');
     replace('probe_path = Path.home() / ".echo" / "agent-id-probe.log"', 'probe_path = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"]) / "agent-id-probe.log"');
@@ -258,10 +281,10 @@ export class EchoHookPackageManager {
     const directory = path.join(this.root, sha), raw = await read(path.join(directory, "manifest.json"));
     if (hash(raw) !== sha) throw new Error("运行包 manifest 损坏");
     const manifest = JSON.parse(raw.toString()) as Manifest;
-    if (![1, 2].includes(manifest.adapterVersion) || manifest.engineVersion !== "0.160.0" || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || JSON.stringify(manifest.sources) !== JSON.stringify(sourcesFor(manifest.adapterVersion))) throw new Error("运行包契约不匹配");
+    if (![1, 2].includes(manifest.adapterVersion) || manifest.engineVersion !== "0.160.0" || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || !isKnownEchoHookSourceSet(manifest.adapterVersion, manifest.sources)) throw new Error("运行包契约不匹配");
     if (typeof manifest.pythonPath !== "string" || !path.isAbsolute(manifest.pythonPath) || manifest.pythonPath.includes("\0")) throw new Error("运行包解释器路径无效");
     await read(manifest.pythonPath);
-    const required = ["runner.py", "bin/python3", ...Object.keys(sourcesFor(manifest.adapterVersion)).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
+    const required = ["runner.py", "bin/python3", ...Object.keys(manifest.sources).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
     if (!manifest.files || JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(required)) throw new Error("运行包文件清单不完整");
     for (const [relative, expected] of Object.entries(manifest.files)) {
       if (path.isAbsolute(relative) || relative.split("/").includes("..") || hash(await read(path.join(directory, relative))) !== expected) throw new Error(`运行包文件损坏：${relative}`);

@@ -6,13 +6,28 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
-import { EchoHookPackageManager, type EchoHookBinding } from "./echo-hook-package.js";
+import { EchoHookPackageManager, ECHO_HOOK_FROZEN_SOURCES, ECHO_WORKFLOW_HOOK_SOURCES, isKnownEchoHookSourceSet, type EchoHookBinding } from "./echo-hook-package.js";
 import { createHash } from "node:crypto";
 
 const adapterSourcePath = fileURLToPath(new URL("./echo-hook-runner.py", import.meta.url));
 // These are the already audited read-only source snapshots, never real user config.
 const sourceRoot = process.env.ECHO_HOOK_TEST_SOURCE_ROOT;
 const frozen = { skip: !sourceRoot ? "需要显式注入已审只读源快照，不读取真实 Echo" : false };
+
+test("旧 15 项与新 20 项固定来源都可读取，其他组合仍拒绝", () => {
+  const omitted = new Set(["scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py", "scripts/obsidian_lint/fm_compat.py", "scripts/obsidian_lint/nx_compat.py"]);
+  const previous = Object.fromEntries(Object.entries(ECHO_HOOK_FROZEN_SOURCES).filter(([name]) => !omitted.has(name)).map(([name, sha]) => [name, ({
+    "scripts/shared/pretool-cross-project-check.sh": "2405bf08c72d599b498761ccf7270349d30ff23d58b1328bf23baa5f8b665501",
+    "scripts/shared/pretool-skill-entry-check.sh": "600cd7d2b92146bab13abf5c55bcc623c3f2eab7f50f694bf57b97ea149008b8",
+    "scripts/pre-push-sanitize.sh": "8c24b5dc4125383c5324b6941e32cd96c7985ce6a5f2ae765bd8d8b74441c304"
+  } as Record<string, string>)[name] ?? sha]));
+  const previousWorkflow = { ...previous, "scripts/shared/precheck-self-claim.sh": "1510ce1f55ee94bc0b8f59d9fd8aa78717d4f7b16d7349e4e1d5596e571183ed", "scripts/shared/precheck-capture-route.sh": ECHO_WORKFLOW_HOOK_SOURCES["scripts/shared/precheck-capture-route.sh"]!, "scripts/codex/precheck-zhifa.sh": ECHO_WORKFLOW_HOOK_SOURCES["scripts/codex/precheck-zhifa.sh"]! };
+  assert.equal(isKnownEchoHookSourceSet(1, { ...ECHO_HOOK_FROZEN_SOURCES }), true);
+  assert.equal(isKnownEchoHookSourceSet(2, { ...ECHO_WORKFLOW_HOOK_SOURCES }), true);
+  assert.equal(isKnownEchoHookSourceSet(1, previous), true);
+  assert.equal(isKnownEchoHookSourceSet(2, previousWorkflow), true);
+  assert.equal(isKnownEchoHookSourceSet(2, { ...previousWorkflow, "scripts/pre-push-sanitize.sh": "changed" }), false);
+});
 
 async function inputBudgetFixture(script = "printf CHECK_OK", eventName = "UserPromptSubmit", checkId = "correction") {
   const evidenceRoot = path.resolve(".tmp/echo-completion-20261014/input-timeout");
