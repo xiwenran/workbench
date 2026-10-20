@@ -53,8 +53,8 @@ const checkLabels: Record<string, string> = { push: "推送内容脱敏", roadma
 export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   "scripts/codex/pretool-git-push-sanitize.sh": "27f67dff3d905fe29a06872077c9ad06cb6880e3c0b20dc4a228569477b779af",
   "scripts/shared/pretool-roadmap-done-evidence.sh": "1d641a07705ad3862f90f252c55c63e270979f185425d597b1f47c329d55a3bb",
-  "scripts/shared/pretool-cross-project-check.sh": "2405bf08c72d599b498761ccf7270349d30ff23d58b1328bf23baa5f8b665501",
-  "scripts/shared/pretool-skill-entry-check.sh": "600cd7d2b92146bab13abf5c55bcc623c3f2eab7f50f694bf57b97ea149008b8",
+  "scripts/shared/pretool-cross-project-check.sh": "daec4bf9c2ad5cc59791d679a27cde50c6c5acee217e91e98c38976428e34259",
+  "scripts/shared/pretool-skill-entry-check.sh": "cd181a2f590fa6d39b8f580d18c450f4ce88d551ba821c4c3e9d657209c0c45b",
   "scripts/shared/correction-counter.sh": "aee7e6158a609dcf705577c1d4932737790ba8a3d64c78b9e9b2aea5ad53265f",
   "scripts/shared/stop-closeout-check.sh": "1ed7fa1d81e44819d6256c4096ae394c21a2ba33c046a9a4cf574496a2576bbd",
   "scripts/shared/stop-source-verify.sh": "f3c9357065a4e8e651abca6195eddbaa8c8fc920842f034fa7bff9fd3f8dac20",
@@ -62,11 +62,16 @@ export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object
   "scripts/shared/pretool-git-push-sanitize.sh": "69922e89b3ffc30ccfb0b0ddadc8b7480a77fe673d4b78f4c19b1423fdaffcd2",
   "scripts/shared/lib-resolve-target-repo.sh": "491c39524483e5580505bfd51795a98bcfd8499f12454a217eb1e70621830dbc",
   "scripts/shared/lib-resolve-target-repo.py": "5c7b1ef984821948c9b70885dd921f35f6ace90c496ecaa8a1911224191cc1b4",
-  "scripts/pre-push-sanitize.sh": "8c24b5dc4125383c5324b6941e32cd96c7985ce6a5f2ae765bd8d8b74441c304"
+  "scripts/pre-push-sanitize.sh": "477a70aa6108664ebf6385d8f205badb2077551f9ee178daf75411d70330bc59",
+  "scripts/obsidian_capture/capture.py": "6e4542b5381b0f1f15515b355d1cda1dda737996c9ff327b8862d64386cddfc2",
+  "scripts/obsidian_capture/types.yml": "549db48d14cac211fa6c1a77243f67c8feb88f547f318f47b5091db3e50d7308",
+  "scripts/obsidian_lint/graph.py": "25cbcd4965cc2e41c1a05cfc9a32808ac4ef2151386423c690410d26a610ec58",
+  "scripts/obsidian_lint/fm_compat.py": "65c1cfbcc5a735132c6dcb9405dc3a1f23edbc59126d45a0b1779e20f4fee375",
+  "scripts/obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06"
 });
 export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   ...ECHO_HOOK_FROZEN_SOURCES,
-  "scripts/shared/precheck-self-claim.sh": "1510ce1f55ee94bc0b8f59d9fd8aa78717d4f7b16d7349e4e1d5596e571183ed",
+  "scripts/shared/precheck-self-claim.sh": "a1ce7ae8cf1fd69ccad8d201ca7e1d91c2b0d26ace0b315730ce2ee9995f49a3",
   "scripts/shared/precheck-capture-route.sh": "689c0ff603bb0b965a274dbf922c292db9febacaf174ad2324aa43e7ede701d8",
   "scripts/codex/precheck-zhifa.sh": "c854d897c3e3d7ee9787a6cd012bf638dabe74260262ca4f44fc3517864fd201"
 });
@@ -99,6 +104,11 @@ function adapt(relative: string, input: string): string {
   if (relative === "scripts/codex/pretool-git-push-sanitize.sh") replace('if [[ -n "${PRETOOL_GIT_PUSH_SANITIZE_SCRIPT:-}" && -z "${PRETOOL_SANITIZE_SCRIPT:-}" ]]; then\n    export PRETOOL_SANITIZE_SCRIPT="$PRETOOL_GIT_PUSH_SANITIZE_SCRIPT"\nfi', '# Fixed dependency; runtime scanner overrides are not accepted.');
   if (relative === "scripts/shared/pretool-git-push-sanitize.sh") replace('SANITIZE_SCRIPT="${PRETOOL_SANITIZE_SCRIPT:-$ECHO_DIR/scripts/pre-push-sanitize.sh}"', 'SANITIZE_SCRIPT="$ECHO_DIR/scripts/pre-push-sanitize.sh"');
   if (relative === "scripts/pre-push-sanitize.sh") {
+    const start = input.indexOf('  # teacher 仓 2026-10-20：roadmap');
+    const endMarker = '  ":(exclude)tests/test_windows_note_kit.py"\n';
+    const end = input.indexOf(endMarker, start);
+    if (start < 0 || end < start || input.indexOf(endMarker, end + endMarker.length) >= 0) throw new Error("推送脱敏排除范围定位失败");
+    input = input.slice(0, start) + input.slice(end + endMarker.length);
     if (input.split("git log --format=").length - 1 !== 6) throw new Error("脱敏只读 Git 调用定位失败");
     input = input.replaceAll("git log --format=", "git --no-pager log --no-ext-diff --no-textconv --format=");
   }
@@ -106,7 +116,41 @@ function adapt(relative: string, input: string): string {
     replace('local log_dir="$HOME/.echo/logs"', 'local log_dir="${ECHO_RUNTIME_STATE_ROOT:?explicit state root required}/logs"');
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
-  if (relative.endsWith("pretool-cross-project-check.sh")) replace('os.environ.get("ECHO_WRITE_AUTH_DIR", "") or str(Path.home() / "Echo" / ".echo" / "write-authorizations")', 'os.environ["ECHO_WRITE_AUTH_DIR"]');
+  if (relative.endsWith("pretool-cross-project-check.sh")) {
+    replace('os.environ.get("ECHO_WRITE_AUTH_DIR", "") or str(Path.home() / "Echo" / ".echo" / "write-authorizations")', 'os.environ["ECHO_WRITE_AUTH_DIR"]');
+    const captureSources = Object.fromEntries([
+      "scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py",
+      "scripts/obsidian_lint/fm_compat.py", "scripts/obsidian_lint/nx_compat.py"
+    ].map(name => [name, ECHO_HOOK_FROZEN_SOURCES[name]]));
+    replace('import fnmatch\n', 'import fnmatch\nimport hashlib\n');
+    replace('def scoped_capture_permission(transcript_path: str, command: str):', [
+      'def frozen_capture_sources_ok():',
+      '    try:',
+      `        pinned = ${JSON.stringify(captureSources)}`,
+      '        return all(hashlib.sha256((Path.home() / "Echo" / relative).read_bytes()).hexdigest() == expected for relative, expected in pinned.items())',
+      '    except OSError:',
+      '        return False',
+      '',
+      '',
+      'def scoped_capture_permission(transcript_path: str, command: str):'
+    ].join('\n'));
+    replace('        _CAPTURE_WRITE_SUBCOMMANDS = {"init-project", "write", "create"}', [
+      '        capture_script = next((token for token in _cmd_tokens if _CAPTURE_SCRIPT_MARKER in token), "")',
+      '        canonical_capture = (Path.home() / "Echo/scripts/obsidian_capture/capture.py").resolve()',
+      '        invoked_capture = Path(capture_script).expanduser()',
+      '        if not invoked_capture.is_absolute():',
+      '            invoked_capture = Path.cwd() / invoked_capture',
+      '        if not capture_script or invoked_capture.resolve() != canonical_capture:',
+      '            block("Bash 窄口拦截：仅允许已核对的本机捕获程序。")',
+      '        if not frozen_capture_sources_ok():',
+      '            block("Bash 窄口拦截：捕获程序或依赖已变化，请先核对工作台固定来源。")',
+      '        _CAPTURE_WRITE_SUBCOMMANDS = {"init-project", "write", "create"}'
+    ].join('\n'));
+    replace('spec = importlib.util.spec_from_file_location("echo_capture_scope_check", canonical)', [
+      'frozen_root = Path(__file__).resolve().parents[2]',
+      'spec = importlib.util.spec_from_file_location("echo_capture_scope_check", frozen_root / "scripts/obsidian_capture/capture.py")'
+    ].map((line, index) => index === 0 ? line : `        ${line}`).join('\n'));
+  }
   if (relative.endsWith("correction-counter.sh")) replace('state_dir = Path.home() / ".echo" / "correction-log"', 'state_dir = Path(os.environ["ECHO_CORRECTION_STATE_DIR"])');
   if (relative.endsWith("stop-source-verify.sh")) replace('dedupe_dir = os.path.expanduser("~/.echo/stop-hook-dedupe")', 'dedupe_dir = os.environ["ECHO_SOURCE_DEDUPE_DIR"]');
   if (relative.endsWith("stop-closeout-check.sh")) replace('dedupe_dir = os.environ.get(\n            "STOP_CLOSEOUT_DEDUPE_DIR",\n            os.path.expanduser("~/.echo/stop-closeout-dedupe"),\n        )', 'dedupe_dir = os.environ["STOP_CLOSEOUT_DEDUPE_DIR"]');
@@ -117,7 +161,7 @@ function adapt(relative: string, input: string): string {
   }
   if (relative.endsWith("precheck-self-claim.sh")) {
     // 产品交互会话由宿主及原生回合确认执行身份，不套用开发端的强制派发流程。
-    replace('    """Codex 首个非轻量执行责任调用的 fail-closed 派发判定。"""', '    """Codex 首个非轻量执行责任调用的 fail-closed 派发判定。"""\n    host = data.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") == "tuyan-conversation" and host.get("validated") is True:\n        return ""');
+    replace('    """计算分工建议；调用端仅提醒，真实权限检查由独立门禁负责。"""', '    """计算分工建议；调用端仅提醒，真实权限检查由独立门禁负责。"""\n    host = data.get("tuyan_execution_context", {})\n    if isinstance(host, dict) and host.get("kind") == "tuyan-conversation" and host.get("validated") is True:\n        return ""');
     replace('def get_last_user_text(path):', nativeSkillParser + '\n\ndef get_last_user_text(path):');
     replace('text = content_text(message.get("content", []))\n                    if text:', 'text = content_text(message.get("content", []))\n                    if text and not loaded_native_skill(text):');
     replace('probe_path = Path.home() / ".echo" / "agent-id-probe.log"', 'probe_path = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"]) / "agent-id-probe.log"');
@@ -131,12 +175,7 @@ function adapt(relative: string, input: string): string {
     // 原生选中技能注入完整正文。只有与受控来源逐字一致的正文才是规则输入；
     // 普通消息、伪造／截断的包装以及无法读取的来源仍按用户请求检查。
     replace('recent_user = []\nread_paths = []', 'recent_user = []\nread_paths = []\n' + nativeSkillParser);
-    replace('recent_user.append(block.get("text", "") or "")', `text = block.get("text", "") or ""
-                                    skill_path = loaded_native_skill(text)
-                                    if skill_path:
-                                        read_paths.append(skill_path)
-                                    else:
-                                        recent_user.append(text)`);
+    replace('        if text:\n            texts.append(text)', '        if text:\n            skill_path = loaded_native_skill(text)\n            if skill_path:\n                read_paths.append(skill_path)\n                continue\n            texts.append(text)');
   }
   if (relative.endsWith("precheck-capture-route.sh")) replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
   return input;
