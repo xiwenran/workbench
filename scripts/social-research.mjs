@@ -5,11 +5,11 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 register();
 const { collect, saveObservation } = await import('../packages/core/src/social-research/research.ts');
 const { douyinObservation, collectDouyinComments } = await import('../packages/core/src/social-research/douyin.ts');
-const { readPublic } = await import('../packages/core/src/social-research/http.ts');
+const { collectNativeProfile } = await import('../packages/core/src/social-research/native.ts');
 const args = process.argv.slice(2);
 if (args[0] === 'compare-native') {
   try {
@@ -30,42 +30,13 @@ if (args[0] === 'compare-native') {
       new Set(extra.filter((_, i) => i % 2 === 0)).size !== extra.length / 2) throw new Error('原生采集参数无效');
     const ri = extra.indexOf('--runtime');
     const runtime = ri >= 0 ? extra[ri + 1] : path.join(homedir(), 'Library/Application Support/social-research-android');
-    let target = args[2];
-    const url = new URL(target);
-    if (args[1] === 'xhs' && ['xhslink.cn', 'xhslink.com'].includes(url.hostname)) target = (await readPublic(target)).url;
-    const { stdout } = await promisify(execFile)(path.join(runtime, 'python/bin/python'), [
-      fileURLToPath(new URL('../tools/social-research-android/collect_profile.py', import.meta.url)),
-      args[1], target, '--output', args[4], ...extra
-    ], { timeout: 600_000, maxBuffer: 2 * 1024 * 1024 });
-    const report = JSON.parse(stdout);
-    if (args[1] === 'douyin' && report.directory) {
-      const file = path.join(report.directory, 'observation.json');
-      const record = JSON.parse(await readFile(file, 'utf8'));
-      for (const item of record.data.items) {
-        const links = item.shareText?.match(/https:\/\/[^\s]+/g) || [];
-        if (links.length !== 1) continue;
-        try {
-          const input = new URL(links[0]);
-          if (!['v.douyin.com', 'www.douyin.com', 'www.iesdouyin.com'].includes(input.hostname)) continue;
-          const resolved = new URL((await readPublic(input.href)).url);
-          const id = resolved.pathname.match(/^\/(?:share\/)?(?:note|video)\/(\d+)\/?$/)?.[1];
-          if (!['www.douyin.com', 'www.iesdouyin.com'].includes(resolved.hostname) || !id) {
-            item.linkStatus = 'no_work_id'; continue;
-          }
-          item.id = id;
-          item.url = resolved.origin + resolved.pathname;
-          item.identity = 'official_copy_link';
-          item.linkStatus = 'resolved';
-        } catch {
-          item.linkStatus = 'resolution_failed';
-        }
-      }
-      record.data.uniqueIdentifiedWorks = new Set(record.data.items.map(item => item.id).filter(Boolean)).size;
-      record.data.unidentifiedItems = record.data.items.filter(item => !item.id).length;
-      await writeFile(file, JSON.stringify(record, null, 2));
-      report.uniqueIdentifiedWorks = record.data.uniqueIdentifiedWorks;
-    }
-    console.log(JSON.stringify(report));
+    const value = flag => extra.includes(flag) ? Number(extra[extra.indexOf(flag) + 1]) : undefined;
+    const { report, record } = await collectNativeProfile(args[1], args[2], args[4], {
+      runtimeRoot: runtime, adapterRoot: fileURLToPath(new URL('../tools/social-research-android/', import.meta.url)),
+      limit: value('--limit'), maxPages: value('--max-pages')
+    });
+    console.log(JSON.stringify({ ...report, ...(args[1] === 'douyin' ? { uniqueIdentifiedWorks: record.data.uniqueIdentifiedWorks } : {}) }));
+    if (report.status === 'blocked') process.exitCode = 2;
   } catch (error) {
     let report;
     try { report = JSON.parse(error.stdout); } catch {}

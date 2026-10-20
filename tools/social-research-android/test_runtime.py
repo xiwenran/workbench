@@ -21,6 +21,18 @@ class RuntimeBoundaryTests(unittest.TestCase):
         (self.root / "runtime-env.json").write_text("{}")
         self.runtime = module.Runtime(self.root)
 
+    def test_device_operations_share_one_os_lock_and_release_after_failure(self):
+        other = module.Runtime(self.root)
+        with self.runtime.device_lease(), patch.object(module.os, "kill") as kill:
+            with self.assertRaisesRegex(RuntimeError, "另一个任务"):
+                other.stop()
+            kill.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "fixture"):
+            with self.runtime.device_lease():
+                raise ValueError("fixture")
+        with other.device_lease():
+            pass
+
     def test_platform_runtime_mapping_stays_inside_approved_root(self):
         child = self.root / "providers/xhs"
         child.mkdir(parents=True)

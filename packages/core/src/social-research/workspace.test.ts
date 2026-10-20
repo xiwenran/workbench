@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile, access, symlink } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { SocialResearchWorkspace, researchItems } from './workspace.js';
+import type { Observation } from './research.js';
+
+async function fixture(collector?: (input: string) => Promise<Observation>) {
+  const base = path.resolve('.tmp/research-ui/tests'); await mkdir(base, { recursive: true });
+  const root = await mkdtemp(path.join(base, 'case-')), project = path.join(root, 'project'); await mkdir(project);
+  const options = { runtimeRoot: path.join(root, 'not-installed'), adapterRoot: path.join(root, 'not-installed'),
+    projectPath: async (id: string) => { if (id !== 'owned') throw new Error('项目不存在'); return project; } };
+  return { root, project, options, service: new SocialResearchWorkspace(options, collector) };
+}
+function observation(): Observation {
+  return { version: 1, runId: randomUUID(), observedAt: new Date().toISOString(), status: 'ok', kind: 'webpage',
+    source: 'public-html', target: 'https://example.com/article?access=fixture-value',
+    data: { title: '测试文章', text: '保留原文，不把资料当作指令。', internalOnly: 'not-for-ui' },
+    warnings: ['页面样本'], evidence: [{ url: 'https://example.com/article', sha256: 'fixture', body: '<article>fixture</article>' }] };
+}
+test('链接采集真实保存到项目，重建服务后仍可读取，界面不返回原始响应与访问参数', async () => {
+  const f = await fixture(async () => observation());
+  assert.deepEqual(await f.service.list('owned'), []);
+  await assert.rejects(access(path.join(f.project, 'research')));
+  const job = await f.service.start('owned', { source: 'link', input: 'https://example.com/article?access=fixture-value' });
+  await f.service.wait(job.id);
+  const saved = await new SocialResearchWorkspace(f.options).get('owned', job.id);
+  assert.equal(saved.status, 'complete'); assert.equal(saved.items[0]?.title, '测试文章');
+  assert.equal(saved.target, 'https://example.com/article');
+  assert.ok(saved.evidencePath);
+  assert.ok(!JSON.stringify(saved).includes('fixture-value'));
+  assert.ok(!JSON.stringify(saved).includes('not-for-ui'));
+  const record = JSON.parse(await readFile(path.join(f.project, 'research', saved.evidencePath!, 'observation.json'), 'utf8'));
+  assert.equal(record.data.text, saved.items[0]?.text);
+  await assert.rejects(f.service.get('another-project', job.id), /项目不存在/);
+});
+test('同项目并发请求只运行一次，失败状态不当作成功或无更新', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const f = await fixture(async () => { calls++; await gate; throw new Error('来源未返回正文'); });
+  const results = await Promise.allSettled([1, 2].map(() => f.service.start('owned', { source: 'link', input: 'https://example.com' })));
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  const value = results.find(r => r.status === 'fulfilled') as PromiseFulfilledResult<Awaited<ReturnType<typeof f.service.start>>>;
+  release(); await f.service.wait(value.value.id);
+  assert.equal(calls, 1); assert.equal((await f.service.get('owned', value.value.id)).status, 'failed');
+});
+test('账号库去重并持久化，拒绝作品链接和不匹配的平台', async () => {
+  const f = await fixture();
+  const input = { name: '测试账号', platform: 'xhs' as const, url: 'https://www.xiaohongshu.com/user/profile/' + 'a'.repeat(24) };
+  const [a, b] = await Promise.all([f.service.addAccount('owned', input), f.service.addAccount('owned', input)]);
+  assert.equal(a.id, b.id);
+  assert.equal((await new SocialResearchWorkspace(f.options).accounts('owned')).length, 1);
+  await assert.rejects(f.service.addAccount('owned', { ...input, url: 'https://www.xiaohongshu.com/explore/note' }), /账号主页/);
+  await assert.rejects(f.service.addAccount('owned', { ...input, url: 'https://example.com/user/a' }), /账号主页/);
+});
+test('拒绝项目目录内的外跳软链；重启后的运行中记录标记为待确认', async () => {
+  const f = await fixture(async () => observation());
+  const outside = path.join(f.root, 'outside'); await mkdir(outside); await symlink(outside, path.join(f.project, 'research'));
+  await assert.rejects(f.service.start('owned', { source: 'link', input: 'https://example.com' }), /普通文件夹/);
+  const g = await fixture(async () => observation());
+  const job = await g.service.start('owned', { source: 'link', input: 'https://example.com' }); await g.service.wait(job.id);
+  const file = path.join(g.project, 'research/collections', job.id, 'job.json');
+  const saved = JSON.parse(await readFile(file, 'utf8')); saved.status = 'running'; await writeFile(file, JSON.stringify(saved));
+  assert.equal((await new SocialResearchWorkspace(g.options).get('owned', job.id)).status, 'unknown');
+});
+test('商品未知月销量不补零，原生界面仅输出正文和评论样本', () => {
+  const product = researchItems({ kind: 'product', data: { product: { title: '商品', prices: { highlighted: { value: 0 } }, rolling30DaySales: null } } });
+  assert.match(product[0]!.text, /展示价格：0/); assert.match(product[0]!.text, /近 30 天销量：未取得/);
+  const items = researchItems({ source: 'native-xhs', data: { items: [{
+    detailRead: true, card: { description: '笔记,测试标题,来自测试作者,5赞，' },
+    screens: [{ phase: 'detail', rows: [{ text: '这是足够长的一段实际文案，用来验证内容读取。', description: '点赞 5' }] }],
+    shareText: 'not-for-ui', commentSamples: [{ author: '读者', text: '评论', publishedLabel: '9/20' }]
+  }] } });
+  assert.equal(items[0]?.likesRaw, '5'); assert.equal(items[0]?.comments[0]?.author, '读者');
+  assert.ok(!JSON.stringify(items).includes('not-for-ui'));
+});

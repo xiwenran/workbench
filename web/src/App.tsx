@@ -54,6 +54,7 @@ import { KnowledgePublicationPanel } from "./components/KnowledgePublicationPane
 import { KnowledgeProfilePanel } from "./components/KnowledgeProfilePanel.js";
 import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
+import { SocialResearchModule } from "./components/modules/SocialResearchModule.js";
 import "./conversation.css";
 import "./components/ConversationTimeline.css";
 import "./history.css";
@@ -70,6 +71,7 @@ import {
 
 /** 各分组下的子页面 */
 type AppModule =
+  | "research"
   | "rongjing"
   | "zhifa"
   | "settings"
@@ -101,6 +103,7 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [selectedCwd, setSelectedCwd] = useState("");
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
+  const [researchVisited, setResearchVisited] = useState(false);
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean }>({});
@@ -866,6 +869,7 @@ export function App() {
           </div>
           <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">融景</span></button>
           <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">知发</span></button>
+          <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容雷达</span></button>
 
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
@@ -952,7 +956,8 @@ export function App() {
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
         {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={selectedProjectId || null} onProjectChange={setSelectedProjectId} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa"].includes(activeModule) ? "none" : undefined }}>
+        {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={bootstrap.projects} projectId={selectedProjectId} onProjectChange={setSelectedProjectId} /></div>}
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}

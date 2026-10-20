@@ -48,6 +48,14 @@ def access_state(rows, activity):
     return "visible"
 
 
+def system_access_state(xml):
+    for node in ET.fromstring(xml).iter("node"):
+        if (node.get("package") == "android" and
+                node.get("resource-id") == "android:id/aerr_close"):
+            return "app_not_responding"
+    return None
+
+
 def card_rows(rows, platform):
     pattern = r"^(?:笔记|视频),.+,来自.+" if platform == "xhs" else r"^点赞数[\d.万wWkK+]+$"
     result, seen = [], set()
@@ -123,6 +131,11 @@ def profile_intent(platform, target):
 
 def collect(args):
     runtime = Runtime(resolve_runtime(args.runtime, args.platform))
+    with runtime.device_lease():
+        return collect_locked(args, runtime)
+
+
+def collect_locked(args, runtime):
     if runtime.status()["state"] != "ready":
         raise RuntimeError("原生设备未就绪，请先通过 runtime.py 启动")
     os.environ.update(runtime.env)
@@ -150,7 +163,9 @@ def collect(args):
         d.screenshot(str(directory / png_file))
         rows = visible_rows(xml, package)
         state = access_state(rows, current.get("activity", ""))
-        if current.get("package") != package:
+        if system_access_state(xml):
+            state = system_access_state(xml)
+        elif current.get("package") != package:
             state = "unexpected_foreground"
         elif state == "visible" and args.platform == "xhs" and xhs_content_missing(rows, phase):
             state = "content_not_loaded"

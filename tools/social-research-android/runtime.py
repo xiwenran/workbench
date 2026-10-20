@@ -7,6 +7,7 @@ import signal
 import socket
 import subprocess
 import time
+from contextlib import contextmanager
 
 
 def resolve_runtime(root, platform=None):
@@ -38,6 +39,20 @@ class Runtime:
         self.env.update(json.loads((self.root / "runtime-env.json").read_text()))
         self.adb = [str(self.root / "sdk/platform-tools/adb"), "-P", str(self.device["adbPort"]),
                     "-s", self.device["serial"]]
+
+    @contextmanager
+    def device_lease(self):
+        import fcntl
+        descriptor = os.open(self.root / "device-operation.lock",
+                             os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError("设备正被另一个任务使用，请稍后再试") from error
+            yield
+        finally:
+            os.close(descriptor)
 
     def owned_process(self):
         file = self.root / "emulator-process.json"
@@ -77,6 +92,10 @@ class Runtime:
                 "deviceName": self.device["name"]}
 
     def start(self):
+        with self.device_lease():
+            return self._start()
+
+    def _start(self):
         if self.owned_process():
             subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
             return self.status()
@@ -107,6 +126,10 @@ class Runtime:
         return {"state": "starting", "pid": child.pid, "serial": self.device["serial"]}
 
     def stop(self):
+        with self.device_lease():
+            return self._stop()
+
+    def _stop(self):
         pid = self.owned_process()
         if pid is None:
             return {"state": "stopped"}

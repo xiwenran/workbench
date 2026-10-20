@@ -40,11 +40,13 @@ test('主页仅解析数据，不执行脚本；首屏范围与字符串 undefin
 
 test('原始笔记分享页：正文、时间、图和评论分开，拒绝串笔记', () => {
   const data = { noteData: { noteId: 'note1', title: '测试标题', desc: '正文', time: 1700000000000,
+    user: { userId: 'author1', nickName: '笔记作者' },
     imageList: [{ url: 'https://example.com/a.jpg' }], interactInfo: { commentCount: '1' } },
-    commentData: { commentCount: 1, hasMore: false, comments: [{ id: 'c1', noteId: 'note1', content: '真实结构的合成评论', subCommentCount: 0, subComments: [] }] } };
+    commentData: { commentCount: 1, hasMore: false, comments: [{ id: 'c1', noteId: 'note1', content: '真实结构的合成评论', user: { userId: 'reader1', nickname: '评论作者' }, subCommentCount: 0, subComments: [] }] } };
   const html = `<script>window.__INITIAL_STATE__=${JSON.stringify({ noteData: { data } })}</script>`;
   const result = parseXhsNote(html, 'https://www.xiaohongshu.com/discovery/item/note1')!;
   assert.equal(result.text, '正文'); assert.equal(result.images.length, 1);
+  assert.equal(result.author.name, '笔记作者'); assert.equal(result.comments[0].author, '评论作者');
   assert.equal(result.publishedAt, '2023-11-14T22:13:20.000Z');
   assert.equal(result.comments.length, 1); assert.equal(result.commentsHasMore, false);
   assert.throws(() => parseXhsNote(html, 'https://www.xiaohongshu.com/discovery/item/wrong'), /标识/);

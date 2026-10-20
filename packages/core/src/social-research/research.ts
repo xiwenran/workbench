@@ -15,7 +15,7 @@ export interface Metric {
 }
 export function metric(raw: string | null, scope: Scope): Metric {
   if (!['cumulative', 'rolling_30d'].includes(scope)) throw new Error('未知统计口径');
-  const match = raw?.trim().replaceAll(',', '').match(/^(\d+(?:\.\d+)?)\s*(万|亿)?\s*(\+)?$/);
+  const match = raw?.trim().replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*(万|亿)?\s*(\+)?$/);
   if (!match) return { raw, value: null, precision: 'unknown', scope };
   const value = Number(match[1]) * (match[2] === '万' ? 10000 : match[2] === '亿' ? 100000000 : 1);
   if (!Number.isSafeInteger(value)) return { raw, value: null, precision: 'unknown', scope };

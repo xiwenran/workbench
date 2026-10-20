@@ -1,0 +1,308 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, lstat, realpath, readFile, writeFile, rename, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { collect, saveObservation } from './research.js';
+import { collectNativeProfile, nativeAvailable, nativeDevice, resolveAccountUrl, type NativeOptions, type NativePlatform } from './native.js';
+import { compareNativeSamples } from './native-compare.js';
+
+export type ResearchSource = 'link' | NativePlatform;
+export interface ResearchComment { author: string; text: string; time: string | null }
+export interface ResearchItem { title: string; text: string; url: string | null; imageCount: number; comments: ResearchComment[];
+  author?: string; likesRaw?: string | null; savesRaw?: string | null; commentsRaw?: string | null; publishedLabel?: string | null }
+export interface ResearchAccount { id: string; projectId: string; name: string; platform: NativePlatform; url: string; createdAt: string }
+interface IdentitySnapshot { source: string; target: string; observedAt: string; status: string; data: { items: Array<{ id?: string; identity?: string }> } }
+export interface ResearchJob {
+  id: string; projectId: string; source: ResearchSource; target: string; createdAt: string;
+  status: 'running' | 'complete' | 'partial' | 'blocked' | 'failed' | 'unknown';
+  title: string; message: string; warnings: string[]; items: ResearchItem[]; evidencePath?: string;
+  accountId?: string; identitySnapshot?: IdentitySnapshot;
+  comparison?: { status: string; explanation: string; newlyObservedIds: string[] };
+}
+export interface ResearchEnvironment { available: boolean; platform: NativePlatform; state: string; busy: boolean }
+export interface ResearchInput { source: ResearchSource; input: string; maxPages?: number; accountId?: string }
+interface Options extends NativeOptions { projectPath: (id: string) => Promise<string> }
+const idPattern = /^[a-f0-9-]{36}$/;
+const text = (v: unknown, limit = 100_000) => typeof v === 'string' ? v.slice(0, limit) : '';
+const raw = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? String(v) : text(v, 80) || null;
+function readableWarning(value: unknown) {
+  const warning = text(value, 1000);
+  if (warning.startsWith('只读取有限主页视口'))
+    return '本次只读取部分作品和评论。缺少可靠作品编号时不判断新增；图片文字和折叠内容尚未读取。';
+  return warning.replace(/login_required/g, '需要登录').replace(/verification_required/g, '需要平台验证')
+    .replace(/app_not_responding/g, '应用无响应，请重启 App 后再试')
+    .replace(/content_not_loaded/g, '页面内容尚未加载').replace(/unexpected_foreground/g, '页面已切换')
+    .replace(/network_error/g, '网络异常').replace(/UiObjectNotFoundError/g, '页面控件未找到');
+}
+function cleanUrl(value: unknown): string | null {
+  try {
+    const u = new URL(String(value));
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
+    return u.origin + u.pathname;
+  } catch { return null; }
+}
+function comments(rows: any): ResearchComment[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.slice(0, 100).map(row => ({
+    author: text(row?.author ?? row?.user?.nickname, 120) || '未提供作者',
+    text: text(row?.text, 8000) || '此条内容未取得文字',
+    time: text(row?.publishedAt ?? row?.publishedLabel, 120) || null
+  }));
+}
+export function researchItems(record: any): ResearchItem[] {
+  const data = record?.data ?? {};
+  if (String(record?.source).startsWith('native-')) {
+    const profileNameRow = (data.profile?.rows ?? []).find((row: any) => /，复制名字$/.test(text(row.description)));
+    const profileName = text(profileNameRow?.text || text(profileNameRow?.description).replace(/，复制名字$/, ''), 120);
+    return (Array.isArray(data.items) ? data.items : []).filter((item: any) => item.detailRead).map((item: any) => {
+      const caption = text(item.card?.description, 400).replace(/^(笔记|视频),/, '').split(',来自')[0]!;
+      const screens = (item.screens ?? []).filter((screen: any) => ['detail', 'detail-scrolled'].includes(screen.phase));
+      const lines = new Set<string>();
+      const descriptions: string[] = [];
+      for (const screen of screens) for (const row of screen.rows ?? []) {
+        descriptions.push(text(row.description, 500));
+        const value = text(row.text, 8000);
+        if (value.length > 15 && !/^(Log in|I have read)/.test(value)) lines.add(value);
+      }
+      const metric = (pattern: RegExp) => descriptions.map(value => value.match(pattern)?.[1]).find(Boolean) || null;
+      const title = /^点赞数/.test(caption) ? text([...lines][0], 100) || '账号作品' : caption || '账号作品';
+      return { title, text: [...lines].join('\n\n'), url: cleanUrl(item.url), imageCount: 0,
+        author: text(item.card?.description?.match(/,来自(.+),[^,]*$/)?.[1], 120) || profileName,
+        likesRaw: metric(/(?:^点赞\s*|^Like\s*|喜欢)([\d.,万亿KkWw+]+)/),
+        savesRaw: metric(/(?:收藏\s*|^Save\s*)([\d.,万亿KkWw+]+)/),
+        commentsRaw: metric(/(?:^评论\s*|^Comments?\s*)([\d.,万亿KkWw+]+)/),
+        publishedLabel: descriptions.find(value => value.startsWith('发布时间：')) || null,
+        comments: comments(item.commentSamples) };
+    });
+  }
+  if (record?.kind === 'product') {
+    const p = data.product ?? {};
+    const value = (v: unknown) => v === null || v === undefined || v === '' ? '未取得' : String(v);
+    return [{ title: text(p.title) || '商品采集', text: [
+      `所选规格：${value(p.selectedSpecification)}`, `展示价格：${value(p.prices?.highlighted?.value)}`,
+      `到手价：${value(p.prices?.deal?.value)}`, `商品展示销量：${value(p.sales?.raw)}`,
+      `近 30 天销量：${value(p.rolling30DaySales)}`, `店铺：${value(p.seller?.name)}`,
+      `店铺展示销量：${value(p.seller?.salesRaw)}`
+    ].join('\n'), url: cleanUrl(record.target),
+      imageCount: (p.carouselImages?.length ?? 0) + (p.detailImages?.length ?? 0), comments: [] }];
+  }
+  if (record?.kind === 'profile') return [{ title: text(data.nickname) || '账号首屏资料',
+    text: [text(data.description), ...(data.notes ?? []).map((n: any) => text(n.title))].filter(Boolean).join('\n'),
+    url: cleanUrl(record.target), imageCount: 0, comments: [] }];
+  return [{ title: text(data.title, 400) || '采集内容', text: text(data.text), url: cleanUrl(record?.target),
+    imageCount: Array.isArray(data.images) ? data.images.length : 0, comments: comments(data.comments),
+    author: text(data.author?.name, 120), likesRaw: raw(data.likesRaw), savesRaw: raw(data.collectsRaw),
+    commentsRaw: raw(data.commentsCountRaw), publishedLabel: raw(data.publishedAt) }];
+}
+
+/** 项目目录内保存记录；界面、CLI 和后续工作台共用采集核心。 */
+export class SocialResearchWorkspace {
+  private active = new Map<string, { projectId: string; promise: Promise<void> }>();
+  private starting = new Set<string>();
+  private failures = new Map<string, ResearchJob>();
+  private accountWrites = new Map<string, Promise<unknown>>();
+  private nativeBusy = false;
+  private disposed = false;
+  private controller = new AbortController();
+  constructor(private options: Options, private collectPublic = collect) {}
+
+  private async root(projectId: string, create = true) {
+    if (!projectId || projectId.length > 128) throw new Error('请先选择保存项目');
+    const project = await realpath(await this.options.projectPath(projectId));
+    let root = project;
+    for (const name of ['research', 'collections']) {
+      root = path.join(root, name);
+      try {
+        const info = await lstat(root);
+        if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('采集目录不是普通文件夹');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (!create) return path.join(project, 'research', 'collections');
+        try { await mkdir(root, { mode: 0o700 }); }
+        catch (cause) {
+          if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
+          const created = await lstat(root);
+          if (created.isSymbolicLink() || !created.isDirectory()) throw new Error('采集目录不是普通文件夹');
+        }
+      }
+    }
+    return root;
+  }
+  private async persist(directory: string, job: ResearchJob) {
+    const pending = path.join(directory, 'job.next.json');
+    await writeFile(pending, JSON.stringify(job, null, 2), { mode: 0o600 });
+    await rename(pending, path.join(directory, 'job.json'));
+  }
+  async accounts(projectId: string): Promise<ResearchAccount[]> {
+    const file = path.join(path.dirname(await this.root(projectId, false)), 'accounts.json');
+    try {
+      const info = await lstat(file);
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 512_000) throw new Error('账号库文件异常');
+      const value = JSON.parse(await readFile(file, 'utf8'));
+      if (!Array.isArray(value) || value.some(account => !account || account.projectId !== projectId ||
+          !idPattern.test(account.id) || !['xhs', 'douyin'].includes(account.platform) ||
+          typeof account.name !== 'string' || typeof account.url !== 'string' || !cleanUrl(account.url))) throw new Error('账号库格式无效');
+      return value;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  }
+  async addAccount(projectId: string, input: { name: string; platform: NativePlatform; url: string }) {
+    if (!input || !['xhs', 'douyin'].includes(input.platform) || typeof input.name !== 'string' ||
+      !input.name.trim() || input.name.length > 80 || typeof input.url !== 'string' || input.url.length > 8000)
+      throw new Error('请填写账号名称、平台和主页链接');
+    const url = await resolveAccountUrl(input.platform, input.url);
+    const previous = this.accountWrites.get(projectId) ?? Promise.resolve();
+    const work = previous.catch(() => undefined).then(async () => {
+      const root = await this.root(projectId), list = await this.accounts(projectId);
+      const accountKey = (value: string) => new URL(value).pathname.split('/').filter(Boolean).slice(-1)[0];
+      const existing = list.find(account => account.platform === input.platform && accountKey(account.url) === accountKey(url));
+      if (existing) return existing;
+      if (list.length >= 200) throw new Error('当前项目最多保存 200 个账号');
+      const account: ResearchAccount = { id: randomUUID(), projectId, name: input.name.trim(), platform: input.platform, url, createdAt: new Date().toISOString() };
+      const file = path.join(path.dirname(root), 'accounts.json'), pending = file + '.next';
+      await writeFile(pending, JSON.stringify([...list, account], null, 2), { mode: 0o600 }); await rename(pending, file);
+      return account;
+    });
+    this.accountWrites.set(projectId, work);
+    try { return await work; } finally { if (this.accountWrites.get(projectId) === work) this.accountWrites.delete(projectId); }
+  }
+  async environment(platform: NativePlatform): Promise<ResearchEnvironment> {
+    const available = await nativeAvailable(this.options);
+    const state = available ? (await nativeDevice('status', platform, this.options)).state : 'unavailable';
+    return { available, platform, state, busy: this.nativeBusy };
+  }
+  async device(action: 'start' | 'stop', platform: NativePlatform) {
+    if (this.nativeBusy) throw new Error('账号正在读取，请完成后再操作设备');
+    this.nativeBusy = true;
+    try { return await nativeDevice(action, platform, this.options); }
+    finally { this.nativeBusy = false; }
+  }
+  async start(projectId: string, input: ResearchInput): Promise<ResearchJob> {
+    if (this.disposed) throw new Error('采集服务正在关闭');
+    if (!input || !['link', 'xhs', 'douyin'].includes(input.source) || typeof input.input !== 'string' ||
+      input.input.length > 8000 || !input.input.trim() || ![1, 2, 3].includes(input.maxPages ?? 1))
+      throw new Error('请提供有效链接和读取范围');
+    if (this.starting.has(projectId) || [...this.active.values()].some(job => job.projectId === projectId)) throw new Error('此项目已有采集任务正在运行');
+    const native = input.source !== 'link';
+    if (native && this.nativeBusy) throw new Error('账号正在读取，请稍后再试');
+    this.starting.add(projectId);
+    if (native) this.nativeBusy = true;
+    try {
+      const root = await this.root(projectId);
+      if (input.accountId) {
+        const account = (await this.accounts(projectId)).find(account => account.id === input.accountId);
+        if (!account || account.platform !== input.source) throw new Error('所选账号不属于当前项目或平台');
+        input = { ...input, input: account.url };
+      }
+      // 目录检查期间可能有另一个同项目请求进入。
+      if ([...this.active.values()].some(job => job.projectId === projectId)) throw new Error('此项目已有采集任务正在运行');
+      const id = randomUUID(), directory = path.join(root, id);
+      await mkdir(directory, { mode: 0o700 });
+      const job: ResearchJob = { id, projectId, source: input.source,
+        target: cleanUrl(input.input.match(/https?:\/\/[^\s<>"「」]+/)?.[0]) || '', createdAt: new Date().toISOString(),
+        status: 'running', title: '正在采集', message: '采集进行中，结果将保存到当前项目。', warnings: [], items: [],
+        ...(input.accountId ? { accountId: input.accountId } : {}) };
+      // 先登记运行归属，再跨越异步写入，避免同项目并发启动。
+      this.active.set(id, { projectId, promise: Promise.resolve() });
+      try { await this.persist(directory, job); }
+      catch (error) { this.active.delete(id); throw error; }
+      const promise = this.execute(directory, job, input).catch(() => {
+        this.failures.set(id, { ...job, status: 'failed', message: '采集结果保存失败，请检查项目目录与磁盘空间' });
+      }).finally(() => {
+        this.active.delete(id);
+        if (native) this.nativeBusy = false;
+      });
+      this.active.set(id, { projectId, promise });
+      return { ...job };
+    } catch (error) {
+      if (native) this.nativeBusy = false;
+      throw error;
+    } finally { this.starting.delete(projectId); }
+  }
+  private async execute(directory: string, job: ResearchJob, input: ResearchInput) {
+    try {
+      let record: any, evidence: string;
+      if (input.source === 'link') {
+        record = await this.collectPublic(input.input);
+        evidence = await saveObservation(path.join(directory, 'evidence'), record);
+      } else {
+        const status = await nativeDevice('status', input.source, this.options);
+        if (status.state !== 'ready') throw new Error('账号读取设备尚未就绪，请先启动并刷新状态');
+        const result = await collectNativeProfile(input.source, input.input, path.join(directory, 'evidence'),
+          { ...this.options, signal: this.controller.signal, limit: 2, maxPages: input.maxPages ?? 1 });
+        record = result.record; evidence = result.report.directory;
+      }
+      job.items = researchItems(record);
+      job.status = record.status === 'blocked' ? 'blocked' : record.status === 'ok' ? 'complete' : 'partial';
+      job.title = job.items[0]?.title || '本次未取得可读内容';
+      job.message = job.status === 'blocked' ? '本次未取得内容，请查看访问限制。' :
+        job.status === 'partial' ? '已保存本次可取得的内容，覆盖范围有限。' : '采集内容已保存。';
+      job.warnings = Array.isArray(record.warnings) ? record.warnings.map(readableWarning) : [];
+      job.evidencePath = path.relative(path.dirname(path.dirname(directory)), evidence);
+      job.target = cleanUrl(record.target) || job.target;
+      if (input.source !== 'link' && input.accountId) {
+        job.identitySnapshot = { source: record.source, target: record.target, observedAt: record.observedAt,
+          status: record.status, data: { items: record.data.items.map((item: any) => ({ id: item.id, identity: item.identity })) } };
+        const previous = (await this.list(job.projectId, Number.MAX_SAFE_INTEGER)).find(item => item.id !== job.id &&
+          item.accountId === job.accountId && ['complete', 'partial'].includes(item.status) && item.identitySnapshot);
+        if (previous) {
+          try { job.comparison = compareNativeSamples(previous.identitySnapshot, job.identitySnapshot); }
+          catch { job.comparison = { status: 'incomparable', newlyObservedIds: [], explanation: '历史记录与本次采集无法直接比较' }; }
+        } else {
+          const identified = job.identitySnapshot.data.items.some(item => item.identity === 'official_copy_link' && item.id);
+          job.comparison = { status: job.status === 'blocked' ? 'access_failed' : identified ? 'baseline' : 'insufficient_identity',
+            newlyObservedIds: [], explanation: job.status === 'blocked' ? '本次访问失败，未判断更新' :
+              identified ? '已建立首轮样本，下一次检查可比较已核验编号' : '内容已保存，尚缺稳定作品编号，暂不判断新增' };
+        }
+      }
+    } catch (error) {
+      job.status = 'failed'; job.title = '采集未完成';
+      job.message = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '[链接]').slice(0, 300) : '采集未完成';
+    }
+    await this.persist(directory, job);
+  }
+  async list(projectId: string, limit = 50): Promise<ResearchJob[]> {
+    const root = await this.root(projectId, false);
+    let directory;
+    try { directory = await readdir(root, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+    const entries = directory.filter(entry => entry.isDirectory() && idPattern.test(entry.name));
+    const jobs = await Promise.all(entries.map(async entry => {
+      let job: ResearchJob;
+      try {
+        const file = path.join(root, entry.name, 'job.json');
+        const info = await lstat(file);
+        if (!info.isFile() || info.isSymbolicLink() || info.size > 4 * 1024 * 1024) throw new Error('采集记录文件异常');
+        job = JSON.parse(await readFile(file, 'utf8'));
+      }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw new Error('采集记录读取失败，请检查项目目录');
+      }
+      if (job.projectId !== projectId || job.id !== entry.name) throw new Error('采集记录归属不一致');
+      if (this.failures.has(job.id)) return this.failures.get(job.id)!;
+      if (!Array.isArray(job.items) || !Array.isArray(job.warnings) || typeof job.createdAt !== 'string' ||
+          !Number.isFinite(Date.parse(job.createdAt)) || !['link', 'xhs', 'douyin'].includes(job.source) ||
+          !['running', 'complete', 'partial', 'blocked', 'failed', 'unknown'].includes(job.status) ||
+          typeof job.title !== 'string' || typeof job.message !== 'string')
+        throw new Error('采集记录格式无效');
+      job.target = cleanUrl(job.target) || '';
+      job.warnings = job.warnings.map(warning => text(warning, 1000));
+      if (job.items.some(item => !item || !Array.isArray(item.comments))) throw new Error('采集内容格式无效');
+      job.items = job.items.map(item => ({ title: text(item.title, 400), text: text(item.text),
+        url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) && item.imageCount >= 0 ? item.imageCount : 0,
+        author: text(item.author, 120), likesRaw: raw(item.likesRaw), savesRaw: raw(item.savesRaw), commentsRaw: raw(item.commentsRaw),
+        publishedLabel: raw(item.publishedLabel), comments: comments(item.comments.map(row => ({ ...row, publishedLabel: row.time }))) }));
+      if (job.status === 'running' && !this.active.has(job.id))
+        return { ...job, status: 'unknown' as const, message: '上次采集状态未确认，请检查设备和已保存的证据，勿直接重复运行。' };
+      return job;
+    }));
+    return jobs.filter((job): job is ResearchJob => !!job).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+  }
+  async get(projectId: string, id: string) {
+    if (!idPattern.test(id)) throw new Error('采集记录编号无效');
+    const job = (await this.list(projectId, Number.MAX_SAFE_INTEGER)).find(job => job.id === id);
+    if (!job) throw new Error('没有找到该采集记录');
+    return job;
+  }
+  async wait(id: string) { await this.active.get(id)?.promise; }
+  dispose() { this.disposed = true; this.controller.abort(); }
+}

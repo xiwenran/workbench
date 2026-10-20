@@ -1,8 +1,13 @@
 import unittest
+from collect_profile import system_access_state
 from collect_profile import visible_rows, access_state, card_rows, comments_button, comment_summary, profile_intent, reply_expander, detail_activity, xhs_content_missing, xhs_video_matches
 
 
 class NativeReadTests(unittest.TestCase):
+    def test_system_anr_is_distinct_from_loading_or_login(self):
+        self.assertEqual(system_access_state('<hierarchy><node package="android" resource-id="android:id/aerr_close" text="Close app" /></hierarchy>'), "app_not_responding")
+        self.assertIsNone(system_access_state('<hierarchy><node package="com.xingin.xhs" text="Close app" /></hierarchy>'))
+
     def test_xhs_loading_shell_is_not_readable_content(self):
         rows = [{"text": text, "description": ""} for text in ["Follow", "Log in to discover more", "Log in"]]
         self.assertTrue(xhs_content_missing(rows, "detail"))

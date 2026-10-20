@@ -108,7 +108,8 @@ export function parseXhsNote(html: string, url: string) {
   const comment = (row: any, allowReplies: boolean): any => {
     if (!object(row) || !string(row.id) || typeof row.content !== 'string') throw new Error('评论结构变化，不能跳过无效条目');
     if (row.noteId && row.noteId !== id) throw new Error('评论与笔记不属于同一对象');
-    return { id: row.id, text: row.content, publishedAt: timestamp(row.time), likesRaw: row.likeCount ?? null,
+    return { id: row.id, text: row.content, author: string(row.user?.nickname), authorId: string(row.user?.userId),
+      publishedAt: timestamp(row.time), likesRaw: row.likeCount ?? null,
       repliesCount: number(row.subCommentCount),
       replies: allowReplies && Array.isArray(row.subComments) ? row.subComments.map((r: any) => comment(r, false)) : null };
   };
@@ -120,6 +121,7 @@ export function parseXhsNote(html: string, url: string) {
         height: number(row.height), durationMs: number(row.duration), sizeBytes: number(row.size) }));
     });
   return { id, title: string(note.title), text: note.desc, publishedAt: timestamp(note.time),
+    author: { id: string(note.user?.userId), name: string(note.user?.nickName) },
     mediaType: string(note.type),
     video: note.type === 'video' ? { durationSeconds: number(note.video?.capa?.duration),
       streams: videoStreams, downloadStatus: 'not_downloaded' } : null,

@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { Server } from "node:http";
 
@@ -59,6 +60,8 @@ import { createIntegrationRuntimeCredentials, IntegrationSettingsService, valida
 import { SettingsStore } from "../../packages/core/src/settings-store.js";
 import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integration.js";
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
+import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
+import { createSocialResearchRouter } from "./routes/social-research.js";
 
 export interface LocalServiceOptions {
   applicationRoot: string;
@@ -170,6 +173,12 @@ export async function startLocalService(options: LocalServiceOptions) {
       "codex-cli": codexCliProvider
     }
   });
+  const research = new SocialResearchWorkspace({
+    projectPath: async id => (await svc.getProject(id)).path,
+    runtimeRoot: path.join(homedir(), "Library/Application Support/social-research-android"),
+    adapterRoot: options.managedCodex?.resourceRoot ? path.join(options.managedCodex.resourceRoot, "social-research/android")
+      : fileURLToPath(new URL("../../tools/social-research-android/", import.meta.url))
+  });
   svc.rongjingWorkspace.setImageCredentialsReader(credentials.rongjingImage);
   svc.rongjingWorkspace.setCachePreferencesReader(async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).rongjing.cache);
   const integrationSettings=new IntegrationSettingsService(integrationStore,options.integrationVault,{zhifaRuntime:true,onZhifaPublisherDisabled:()=>zhifaIntegration.stopPublisher(),rongjingCache:true,rongjingManagement:async()=>{
@@ -275,6 +284,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createProjectsRouter(svc));
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
+  api.route("/", createSocialResearchRouter(research, authorization));
   api.route("/", createSkillsRouter(svc));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
@@ -346,6 +356,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       server.once("error", reject);
     });
   } catch (error) {
+    research.dispose();
     wechat.dispose();
     await zhifaIntegration.dispose();
     await githubRepositories.dispose();
@@ -370,6 +381,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     stop(): Promise<void> {
       return stopping ??= (async () => {
         accepting = false;
+        research.dispose();
         wechat.dispose();
         await zhifaIntegration.dispose();
         const closed = new Promise<void>((resolve, reject) => {

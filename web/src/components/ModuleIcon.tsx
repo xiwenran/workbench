@@ -1,4 +1,5 @@
 const paths = {
+  research: <><path d="M4 3h12v7M4 3v18h7M7 7h6M7 11h3"/><circle cx="16" cy="16" r="4"/><path d="m19 19 3 3"/></>,
   conversation: <><path d="M4 4h16v14H10l-6 3V4Z"/><path d="M8 9h8M8 13h5"/></>,
   skills: <path d="M4 4h6a3 3 0 1 1 6 0h4v6a3 3 0 1 0 0 6v4h-6a3 3 0 1 0-6 0H4v-6a3 3 0 1 1 0-6Z"/>,
   knowledge: <><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1Z"/><path d="M12 5v15"/></>,
