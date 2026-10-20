@@ -54,9 +54,13 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
+  const researchRoot = path.join(external, "social-research");
+  if (JSON.stringify(await fs.readdir(researchRoot)) !== JSON.stringify(["android"])) throw new Error("内容雷达资源目录不符合允许清单");
+  const researchFiles = (await fs.readdir(path.join(researchRoot, "android"))).sort();
+  if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
   if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex"])) throw new Error("外置 vendor 不符合允许清单");
   const workerTargets = await fs.readdir(path.join(external, "rongjing"));

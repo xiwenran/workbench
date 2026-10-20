@@ -21,7 +21,7 @@ export function WorkBuddyPanel(){
   <p role="status">{providerStateLabel(status)}</p>
   {status?.configured&&<p className="muted">当前已连接：{status.region==='international'?'国际版':'国内版'}</p>}
   <label className="field-label">登录地区<WorkbenchSelect label="WorkBuddy 账号地区" value={region} disabled={disabled||waiting} options={[{value:'domestic',label:'国内版'},{value:'international',label:'国际版'}]} onChange={setRegion}/></label>
-  <label className="field-label"><input type="checkbox" checked={remember} disabled={pending||waiting} onChange={event=>setRemember(event.target.checked)}/> 在这台电脑记住登录</label>
+  <label className="credential-remember"><input type="checkbox" checked={remember} disabled={pending||waiting} onChange={event=>setRemember(event.target.checked)}/><span>在这台电脑记住登录</span></label>
   <p className="muted">勾选后保存在当前系统账户的工作台私有目录；同一账户下的其他程序可能读取。不勾选则退出工作台后需重新登录。</p>
   <div className="settings-service-actions">
    {status?.state==='unavailable'&&<button className="ghost-button" disabled={pending} onClick={()=>void act(aiProviderApi.status)}>重试读取 WorkBuddy 登录</button>}

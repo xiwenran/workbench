@@ -6,7 +6,7 @@ import { isBuiltin } from "node:module";
 import { FuseVersion, FuseV1Options } from "@electron/fuses";
 
 export const ownBundles = ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"];
-export const externalRuntimeRoots = ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects"];
+export const externalRuntimeRoots = ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects", "social-research/android"];
 export const obfuscationOptions = Object.freeze({
   compact: true, target: "node", seed: 20261014,
   renameGlobals: false, renameProperties: false, identifierNamesGenerator: "hexadecimal",

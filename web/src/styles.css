@@ -5837,6 +5837,11 @@ details pre {
 .project-selector__flat-actions { display: flex; align-items: center; gap: 8px; }
 .project-selector__hint { margin: 2px 14px 10px; color: var(--studio-text-muted); font-size: 12px; line-height: 1.5; }
 
+.credential-remember,
+.rj-settings .credential-remember,
+.zhifa-settings .credential-remember { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--studio-text-secondary); }
+.credential-remember input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: #07c160; }
+
 .project-selector--flat .project-selector__item {
   flex-direction: row;
   align-items: center;

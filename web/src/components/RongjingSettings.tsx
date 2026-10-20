@@ -77,7 +77,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
         <label>粘贴连接 JSON<input type="password" aria-label="连接 JSON" autoComplete="off" placeholder="支持 key / api_key、url / base_url、model" value={connectionJSON} disabled={busy} onChange={event => setConnectionJSON(event.target.value)} onPaste={event => { event.preventDefault(); setConnectionJSON(event.clipboardData.getData("text/plain")); }} /></label>
         <button type="button" disabled={busy || !connectionJSON.trim()} onClick={() => void saveConnectionJSON()}>解析并保存连接配置</button>
         <label>API Key<input type="password" autoComplete="new-password" value={key} disabled={busy || !settings.capabilities.secretStorage} placeholder={settings.ai.apiKeyConfigured ? "已保存密钥，输入可替换" : "输入 API Key"} onChange={event => setKey(event.target.value)} /></label>
-        <label><input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} /> 在这台电脑记住密钥</label>
+        <label className="credential-remember"><input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} /><span>在这台电脑记住密钥</span></label>
         <p className="rj-hint">勾选后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；不勾选则只在本次运行中使用。</p>
         {!settings.capabilities.secretStorage && <p className="rj-hint">当前环境不支持保存密钥，请在桌面版设置。</p>}
         <div className="rj-actions"><button type="button" disabled={busy || !settings.capabilities.secretStorage || !key.trim()} onClick={() => void save(key.trim())}>保存密钥</button><button type="button" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => void save(null)}>清除密钥</button></div>
