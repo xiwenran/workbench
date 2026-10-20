@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { douyinObservation } from './douyin.js';
+import { douyinObservation, collectDouyinComments } from './douyin.js';
+
+test('公开评论支持来源状态结构，按作品核验，评论时间不冒充作品时间', async () => {
+  const post = '1234567890123456789';
+  const payload = { status_code: { StatusCode: 0 }, comments: [
+    { cid: 'comment1', aweme_id: post, text: '合成评论', createTime: 1700000000, digg_count: 0, reply_comment_total: 0 }
+  ] };
+  const read = async (url: string) => ({ url, body: JSON.stringify(payload), contentType: 'application/json' });
+  const result = await collectDouyinComments(`https://www.douyin.com/video/${post}`, read);
+  assert.equal(result.kind, 'comments'); assert.equal(result.data.hasMore, null);
+  assert.equal(result.data.comments[0].publishedAt, '2023-11-14T22:13:20.000Z');
+  assert.equal(result.data.comments[0].replies, null);
+  payload.comments[0]!.aweme_id = 'different';
+  await assert.rejects(collectDouyinComments(post, read), /归属/);
+  await assert.rejects(collectDouyinComments('https://other.example/video/' + post, read), /抖音/);
+});
 
 const uid = 'MS4wLjABAAAAfixture';
 const page = (cursor: number, ids: string[]) => ({

@@ -114,7 +114,7 @@ node scripts/social-research.mjs collect 'https://example.com/article' --output 
 node --import tsx --test packages/core/src/social-research/research.test.ts
 ```
 
-项目内技能说明位于 [信息采集与竞品监控](skills/social-research/SKILL.md)。小红书原始笔记分享页已有正文、发布时间、图片 URL 和页面评论实测；`partial` 表示覆盖不全，商品动态标签、已售统计范围及账号完整历史尚未确认。另提供 `collect-douyin` 匿名手机读取，需要本机 Python Playwright 与 Chromium，详见命令 `--help`；真实样本读取 15 条作品，但时间、评论正文和有效翻页仍未通过。定时监控、模型分析、提醒及桌面入口尚未接通；这些命令不会使用个人社交登录态或启用后台任务。输出含原始网页内容，应保存在本地资料目录，不提交到代码仓库。
+项目内技能说明位于 [信息采集与竞品监控](skills/social-research/SKILL.md)。小红书原始笔记分享页已有正文、发布时间、图片 URL 和页面评论实测；`partial` 表示覆盖不全，商品动态标签、已售统计范围及账号完整历史尚未确认。手机主页部分列表编号由前端随机生成，不能直接取得每条笔记的有效链接。另提供 `collect-douyin` 匿名手机读取，需要本机 Python Playwright 与 Chromium；`collect-douyin-comments` 可直接读取作品公开评论样本，详见命令 `--help`。真实样本读取 15 条作品及一个作品的评论，但作品时间和有效翻页仍未通过。定时监控、模型分析、提醒及桌面入口尚未接通；这些命令不会使用个人社交登录态或启用后台任务。输出含原始网页内容，应保存在本地资料目录，不提交到代码仓库。
 
 ## Architecture
 

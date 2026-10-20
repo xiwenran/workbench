@@ -25,12 +25,15 @@ test('真实 H5 结构脱敏样例：嵌套字段、商品店铺销量分离、�
 
 test('主页仅解析数据，不执行脚本；首屏范围与字符串 undefined 保留', () => {
   const url = 'https://www.xiaohongshu.com/user/profile/example';
-  const html = '<script>window.__INITIAL_STATE__={"profile":{"userInfo":{"nickname":"undefined 测试","fans":"10"},"noteData":[{"id":"note1","title":"样例"}]},"unused":undefined}</script>';
+  const html = '<script>window.__INITIAL_STATE__={"profile":{"userInfo":{"nickname":"undefined 测试","fans":"10"},"noteData":[{"id":"00112233445566778899aabbccddeeff","title":"样例"}]},"unused":undefined}</script>';
   const p = parseXhsProfile(html, url)!;
   assert.equal(p.nickname, 'undefined 测试');
   assert.equal(p.notes.length, 1);
   assert.equal(p.notes[0].publishedAt, null);
   assert.equal(p.notes[0].url, null);
+  assert.equal(p.notes[0].id, null);
+  assert.equal(p.notes[0].identityStatus, 'unverified_list_entry');
+  assert.equal(p.notes[0].sourceEntryId, '00112233445566778899aabbccddeeff');
   assert.equal(p.coverage, 'public_page_sample');
   assert.throws(() => parseXhsProfile('<script>window.__INITIAL_STATE__=(()=>{throw 1})()</script>', url), /未执行/);
 });

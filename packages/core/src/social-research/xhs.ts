@@ -64,7 +64,11 @@ export function parseXhsProfile(html: string, url: string) {
   if (!Array.isArray(profile.noteData)) throw new Error('小红书主页未返回笔记列表结构');
   const notes = profile.noteData.map((note: any) => {
     if (!object(note) || !string(note.id) || !/^[a-zA-Z0-9_-]+$/.test(note.id)) throw new Error('主页笔记缺少有效标识');
-    return { id: note.id, title: string(note.title), type: string(note.type), sticky: note.sticky ?? null,
+    // H5 源码在 noteId 缺失时会生成无横线 UUID；这种列表条目编号不能用于链接或增量去重。
+    const verifiedShape = /^[0-9a-f]{24}$/i.test(note.id);
+    return { id: verifiedShape ? note.id : null, sourceEntryId: note.id,
+      identityStatus: verifiedShape ? 'source_note_id_candidate' : 'unverified_list_entry',
+      title: string(note.title), type: string(note.type), sticky: note.sticky ?? null,
       likesRaw: note.likes ?? null, commentsRaw: note.comments ?? null, collectsRaw: note.collects ?? null,
       publishedAt: null, url: null, linkStatus: 'original_share_link_required' };
   });

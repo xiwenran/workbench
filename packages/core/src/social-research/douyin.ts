@@ -1,5 +1,35 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Observation } from './research.js';
+import { readPublic, publicUrl, type HttpDocument } from './http.js';
+
+export async function collectDouyinComments(input: string, read: (url: string) => Promise<HttpDocument> = readPublic): Promise<Observation> {
+  let id = input;
+  if (!/^\d{10,25}$/.test(id)) {
+    const url = publicUrl(input);
+    if (!['www.douyin.com', 'www.iesdouyin.com'].includes(url.hostname)) throw new Error('请提供抖音作品链接或作品编号');
+    id = url.pathname.match(/^\/(?:share\/)?video\/(\d{10,25})\/?$/)?.[1] ?? '';
+  }
+  if (!/^\d{10,25}$/.test(id)) throw new Error('抖音作品编号无效');
+  const doc = await read(`https://www.iesdouyin.com/web/api/v2/comment/list/?aweme_id=${id}`);
+  let data: any;
+  try { data = JSON.parse(doc.body); } catch { throw new Error('评论接口未返回有效 JSON'); }
+  const status = typeof data?.status_code === 'object' ? data.status_code?.StatusCode : data?.status_code;
+  if (status !== 0 || !Array.isArray(data.comments)) throw new Error('评论接口未返回成功列表');
+  const comments = data.comments.map((c: any) => {
+    if (c?.aweme_id !== id || typeof c.cid !== 'string' || typeof c.text !== 'string')
+      throw new Error('评论归属或字段不正确');
+    const time = typeof c.createTime === 'number' && c.createTime > 0 ? new Date(c.createTime * 1000) : null;
+    const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null;
+    return { id: c.cid, text: c.text, publishedAt: time && Number.isFinite(time.getTime()) ? time.toISOString() : null,
+      likes: count(c.digg_count), repliesCount: count(c.reply_comment_total), replies: null };
+  });
+  return { version: 1, runId: randomUUID(), observedAt: new Date().toISOString(), status: 'partial',
+    kind: 'comments', source: 'douyin-public-comments', target: `https://www.douyin.com/video/${id}`,
+    data: { postId: id, comments, hasMore: null, coverage: 'public_response_sample' },
+    warnings: ['仅返回的公开评论样本；未取得评论总量、分页状态或回复正文。评论发布时间不是作品发布时间。'],
+    evidence: [{ url: 'https://www.iesdouyin.com/web/api/v2/comment/list/', body: doc.body,
+      sha256: createHash('sha256').update(doc.body).digest('hex') }] };
+}
 
 /** 只接收匿名页面实际返回的响应；缺失发布时间、评论和计数保持未知。 */
 export function douyinObservation(capture: any): Observation {

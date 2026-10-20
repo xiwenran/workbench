@@ -68,7 +68,7 @@ function displayUrl(input: string): string {
 
 export interface Observation {
   version: 1; runId: string; observedAt: string; status: 'ok' | 'partial';
-  kind: 'webpage' | 'product_probe' | 'product' | 'profile' | 'note'; source: string; target: string;
+  kind: 'webpage' | 'product_probe' | 'product' | 'profile' | 'note' | 'comments'; source: string; target: string;
   data: Record<string, any>; warnings: string[];
   evidence: Array<{ url: string; sha256: string; body: string }>;
 }
@@ -107,7 +107,7 @@ export async function collect(input: string, read: (url: string) => Promise<Http
   const profile = parseXhsProfile(doc.body, doc.url);
   if (profile) return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'profile',
     source: 'xhs-public-profile', target: displayUrl(doc.url), data: profile,
-    warnings: ['仅公开首屏样本，未验证翻页、排序与发布时间，不代表完整账号历史或全部新作品。笔记规范链接可能需要平台附加参数才能打开。'],
+    warnings: ['仅公开首屏样本，未验证翻页、排序与发布时间；列表条目可能使用前端随机编号，未确认真实 ID 的条目不能生成链接或用于新增作品判断。'],
     evidence: collected };
   if (socialHost(new URL(doc.url).hostname)) throw new Error('此社交页面需要专用解析器，当前不能将登录页或页面摘要视为作品采集结果');
   if (!/text\/html|application\/xhtml\+xml/.test(doc.contentType)) throw new Error('当前网页读取仅支持 HTML 内容');
