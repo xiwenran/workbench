@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
 import { readPublic, publicUrl, type HttpDocument } from './http.js';
+import { parseXhsProduct, parseXhsProfile } from './xhs.js';
 
 type Scope = 'cumulative' | 'rolling_30d';
 export interface Metric {
@@ -67,7 +68,7 @@ function displayUrl(input: string): string {
 
 export interface Observation {
   version: 1; runId: string; observedAt: string; status: 'ok' | 'partial';
-  kind: 'webpage' | 'product_probe'; source: string; target: string;
+  kind: 'webpage' | 'product_probe' | 'product' | 'profile'; source: string; target: string;
   data: Record<string, any>; warnings: string[];
   evidence: Array<{ url: string; sha256: string; body: string }>;
 }
@@ -75,7 +76,7 @@ function evidence(doc: HttpDocument) {
   return { url: displayUrl(doc.url), sha256: createHash('sha256').update(doc.body).digest('hex'), body: doc.body };
 }
 function socialHost(host: string) {
-  return ['xiaohongshu.com', 'xhslink.com', 'douyin.com', 'iesdouyin.com', 'x.com', 'twitter.com'].some(d => host === d || host.endsWith(`.${d}`));
+  return ['xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'douyin.com', 'iesdouyin.com', 'x.com', 'twitter.com'].some(d => host === d || host.endsWith(`.${d}`));
 }
 export async function collect(input: string, read: (url: string) => Promise<HttpDocument> = readPublic): Promise<Observation> {
   const url = inputUrl(input);
@@ -92,17 +93,18 @@ export async function collect(input: string, read: (url: string) => Promise<Http
     const response = await read(`https://mall.xiaohongshu.com/api/store/jpd/edith/detail/h5/toc?version=0.0.5&item_id=${encodeURIComponent(product.id)}`);
     let raw: any;
     try { raw = JSON.parse(response.body); } catch { throw new Error('商品接口未返回有效 JSON'); }
-    const data = raw?.data;
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('商品接口未返回商品字段');
-    const sections = Object.fromEntries(['descriptionH5', 'priceH5', 'sellerH5', 'carouselH5', 'graphicDetailsV4']
-      .filter(k => data[k] !== undefined && data[k] !== null).map(k => [k, data[k]]));
-    if (!Object.keys(sections).length) throw new Error('商品接口未返回已识别字段，不能视为采集成功');
+    const { sections, product: normalized } = parseXhsProduct(raw, product.id);
     collected.push(evidence(response));
-    return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'product_probe', source: 'xhs-public-h5',
-      target: product.url, data: { productId: product.id, sections },
-      warnings: ['商品接口字段探测结果；尚未核对 SKU、价格和销量口径，不生成标准销量或商品分析。'], evidence: collected };
+    return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: normalized ? 'product' : 'product_probe', source: 'xhs-public-h5',
+      target: product.url, data: { productId: product.id, sections, ...(normalized ? { product: normalized } : {}) },
+      warnings: ['已售字段仅为平台展示口径，未确认 SKU/SPU 统计范围；店铺销量单列，近 30 天销量未取得。到手价不代表所有账号实际结算价。'], evidence: collected };
   }
   if (!doc) throw new Error('没有网页响应');
+  const profile = parseXhsProfile(doc.body, doc.url);
+  if (profile) return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'profile',
+    source: 'xhs-public-profile', target: displayUrl(doc.url), data: profile,
+    warnings: ['仅公开首屏样本，未验证翻页、排序与发布时间，不代表完整账号历史或全部新作品。笔记规范链接可能需要平台附加参数才能打开。'],
+    evidence: collected };
   if (socialHost(new URL(doc.url).hostname)) throw new Error('此社交页面需要专用解析器，当前不能将登录页或页面摘要视为作品采集结果');
   if (!/text\/html|application\/xhtml\+xml/.test(doc.contentType)) throw new Error('当前网页读取仅支持 HTML 内容');
   const { document } = parseHTML(doc.body);

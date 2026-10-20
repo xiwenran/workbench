@@ -5,6 +5,34 @@ import os from 'node:os';
 import path from 'node:path';
 import { isPublicAddress, publicUrl, readPublic } from './http.js';
 import { spawnSync } from 'node:child_process';
+import { parseXhsProduct, parseXhsProfile } from './xhs.js';
+
+test('真实 H5 结构脱敏样例：嵌套字段、商品店铺销量分离、缺月销量不补零', () => {
+  const response = { success: true, data: { template_data: [{
+    descriptionH5: { name: '合成商品', skuId: 'sample' },
+    priceH5: { highlightPrice: 25, dealPrice: { price: 20, priceText: '到手价' }, itemAnalysisDataText: '已售120' },
+    sellerH5: { salesVolume: '已售900', name: '合成店铺' }, selectedH5: { text: '大号' }
+  }] } };
+  const parsed = parseXhsProduct(response, 'sample');
+  assert.equal(parsed.product?.sales.raw, '已售120');
+  assert.equal(parsed.product?.seller.salesRaw, '已售900');
+  assert.equal(parsed.product?.rolling30DaySales, null);
+  assert.equal(parsed.product?.prices.deal.value, 20);
+  assert.throws(() => parseXhsProduct(response, 'other'), /不一致/);
+  assert.throws(() => parseXhsProduct({ ...response, success: false }, 'sample'), /成功/);
+  assert.throws(() => parseXhsProduct({ data: { ...response.data, priceH5: { highlightPrice: 99 } } }, 'sample'), /冲突/);
+});
+
+test('主页仅解析数据，不执行脚本；首屏范围与字符串 undefined 保留', () => {
+  const url = 'https://www.xiaohongshu.com/user/profile/example';
+  const html = '<script>window.__INITIAL_STATE__={"profile":{"userInfo":{"nickname":"undefined 测试","fans":"10"},"noteData":[{"id":"note1","title":"样例"}]},"unused":undefined}</script>';
+  const p = parseXhsProfile(html, url)!;
+  assert.equal(p.nickname, 'undefined 测试');
+  assert.equal(p.notes.length, 1);
+  assert.equal(p.notes[0].publishedAt, null);
+  assert.equal(p.coverage, 'public_page_sample');
+  assert.throws(() => parseXhsProfile('<script>window.__INITIAL_STATE__=(()=>{throw 1})()</script>', url), /未执行/);
+});
 import { metric, compareMetrics, productTarget, collect, saveObservation } from './research.js';
 
 test('访问范围拒绝内网、映射 IPv6、非 HTTP 及含凭据地址', () => {
