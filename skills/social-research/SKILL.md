@@ -63,9 +63,11 @@ node scripts/social-research.mjs collect-douyin-comments '<作品链接或编号
 
 ```bash
 node scripts/social-research.mjs collect-native xhs '<主页链接>' --output '<本轮证据目录>' --limit 2
-node scripts/social-research.mjs collect-native douyin '<主页链接>' --output '<本轮证据目录>' --limit 2
+node scripts/social-research.mjs collect-native douyin '<主页链接>' --output '<本轮证据目录>' --limit 2 --max-pages 2
 ```
 
-读取首屏最多 3 张可见卡片、详情和有限评论屏，不依赖分享按钮。结果保留可见文本、截图和访问状态，条目标识仍未核实，不能直接用于持续监控去重。两个 App 均已连续读取两条样本；抖音部分回复可展开，其他折叠评论可能要求登录。图片评论仅保存截图，不代表已识别其文字。
+默认读取首屏，最多读取 3 个滚动视口、每屏 3 张卡片及有限评论屏。小红书不依赖分享；抖音通过官方复制链接尝试补作品编号，失败时保留未核实状态。结果保存可见文本、截图、结构化评论样本和访问状态；图片评论、未知回复关系与缺失年份保持未知。两个 App 均已有连续两条样本；抖音部分回复可展开，其他折叠评论可能要求登录。
+
+`compare-native '<前次observation.json>' '<本次observation.json>'` 比较已核验的作品编号。首见样本不等于新发布，样本无新增不等于账号没更新，访问失败不能作为无更新。完整账号覆盖、持久化调度和提醒仍需另行实现与验证。
 
 小红书 `collect` 同时保存分享页返回的 `mediaType`、视频流地址、尺寸和时长；地址可能过期，`downloadStatus=not_downloaded`。一个视频已另行实际下载并完成解码验证；常规命令未自动下载、转写或分析视频。

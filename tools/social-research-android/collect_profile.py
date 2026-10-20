@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 import uuid
 import xml.etree.ElementTree as ET
 from runtime import Runtime
+from comments import extract_comments, merge_comment_samples
 
 
 def visible_rows(xml, package):
@@ -108,7 +109,8 @@ def collect(args):
     target_url = urlsplit(args.target)
     record = {"version": 1, "runId": run_id, "observedAt": "", "status": "partial", "kind": "profile",
               "source": "native-" + args.platform, "target": urlunsplit((target_url.scheme, target_url.netloc, target_url.path, "", "")),
-              "data": {"items": items, "coverage": "bounded_visible_cards", "requestedLimit": args.limit},
+              "data": {"items": items, "coverage": "bounded_visible_cards", "requestedLimitPerPage": args.limit,
+                       "requestedPages": args.max_pages, "pages": []},
               "warnings": warnings, "evidence": evidence}
 
     def capture(phase):
@@ -124,11 +126,13 @@ def collect(args):
             state = "unexpected_foreground"
         result = {"phase": phase, "rows": rows, "access": state, "activity": current.get("activity", ""),
                   "xmlFile": xml_file, "screenshot": png_file}
+        if phase.startswith(("comments", "replies")) and state == "visible":
+            result["commentSamples"] = extract_comments(xml, args.platform)
         evidence.append({"file": xml_file, "sha256": hashlib.sha256(xml.encode()).hexdigest(),
                          "screenshot": png_file, "screenshotSha256": hashlib.sha256((directory / png_file).read_bytes()).hexdigest()})
         return result
 
-    def open_profile():
+    def open_profile(page=0):
         result = d.shell(["am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", uri, "-p", package], timeout=40)
         if result.exit_code != 0 or "Error:" in result.output:
             raise RuntimeError("原生主页启动失败")
@@ -137,6 +141,23 @@ def collect(args):
             rows = visible_rows(d.dump_hierarchy(), package)
             expected = "NewOtherUserActivity" if args.platform == "xhs" else "UserProfileActivity"
             if expected in current.get("activity", "") and card_rows(rows, args.platform):
+                # 重开同一主页会保留滚动位置；先回到顶部，再重放本次页偏移。
+                previous = None
+                for _ in range(8):
+                    cards = card_rows(visible_rows(d.dump_hierarchy(), package), args.platform)
+                    signature = json.dumps(cards, sort_keys=True)
+                    if signature == previous:
+                        break
+                    previous = signature
+                    width, height = d.window_size()
+                    d.swipe(width // 2, int(height * .35), width // 2, int(height * .78), duration=.4)
+                    time.sleep(1)
+                else:
+                    raise RuntimeError("主页无法确认回到顶部")
+                for _ in range(page):
+                    width, height = d.window_size()
+                    d.swipe(width // 2, int(height * .78), width // 2, int(height * .35), duration=.4)
+                    time.sleep(2)
                 return
             if access_state(rows, current.get("activity", "")) != "visible":
                 return
@@ -157,20 +178,35 @@ def collect(args):
         if profile["access"] != "visible":
             warnings.append("主页受限：" + profile["access"])
         else:
-            initial = card_rows(profile["rows"], args.platform)
-            for index in range(min(args.limit, len(initial))):
-                if index:
-                    open_profile()
+            entries, signatures = [], set()
+            for page in range(args.max_pages):
+                if page:
+                    width, height = d.window_size()
+                    d.swipe(width // 2, int(height * .78), width // 2, int(height * .35), duration=.4)
+                    time.sleep(2)
+                viewport = capture("profile-page")
+                cards = card_rows(viewport["rows"], args.platform)
+                signature = json.dumps(cards, sort_keys=True)
+                if viewport["access"] != "visible" or not cards or signature in signatures:
+                    warnings.append("主页翻页未继续推进或访问受限，停止扫描")
+                    break
+                signatures.add(signature)
+                record["data"]["pages"].append({"page": page, "cardCount": len(cards),
+                    "xmlFile": viewport["xmlFile"], "progress": "viewport_changed" if page else "initial",
+                    "newPublicationsConfirmed": False})
+                entries.extend((page, index, card) for index, card in enumerate(cards[:args.limit]))
+            for page, index, initial_card in entries:
+                open_profile(page)
                 current = capture("profile-before-open")
                 candidates = card_rows(current["rows"], args.platform)
                 expected_activity = "NewOtherUserActivity" if args.platform == "xhs" else "UserProfileActivity"
                 if current["access"] != "visible" or expected_activity not in current["activity"]:
                     warnings.append("主页状态发生变化，停止逐条读取")
                     break
-                if index >= len(candidates) or candidates[index]["description"] != initial[index]["description"]:
+                if index >= len(candidates) or candidates[index]["description"] != initial_card["description"]:
                     warnings.append("卡片顺序或展示值变化，停止以避免串条目")
                     break
-                item = {"position": index, "card": initial[index], "identity": "unverified_ui_card", "screens": []}
+                item = {"page": page, "position": index, "card": initial_card, "identity": "unverified_ui_card", "screens": []}
                 items.append(item)
                 click(candidates[index])
                 detail = capture("detail")
@@ -179,6 +215,33 @@ def collect(args):
                 if not item["detailRead"]:
                     warnings.append("未进入可读取的详情，停止：" + detail["access"])
                     break
+                if args.platform == "douyin":
+                    share = next((r for r in detail["rows"] if re.fullmatch(r"分享[\d.万wWkK+]*，按钮", r["description"])), None)
+                    if share:
+                        # 不主动写剪贴板，避免系统预览遮挡；值未变化时保持链接未知。
+                        previous_clipboard = d.clipboard
+                        d(descriptionMatches=r"^分享[\d.万wWkK+]*，按钮$").click(timeout=5)
+                        time.sleep(2)
+                        share_screen = capture("share-menu")
+                        item["screens"].append(share_screen)
+                        if share_screen["access"] != "visible":
+                            warnings.append("复制链接入口受限，停止读取")
+                            break
+                        if any(r["text"] == "复制链接" for r in share_screen["rows"]):
+                            d(text="复制链接").click(timeout=5)
+                            time.sleep(2)
+                            clipboard = d.clipboard
+                            if clipboard and clipboard != previous_clipboard:
+                                item["shareText"] = clipboard
+                            else:
+                                item["linkStatus"] = "clipboard_unchanged"
+                        else:
+                            d.press("back")
+                        detail = capture("detail-after-copy")
+                        item["screens"].append(detail)
+                        if detail["access"] != "visible" or "DetailActivity" not in detail["activity"]:
+                            warnings.append("复制后未返回详情，停止读取")
+                            break
                 if args.platform == "xhs":
                     d.swipe(540, 1800, 540, 650, duration=0.4)
                     time.sleep(2)
@@ -224,7 +287,10 @@ def collect(args):
         except Exception:
             warnings.append("失败现场无法读取")
     record["observedAt"] = datetime.now(timezone.utc).isoformat()
-    warnings.append("只读取首屏有限卡片和有限评论屏；不生成平台作品 ID，不代表全量或完整回复，图片文字与折叠内容未处理。")
+    for item in items:
+        item["commentSamples"] = merge_comment_samples(item["screens"])
+        item["commentSampleCoverage"] = "visible_structured_subset"
+    warnings.append("只读取有限主页视口和评论屏；视口变化不代表已确认新作品，无平台 ID 的卡片不能跨次去重，图片文字与折叠内容未处理。")
     read_count = sum(bool(item.get("detailRead")) for item in items)
     if not read_count:
         record["status"] = "blocked"
@@ -241,6 +307,7 @@ if __name__ == "__main__":
     parser.add_argument("target")
     parser.add_argument("--output", required=True)
     parser.add_argument("--limit", type=int, choices=[1, 2, 3], default=2)
+    parser.add_argument("--max-pages", type=int, choices=[1, 2, 3], default=1)
     parser.add_argument("--runtime", default=str(Path.home() / "Library/Application Support/social-research-android"))
     arguments = parser.parse_args()
     try:

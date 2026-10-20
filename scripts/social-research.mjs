@@ -5,17 +5,28 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
 register();
 const { collect, saveObservation } = await import('../packages/core/src/social-research/research.ts');
 const { douyinObservation, collectDouyinComments } = await import('../packages/core/src/social-research/douyin.ts');
 const { readPublic } = await import('../packages/core/src/social-research/http.ts');
 const args = process.argv.slice(2);
-if (args[0] === 'collect-native') {
+if (args[0] === 'compare-native') {
+  try {
+    if (args.length !== 3) throw new Error('用法：compare-native <前次observation.json> <本次observation.json>');
+    const { compareNativeSamples } = await import('../packages/core/src/social-research/native-compare.ts');
+    const [before, after] = await Promise.all(args.slice(1).map(async file => JSON.parse(await readFile(file, 'utf8'))));
+    console.log(JSON.stringify(compareNativeSamples(before, after)));
+  } catch (error) {
+    console.error(JSON.stringify({ status: 'failed', error: error.message }));
+    process.exitCode = 1;
+  }
+} else if (args[0] === 'collect-native') {
   try {
     if (!['xhs', 'douyin'].includes(args[1]) || !args[2] || args[3] !== '--output' || !args[4])
-      throw new Error('用法：collect-native <xhs|douyin> <主页URL> --output <目录> [--limit 1至3] [--runtime <运行目录>]');
+      throw new Error('用法：collect-native <xhs|douyin> <主页URL> --output <目录> [--limit 每屏1至3] [--max-pages 1至3] [--runtime <运行目录>]');
     const extra = args.slice(5);
-    if (extra.length % 2 || extra.some((v, i) => i % 2 === 0 && !['--limit', '--runtime'].includes(v)) ||
+    if (extra.length % 2 || extra.some((v, i) => i % 2 === 0 && !['--limit', '--runtime', '--max-pages'].includes(v)) ||
       new Set(extra.filter((_, i) => i % 2 === 0)).size !== extra.length / 2) throw new Error('原生采集参数无效');
     const ri = extra.indexOf('--runtime');
     const runtime = ri >= 0 ? extra[ri + 1] : path.join(homedir(), 'Library/Application Support/social-research-android');
@@ -25,8 +36,36 @@ if (args[0] === 'collect-native') {
     const { stdout } = await promisify(execFile)(path.join(runtime, 'python/bin/python'), [
       fileURLToPath(new URL('../tools/social-research-android/collect_profile.py', import.meta.url)),
       args[1], target, '--output', args[4], ...extra
-    ], { timeout: 180_000, maxBuffer: 2 * 1024 * 1024 });
-    console.log(JSON.stringify(JSON.parse(stdout)));
+    ], { timeout: 600_000, maxBuffer: 2 * 1024 * 1024 });
+    const report = JSON.parse(stdout);
+    if (args[1] === 'douyin' && report.directory) {
+      const file = path.join(report.directory, 'observation.json');
+      const record = JSON.parse(await readFile(file, 'utf8'));
+      for (const item of record.data.items) {
+        const links = item.shareText?.match(/https:\/\/[^\s]+/g) || [];
+        if (links.length !== 1) continue;
+        try {
+          const input = new URL(links[0]);
+          if (!['v.douyin.com', 'www.douyin.com', 'www.iesdouyin.com'].includes(input.hostname)) continue;
+          const resolved = new URL((await readPublic(input.href)).url);
+          const id = resolved.pathname.match(/^\/(?:share\/)?(?:note|video)\/(\d+)\/?$/)?.[1];
+          if (!['www.douyin.com', 'www.iesdouyin.com'].includes(resolved.hostname) || !id) {
+            item.linkStatus = 'no_work_id'; continue;
+          }
+          item.id = id;
+          item.url = resolved.origin + resolved.pathname;
+          item.identity = 'official_copy_link';
+          item.linkStatus = 'resolved';
+        } catch {
+          item.linkStatus = 'resolution_failed';
+        }
+      }
+      record.data.uniqueIdentifiedWorks = new Set(record.data.items.map(item => item.id).filter(Boolean)).size;
+      record.data.unidentifiedItems = record.data.items.filter(item => !item.id).length;
+      await writeFile(file, JSON.stringify(record, null, 2));
+      report.uniqueIdentifiedWorks = record.data.uniqueIdentifiedWorks;
+    }
+    console.log(JSON.stringify(report));
   } catch (error) {
     let report;
     try { report = JSON.parse(error.stdout); } catch {}
@@ -40,7 +79,8 @@ if (args[0] === 'collect-native') {
   }
 } else if (args.length === 1 && args[0] === '--help') {
   console.log('用法：node scripts/social-research.mjs collect <公开链接或分享文字> --output <证据目录>\n抖音评论：collect-douyin-comments <作品链接或编号> --output <证据目录>\n匿名抖音：collect-douyin <主页链接> --output <证据目录> [--browser <Chrome可执行文件>] [--max-pages <1或2>]\n浏览器模式需要本机 Python Playwright；不自动安装。只读采集，不启用监控、登录或模型。');
-  console.log('原生主页：collect-native <xhs|douyin> <主页URL> --output <目录> [--limit 1至3] [--runtime <运行目录>]\n仅有界读取首屏卡片与可见评论，设备需先启动，不依赖分享链接。');
+  console.log('原生主页：collect-native <xhs|douyin> <主页URL> --output <目录> [--limit 每屏1至3] [--max-pages 1至3] [--runtime <运行目录>]\n有界读取主页视口与可见评论，设备需先启动。抖音通过官方复制链接补作品编号；小红书不以分享为前置。');
+  console.log('原生样本比较：compare-native <前次observation.json> <本次observation.json>\n仅比较已核验作品编号，不启动持续监控。');
 } else {
   try {
     const browserMode = args[0] === 'collect-douyin';
