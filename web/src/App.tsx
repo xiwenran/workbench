@@ -28,6 +28,7 @@ import {
   providerTemplate
 } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
+import { conversationApi } from "./lib/conversation-api.js";
 import { useCodexAccount } from "./lib/use-codex-account.js";
 import { aiProviderApi } from './lib/ai-provider-client.js';
 import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
@@ -521,6 +522,8 @@ export function App() {
       });
       await refreshBootstrap(project.id);
       setSelectedProjectId(project.id);
+      try { await setConversationDirectoryHidden(project.path, false); }
+      catch (error) { setError(`项目已创建，但会话目录显示状态未更新：${humanizeErrorMessage(error instanceof Error ? error.message : String(error))}`); }
       showToast(`「${newProjectName}」已创建`);
     });
   }
@@ -582,6 +585,7 @@ export function App() {
     const picked = await getWorkbenchApi().pickProjectDirectory();
     if (!picked) return null;
     setWorkspaceDirectories(await getWorkbenchApi().addWorkspaceDirectory({ cwd: picked.path }));
+    await setConversationDirectoryHidden(picked.path, false);
     showToast("文件夹已登记，可在会话中选择工作目录");
     return picked.path;
   }
@@ -592,9 +596,19 @@ export function App() {
 
   async function handleRemoveWorkspaceDirectory(cwd: string) {
     await withBusy("正在移出目录登记", async () => {
-      setWorkspaceDirectories(await getWorkbenchApi().removeWorkspaceDirectory({ cwd }));
+      if (workspaceDirectories.some((directory) => directory.cwd === cwd)) {
+        setWorkspaceDirectories(await getWorkbenchApi().removeWorkspaceDirectory({ cwd }));
+      }
+      await setConversationDirectoryHidden(cwd, true);
       showToast("已移出列表，本地文件夹保留");
     });
+  }
+
+  async function setConversationDirectoryHidden(cwd: string, hidden: boolean) {
+    const current = await conversationApi.preferences();
+    const hiddenCwds = hidden ? [...new Set([...(current.hiddenCwds ?? []), cwd])] : (current.hiddenCwds ?? []).filter((entry) => entry !== cwd);
+    await conversationApi.savePreferences({ ...current, hiddenCwds });
+    window.dispatchEvent(new Event("workbench:conversation-directories-changed"));
   }
 
   async function handleRevealProject(projectId: string) {
@@ -608,6 +622,7 @@ export function App() {
 
   async function handleRemoveProject(projectId: string) {
     const currentProjects = bootstrap?.projects ?? [];
+    const removedPath = currentProjects.find((project) => project.id === projectId)?.path;
     const remainingProjects = currentProjects.filter((project) => project.id !== projectId);
     const nextSelectedProjectId =
       projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
@@ -618,12 +633,15 @@ export function App() {
       if (nextSelectedProjectId === "") {
         await hydrateProjectPreview("", next);
       }
+      if (removedPath) try { await setConversationDirectoryHidden(removedPath, true); }
+      catch (error) { setError(`项目已移出，但会话目录显示状态未更新：${humanizeErrorMessage(error instanceof Error ? error.message : String(error))}`); }
       showToast(`「${result.removedProject.name}」已从列表移除`);
     });
   }
 
   async function handleDeleteProject(projectId: string) {
     const currentProjects = bootstrap?.projects ?? [];
+    const removedPath = currentProjects.find((project) => project.id === projectId)?.path;
     const remainingProjects = currentProjects.filter((project) => project.id !== projectId);
     const nextSelectedProjectId =
       projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
@@ -634,6 +652,8 @@ export function App() {
       if (nextSelectedProjectId === "") {
         await hydrateProjectPreview("", next);
       }
+      if (removedPath) try { await setConversationDirectoryHidden(removedPath, true); }
+      catch (error) { setError(`项目已移到废纸篓，但会话目录显示状态未更新：${humanizeErrorMessage(error instanceof Error ? error.message : String(error))}`); }
       showToast(`「${result.deletedProject.name}」已删除，文件夹已移到废纸篓`);
     });
   }

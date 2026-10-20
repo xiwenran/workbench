@@ -11,7 +11,7 @@ import type { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
 export type EchoRuleScope = "common-kernel" | "codex-rules";
 export type EchoBinding =
   | { sha256: string; adapterVersion: 1; scope: "common-kernel" }
-  | { sha256: string; adapterVersion: 2; scope: "codex-rules" };
+  | { sha256: string; adapterVersion: 2 | 3; scope: "codex-rules" };
 export interface EchoRulePackageMetadata {
   adapterVersion: 1; sourcePath: string; sha256: string; bytes: number; readAt: string;
   scope: "common-kernel";
@@ -37,6 +37,7 @@ Obsidian 写入由用户在消息中明确提出。按原捕获流程确定分�
 
 操作检查以实际绑定的 Hook 包与本次触发结果为准；审计、提醒、注册和配置不等于机械拦截。安全边界、范围核对与最终验收仍须按规则执行。
 `;
+const CODEX_RULES_LANGUAGE = "\n\n面向用户的回复、进度和公开思考摘要默认使用简体中文；代码、命令、文件名、URL 与专有名词保持原样。\n";
 type RuleSettings = { enabled: boolean; snapshotSha256: string | null; ruleScope?: "codex-rules" };
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 function fail(message: string): never { throw new EchoRulePackageError(message); }
@@ -200,14 +201,14 @@ export class EchoRulePackageManager {
     const state = await this.#state(); if (!state.enabled) return undefined;
     if (!state.snapshotSha256) fail("已启用 Echo 但缺少版本包，拒绝创建无规则会话");
     return this.instructionsForBinding(state.ruleScope === "codex-rules"
-      ? { sha256: state.snapshotSha256, adapterVersion: 2, scope: "codex-rules" }
+      ? { sha256: state.snapshotSha256, adapterVersion: 3, scope: "codex-rules" }
       : { sha256: state.snapshotSha256, adapterVersion: 1, scope: "common-kernel" });
   }
   async instructionsForBinding(binding: EchoBinding) {
-    if (!binding || !((binding.adapterVersion === 1 && binding.scope === "common-kernel") || (binding.adapterVersion === 2 && binding.scope === "codex-rules"))) fail("会话 Echo 版本关联无效");
+    if (!binding || !((binding.adapterVersion === 1 && binding.scope === "common-kernel") || ((binding.adapterVersion === 2 || binding.adapterVersion === 3) && binding.scope === "codex-rules"))) fail("会话 Echo 版本关联无效");
     const pack = await this.readPackage(binding.sha256);
     return { binding, developerInstructions: binding.scope === "codex-rules"
-      ? CODEX_RULES_PREFIX + pack.content + CODEX_RULES_ENVIRONMENT
+      ? CODEX_RULES_PREFIX + pack.content + CODEX_RULES_ENVIRONMENT + (binding.adapterVersion === 3 ? CODEX_RULES_LANGUAGE : "")
       : PREFIX + pack.commonKernel };
   }
 }

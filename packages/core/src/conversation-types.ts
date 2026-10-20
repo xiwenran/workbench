@@ -105,6 +105,7 @@ export interface ConversationListResult {
 export interface ConversationPreferences {
   pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
   collapsedCwds: string[];
+  hiddenCwds?: string[];
 }
 
 /** 普通工程目录只保存登记信息，不创建内容项目或写入工程目录。 */

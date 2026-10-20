@@ -52,7 +52,11 @@ export async function inspectEnvironment(
   const bunPath = await resolveInstalledPath(input.candidates?.bun);
   const nodePath = process.env["CONTENT_WORKBENCH_PACKAGED"] === "1"
     ? await resolveManagedNodePath() : await resolveInstalledPath(input.candidates?.node);
-  const chromePath = await resolveInstalledPath(input.candidates?.chrome);
+  const chromePath = await resolveInstalledPath(input.candidates?.chrome ?? (process.platform === "darwin"
+    ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", path.join(process.env.HOME || "", "Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    : process.platform === "win32"
+      ? ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"]
+      : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"]));
   const providers = input.providers ?? [];
   const imageProviders = input.imageProviders ?? [];
   const readyCount = providers.filter((provider) => provider.hasCredential).length;

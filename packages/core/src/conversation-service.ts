@@ -198,11 +198,14 @@ function preferences(value: unknown): ConversationPreferences {
   const invalid = (message: string): never => { throw new InvalidConversationPreferencesError(`会话偏好无效：${message}`); };
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("必须是对象");
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some((key) => !["pinnedThreads", "collapsedCwds"].includes(key))) invalid("包含未知字段");
+  if (Object.keys(input).some((key) => !["pinnedThreads", "collapsedCwds", "hiddenCwds"].includes(key))) invalid("包含未知字段");
   if (!Array.isArray(input.pinnedThreads) || !Array.isArray(input.collapsedCwds)) invalid("列表格式错误");
   const pinnedInput = input.pinnedThreads as unknown[];
   const collapsedInput = input.collapsedCwds as unknown[];
-  if (pinnedInput.length > MAX_PREFERENCES || collapsedInput.length > MAX_PREFERENCES) invalid("列表超过上限");
+  const hiddenInput: unknown = input.hiddenCwds ?? [];
+  if (!Array.isArray(hiddenInput)) invalid("隐藏目录列表格式错误");
+  const hiddenEntries = hiddenInput as unknown[];
+  if (pinnedInput.length > MAX_PREFERENCES || collapsedInput.length > MAX_PREFERENCES || hiddenEntries.length > MAX_PREFERENCES) invalid("列表超过上限");
   const pinnedThreads: ConversationPreferences["pinnedThreads"] = [];
   const ids = new Set<string>();
   for (const item of pinnedInput) {
@@ -225,7 +228,13 @@ function preferences(value: unknown): ConversationPreferences {
     const absoluteCwd = cwd as string;
     if (!cwds.has(absoluteCwd)) { cwds.add(absoluteCwd); collapsedCwds.push(absoluteCwd); }
   }
-  return { pinnedThreads, collapsedCwds };
+  const hiddenCwds: string[] = [];
+  for (const cwd of hiddenEntries) {
+    if (typeof cwd !== "string" || !path.isAbsolute(cwd)) invalid("隐藏目录必须是绝对路径");
+    const absoluteCwd = cwd as string;
+    if (!hiddenCwds.includes(absoluteCwd)) hiddenCwds.push(absoluteCwd);
+  }
+  return { pinnedThreads, collapsedCwds, hiddenCwds };
 }
 type ToolWorkbench = Pick<WorkbenchService,
   "getProject" | "listProjects" | "loadSettings" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
@@ -842,7 +851,7 @@ export class ConversationService {
     let data: string;
     try { data = await fs.readFile(this.#preferencesPath, "utf8"); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { pinnedThreads: [], collapsedCwds: [] };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] };
       throw error;
     }
     try { return preferences(JSON.parse(data)); }

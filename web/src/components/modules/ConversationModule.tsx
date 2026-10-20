@@ -149,6 +149,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [recentCursor, setRecentCursor] = useState<string | null>(null);
   const [directoryPages, setDirectoryPages] = useState<Record<string, DirectoryPage>>({});
   const [openDirectories, setOpenDirectories] = useState<Record<string, boolean>>({});
+  const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
   const [pinnedThreads, setPinnedThreads] = useState<Record<string, { cwd: string; title: string }>>({});
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [preferencesError, setPreferencesError] = useState("");
@@ -484,22 +485,29 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (!active) return;
       setPinnedThreads(Object.fromEntries(value.pinnedThreads.map(({ id, title, cwd }) => [id, { title, cwd }])));
       setOpenDirectories(Object.fromEntries(value.collapsedCwds.map((directory) => [directory, false])));
+      setHiddenDirectories(value.hiddenCwds ?? []);
       setPreferencesError("");
       setPreferencesLoaded(true);
     }).catch((cause: unknown) => { if (active) setPreferencesError(`侧栏偏好读取失败：${conversationError(cause)}`); });
     return () => { active = false; };
   }, [preferencesReload]);
+  useEffect(() => {
+    const reload = () => setPreferencesReload((value) => value + 1);
+    window.addEventListener("workbench:conversation-directories-changed", reload);
+    return () => window.removeEventListener("workbench:conversation-directories-changed", reload);
+  }, []);
 
   useEffect(() => {
     if (!preferencesLoaded) return;
     const value: ConversationPreferences = {
       pinnedThreads: Object.entries(pinnedThreads).map(([id, item]) => ({ id, title: item.title.slice(0, 160), cwd: item.cwd })),
-      collapsedCwds: Object.entries(openDirectories).filter(([, open]) => !open).map(([directory]) => directory)
+      collapsedCwds: Object.entries(openDirectories).filter(([, open]) => !open).map(([directory]) => directory),
+      hiddenCwds: hiddenDirectories
     };
     preferencesQueue.current = preferencesQueue.current.catch(() => undefined).then(() => conversationApi.savePreferences(value))
       .then(() => setPreferencesError(""))
       .catch((cause: unknown) => setPreferencesError(`侧栏偏好保存失败：${conversationError(cause)}`));
-  }, [preferencesLoaded, pinnedThreads, openDirectories, preferencesSaveRetry]);
+  }, [preferencesLoaded, pinnedThreads, openDirectories, hiddenDirectories, preferencesSaveRetry]);
 
   useEffect(() => {
     let active = true;
@@ -987,7 +995,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     ...workspaceDirectories.map((entry) => entry.cwd),
     ...Object.values(pinnedThreads).map((entry) => entry.cwd),
     ...(isAbsoluteDirectory(cwd) ? [cwd] : [])
-  ])];
+  ])].filter((directory) => !hiddenDirectories.includes(directory));
   const directoryKey = directories.join("|");
   useEffect(() => { autoLoadedDirectories.current.clear(); }, [searchTerm]);
   useEffect(() => {
@@ -1020,7 +1028,21 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {id:'fork',label:'创建会话分支',description:'从当前会话开启另一条讨论',disabled:!threadId||running||working||!!preparation,run:()=>{setManageTarget(null);setManageAction('fork');setManageOpen(true);}}
   ].filter(command=>!command.disabled&&(!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
   const commandCount=commands.length;
-  const sendLabel=stopPending?'正在停止…':working?'正在发送…':running||activeTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[inputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
+  const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || attachments.length);
+  const ownActiveTurn = activeTurn?.threadId === threadId;
+  const showComposerStop = (running || ownActiveTurn) && !hasComposerInput;
+  const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[inputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
+  function stopCurrentTurn() {
+    if (!threadId) return;
+    const id = threadId;
+    const epoch = threadEpoch.current;
+    session.dispatch({ type: "stop", threadId: id });
+    void conversationApi.interrupt(id).then(() => {
+      if (epoch !== threadEpoch.current) return;
+      if (freshThreadIds.current.has(id)) session.dispatch({ type: "stopAccepted", threadId: id });
+      else void refresh(id);
+    }).catch((cause: unknown) => { if (epoch !== threadEpoch.current) return; session.dispatch({ type: "stopFailed", threadId: id }); setError(conversationError(cause)); });
+  }
   function chooseCommand(index:number){const command=commands[index];if(!command)return;setSkillMenuOpen(false);setSlashStart(null);if(slashStart!==null)setDraft(value=>value.slice(0,slashStart).trimEnd());command.run();}
   const skillSource = (skill: NativeSkill) => `${skill.scope ? ({ user: "用户", repo: "项目", system: "系统", admin: "管理员" })[skill.scope] : "来源未知"}${skill.pluginId ? ` · ${skill.pluginId}` : ""}`;
   const openConversationMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>, id: string, directory: string, title: string, header = false) => {
@@ -1142,17 +1164,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {approvals.map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
-        {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}<button disabled={working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId)} onClick={() => {
-          if (!threadId) return;
-          const id = threadId;
-          const epoch = threadEpoch.current;
-          session.dispatch({ type: "stop", threadId: id });
-          void conversationApi.interrupt(id).then(() => {
-            if (epoch !== threadEpoch.current) return;
-            if (freshThreadIds.current.has(id)) session.dispatch({ type: "stopAccepted", threadId: id });
-            else void refresh(id);
-          }).catch((cause: unknown) => { if (epoch !== threadEpoch.current) return; session.dispatch({ type: "stopFailed", threadId: id }); setError(conversationError(cause)); });
-        }}>停止</button></div>}
+        {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}</div>}
       </div>
       </div>
       {showLatest && <button className="conversation__latest" onClick={() => { const node = messagesRef.current; followMessages.current = true; setShowLatest(false); if (node) node.scrollTop = node.scrollHeight; }}>查看最新消息 ↓</button>}
@@ -1215,7 +1227,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
   <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || !!activeTurn) && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={(!draft.trim() && selectedSkills.length === 0 && attachments.length === 0) || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (activeTurn?.threadId === threadId && !activeTurn.turnId && !runtime.turnId)} onClick={() => void submitInput()} aria-label={sendLabel} title={`${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></>} />
+</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>
 {manageOpen && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}

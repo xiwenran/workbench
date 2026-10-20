@@ -15,6 +15,7 @@ const base = "/api/conversations";
 export type ConversationPreferences = {
   pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
   collapsedCwds: string[];
+  hiddenCwds?: string[];
 };
 
 async function request<T>(url: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {

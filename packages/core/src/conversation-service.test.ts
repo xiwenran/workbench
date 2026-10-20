@@ -1651,13 +1651,13 @@ test("同参数的并发列表请求只发一次，完成或失败后都允许�
 test("会话界面偏好只保存允许的元数据，跨服务重启可读取", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-conversation-preferences-"));
   const first = new ConversationService(dir, new FakeClient() as unknown as CodexConversationClient);
-  assert.deepEqual(await first.getPreferences(), { pinnedThreads: [], collapsedCwds: [] });
+  assert.deepEqual(await first.getPreferences(), { pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] });
   const input = {
     pinnedThreads: [{ id: "thread-1", title: "标题", cwd: "/tmp" }, { id: "thread-1", title: "重复", cwd: "/tmp" }],
-    collapsedCwds: ["/tmp", "/tmp"]
+    collapsedCwds: ["/tmp", "/tmp"], hiddenCwds: ["/tmp/hidden", "/tmp/hidden"]
   };
   const saved = await first.setPreferences(input);
-  assert.deepEqual(saved, { pinnedThreads: [{ id: "thread-1", title: "标题", cwd: "/tmp" }], collapsedCwds: ["/tmp"] });
+  assert.deepEqual(saved, { pinnedThreads: [{ id: "thread-1", title: "标题", cwd: "/tmp" }], collapsedCwds: ["/tmp"], hiddenCwds: ["/tmp/hidden"] });
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, "conversation-preferences.json"), "utf8")), saved);
   const restarted = new ConversationService(dir, new FakeClient() as unknown as CodexConversationClient);
   assert.deepEqual(await restarted.getPreferences(), saved);
@@ -1671,6 +1671,7 @@ test("会话界面偏好拒绝正文、未知字段和无效路径，损坏文�
   await assert.rejects(service.setPreferences({ pinnedThreads: [{ id: "", title: "标题", cwd: "/tmp" }], collapsedCwds: [] }), /会话 ID/);
   await assert.rejects(service.setPreferences({ pinnedThreads: [{ id: "one", title: "x".repeat(161), cwd: "/tmp" }], collapsedCwds: [] }), /160/);
   await assert.rejects(service.setPreferences({ pinnedThreads: [], collapsedCwds: ["relative"] }), /绝对路径/);
+  await assert.rejects(service.setPreferences({ pinnedThreads: [], collapsedCwds: [], hiddenCwds: ["relative"] }), /绝对路径/);
   await assert.rejects(service.setPreferences({ pinnedThreads: [], collapsedCwds: Array(501).fill("/tmp") }), /上限/);
   await fs.writeFile(path.join(dir, "conversation-preferences.json"), "{broken", "utf8");
   await assert.rejects(service.getPreferences(), /会话偏好文件格式错误/);
@@ -2087,7 +2088,7 @@ test("managed偏好与关联永久隔离，dispose只中断自己的turn和释�
   const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined, {
     namespace: "codex-managed", ownsClient: false, getExecutionConfig: async () => ({ model: "account-model", effort: "high" })
   });
-  assert.deepEqual(await service.getPreferences(), { pinnedThreads: [], collapsedCwds: [] });
+  assert.deepEqual(await service.getPreferences(), { pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] });
   await service.start({ cwd: "/tmp" });
   assert.equal(fake.calls.find((c) => c.method === "thread/start")?.params.model, "account-model");
   await service.startTurn("thread-1", { text: "test" });

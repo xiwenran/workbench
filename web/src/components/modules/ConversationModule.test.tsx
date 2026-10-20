@@ -546,6 +546,9 @@ test("侧栏先加载全局最近会话，目录会话默认自动加载", async
     const toggle = nav.querySelector(".conversation__nav-project-toggle") as HTMLButtonElement;
     await act(async () => toggle.click());
     assert.deepEqual(savedPreferences.at(-1)?.collapsedCwds, ["/workspace/project"]);
+    conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [], hiddenCwds: ["/workspace/project"] });
+    await act(async () => window.dispatchEvent(new window.Event("workbench:conversation-directories-changed")));
+    assert.equal(nav.querySelector(".conversation__nav-project"), null, "移出列表后最近会话不应重新补出目录");
   } finally {
     await act(async () => root.unmount());
     conversationApi.list = originalList;
@@ -650,8 +653,7 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => onEvent?.({ method: "conversation/connectionLost", connectionNonce: "new", params: { threadId: thread.id, connectionNonce: "new" } }));
     assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 0);
     assert.equal(reads, 0);
-    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, true);
-    const stop = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "停止");
+    const stop = host.querySelector('button[aria-label="暂停"]');
     assert.ok(stop);
     assert.equal((stop as HTMLButtonElement).disabled, false);
     await act(async () => stop.dispatchEvent(new window.Event("click", { bubbles: true })));

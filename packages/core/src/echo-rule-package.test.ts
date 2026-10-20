@@ -36,6 +36,7 @@ test("首次默认准备完整规则，并发不重复，重开不更新源，�
   const results = await Promise.all([fresh.manager.ensureDefault(), fresh.manager.ensureDefault()]);
   assert.ok(results.every(result => result.enabled && result.scope === "codex-rules"));
   const full = await fresh.manager.instructionsForNew(); assert.match(full!.developerInstructions, /桌面约定/);
+  assert.match(full!.developerInstructions, /公开思考摘要默认使用简体中文/);
   await fs.appendFile(fresh.source, "新来源");
   await fresh.manager.ensureDefault(); assert.equal((await fresh.manager.instructionsForNew())!.binding.sha256, full!.binding.sha256);
   const existing = await fixture(); await existing.manager.readSource(); await existing.manager.setEnabled(true);
@@ -77,7 +78,9 @@ test("完整 Codex 规则绑定保留原文与机制，旧会话不随加载范�
   assert.equal(selected.scope, "codex-rules");
   assert.equal(selected.snapshot!.sha256, legacy.binding.sha256);
   const full = (await f.manager.instructionsForNew())!;
-  assert.deepEqual(full.binding, { sha256: legacy.binding.sha256, adapterVersion: 2, scope: "codex-rules" });
+  assert.deepEqual(full.binding, { sha256: legacy.binding.sha256, adapterVersion: 3, scope: "codex-rules" });
+  const prior = await f.manager.instructionsForBinding({ sha256: legacy.binding.sha256, adapterVersion: 2, scope: "codex-rules" });
+  assert.doesNotMatch(prior.developerInstructions, /公开思考摘要默认使用简体中文/);
   assert.ok(full.developerInstructions.includes(echoFixtureContent));
   assert.match(full.developerInstructions, /写入由用户在消息中明确提出/);
   assert.match(full.developerInstructions, /当前引擎实际公布的工具/);

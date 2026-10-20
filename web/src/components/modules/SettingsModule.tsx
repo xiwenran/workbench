@@ -19,6 +19,7 @@ import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { WechatSettings } from "../WechatSettings.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
+import { conversationApi } from "../../lib/conversation-api.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
 type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa";
@@ -93,6 +94,21 @@ export function SettingsModule(props: {
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
   const [navSection, setNavSection] = useState<SettingsNavSection>(props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
+  const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
+  const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
+  const [directoryError, setDirectoryError] = useState("");
+  useEffect(() => {
+    if (navSection !== "project") return;
+    let active = true;
+    void Promise.all([conversationApi.list(undefined, undefined, false, { archived: false }), conversationApi.preferences()])
+      .then(([recent, preferences]) => {
+        if (!active) return;
+        setConversationDirectories([...new Set([...recent.threads.map((thread) => thread.cwd), ...preferences.pinnedThreads.map((thread) => thread.cwd)].filter((cwd): cwd is string => typeof cwd === "string" && cwd.startsWith("/")))]);
+        setHiddenDirectories(preferences.hiddenCwds ?? []);
+        setDirectoryError("");
+      }).catch((error: unknown) => { if (active) setDirectoryError(error instanceof Error ? error.message : "会话目录读取失败"); });
+    return () => { active = false; };
+  }, [navSection]);
   const prevActiveSection = useRef(props.activeSection);
   useEffect(() => {
     if (props.activeSection !== prevActiveSection.current) {
@@ -163,7 +179,6 @@ export function SettingsModule(props: {
 
         <div className="studio-settings-main__body">
           {navSection === "project" ? (
-            <>
             <ProjectSelector
               bootstrap={props.bootstrap}
               selectedProjectId={props.selectedProjectId}
@@ -176,26 +191,12 @@ export function SettingsModule(props: {
               onManageProject={props.onManageProject}
               variant="flat"
               hideLabel
+              workspaceDirectories={props.workspaceDirectories.filter((directory) => !hiddenDirectories.includes(directory.cwd))}
+              recentDirectories={conversationDirectories.filter((cwd) => !hiddenDirectories.includes(cwd))}
+              onAddWorkspaceDirectory={props.onAddWorkspaceDirectory}
+              onRemoveWorkspaceDirectory={(cwd) => { setHiddenDirectories((current) => [...new Set([...current, cwd])]); props.onRemoveWorkspaceDirectory(cwd); }}
+              directoryError={directoryError}
             />
-            <section className="project-selector project-selector--flat" aria-label="已有工程目录">
-              <div className="project-selector__header">
-                <span className="project-selector__label">已有工程目录</span>
-                <button className="ghost-button" onClick={props.onAddWorkspaceDirectory}>添加已有文件夹</button>
-              </div>
-              <p className="muted">登记已有文件夹，在会话中选择工作目录。目录中的文件保持原样。</p>
-              <div className="project-selector__list">
-                {props.workspaceDirectories.map((directory) => <div className={`project-selector__item${directory.status !== "available" ? " is-missing" : ""}`} key={directory.cwd}>
-                  <div className="project-selector__item-main" title={directory.cwd} style={{ flexDirection: "column", alignItems: "flex-start", cursor: "default" }}>
-                    <span className="project-selector__item-name">{directory.name}</span>
-                    <span className="muted" style={{ overflowWrap: "anywhere" }}>{directory.cwd}</span>
-                    {directory.status !== "available" && <span className="project-selector__missing-note">{directory.error || "目录不可用，请检查文件夹位置"}</span>}
-                  </div>
-                  <div className="project-selector__item-actions"><button className="project-selector__action-btn" title="只移除登记，保留文件夹" aria-label={`移出工程目录${directory.name}`} onClick={() => props.onRemoveWorkspaceDirectory(directory.cwd)}>移出列表</button></div>
-                </div>)}
-              </div>
-              {!props.workspaceDirectories.length && <p className="project-selector__empty">尚未登记已有文件夹</p>}
-            </section>
-            </>
           ) : navSection === "rongjing" ? (
             <RongjingSettings onOpenSkills={props.onOpenSkills} />
           ) : navSection === "zhifa" ? (

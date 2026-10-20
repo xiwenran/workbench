@@ -7,6 +7,7 @@ import { parseHTML } from "linkedom";
 
 import { ProjectSelector } from "./ProjectSelector.js";
 import { SettingsModule } from "./modules/SettingsModule.js";
+import { conversationApi } from "../lib/conversation-api.js";
 import type { BootstrapState } from "../shared/contracts.js";
 
 function createBootstrap(): BootstrapState {
@@ -124,8 +125,11 @@ function click(element: Element, window: Window) {
   element.dispatchEvent(event);
 }
 
-test("设置项目管理显示内容项目和工程目录，工程目录只有登记移出", async () => {
+test("设置项目管理合并内容项目、登记目录和仅由会话带出的目录", async () => {
   const bootstrap = createBootstrap();
+  const original = { list: conversationApi.list, preferences: conversationApi.preferences };
+  conversationApi.list = async () => ({ threads: [{ id: "session", cwd: "/tmp/仅有会话" }], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] });
   let additions = 0;
   const removed: string[] = [];
   const noop = () => undefined;
@@ -142,16 +146,18 @@ test("设置项目管理显示内容项目和工程目录，工程目录只有�
     onGenerateSettingsTestImage={noop} onOpenImageSettings={noop} onOpenLlmSettings={noop} />);
   try {
     assert.ok(view.host.querySelector('[aria-label="删除项目一"]'));
-    const registry = view.host.querySelector('[aria-label="已有工程目录"]')!;
+    const registry = view.host.querySelector('.project-selector--flat')!;
     assert.match(registry.textContent ?? "", /文件夹已不存在/);
     assert.match(registry.textContent ?? "", /\/tmp\/工程/);
-    assert.equal(registry.querySelector('[aria-label^="删除"]'), null);
+    assert.match(registry.textContent ?? "", /仅有会话/);
     const add = [...registry.querySelectorAll("button")].find((button) => button.textContent === "添加已有文件夹")!;
     await act(async () => click(add, view.window));
-    await act(async () => click(registry.querySelector('[aria-label="移出工程目录工程"]')!, view.window));
+    const remove = [...registry.querySelectorAll(".project-selector__item")].find((item) => item.textContent?.includes("/tmp/工程"))?.querySelector("button");
+    assert.ok(remove);
+    await act(async () => click(remove, view.window));
     assert.equal(additions, 1);
     assert.deepEqual(removed, ["/tmp/工程"]);
-  } finally { await view.cleanup(); }
+  } finally { await view.cleanup(); Object.assign(conversationApi, original); }
 });
 
 test("ProjectSelector 点击其他项目后会更新当前项目名称并收起下拉", async () => {
@@ -287,6 +293,17 @@ test("ProjectSelector 删除按钮会先弹警示确认，再调用 onDeleteProj
     (button) => button.textContent?.trim() === "删除项目"
   );
   assert.ok(confirmButton);
+  assert.equal(confirmButton.hasAttribute("disabled"), true);
+  await act(async () => click(confirmButton, view.window));
+  assert.deepEqual(deletedIds, []);
+  const input = view.window.document.body.querySelector<HTMLInputElement>(".studio-confirm-dialog__verify input");
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(view.window.HTMLInputElement.prototype, "value")!.set!.call(input, "项目二");
+    input.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+  });
+  assert.equal(confirmButton.hasAttribute("disabled"), false);
 
   await act(async () => {
     click(confirmButton, view.window);

@@ -5311,6 +5311,9 @@ details pre {
   color: var(--studio-text-secondary);
 }
 
+.studio-confirm-dialog__verify { display: grid; gap: 7px; font-size: 14px; color: var(--studio-text-primary); }
+.studio-confirm-dialog__verify input { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; font: inherit; }
+
 .studio-confirm-dialog__actions {
   display: flex;
   justify-content: flex-end;
@@ -5828,6 +5831,8 @@ details pre {
   gap: 8px;
   margin-top: 12px;
 }
+
+.project-selector--flat .project-selector__group-label { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--studio-text-secondary); }
 
 .project-selector--flat .project-selector__item {
   flex-direction: row;

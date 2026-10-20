@@ -6,7 +6,7 @@ import type { EchoRulePackage, EchoRuleStatus } from "@core/echo-rule-package.js
 import { echoApi } from "../lib/echo-api.js";
 import { EchoRulePanel } from "./EchoRulePanel.js";
 
-test("任务规则只读状态，不调用规则正文或启停接口，读取失败保持异常", async () => {
+test("任务规则显示新版入口，明确更新后供新会话使用，读取失败保持异常", async () => {
   const original = { ...echoApi }, calls: string[] = [], hash = "a".repeat(64);
   const pack: EchoRulePackage = { adapterVersion: 1, scope: "common-kernel", sourcePath: "/fixture/Echo/config/AGENTS.md", sha256: hash, bytes: 100, readAt: "2026-10-04T01:00:00.000Z", sections: { commonKernel: { startByte: 10, endByte: 60 }, desktopMechanism: { startByte: 60, endByte: 100 } }, content: "内部机制不进入个人规则展示", commonKernel: "<script>fixture</script>\n# 个人规则\n个人约定" };
   let status: EchoRuleStatus = { enabled: false, sourcePath: pack.sourcePath, snapshot: null };
@@ -35,15 +35,18 @@ test("任务规则只读状态，不调用规则正文或启停接口，读取�
   const noInternals = () => assert.doesNotMatch(host.textContent!, /SHA-256|通用核|Codex 机制|Hooks|原生|施工|内部|83 个|工程诊断|\/fixture\/|aaaaaaaaaaaa|T01:00/);
   try {
     await act(async () => root.render(<EchoRulePanel />));
-    assert.deepEqual(calls, ["status"]);
+    assert.deepEqual(calls, ["status", "check"]);
     assert.match(host.textContent!, /状态需要核对/);
-    assert.equal(host.querySelector("input,textarea,pre,code,button"), null);
+    assert.match(host.textContent!, /新会话/);
     noInternals();
     status = { ...status, enabled: true, snapshot: pack }; hooks = { ...hooks, available: true, enabled: true };
     await act(async () => root.render(<EchoRulePanel key="ready" />));
+    assert.match(host.textContent!, /Echo 规则已有新版本/);
+    const update = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("更新新会话规则"));
+    assert.ok(update);
+    await act(async () => update.click());
     assert.match(host.textContent!, /规则与检查可用/);
-    assert.equal(host.querySelector("input,textarea,pre,code,button"), null);
-    assert.deepEqual(calls, ["status", "status"], "查看状态不修改规则、不读取正文");
+    assert.deepEqual(calls, ["status", "check", "status", "check", "read"], "只有明确点击才更新版本");
     echoApi.status = async () => { throw new Error("private-source"); };
     await act(async () => root.render(<EchoRulePanel key="failed" />));
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /无法确认/);

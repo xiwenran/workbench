@@ -48,6 +48,12 @@ test("inspectEnvironment does not require bun when node is installed", async () 
   assert.equal(snapshot.overall.readyForOnboarding, true);
 });
 
+test("macOS 默认识别已安装的 Chrome", { skip: process.platform !== "darwin" }, async () => {
+  const snapshot = await inspectEnvironment();
+  assert.equal(snapshot.tools.chrome.installed, true);
+  assert.match(snapshot.tools.chrome.path ?? "", /Google Chrome\.app\/Contents\/MacOS\/Google Chrome$/);
+});
+
 test("打包环境实际启动托管 Node，缺少 PATH node 时仍按版本探针就绪，失败不回退开发候选", async () => {
   const prior = { CONTENT_WORKBENCH_PACKAGED: process.env["CONTENT_WORKBENCH_PACKAGED"], CONTENT_WORKBENCH_NODE_PATH: process.env["CONTENT_WORKBENCH_NODE_PATH"], PATH: process.env["PATH"] };
   try {

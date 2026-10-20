@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BootstrapState } from "../shared/contracts.js";
+import type { BootstrapState, WorkspaceDirectory } from "../shared/contracts.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
 
 interface ProjectSelectorProps {
@@ -12,6 +12,11 @@ interface ProjectSelectorProps {
   onRemoveProject?: (id: string) => void;
   onDeleteProject?: (id: string) => void;
   onManageProject?: (id: string) => void;
+  workspaceDirectories?: WorkspaceDirectory[];
+  recentDirectories?: string[];
+  onAddWorkspaceDirectory?: () => void;
+  onRemoveWorkspaceDirectory?: (cwd: string) => void;
+  directoryError?: string;
   /** 外层容器已展示「当前项目」标题时传 true，隐藏组件内部重复的同名标签 */
   hideLabel?: boolean;
   /** "flat"：项目直接平铺成列表（设置页「项目管理」用），不收进下拉。默认 "dropdown"。 */
@@ -29,6 +34,11 @@ export function ProjectSelector(props: ProjectSelectorProps) {
   const selected = projects.find((p) => p.id === props.selectedProjectId);
   const pendingRemoveProject = projects.find((p) => p.id === pendingRemoveId) ?? null;
   const pendingDeleteProject = projects.find((p) => p.id === pendingDeleteId) ?? null;
+  const projectPaths = new Set(projects.map((project) => project.path));
+  const directoryMap = new Map<string, WorkspaceDirectory>();
+  for (const cwd of props.recentDirectories ?? []) directoryMap.set(cwd, { cwd, name: cwd.split("/").filter(Boolean).slice(-1)[0] ?? cwd, status: "available" });
+  for (const directory of props.workspaceDirectories ?? []) directoryMap.set(directory.cwd, directory);
+  const otherDirectories = [...directoryMap.values()].filter((directory) => !projectPaths.has(directory.cwd));
 
   if (isFlat) {
     return (
@@ -73,6 +83,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
 
           {projects.length > 0 ? (
             <div className="project-selector__list">
+              <p className="project-selector__group-label">内容项目</p>
               {projects.map((p) => {
                 const isMissing = p.status === "missing";
                 return (
@@ -141,6 +152,19 @@ export function ProjectSelector(props: ProjectSelectorProps) {
           ) : (
             <p className="project-selector__empty">还没有项目，点 + 新建</p>
           )}
+          {(props.onAddWorkspaceDirectory || otherDirectories.length > 0) && <div className="project-selector__list">
+            <div className="project-selector__header"><span className="project-selector__group-label">其他工作目录</span>{props.onAddWorkspaceDirectory && <button type="button" className="ghost-button" onClick={props.onAddWorkspaceDirectory}>添加已有文件夹</button>}</div>
+            {otherDirectories.map((directory) => <div className={`project-selector__item${directory.status !== "available" ? " is-missing" : ""}`} key={directory.cwd}>
+              <div className="project-selector__item-main" title={directory.cwd} style={{ flexDirection: "column", alignItems: "flex-start", cursor: "default" }}>
+                <span className="project-selector__item-name">{directory.name}</span>
+                <span className="muted" style={{ overflowWrap: "anywhere" }}>{directory.cwd}</span>
+                {directory.error && <span className="project-selector__missing-note">{directory.error}</span>}
+              </div>
+              {props.onRemoveWorkspaceDirectory && <div className="project-selector__item-actions"><button type="button" className="project-selector__action-btn" title="只移出工作台列表，保留文件夹和会话记录" onClick={() => props.onRemoveWorkspaceDirectory?.(directory.cwd)}>移出列表</button></div>}
+            </div>)}
+            {!otherDirectories.length && <p className="project-selector__empty">尚无其他工作目录</p>}
+            {props.directoryError && <p role="alert">目录读取失败：{props.directoryError}</p>}
+          </div>}
         </div>
 
         <ConfirmDialog
@@ -163,6 +187,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
           message={`删除项目「${pendingDeleteProject?.name ?? ""}」？项目文件夹将移到废纸篓（可从废纸篓找回），工作台中的记录将移除。`}
           confirmLabel="删除项目"
           variant="danger"
+          confirmText={pendingDeleteProject?.name}
           onCancel={() => setPendingDeleteId(null)}
           onConfirm={() => {
             if (pendingDeleteProject) {
@@ -326,6 +351,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
         message={`删除项目「${pendingDeleteProject?.name ?? ""}」？项目文件夹将移到废纸篓（可从废纸篓找回），工作台中的记录将移除。`}
         confirmLabel="删除项目"
         variant="danger"
+        confirmText={pendingDeleteProject?.name}
         onCancel={() => setPendingDeleteId(null)}
         onConfirm={() => {
           if (pendingDeleteProject) {

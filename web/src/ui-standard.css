@@ -289,7 +289,7 @@
 .conversation__empty { max-width: 480px; }
 .conversation__empty p { font-size: 15px; line-height: 1.65; text-wrap: pretty; }
 .conversation__controls small, .conversation__item-label, .conversation__result-label, .conversation__timeline-muted, .conversation__execution-config { font-size: 13px; }
-.conversation__timeline-row--user .conversation__timeline-text pre, .conversation__timeline-row--agent .conversation__timeline-text pre { font-family: var(--font-sans); font-size: 13px; line-height: 1.8; }
+.conversation__timeline-row--user .conversation__timeline-text pre, .conversation__timeline-row--agent .conversation__timeline-text pre { font-family: var(--font-sans); font-size: 14px; line-height: 1.8; }
 .conversation__nav { padding: 16px 12px; }
 .conversation__search { padding: 0; gap: 8px; }
 .conversation__archive-toggle { margin: 6px 0 0; padding: 8px 12px; min-height: 36px; font-size: 13px; }
