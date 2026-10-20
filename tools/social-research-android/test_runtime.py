@@ -21,6 +21,19 @@ class RuntimeBoundaryTests(unittest.TestCase):
         (self.root / "runtime-env.json").write_text("{}")
         self.runtime = module.Runtime(self.root)
 
+    def test_platform_runtime_mapping_stays_inside_approved_root(self):
+        child = self.root / "providers/xhs"
+        child.mkdir(parents=True)
+        mapping = self.root / "platform-runtimes.json"
+        mapping.write_text(json.dumps({"version": 1, "platforms": {"xhs": "providers/xhs"}}))
+        self.assertEqual(module.resolve_runtime(self.root, "xhs"), child)
+        self.assertEqual(module.resolve_runtime(self.root, "douyin"), self.root)
+        (self.root / "escape").symlink_to(self.root.parent, target_is_directory=True)
+        for target in ["../outside", str(child), "missing", "escape"]:
+            mapping.write_text(json.dumps({"version": 1, "platforms": {"xhs": target}}))
+            with self.assertRaises(RuntimeError):
+                module.resolve_runtime(self.root, "xhs")
+
     def test_recycled_pid_from_other_avd_is_not_owned(self):
         (self.root / "emulator-process.json").write_text('{"pid":123}')
         responses = [
@@ -31,6 +44,24 @@ class RuntimeBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "其他虚拟设备"):
                 self.runtime.stop()
             kill.assert_not_called()
+
+    def test_shared_sdk_symlink_still_requires_matching_device_and_port(self):
+        shared = self.root / "shared-sdk"
+        (shared / "emulator").mkdir(parents=True)
+        (self.root / "sdk").symlink_to(shared, target_is_directory=True)
+        (self.root / "emulator-process.json").write_text('{"pid":123}')
+        command = str(shared / "emulator/qemu")
+        with patch.object(module.subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, stdout=command),
+            subprocess.CompletedProcess([], 0, stdout="qemu -avd owned-avd -port 5560 -no-window"),
+        ]):
+            self.assertEqual(self.runtime.owned_process(), 123)
+        with patch.object(module.subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, stdout=command),
+            subprocess.CompletedProcess([], 0, stdout="qemu -avd owned-avd -port 5562 -no-window"),
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "其他虚拟设备"):
+                self.runtime.owned_process()
 
     def test_serial_collision_cannot_be_reported_ready(self):
         with patch.object(module.socket, "create_connection"), patch.object(self.runtime, "adb_run", side_effect=[

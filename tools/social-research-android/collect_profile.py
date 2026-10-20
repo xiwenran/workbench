@@ -10,7 +10,7 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 import uuid
 import xml.etree.ElementTree as ET
-from runtime import Runtime
+from runtime import Runtime, resolve_runtime
 from comments import extract_comments, merge_comment_samples
 
 
@@ -27,7 +27,8 @@ def visible_rows(xml, package):
             continue
         text, desc = node.get("text", "").strip(), node.get("content-desc", "").strip()
         if text or desc:
-            rows.append({"text": text, "description": desc, "bounds": [x1, y1, x2, y2]})
+            rows.append({"text": text, "description": desc, "bounds": [x1, y1, x2, y2],
+                         "resourceId": node.get("resource-id", "")})
     return rows
 
 
@@ -41,11 +42,14 @@ def access_state(rows, activity):
         return "verification_required"
     if any(t == "网络错误" or t.startswith("当前无网络") for t in texts):
         return "network_error"
+    if any(t == "Loading failed, Please try again" or
+           t.startswith("The current content cannot be displayed") for t in texts):
+        return "content_unavailable"
     return "visible"
 
 
 def card_rows(rows, platform):
-    pattern = r"^笔记,.+,来自.+" if platform == "xhs" else r"^点赞数[\d.万wWkK+]+$"
+    pattern = r"^(?:笔记|视频),.+,来自.+" if platform == "xhs" else r"^点赞数[\d.万wWkK+]+$"
     result, seen = [], set()
     for row in rows:
         if re.match(pattern, row["description"]):
@@ -56,9 +60,33 @@ def card_rows(rows, platform):
     return result
 
 
+def detail_activity(activity, platform):
+    names = ("NoteDetailActivity", "DetailFeedActivity") if platform == "xhs" else ("DetailActivity",)
+    return any(activity.rsplit(".", 1)[-1] == name for name in names)
+
+
+def xhs_video_matches(card, rows):
+    match = re.fullmatch(r"(?:视频|笔记),(.+),来自(.+),[^,]*", card["description"])
+    if not match:
+        return False
+    title, author = match.group(1), match.group(2)
+    texts = [r["text"] or r["description"] for r in rows]
+    return any(title in text for text in texts) and any(author in text for text in texts)
+
+
+def xhs_content_missing(rows, phase):
+    if phase.startswith("profile"):
+        return not card_rows(rows, "xhs")
+    if phase.startswith("detail"):
+        author = any((r.get("resourceId", "").endswith(":id/nickNameTV") and r["text"]) or
+                     re.match(r"^Author.+", r["description"]) for r in rows)
+        return not (author and comments_button(rows, "xhs"))
+    return False
+
+
 def comments_button(rows, platform):
-    pattern = r"^评论\s+\S+$" if platform == "xhs" else r"^评论[\d.万wWkK+]+，按钮$"
-    return next((row for row in rows if re.match(pattern, row["description"])), None)
+    pattern = r"^(?:评论|Comments?)\s+[\d.,万亿wWkKmM+]+$" if platform == "xhs" else r"^评论[\d.万wWkK+]+，按钮$"
+    return next((row for row in rows if re.match(pattern, row["description"], re.IGNORECASE)), None)
 
 
 def reply_expander(rows):
@@ -73,7 +101,7 @@ def comment_summary(screens):
         "bottomObserved": any(t in {"Reached the bottom", "- The end -", "暂时没有更多了", "没有更多了"} for t in texts),
         "collapsedContentObserved": any("展开" in t or "View more" in t for t in texts),
         "repliesComplete": False,
-        "viewConfirmed": any(re.search(r"\d+\s*(?:comment\(s\)|条评论)", t) for t in texts),
+        "viewConfirmed": any(re.search(r"\d+\s*(?:comment(?:\(s\)|s)?|条评论)", t, re.IGNORECASE) for t in texts),
     }
 
 
@@ -94,7 +122,7 @@ def profile_intent(platform, target):
 
 
 def collect(args):
-    runtime = Runtime(args.runtime)
+    runtime = Runtime(resolve_runtime(args.runtime, args.platform))
     if runtime.status()["state"] != "ready":
         raise RuntimeError("原生设备未就绪，请先通过 runtime.py 启动")
     os.environ.update(runtime.env)
@@ -124,6 +152,8 @@ def collect(args):
         state = access_state(rows, current.get("activity", ""))
         if current.get("package") != package:
             state = "unexpected_foreground"
+        elif state == "visible" and args.platform == "xhs" and xhs_content_missing(rows, phase):
+            state = "content_not_loaded"
         result = {"phase": phase, "rows": rows, "access": state, "activity": current.get("activity", ""),
                   "xmlFile": xml_file, "screenshot": png_file}
         if phase.startswith(("comments", "replies")) and state == "visible":
@@ -176,7 +206,7 @@ def collect(args):
         profile = capture("profile")
         record["data"]["profile"] = profile
         if profile["access"] != "visible":
-            warnings.append("主页受限：" + profile["access"])
+            warnings.append("主页不可读取：" + profile["access"])
         else:
             entries, signatures = [], set()
             for page in range(args.max_pages):
@@ -211,7 +241,12 @@ def collect(args):
                 click(candidates[index])
                 detail = capture("detail")
                 item["screens"].append(detail)
-                item["detailRead"] = detail["access"] == "visible" and "DetailActivity" in detail["activity"]
+                item["detailRead"] = detail["access"] == "visible" and detail_activity(detail["activity"], args.platform)
+                if args.platform == "xhs" and detail["activity"].endswith(".DetailFeedActivity"):
+                    item["videoCardMatch"] = xhs_video_matches(initial_card, detail["rows"])
+                    if not item["videoCardMatch"]:
+                        item["detailRead"] = False
+                        warnings.append("视频标题与作者未能匹配主页卡片，不将自动切换的其他视频计入目标")
                 if not item["detailRead"]:
                     warnings.append("未进入可读取的详情，停止：" + detail["access"])
                     break
@@ -242,7 +277,7 @@ def collect(args):
                         if detail["access"] != "visible" or "DetailActivity" not in detail["activity"]:
                             warnings.append("复制后未返回详情，停止读取")
                             break
-                if args.platform == "xhs":
+                if args.platform == "xhs" and detail["activity"].endswith(".NoteDetailActivity"):
                     d.swipe(540, 1800, 540, 650, duration=0.4)
                     time.sleep(2)
                     detail = capture("detail-scrolled")
@@ -254,7 +289,7 @@ def collect(args):
                     item["screens"].append(comments)
                     comment_screens = [comments]
                     reply_status = "no_visible_entry"
-                    if comments["access"] == "visible":
+                    if comments["access"] == "visible" and comment_summary([comments])["viewConfirmed"]:
                         expander = reply_expander(comments["rows"])
                         if expander:
                             d(text=expander["text"]).click(timeout=5)

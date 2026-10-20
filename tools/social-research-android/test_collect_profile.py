@@ -1,8 +1,29 @@
 import unittest
-from collect_profile import visible_rows, access_state, card_rows, comments_button, comment_summary, profile_intent, reply_expander
+from collect_profile import visible_rows, access_state, card_rows, comments_button, comment_summary, profile_intent, reply_expander, detail_activity, xhs_content_missing, xhs_video_matches
 
 
 class NativeReadTests(unittest.TestCase):
+    def test_xhs_loading_shell_is_not_readable_content(self):
+        rows = [{"text": text, "description": ""} for text in ["Follow", "Log in to discover more", "Log in"]]
+        self.assertTrue(xhs_content_missing(rows, "detail"))
+        self.assertTrue(xhs_content_missing(rows, "profile"))
+        self.assertTrue(xhs_content_missing(rows + [{"text": "加载失败", "description": ""}], "detail"))
+        loaded = rows + [{"text": "测试作者", "description": "", "resourceId": "com.xingin.xhs:id/nickNameTV"},
+                         {"text": "", "description": "评论 5"}]
+        self.assertFalse(xhs_content_missing(loaded, "detail"))
+
+    def test_xhs_video_uses_its_real_activity_and_card_type(self):
+        self.assertTrue(detail_activity("com.xingin.matrix.detail.activity.DetailFeedActivity", "xhs"))
+        self.assertFalse(detail_activity("com.xingin.login.HalfWelcomeActivity", "xhs"))
+        self.assertTrue(detail_activity("com.xingin.matrix.notedetail.NoteDetailActivity", "xhs"))
+        row = {"text": "", "description": "视频,测试标题,来自测试作者", "bounds": [0, 0, 100, 100]}
+        self.assertEqual(card_rows([row], "xhs"), [row])
+        card = {"description": "视频,测试标题,来自测试作者,12赞，"}
+        rows = [{"text": "测试标题", "description": ""}, {"text": "", "description": "Author测试作者"}]
+        self.assertTrue(xhs_video_matches(card, rows))
+        self.assertFalse(xhs_video_matches(card, [{"text": "下一条视频", "description": "Author测试作者"}]))
+        self.assertEqual(access_state([{"text": "Loading failed, Please try again"}], "DetailFeedActivity"), "content_unavailable")
+
     def test_guest_footer_is_not_a_login_gate(self):
         self.assertEqual(access_state([{"text": "Log in to discover more"}], "NoteDetailActivity"), "visible")
         self.assertEqual(access_state([{"text": "登录看更多精彩评论"}], "DetailActivity"), "login_required")
@@ -24,6 +45,8 @@ class NativeReadTests(unittest.TestCase):
         self.assertEqual([r["description"] for r in card_rows(rows, "douyin")], ["点赞数9"])
         self.assertEqual(comments_button(rows, "douyin")["description"], "评论1，按钮")
         self.assertIsNone(comments_button([row("Comment Box"), row("回复")], "xhs"))
+        self.assertEqual(comments_button([row("Comment Box"), row("Comment 5")], "xhs")["description"], "Comment 5")
+        self.assertTrue(comment_summary([{"rows": [{"text": "5 Comments", "description": ""}]}])["viewConfirmed"])
         self.assertIsNone(reply_expander([{"text": "回复"}, {"text": "正文... 展开"}]))
         self.assertEqual(reply_expander([{"text": "展开2条回复"}])["text"], "展开2条回复")
 

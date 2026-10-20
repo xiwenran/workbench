@@ -9,6 +9,27 @@ import subprocess
 import time
 
 
+def resolve_runtime(root, platform=None):
+    base = Path(root).expanduser().resolve()
+    mapping = base / "platform-runtimes.json"
+    if not platform or not mapping.exists():
+        return base
+    config = json.loads(mapping.read_text())
+    if config.get("version") != 1 or not isinstance(config.get("platforms"), dict):
+        raise RuntimeError("平台运行配置格式无效")
+    selected = config["platforms"].get(platform)
+    if selected is None:
+        return base
+    if not isinstance(selected, str) or Path(selected).is_absolute():
+        raise RuntimeError("平台运行目录必须为本运行目录内的相对路径")
+    target = (base / selected).resolve()
+    if not target.is_relative_to(base):
+        raise RuntimeError("平台运行目录超出已配置范围")
+    if not target.is_dir():
+        raise RuntimeError("平台运行目录不存在")
+    return target
+
+
 class Runtime:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -25,7 +46,7 @@ class Runtime:
         pid = int(json.loads(file.read_text())["pid"])
         proc = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True)
         command = proc.stdout.strip()
-        if command.startswith(str(self.root / "sdk/emulator/")):
+        if command and Path(command).resolve().is_relative_to((self.root / "sdk/emulator").resolve()):
             args = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
             if (f" -avd {self.device['name']} " not in args or
                     f" -port {self.device['emulatorPort']} " not in args):
@@ -114,9 +135,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["status", "start", "stop", "capture"])
     parser.add_argument("--runtime", default=str(Path.home() / "Library/Application Support/social-research-android"))
+    parser.add_argument("--platform", choices=["xhs", "douyin"])
     args = parser.parse_args()
     try:
-        print(json.dumps(getattr(Runtime(args.runtime), args.action)(), ensure_ascii=False))
+        print(json.dumps(getattr(Runtime(resolve_runtime(args.runtime, args.platform)), args.action)(), ensure_ascii=False))
     except Exception as error:
         print(json.dumps({"state": "failed", "error": str(error)}, ensure_ascii=False))
         raise SystemExit(1)

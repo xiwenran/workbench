@@ -1,7 +1,7 @@
 ---
 name: social-research
 metadata:
-  version: 0.6.0
+  version: 0.7.0
 description: "统一外部信息采集与竞品研究入口。适用于读取公开链接、小红书商品分析、账号更新与销量监控请求。支持公开 HTML、小红书分享页正文、视频地址和页面评论，以及小红书和抖音原生主页有限采集。持续监控和模型分析尚未接通。不触发知识库入库或内容发布。"
 ---
 
@@ -59,7 +59,7 @@ node scripts/social-research.mjs collect-douyin-comments '<作品链接或编号
 
 - **触发**：用户要求使用已配置的虚拟安卓设备验证网页未覆盖的公开内容。
 - **硬底线**：只操作可核验归属的独立设备；安装成功与设备就绪不代表采集成功。出现登录要求时记录限制，由用户决定是否提供独立测试账号，不自动登录或处理验证码。浏览不包含关注、评论、发布或向联系人分享。
-- **细则**：见仓库 `tools/social-research-android/README.md`「主页逐条读取」。`runtime.py` 提供启动、状态、截图和停止接口。设备就绪后使用下列命令；同一设备串行操作。
+- **细则**：见仓库 `tools/social-research-android/README.md`「主页逐条读取」。`runtime.py` 提供启动、状态、截图和停止接口；小红书使用 `runtime.py start --platform xhs`，随后用 `status --platform xhs` 核验。采集命令自动读取本机平台运行目录映射；同一设备串行操作。
 
 ```bash
 node scripts/social-research.mjs collect-native xhs '<主页链接>' --output '<本轮证据目录>' --limit 2

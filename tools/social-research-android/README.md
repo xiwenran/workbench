@@ -9,6 +9,16 @@ python3 tools/social-research-android/runtime.py capture
 python3 tools/social-research-android/runtime.py stop
 ```
 
+按平台选择已登记的独立设备：
+
+```bash
+python3 tools/social-research-android/runtime.py start --platform xhs
+python3 tools/social-research-android/runtime.py status --platform xhs
+python3 tools/social-research-android/runtime.py stop --platform xhs
+```
+
+本机运行根目录可提供 `platform-runtimes.json`，格式为 `{"version":1,"platforms":{"xhs":"相对运行目录"}}`。映射必须留在同一运行根内，缺目录或越界会报错；未登记的平台保留原默认配置。`collect-native` 自动使用同一映射，工作台后续可共用这个入口。独立运行配置可通过符号链接共用 SDK 和 Python，进程归属仍同时核验 SDK、设备名与端口。
+
 `start` 只返回启动已发起，需以 `status` 返回 `ready` 确认开机。`stop` 只操作本工具记录且可核验归属的模拟器进程，不停止其他 ADB 服务或设备。截图仅保存到本机运行目录。
 
 默认配置位于 `~/Library/Application Support/social-research-android/`，可通过 `--runtime` 指定另一目录。SDK、Java、独立 Python 与 uiautomator2 留在本机；镜像和设备数据放在已选外置目录。设备使用独立 ADB 端口 5038、模拟器端口 5560。
@@ -42,6 +52,10 @@ node scripts/social-research.mjs compare-native '<前次observation.json>' '<本
 2026 年 10 月 20 日，小红书两个样本均打开评论并看到到底提示；抖音两个样本均打开评论、展开回复并继续滚动，未读到评论底部。小红书视频分享页另取得一份 720×1280、约 39.36 秒的公开视频，实际下载及音视频完整解码通过；原生视频深链本次要求登录，未继续。常规采集只保存媒体地址，尚未接自动下载与转写。
 
 当日晚间增量验证：抖音三个视口共打开 3 次内容，官方复制链接解析为 2 个不同作品编号，重复作品没有计成第三个；每次都取得评论样本。第三视口进入了首屏外的《四季》作品。当前卡片定位仍依赖冻结顺序与展示值，发现变化会停止，并不保证动态账号完整遍历。小红书重启后本次主页持续空白，设备公网连通；不将旧成功样本当作持续稳定性通过。
+
+小红书后续恢复验证：旧设备在相同 App 版本下持续空白，启动方式、完整链接、Wi-Fi／移动网络与不继承代理的对照均未恢复。使用同一 APK 和 Android 镜像建立干净游客环境后，同一账号主页恢复，冷启动复测仍可读取；三屏连续打开 3 次内容，包含首屏外的《长征胜利万岁》，评论样本分别为 5、5、1 条。问题范围缩小到旧设备／应用状态或绑定的游客会话，未确认具体缓存字段，也未证明是平台封禁。旧环境保留，小红书映射到已验证的独立配置，抖音继续使用原配置。
+
+首次进入内容可能出现游客登录引导，采集器报告 `login_required` 并停止；本次由操作者正常返回取消后继续，未登录账号。空白主页或缺少作者与评论入口的详情标为 `content_not_loaded`，不能算读取成功。视频页识别独立活动，不执行图文页的向上滑动；标题与作者未匹配原卡片时停止，以免平台自动切到其他视频。评论按钮支持本次实际出现的中文和英文显示。
 
 重启后本机虚拟 Wi-Fi 曾缺少 IPv4 默认路由，公网 IP 和 DNS 均不可达；关闭该虚拟 Wi-Fi、使用已有虚拟移动网络后恢复。此项仅为本机实测处置，不修改宿主网络，也不作为所有环境的默认规则。排障时先检查虚拟设备网络，再判断 App 是否限制访问。
 
