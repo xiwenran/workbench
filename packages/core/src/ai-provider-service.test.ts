@@ -18,3 +18,21 @@ test('DeepSeek保存未验证、鉴权测试、忙时拒绝与非敏感持久化
  valid=false;await assert.rejects(service.test(),/连接验证失败/);assert.equal((await service.status()).providers[1].state,'error');
  await service.disconnect();assert.equal(key,null);
 });
+
+test('存储告警恢复后清除，独立连接错误保留，未知错误不回显',async()=>{
+ const {ProviderStorageError}=await import('./provider-storage-error.js');
+ const dir=await fs.mkdtemp(path.resolve('.tmp/ai-provider-recovery-'));
+ let failed=true,valid=true;
+ const service=new AiProviderService({appDataDir:dir,client:new Client(),busy:()=>false,
+  vault:{read:async()=> 'synthetic-key',write:async()=>{},has:async()=>{if(failed)throw new ProviderStorageError('STORAGE_ACCESS_DENIED');return true;}},
+  fetch:async()=>Response.json(valid?{data:[{id:'deepseek-flash'}]}:{},{status:valid?200:401})});
+ const read=async()=>(await service.status()).providers[1]!;
+ assert.equal((await read()).errorCode,'STORAGE_ACCESS_DENIED');
+ failed=false;assert.equal((await read()).error,undefined);
+ await service.test();assert.equal((await read()).state,'ready');
+ valid=false;await assert.rejects(service.test(),/连接验证失败/);
+ failed=true;assert.equal((await read()).errorCode,'STORAGE_ACCESS_DENIED');
+ failed=false;assert.match((await read()).error!,/连接验证失败/);assert.equal((await read()).errorCode,undefined);
+ const broken=new AiProviderService({...service.options,vault:{...service.options.vault!,has:async()=>{throw new Error('synthetic-private');}}});
+ assert.doesNotMatch(JSON.stringify(await broken.status()),/synthetic-private/);
+});

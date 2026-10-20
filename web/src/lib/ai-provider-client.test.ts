@@ -28,3 +28,11 @@ test('多面板共用一条服务状态连接，逐个退订且最后关闭', co
     const c=aiProviderApi.subscribe(()=>{},()=>{}); assert.equal(sources.length,2); c();
   } finally {a();b();}
 });
+
+test('服务端只允许固定存储错误码进入提示，不显示任意错误文本',async context=>{
+ let body:unknown={code:'STORAGE_ACCESS_DENIED',error:'synthetic-private'};
+ context.mock.method(globalThis,'fetch',async()=>Response.json(body,{status:503}));
+ await assert.rejects(aiProviderApi.test(),error=>error instanceof Error&&/系统未允许访问钥匙串/.test(error.message)&&!error.message.includes('synthetic-private'));
+ body={code:'PRIVATE_CODE',error:'synthetic-private'};
+ await assert.rejects(aiProviderApi.test(),error=>error instanceof Error&&!error.message.includes('synthetic-private'));
+});

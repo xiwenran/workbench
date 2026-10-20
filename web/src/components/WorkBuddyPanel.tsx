@@ -19,14 +19,16 @@ export function WorkBuddyPanel(){
  return <section className="studio-settings-ai-block settings-service-card" aria-label="WorkBuddy 账号">
   <div className="studio-settings-ai-block__head"><h4>WorkBuddy</h4><p className="muted">在系统浏览器登录，使用原账号的模型额度。此连接采用非官方兼容方式，可能受服务调整影响。</p></div>
   <p role="status">{providerStateLabel(status)}</p>
-  <label className="field-label">账号地区<WorkbenchSelect label="WorkBuddy 账号地区" value={region} disabled={disabled||waiting} options={[{value:'domestic',label:'国内版'},{value:'international',label:'国际版'}]} onChange={setRegion}/></label>
+  {status?.configured&&<p className="muted">当前已连接：{status.region==='international'?'国际版':'国内版'}</p>}
+  <label className="field-label">登录地区<WorkbenchSelect label="WorkBuddy 账号地区" value={region} disabled={disabled||waiting} options={[{value:'domestic',label:'国内版'},{value:'international',label:'国际版'}]} onChange={setRegion}/></label>
   <div className="settings-service-actions">
    <button className="primary-button" disabled={disabled||waiting} onClick={()=>void act(async()=>{const result=await aiProviderApi.workbuddyLogin(region);try{await workbenchApi.openExternal(result.authUrl);}catch{await aiProviderApi.workbuddyCancel();throw new Error('浏览器未能打开，请重新登录。');}})}>{pending?'正在处理…':status?.configured?'重新登录 WorkBuddy':'登录 WorkBuddy'}</button>
    {waiting&&<button className="ghost-button" disabled={pending} onClick={()=>void act(async()=>{await aiProviderApi.workbuddyCancel();})}>取消登录</button>}
+   <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyModels)}>刷新模型列表</button>
    <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyTest)}>测试模型连接</button>
    <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyDisconnect)}>断开 WorkBuddy</button>
   </div>
-  <p className="muted">测试连接会生成一次简短回复，可能消耗账号额度。模型列表来自账号返回，是否可调用以实际请求为准。</p>
+  <p className="muted">刷新列表不生成回复。列表展示账号返回的聊天模型与消耗倍率，可能与官方客户端的精选列表不同。测试连接会生成简短回复，可能消耗额度，是否可调用以实际请求为准。</p>
   <label className="field-label">默认模型<WorkbenchSelect label="WorkBuddy 默认模型" value={model} disabled={disabled||waiting||!status?.models.length} options={status?.models.map(m=>({value:m.model,label:m.displayName}))??[]} onChange={setModel}/></label>
   <button className="ghost-button" disabled={disabled||waiting||!model||!status?.configured} onClick={()=>void act(()=>aiProviderApi.preference('workbuddy',model,'none'))}>保存 WorkBuddy 模型选择</button>
   <p className="muted">生成图片和语音继续使用现有服务。登录信息保存在系统安全存储中。</p>

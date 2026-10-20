@@ -64,3 +64,19 @@ test('分组工具保留命名空间，避免同名工具串线',()=>{
  const encoder=new ResponsesEncoder('fixture-model',new Set(),tools);encoder.feed({choices:[{delta:{tool_calls:[{index:0,id:'call_namespace',function:{name:mapped.tools[1]!.name,arguments:'{}'}}]},finish_reason:'tool_calls'}]});const call=encoder.finish().at(-1)!.response.output[0];assert.equal(call.name,'read');assert.equal(call.namespace,'group_b');
  const next=responsesToChat({input:[call,{type:'function_call_output',call_id:call.call_id,output:'done'}],tools});assert.equal(next.messages[0].tool_calls[0].function.name,mapped.tools[1]!.name);
 });
+
+test('重开自动升级旧目录，国际请求身份一致，刷新不生成付费回复',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'workbuddy-model-upgrade-'));
+ await fs.writeFile(path.join(dir,'workbuddy-preferences.json'),JSON.stringify({models:[{id:'completion-1.0',model:'completion-1.0',supportedReasoningEfforts:['none']}],preference:{model:'completion-1.0',effort:'none'}}));
+ const calls:Array<{url:string,headers:Headers}>=[];
+ const service=new WorkBuddyService({appDataDir:dir,busy:()=>false,restart:async()=>{},
+  vault:{read:async()=>JSON.stringify({...session,region:'international'}),has:async()=>true,write:async()=>{}},
+  fetch:(async(url,init)=>{calls.push({url:String(url),headers:new Headers(init?.headers)});return Response.json({data:{models:[{id:'default-model',name:'Auto',credits:'x0.79'},{id:'completion-1.0'}]}});})as typeof fetch});
+ try{
+  const status=await service.status();assert.equal(status.region,'international');assert.equal(status.state,'ready');
+  assert.deepEqual(status.models.map(m=>m.model),['default-model']);assert.equal(status.preference!.model,'default-model');
+  await service.refreshModels();assert.equal(calls.length,2);
+  for(const call of calls){assert.match(call.url,/www\.workbuddy\.ai\/v3\/config/);assert.equal(call.headers.get('User-Agent'),'workbuddy-ai/5.7.6 workbuddy-ai/5.7.6 CLI/2.156.0');assert.equal(call.headers.get('X-IDE-Version'),'5.7.6');}
+  const cache=JSON.parse(await fs.readFile(service.statePath,'utf8'));assert.equal(cache.catalogVersion,2);assert.equal(cache.models[0].displayName,'Auto · 0.79x');
+ }finally{await service.dispose();await fs.rm(dir,{recursive:true,force:true});}
+});

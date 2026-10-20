@@ -1,3 +1,4 @@
+import { ProviderStorageError, storageCode } from '@core/provider-storage-error.js';
 import type { AiProviderId, AiProvidersSnapshot, AiProviderStatus } from "@core/ai-provider-types.js";
 
 const subscribers = new Set<{ onStatus: (snapshot: AiProvidersSnapshot) => void; onError: () => void }>();
@@ -10,7 +11,11 @@ async function request<T = AiProvidersSnapshot>(method: string, action = "", bod
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   // A server error must never echo a submitted credential into the interface.
-  if (!response.ok) throw new Error(response.status === 409 ? "请先结束此服务正在执行的任务。" : "AI 服务操作失败，请检查连接后重试。");
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as {code?:unknown}|null;
+    if (body?.code && storageCode(body.code) === body.code) throw new ProviderStorageError(body.code);
+    throw new Error(response.status === 409 ? "请先结束此服务正在执行的任务。" : "AI 服务操作失败，请检查连接后重试。");
+  }
   return response.json() as Promise<T>;
 }
 export const aiProviderApi = {
@@ -23,6 +28,7 @@ export const aiProviderApi = {
   workbuddyLogin: (region: string) => request<{loginId:string;authUrl:string}>("POST", "/workbuddy/login", {region}),
   workbuddyCancel: () => request("POST", "/workbuddy/cancel"),
   workbuddyDisconnect: () => request("POST", "/workbuddy/disconnect"),
+  workbuddyModels: () => request("POST", "/workbuddy/models"),
   workbuddyTest: () => request("POST", "/workbuddy/test"),
   subscribe(onStatus: (snapshot: AiProvidersSnapshot) => void, onError: () => void) {
     const subscriber = { onStatus, onError }; subscribers.add(subscriber);

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard } from "electron";
+import { storageError } from '../../../packages/core/src/provider-storage-error.js';
 import { IntegrationSecretStore, ProviderSecretStore } from './provider-secret-store.js';
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -199,7 +200,7 @@ async function start(): Promise<void> {
       const store = value.type === 'workbuddy-secret' ? workbuddyVault : providerVault;
       const action = value.action === 'read' ? store.read() : value.action === 'has' ? store.has()
         : value.action === 'write' && (value.key === null || typeof value.key === 'string' && value.key.length <= 8192) ? store.write(value.key) : Promise.reject(new Error('凭据操作无效'));
-      void action.then(result => { if(child && child === service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,value:result}); },()=>{if(child && child===service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,error:'系统安全存储操作失败。'});});
+      void action.then(result => { if(child && child === service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,value:result}); },error=>{if(child && child===service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,error:true,errorCode:storageError(error).code});});
       return;
     }
     if (value?.type === "error") { clearTimeout(startupTimer); errorPage(String(value.message)); return; }

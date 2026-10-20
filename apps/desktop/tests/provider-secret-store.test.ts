@@ -9,7 +9,7 @@ test('凭据仅加密持久化，失败不回显；明文后端拒绝',async()=>
  const store=new ProviderSecretStore(dir,encryption);assert.equal(await store.read(),null);await store.write('synthetic-private-key');assert.equal(await store.read(),'synthetic-private-key');assert.equal((await fs.readFile(path.join(dir,'ai-provider-vault.bin'))).includes('synthetic-private-key'),false);await store.write(null);assert.equal(await store.has(),false);
  const workbuddy=new ProviderSecretStore(dir,encryption,'workbuddySession');await workbuddy.write(JSON.stringify({auth:{accessToken:'synthetic-workbuddy-session'}}));assert.equal(await store.read(),null);assert.equal(await workbuddy.has(),true);assert.equal((await fs.readFile(path.join(dir,'integration-workbuddySession.bin'))).includes('synthetic-workbuddy-session'),false);await workbuddy.write(null);assert.equal(await workbuddy.read(),null);
  const unsafe=new ProviderSecretStore(dir,{...encryption,getSelectedStorageBackend:()=> 'basic_text'});await assert.rejects(unsafe.write('sample'),/安全存储/);
- await fs.writeFile(path.join(dir,'ai-provider-vault.bin'),'broken');await assert.rejects(store.read(),/凭据读取失败/);
+ await fs.writeFile(path.join(dir,'ai-provider-vault.bin'),'broken');await assert.rejects(store.read(),/无法解密/);
 });
 test('融景知发凭据固定槽位加密且彼此隔离，不接受任意名称或明文后端', async () => {
  const dir = await fs.mkdtemp(path.resolve('.tmp/integration-vault-test-'));
@@ -44,4 +44,25 @@ test('固定业务用途读取只返回对应凭据，新蚁小二槽不混用�
  await assert.rejects(vault.readRuntime('aiApiKey' as never), /凭据用途无效/);
  await assert.rejects(vault.readRuntime('../outside' as never), /凭据用途无效/);
  assert.equal((await fs.readFile(path.join(dir, 'integration-yixiaoerApiKey.bin'))).includes('synthetic-publisher-secret'), false);
+});
+
+test('存储错误按系统可用性、明确拒绝、解密、格式和文件访问分类，异常原文不外传',async()=>{
+ const dir=await fs.mkdtemp(path.resolve('.tmp/provider-vault-errors-'));
+ const file=path.join(dir,'ai-provider-vault.bin');
+ const encryption={isEncryptionAvailable:()=>true,encryptString:(value:string)=>Buffer.from(value),decryptString:(value:Buffer)=>value.toString()};
+ const verify=(code:string)=>(error:unknown)=>!!error&&typeof error==='object'&&'code' in error&&error.code===code&&error instanceof Error&&!error.message.includes('synthetic-private');
+ await fs.writeFile(file,'{"key":"synthetic-private"}');
+ for(const code of [-128,-25293,-25308]){
+  const store=new ProviderSecretStore(dir,{...encryption,decryptString:()=>{throw Object.assign(new Error('synthetic-private'),{code});}});
+  await assert.rejects(store.read(),verify('STORAGE_ACCESS_DENIED'));
+ }
+ await assert.rejects(new ProviderSecretStore(dir,{...encryption,isEncryptionAvailable:()=>false}).read(),verify('STORAGE_UNAVAILABLE'));
+ await assert.rejects(new ProviderSecretStore(dir,{...encryption,decryptString:()=>{throw new Error('synthetic-private');}}).read(),verify('STORAGE_DECRYPT_FAILED'));
+ const store=new ProviderSecretStore(dir,encryption);
+ for(const invalid of ['broken','null','[]','{}','{"key":12}']){await fs.writeFile(file,invalid);await assert.rejects(store.read(),verify('STORAGE_INVALID_DATA'));}
+ await fs.writeFile(file,'{"key":"synthetic-private"}');
+ await fs.link(file,path.join(dir,'hardlink'));await assert.rejects(store.read(),verify('STORAGE_INVALID_DATA'));
+ const linkedDir=await fs.mkdtemp(path.resolve('.tmp/provider-vault-symlink-'));
+ await fs.symlink(file,path.join(linkedDir,'ai-provider-vault.bin'));
+ await assert.rejects(new ProviderSecretStore(linkedDir,encryption).read(),verify('STORAGE_READ_FAILED'));
 });

@@ -12,6 +12,7 @@ export interface AiProviderStatus {
   quota: { state: "available" | "unsupported" | "unavailable" };
   capabilities: { imageGeneration: boolean; realtime: boolean; webSearch: boolean };
   region?: "domestic" | "international";
+  errorCode?: import('./provider-storage-error.js').ProviderStorageCode;
   error?: string;
 }
 export interface AiProvidersSnapshot { defaultProvider: AiProviderId; providers: AiProviderStatus[] }

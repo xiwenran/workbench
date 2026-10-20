@@ -116,6 +116,7 @@ function AiProviderPanel() {
     <label className="field-label">DeepSeek API 密钥<input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" value={key} onChange={event => setKey(event.target.value)} /></label>
     <div className="settings-service-actions">
       <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted)); }}>安全保存密钥</button>
+      {status?.errorCode && <button className="ghost-button" disabled={pending} onClick={() => void act(aiProviderApi.status)}>重试读取凭据</button>}
       <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => void act(aiProviderApi.test)}>测试连接</button>
       <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => { setKey(""); void act(aiProviderApi.disconnect); }}>断开 DeepSeek</button>
     </div>

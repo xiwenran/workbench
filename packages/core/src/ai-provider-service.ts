@@ -1,3 +1,4 @@
+import { storageError } from './provider-storage-error.js';
 import type { WorkBuddyService } from './workbuddy-service.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -55,9 +56,10 @@ export class AiProviderService {
   }
   async status():Promise<AiProvidersSnapshot>{
     await this.#load();const a=this.options.account?.readStatus();let configured=false;
-    try{configured=await this.options.vault?.has()??false;}catch{this.#error='安全存储不可用，请重新打开工作台后重试。';}
+    let storageFailure;
+    try{configured=await this.options.vault?.has()??false;}catch(error){storageFailure=storageError(error);}
     const openai:AiProviderStatus={id:'openai',label:'ChatGPT',state:a?.state==='ready'?'ready':a?.engine.available?'unconfigured':'unavailable',configured:a?.state==='ready',models:a?.models??[],preference:a?.preference?{provider:'openai',...a.preference}:null,quota:{state:a?.rateLimits.length?'available':'unavailable'},capabilities:{imageGeneration:a?.imageGeneration==='available',realtime:true,webSearch:true}};
-    const deepseek:AiProviderStatus={id:'deepseek',label:'DeepSeek',state:!this.options.vault?'unavailable':this.#error?'error':configured&&this.#verified?'ready':'unconfigured',configured,models:structuredClone(models),preference:{provider:'deepseek',...this.#preference},quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(this.#error?{error:this.#error}:{})};
+    const deepseek:AiProviderStatus={id:'deepseek',label:'DeepSeek',state:!this.options.vault?'unavailable':storageFailure||this.#error?'error':configured&&this.#verified?'ready':'unconfigured',configured,models:structuredClone(models),preference:{provider:'deepseek',...this.#preference},quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(storageFailure?{error:storageFailure.message,errorCode:storageFailure.code}:this.#error?{error:this.#error}:{})};
     return {defaultProvider:this.#default,providers:[openai,deepseek,...(this.options.workbuddy?[await this.options.workbuddy.status()]:[])]};
   }
   subscribe(listener:(snapshot:AiProvidersSnapshot)=>void){this.#listeners.add(listener);return()=>this.#listeners.delete(listener);}
@@ -66,10 +68,10 @@ export class AiProviderService {
   #change(action:()=>Promise<void>,idle=false){const next=this.#mutation.then(async()=>{await this.#load();this.#updating=idle;try{if(idle&&this.options.busy())throw new AiProviderError('请先结束正在执行或排队的任务。',409,'PROVIDER_BUSY');await action();return await this.#publish();}catch(error){await this.#publish();throw error;}finally{this.#updating=false;}});this.#mutation=next.catch(()=>undefined);return next;}
   setDefault(provider:AiProviderId){return this.#change(async()=>{this.#default=provider;await this.#save();});}
   setPreference(provider:AiProviderId,value:{model:string;effort:string}){return this.#change(async()=>{if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);await this.options.workbuddy.preference(value);}else if(provider==='openai'){if(!this.options.account)throw new AiProviderError('账户不可用。',503);await this.options.account.setPreference(value);}else{this.#preference=this.#validate(value);await this.#save();}});}
-  workbuddyAction(action:'login'|'cancel'|'disconnect'|'test',value?:unknown){
+  workbuddyAction(action:'login'|'cancel'|'disconnect'|'test'|'models',value?:unknown){
     const service=this.options.workbuddy;if(!service)throw new AiProviderError('WorkBuddy 不可用。',503);
     if(action==='login'){let result:Awaited<ReturnType<WorkBuddyService['login']>>;return this.#change(async()=>{result=await service.login(value);},true).then(()=>result!);}
-    return this.#change(async()=>{if(action==='cancel')await service.cancel();else if(action==='disconnect')await service.disconnect();else await service.test();},action!=='cancel');
+    return this.#change(async()=>{if(action==='cancel')await service.cancel();else if(action==='disconnect')await service.disconnect();else if(action==='models')await service.refreshModels();else await service.test();},action!=='cancel');
   }
   saveKey(key:unknown){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('请在桌面版使用系统安全存储。',503);if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x20\x7f]/.test(key.trim()))throw new AiProviderError('密钥格式无效。');await this.options.vault.write(key.trim());this.#verified=false;this.#error='';await this.options.client.restart();},true);}
   disconnect(){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('安全存储不可用。',503);await this.options.vault.write(null);this.#verified=false;this.#error='';await this.options.client.restart();},true);}

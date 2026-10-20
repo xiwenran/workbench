@@ -1,3 +1,4 @@
+import { workbuddyModels } from './workbuddy-models.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createServer, type Server } from 'node:http';
@@ -5,12 +6,17 @@ import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypt
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import catalog from './deepseek-model-catalog.json' with { type:'json' };
+import type { AiProviderStatus } from './ai-provider-types.js';
 import type { CodexModelOption } from './codex-account-types.js';
 import type { ProviderKeyVault } from './ai-provider-service.js';
 import { responsesToChat, anthropicToChat, chatChunks, ResponsesEncoder, collectChat, chatToAnthropic, WorkBuddyProtocolError } from '../../../tools/workbuddy2api/protocol.js';
 type Value=Record<string,any>;
 export type WorkBuddyRegion='domestic'|'international';
 const endpoints={domestic:'https://copilot.tencent.com',international:'https://www.workbuddy.ai'};
+const clientIdentity={
+  domestic:{'User-Agent':'CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0','X-IDE-Type':'CodeBuddyIDE','X-IDE-Name':'CodeBuddyIDE','X-IDE-Version':'4.12.0','X-Product-Version':'4.12.0'},
+  international:{'User-Agent':'workbuddy-ai/5.7.6 workbuddy-ai/5.7.6 CLI/2.156.0','X-IDE-Type':'WorkBuddy','X-IDE-Name':'WorkBuddy','X-IDE-Version':'5.7.6','X-Product-Version':'5.7.6'}
+};
 const platform={domestic:'VSCode',international:'workbuddy-ai'};
 const noAuth={'X-No-Authorization':'true','X-No-User-Id':'true','X-No-Enterprise-Id':'true','X-No-Department-Info':'true'};
 export class WorkBuddyError extends Error { constructor(message:string,readonly status=400){super(message);} }
@@ -18,6 +24,7 @@ function unwrap(value:Value):Value {return value?.data?.data??value?.data??value
 export class WorkBuddyService extends EventEmitter {
   #session?:Value;#loaded?:Promise<void>;#server?:Server;#starting?:Promise<string>;#origin?:string;#localKey=randomBytes(32).toString('hex');
   #login?:AbortController;#loginId?:string;#loginRegion?:WorkBuddyRegion;#error='';#disposed=false;#refreshing?:Promise<void>;#finishing?:Promise<void>;
+  #catalogAttempted=false;#modelRefresh?:Promise<void>;
   #models:CodexModelOption[]=[];#preference={model:'',effort:'none'};#active=new Set<AbortController>();#owners?:Promise<Record<string,string>>;#ownershipMutation:Promise<unknown>=Promise.resolve();
   readonly catalogPath:string;readonly statePath:string;
   constructor(readonly options:{appDataDir:string;vault?:ProviderKeyVault;fetch?:typeof fetch;busy:()=>boolean;restart:()=>Promise<void>;pollMs?:number;loginTimeoutMs?:number}) {
@@ -26,14 +33,14 @@ export class WorkBuddyService extends EventEmitter {
   async #load(){return this.#loaded??=(async()=>{
     const raw=await this.options.vault?.read();
     if(raw){try{const session=JSON.parse(raw);if(!Object.hasOwn(endpoints,session.region)||!session.auth?.accessToken||!session.account?.uid)throw new Error('invalid');this.#session=session;}catch{throw new WorkBuddyError('WorkBuddy 登录信息无法读取，请重新连接。',500);}}
-    try{const state=JSON.parse(await fs.readFile(this.statePath,'utf8'));if(!Array.isArray(state.models)||!state.models.every((m:Value)=>typeof m?.model==='string'&&/^[a-zA-Z0-9._:-]{1,160}$/.test(m.model)&&Array.isArray(m.supportedReasoningEfforts)))throw new Error('invalid');this.#models=state.models;this.#preference=state.models.length?this.#validate(state.preference):{model:'',effort:'none'};}
+    try{const state=JSON.parse(await fs.readFile(this.statePath,'utf8'));if(!Array.isArray(state.models)||!state.models.every((m:Value)=>typeof m?.model==='string'&&/^[a-zA-Z0-9._:-]{1,160}$/.test(m.model)&&Array.isArray(m.supportedReasoningEfforts)))throw new Error('invalid');this.#models=state.models;this.#preference=state.models.length?this.#validate(state.preference):{model:'',effort:'none'};if(state.catalogVersion!==2)this.#models=[];}
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw new WorkBuddyError('WorkBuddy 模型设置无法读取。',500);}
   })();}
-  #idle(){if(this.options.busy()||this.#active.size)throw new WorkBuddyError('请先结束正在执行或排队的任务。',409);}
+  #idle(){if(this.#modelRefresh)throw new WorkBuddyError('模型列表正在刷新，请稍后重试。',409);if(this.options.busy()||this.#active.size)throw new WorkBuddyError('请先结束正在执行或排队的任务。',409);}
   #notify(){this.emit('change');}
-  async status(){try{await this.#load();}catch{return {id:'workbuddy' as const,label:'WorkBuddy' as const,state:'unavailable' as const,configured:false,models:[],preference:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},error:'WorkBuddy 安全存储或模型设置无法读取，请检查后重新打开工作台。'};}return {id:'workbuddy' as const,label:'WorkBuddy' as const,state:!this.options.vault?'unavailable' as const:this.#login?'logging-in' as const:this.#error?'error' as const:this.#session&&this.#models.length?'ready' as const:'unconfigured' as const,configured:!!this.#session,region:this.#session?.region??this.#loginRegion??'domestic',models:this.#session?structuredClone(this.#models):[],preference:this.#session&&this.#preference.model?{provider:'workbuddy' as const,...this.#preference}:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(this.#error?{error:this.#error}:{})};}
+  async status():Promise<AiProviderStatus>{try{await this.#load();}catch{return {id:'workbuddy' as const,label:'WorkBuddy' as const,state:'unavailable' as const,configured:false,models:[],preference:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},error:'WorkBuddy 安全存储或模型设置无法读取，请检查后重新打开工作台。'};}if(this.#session&&!this.#login&&!this.#catalogAttempted){this.#catalogAttempted=true;try{await this.refreshModels();}catch{this.#error='WorkBuddy 模型列表刷新失败，请检查网络后点击刷新模型列表。';}}return {id:'workbuddy' as const,label:'WorkBuddy' as const,state:!this.options.vault?'unavailable' as const:this.#login?'logging-in' as const:this.#error?'error' as const:this.#session&&this.#models.length?'ready' as const:'unconfigured' as const,configured:!!this.#session,region:this.#session?.region??this.#loginRegion??'domestic',models:this.#session?structuredClone(this.#models):[],preference:this.#session&&this.#preference.model?{provider:'workbuddy' as const,...this.#preference}:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(this.#error?{error:this.#error}:{})};}
   async #json(region:WorkBuddyRegion,method:string,route:string,headers:Record<string,string>={},body?:Value,signal?:AbortSignal){
-    const response=await(this.options.fetch??fetch)(endpoints[region]+route,{method,headers:{'User-Agent':'CodeBuddyIDE/4.12.0','Content-Type':'application/json',...headers},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
+    const response=await(this.options.fetch??fetch)(endpoints[region]+route,{method,headers:{...clientIdentity[region],'Content-Type':'application/json',...headers},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
     if(!response.ok)throw new WorkBuddyError(response.status===401?'WorkBuddy 登录已失效，请重新连接。':response.status===429?'WorkBuddy 请求过于频繁，请稍后重试。':'WorkBuddy 服务请求失败，请检查网络和账号。',response.status===401?401:502);
     const raw=await response.text();if(raw.length>4*1024*1024)throw new WorkBuddyError('WorkBuddy 返回的数据过大。',502);
     let value:Value;try{value=JSON.parse(raw);}catch{throw new WorkBuddyError('WorkBuddy 返回了无效数据。',502);}
@@ -86,17 +93,20 @@ export class WorkBuddyService extends EventEmitter {
   #headers(refresh=false):Record<string,string>{const s=this.#session;if(!s)throw new WorkBuddyError('请先连接 WorkBuddy。',409);return {'X-User-Id':String(s.account.uid),...(refresh?{'X-Refresh-Token':String(s.auth.refreshToken??'')}:{Authorization:`Bearer ${s.auth.accessToken}`}),...(s.account.enterpriseId?{'X-Enterprise-Id':String(s.account.enterpriseId),'X-Tenant-Id':String(s.account.enterpriseId)}:{}),...(s.auth.domain?{'X-Domain':String(s.auth.domain)}:{})};}
   async #refresh(){if(this.#refreshing)return this.#refreshing;return this.#refreshing=(async()=>{const s=this.#session;if(!s?.auth.refreshToken)throw new WorkBuddyError('WorkBuddy 登录已过期，请重新连接。',401);const token=await this.#json(s.region,'POST','/v2/plugin/auth/token/refresh',{...this.#headers(true),'X-Auth-Refresh-Source':'plugin'},{});if(!token.accessToken)throw new WorkBuddyError('WorkBuddy 登录刷新失败，请重新连接。',401);const session={...s,auth:{...s.auth,...token}};await this.options.vault!.write(JSON.stringify(session));this.#session=session;})().finally(()=>{this.#refreshing=undefined;});}
   async #authenticated(){await this.#load();if(!this.#session)throw new WorkBuddyError('请先连接 WorkBuddy。',409);const expires=Number(this.#session.auth.expiresAt);if(expires&&expires<Date.now()+60000)await this.#refresh();}
-  async refreshModels(){await this.#authenticated();const s=this.#session!;
-    const value=await this.#json(s.region,'GET','/v3/config?repos=',{...this.#headers(),'X-IDE-Type':s.region==='domestic'?'VSCode':'WorkBuddy','X-IDE-Name':s.region==='domestic'?'VSCode':'WorkBuddy','X-IDE-Version':'1.70.2','X-Product':'SaaS','X-Product-Version':'4.12.0'});
+  async refreshModels(){return this.#modelRefresh??=(this.#fetchModels()).finally(()=>{this.#modelRefresh=undefined;});}
+  async #fetchModels(){await this.#authenticated();const s=this.#session!;
+    const value=await this.#json(s.region,'GET','/v3/config?repos=',{...this.#headers(),...clientIdentity[s.region as WorkBuddyRegion],'Accept':'application/json','X-Product':'SaaS'});
     if(!Array.isArray(value.models))throw new WorkBuddyError('WorkBuddy 模型列表暂不可用。',502);
-    const seen=new Set<string>();this.#models=value.models.filter((m:Value)=>typeof m?.id==='string'&&/^[a-zA-Z0-9._:-]{1,160}$/.test(m.id)&&!seen.has(m.id)&&seen.add(m.id)).map((m:Value,index:number)=>({id:m.id,model:m.id,displayName:typeof m.name==='string'?m.name:m.id,isDefault:index===0,defaultReasoningEffort:'none',supportedReasoningEfforts:['none'],inputModalities:['text']}));
+    const nextModels=workbuddyModels(value.models);
+    if(!nextModels.length)throw new WorkBuddyError('此账号没有返回可用聊天模型。',502);
+    this.#models=nextModels;this.#catalogAttempted=true;
     if(!this.#models.length)throw new WorkBuddyError('此账号没有返回可用模型。',502);
     if(!this.#models.some(m=>m.model===this.#preference.model))this.#preference={model:this.#models[0]!.model,effort:'none'};
     await this.#save();this.#error='';this.#notify();
   }
   #validate(value:{model?:unknown;effort?:unknown}){if(typeof value?.model!=='string'||!this.#models.some(m=>m.model===value.model)||value.effort!=='none')throw new WorkBuddyError('请选择账号返回的 WorkBuddy 模型。');return {model:value.model,effort:'none'};}
   async preference(value:{model:string;effort:string}){await this.#load();this.#idle();this.#preference=this.#validate(value);await this.#save();this.#notify();}
-  async #save(){await fs.mkdir(this.options.appDataDir,{recursive:true});for(const [file,value] of [[this.statePath,{models:this.#models,preference:this.#preference}],[this.catalogPath,{models:this.#models.map((m,index)=>({...catalog.models[0],slug:m.model,display_name:m.displayName,description:'WorkBuddy 账号模型',base_instructions:'You are a helpful assistant. Follow the user instructions and use available tools when needed.',model_messages:undefined,default_reasoning_level:'none',supported_reasoning_levels:[{effort:'none',description:'由服务决定'}],input_modalities:['text'],context_window:32768,max_context_window:32768,auto_compact_token_limit:24576,supports_reasoning_summaries:false,support_verbosity:false,include_skills_usage_instructions:false,web_search_tool_type:'text',supports_search_tool:false,prefer_websockets:false,use_responses_lite:false,priority:index}))}]] as const){const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temp,file);}}
+  async #save(){await fs.mkdir(this.options.appDataDir,{recursive:true});for(const [file,value] of [[this.statePath,{catalogVersion:2,models:this.#models,preference:this.#preference}],[this.catalogPath,{models:this.#models.map((m,index)=>({...catalog.models[0],slug:m.model,display_name:m.displayName,description:'WorkBuddy 账号模型',base_instructions:'You are a helpful assistant. Follow the user instructions and use available tools when needed.',model_messages:undefined,default_reasoning_level:'none',supported_reasoning_levels:[{effort:'none',description:'由服务决定'}],input_modalities:['text'],context_window:32768,max_context_window:32768,auto_compact_token_limit:24576,supports_reasoning_summaries:false,support_verbosity:false,include_skills_usage_instructions:false,web_search_tool_type:'text',supports_search_tool:false,prefer_websockets:false,use_responses_lite:false,priority:index}))}]] as const){const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temp,file);}}
   async identity(){await this.#authenticated();if(this.#login)throw new WorkBuddyError('请先完成或取消 WorkBuddy 登录。',409);const s=this.#session!;return createHash('sha256').update(JSON.stringify([s.region,s.account.uid,s.account.enterpriseId??''])).digest('hex');}
   async #threadOwners(){return this.#owners??=(async()=>{try{const data=JSON.parse(await fs.readFile(path.join(this.options.appDataDir,'workbuddy-thread-owners.json'),'utf8'));if(!data||Array.isArray(data)||typeof data!=='object'||Object.values(data).some(v=>typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v)))throw new Error('invalid');return data as Record<string,string>;}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return Object.create(null) as Record<string,string>;throw new WorkBuddyError('WorkBuddy 会话归属记录无法读取。',500);}})();}
   async assertThread(id:string){const identity=await this.identity(),owners=await this.#threadOwners();if(!Object.hasOwn(owners,id)||owners[id]!==identity)throw new WorkBuddyError('该会话属于其他 WorkBuddy 账号或归属无法确认，请切换原账号或新建聊天。',409);}
@@ -109,7 +119,7 @@ export class WorkBuddyService extends EventEmitter {
     if(!this.#models.some(m=>m.model===body.model))throw new WorkBuddyError('模型不在此账号返回的列表中。');
     if(!Array.isArray(body.messages)||!body.messages.length)throw new WorkBuddyError('消息不能为空。');
     const messages=body.messages[0]?.role==='system'?body.messages:[{role:'system',content:'You are a helpful assistant.'},...body.messages];
-    const headers={...this.#headers(),'Content-Type':'application/json','Accept':'text/event-stream','User-Agent':region==='domestic'?'CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0':'WorkBuddy/5.5.2 WorkBuddy/5.5.2 CLI/2.137.1','X-IDE-Name':region==='domestic'?'CodeBuddyIDE':'WorkBuddy','X-IDE-Type':region==='domestic'?'CodeBuddyIDE':'WorkBuddy','X-IDE-Version':region==='domestic'?'4.12.0':'5.5.2','X-Product':'SaaS','X-Agent-Intent':'craft','X-Conversation-Id':randomUUID(),'X-Requested-With':'XMLHttpRequest'};
+    const headers={...this.#headers(),'Content-Type':'application/json','Accept':'text/event-stream',...clientIdentity[region],'X-Product':'SaaS','X-Agent-Intent':'craft','X-Conversation-Id':randomUUID(),'X-Requested-With':'XMLHttpRequest'};
     const request=()=> (this.options.fetch??fetch)(endpoints[region]+'/v2/chat/completions',{method:'POST',headers:{...headers,...this.#headers()},body:JSON.stringify({...body,messages,stream:true,stream_options:{include_usage:true}}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(180000)]):AbortSignal.timeout(180000)});
     let result=await request();if(result.status===401){await result.body?.cancel();await this.#refresh();result=await request();}
     if(!result.ok){await result.body?.cancel();throw new WorkBuddyError(result.status===429?'WorkBuddy 请求受限或额度不足，请稍后重试。':result.status===401?'WorkBuddy 登录已失效，请重新连接。':'WorkBuddy 模型请求失败，请检查模型权限和账号状态。',result.status===429?429:502);}return result;

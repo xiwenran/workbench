@@ -1,5 +1,6 @@
 import { startLocalService } from "./local-service.js";
 import { localServiceOptionsFromEnvironment } from "./service-options.js";
+import { ProviderStorageError } from '../../packages/core/src/provider-storage-error.js';
 import { randomUUID } from 'node:crypto';
 import type { IntegrationRuntimePurpose, IntegrationRuntimeSecrets } from '../../packages/core/src/integration-settings.js';
 
@@ -15,7 +16,7 @@ let service: Awaited<ReturnType<typeof startLocalService>> | undefined;
 let startup: Promise<Awaited<ReturnType<typeof startLocalService>>> | undefined;
 let stopping = false;
 const vaultRequests = new Map<string,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout}>();
-function vaultRequest(action:'read'|'write'|'has',key?:string|null,workbuddy=false):Promise<any>{const id=randomUUID();return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{vaultRequests.delete(id);reject(new Error('系统安全存储响应超时。'));},10000);vaultRequests.set(id,{resolve,reject,timer});parentPort!.postMessage({type:workbuddy?'workbuddy-secret':'ai-provider-secret',id,action,...(action==='write'?{key}:{})});});}
+function vaultRequest(action:'read'|'write'|'has',key?:string|null,workbuddy=false):Promise<any>{const id=randomUUID();return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{vaultRequests.delete(id);reject(new ProviderStorageError('STORAGE_TIMEOUT'));},10000);vaultRequests.set(id,{resolve,reject,timer});parentPort!.postMessage({type:workbuddy?'workbuddy-secret':'ai-provider-secret',id,action,...(action==='write'?{key}:{})});});}
 function integrationRequest(action: "available" | "has" | "write", name?: string, key?: string | null): Promise<any> {
   const id = randomUUID();
   return new Promise((resolve, reject) => {
@@ -48,8 +49,8 @@ async function stop() {
 try {
   parentPort.on("message", ({ data }) => {
     if(data && typeof data==='object' && 'type' in data && (data.type==='ai-provider-secret-result' || data.type==='integration-secret-result' || data.type==='integration-runtime-credentials-result')){
-      const result=data as {id?:unknown;error?:unknown;value?:unknown};const pending=typeof result.id==='string'?vaultRequests.get(result.id):undefined;
-      if(pending){clearTimeout(pending.timer);vaultRequests.delete(result.id as string);result.error?pending.reject(new Error('系统安全存储操作失败。')):pending.resolve(result.value);}
+      const result=data as {id?:unknown;error?:unknown;errorCode?:unknown;value?:unknown};const pending=typeof result.id==='string'?vaultRequests.get(result.id):undefined;
+      if(pending){clearTimeout(pending.timer);vaultRequests.delete(result.id as string);result.error?pending.reject(new ProviderStorageError(result.errorCode)):pending.resolve(result.value);}
       return;
     }
     if (data && typeof data === "object" && "type" in data && data.type === "stop") void stop();
