@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { isPublicAddress, publicUrl, readPublic } from './http.js';
+import { spawnSync } from 'node:child_process';
+import { metric, compareMetrics, productTarget, collect, saveObservation } from './research.js';
+
+test('访问范围拒绝内网、映射 IPv6、非 HTTP 及含凭据地址', () => {
+  for (const address of ['127.0.0.1', '10.0.0.1', '169.254.169.254', '192.168.1.1', '100.64.0.1', '::1', '::ffff:127.0.0.1', 'fc00::1', 'fe80::1', '2001:db8::1']) {
+    assert.equal(isPublicAddress(address), false, address);
+  }
+  assert.equal(isPublicAddress('1.1.1.1'), true);
+  assert.equal(isPublicAddress('2606:4700:4700::1111'), true);
+  for (const value of ['file:///tmp/test', 'http://localhost/', 'http://127.0.0.1/', 'https://example.com:9000/']) {
+    assert.throws(() => publicUrl(value));
+  }
+  const credentialUrl = new URL('https://example.com/');
+  credentialUrl.username = 'synthetic-fixture';
+  credentialUrl.password = 'synthetic-fixture';
+  assert.throws(() => publicUrl(credentialUrl.href));
+});
+
+test('真实读取入口和 CLI 在发送请求前拒绝本机地址', async () => {
+  await assert.rejects(readPublic('http://127.0.0.1/'), /公网/);
+  const result = spawnSync(process.execPath, ['scripts/social-research.mjs', 'collect', 'http://127.0.0.1/', '--output', '/tmp/social-research-must-not-write'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stderr).status, 'failed');
+});
+
+test('商品地址识别绑定真实域名，保留标识大小写，拒绝歧义参数', () => {
+  assert.equal(productTarget('看看 https://www.xiaohongshu.com/goods-detail/ABC123。')?.id, 'ABC123');
+  assert.equal(productTarget('https://mall.xiaohongshu.com/product?item_id=abc')?.id, 'abc');
+  assert.equal(productTarget('https://xiaohongshu.com.evil.example/goods-detail/abc'), null);
+  assert.throws(() => productTarget('https://mall.xiaohongshu.com/product?item_id=a&sku_id=b'));
+});
+
+test('未知、近似销量与滚动口径保持区别', () => {
+  assert.equal(metric(null, 'cumulative').precision, 'unknown');
+  assert.equal(metric('1 万+', 'cumulative').precision, 'lower_bound');
+  assert.equal(metric('1.2万', 'cumulative').precision, 'rounded');
+  assert.equal(metric('123', 'cumulative').value, 123);
+  const base = { source: 'fixture', target: 'p', sku: 's', observedAt: '2026-10-20T00:00:00Z' };
+  const a = { ...base, metric: metric('100', 'cumulative') };
+  const b = { ...base, observedAt: '2026-10-20T06:00:00Z', metric: metric('120', 'cumulative') };
+  assert.equal(compareMetrics(a, b).delta, 20);
+  assert.equal(compareMetrics(a, { ...b, sku: 'different' }).status, 'incomparable');
+  assert.equal(compareMetrics(a, { ...b, source: 'other' }).status, 'incomparable');
+  assert.equal(compareMetrics(a, { ...b, metric: metric('1万+', 'cumulative') }).status, 'approximate');
+  assert.equal(compareMetrics(a, { ...b, metric: metric('90', 'cumulative') }).status, 'decrease');
+  assert.equal(compareMetrics(a, { ...b, metric: metric('120', 'rolling_30d') }).status, 'incomparable');
+  const rolling = compareMetrics({ ...a, metric: metric('100', 'rolling_30d') }, { ...b, metric: metric('90', 'rolling_30d') });
+  assert.equal(rolling.status, 'changed');
+  assert.equal(rolling.delta, -10);
+  assert.equal(compareMetrics(b, a).status, 'incomparable');
+});
+
+test('商品探测保留字段而不把缺失销量写成零；空响应明确失败', async () => {
+  const read = async (url: string) => ({ url, body: JSON.stringify({ data: { descriptionH5: { name: '测试商品' }, priceH5: { text: '19.9' } } }), contentType: 'application/json' });
+  const result = await collect('https://www.xiaohongshu.com/goods-detail/ABC', read);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.kind, 'product_probe');
+  assert.equal(result.data.sections.priceH5.text, '19.9');
+  assert.equal(result.data.metrics, undefined);
+  await assert.rejects(collect('https://www.xiaohongshu.com/goods-detail/ABC', async url => ({ url, body: '{"data":{}}', contentType: 'application/json' })), /未返回/);
+});
+
+test('短链解析后重新识别商品，普通内容采集保留正文和来源', async () => {
+  const read = async (url: string) => url.includes('/api/')
+    ? { url, body: '{"data":{"descriptionH5":{"name":"测试"}}}', contentType: 'application/json' }
+    : { url: 'https://www.xiaohongshu.com/goods-detail/ABC', body: '<html></html>', contentType: 'text/html' };
+  assert.equal((await collect('https://xhslink.com/example', read)).kind, 'product_probe');
+  const page = await collect('https://example.com/article', async url => ({
+    url, body: '<html><head><title>样例</title></head><body><main><p>可核验的公开正文内容。</p></main></body></html>', contentType: 'text/html'
+  }));
+  assert.equal(page.status, 'ok');
+  assert.match(page.data.text, /公开正文/);
+  await assert.rejects(collect('https://x.com/sample/status/1', async url => ({ url, body: '<html>Log in</html>', contentType: 'text/html' })), /专用/);
+});
+
+test('独立证据目录与摘要读回一致，同一运行不会覆盖已有记录', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'social-research-test-'));
+  const observation = await collect('https://example.com/article', async url => ({ url, body: '<html><body><main>原始公开内容</main></body></html>', contentType: 'text/html' }));
+  const saved = await saveObservation(root, observation);
+  const stored = JSON.parse(await readFile(path.join(saved, 'observation.json'), 'utf8'));
+  assert.equal(stored.runId, observation.runId);
+  assert.equal(stored.evidence.length, 1);
+  assert.match(await readFile(path.join(saved, 'source-0.txt'), 'utf8'), /原始公开内容/);
+  await assert.rejects(saveObservation(root, observation), /EEXIST/);
+  assert.equal((await readdir(root)).length, 1);
+});

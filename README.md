@@ -105,6 +105,17 @@ npm run dev:desktop
 
 `npm start` 和根目录的「启动工作台.command」保留为旧浏览器入口；`scripts/pack-mac-app.sh` 保留为旧 Swift 应用打包入口。新桌面应用使用下方 Electron 构建命令。
 
+## 公开信息采集（源码预览）
+
+已提供无登录的公开 HTML 读取和小红书商品 H5 字段探测入口，原始响应与结构化记录保存到指定目录：
+
+```bash
+node scripts/social-research.mjs collect 'https://example.com/article' --output .tmp/social-research/manual
+node --import tsx --test packages/core/src/social-research/research.test.ts
+```
+
+项目内技能说明位于 [信息采集与竞品监控](skills/social-research/SKILL.md)。商品探测返回 `partial` 时只代表取得候选字段，尚不能作为标准化价格或销量使用。账号采集、定时监控、模型分析、提醒及桌面入口尚未接通；此命令不会登录社交平台或启用后台任务。输出含原始网页内容，应保存在本地资料目录，不提交到代码仓库。
+
 ## Architecture
 
 仓库单仓结构：
