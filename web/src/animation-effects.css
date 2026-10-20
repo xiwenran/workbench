@@ -20,9 +20,9 @@
 .animation-gallery__packs button { flex: none; border: 0; border-radius: 8px; padding: 6px 10px; color: var(--studio-text-secondary); background: transparent; cursor: pointer; font-size: 12px; }
 .animation-gallery__packs button.is-active { color: #087c43; background: #eaf8f0; }
 .animation-gallery__tools input { flex: 0 0 165px; min-width: 120px; padding: 7px 10px; border: 1px solid var(--studio-border-subtle); border-radius: 8px; font-size: 12px; }
-.animation-gallery__scroll { min-height: 0; flex: 1; margin-top: 8px; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; scroll-snap-type: x mandatory; outline-offset: -2px; }
+.animation-gallery__scroll { min-height: 0; flex: 1; margin-top: 8px; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; scroll-snap-type: none; outline-offset: -2px; }
 .animation-gallery__cards { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-columns: 230px; gap: 10px; width: max-content; min-height: 100%; padding: 0 2px 8px; }
-.animation-gallery__card { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 1px solid var(--studio-border-subtle); border-radius: 10px; background: var(--ui-white); overflow: hidden; text-align: left; cursor: pointer; scroll-snap-align: start; }
+.animation-gallery__card { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 1px solid var(--studio-border-subtle); border-radius: 10px; background: var(--ui-white); overflow: hidden; text-align: left; cursor: pointer; }
 .animation-gallery__card:hover, .animation-gallery__card:focus-visible { border-color: #07c160; box-shadow: 0 0 0 2px #07c16022; }
 .animation-gallery__canvas, .animation-gallery__detail-canvas { display: block; overflow: hidden; background: #f5f6f8; }
 .animation-gallery__canvas canvas, .animation-gallery__detail-canvas canvas { display: block; width: 100%; height: auto; }
