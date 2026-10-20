@@ -12,7 +12,7 @@
 
 - 交付：左侧「第三方技能」、中栏「动画效果」、来源署名、144 项中文动态图库、两排横向滚动、详情弹窗及选用编号进入底部输入框已落地；设置中管理技能／插件，其他本机技能经「加入工作台」确认才显示。会话发送前按当前项目原生清单核对准确 Skill 路径。
 - 验证：前端与桌面类型检查、前端生产构建、技能登记及管理定点测试通过。隔离网页实测动态卡、详情选用、编号写入消息框、滚轮横向切换与短窗口两排完整显示。保护包检查、严格签名和候选隔离启动通过；正式应用已安装并重开为 `v1.1.0 (c14751e)`，AI 连接保持，正式原生清单读到 `animation-effects` 已启用。工作台包与独立 CODEX_HOME 各有 923 个 Skill 文件、144 条词库，catalog SHA-256 均为 `23a252c122452e9c8c46b4ae166130090a863e8af00c8a11a971ef828f201b96`。
-- 交付包与回退：`c14751e` 冻结候选的 ZIP 位于 `.tmp/protection/animation-effects-20261020-c14751e/dist/工作台-darwin-arm64.zip`，482634083 字节，SHA-256 `2e142eeac4dfd24d37dfaeae4cd39bb2f580b2135bbf9938f09aa4491329d455`；旧 `v1.1.0 (7c50c34)` 原件及完整克隆备份分别位于同 run 的 `previous-install/工作台.app`、`backup/工作台.app`。远端 `main` 的 `5deb57f` 与候选源 `c14751e` Git tree 相同。真实模型制作回合和 Windows 实机尚未执行，不计入本次验证。
+- 交付包与回退：`c14751e` 冻结候选的 ZIP 位于 `.tmp/protection/animation-effects-20261020-c14751e/dist/工作台-darwin-arm64.zip`，交付副本位于 `~/Downloads/工作台-动画效果-v1.1.0-c14751e-mac-arm64.zip`，两者均为 482634083 字节，SHA-256 `2e142eeac4dfd24d37dfaeae4cd39bb2f580b2135bbf9938f09aa4491329d455`；旧 `v1.1.0 (7c50c34)` 原件及完整克隆备份分别位于同 run 的 `previous-install/工作台.app`、`backup/工作台.app`。远端 `main` 的 `5deb57f` 与候选源 `c14751e` Git tree 相同。真实模型制作回合和 Windows 实机尚未执行，不计入本次验证。
 
 ### [采集监控-20261020] 原生主页有限采集与视频下载样本已验证 🚧
 
