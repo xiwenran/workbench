@@ -112,7 +112,17 @@ export function parseXhsNote(html: string, url: string) {
       repliesCount: number(row.subCommentCount),
       replies: allowReplies && Array.isArray(row.subComments) ? row.subComments.map((r: any) => comment(r, false)) : null };
   };
+  const streams = object(note.video?.media?.stream) ? note.video.media.stream : {};
+  const videoStreams = Object.values(streams).flatMap(rows => Array.isArray(rows) ? rows : [])
+    .filter(object).flatMap(row => {
+      const urls = imageUrls({ images: [{ url: row.masterUrl }] });
+      return urls.map(url => ({ url, codec: string(row.videoCodec), width: number(row.width),
+        height: number(row.height), durationMs: number(row.duration), sizeBytes: number(row.size) }));
+    });
   return { id, title: string(note.title), text: note.desc, publishedAt: timestamp(note.time),
+    mediaType: string(note.type),
+    video: note.type === 'video' ? { durationSeconds: number(note.video?.capa?.duration),
+      streams: videoStreams, downloadStatus: 'not_downloaded' } : null,
     updatedAt: timestamp(note.lastUpdateTime), images: imageUrls({ images: note.imageList }),
     likesRaw: note.interactInfo?.likedCount ?? null, collectsRaw: note.interactInfo?.collectedCount ?? null,
     commentsCountRaw: note.interactInfo?.commentCount ?? null,
@@ -120,5 +130,5 @@ export function parseXhsNote(html: string, url: string) {
     commentsHasMore: typeof commentData?.hasMore === 'boolean' ? commentData.hasMore : null,
     commentsCursor: typeof commentData?.cursor === 'string' ? commentData.cursor : null,
     commentsTotal: number(commentData?.commentCount),
-    coverage: 'original_share_page', contentScope: 'published_caption_and_image_urls' };
+    coverage: 'original_share_page', contentScope: 'published_caption_and_media_urls' };
 }

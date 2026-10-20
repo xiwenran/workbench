@@ -54,6 +54,22 @@ test('原始笔记分享页：正文、时间、图和评论分开，拒绝串�
 });
 import { metric, compareMetrics, productTarget, collect, saveObservation } from './research.js';
 
+test('视频分享页保留实际媒体信息，地址存在不代表已下载', () => {
+  const noteData = { noteId: 'video1', desc: '视频说明', type: 'video',
+    video: { capa: { duration: 39 }, media: { stream: { h264: [
+      { masterUrl: 'https://example.com/video.mp4', videoCodec: 'h264', width: 720, height: 1280, duration: 39358 },
+      { masterUrl: 'javascript:alert(1)' }
+    ] } } } };
+  const parse = () => parseXhsNote(`<script>window.__INITIAL_STATE__=${JSON.stringify({ noteData: { data: { noteData } } })}</script>`,
+    'https://www.xiaohongshu.com/explore/video1')!;
+  assert.equal(parse().mediaType, 'video');
+  assert.equal(parse().video?.streams.length, 1);
+  assert.equal(parse().video?.streams[0]?.durationMs, 39358);
+  assert.equal(parse().video?.downloadStatus, 'not_downloaded');
+  noteData.video.media.stream.h264 = [];
+  assert.deepEqual(parse().video?.streams, []);
+});
+
 test('访问范围拒绝内网、映射 IPv6、非 HTTP 及含凭据地址', () => {
   for (const address of ['127.0.0.1', '10.0.0.1', '169.254.169.254', '192.168.1.1', '100.64.0.1', '::1', '::ffff:127.0.0.1', 'fc00::1', 'fe80::1', '2001:db8::1']) {
     assert.equal(isPublicAddress(address), false, address);

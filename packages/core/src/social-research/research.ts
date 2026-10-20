@@ -103,7 +103,7 @@ export async function collect(input: string, read: (url: string) => Promise<Http
   const note = parseXhsNote(doc.body, doc.url);
   if (note) return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'note',
     source: 'xhs-original-share', target: displayUrl(doc.url), data: note,
-    warnings: ['按原始分享链接读取的正文与页面评论；未识别图片内文字，未验证评论翻页或全部回复。'], evidence: collected };
+    warnings: ['按原始分享链接读取正文、媒体地址与页面评论；媒体地址可能过期，未自动下载或转写视频，未识别图片文字，未验证评论翻页或全部回复。'], evidence: collected };
   const profile = parseXhsProfile(doc.body, doc.url);
   if (profile) return { ...base, observedAt: new Date().toISOString(), status: 'partial', kind: 'profile',
     source: 'xhs-public-profile', target: displayUrl(doc.url), data: profile,

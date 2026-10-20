@@ -116,7 +116,7 @@ node --import tsx --test packages/core/src/social-research/research.test.ts
 
 项目内技能说明位于 [信息采集与竞品监控](skills/social-research/SKILL.md)。小红书原始笔记分享页已有正文、发布时间、图片 URL 和页面评论实测；`partial` 表示覆盖不全，商品动态标签、已售统计范围及账号完整历史尚未确认。手机主页部分列表编号由前端随机生成，不能直接取得每条笔记的有效链接。另提供 `collect-douyin` 匿名手机读取，需要本机 Python Playwright 与 Chromium；`collect-douyin-comments` 可直接读取作品公开评论样本，详见命令 `--help`。真实样本读取 15 条作品及一个作品的评论，但作品时间和有效翻页仍未通过。定时监控、模型分析、提醒及桌面入口尚未接通；这些命令不会使用个人社交登录态或启用后台任务。输出含原始网页内容，应保存在本地资料目录，不提交到代码仓库。
 
-原生 App 验证另见 [独立安卓环境](tools/social-research-android/README.md)。本机已安装独立模拟器与 uiautomator2，抖音游客模式完成一条作品的详情、发布时间和复制链接验证；小红书游客可浏览主页与笔记，但分享要求登录。该环境尚未接入工作台界面或批量监控。
+原生 App 采集另见 [独立安卓环境](tools/social-research-android/README.md)。`collect-native` 已接入统一命令，小红书与抖音均完成从主页连续打开两条内容并读取可见评论的验证，不依赖分享链接；抖音部分回复可展开。当前仅首屏有限样本，未接完整翻页、跨次去重或工作台界面。小红书视频分享页可保存视频类型、媒体地址及尺寸时长，一个样本已实际下载并完成解码验证；常规命令尚不自动下载或转写。
 
 ## Architecture
 

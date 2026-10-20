@@ -3,12 +3,44 @@ import { register } from 'tsx/esm/api';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import path from 'node:path';
 register();
 const { collect, saveObservation } = await import('../packages/core/src/social-research/research.ts');
 const { douyinObservation, collectDouyinComments } = await import('../packages/core/src/social-research/douyin.ts');
+const { readPublic } = await import('../packages/core/src/social-research/http.ts');
 const args = process.argv.slice(2);
-if (args.length === 1 && args[0] === '--help') {
+if (args[0] === 'collect-native') {
+  try {
+    if (!['xhs', 'douyin'].includes(args[1]) || !args[2] || args[3] !== '--output' || !args[4])
+      throw new Error('用法：collect-native <xhs|douyin> <主页URL> --output <目录> [--limit 1至3] [--runtime <运行目录>]');
+    const extra = args.slice(5);
+    if (extra.length % 2 || extra.some((v, i) => i % 2 === 0 && !['--limit', '--runtime'].includes(v)) ||
+      new Set(extra.filter((_, i) => i % 2 === 0)).size !== extra.length / 2) throw new Error('原生采集参数无效');
+    const ri = extra.indexOf('--runtime');
+    const runtime = ri >= 0 ? extra[ri + 1] : path.join(homedir(), 'Library/Application Support/social-research-android');
+    let target = args[2];
+    const url = new URL(target);
+    if (args[1] === 'xhs' && ['xhslink.cn', 'xhslink.com'].includes(url.hostname)) target = (await readPublic(target)).url;
+    const { stdout } = await promisify(execFile)(path.join(runtime, 'python/bin/python'), [
+      fileURLToPath(new URL('../tools/social-research-android/collect_profile.py', import.meta.url)),
+      args[1], target, '--output', args[4], ...extra
+    ], { timeout: 180_000, maxBuffer: 2 * 1024 * 1024 });
+    console.log(JSON.stringify(JSON.parse(stdout)));
+  } catch (error) {
+    let report;
+    try { report = JSON.parse(error.stdout); } catch {}
+    if (report && ['blocked', 'failed'].includes(report.status)) {
+      console.log(JSON.stringify(report)); process.exitCode = 2;
+    } else {
+      console.error(JSON.stringify({ status: 'failed', error: error.code === 'ENOENT' ?
+        '独立安卓运行环境未安装，请先配置运行目录' : '原生采集未完成，请检查参数、设备状态及运行目录' }));
+      process.exitCode = 1;
+    }
+  }
+} else if (args.length === 1 && args[0] === '--help') {
   console.log('用法：node scripts/social-research.mjs collect <公开链接或分享文字> --output <证据目录>\n抖音评论：collect-douyin-comments <作品链接或编号> --output <证据目录>\n匿名抖音：collect-douyin <主页链接> --output <证据目录> [--browser <Chrome可执行文件>] [--max-pages <1或2>]\n浏览器模式需要本机 Python Playwright；不自动安装。只读采集，不启用监控、登录或模型。');
+  console.log('原生主页：collect-native <xhs|douyin> <主页URL> --output <目录> [--limit 1至3] [--runtime <运行目录>]\n仅有界读取首屏卡片与可见评论，设备需先启动，不依赖分享链接。');
 } else {
   try {
     const browserMode = args[0] === 'collect-douyin';
