@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { listPackage, extractFile, getRawHeader } from "@electron/asar";
 import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
@@ -18,6 +18,18 @@ export function validateArchiveEntries(entries) {
     if (file.endsWith(".map") || /\.(?:ts|tsx|bak|orig)$/.test(file) || file.split("/").some((name) => !allowedVendorEntry(name))) throw new Error(`ASAR 含开发资源：${file}`);
   }
   return names;
+}
+
+export function parseDesignatedRequirement(output) {
+  const requirement = output.match(/^(?:# )?designated => (.+)$/m)?.[1];
+  if (!requirement) throw new Error("无法读取应用签名身份");
+  return requirement;
+}
+
+export function readDesignatedRequirement(appPath) {
+  const result = spawnSync("/usr/bin/codesign", ["-dr", "-", appPath], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error("无法读取应用签名身份");
+  return parseDesignatedRequirement(result.stdout);
 }
 export function validatePlistIntegrity(headerString, plist) {
   const integrity = plist?.ElectronAsarIntegrity;
@@ -83,7 +95,9 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   // 语法检查只解析入口，不运行服务、不访问用户数据或模型。
   for (const file of ownBundles) execFileSync(process.execPath, ["--check", `--input-type=${file.endsWith(".cjs") ? "commonjs" : "module"}`], { input: extractFile(archive, file) });
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], { stdio: "pipe" });
-  return { status: "ok", appPath, buildInfo: info, asarSha256: createHash("sha256").update(await fs.readFile(archive)).digest("hex"), plistIntegrity, archiveEntryCount: entries.length, externalEntryCount: externalEntries.length, fuses: fuseWire, signature: "adhoc-verified", runtimeValidation: "not-run", tamperRejection: "not-run", notarized: false, windowsValidated: false };
+  const requirement = readDesignatedRequirement(appPath);
+  const signature = requirement.startsWith("cdhash ") ? "adhoc-verified" : "identity-verified";
+  return { status: "ok", appPath, buildInfo: info, asarSha256: createHash("sha256").update(await fs.readFile(archive)).digest("hex"), plistIntegrity, archiveEntryCount: entries.length, externalEntryCount: externalEntries.length, fuses: fuseWire, signature, runtimeValidation: "not-run", tamperRejection: "not-run", notarized: false, windowsValidated: false };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (!process.argv[2]) throw new Error("用法：node scripts/check-protected.mjs <隔离候选.app>");

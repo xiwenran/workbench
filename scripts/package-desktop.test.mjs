@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { macSigningOptions, protectedRuntimeCopyHook } from "./package-desktop.mjs";
+import { macSigningOptions, protectedRuntimeCopyHook, requiredMacSigningIdentity, assertMacSigningIdentityAvailable } from "./package-desktop.mjs";
+import { parseDesignatedRequirement } from "./check-protected.mjs";
 import { desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 test("签名忽略官方引擎完整目录，仍签Electron宿主与Framework helpers", () => {
   const app = path.resolve(".tmp/工作台.app");
-  const options = macSigningOptions(app);
+  const identity = "a".repeat(40);
+  const options = macSigningOptions(app, identity);
   const ignore = options.ignore[0];
   for (const relative of ["bin/codex", "bin/codex-code-mode-host", "codex-resources/voice/lib/libffi.8.dylib", "codex-path/rg"]) {
     assert.equal(ignore(path.join(app, "Contents/Resources/app/resources/vendor/codex/darwin-arm64", relative)), true);
@@ -14,11 +16,21 @@ test("签名忽略官方引擎完整目录，仍签Electron宿主与Framework he
   for (const relative of ["", "Contents/MacOS/Tuyan", "Contents/Frameworks/Electron Framework.framework", "Contents/Frameworks/工作台 Helper.app"]) {
     assert.equal(ignore(path.join(app, relative)), false);
   }
-  assert.equal(options.identity, "-");
-  assert.equal(options.identityValidation, false);
+  assert.equal(options.identity, identity);
+  assert.equal(options.identityValidation, true);
   assert.equal(options.strictVerify, true);
   assert.equal(options.preEmbedProvisioningProfile, false);
   assert.equal(options.optionsForFile().hardenedRuntime, false);
+});
+
+test("macOS 更新包必须指定固定证书指纹，不能退回临时签名", () => {
+  assert.throws(() => requiredMacSigningIdentity(undefined), /固定代码签名身份/);
+  assert.throws(() => requiredMacSigningIdentity("-"), /固定代码签名身份/);
+  assert.equal(requiredMacSigningIdentity("B".repeat(40)), "B".repeat(40));
+  assert.throws(() => assertMacSigningIdentityAvailable("B".repeat(40), "0 valid identities found"), /没有可用/);
+  assert.doesNotThrow(() => assertMacSigningIdentityAvailable("B".repeat(40), `  1) ${"B".repeat(40)} "工作台本机签名"`));
+  assert.equal(parseDesignatedRequirement(`# designated => cdhash H"${"a".repeat(40)}"\n`), `cdhash H"${"a".repeat(40)}"`);
+  assert.equal(parseDesignatedRequirement('designated => identifier "com.example.app" and anchor apple\n'), 'identifier "com.example.app" and anchor apple');
 });
 
 test("本机候选保持默认入口，另一平台使用独立候选目录", () => {
@@ -37,7 +49,7 @@ import { validateArchiveEntries, validatePlistIntegrity } from "./check-protecte
 
 test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
   const app = path.resolve(".tmp/工作台.app");
-  const ignore = macSigningOptions(app).ignore[0];
+  const ignore = macSigningOptions(app, "a".repeat(40)).ignore[0];
   assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/vendor/codex/darwin-arm64/bin/codex")), true);
   assert.equal(ignore(path.join(app, "Contents/Resources/app.asar")), false);
   assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/rongjing/darwin-arm64/tuyan-rongjing-worker")), true);

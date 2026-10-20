@@ -11,7 +11,7 @@ import JSZip from "jszip";
 import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
 import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
-import { inspectProtectedPackage } from "./check-protected.mjs";
+import { inspectProtectedPackage, readDesignatedRequirement } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,10 +52,24 @@ export function protectedRuntimeCopyHook(external) {
   };
 }
 
-export function macSigningOptions(appPath) {
+export function requiredMacSigningIdentity(value) {
+  const identity = value?.trim();
+  if (!identity || !/^[a-f0-9]{40}$/i.test(identity)) {
+    throw new Error("macOS 打包需要固定代码签名身份：请设置 WORKBENCH_MAC_SIGNING_IDENTITY 为钥匙串中代码签名证书的 40 位指纹。");
+  }
+  return identity;
+}
+
+export function assertMacSigningIdentityAvailable(identity, listing) {
+  const found = listing.split("\n").some((line) => /^\s*\d+\)\s+([a-f0-9]{40})\s+"/i.exec(line)?.[1]?.toLowerCase() === identity.toLowerCase());
+  if (!found) throw new Error("钥匙串中没有可用的固定代码签名身份，请先创建或导入证书，再重新打包。");
+}
+
+export function macSigningOptions(appPath, identity) {
+  const signingIdentity = requiredMacSigningIdentity(identity);
   const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing"].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
-    app: appPath, platform: "darwin", identity: "-", identityValidation: false,
+    app: appPath, platform: "darwin", identity: signingIdentity, identityValidation: true,
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
     // 官方引擎及其动态库保留原签名；Electron 内层先签，最后封外层应用。
     ignore: [(filePath) => nativeResources.some((directory) => filePath === directory || filePath.startsWith(directory + path.sep))],
@@ -63,12 +77,16 @@ export function macSigningOptions(appPath) {
   };
 }
 
-export async function finalizeMacBundle(appPath) {
-  if (process.platform !== "darwin") throw new Error("macOS 个人构建须在 Mac 上进行临时签名");
+export async function finalizeMacBundle(appPath, identity) {
+  if (process.platform !== "darwin") throw new Error("macOS 个人构建须在 Mac 上签名");
   execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName 工作台", path.join(appPath, "Contents/Info.plist")]);
-  // 只使用 ad-hoc 身份，不查找证书或访问签名凭据；资源固定后重封完整应用。
-  await sign(macSigningOptions(appPath));
+  // 证书和私钥留在系统钥匙串；这里只使用公开的签名身份指纹。
+  await sign(macSigningOptions(appPath, identity));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
+  const requirement = readDesignatedRequirement(appPath);
+  if (requirement.startsWith("cdhash ")) {
+    throw new Error("应用签名身份未固定，不能作为工作台更新包安装。");
+  }
 }
 
 export async function signRongjingWorker(directory, target, preSignPath) {
@@ -116,6 +134,8 @@ async function main() {
   if (buildInfo.codexTarget !== `${platform}-${arch}`) throw new Error("桌面候选与打包目标平台不一致，请重新构建该平台候选。");
   if (mode.protectedMode && (buildInfo.protection !== "phase1" || buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error("保护候选归属不一致，请核对 run-id。");
   if (mode.protectedMode && platform !== "darwin") throw new Error("首阶段保护包仅验证 macOS，Windows 保护打包尚未验收。");
+  const macSigningIdentity = platform === "darwin" ? requiredMacSigningIdentity(process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : "";
+  if (macSigningIdentity) assertMacSigningIdentityAvailable(macSigningIdentity, execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }));
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
     dir: runtime, out: mode.protectedMode ? mode.output : path.join(root, "dist/electron", runId),
@@ -135,7 +155,7 @@ async function main() {
     const appPath = path.join(packagePath, "工作台.app");
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
     if (mode.protectedMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
-    if (platform === "darwin") await finalizeMacBundle(appPath);
+    if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity);
     if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
     const packagedResources = platform === "darwin" ? path.join(packagePath, "工作台.app/Contents/Resources") : path.join(packagePath, "resources");
@@ -143,7 +163,7 @@ async function main() {
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }
-  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? "adhoc-verified" : "unsigned", notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
+  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? "identity-verified" : "unsigned", notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
