@@ -80,3 +80,12 @@ test('重开自动升级旧目录，国际请求身份一致，刷新不生成�
   const cache=JSON.parse(await fs.readFile(service.statePath,'utf8'));assert.equal(cache.catalogVersion,2);assert.equal(cache.models[0].displayName,'Auto · 0.79x');
  }finally{await service.dispose();await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('登录存储错误保留固定分类，授权恢复后重新读取，不永久锁住模型目录',async()=>{
+ const {ProviderStorageError}=await import('./provider-storage-error.js');
+ const f=await fixture();let denied=true;
+ const service=new WorkBuddyService({...f.service.options,vault:{...f.service.options.vault!,read:async()=>{if(denied)throw new ProviderStorageError('STORAGE_DECRYPT_FAILED');return JSON.stringify(session);}}});
+ try{const failed=await service.status();assert.equal(failed.errorCode,'STORAGE_DECRYPT_FAILED');assert.equal(failed.state,'unavailable');
+ denied=false;const recovered=await service.status();assert.equal(recovered.state,'ready');assert.equal(recovered.error,undefined);assert.equal(recovered.models[0]!.model,'fixture-model');
+ }finally{await service.dispose();await f.close();}
+});

@@ -22,6 +22,7 @@ export function WorkBuddyPanel(){
   {status?.configured&&<p className="muted">当前已连接：{status.region==='international'?'国际版':'国内版'}</p>}
   <label className="field-label">登录地区<WorkbenchSelect label="WorkBuddy 账号地区" value={region} disabled={disabled||waiting} options={[{value:'domestic',label:'国内版'},{value:'international',label:'国际版'}]} onChange={setRegion}/></label>
   <div className="settings-service-actions">
+   {status?.state==='unavailable'&&<button className="ghost-button" disabled={pending} onClick={()=>void act(aiProviderApi.status)}>重试读取 WorkBuddy 登录</button>}
    <button className="primary-button" disabled={disabled||waiting} onClick={()=>void act(async()=>{const result=await aiProviderApi.workbuddyLogin(region);try{await workbenchApi.openExternal(result.authUrl);}catch{await aiProviderApi.workbuddyCancel();throw new Error('浏览器未能打开，请重新登录。');}})}>{pending?'正在处理…':status?.configured?'重新登录 WorkBuddy':'登录 WorkBuddy'}</button>
    {waiting&&<button className="ghost-button" disabled={pending} onClick={()=>void act(async()=>{await aiProviderApi.workbuddyCancel();})}>取消登录</button>}
    <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyModels)}>刷新模型列表</button>
