@@ -68,6 +68,7 @@ export function AnimationEffectsGallery({ onChoose }: { onChoose: (effect: Effec
   const [query, setQuery] = useState("");
   const [pack, setPack] = useState("all");
   const [detail, setDetail] = useState<Effect | null>(null);
+  const galleryRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [cardWidth, setCardWidth] = useState(230);
   useLayoutEffect(() => {
@@ -92,21 +93,24 @@ export function AnimationEffectsGallery({ onChoose }: { onChoose: (effect: Effec
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollLeft = 0; }, [pack, query]);
   useEffect(() => {
     const node = scrollRef.current;
-    if (!node) return;
+    const gallery = galleryRef.current;
+    if (!node || !gallery) return;
     const wheel = (event: globalThis.WheelEvent) => {
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || node.scrollWidth <= node.clientWidth) return;
-      node.scrollLeft += event.deltaY;
+      if (node.scrollWidth <= node.clientWidth) return;
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      if (!delta) return;
+      node.scrollLeft += delta;
       event.preventDefault();
     };
-    node.addEventListener("wheel", wheel, { passive: false });
-    return () => node.removeEventListener("wheel", wheel);
+    gallery.addEventListener("wheel", wheel, { passive: false });
+    return () => gallery.removeEventListener("wheel", wheel);
   }, []);
   const filtered = useMemo(() => catalog.elements.filter((effect) => {
     if (pack !== "all" && effect.pack !== pack) return false;
     const term = query.trim().toLocaleLowerCase();
     return !term || [effect.id, effect.name["zh-Hans"], effect.name.en, effect.meaning["zh-Hans"], ...effect.tags].some((value) => value?.toLocaleLowerCase().includes(term));
   }), [pack, query]);
-  return <section className="animation-gallery" aria-label="动画效果图库">
+  return <section ref={galleryRef} className="animation-gallery" aria-label="动画效果图库">
     <header className="animation-gallery__header"><div><h2>效果图库</h2><p>来源：Motion Prompt · Shohei Ohtaki · MIT</p></div><span>{filtered.length} / {catalog.count}</span></header>
     <div className="animation-gallery__tools"><div className="animation-gallery__packs" role="group" aria-label="效果分类"><button className={pack === "all" ? "is-active" : ""} onClick={() => setPack("all")}>全部</button>{catalog.packs.map((item) => <button key={item.pack} className={pack === item.pack ? "is-active" : ""} onClick={() => setPack(item.pack)}>{item.title["zh-Hans"]}</button>)}</div><input type="search" aria-label="搜索动画效果" placeholder="搜索名称或编号" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
     {error && <p role="alert">{error}。请重新打开页面。</p>}
