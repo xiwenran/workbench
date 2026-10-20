@@ -1,8 +1,11 @@
-.third-party-skills { min-height: 0; height: 100%; }
-.third-party-skills__nav { min-width: 220px; }
+.third-party-skills { grid-template-columns: 200px minmax(0, 1fr); min-height: 0; height: 100%; }
+.third-party-skills__nav { min-width: 0; }
 .studio-settings-main__body.third-party-skills__body { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
 .third-party-skills__conversation { flex: 1 1 240px; min-height: 200px; overflow: hidden; }
 .third-party-skills__conversation .conversation { height: 100%; }
+.third-party-skills__conversation:has(.conversation__empty) { flex: 0 0 auto; min-height: 0; }
+.third-party-skills__conversation:has(.conversation__empty) .conversation { height: auto; }
+.third-party-skills__conversation:has(.conversation__empty) .conversation__messages { display: none; }
 .app-shell-v2 .third-party-skills .conversation__header { display: none; }
 .app-shell-v2 .third-party-skills .conversation__main { padding-top: 0; }
 .third-party-skills .conversation__empty { display: none; }
@@ -33,3 +36,6 @@
 .animation-gallery__detail li { margin: 6px 0; }
 .animation-gallery__detail > button { justify-self: end; }
 @media (max-height: 680px) { .animation-gallery { flex-basis: 62%; min-height: 348px; } }
+
+.third-party-skills:has(.conversation__empty) .animation-gallery { flex: 1 1 auto; min-height: 0; max-height: none; }
+@media (min-height: 850px) { .third-party-skills:has(.conversation__empty) .animation-gallery__cards { grid-template-rows: repeat(3, minmax(0, 1fr)); } }
