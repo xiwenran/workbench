@@ -70,9 +70,14 @@ export class WorkBuddyService extends EventEmitter {
     if(value.code!==undefined&&value.code!==0)throw new WorkBuddyError('WorkBuddy 未接受请求，请检查账号状态。',502);
     return unwrap(value);
   }
-  async login(region:unknown){
-    await this.#load();this.#idle();if(region!=='domestic'&&region!=='international')throw new WorkBuddyError('请选择国内版或国际版。');
+  async login(input:unknown){
+    await this.#load();this.#idle();
+    const options = typeof input === 'string' ? { region: input, remember: true } : input as { region?: unknown; remember?: unknown } | null;
+    const region = options?.region, remember = options?.remember ?? true;
+    if(region!=='domestic'&&region!=='international')throw new WorkBuddyError('请选择国内版或国际版。');
+    if(typeof remember!=='boolean')throw new WorkBuddyError('登录信息保存方式无效。');
     if(!this.options.vault)throw new WorkBuddyError('请在桌面版连接 WorkBuddy。',503);
+    const previousRemember = await this.options.vault.remembered?.() ?? true;
     if(this.#login)throw new WorkBuddyError('已有登录正在进行，请完成或取消。',409);
     const controller=new AbortController(),id=randomUUID();this.#login=controller;this.#loginId=id;this.#loginRegion=region;this.#error='';
     try {
@@ -80,10 +85,10 @@ export class WorkBuddyService extends EventEmitter {
       if(typeof result.state!=='string'||typeof result.authUrl!=='string')throw new WorkBuddyError('WorkBuddy 登录入口无效。',502);
       const url=new URL(result.authUrl);const hosts=region==='domestic'?['copilot.tencent.com','www.codebuddy.cn','codebuddy.cn']:['www.workbuddy.ai','workbuddy.ai','www.codebuddy.ai','codebuddy.ai'];
       if(url.protocol!=='https:'||!hosts.includes(url.hostname)||url.username||url.password||url.port)throw new WorkBuddyError('WorkBuddy 登录地址未通过校验。',502);
-      void this.#poll(region,result.state,id,controller).catch(()=>{});this.#notify();return {loginId:id,authUrl:url.href};
+      void this.#poll(region,result.state,id,controller,remember,previousRemember).catch(()=>{});this.#notify();return {loginId:id,authUrl:url.href};
     } catch(error){if(this.#login===controller){this.#login=undefined;this.#loginId=undefined;this.#error='WorkBuddy 登录启动失败，请重试。';this.#notify();}throw error;}
   }
-  async #poll(region:WorkBuddyRegion,state:string,id:string,controller:AbortController){
+  async #poll(region:WorkBuddyRegion,state:string,id:string,controller:AbortController,remember:boolean,previousRemember:boolean){
     const deadline=Date.now()+(this.options.loginTimeoutMs??300000);
     try {
       while(Date.now()<deadline){await delay(this.options.pollMs??1500,undefined,{signal:controller.signal,ref:false});
@@ -97,8 +102,8 @@ export class WorkBuddyService extends EventEmitter {
         const previous={session:this.#session,models:this.#models,preference:this.#preference};
         this.#finishing=(async()=>{
           const current=()=>!controller.signal.aborted&&id===this.#loginId&&!this.#disposed;
-          const restore=async()=>{await this.options.vault!.write(previous.session?JSON.stringify(previous.session):null);this.#session=previous.session;this.#models=previous.models;this.#preference=previous.preference;await this.#save();await this.options.restart();};
-          await this.options.vault!.write(JSON.stringify(session));
+          const restore=async()=>{await this.options.vault!.write(previous.session?JSON.stringify(previous.session):null,previousRemember);this.#session=previous.session;this.#models=previous.models;this.#preference=previous.preference;await this.#save();await this.options.restart();};
+          await this.options.vault!.write(JSON.stringify(session),remember);
           if(!current()){await restore();return;}
           this.#session=session;this.#models=[];this.#preference={model:'',effort:'none'};
           try{await this.refreshModels();if(!current()){await restore();return;}await this.options.restart();if(!current()){await restore();return;}this.#error='';}

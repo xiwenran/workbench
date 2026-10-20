@@ -99,10 +99,10 @@ export class IntegrationSettingsService {
   }
   async setSecret(kind: keyof IntegrationSettings, input: unknown) {
     const value = object(input);
-    if (Object.keys(value).some(k => !["name", "value"].includes(k)) || !isIntegrationSecret(kind, value.name)) invalid();
+    if (Object.keys(value).some(k => !["name", "value", "remember"].includes(k)) || !isIntegrationSecret(kind, value.name) || value.remember !== undefined && typeof value.remember !== "boolean") invalid();
     if (value.value !== null && (typeof value.value !== "string" || !value.value.trim() || value.value.length > 8192)) invalid();
-    if (!this.vault || !await this.vault.available()) throw new IntegrationSettingsError("当前环境未提供安全密钥存储。");
-    await this.vault.write(value.name, value.value as string | null);
+    if (!this.vault || !await this.vault.available()) throw new IntegrationSettingsError("当前环境未提供本机凭据存储。");
+    await this.vault.write(value.name, value.value as string | null, value.remember as boolean | undefined);
     return kind === "rongjing" ? this.read("rongjing") : this.read("zhifa");
   }
   update(kind: keyof IntegrationSettings, patch: unknown): Promise<RongjingSettings | ZhifaSettings> {
@@ -151,7 +151,7 @@ export interface IntegrationRuntimeSecrets {
   zhifaYixiaoer: { apiKey: string | null };
 }
 /** Host-to-service only. This interface must not be exposed through HTTP or preload. */
-export interface IntegrationKeyVault { available(): Promise<boolean>; has(name: IntegrationSecretName): Promise<boolean>; write(name: IntegrationSecretName, value: string | null): Promise<void>; readRuntime?<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> }
+export interface IntegrationKeyVault { available(): Promise<boolean>; has(name: IntegrationSecretName): Promise<boolean>; write(name: IntegrationSecretName, value: string | null, remember?: boolean): Promise<void>; readRuntime?<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> }
 export interface IntegrationRuntimeCredentials {
   rongjingImage(): Promise<IntegrationSettings["rongjing"]["ai"] & { apiKey: string | null }>;
   zhifaFeishu(): Promise<IntegrationSettings["zhifa"]["feishu"] & { appSecret: string | null; appToken: string | null; tables: { xiaohongshu: { tableId: string; appToken: string | null }; douyin: { tableId: string; appToken: string | null } } }>;

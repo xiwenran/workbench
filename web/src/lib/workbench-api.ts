@@ -153,7 +153,7 @@ export const workbenchApi = {
   startRongjingJob: (projectId: string, input: RongjingBatchInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`, input),
   getRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}`),
   cancelRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/cancel`),
-  setIntegrationSecret: <K extends "rongjing" | "zhifa">(kind: K, name: IntegrationSecretName, value: string | null) => api<K extends "rongjing" ? RongjingSettings : ZhifaSettings>("POST", `/api/settings/integrations/${kind}/secret`, { name, value }),
+  setIntegrationSecret: <K extends "rongjing" | "zhifa">(kind: K, name: IntegrationSecretName, value: string | null, remember?: boolean) => api<K extends "rongjing" ? RongjingSettings : ZhifaSettings>("POST", `/api/settings/integrations/${kind}/secret`, { name, value, ...(remember === undefined ? {} : { remember }) }),
   getRongjingSettings: () => api<RongjingSettings>("GET", "/api/settings/integrations/rongjing"),
   updateRongjingSettings: (patch: RongjingSettingsPatch) => api<RongjingSettings>("PATCH", "/api/settings/integrations/rongjing", patch),
   getZhifaSettings: () => api<ZhifaSettings>("GET", "/api/settings/integrations/zhifa"),

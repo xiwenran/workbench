@@ -198,20 +198,19 @@ npm run package:desktop:win
 
 最新知发原版界面更新包为 `v1.1.0 (4ac3c97)`，位于 `.tmp/protection/tuyan-zhifa-original-ui-20261019/dist/`，已安装并重开，服务健康检查返回 200。原版导航、分类切换和详情层级已在真实组件的隔离预览核对；正式窗口辅助读取超时，未声称本轮正式窗口点击复验通过。旧 `4b3cee1` 完整保留在同 run 的 `backup/工作台.app`。此前原生安装指令复制及整合功能验证结果继续保留，证据见 [路线图](docs/roadmap.md) 。真实账号业务及 Windows 实机仍属非阻塞使用验收。
 
-普通开发与打包命令继续保留。保护候选使用单独目录，不替换已安装应用，每轮须使用新的 `run-id`。macOS 打包须提供钥匙串中固定代码签名证书的 40 位公开指纹；证书和私钥只留在系统钥匙串，不写入仓库。缺少签名身份时打包直接报错，避免继续生成会在每次更新后重新请求钥匙串授权的临时签名包。
+普通开发与打包命令继续保留。保护候选使用单独目录，不替换已安装应用，每轮须使用新的 `run-id`。macOS 个人测试包可沿用临时签名；若提供固定代码签名证书的 40 位公开指纹，打包会核对本机身份后使用该证书。证书和私钥只留在系统钥匙串，不写入仓库。工作台保存的第三方连接改用当前系统账户的应用私有目录，不再要求每次更新后重新授权 Electron Safe Storage。
 
 ```bash
 run_id=sample-20261014
 run_root="$PWD/.tmp/protection/$run_id"
 worker_root=/absolute/path/to/frozen-worker
-signing_identity=本机代码签名证书的40位指纹
 source_commit=$(git rev-parse HEAD)
 mkdir -p "$run_root/work/source"
 git archive "$source_commit" | tar -x -C "$run_root/work/source"
 ln -s "$PWD/node_modules" "$run_root/work/source/node_modules"
 ln -s "$PWD/vendor/codex/darwin-arm64" "$run_root/work/source/vendor/codex/darwin-arm64"
 npm run build:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit" --rongjing-worker-root="$worker_root"
-WORKBENCH_MAC_SIGNING_IDENTITY="$signing_identity" npm run package:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
+npm run package:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
 node scripts/check-protected.mjs "$run_root/dist/工作台-darwin-arm64/工作台.app"
 ```
 
@@ -219,7 +218,7 @@ node scripts/check-protected.mjs "$run_root/dist/工作台-darwin-arm64/工作�
 
 构建目录隔离不自动隔离运行数据。直接打开候选会使用现有个人数据，验收应通过完整可执行路径启动，并同时传入 `--protection-check-root="$run_root/work/runtime-check"` 与 `--user-data-dir="$run_root/work/runtime-check/userData"`，在独立子进程中移除服务凭据环境变量，保留原 HOME。仅按应用名称或路径调用查看工具可能另起未带参数的实例。
 
-保护包提高直接读取、复制和修改应用代码的成本，不能保证本地代码无法逆向。官方引擎和第三方技能保持原资源与许可证。现有脚本能力仍需 Electron 的 Node 执行入口，该入口保持开启。当前本机安装仍采用个人 ad-hoc 签名；固定签名候选尚待本机证书与更新后钥匙串复验。个人本机证书不等于 Apple 公证，也不代表其他 Mac 或 Windows 已验收。
+保护包提高直接读取、复制和修改应用代码的成本，不能保证本地代码无法逆向。官方引擎和第三方技能保持原资源与许可证。现有脚本能力仍需 Electron 的 Node 执行入口，该入口保持开启。个人 ad-hoc 签名未经过 Apple 公证，其他 Mac 首次打开仍可能需要手动放行；Windows 实机尚未验收。
 
 ## V7 早期迁移记录（历史）
 

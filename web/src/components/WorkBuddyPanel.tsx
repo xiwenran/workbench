@@ -4,7 +4,7 @@ import { aiProviderApi, providerStateLabel } from '../lib/ai-provider-client.js'
 import { workbenchApi } from '../lib/workbench-api.js';
 import { WorkbenchSelect } from './WorkbenchSelect.js';
 export function WorkBuddyPanel(){
- const [snapshot,setSnapshot]=useState<AiProvidersSnapshot|null>(null),[region,setRegion]=useState('domestic'),[model,setModel]=useState(''),[pending,setPending]=useState(false),[error,setError]=useState('');
+ const [snapshot,setSnapshot]=useState<AiProvidersSnapshot|null>(null),[region,setRegion]=useState('domestic'),[model,setModel]=useState(''),[pending,setPending]=useState(false),[error,setError]=useState(''),[remember,setRemember]=useState(true);
  const active=useRef(false),lock=useRef(false);
  const status=snapshot?.providers.find(p=>p.id==='workbuddy');
  useEffect(()=>{active.current=true;const receive=(value:AiProvidersSnapshot)=>{if(active.current){setSnapshot(value);setError('');}};
@@ -21,9 +21,11 @@ export function WorkBuddyPanel(){
   <p role="status">{providerStateLabel(status)}</p>
   {status?.configured&&<p className="muted">当前已连接：{status.region==='international'?'国际版':'国内版'}</p>}
   <label className="field-label">登录地区<WorkbenchSelect label="WorkBuddy 账号地区" value={region} disabled={disabled||waiting} options={[{value:'domestic',label:'国内版'},{value:'international',label:'国际版'}]} onChange={setRegion}/></label>
+  <label className="field-label"><input type="checkbox" checked={remember} disabled={pending||waiting} onChange={event=>setRemember(event.target.checked)}/> 在这台电脑记住登录</label>
+  <p className="muted">勾选后保存在当前系统账户的工作台私有目录；同一账户下的其他程序可能读取。不勾选则退出工作台后需重新登录。</p>
   <div className="settings-service-actions">
    {status?.state==='unavailable'&&<button className="ghost-button" disabled={pending} onClick={()=>void act(aiProviderApi.status)}>重试读取 WorkBuddy 登录</button>}
-   <button className="primary-button" disabled={disabled||waiting} onClick={()=>void act(async()=>{const result=await aiProviderApi.workbuddyLogin(region);try{await workbenchApi.openExternal(result.authUrl);}catch{await aiProviderApi.workbuddyCancel();throw new Error('浏览器未能打开，请重新登录。');}})}>{pending?'正在处理…':status?.configured?'重新登录 WorkBuddy':'登录 WorkBuddy'}</button>
+   <button className="primary-button" disabled={disabled||waiting} onClick={()=>void act(async()=>{const result=await aiProviderApi.workbuddyLogin(region,remember);try{await workbenchApi.openExternal(result.authUrl);}catch{await aiProviderApi.workbuddyCancel();throw new Error('浏览器未能打开，请重新登录。');}})}>{pending?'正在处理…':status?.configured?'重新登录 WorkBuddy':'登录 WorkBuddy'}</button>
    {waiting&&<button className="ghost-button" disabled={pending} onClick={()=>void act(async()=>{await aiProviderApi.workbuddyCancel();})}>取消登录</button>}
    <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyModels)}>刷新模型列表</button>
    <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyTest)}>测试模型连接</button>
@@ -32,7 +34,7 @@ export function WorkBuddyPanel(){
   <p className="muted">刷新列表不生成回复。列表展示账号返回的聊天模型与消耗倍率，可能与官方客户端的精选列表不同。测试连接会生成简短回复，可能消耗额度，是否可调用以实际请求为准。</p>
   <label className="field-label">默认模型<WorkbenchSelect label="WorkBuddy 默认模型" value={model} disabled={disabled||waiting||!status?.models.length} options={status?.models.map(m=>({value:m.model,label:m.displayName}))??[]} onChange={setModel}/></label>
   <button className="ghost-button" disabled={disabled||waiting||!model||!status?.configured} onClick={()=>void act(()=>aiProviderApi.preference('workbuddy',model,'none'))}>保存 WorkBuddy 模型选择</button>
-  <p className="muted">生成图片和语音继续使用现有服务。登录信息保存在系统安全存储中。</p>
+  <p className="muted">生成图片和语音继续使用现有服务。</p>
   {error&&<p role="alert">{error}</p>}
  </section>;
 }

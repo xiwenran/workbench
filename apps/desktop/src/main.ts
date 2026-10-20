@@ -1,6 +1,6 @@
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage } from "electron";
 import { storageError } from '../../../packages/core/src/provider-storage-error.js';
-import { IntegrationSecretStore, ProviderSecretStore } from './provider-secret-store.js';
+import { IntegrationSecretStore, LocalProviderSecretStore, ProviderSecretStore } from './provider-secret-store.js';
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -151,9 +151,9 @@ async function start(): Promise<void> {
   const resourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
-  const providerVault = new ProviderSecretStore(appData, safeStorage);
-  const workbuddyVault = new ProviderSecretStore(appData, safeStorage, "workbuddySession");
-  const integrationVault = new IntegrationSecretStore(appData, safeStorage);
+  const providerVault = new LocalProviderSecretStore(appData, new ProviderSecretStore(appData, safeStorage));
+  const workbuddyVault = new LocalProviderSecretStore(appData, new ProviderSecretStore(appData, safeStorage, "workbuddySession"), "workbuddySession");
+  const integrationVault = new IntegrationSecretStore(appData, safeStorage, true);
   window = new BrowserWindow({ title: "工作台", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 15 } } : {}),
     icon: path.join(webRoot, "branding/app-icon.png"),
@@ -200,23 +200,24 @@ async function start(): Promise<void> {
         if (Object.keys(value).some(key => !["type", "id", "purpose"].includes(key))) throw new Error("凭据请求无效。");
         return integrationVault.readRuntime(value.purpose);
       });
-      void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-runtime-credentials-result", id: value.id, value: result }); }, () => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-runtime-credentials-result", id: value.id, error: "系统安全存储操作失败。" }); });
+      void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-runtime-credentials-result", id: value.id, value: result }); }, (error) => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-runtime-credentials-result", id: value.id, error: true, errorCode: storageError(error).code }); });
       return;
     }
     if (value?.type === "integration-secret" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
       const action = Promise.resolve().then<unknown>(() => value.action === "available" ? integrationVault.available()
         : value.action === "has" ? integrationVault.has(value.name)
-        : value.action === "write" && (value.key === null || typeof value.key === "string" && value.key.length <= 8192) ? integrationVault.write(value.name, value.key)
+        : value.action === "write" && (value.key === null || typeof value.key === "string" && value.key.length <= 8192) && (value.remember === undefined || typeof value.remember === "boolean") ? integrationVault.write(value.name, value.key, value.remember)
         : Promise.reject(new Error("凭据操作无效。")));
-      void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, value: result }); }, () => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, error: "系统安全存储操作失败。" }); });
+      void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, value: result }); }, (error) => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, error: true, errorCode: storageError(error).code }); });
       return;
     }
     if ((value?.type === 'ai-provider-secret' || value?.type === 'workbuddy-secret') && typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
       const store = value.type === 'workbuddy-secret' ? workbuddyVault : providerVault;
       const action = value.action === 'read' ? store.read() : value.action === 'has' ? store.has()
-        : value.action === 'write' && (value.key === null || typeof value.key === 'string' && value.key.length <= 8192) ? store.write(value.key) : Promise.reject(new Error('凭据操作无效'));
+        : value.action === 'remembered' ? store.remembered()
+        : value.action === 'write' && (value.key === null || typeof value.key === 'string' && value.key.length <= 8192) && (value.remember === undefined || typeof value.remember === 'boolean') ? store.write(value.key, value.remember) : Promise.reject(new Error('凭据操作无效'));
       void action.then(result => { if(child && child === service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,value:result}); },error=>{if(child && child===service && !serviceExited)child.postMessage({type:'ai-provider-secret-result',id:value.id,error:true,errorCode:storageError(error).code});});
       return;
     }

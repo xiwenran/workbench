@@ -8,6 +8,7 @@ import { WorkbenchSelect } from "./WorkbenchSelect.js";
 export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
   const [settings, setSettings] = useState<Settings>();
   const [key, setKey] = useState("");
+  const [remember, setRemember] = useState(true);
   const [connectionJSON, setConnectionJSON] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -42,7 +43,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
     try {
       const value = secret === undefined
         ? await getWorkbenchApi().updateRongjingSettings({ ai: { baseUrl: settings.ai.baseUrl, model: settings.ai.model }, cache: settings.cache })
-        : await getWorkbenchApi().setIntegrationSecret("rongjing", "aiApiKey", secret);
+        : await getWorkbenchApi().setIntegrationSecret("rongjing", "aiApiKey", secret, remember);
       setSettings(previous => secret === undefined || !previous ? value : { ...previous, ai: { ...previous.ai, apiKeyConfigured: value.ai.apiKeyConfigured }, capabilities: value.capabilities }); setKey(""); setMessage(secret === null ? "密钥已清除" : "已保存");
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
@@ -60,11 +61,11 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
       let baseUrl = text(payload.url) || text(payload.base_url);
       const model = text(payload.model);
       if (!secret && !baseUrl && !model) throw new Error("未找到 key、base_url 或 model 字段。");
-      if (secret && !settings.capabilities.secretStorage) throw new Error("当前环境无法安全保存 JSON 中的密钥，请在桌面版设置。");
+      if (secret && !settings.capabilities.secretStorage) throw new Error("当前环境无法保存 JSON 中的密钥，请在桌面版设置。");
       if (baseUrl) { const normalized = new URL(baseUrl); if (!normalized.pathname || normalized.pathname === "/") normalized.pathname = "/v1"; baseUrl = normalized.toString().replace(/\/$/, ""); }
       const configured = await getWorkbenchApi().updateRongjingSettings({ ai: { ...(baseUrl ? { baseUrl } : {}), ...(model ? { model } : {}) } });
       setSettings(configured);
-      if (secret) setSettings(await getWorkbenchApi().setIntegrationSecret("rongjing", "aiApiKey", secret));
+      if (secret) setSettings(await getWorkbenchApi().setIntegrationSecret("rongjing", "aiApiKey", secret, remember));
       setConnectionJSON(""); setKey(""); setMessage("连接配置已保存");
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
@@ -76,7 +77,9 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
         <label>粘贴连接 JSON<input type="password" aria-label="连接 JSON" autoComplete="off" placeholder="支持 key / api_key、url / base_url、model" value={connectionJSON} disabled={busy} onChange={event => setConnectionJSON(event.target.value)} onPaste={event => { event.preventDefault(); setConnectionJSON(event.clipboardData.getData("text/plain")); }} /></label>
         <button type="button" disabled={busy || !connectionJSON.trim()} onClick={() => void saveConnectionJSON()}>解析并保存连接配置</button>
         <label>API Key<input type="password" autoComplete="new-password" value={key} disabled={busy || !settings.capabilities.secretStorage} placeholder={settings.ai.apiKeyConfigured ? "已保存密钥，输入可替换" : "输入 API Key"} onChange={event => setKey(event.target.value)} /></label>
-        {!settings.capabilities.secretStorage && <p className="rj-hint">当前环境不支持安全保存密钥，请在桌面版设置。</p>}
+        <label><input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} /> 在这台电脑记住密钥</label>
+        <p className="rj-hint">勾选后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；不勾选则只在本次运行中使用。</p>
+        {!settings.capabilities.secretStorage && <p className="rj-hint">当前环境不支持保存密钥，请在桌面版设置。</p>}
         <div className="rj-actions"><button type="button" disabled={busy || !settings.capabilities.secretStorage || !key.trim()} onClick={() => void save(key.trim())}>保存密钥</button><button type="button" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => void save(null)}>清除密钥</button></div>
         <label>Base URL<input value={settings.ai.baseUrl} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, baseUrl: event.target.value } })} /></label>
         <label>模型名<input value={settings.ai.model} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, model: event.target.value } })} /></label>

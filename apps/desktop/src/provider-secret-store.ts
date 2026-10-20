@@ -43,23 +43,128 @@ export class ProviderSecretStore {
     }
   }
   async has(){return Boolean(await this.read());}
-  write(key:string|null){const action=this.#queue.then(async()=>{this.#available();if(key!==null&&(typeof key!=='string'||!key.trim()||key.length>8192))throw new Error('密钥格式无效。');try{const file=await this.#file();const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,this.encryption.encryptString(JSON.stringify({key})),{flag:'wx',mode:0o600});await fs.rename(temp,file);}catch{throw new ProviderStorageError('STORAGE_WRITE_FAILED');}});this.#queue=action.catch(()=>undefined);return action;}
+  write(key:string|null,_remember?:boolean){const action=this.#queue.then(async()=>{this.#available();if(key!==null&&(typeof key!=='string'||!key.trim()||key.length>8192))throw new Error('密钥格式无效。');try{const file=await this.#file();const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,this.encryption.encryptString(JSON.stringify({key})),{flag:'wx',mode:0o600});await fs.rename(temp,file);}catch{throw new ProviderStorageError('STORAGE_WRITE_FAILED');}});this.#queue=action.catch(()=>undefined);return action;}
+}
+
+type CredentialSlot = "workbuddySession" | "aiApiKey" | "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" | "aiWritingApiKey" | "yixiaoerApiKey";
+type LocalRecord = { version: 1; mode: "remember" | "session"; key: string | null };
+
+/** Per-user file storage. The optional legacy reader migrates an existing encrypted value once. */
+export class LocalProviderSecretStore {
+  #queue: Promise<unknown> = Promise.resolve();
+  #loaded?: Promise<string | null>;
+  #value: string | null = null;
+  #mode: LocalRecord["mode"] = "remember";
+  constructor(readonly directory: string, private legacy?: ProviderSecretStore, private slot?: CredentialSlot) {
+    if (slot !== undefined && !integrationNames.includes(slot as typeof integrationNames[number]) && slot !== "workbuddySession") throw new Error("凭据名称无效。");
+  }
+  async #root() {
+    try {
+      await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+      const root = path.join(await fs.realpath(this.directory), "private-credentials");
+      await fs.mkdir(root, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+      const stat = await fs.lstat(root);
+      const uid = process.getuid?.();
+      if (!stat.isDirectory() || stat.isSymbolicLink() || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_READ_FAILED");
+      return root;
+    } catch { throw new ProviderStorageError("STORAGE_READ_FAILED"); }
+  }
+  async #file() { return path.join(await this.#root(), `${this.slot ?? "deepseek"}.json`); }
+  async #disk(): Promise<LocalRecord | null> {
+    const file = await this.#file();
+    let handle;
+    try { handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw new ProviderStorageError("STORAGE_READ_FAILED"); }
+    try {
+      const stat = await handle.stat();
+      const uid = process.getuid?.();
+      if (!stat.isFile() || stat.nlink !== 1 || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0 || stat.size > 32768) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      const data = JSON.parse(await handle.readFile({ encoding: "utf8" })) as LocalRecord;
+      if (data?.version !== 1 || !["remember", "session"].includes(data.mode) || data.key !== null && (typeof data.key !== "string" || !data.key || data.key.length > 8192) || data.mode === "session" && data.key !== null) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      return data;
+    } catch (error) { if (error instanceof ProviderStorageError) throw error; throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
+    finally { await handle.close(); }
+  }
+  async #writeDisk(record: LocalRecord) {
+    const file = await this.#file();
+    try {
+      const existing = await fs.lstat(file);
+      const uid = process.getuid?.();
+      if (!existing.isFile() || existing.nlink !== 1 || uid !== undefined && existing.uid !== uid || process.platform !== "win32" && (existing.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const temp = `${file}.${randomUUID()}.tmp`;
+    try { await fs.writeFile(temp, JSON.stringify(record), { flag: "wx", mode: 0o600 }); await fs.rename(temp, file); }
+    catch { await fs.unlink(temp).catch(() => undefined); throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
+  }
+  async #migrateOnce(record: LocalRecord) {
+    const file = await this.#file(), temp = `${file}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temp, JSON.stringify(record), { flag: "wx", mode: 0o600 });
+      try { await fs.link(temp, file); return record; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const current = await this.#disk();
+        if (!current) throw new ProviderStorageError("STORAGE_READ_FAILED");
+        return current;
+      }
+    } catch (error) { if (error instanceof ProviderStorageError) throw error; throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
+    finally { await fs.unlink(temp).catch(() => undefined); }
+  }
+  async #load(): Promise<string | null> {
+    if (!this.#loaded) this.#loaded = (async () => {
+      const record = await this.#disk();
+      if (record) { this.#mode = record.mode; this.#value = record.key; return record.key; }
+      if (this.legacy) {
+        const legacyFile = path.join(this.directory, this.slot ? `integration-${this.slot}.bin` : "ai-provider-vault.bin");
+        try { await fs.lstat(legacyFile); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw new ProviderStorageError("STORAGE_READ_FAILED"); }
+        const value = await this.legacy.read();
+        const migrated = await this.#migrateOnce({ version: 1, mode: "remember", key: value });
+        this.#mode = migrated.mode; this.#value = migrated.key;
+      }
+      return this.#value;
+    })().catch(error => { this.#loaded = undefined; throw error; });
+    return this.#loaded;
+  }
+  read() { return this.#load(); }
+  async has() { return Boolean(await this.read()); }
+  async remembered() { await this.#load(); return this.#mode === "remember"; }
+  write(key: string | null, remember?: boolean) {
+    const previousLoad = this.#loaded;
+    const action = this.#queue.then(async () => {
+      if (key !== null && (typeof key !== "string" || !key.trim() || key.length > 8192)) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      if (previousLoad) await previousLoad.catch(() => undefined);
+      else if (remember === undefined) { const record = await this.#disk(); if (record) this.#mode = record.mode; }
+      const mode = remember === undefined ? this.#mode : remember ? "remember" : "session";
+      await this.#writeDisk({ version: 1, mode, key: mode === "remember" ? key : null });
+      this.#mode = mode; this.#value = key;
+    });
+    this.#queue = action.catch(() => undefined);
+    const ready = action.then(() => key);
+    this.#loaded = ready;
+    void ready.catch(() => { if (this.#loaded === ready) this.#loaded = undefined; });
+    return action;
+  }
 }
 
 const integrationNames = ["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey"] as const;
 /** Fixed app-owned slots, encrypted with the same OS primitive as provider credentials. */
 export class IntegrationSecretStore {
-  #stores = new Map<string, ProviderSecretStore>();
-  constructor(private directory: string, private encryption: Encryption) {}
-  available() { return this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
+  #stores = new Map<string, ProviderSecretStore | LocalProviderSecretStore>();
+  constructor(private directory: string, private encryption: Encryption, private local = false) {}
+  available() { return this.local || this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
   #slot(name: unknown) {
     if (typeof name !== "string" || !integrationNames.some(value => value === name)) throw new Error("凭据名称无效。");
     let store = this.#stores.get(name);
-    if (!store) { store = new ProviderSecretStore(this.directory, this.encryption, name as typeof integrationNames[number]); this.#stores.set(name, store); }
+    if (!store) {
+      const legacy = new ProviderSecretStore(this.directory, this.encryption, name as typeof integrationNames[number]);
+      store = this.local ? new LocalProviderSecretStore(this.directory, legacy, name as CredentialSlot) : legacy;
+      this.#stores.set(name, store);
+    }
     return store;
   }
   has(name: unknown) { return this.#slot(name).has(); }
-  write(name: unknown, value: string | null) { return this.#slot(name).write(value); }
+  write(name: unknown, value: string | null, remember?: boolean) { return this.#slot(name).write(value, remember); }
   async readRuntime<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> {
     let result: IntegrationRuntimeSecrets[IntegrationRuntimePurpose];
     switch (purpose) {

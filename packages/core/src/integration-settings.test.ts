@@ -115,9 +115,11 @@ test("unknown fields, secret fields and unsupported actions cannot be saved thro
 test("secret interface writes only allowlisted slots and returns configured flags without plaintext", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-secret-"));
   const secrets = new Map<IntegrationSecretName, string>();
-  const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: root }), { available: async () => true, has: async name => secrets.has(name), write: async (name, value) => { if (value === null) secrets.delete(name); else secrets.set(name, value); } });
+  let remembered: boolean | undefined;
+  const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: root }), { available: async () => true, has: async name => secrets.has(name), write: async (name, value, remember) => { remembered = remember; if (value === null) secrets.delete(name); else secrets.set(name, value); } });
   await service.update("rongjing", { cache: { autoCleanup: true } });
-  const saved = await service.setSecret("rongjing", { name: "aiApiKey", value: "sample-private-value" });
+  const saved = await service.setSecret("rongjing", { name: "aiApiKey", value: "sample-private-value", remember: false });
+  assert.equal(remembered, false);
   assert.equal((saved as { ai: { apiKeyConfigured: boolean } }).ai.apiKeyConfigured, true);
   const zhifa = await service.setSecret("zhifa", { name: "feishuAppToken", value: "sample-private-value" });
   assert.equal((zhifa as { feishu: { appTokenConfigured: boolean } }).feishu.appTokenConfigured, true);
@@ -127,4 +129,5 @@ test("secret interface writes only allowlisted slots and returns configured flag
   await assert.rejects(service.setSecret("rongjing", { name: "feishuAppSecret", value: "sample" }));
   await assert.rejects(service.setSecret("zhifa", { name: "../../outside", value: "sample" }));
   await assert.rejects(service.setSecret("zhifa", { name: "feishuAppToken", value: "sample", filename: "elsewhere" }));
+  await assert.rejects(service.setSecret("zhifa", { name: "feishuAppToken", value: "sample", remember: "yes" }));
 });

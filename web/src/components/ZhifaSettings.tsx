@@ -14,6 +14,7 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [secrets, setSecrets] = useState<Partial<Record<IntegrationSecretName, string>>>({});
+  const [rememberSecrets, setRememberSecrets] = useState<Partial<Record<IntegrationSecretName, boolean>>>({});
   const [pane, setPane] = useState("feishu");
   const [accounts, setAccounts] = useState<ZhifaAccounts>();
   const [musicPicker, setMusicPicker] = useState(false);
@@ -64,10 +65,10 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
   }
   async function saveSecret(name: IntegrationSecretName, clear = false) {
     await act(async () => {
-      const value = await api.setIntegrationSecret("zhifa", name, clear ? null : secrets[name] ?? "");
+      const value = await api.setIntegrationSecret("zhifa", name, clear ? null : secrets[name] ?? "", rememberSecrets[name] ?? true);
       setSettings((old) => old ? { ...old, capabilities: value.capabilities, yixiaoer: { ...old.yixiaoer, apiKeyConfigured: value.yixiaoer.apiKeyConfigured }, feishu: { ...old.feishu, appSecretConfigured: value.feishu.appSecretConfigured, appTokenConfigured: value.feishu.appTokenConfigured, tables: { xiaohongshu: { ...old.feishu.tables.xiaohongshu, appTokenConfigured: value.feishu.tables.xiaohongshu.appTokenConfigured }, douyin: { ...old.feishu.tables.douyin, appTokenConfigured: value.feishu.tables.douyin.appTokenConfigured } } }, aiWriting: { ...old.aiWriting, apiKeyConfigured: value.aiWriting.apiKeyConfigured } } : value);
       setSecrets((old) => ({ ...old, [name]: "" }));
-      setNotice(clear ? "已清除保存的密钥。" : "密钥已安全保存，不回显原文。账号和服务连接尚未验证。");
+      setNotice(clear ? "已清除密钥。" : "密钥已保存，不回显原文。账号和服务连接尚未验证。");
     });
   }
   async function checkConnection(target: "feishu" | "yixiaoer") {
@@ -152,7 +153,8 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
   if (!settings) return <div className="zhifa-settings">{error ? <p role="alert">{error}</p> : <p>正在读取知发设置…</p>}</div>;
   const updateFeishu = (patch: Partial<Settings["feishu"]>) => setSettings({ ...settings, feishu: { ...settings.feishu, ...patch } });
   const secretField = (label: string, name: IntegrationSecretName, configured: boolean) => <div className="zf-secret-row" key={name}>
-    <label className="zf-field">{label}<input type="password" autoComplete="new-password" aria-label={label} disabled={busy || !settings.capabilities.secretStorage} value={secrets[name] ?? ""} placeholder={configured ? "已保存，填写新值可替换" : settings.capabilities.secretStorage ? "尚未保存" : "此环境未启用安全密钥存储"} onChange={(event) => setSecrets({ ...secrets, [name]: event.target.value })} /></label>
+    <label className="zf-field">{label}<input type="password" autoComplete="new-password" aria-label={label} disabled={busy || !settings.capabilities.secretStorage} value={secrets[name] ?? ""} placeholder={configured ? "已保存，填写新值可替换" : settings.capabilities.secretStorage ? "尚未保存" : "此环境未启用本机密钥存储"} onChange={(event) => setSecrets({ ...secrets, [name]: event.target.value })} /></label>
+    <label className="zf-field"><input type="checkbox" checked={rememberSecrets[name] ?? true} disabled={busy} onChange={event => setRememberSecrets(current => ({ ...current, [name]: event.target.checked }))} /> 在这台电脑记住</label>
     <span className="zf-muted">{configured ? "已保存" : "未保存"}</span><div className="zf-actions"><button type="button" disabled={busy || !settings.capabilities.secretStorage || !secrets[name]?.trim()} onClick={() => void saveSecret(name)}>保存{label}</button><button type="button" disabled={busy || !settings.capabilities.secretStorage || !configured} onClick={() => void saveSecret(name, true)}>清除</button></div>
   </div>;
   const sections = [{ key: "feishu", label: "飞书接入" }, { key: "accounts", label: "账号授权" }, { key: "schedule", label: "定时任务" }, { key: "music", label: "默认音乐" }, { key: "ai-writing", label: "AI 写作" }, { key: "agent", label: "Agent 技能" }, { key: "cloud", label: "云端助手" }, { key: "backup", label: "数据与备份" }];
@@ -177,7 +179,7 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
       <button type="button" onClick={closeMusicPicker}>取消</button>
       {error && <p role="alert">{error}</p>}
     </WorkbenchModal>}
-    <p className="zf-intro">设置独立保存在工作台中。连接检查使用已保存配置，不导入或发布内容。</p>
+    <p className="zf-intro">设置独立保存在工作台中。连接检查使用已保存配置，不导入或发布内容。密钥勾选「在这台电脑记住」后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；取消勾选则仅本次运行可用。</p>
     <nav className="zf-settings-tabs" aria-label="知发设置分类">{sections.map((section) => <button type="button" key={section.key} aria-pressed={pane === section.key} className={pane === section.key ? "active" : ""} onClick={() => setPane(section.key)}>{section.label}</button>)}</nav>
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}
     {pane === "feishu" && <section className="settings-card zf-settings-card"><h3>飞书接入配置</h3><p className="zf-intro">保存连接信息；当前不会读取或修改飞书表格。</p><div className="zf-config-grid">

@@ -66,10 +66,10 @@ export function assertMacSigningIdentityAvailable(identity, listing) {
 }
 
 export function macSigningOptions(appPath, identity) {
-  const signingIdentity = requiredMacSigningIdentity(identity);
+  const signingIdentity = identity ? requiredMacSigningIdentity(identity) : "-";
   const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing"].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
-    app: appPath, platform: "darwin", identity: signingIdentity, identityValidation: true,
+    app: appPath, platform: "darwin", identity: signingIdentity, identityValidation: Boolean(identity),
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
     // 官方引擎及其动态库保留原签名；Electron 内层先签，最后封外层应用。
     ignore: [(filePath) => nativeResources.some((directory) => filePath === directory || filePath.startsWith(directory + path.sep))],
@@ -84,7 +84,7 @@ export async function finalizeMacBundle(appPath, identity) {
   await sign(macSigningOptions(appPath, identity));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
   const requirement = readDesignatedRequirement(appPath);
-  if (requirement.startsWith("cdhash ")) {
+  if (identity && requirement.startsWith("cdhash ")) {
     throw new Error("应用签名身份未固定，不能作为工作台更新包安装。");
   }
 }
@@ -134,7 +134,7 @@ async function main() {
   if (buildInfo.codexTarget !== `${platform}-${arch}`) throw new Error("桌面候选与打包目标平台不一致，请重新构建该平台候选。");
   if (mode.protectedMode && (buildInfo.protection !== "phase1" || buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error("保护候选归属不一致，请核对 run-id。");
   if (mode.protectedMode && platform !== "darwin") throw new Error("首阶段保护包仅验证 macOS，Windows 保护打包尚未验收。");
-  const macSigningIdentity = platform === "darwin" ? requiredMacSigningIdentity(process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : "";
+  const macSigningIdentity = platform === "darwin" && process.env.WORKBENCH_MAC_SIGNING_IDENTITY ? requiredMacSigningIdentity(process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : "";
   if (macSigningIdentity) assertMacSigningIdentityAvailable(macSigningIdentity, execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }));
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
@@ -163,7 +163,7 @@ async function main() {
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }
-  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? "identity-verified" : "unsigned", notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
+  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? macSigningIdentity ? "identity-verified" : "adhoc-verified" : "unsigned", notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

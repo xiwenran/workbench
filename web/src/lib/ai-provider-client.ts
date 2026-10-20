@@ -21,11 +21,11 @@ async function request<T = AiProvidersSnapshot>(method: string, action = "", bod
 export const aiProviderApi = {
   status: () => request("GET"),
   setDefault: (provider: AiProviderId) => request("PUT", "/default", { provider }),
-  saveKey: (apiKey: string) => request("PUT", "/deepseek/key", { apiKey }),
+  saveKey: (apiKey: string, remember = true) => request("PUT", "/deepseek/key", { apiKey, remember }),
   disconnect: () => request("POST", "/deepseek/disconnect"),
   test: () => request("POST", "/deepseek/test"),
   preference: (provider: AiProviderId, model: string, effort: string) => request("PUT", `/${provider}/preference`, { model, effort }),
-  workbuddyLogin: (region: string) => request<{loginId:string;authUrl:string}>("POST", "/workbuddy/login", {region}),
+  workbuddyLogin: (region: string, remember = true) => request<{loginId:string;authUrl:string}>("POST", "/workbuddy/login", {region,remember}),
   workbuddyCancel: () => request("POST", "/workbuddy/cancel"),
   workbuddyDisconnect: () => request("POST", "/workbuddy/disconnect"),
   workbuddyModels: () => request("POST", "/workbuddy/models"),

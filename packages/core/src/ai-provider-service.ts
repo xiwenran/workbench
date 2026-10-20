@@ -7,7 +7,7 @@ import catalog from './deepseek-model-catalog.json' with { type: 'json' };
 import type { AiProviderId, AiExecution, AiProviderStatus, AiProvidersSnapshot } from './ai-provider-types.js';
 import type { CodexAccountService } from './codex-account-service.js';
 import type { CodexConversationClient } from './codex-conversation-client.js';
-export interface ProviderKeyVault { read(): Promise<string | null>; write(key: string | null): Promise<void>; has(): Promise<boolean> }
+export interface ProviderKeyVault { read(): Promise<string | null>; write(key: string | null, remember?: boolean): Promise<void>; has(): Promise<boolean>; remembered?(): Promise<boolean> }
 export class AiProviderError extends Error { constructor(message: string, readonly status = 400, readonly code = 'PROVIDER_INVALID') { super(message); } }
 export function aiProviderId(value: unknown): AiProviderId { if (value !== 'openai' && value !== 'deepseek' && value !== 'workbuddy') throw new AiProviderError('AI 服务无效'); return value; }
 const models = catalog.models.map((m,index) => ({ id:m.slug, model:m.slug, displayName:m.display_name, isDefault:index === 0, defaultReasoningEffort:m.default_reasoning_level, supportedReasoningEfforts:m.supported_reasoning_levels.map(e=>e.effort), inputModalities:m.input_modalities }));
@@ -73,7 +73,7 @@ export class AiProviderService {
     if(action==='login'){let result:Awaited<ReturnType<WorkBuddyService['login']>>;return this.#change(async()=>{result=await service.login(value);},true).then(()=>result!);}
     return this.#change(async()=>{if(action==='cancel')await service.cancel();else if(action==='disconnect')await service.disconnect();else if(action==='models')await service.refreshModels();else await service.test();},action!=='cancel');
   }
-  saveKey(key:unknown){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('请在桌面版使用系统安全存储。',503);if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x20\x7f]/.test(key.trim()))throw new AiProviderError('密钥格式无效。');await this.options.vault.write(key.trim());this.#verified=false;this.#error='';await this.options.client.restart();},true);}
+  saveKey(key:unknown,remember=true){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('请在桌面版保存密钥。',503);if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x20\x7f]/.test(key.trim()))throw new AiProviderError('密钥格式无效。');await this.options.vault.write(key.trim(),remember);this.#verified=false;this.#error='';await this.options.client.restart();},true);}
   disconnect(){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('安全存储不可用。',503);await this.options.vault.write(null);this.#verified=false;this.#error='';await this.options.client.restart();},true);}
   test(){return this.#change(async()=>{
     const key=await this.options.vault?.read();if(!key)throw new AiProviderError('请先保存 DeepSeek 密钥。');

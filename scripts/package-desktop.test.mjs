@@ -23,9 +23,11 @@ test("签名忽略官方引擎完整目录，仍签Electron宿主与Framework he
   assert.equal(options.optionsForFile().hardenedRuntime, false);
 });
 
-test("macOS 更新包必须指定固定证书指纹，不能退回临时签名", () => {
+test("macOS 无证书时允许个人临时签名，指定证书时仍校验身份", () => {
   assert.throws(() => requiredMacSigningIdentity(undefined), /固定代码签名身份/);
   assert.throws(() => requiredMacSigningIdentity("-"), /固定代码签名身份/);
+  assert.equal(macSigningOptions(path.resolve(".tmp/工作台.app")).identity, "-");
+  assert.equal(macSigningOptions(path.resolve(".tmp/工作台.app")).identityValidation, false);
   assert.equal(requiredMacSigningIdentity("B".repeat(40)), "B".repeat(40));
   assert.throws(() => assertMacSigningIdentityAvailable("B".repeat(40), "0 valid identities found"), /没有可用/);
   assert.doesNotThrow(() => assertMacSigningIdentityAvailable("B".repeat(40), `  1) ${"B".repeat(40)} "工作台本机签名"`));

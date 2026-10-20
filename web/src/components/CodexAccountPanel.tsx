@@ -83,6 +83,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
 function AiProviderPanel() {
   const [snapshot, setSnapshot] = useState<AiProvidersSnapshot | null>(null);
   const [key, setKey] = useState("");
+  const [remember, setRemember] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [model, setModel] = useState("");
@@ -114,8 +115,10 @@ function AiProviderPanel() {
     <ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol>
     <p role="status">{providerStateLabel(status)}</p>
     <label className="field-label">DeepSeek API 密钥<input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" value={key} onChange={event => setKey(event.target.value)} /></label>
+    <label className="field-label"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} /> 在这台电脑记住密钥</label>
+    <p className="muted">勾选后保存在当前系统账户的工作台私有目录；同一账户下的其他程序可能读取。不勾选则只在本次运行中使用。</p>
     <div className="settings-service-actions">
-      <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted)); }}>安全保存密钥</button>
+      <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted, remember)); }}>保存密钥</button>
       {status?.errorCode && <button className="ghost-button" disabled={pending} onClick={() => void act(aiProviderApi.status)}>重试读取凭据</button>}
       <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => void act(aiProviderApi.test)}>测试连接</button>
       <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => { setKey(""); void act(aiProviderApi.disconnect); }}>断开 DeepSeek</button>
