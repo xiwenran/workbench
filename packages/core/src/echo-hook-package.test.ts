@@ -205,7 +205,7 @@ async function fixture(adapter = adapterSourcePath) {
   await fs.writeFile(target, JSON.stringify({ extra: { keep: true }, hooks: { PreToolUse: [untouched], Custom: [{ opaque: 1 }] } }));
   const calls: string[] = [];
   const client = {
-    runtime: { source: "bundled", version: "0.160.0", codexHome: managedHome },
+    runtime: { source: "bundled", version: "0.163.0", codexHome: managedHome },
     async request<T>(method: string): Promise<T> {
       calls.push(method);
       const tree = JSON.parse(await fs.readFile(target, "utf8"));
@@ -251,6 +251,41 @@ test("默认准备完整工作流程检查，并发幂等及既有关闭状态�
   const before = await fs.readFile(f.target, "utf8"); const sha = results[0]!.selectedSha256;
   await f.manager.ensureDefault(); assert.equal(await fs.readFile(f.target, "utf8"), before);
   await f.manager.setEnabled(false); const disabled = await f.manager.ensureDefault(); assert.equal(disabled.enabled, false); assert.equal(disabled.selectedSha256, sha);
+});
+test("旧版检查关闭时不依赖来源，重新启用时才迁移到当前引擎", frozen, async () => {
+  const f = await fixture();
+  const current = await f.manager.ensureDefault();
+  await f.manager.setEnabled(false);
+  const originalSha = current.selectedSha256!;
+  const packages = path.join(f.appData, "echo-hook-packages");
+  const manifest = JSON.parse(await fs.readFile(path.join(packages, originalSha, "manifest.json"), "utf8"));
+  manifest.engineVersion = "0.160.0";
+  const raw = JSON.stringify(manifest, null, 2);
+  const legacySha = createHash("sha256").update(raw).digest("hex");
+  await fs.cp(path.join(packages, originalSha), path.join(packages, legacySha), { recursive: true });
+  await fs.chmod(path.join(packages, legacySha, "manifest.json"), 0o600);
+  await fs.writeFile(path.join(packages, legacySha, "manifest.json"), raw);
+  const settings = JSON.parse(await fs.readFile(f.manager.settingsPath, "utf8"));
+  const hooks = JSON.parse(await fs.readFile(f.target, "utf8"));
+  settings.selectedSha256 = legacySha;
+  for (const owned of settings.owned) {
+    const group = hooks.hooks[owned.event][owned.index];
+    group.hooks[0].command = group.hooks[0].command.replaceAll(originalSha, legacySha);
+    owned.sha256 = legacySha;
+    owned.command = group.hooks[0].command;
+    owned.definitionSha256 = createHash("sha256").update(JSON.stringify(group)).digest("hex");
+  }
+  await fs.writeFile(f.manager.settingsPath, JSON.stringify(settings));
+  await fs.writeFile(f.target, JSON.stringify(hooks));
+  const unavailable = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot: path.join(f.root, "missing-source"), getClient: () => f.client });
+  assert.equal((await unavailable.ensureDefault()).selectedSha256, legacySha);
+  assert.equal((await unavailable.configForNew(f.cwd)).binding, undefined);
+  await assert.rejects(unavailable.setEnabled(true), /ENOENT/);
+  assert.equal((await unavailable.status()).selectedSha256, legacySha);
+  const migrated = await f.manager.setEnabled(true);
+  assert.equal(migrated.enabled, true);
+  assert.equal(migrated.engineVersion, "0.163.0");
+  assert.notEqual(migrated.selectedSha256, legacySha);
 });
 test('服务适配只更新应用runner和派发适配，保留冻结来源、规则选择、关闭状态和旧绑定', frozen, async () => {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tuyan-adapter-')));

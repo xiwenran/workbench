@@ -384,7 +384,7 @@ export class EchoHookPackageManager {
       const settings = await this.#settings();
       if (settings.selectedSha256) {
         const selected = await this.#package(settings.selectedSha256);
-        if (selected.engineVersion !== CODEX_ENGINE_VERSION) return await this.#prepareBundle(selected.adapterVersion, settings.enabled);
+        if (settings.enabled && selected.engineVersion !== CODEX_ENGINE_VERSION) return await this.#prepareBundle(selected.adapterVersion, true);
       }
       return await this.status();
     } catch (cause) { this.#initializationError = cause instanceof Error ? cause : new Error(String(cause)); throw this.#initializationError; }
@@ -440,8 +440,18 @@ export class EchoHookPackageManager {
     for (const owned of settings.owned) if (hash(JSON.stringify(tree.hooks?.[owned.event]?.[owned.index]) ?? "") !== owned.definitionSha256) throw new Error("工作台注册位置被外部修改，存在冲突");
   }
   setEnabled(enabled: boolean): Promise<EchoHookPackageStatus> { return this.#serial(async () => {
-    const settings = await this.#settings();
-    if (enabled) { if (!settings.selectedSha256) throw new Error("请先导入固定运行包"); await this.#package(settings.selectedSha256); await this.#client(); const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError); }
+    let settings = await this.#settings();
+    if (enabled) {
+      if (!settings.selectedSha256) throw new Error("请先导入固定运行包");
+      const selected = await this.#package(settings.selectedSha256);
+      if (selected.engineVersion !== CODEX_ENGINE_VERSION) {
+        await this.#prepareBundle(selected.adapterVersion);
+        settings = await this.#settings();
+      } else {
+        await this.#client();
+        const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+      }
+    }
     settings.enabled = enabled; await this.#save(settings); return this.status();
   }); }
   async configForNew(cwd: string) {
