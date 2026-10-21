@@ -8,6 +8,22 @@ import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 
+export const mobileDouyinResourceFiles = [
+  "SKILL.md",
+  "scripts/android/DraftUiReader.jar",
+  "scripts/android/DraftUiReader.java",
+  "scripts/android/DraftUiReader.json",
+  "scripts/douyin_draft_ocr.swift",
+  "scripts/douyin_draft_xiaomi.py",
+  "scripts/douyin_native_control.py",
+  "scripts/douyin_ui_reader.py",
+  "scripts/test_worker.py",
+  "scripts/worker.py",
+];
+export function validateMobileDouyinEntries(entries) {
+  if (JSON.stringify([...entries].sort()) !== JSON.stringify(mobileDouyinResourceFiles)) throw new Error("手机抖音资源清单不符");
+}
+
 export const productResourceFiles = [
   "skills/baidu-netdisk/SKILL.md",
   "skills/baidu-netdisk/agents/openai.yaml",
@@ -97,7 +113,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const researchRoot = path.join(external, "social-research");
@@ -129,6 +145,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   }
   await walk(external);
   validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith("product-workspace/")).map(file => file.slice("product-workspace/".length)));
+  validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith("mobile-douyin/")).map(file => file.slice("mobile-douyin/".length)));
   for (const prefix of externalRuntimeRoots) if (!externalEntries.some((file) => file.startsWith(prefix + "/"))) throw new Error(`外置资源缺项：${prefix}`);
   const animationRoot = path.join(external, "animation-effects");
   const animationSkill = await fs.readFile(path.join(animationRoot, "SKILL.md"), "utf8");

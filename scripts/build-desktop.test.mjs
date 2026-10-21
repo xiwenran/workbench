@@ -402,3 +402,10 @@ test("商品打包资源必须包含两份技能与三张参考，缺项或混�
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/baidu-netdisk/tests/test_extra.py"]), /商品模板与技能/);
   assert.equal(productResourceFiles.filter(file => file.endsWith(".png")).length, 3);
 });
+
+test("手机抖音打包仅接受完整的固定资源清单", async () => {
+  const { mobileDouyinResourceFiles, validateMobileDouyinEntries } = await import("./check-protected.mjs");
+  assert.doesNotThrow(() => validateMobileDouyinEntries(mobileDouyinResourceFiles));
+  assert.throws(() => validateMobileDouyinEntries(mobileDouyinResourceFiles.slice(1)), /手机抖音资源/);
+  assert.throws(() => validateMobileDouyinEntries([...mobileDouyinResourceFiles, "scripts/extra.py"]), /手机抖音资源/);
+});
