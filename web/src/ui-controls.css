@@ -199,6 +199,7 @@
 .studio-settings-tabs button.is-active::after, .knowledge-settings__tabs [aria-selected="true"]::after, .zf-topic-tabs button.active::after { transform: scaleX(1); }
 .studio-settings-tabs button:hover:not(.is-active), .knowledge-settings__tabs button:hover, .zf-topic-tabs button:hover:not(.active) { background: var(--c-field); }
 .animation-gallery__packs button, .zf-presets button, .native-workflow__ratios button { display: inline-flex; align-items: center; min-height: 30px; padding: 0 14px; border: 1px solid transparent; border-radius: 999px; background: var(--c-field); color: #3a3a3c; font-size: 13px; transition: background-color var(--c-dur-chip) var(--c-ease-out), color var(--c-dur-chip), border-color var(--c-dur-chip); }
+.native-workflow__ratios button { justify-content: center; text-align: center; }
 .animation-gallery__packs button::before { content: "✓"; display: inline-block; max-width: 0; overflow: hidden; opacity: 0; transition: max-width var(--c-dur-chip) var(--c-ease-out), opacity var(--c-dur-chip), margin var(--c-dur-chip); }
 .animation-gallery__packs button.is-active { border-color: var(--c-accent); background: var(--c-accent-tint); color: var(--c-accent-active); }
 .animation-gallery__packs button.is-active::before { max-width: 14px; margin-right: 4px; opacity: 1; }

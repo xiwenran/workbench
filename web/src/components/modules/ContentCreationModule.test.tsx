@@ -394,11 +394,13 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
     assert.match(firstCard.querySelector(".native-workflow__reference-heading")!.textContent!, /纸感手记.*4 页/);
     const styleDescription = firstCard.querySelector(".native-workflow__reference-description")!.textContent!;
     assert.match(styleDescription, /纸白底.*森林绿/);
-    assert.doesNotMatch(styleDescription, /封面、内容页与收尾页/);
+    assert.match(styleDescription, /封面、内容页与收尾页/, "选中风格展示完整说明");
     assert.equal(firstCard.querySelector(".native-workflow__reference-preview")!.closest(".native-workflow__style-choice"), null);
     const bold = host.querySelector('img[alt="醒目大字风格参考"]')!;
     await act(async () => (bold.closest("button") as HTMLButtonElement).click());
     assert.equal(bold.closest("button")!.getAttribute("aria-pressed"), "true");
+    assert.doesNotMatch(firstCard.querySelector(".native-workflow__reference-description")!.textContent!, /封面、内容页与收尾页/, "未选中风格恢复短摘要");
+    assert.match(bold.closest("article")!.querySelector(".native-workflow__reference-description")!.textContent!, /封面抓住主题/, "新选中风格展示完整说明");
     const workflow = JSON.parse(host.querySelector("[data-workflow]")!.getAttribute("data-workflow")!);
     assert.deepEqual(workflow.dimensions, { style: "cards-bold", density: "rich" });
     assert.equal(workflow.aspectRatio, selectedRatio);

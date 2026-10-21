@@ -60,10 +60,13 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
   return <div className={`native-workflow native-workflow--${kind}`}>
     {catalog && <aside className="native-workflow__settings" aria-label="做图样式与设置">
       <section className="native-workflow__styles" aria-label="风格参考"><h3 className="native-workflow__reference-title">风格参考</h3><div className="native-workflow__references">
-        {references.map((option) => <article key={option.value} className={dimensions[referenceDimension!.key] === option.value ? "is-selected" : ""}>
-          <ReferenceImage url={option.previewUrl!} name={`${option.label}风格参考`} details={{ name: option.label, pages: option.previewPages?.length ?? 1, description: option.description?.split(/[；。]/, 1)[0] }} selected={dimensions[referenceDimension!.key] === option.value} onChoose={() => choose(referenceDimension!.key, option.value)} />
-          <button type="button" className="native-workflow__reference-preview" onClick={() => setPreview({ pages: option.previewPages ?? [{ url: option.previewUrl!, label: "完整成图" }], index: 0, name: `${option.label} · 风格参考` })}>{option.previewPages ? "查看整套" : "查看大图"}</button>
-        </article>)}
+        {references.map((option) => {
+          const selected = dimensions[referenceDimension!.key] === option.value;
+          return <article key={option.value} className={selected ? "is-selected" : ""}>
+            <ReferenceImage url={option.previewUrl!} name={`${option.label}风格参考`} details={{ name: option.label, pages: option.previewPages?.length ?? 1, description: selected ? option.description : option.description?.split(/[；。]/, 1)[0] }} selected={selected} onChoose={() => choose(referenceDimension!.key, option.value)} />
+            <button type="button" className="native-workflow__reference-preview" onClick={() => setPreview({ pages: option.previewPages ?? [{ url: option.previewUrl!, label: "完整成图" }], index: 0, name: `${option.label} · 风格参考` })}>{option.previewPages ? "查看整套" : "查看大图"}</button>
+          </article>;
+        })}
       </div></section>
       <section className="native-workflow__controls" aria-label="做图设置"><h3 className="native-workflow__settings-title">做图设置</h3><div className={`native-workflow__ratios native-workflow__ratios--${catalog.aspectRatios.length > 4 ? "three" : "two"}`} role="group" aria-label="画幅比例"><span>画幅</span>{catalog.aspectRatios.map((ratio) => <button key={ratio.value} type="button" aria-pressed={aspectRatio === ratio.value} onClick={() => setRatios((current) => ({ ...current, [tool]: ratio.value }))}>{ratio.label}</button>)}</div>
       {densityDimension && <div className="native-workflow__ratios native-workflow__ratios--density" role="group" aria-label="内容密度"><span>内容密度</span>{densityDimension.options.map((option) => <button key={option.value} type="button" aria-pressed={dimensions.density === option.value} title={option.description} onClick={() => choose("density", option.value)}>{option.label}</button>)}</div>}</section>
