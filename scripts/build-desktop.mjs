@@ -15,7 +15,9 @@ const zhifaIntegration = await verifyZhifaIntegration(root);
 const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(root, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
 const codexPlatform = mode.platform;
 const codexArch = mode.arch;
-const runtime = mode.protectedMode ? mode.stage : desktopRuntimeDirectory(root, codexPlatform, codexArch);
+const buildOutput = process.env.CONTENT_WORKBENCH_BUILD_OUTPUT;
+if (buildOutput && (!path.isAbsolute(buildOutput) || path.resolve(buildOutput) !== buildOutput || buildOutput === path.parse(buildOutput).root)) throw new Error('隔离构建输出须为具体的绝对目录');
+const runtime = mode.protectedMode ? mode.stage : buildOutput ?? desktopRuntimeDirectory(root, codexPlatform, codexArch);
 if (mode.protectedMode) await requireFreshStage(mode);
 for (const key of Object.keys(codexManifest.targets)) {
   if (key === `${codexPlatform}-${codexArch}`) continue;
@@ -52,6 +54,11 @@ await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRo
 for (const skill of ["xiaohongshu-product-upload", "baidu-netdisk"])
   await fs.access(path.join(resourceRoot, "product-workspace/skills", skill, "SKILL.md"));
 const researchAdapters = path.join(resourceRoot, "social-research/android");
+await fs.cp(path.join(root,'resources/mobile-douyin'),path.join(resourceRoot,'mobile-douyin'),{
+  recursive:true,filter:source=>allowedVendorEntry(path.basename(source))&&path.basename(source)!=='__pycache__'&&!source.endsWith('.pyc')
+});
+for(const file of ['SKILL.md','scripts/worker.py','scripts/android/DraftUiReader.jar'])
+  await fs.access(path.join(resourceRoot,'mobile-douyin',file));
 await fs.mkdir(researchAdapters, { recursive: true });
 for (const file of ["runtime.py", "collect_profile.py", "comments.py"])
   await fs.copyFile(path.join(root, "tools/social-research-android", file), path.join(researchAdapters, file));

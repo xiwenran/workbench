@@ -47,6 +47,22 @@ export async function installProductWorkspaceSkills(resourceRoot: string, codexH
   for (const pair of pairs) await fs.cp(pair.source, pair.destination, { recursive: true, force: true });
 }
 
+export async function installMobileDouyinSkill(resourceRoot: string, codexHome: string): Promise<void> {
+  const root=await fs.realpath(resourceRoot);const source=path.join(root,'mobile-douyin');
+  try { await fs.access(source); } catch(error) { if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error; }
+  const check=async(directory:string):Promise<void>=>{
+    const info=await fs.lstat(directory);
+    if(info.isSymbolicLink())throw new Error('手机抖音技能资源不能重定向。');
+    if(info.isDirectory())for(const entry of await fs.readdir(directory))await check(path.join(directory,entry));
+  };
+  if(await fs.realpath(source)!==source)throw new Error('手机抖音技能路径无效。');
+  await fs.access(path.join(source,'SKILL.md'));await check(source);
+  const target=path.join(codexHome,'skills/mobile-douyin');
+  try { await check(target); } catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; }
+  await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});
+  await fs.cp(source,target,{recursive:true,force:true,filter:file=>path.basename(file)!=='__pycache__'&&!file.endsWith('.pyc')});
+}
+
 /** 固定资源是唯一入口；缺文件或损坏时由调用端报告不可用。 */
 export async function resolveBundledCodexRuntime(options: {
   resourceRoot: string; codexHome: string; platform?: string; arch?: string;
@@ -88,6 +104,7 @@ export async function resolveBundledCodexRuntime(options: {
     }
     await fs.cp(source, skillHome, { recursive: true, force: true });
     await installProductWorkspaceSkills(options.resourceRoot, options.codexHome);
+    await installMobileDouyinSkill(options.resourceRoot, options.codexHome);
   } catch (error) {
     throw new CodexRuntimeUnavailableError("内置 ChatGPT 引擎缺失、损坏或不可执行，请重新准备桌面资源。", { cause: error });
   }

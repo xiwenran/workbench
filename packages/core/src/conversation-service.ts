@@ -247,6 +247,7 @@ type PendingCaptureSuggestion = { threadId: string; turnId: string; callId: stri
 type PendingMaintenance = { threadId: string; turnId: string; connectionNonce: string; maintenance?: { callId: string; workflow: "publication" | "profile"; previewId: string; previewHash: string }; sync?: { callId: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string } };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  mobileDouyin?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   productWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   syncAudit?: EchoSyncAuditService;
   knowledgeIngestContext?: (binding: KnowledgeIngestBinding) => Promise<KnowledgeIngestContext>;
@@ -285,6 +286,14 @@ const KNOWLEDGE_TOOL_SPECS: DynamicToolSpec[] = [
   } }
 ];
 const EMPTY_ARGS = { type: "object", properties: {}, additionalProperties: false };
+const MOBILE_DOUYIN_OPERATIONS = ['workspace','add_note','start','status','resume','review','approve_visual'] as const;
+const MOBILE_DOUYIN_TOOL_SPEC: DynamicToolSpec = {
+  type:'function',name:'tuyan_mobile_douyin',
+  description:'当前项目的手机抖音存草稿工具。只操作用户登记的本次图片和唯一手机；用户要求存草稿后才能start。已保存只回查。review提供重开截图，实际查看封面和音乐后才能approve_visual，批准后统一将本次原图移入废纸篓。其他版本及证据保留。不公开发布，不执行任意命令。项目范围来自实际会话，不能覆盖。',
+  inputSchema:{type:'object',additionalProperties:false,required:['operation','arguments'],properties:{
+    operation:{type:'string',enum:MOBILE_DOUYIN_OPERATIONS},arguments:{type:'object',description:'操作参数；start需要noteId、title、tags（5个不同话题）、coverText，可选music；其他操作使用noteId。approve_visual另需screenshotSha256和visualConfirmed:true。'}
+  }}
+};
 const PRODUCT_OPERATIONS = ["workspace", "create_batch", "save_template", "netdisk_upload", "mcp_call", "check_connection"] as const;
 const PRODUCT_TOOL_SPEC: DynamicToolSpec = {
   type: "function", name: "tuyan_product",
@@ -1127,6 +1136,7 @@ export class ConversationService {
           ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, this.#hostTasks && echo ? ECHO_TASK_INSTRUCTIONS : "", knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
     const dynamicTools = preparation ? [...KNOWLEDGE_TOOL_SPECS, ...(preparation.captureSuggestionTools === 1 ? [CAPTURE_SUGGESTION_TOOL] : []), ...(preparation.currentReadTools === 1 ? [KNOWLEDGE_CURRENT_READ_TOOL] : []), ...(preparation.maintenanceTools === 1 ? KNOWLEDGE_MAINTENANCE_TOOLS : [])] : [...(input.projectId ? TOOL_SPECS : []),
       ...(this.options.namespace === "codex-managed" && this.options.productWorkspace ? [PRODUCT_TOOL_SPEC] : []),
+      ...(this.options.namespace === "codex-managed" && this.options.mobileDouyin ? [MOBILE_DOUYIN_TOOL_SPEC] : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : []), ...(this.#hostTasks && echo ? ECHO_TASK_TOOL_SPECS : [])];
@@ -2085,6 +2095,19 @@ export class ConversationService {
     if (preparation) {
       if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
       await this.#validatePreparation(preparation, preparationLink!.cwd);
+    }
+    if (tool === 'tuyan_mobile_douyin') {
+      const service=this.options.mobileDouyin;
+      if(this.#disposed||this.options.namespace!=='codex-managed'||!service||!preparationLink||!path.isAbsolute(preparationLink.cwd))throw new Error('手机抖音仅供已配置的本机会话使用。');
+      const value=objectArgs(rawArgs,['operation','arguments']);
+      if(typeof value.operation!=='string'||!(MOBILE_DOUYIN_OPERATIONS as readonly string[]).includes(value.operation)||!value.arguments||typeof value.arguments!=='object'||Array.isArray(value.arguments))throw new Error('手机抖音参数无效。');
+      if(Object.keys(value.arguments).some(key=>['cwd','root','projectId','projectRoot'].includes(key)))throw new Error('手机抖音的项目范围由会话提供。');
+      const {thread}=await this.client.request<{thread:CodexThread}>('thread/read',{threadId,includeTurns:false});
+      const cwd=await fs.realpath(preparationLink.cwd);
+      if(thread.id!==threadId||typeof thread.cwd!=='string'||await fs.realpath(thread.cwd)!==cwd)throw new Error('手机抖音会话目录不一致。');
+      const result=await service.execute(cwd,value.operation,value.arguments);
+      const screenshot=result&&typeof result==='object'?(result as {screenshot?:unknown}).screenshot:undefined;
+      return {summary:'手机抖音操作结果',artifactPaths:typeof screenshot==='string'?[screenshot]:[],result};
     }
     if (tool === "tuyan_product") {
       const service = this.options.productWorkspace;

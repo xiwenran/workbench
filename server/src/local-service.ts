@@ -2,6 +2,8 @@ import { WorkBuddyService } from "../../packages/core/src/workbuddy-service.js";
 import { XiaohongshuProductWorkspaceService, ProductWorkspaceError } from "../../packages/core/src/xiaohongshu-product-workspace.js";
 import { BaiduNetdiskUploadService } from "../../packages/core/src/baidu-netdisk-upload.js";
 import { createXiaohongshuProductsRouter } from "./routes/xiaohongshu-products.js";
+import { MobileDouyinWorkspaceService, MobileDouyinError } from '../../packages/core/src/mobile-douyin-workspace.js';
+import { createMobileDouyinRouter } from './routes/mobile-douyin.js';
 import { createProductSettingsAdapter } from "../../packages/core/src/integration-settings.js";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
@@ -197,6 +199,12 @@ export async function startLocalService(options: LocalServiceOptions) {
   const productRoot = options.managedCodex
     ? path.join(options.managedCodex.resourceRoot, "product-workspace")
     : fileURLToPath(new URL("../../resources/product-workspace/", import.meta.url));
+  const mobileDouyin = new MobileDouyinWorkspaceService({
+    appDataDir:options.appDataDir,
+    codexHome:options.managedCodex?.codexHome??path.join(options.appDataDir,'codex'),
+    resourceRoot:options.managedCodex?path.join(options.managedCodex.resourceRoot,'mobile-douyin'):fileURLToPath(new URL('../../resources/mobile-douyin/',import.meta.url)),
+    projectRoot:async id=>(await svc.getProject(id)).path
+  });
   const productWorkspace = new XiaohongshuProductWorkspaceService({
     appDataDir: options.appDataDir,
     managedCodexHome: options.managedCodex?.codexHome ?? path.join(options.appDataDir, "codex"),
@@ -231,6 +239,13 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
+    mobileDouyin:{execute:async(cwd,operation,args)=>{
+      const canonical=await fs.realpath(cwd);
+      for(const project of await svc.listProjects()){
+        if(project.status!=='missing'&&await fs.realpath(project.path)===canonical)return mobileDouyin.execute(project.id,operation,args);
+      }
+      throw new MobileDouyinError('请先选择工作台项目，再处理本次笔记。');
+    }},
     productWorkspace: { execute: async (cwd, operation, args) => {
       const canonical = await fs.realpath(cwd);
       const projects = await svc.listProjects();
@@ -324,6 +339,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
   api.route("/", createSkillsRouter(svc));
   api.route("/", createXiaohongshuProductsRouter(productWorkspace, authorization));
+  api.route('/',createMobileDouyinRouter(mobileDouyin,authorization));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));

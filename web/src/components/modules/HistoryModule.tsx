@@ -34,6 +34,7 @@ export interface HistoryModuleProps {
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
   onContinueEditing?: (item: VisualArtifactGroup) => void;
+  onMobileDouyin?: (name:string,imagePaths:string[])=>void;
   onContinueContentEditing?: (item: ProjectContentItem) => void;
 }
 
@@ -155,6 +156,7 @@ export function HistoryModule(props: HistoryModuleProps) {
           {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setDraftTarget(artifact.id)}>整理草稿</button>}
           {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setComposeTarget({ artifactId: artifact.id, images: artifact.kind === "visual" ? artifact.imagePaths : [artifact.path] })}>融景合成</button>}
           {selected.status !== "confirmed" && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
+          {selected.kind==='image'&&props.onMobileDouyin&&<button type="button" className="studio-btn-ghost-sm" onClick={()=>props.onMobileDouyin?.(selected.title,visual?.imagePaths??[selected.path])}>存入抖音草稿</button>}
           {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
           {!visual && props.onContinueContentEditing && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
           {canDelete && <button type="button" className="studio-btn-ghost-sm history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}

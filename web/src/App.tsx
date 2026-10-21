@@ -56,6 +56,7 @@ import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
 import { SocialResearchModule } from "./components/modules/SocialResearchModule.js";
 import { XiaohongshuProductModule } from "./components/modules/XiaohongshuProductModule.js";
+import { MobileDouyinModule, type PhoneIncoming } from './components/modules/MobileDouyinModule.js';
 import "./components/xiaohongshu-product.css";
 import "./conversation.css";
 import "./components/ConversationTimeline.css";
@@ -73,6 +74,7 @@ import {
 
 /** 各分组下的子页面 */
 type AppModule =
+  | "mobile-douyin"
   | "research"
   | "products"
   | "rongjing"
@@ -117,6 +119,8 @@ export function App() {
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
+  const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
+  const [mobileDouyinIncoming,setMobileDouyinIncoming]=useState<PhoneIncoming|null>(null);
   function openIntegration(kind: "rongjing" | "zhifa" | "products") {
     setVisitedIntegrations(current => ({ ...current, [kind]: true }));
     setActiveModule(kind);
@@ -880,6 +884,7 @@ export function App() {
           </div>
           <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">融景</span></button>
           <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">知发</span></button>
+          <button type="button" className={`nav-rail__group-btn${activeModule === 'mobile-douyin' ? ' is-active' : ''}`} onClick={()=>{setMobileDouyinVisited(true);setActiveModule('mobile-douyin');}}><ModuleIcon kind="phone"/><span className="nav-rail__group-label">手机抖音</span></button>
           <button className={`nav-rail__group-btn${activeModule === "products" ? " is-active" : ""}`} onClick={() => openIntegration("products")}><ModuleIcon kind="products" /><span className="nav-rail__group-label">小红书商品</span></button>
           <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容雷达</span></button>
 
@@ -970,7 +975,8 @@ export function App() {
         {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={workProjectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
         {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={bootstrap.projects} projectId={workProjectId} /></div>}
         {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products"].includes(activeModule) ? "none" : undefined }}>
+        {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} incoming={mobileDouyinIncoming} onIncomingConsumed={()=>setMobileDouyinIncoming(null)} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory}/></div>}
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "mobile-douyin"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
@@ -1002,6 +1008,10 @@ export function App() {
               onShowToast={showToast}
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onContinueEditing={openVisualHistory}
+              onMobileDouyin={(name,imagePaths)=>{
+                setMobileDouyinIncoming({requestId:crypto.randomUUID(),projectId:selectedProjectId,name,imagePaths});
+                setMobileDouyinVisited(true);setActiveModule('mobile-douyin');
+              }}
               onContinueContentEditing={(item) => {
                 setConversationSourcePath(item.path);
                 setActiveModule("conversation");

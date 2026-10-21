@@ -1,0 +1,8 @@
+{
+  "source_sha256": "88fabdc139f2bc8d3d7d5d0cc42b256d47a820239414fa97c867dd1725191d78",
+  "jar_sha256": "4a33de7d8f96e7e38623df51c9ddc6eba7666ca8b58ec21810f86a9b4bf76738",
+  "r8_sha256": "59753e70a74f918389cc87f1b7d66b5c0862932559167425708ded159e3de439",
+  "min_api": 33,
+  "protocol": "read-only-stdin-v1",
+  "network_listener": false
+}
