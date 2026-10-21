@@ -255,6 +255,7 @@ export function timelineItemText(item: TimelineItem): string {
     if (Array.isArray(value) && value.length) return value.map((part) => {
       if (typeof part === "string") return part;
       const obj = record(part);
+      if (item.type === "userMessage" && obj.type === "skill") return "";
       return string(obj.text) || string(obj.path) || string(obj.diff) || "";
     }).filter(Boolean).join("\n");
   }

@@ -57,6 +57,17 @@ Object.assign(globalThis, { React });
 const entry = (key: string, type: string, extra = {}, turnId = "turn"): TimelineEntry => ({ key, turnId, item: { id: key, type, ...extra } });
 const render = (entries: TimelineEntry[], props = {}) => parseHTML(renderToStaticMarkup(<ConversationTimeline entries={entries} onArtifact={() => {}} {...props} />)).document;
 
+test("用户气泡隐藏随消息传入的技能路径，保留用户自己输入的路径", () => {
+  const skillPath = "/synthetic/workbench/codex/skills/mobile-douyin/SKILL.md";
+  const doc = render([
+    entry("pinned-skill", "userMessage", { content: [{ type: "text", text: "怎么样了" }, { type: "skill", name: "mobile-douyin", path: skillPath }] }),
+    entry("typed-path", "userMessage", { content: [{ type: "text", text: `我输入的路径：${skillPath}` }] })
+  ]);
+  assert.match(doc.querySelector('[data-entry-key="pinned-skill"]')!.textContent!, /怎么样了/);
+  assert.doesNotMatch(doc.querySelector('[data-entry-key="pinned-skill"]')!.textContent!, /SKILL\.md/);
+  assert.match(doc.querySelector('[data-entry-key="typed-path"]')!.textContent!, /SKILL\.md/);
+});
+
 test("空思考摘要不显示，真实摘要保留Markdown", () => {
   const doc = render([entry("empty", "reasoning", { status: "inProgress", summary: [] }), entry("space", "reasoningSummary", { summaryText: "  " }), entry("real", "reasoning", { status: "running", summary: [{ text: "核对 **来源**" }], rawContent: "内部正文" })]);
   assert.equal(doc.querySelector('[data-entry-key="empty"]'), null);
