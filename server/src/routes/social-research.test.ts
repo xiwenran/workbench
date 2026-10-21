@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { createSocialResearchRouter } from './social-research.js';
 import type { SocialResearchWorkspace } from '../../../packages/core/src/social-research/workspace.js';
+import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
 
 test('内容雷达要求本机会话和同源，仅接收固定设备动作与采集参数', async () => {
   let calls = 0;
@@ -23,4 +24,18 @@ test('内容雷达要求本机会话和同源，仅接收固定设备动作与�
   assert.equal((await app.request(base + '/device/xhs/start', { method: 'POST', headers, body: '{}' })).status, 200);
   assert.equal((await app.request(base + '/projects/owned/jobs', { method: 'POST', headers, body: '{"source":"link","input":"https://example.com"}' })).status, 202);
   assert.equal(calls, 2);
+});
+
+test('环境安装要求本机会话、明确许可与固定参数，拒绝自定义执行参数', async () => {
+  let installs = 0;
+  const setup = { status: async () => ({ configured: false }), install: async () => { installs++; return { progress: { status: 'running' } }; } } as unknown as ResearchEnvironmentManager;
+  const app = new Hono().route('/api', createSocialResearchRouter({} as SocialResearchWorkspace, { port: 1234, sessionToken: 'synthetic-session' }, setup));
+  const base = 'http://127.0.0.1:1234/api/research/setup';
+  const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
+  assert.equal((await app.request(base)).status, 401);
+  for (const body of [{ acceptLicenses: false }, { acceptLicenses: true, command: 'arbitrary' }])
+    assert.equal((await app.request(base + '/install', { method: 'POST', headers, body: JSON.stringify(body) })).status, 400);
+  assert.equal(installs, 0);
+  assert.equal((await app.request(base + '/install', { method: 'POST', headers, body: '{"acceptLicenses":true}' })).status, 202);
+  assert.equal(installs, 1);
 });

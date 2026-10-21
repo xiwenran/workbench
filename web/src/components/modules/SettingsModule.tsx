@@ -24,9 +24,10 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { NativeSkillsPanel } from "../NativeSkillsPanel.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
+import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products" | "research";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
@@ -41,6 +42,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
   { id: "rongjing", name: "融景", desc: "图片服务与缓存偏好" },
   { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" },
+  { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
   { id: "products", name: "小红书商品", desc: "百度网盘、千帆与商品资料" }
 ];
 
@@ -216,6 +218,8 @@ export function SettingsModule(props: {
             />
           ) : navSection === "products" ? (
             <XiaohongshuProductSettings />
+          ) : navSection === "research" ? (
+            <ResearchEnvironmentSettings />
           ) : navSection === "rongjing" ? (
             <RongjingSettings onOpenSkills={() => setNavSection("skills")} />
           ) : navSection === "zhifa" ? (

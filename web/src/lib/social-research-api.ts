@@ -1,6 +1,8 @@
 import type { ResearchAccount, ResearchEnvironment, ResearchInput, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
 export type ResearchJobSummary = Omit<ResearchJob, 'items'> & { itemCount: number };
+export interface ResearchSetup { root: string; supported: boolean; reason: string; platform: string; arch: string; freeBytes: number; minimumFreeBytes: number; configured: boolean; termsUrl: string; windowsNotice: string;
+  progress: { status: 'idle' | 'running' | 'complete' | 'failed'; message: string; downloadedBytes?: number; totalBytes?: number } }
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/research/${url}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
@@ -12,6 +14,10 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 }
 const project = (id: string) => `projects/${encodeURIComponent(id)}/jobs`;
 export const socialResearchApi = {
+  setup: () => request<ResearchSetup>('setup'),
+  directory: (root: string, useExisting: boolean) => request<ResearchSetup>('setup/directory', { root, useExisting }),
+  installEnvironment: () => request<ResearchSetup>('setup/install', { acceptLicenses: true }),
+  installApp: (platform: NativePlatform, file: string) => request<{ state: string }>('setup/app', { platform, file }),
   accounts: (id: string) => request<ResearchAccount[]>(`projects/${encodeURIComponent(id)}/accounts`),
   addAccount: (id: string, input: { name: string; platform: NativePlatform; url: string }) =>
     request<ResearchAccount>(`projects/${encodeURIComponent(id)}/accounts`, input),

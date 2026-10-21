@@ -15,7 +15,7 @@ import { inspectProtectedPackage, readDesignatedRequirement } from "./check-prot
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export async function archiveDirectory(directory, archive) {
+export async function archiveDirectory(directory, archive, extraFiles = {}) {
   const zip = new JSZip();
   async function add(entryPath, archivePath) {
     const stat = await fs.lstat(entryPath);
@@ -31,6 +31,7 @@ export async function archiveDirectory(directory, archive) {
     } else throw new Error(`不支持归档的文件类型：${entryPath}`);
   }
   await add(directory, path.basename(directory));
+  for (const [name, contents] of Object.entries(extraFiles)) zip.file(name, contents);
   // JSZip 默认 UTF-8 编码与语言标记；UNIX 元数据保留 Mach-O 权限及框架符号链接。
   await pipeline(zip.generateNodeStream({ streamFiles: true, platform: "UNIX", compression: "DEFLATE", compressionOptions: { level: 6 } }), createWriteStream(archive, { flags: "wx" }));
 }

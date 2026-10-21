@@ -1,6 +1,10 @@
 # 原生安卓验证环境
 
-本目录保留独立安卓设备的轻量管理入口，供后续工作台接入复用。当前用于串行本机验证，尚未加入多进程启动协调、接入桌面界面或制成跨平台安装包。
+本目录为内容雷达的独立安卓适配器，已接入工作台环境设置、设备启停与有限采集。设备操作共用进程间锁；Mac 使用 fcntl，Windows 使用 msvcrt。Windows x64 的可执行路径与进程归属已适配，实际运行仍待 Windows 实机验证。
+
+环境安装由 `packages/core/src/social-research/environment.ts` 管理，界面入口为「设置 → 内容雷达」。工具下载自 Google、Adoptium、Astral 和 PyPI；使用者确认 SDK 许可后安装，组件版本与校验值锁定后重试复用。新建两台独立 AVD 并显示窗口，系统与用户数据不随工作台分享包分发。12 GiB 为最低安装空间检查，Mac 新环境需要 APFS／Mac OS 扩展；已登记的旧设备映像可继续复用。
+
+APK 通过 SDK build-tools 35 的 apksigner 验签与 aapt 包名核验后才安装，当前指纹来源是已核验的两平台官网 APK。出现官方签名轮换时随工作台代码审查更新，不开放任意信任证书。已有旧环境缺少校验工具时，已有采集不受影响；新的 APK 安装需要完整环境。
 
 ```bash
 python3 tools/social-research-android/runtime.py status

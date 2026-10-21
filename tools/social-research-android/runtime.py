@@ -6,8 +6,15 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import re
 import time
 from contextlib import contextmanager
+
+# 来自已核验官方 APK 的签名证书，轮换时随工作台版本审查更新。
+APP_SIGNATURES = {
+    "xhs": {"packages": {"com.xingin.xhs"}, "sha256": "f375f0f6af7c94c364b35cd6f6a66d64aefae66e32f935b48773c0faad04c121"},
+    "douyin": {"packages": {"com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.mobile"}, "sha256": "5182ae3b1b85337bb182cf24882449f84447ded18e296a747a9f6a0a2622512e"},
+}
 
 
 def resolve_runtime(root, platform=None):
@@ -35,20 +42,29 @@ class Runtime:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
         self.device = json.loads((self.root / "device.json").read_text())
+        self.sdk = Path(self.device.get("sdkRoot", self.root / "sdk"))
+        self.windows = os.name == "nt"
         self.env = os.environ.copy()
         self.env.update(json.loads((self.root / "runtime-env.json").read_text()))
-        self.adb = [str(self.root / "sdk/platform-tools/adb"), "-P", str(self.device["adbPort"]),
+        self.adb = [str(self.sdk / "platform-tools" / ("adb.exe" if self.windows else "adb")), "-P", str(self.device["adbPort"]),
                     "-s", self.device["serial"]]
 
     @contextmanager
     def device_lease(self):
-        import fcntl
         descriptor = os.open(self.root / "device-operation.lock",
                              os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
             try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
+                if self.windows:
+                    import msvcrt
+                    if os.fstat(descriptor).st_size == 0:
+                        os.write(descriptor, b"0")
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, PermissionError) as error:
                 raise RuntimeError("设备正被另一个任务使用，请稍后再试") from error
             yield
         finally:
@@ -59,9 +75,26 @@ class Runtime:
         if not file.exists():
             return None
         pid = int(json.loads(file.read_text())["pid"])
+        if self.windows:
+            if pid <= 0:
+                raise RuntimeError("设备进程编号无效")
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                f"Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}' | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress"],
+                capture_output=True, text=True, timeout=15)
+            if result.returncode:
+                raise RuntimeError("无法核对设备进程归属，未操作")
+            if not result.stdout.strip():
+                return None
+            process = json.loads(result.stdout)
+            executable, command = process.get("ExecutablePath"), process.get("CommandLine", "")
+            if (not executable or not Path(executable).resolve().is_relative_to((self.sdk / "emulator").resolve()) or
+                    f" -avd {self.device['name']} " not in command or
+                    f" -port {self.device['emulatorPort']} " not in command):
+                raise RuntimeError("记录中的进程属于其他程序或设备，未操作")
+            return pid
         proc = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True)
         command = proc.stdout.strip()
-        if command and Path(command).resolve().is_relative_to((self.root / "sdk/emulator").resolve()):
+        if command and Path(command).resolve().is_relative_to((self.sdk / "emulator").resolve()):
             args = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
             if (f" -avd {self.device['name']} " not in args or
                     f" -port {self.device['emulatorPort']} " not in args):
@@ -117,8 +150,11 @@ class Runtime:
                 sock.bind(("127.0.0.1", port))
         subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
         with (self.root / "emulator.log").open("a") as log:
-            child = subprocess.Popen([str(self.root / "sdk/emulator/emulator"), "-avd", self.device["name"],
-                "-port", str(self.device["emulatorPort"]), "-no-window", "-no-snapshot", "-no-boot-anim"],
+            command = [str(self.sdk / "emulator" / ("emulator.exe" if self.windows else "emulator")), "-avd", self.device["name"],
+                       "-port", str(self.device["emulatorPort"]), "-no-snapshot", "-no-boot-anim"]
+            if not self.device.get("showWindow", False):
+                command.append("-no-window")
+            child = subprocess.Popen(command,
                 env=self.env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         (self.root / "emulator-process.json").write_text(json.dumps({
             "pid": child.pid, "serial": self.device["serial"], "startedAt": time.time()
@@ -133,12 +169,65 @@ class Runtime:
         pid = self.owned_process()
         if pid is None:
             return {"state": "stopped"}
-        os.kill(pid, signal.SIGTERM)
+        # 已核对 AVD 后使用设备自己的停止入口，避免桌面宿主的进程信号权限差异。
+        ready = self.status()
+        if ready["state"] == "ready":
+            result = self.adb_run("emu", "kill")
+            if result.returncode:
+                raise RuntimeError("设备未接受停止请求，请稍后重试")
+        else:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                return {"state": "stopped"}
         for _ in range(20):
             if self.owned_process() is None:
                 return {"state": "stopped"}
             time.sleep(0.5)
         return {"state": "stopping", "pid": pid}
+
+    def package_for(self, platform):
+        package = self.device.get("appPackage", "com.xingin.xhs" if platform == "xhs" else "com.ss.android.ugc.aweme.mobile")
+        if package not in APP_SIGNATURES[platform]["packages"]:
+            raise RuntimeError("设备 App 包名与所选平台不一致")
+        return package
+
+    def verify_apk(self, file, platform):
+        tools = self.sdk / "build-tools/35.0.0"
+        signer = tools / "lib/apksigner.jar"
+        java = Path(self.env.get("JAVA_HOME", self.root / "java-home")) / "bin" / ("java.exe" if self.windows else "java")
+        if not signer.is_file() or not java.is_file():
+            raise RuntimeError("环境缺少 APK 校验工具，请在新的空目录安装完整采集环境；现有 App 采集可继续使用")
+        result = subprocess.run([str(java), "-jar", str(signer), "verify", "--print-certs", str(file)],
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        signers = re.findall(r"certificate SHA-256 digest:\s*([a-fA-F0-9]{64})", result.stdout)
+        if result.returncode or not signers or any(s.lower() != APP_SIGNATURES[platform]["sha256"] for s in signers):
+            raise RuntimeError("APK 签名与已核验的官方版本不一致，未安装；请核对来源或更新工作台签名清单")
+        manifest = subprocess.run([str(tools / ("aapt.exe" if self.windows else "aapt")), "dump", "badging", str(file)],
+                                  env=self.env, capture_output=True, text=True, timeout=30)
+        match = re.search(r"^package: name='([^']+)'", manifest.stdout)
+        if manifest.returncode or not match or match.group(1) not in APP_SIGNATURES[platform]["packages"]:
+            raise RuntimeError("APK 包名与所选平台不一致，未安装")
+        return match.group(1)
+
+    def install_app(self, apk, platform):
+        with self.device_lease():
+            if self.status()["state"] != "ready":
+                raise RuntimeError("设备尚未就绪")
+            file = Path(apk).resolve()
+            if not file.is_file() or file.suffix.lower() != ".apk":
+                raise RuntimeError("请选择官方 APK 文件")
+            package = self.verify_apk(file, platform)
+            result = subprocess.run(self.adb + ["install", "--no-streaming", "-r", str(file)], env=self.env,
+                                    capture_output=True, timeout=150)
+            if result.returncode or b"Success" not in result.stdout:
+                raise RuntimeError("App 安装未完成：" + (result.stdout + result.stderr).decode(errors="replace")[-300:])
+            verify = self.adb_run("shell", "pm", "path", package)
+            if verify.returncode or b"package:" not in verify.stdout:
+                raise RuntimeError("安装后未检测到所选平台的官方包名，请核对 APK")
+            self.device["appPackage"] = package
+            (self.root / "device.json").write_text(json.dumps(self.device, ensure_ascii=False, indent=2))
+            return {"state": "installed", "platform": platform}
 
     def capture(self):
         if self.status()["state"] != "ready":
@@ -156,12 +245,20 @@ class Runtime:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["status", "start", "stop", "capture"])
+    parser.add_argument("action", choices=["status", "start", "stop", "capture", "install-app"])
     parser.add_argument("--runtime", default=str(Path.home() / "Library/Application Support/social-research-android"))
     parser.add_argument("--platform", choices=["xhs", "douyin"])
+    parser.add_argument("--apk")
     args = parser.parse_args()
     try:
-        print(json.dumps(getattr(Runtime(resolve_runtime(args.runtime, args.platform)), args.action)(), ensure_ascii=False))
+        runtime = Runtime(resolve_runtime(args.runtime, args.platform))
+        if args.action == "install-app":
+            if not args.apk or not args.platform:
+                raise ValueError("安装 App 需要选择平台及 APK")
+            result = runtime.install_app(args.apk, args.platform)
+        else:
+            result = getattr(runtime, args.action)()
+        print(json.dumps(result, ensure_ascii=False))
     except Exception as error:
         print(json.dumps({"state": "failed", "error": str(error)}, ensure_ascii=False))
         raise SystemExit(1)

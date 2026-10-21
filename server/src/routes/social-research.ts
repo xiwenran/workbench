@@ -2,13 +2,29 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { SocialResearchWorkspace, ResearchInput } from '../../../packages/core/src/social-research/workspace.js';
 import { localSessionGuard, type LocalSessionOptions } from '../local-session.js';
+import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
 
-export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions) {
+export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager) {
   const app = new Hono();
   app.use('*', localSessionGuard(options));
   app.use('*', bodyLimit({ maxSize: 64 * 1024 }));
   app.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
   app.onError((error, c) => c.json({ error: error.message || '采集操作失败' }, 400));
+  if (environment) {
+    app.get('/research/setup', async c => c.json(await environment.status()));
+    app.post('/research/setup/:action', async c => {
+      const body = await c.req.json();
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('环境设置参数无效');
+      const action = c.req.param('action');
+      if (action === 'directory' && Object.keys(body).every(k => ['root', 'useExisting'].includes(k)) && typeof body.root === 'string' && typeof body.useExisting === 'boolean')
+        return c.json(await environment.select(body.root, body.useExisting));
+      if (action === 'install' && Object.keys(body).length === 1 && body.acceptLicenses === true)
+        return c.json(await environment.install(true), 202);
+      if (action === 'app' && Object.keys(body).length === 2 && ['xhs', 'douyin'].includes(body.platform) && typeof body.file === 'string')
+        return c.json(await environment.installApp(body.platform, body.file));
+      throw new Error('环境操作或参数无效');
+    });
+  }
   app.get('/research/environment/:platform', async c => {
     const platform = c.req.param('platform');
     if (platform !== 'xhs' && platform !== 'douyin') return c.json({ error: '平台无效' }, 400);

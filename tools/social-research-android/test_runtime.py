@@ -83,6 +83,23 @@ class RuntimeBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "其他虚拟设备"):
                 self.runtime.status()
 
+    def test_ready_device_stops_using_verified_adb_not_host_signal(self):
+        with patch.object(self.runtime, "owned_process", side_effect=[123, None]), patch.object(
+            self.runtime, "status", return_value={"state": "ready"}
+        ), patch.object(self.runtime, "adb_run", return_value=subprocess.CompletedProcess([], 0)) as adb, patch.object(module.os, "kill") as kill:
+            self.assertEqual(self.runtime.stop()["state"], "stopped")
+            adb.assert_called_once_with("emu", "kill")
+            kill.assert_not_called()
+
+    def test_windows_process_verification_rejects_other_program(self):
+        self.runtime.windows = True
+        (self.root / "emulator-process.json").write_text('{"pid":123}')
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps({"ExecutablePath": str(self.root / "other.exe"), "CommandLine": "other.exe"}))
+        with patch.object(module.subprocess, "run", return_value=result), patch.object(module.os, "kill") as kill:
+            with self.assertRaisesRegex(RuntimeError, "其他程序"):
+                self.runtime.owned_process()
+            kill.assert_not_called()
+
     def test_missing_adb_does_not_mean_running_emulator_stopped(self):
         with patch.object(module.socket, "create_connection", side_effect=ConnectionRefusedError), patch.object(
             self.runtime, "owned_process", return_value=123
@@ -96,6 +113,23 @@ class RuntimeBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "截图未成功"):
                 self.runtime.capture()
         self.assertFalse((self.root / "evidence").exists())
+
+    def test_wrong_apk_signature_is_rejected_before_install(self):
+        tools = self.root / "sdk/build-tools/35.0.0/lib"
+        tools.mkdir(parents=True); (tools / "apksigner.jar").write_bytes(b"test")
+        java = self.root / "java-home/bin/java"; java.parent.mkdir(parents=True); java.write_bytes(b"test")
+        response = subprocess.CompletedProcess([], 0, stdout="Signer #1 certificate SHA-256 digest: " + "0" * 64)
+        with patch.object(module.subprocess, "run", return_value=response) as run:
+            with self.assertRaisesRegex(RuntimeError, "签名"):
+                self.runtime.verify_apk(self.root / "test.apk", "xhs")
+            self.assertEqual(run.call_count, 1)
+
+    def test_platform_package_mapping_remains_restricted(self):
+        self.assertEqual(self.runtime.package_for("douyin"), "com.ss.android.ugc.aweme.mobile")
+        self.runtime.device["appPackage"] = "com.ss.android.ugc.aweme"
+        self.assertEqual(self.runtime.package_for("douyin"), "com.ss.android.ugc.aweme")
+        with self.assertRaisesRegex(RuntimeError, "包名"):
+            self.runtime.package_for("xhs")
 
 
 if __name__ == "__main__":

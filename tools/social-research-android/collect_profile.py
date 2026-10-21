@@ -141,7 +141,7 @@ def collect_locked(args, runtime):
     os.environ.update(runtime.env)
     import uiautomator2 as u2
     d = u2.connect(runtime.device["serial"])
-    package = "com.xingin.xhs" if args.platform == "xhs" else "com.ss.android.ugc.aweme.mobile"
+    package = runtime.package_for(args.platform)
     uri = profile_intent(args.platform, args.target)
     run_id = str(uuid.uuid4())
     directory = Path(args.output).resolve() / run_id
