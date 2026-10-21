@@ -4,6 +4,8 @@ import os from 'node:os';
 import { randomUUID, createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { constants } from 'node:fs';
+import type { RongjingWorkspace } from './rongjing-workspace.js';
 
 const exec = promisify(execFile);
 export class MobileDouyinError extends Error {}
@@ -14,7 +16,11 @@ export interface PhoneNote {
   runId?: string; title?: string; tags?: string[]; coverText?: string; music?: PhoneMusic; musicFallback?: string;
   error?: string; cleanup?: { state: 'requested' | 'completed' | 'unknown'; targets: string[] };
 }
-interface PhoneProject { notes: PhoneNote[] }
+interface PhoneProject {
+  notes: PhoneNote[];
+  sources?: Array<{ path:string; directory:boolean }>;
+  productions?: Array<{ id:string; key:string; name:string; coverPath?:string; coverSha256?:string; noteId?:string }>;
+}
 interface PhonePreferences { music: PhoneMusic[]; selectedMusicId: string }
 interface Receipt {
   status: string; images: Array<{ sha256: string }>; music_selection?: PhoneMusic;
@@ -27,6 +33,7 @@ export interface MobileDouyinOptions {
   runWorker?: (action: string, input: Record<string, unknown>, dataRoot: string) => Promise<void>;
   trash?: (targets: string[]) => Promise<void>;
   platform?: NodeJS.Platform;
+  production?: Pick<RongjingWorkspace,'listTemplates'|'uploadSource'|'uploadAsset'|'operation'|'start'|'readJob'|'resultFile'>;
 }
 const seedMusic: PhoneMusic[] = [
   { id: 'bgm-yuchuan', name: '不烧心BGM', artist: '语川', version: '剪辑版', seconds: 26 },
@@ -129,8 +136,108 @@ export class MobileDouyinWorkspaceService {
     const current = await this.current(projectId);
     return { ...(await this.preferences()),
       binding: { name: 'mobile-douyin', path: path.join(this.options.codexHome, 'skills/mobile-douyin/SKILL.md') },
+      sources: current.state.sources ?? [],
       notes: await Promise.all(current.state.notes.map(async note => ({ ...await this.live(note),
         previewUrl: `/api/mobile-douyin/notes/${note.id}/preview?projectId=${encodeURIComponent(projectId)}` }))) };
+  }
+  /** Only the actual user message and desktop attachments grant source access. */
+  async prepareInput(projectId:string,input:{text?:string;attachments?:Array<{path:string}>}) {
+    const typedPath=(input.text??'').trim().replace(/^(["'])(.*)\1$/,'$2');
+    const paths=[...(input.attachments??[]).map(file=>file.path),...(path.isAbsolute(typedPath)&&!/[\r\n]/.test(typedPath)?[typedPath]:[])];
+    if(!paths.length)return;
+    const project=await this.project(projectId);
+    const sources:Array<{path:string;directory:boolean}>=[];
+    for(const value of new Set(paths)) {
+      const file=text(value,'素材路径');
+      if(file===os.homedir()||file===path.parse(file).root||file.split(path.sep).some(part=>/^(\.git|\.ssh|\.env.*)$|credentials|secrets|\.(key|pem)$/i.test(part)))throw new MobileDouyinError('不能使用受保护的素材路径。');
+      if(await fs.realpath(file)!==file)throw new MobileDouyinError('素材必须是实际路径，不能通过链接读取。');
+      const stat=await fs.lstat(file);if(!stat.isFile()&&!stat.isDirectory())throw new MobileDouyinError('素材必须是普通文件或文件夹。');
+      sources.push({path:file,directory:stat.isDirectory()});
+    }
+    await this.serial(project.file,async()=>{
+      const current=await this.current(projectId);const known=new Map((current.state.sources??[]).map(source=>[source.path,source]));
+      for(const source of sources)known.set(source.path,source);
+      current.state.sources=[...known.values()];await writeJson(project.file,current.state);
+    });
+  }
+  private async sourcePath(projectId:string,value:unknown) {
+    const file=text(value,'素材路径');const current=await this.current(projectId);
+    const allowed=file.startsWith(current.root+path.sep)||(current.state.sources??[]).some(source=>source.path===file||source.directory&&file.startsWith(source.path+path.sep));
+    if(!allowed)throw new MobileDouyinError('请先在会话中附加素材，或将素材的完整路径单独粘贴一行。');
+    if(file.split(path.sep).some(part=>/^(\.git|\.ssh|\.env.*)$|credentials|secrets|\.(key|pem)$/i.test(part))||await fs.realpath(file)!==file)throw new MobileDouyinError('素材路径包含受保护项或链接。');
+    return file;
+  }
+  private production() {
+    if(!this.options.production)throw new MobileDouyinError('当前入口尚未接入融景制作资源。');
+    return this.options.production;
+  }
+  private async productionFiles(projectId:string,input:unknown,extensions:string[]) {
+    if(!Array.isArray(input)||!input.length||input.length>18)throw new MobileDouyinError('请提供本次素材的路径清单。');
+    const files:string[]=[];
+    for(const value of input){
+      const file=await this.sourcePath(projectId,value);const stat=await fs.lstat(file);
+      if(stat.isDirectory()) {
+        for(const entry of (await fs.readdir(file,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})))
+          if(entry.isFile()&&!entry.name.startsWith('.')&&!entry.name.startsWith('~$')&&extensions.includes(path.extname(entry.name).toLowerCase()))files.push(await this.sourcePath(projectId,path.join(file,entry.name)));
+      }else if(stat.isFile()&&extensions.includes(path.extname(file).toLowerCase()))files.push(file);
+      else throw new MobileDouyinError('素材格式不适用于本次制作。');
+    }
+    if(!files.length||files.length>500||new Set(files).size!==files.length)throw new MobileDouyinError('素材清单为空、重复或超过单批上限。');
+    return files;
+  }
+  async makeNote(projectId:string,input:unknown,office=false) {
+    const data=object(input),production=this.production();
+    const files=await this.productionFiles(projectId,data.sourcePaths,office?['.pptx','.docx']:['.png','.jpg','.jpeg']);
+    const name=text(data.name,'笔记名称',100);
+    const coverPath=office?undefined:await this.sourcePath(projectId,data.coverPath);
+    const cover=coverPath?await imageFile(coverPath):undefined;
+    if(!office&&files.length>17)throw new MobileDouyinError('一套笔记最多17张内页，加1张封面。');
+    const templateKey=office?undefined:text(data.templateKey,'实拍模板',300);
+    const maxPages=office?(data.maxPages??17):undefined;
+    if(office&&(!Number.isSafeInteger(maxPages)||Number(maxPages)<1||Number(maxPages)>17))throw new MobileDouyinError('每份资料本次最多导出17张内页。');
+    const fingerprints=[];
+    for(const file of files){const stat=await fs.stat(file);if(!stat.size||stat.size>200*1024*1024)throw new MobileDouyinError('素材为空或超过200 MB。');fingerprints.push(createHash('sha256').update(await fs.readFile(file)).digest('hex'));}
+    const key=createHash('sha256').update(JSON.stringify({files,fingerprints,name,coverPath,coverSha256:cover?.sha256,templateKey,maxPages})).digest('hex');
+    const project=await this.project(projectId);
+    return this.serial('production:'+project.file,async()=>{
+      const previous=(await this.current(projectId)).state.productions?.find(job=>job.key===key);
+      if(previous)return this.productionStatus(projectId,previous.id);
+      let job;
+      if(office){
+        const types=new Set(files.map(file=>path.extname(file).toLowerCase()));if(types.size!==1)throw new MobileDouyinError('PPT和Word请分别导出。');
+        const assetIds=[];
+        for(const file of files){const bytes=await fs.readFile(file);const asset=await production.uploadAsset(projectId,new Blob([new Uint8Array(bytes)]).stream(),'office',path.basename(file));assetIds.push(asset.assetId);}
+        job=await production.operation(projectId,{kind:'office',assetIds,documentType:types.has('.pptx')?'ppt':'word',maxPages:Number(maxPages),backend:'auto'});
+      }else{
+        const sources=[];
+        for(const file of files){await imageFile(file);const bytes=await fs.readFile(file);const type=path.extname(file).toLowerCase()==='.png'?'png':'jpeg';const uploaded=await production.uploadSource(projectId,`data:image/${type};base64,${bytes.toString('base64')}`);sources.push({sourceId:uploaded.sourceId});}
+        job=await production.start(projectId,{groups:[{id:'note',name,sources,templateKeys:[templateKey!]}],format:'JPEG',fit:'contain',maxWidth:1920,realismEnabled:true,realismStrength:70});
+      }
+      await this.serial(project.file,async()=>{const current=await this.current(projectId);current.state.productions??=[];current.state.productions.push({id:job.id,key,name,...(cover?{coverPath:cover.path,coverSha256:cover.sha256}:{})});await writeJson(project.file,current.state);});
+      return {jobId:job.id,status:job.status,kind:office?'office':'note'};
+    });
+  }
+  async productionStatus(projectId:string,id:string) {
+    const current=await this.current(projectId);const entry=current.state.productions?.find(job=>job.id===id);
+    if(!entry)throw new MobileDouyinError('本项目没有这次制作任务。');
+    if(entry.noteId)return {jobId:id,status:'completed',note:await this.live((await this.note(projectId,entry.noteId)).note)};
+    const production=this.production(),job=await production.readJob(projectId,id);
+    if(job.status!=='completed')return {jobId:id,status:job.status,completed:job.completed,total:job.total,error:job.error};
+    const imagePaths=[];
+    for(let index=0;index<job.results.length;index++)imagePaths.push(await production.resultFile(projectId,id,index));
+    if(!imagePaths.length)throw new MobileDouyinError('制作任务没有可交接的图片成品。');
+    if(!entry.coverPath)return {jobId:id,status:job.status,imagePaths};
+    const cover=await imageFile(await this.sourcePath(projectId,entry.coverPath));
+    if(cover.sha256!==entry.coverSha256)throw new MobileDouyinError('源封面已变化，请保留原素材后重新确认。');
+    const directory=path.dirname(imagePaths[0]!);
+    if(!(directory===current.root||directory.startsWith(current.root+path.sep))||await fs.realpath(directory)!==directory)throw new MobileDouyinError('制作成品目录不属于本项目。');
+    const coverCopy=path.join(directory,`mobile-note-cover-${createHash('sha256').update(id).digest('hex')}${cover.extension}`);
+    try { await fs.copyFile(cover.path,coverCopy,constants.COPYFILE_EXCL); }
+    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+    if((await imageFile(coverCopy)).sha256!==cover.sha256)throw new MobileDouyinError('制作封面副本与原图不一致，请保留文件后检查。');
+    const note=await this.addNote(projectId,{name:entry.name,imagePaths:[coverCopy,...imagePaths]});
+    await this.serial(current.file,async()=>{const latest=await this.current(projectId);const production=latest.state.productions?.find(job=>job.id===id);if(!production)throw new MobileDouyinError('制作记录已变化。');production.noteId=note.id;await writeJson(current.file,latest.state);});
+    return {jobId:id,status:job.status,imagePaths,note};
   }
   async addNote(projectId: string, input: unknown, fromPicker=false) {
     const project = await this.project(projectId);
@@ -141,7 +248,7 @@ export class MobileDouyinWorkspaceService {
       if (data.sourceDirectory) {
         sourceDirectory = text(data.sourceDirectory, '资料目录');
         if (!path.isAbsolute(sourceDirectory) || sourceDirectory === os.homedir() || sourceDirectory === path.parse(sourceDirectory).root || await fs.realpath(sourceDirectory) !== sourceDirectory) throw new MobileDouyinError('请选择实际的独立笔记目录。');
-        if(!fromPicker&&!sourceDirectory.startsWith(project.root+path.sep))throw new MobileDouyinError('请先通过左栏添加笔记，选择并登记这个项目外的目录。');
+        if(!fromPicker)await this.sourcePath(projectId,sourceDirectory);
         const entries = await fs.readdir(sourceDirectory);
         files = entries.filter(name => /^\d+\.(png|jpe?g)$/i.test(name)).sort((a,b) => Number(path.parse(a).name)-Number(path.parse(b).name)).map(name => path.join(sourceDirectory!, name));
         if (files.some((file,index) => Number(path.parse(file).name) !== index)) throw new MobileDouyinError('封面从 0 开始，图片需要连续编号。');
@@ -149,7 +256,7 @@ export class MobileDouyinWorkspaceService {
       } else {
         if (!Array.isArray(data.imagePaths) || data.imagePaths.some(value => typeof value !== 'string')) throw new MobileDouyinError('成品图片清单无效。');
         files = data.imagePaths as string[];
-        if (files.some(file => !path.resolve(file).startsWith(project.root + path.sep))) throw new MobileDouyinError('成品图片必须属于当前项目。');
+        if(!fromPicker)for(const file of files)await this.sourcePath(projectId,file);
       }
       if (files.length < 1 || files.length > 18 || new Set(files).size !== files.length) throw new MobileDouyinError('每篇需要 1 至 18 张不重复图片，第一张为封面。');
       const images = await Promise.all(files.map(imageFile));
@@ -319,7 +426,12 @@ export class MobileDouyinWorkspaceService {
   async execute(projectId: string,operation: string,input: unknown):Promise<unknown> {
     const args=object(input);
     switch(operation) {
+      case 'prepare_input':return this.prepareInput(projectId,args as {text?:string;attachments?:Array<{path:string}>});
       case 'workspace':return this.workspace(projectId);
+      case 'production_templates':return this.production().listTemplates();
+      case 'export_material':return this.makeNote(projectId,args,true);
+      case 'compose_note':return this.makeNote(projectId,args);
+      case 'production_status':return this.productionStatus(projectId,text(args.jobId,'制作任务',100));
       case 'add_note':return this.addNote(projectId,args);
       case 'start':return this.start(projectId,args);
       case 'status':return this.live((await this.note(projectId,text(args.noteId,'笔记',100))).note);

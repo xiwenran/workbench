@@ -107,12 +107,13 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, attachmentLimit = 16 }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   pinnedSkill?: { name: string; path?: string };
   insertTextRequest?: { requestId: string; text: string } | null;
   composerPlaceholder?: string;
+  attachmentLimit?: 16 | 18;
   workflow?: ConversationWorkflow;
   active?: boolean;
   openThreadRequest?: { requestId: string; threadId: string; cwd: string } | null;
@@ -944,7 +945,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const current = attachmentsRef.current;
     const known = new Set(current.map((file) => file.path));
     const additions = files.filter((file) => { if (known.has(file.path)) return false; known.add(file.path); return true; });
-    if (current.length + additions.length > 16) { setError("一条消息最多可附加 16 个文件。"); return false; }
+    if (current.length + additions.length > attachmentLimit) { setError(`一条消息最多可附加 ${attachmentLimit} 个文件。`); return false; }
     const next = [...current, ...additions];
     attachmentsRef.current = next;
     setAttachments(next);
@@ -969,9 +970,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const files = pastedFiles(event.clipboardData);
     if (!files.length) return;
     event.preventDefault();
+    await attachIncomingFiles(files);
+  }
+  async function attachIncomingFiles(files: File[]) {
     if (preparation) { setError("只读准备会话请通过原资料入口选择内容。"); return; }
     if (pasteBusyRef.current) { setError("请等待上一批粘贴附件完成。"); return; }
-    if (attachmentsRef.current.length + files.length > 16) { setError("一条消息最多可附加 16 个文件。"); return; }
+    if (attachmentsRef.current.length + files.length > attachmentLimit) { setError(`一条消息最多可附加 ${attachmentLimit} 个文件。`); return; }
     const bridge = getNativeBridge();
     if (!bridge?.clipboardFilePath || !bridge.saveClipboardFile) { setError("当前入口无法粘贴文件或图片，请使用桌面版的「文件和图片」入口。"); return; }
     const epoch = threadEpoch.current, owner = currentDraftKey.current;
@@ -1190,7 +1194,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function showFile(path:string){if(!threadId)return;const request=++previewRequest.current;setManageOpen(false);setSubtaskView(null);setFilePreview({path,loading:true});setPreviewOpen(true);try{const response=await fetch(`/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}`);if(!response.ok)throw new Error('文件无法预览，请确认它属于当前项目、不是受保护文件，且不超过 512 KB。');const value=await response.json() as {content:string;truncated:boolean};if(typeof value.content!=='string'||value.truncated)throw new Error('文件未完整读取，请在本机查看。');if(request===previewRequest.current)setFilePreview({path,content:value.content});}catch(cause){if(request===previewRequest.current)setFilePreview({path,error:conversationError(cause)});}}
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>
     {!embedded && nav}
-    <section ref={mainRef} style={{ "--conversation-panel-width": `${visiblePanelWidth}px` } as CSSProperties} className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}${mainWidth >= 840 ? " conversation__main--split" : ""}`}>
+    <section ref={mainRef} style={{ "--conversation-panel-width": `${visiblePanelWidth}px` } as CSSProperties} className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}${mainWidth >= 840 ? " conversation__main--split" : ""}`}
+      onDragOver={event=>{if(Array.from(event.dataTransfer.types).includes('Files'))event.preventDefault();}}
+      onDrop={event=>{const files=pastedFiles(event.dataTransfer);if(!files.length)return;event.preventDefault();void attachIncomingFiles(files);}}>
 <header className={`conversation__header${threadId ? "" : " conversation__header--new"}`} onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : "开始创作"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button></header>
       {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} trigger={conversationMenu.trigger} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }

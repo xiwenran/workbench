@@ -56,7 +56,7 @@ test('不接受额外文件、缺号图片、链接或跨项目成品',async t=>
   await assert.rejects(f.service.start('p',f.input),/其他文件/);assert.equal(f.workerCalls(),0);
   const folder=path.join(f.root,'project/缺号');await fs.mkdir(folder);await fs.writeFile(path.join(folder,'1.png'),png);
   await assert.rejects(f.service.addNote('p',{sourceDirectory:folder}),/连续编号/);
-  await assert.rejects(f.service.addNote('p',{imagePaths:[path.join(f.root,'outside.png')]}),/当前项目/);
+  await assert.rejects(f.service.addNote('p',{imagePaths:[path.join(f.root,'outside.png')]}),/附加素材/);
   const link=path.join(f.root,'project/link.png');await fs.symlink(path.join(f.source,'0.png'),link);
   await assert.rejects(f.service.addNote('p',{imagePaths:[link]}),/链接/);
 });
@@ -126,4 +126,46 @@ test('AppleDouble随图片移动，不再次提交附属文件，仍检查其原
   const result=await f.service.approve('p',{noteId:f.note.id,visualConfirmed:true,screenshotSha256:review.screenshotSha256});
   assert.equal(result.status,'completed');assert.deepEqual(actual,f.note.images.map(image=>image.path));
   assert.deepEqual(await fs.readdir(f.source),[]);
+});
+test('会话附件与独立路径行只授权当前项目的明确素材',async t=>{
+  const f=await fixture(t);const outside=path.join(f.root,'本地素材');await fs.mkdir(outside);
+  const cover=path.join(outside,'封面.png'),other=path.join(f.root,'其他.png');await fs.writeFile(cover,png);await fs.writeFile(other,png);
+  await assert.rejects(f.service.addNote('p',{imagePaths:[cover]}),/附加素材/);
+  await f.service.prepareInput('p',{attachments:[{path:cover}]});
+  assert.equal((await f.service.addNote('p',{imagePaths:[cover]})).images.length,1);
+  await assert.rejects(f.service.addNote('p',{imagePaths:[other]}),/附加素材/);
+  await f.service.prepareInput('p',{text:JSON.stringify(other)});
+  assert.equal((await f.service.addNote('p',{imagePaths:[other]})).images.length,1);
+  const link=path.join(f.root,'链接.png');await fs.symlink(other,link);
+  await assert.rejects(f.service.prepareInput('p',{attachments:[{path:link}]}),/链接/);
+  await assert.rejects(f.service.prepareInput('p',{text:os.homedir()}),/受保护/);
+});
+test('内置融景完成后才加入本次笔记，重复查询不重复制作或登记',async t=>{
+  let starts=0,done=false;let project='';
+  const f=await fixture(t,{production:{
+    listTemplates:async()=>({available:true,templates:[],capabilities:{} as any}),
+    uploadSource:async()=>({sourceId:'source',width:1,height:1,previewUrl:''}),
+    uploadAsset:async()=>{throw new Error('本用例不导出Office');},operation:async()=>{throw new Error('本用例不导出Office');},
+    start:async()=>{starts++;return {id:'job-one',projectId:'p',status:'running',total:1,completed:0,results:[]};},
+    readJob:async()=>({id:'job-one',projectId:'p',status:done?'completed':'running',total:1,completed:done?1:0,results:done?[{id:'image',groupId:'note',templateKey:'模板',artifactId:'artifact',imagePath:'成品.png',previewUrl:''}]:[]}),
+    resultFile:async()=>path.join(project,'成品.png')
+  }});project=path.join(f.root,'project');await fs.writeFile(path.join(project,'成品.png'),png);
+  const input={name:'新实拍笔记',sourcePaths:[path.join(f.source,'1.png')],coverPath:path.join(f.source,'0.png'),templateKey:'模板'};
+  const before=(await f.service.workspace('p')).notes.length;
+  await f.service.makeNote('p',input);await f.service.makeNote('p',input);assert.equal(starts,1);
+  assert.equal((await f.service.workspace('p')).notes.length,before);
+  done=true;const result=await f.service.productionStatus('p','job-one');assert.equal(result.note?.images.length,2);
+  await f.service.productionStatus('p','job-one');assert.equal((await f.service.workspace('p')).notes.length,before+1);
+  assert.equal(f.workerCalls(),0);assert.equal(f.trashCalls(),0);
+  await assert.rejects(f.service.productionStatus('p','other-project-job'),/本项目/);
+  await f.service.start('p',{...f.input,noteId:result.note!.id});await settled(f.service,result.note!.id);
+  const review=await f.service.review('p',result.note!.id);
+  await f.service.approve('p',{noteId:result.note!.id,visualConfirmed:true,screenshotSha256:review.screenshotSha256});
+  await fs.access(input.coverPath);await fs.access(path.join(f.source,'1.png'));
+  assert.equal((await f.service.productionStatus('p','job-one')).note?.status,'completed');
+});
+test('制作缺少内置资源或素材范围时明确停止',async t=>{
+  const f=await fixture(t);await assert.rejects(f.service.makeNote('p',{}),/融景制作资源/);
+  await assert.rejects(f.service.execute('p','add_note',{imagePaths:[path.join(f.root,'未附加.png')]}),/附加素材/);
+  assert.equal(f.workerCalls(),0);
 });

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BootstrapState, WorkspaceDirectory } from '../../shared/contracts.js';
 import { mobileDouyinApi, type PhoneNote, type PhoneWorkspace } from '../../lib/mobile-douyin-api.js';
-import { getWorkbenchApi } from '../../lib/workbench-api.js';
 import { WorkbenchModal } from '../WorkbenchModal.js';
 import { ConversationModule } from './ConversationModule.js';
 
@@ -40,13 +39,6 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
       setInsert({requestId:crypto.randomUUID(),text:phoneNoteDraft(note)});setRevision(value=>value+1);onIncomingConsumed?.();
     }).catch(reason=>{consumed.current.delete(incoming.requestId);setError(reason instanceof Error?reason.message:String(reason));}).finally(()=>setBusy(false));
   },[incoming?.requestId,project?.id,active,revision]);
-  async function addDirectory(){
-    if(!project)return;setBusy(true);setError('');
-    try{const picked=await getWorkbenchApi().pickProjectDirectory();if(!picked)return;
-      const note=await mobileDouyinApi.add(project.id,{sourceDirectory:picked.path});
-      setInsert({requestId:crypto.randomUUID(),text:phoneNoteDraft(note)});setRevision(value=>value+1);
-    }catch(reason){setError(reason instanceof Error?reason.message:String(reason));}finally{setBusy(false);}
-  }
   async function selectMusic(selectedMusicId:string){
     setBusy(true);try{const value=await mobileDouyinApi.music({selectedMusicId});setWorkspace(current=>current?{...current,value:{...current.value,...value}}:current);setError('');}
     catch(reason){setError(reason instanceof Error?reason.message:String(reason));}finally{setBusy(false);}
@@ -63,8 +55,8 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
           <span className="mobile-douyin__music-icon" aria-hidden="true">♪</span><span><strong>{music.name}</strong><small>{[music.artist,music.version,music.seconds?`${music.seconds}秒`:null].filter(Boolean).join(' · ')||'未指定作者与版本'}</small></span><span className="mobile-douyin__selected" aria-hidden="true">{data.selectedMusicId===music.id?'✓':''}</span>
         </button>)}</div>
       </section>
-      <section className="mobile-douyin__notes" aria-labelledby="phone-notes-heading"><div className="mobile-douyin__section-heading"><h2 id="phone-notes-heading">本次笔记</h2><button type="button" disabled={!project||busy} onClick={()=>void addDirectory()}>添加</button></div>
-        {!data?.notes.length&&<p className="mobile-douyin__muted">添加一套图片，或从历史记录选择成品。</p>}
+      <section className="mobile-douyin__notes" aria-labelledby="phone-notes-heading"><div className="mobile-douyin__section-heading"><h2 id="phone-notes-heading">本次笔记</h2></div>
+        {!data?.notes.length&&<p className="mobile-douyin__muted">在右侧拖入或粘贴素材，也可描述要求制作笔记。成品会显示在这里。</p>}
         {data?.notes.map(note=><button className="mobile-douyin__note" key={note.id} type="button" onClick={()=>setInsert({requestId:crypto.randomUUID(),text:note.runId?`请读取本次笔记 ${note.id} 的状态，沿用原任务处理，不重复传图、找歌或保存。`:phoneNoteDraft(note)})}>
           <img src={note.previewUrl} alt=""/><span><strong>{note.name}</strong><small>{note.images.length}张 · {statusLabels[note.status]??'处理中'}</small>{note.actualMusic&&<small>{note.actualMusic.name}{note.actualMusic.seconds?` · ${note.actualMusic.seconds}秒`:''}</small>}{note.error&&<small className="mobile-douyin__error">{note.error}</small>}</span>
         </button>)}
@@ -74,7 +66,7 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
     <main className="mobile-douyin__main">
       {error&&<p className="mobile-douyin__notice" role="alert">{error}<button type="button" onClick={()=>setRevision(value=>value+1)}>重试</button></p>}
       {!project&&<p className="mobile-douyin__notice">请先选择工作台项目。</p>}
-      {project&&data&&<ConversationModule key={project.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={project.id} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={data.binding} insertTextRequest={insert} composerPlaceholder="添加笔记，告诉我标题和话题要求；我会存入当前手机的抖音草稿…" onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory}/>}
+      {project&&data&&<ConversationModule key={project.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={project.id} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={data.binding} insertTextRequest={insert} attachmentLimit={18} composerPlaceholder="拖入或粘贴素材，或描述笔记制作要求；成品会加入本次笔记…" onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory}/>}
       {project&&!data&&!error&&<p className="mobile-douyin__notice">正在读取本次笔记…</p>}
     </main>
     {musicDialog&&<WorkbenchModal label="添加常用音乐" compact onClose={()=>{if(!busy)setMusicDialog(false);}}><form className="mobile-douyin__music-form" onSubmit={event=>{event.preventDefault();void addMusic();}}>

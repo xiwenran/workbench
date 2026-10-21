@@ -33,6 +33,7 @@ test('中栏只保留音乐与笔记，成品进入未发送草稿，发送默�
   try{
     await act(async()=>root.render(<MobileDouyinModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={()=>{}} incoming={{requestId:'handoff',projectId:'p',name:'成品课题',imagePaths:['/project/0.png']}}/>));
     assert.match(host.textContent!,/常用音乐/);assert.match(host.textContent!,/本次笔记/);
+    assert.equal([...host.querySelectorAll('.mobile-douyin__notes button')].filter(button=>button.textContent==='添加').length,0);
     assert.doesNotMatch(host.querySelector('aside')!.textContent!,/手机与账号|目标抖音账号|当前设备|连接状态|移到指定文件夹/);
     assert.equal(host.querySelectorAll('.conversation__composer').length,1);assert.equal(host.querySelector('.conversation__nav'),null);
     assert.match((host.querySelector('textarea') as HTMLTextAreaElement).value,/note-one/);

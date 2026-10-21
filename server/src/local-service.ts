@@ -203,7 +203,8 @@ export async function startLocalService(options: LocalServiceOptions) {
     appDataDir:options.appDataDir,
     codexHome:options.managedCodex?.codexHome??path.join(options.appDataDir,'codex'),
     resourceRoot:options.managedCodex?path.join(options.managedCodex.resourceRoot,'mobile-douyin'):fileURLToPath(new URL('../../resources/mobile-douyin/',import.meta.url)),
-    projectRoot:async id=>(await svc.getProject(id)).path
+    projectRoot:async id=>(await svc.getProject(id)).path,
+    production:svc.rongjingWorkspace
   });
   const productWorkspace = new XiaohongshuProductWorkspaceService({
     appDataDir: options.appDataDir,

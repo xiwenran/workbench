@@ -877,3 +877,36 @@ test('做图空白聊天可切换 WorkBuddy 并发送，已有会话仍锁定服
   assert.equal(document.querySelector<HTMLButtonElement>('[data-value="openai:openai-model"]')!.disabled,true);
  }finally{await act(async()=>root.unmount());}
 });
+
+test('拖入文件夹和图片与粘贴共用附件通道，保留草稿且不自动发送',async context=>{
+  const {window}=parseHTML('<html><body></body></html>');window.document.oninput=null;
+  Object.defineProperty(window,'location',{configurable:true,value:{protocol:'http:',hostname:'127.0.0.1',port:'5274'}});
+  Object.defineProperty(window,'top',{configurable:true,value:window});
+  Object.defineProperty(window,'tuyanDesktop',{configurable:true,value:{clipboardFilePath:(file:File)=>'/project/'+file.name,saveClipboardFile:async()=>{throw new Error('已有本机路径，不写副本');}}});
+  const values=new Map<string,string>();Object.defineProperty(window,'localStorage',{value:{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)}});
+  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLInputElement:window.HTMLInputElement,HTMLTextAreaElement:window.HTMLTextAreaElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});
+  context.mock.method(conversationApi,'preferences',async()=>({pinnedThreads:[],collapsedCwds:[]}));context.mock.method(conversationApi,'savePreferences',async value=>value);
+  context.mock.method(conversationApi,'clientState',async()=>({'new:/project':{draft:'保留这段制作要求',attachments:[]}}));context.mock.method(conversationApi,'saveClientState',async()=>({}));
+  context.mock.method(conversationApi,'list',async()=>({threads:[],nextCursor:null}));context.mock.method(conversationApi,'events',()=>()=>{});
+  context.mock.method(conversationApi,'skills',async cwd=>({cwd,skills:[],errors:[]}));
+  const send=context.mock.method(conversationApi,'send',async()=>{throw new Error('不能自动发送');});
+  const {createRoot}=await import('react-dom/client');const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  const bootstrap={settings:{projectRoot:'/project'},projects:[{id:'p',path:'/project',name:'项目',status:'available'}]} as unknown as BootstrapState;
+  function transfer(type:'drop'|'paste',files:File[]){
+    const event=new window.Event(type,{bubbles:true,cancelable:true});Object.defineProperty(event,type==='drop'?'dataTransfer':'clipboardData',{value:{files,items:[],types:['Files']}});
+    (type==='drop'?host.querySelector('.conversation__main'):host.querySelector('textarea'))!.dispatchEvent(event);
+  }
+  try{
+    await act(async()=>root.render(<ConversationModule bootstrap={bootstrap} selectedProjectId="p" embedded attachmentLimit={18}/>));
+    await act(async()=>transfer('drop',[new File([],'素材文件夹'),new File(['image'],'封面.png',{type:'image/png'})]));
+    assert.equal(host.querySelectorAll('.conversation__skill-chip').length,2);
+    assert.equal((host.querySelector('textarea') as HTMLTextAreaElement).value,'保留这段制作要求');
+    await act(async()=>transfer('paste',Array.from({length:16},(_,i)=>new File(['image'],`${i}.png`,{type:'image/png'}))));
+    assert.equal(host.querySelectorAll('.conversation__skill-chip').length,18);
+    await act(async()=>transfer('drop',[new File(['image'],'超出.png',{type:'image/png'})]));
+    assert.match(host.textContent!,/最多可附加 18/);assert.equal(host.querySelectorAll('.conversation__skill-chip').length,18);assert.equal(send.mock.callCount(),0);
+    await act(async()=>root.render(<ConversationModule key="regular" bootstrap={bootstrap} selectedProjectId="p" embedded/>));
+    await act(async()=>transfer('drop',Array.from({length:17},(_,i)=>new File(['image'],`regular-${i}.png`,{type:'image/png'}))));
+    assert.match(host.textContent!,/最多可附加 16/);assert.equal(host.querySelectorAll('.conversation__skill-chip').length,0);
+  }finally{await act(async()=>root.unmount());}
+});

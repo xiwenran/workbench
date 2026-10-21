@@ -286,12 +286,12 @@ const KNOWLEDGE_TOOL_SPECS: DynamicToolSpec[] = [
   } }
 ];
 const EMPTY_ARGS = { type: "object", properties: {}, additionalProperties: false };
-const MOBILE_DOUYIN_OPERATIONS = ['workspace','add_note','start','status','resume','review','approve_visual'] as const;
+const MOBILE_DOUYIN_OPERATIONS = ['workspace','add_note','production_templates','export_material','compose_note','production_status','start','status','resume','review','approve_visual'] as const;
 const MOBILE_DOUYIN_TOOL_SPEC: DynamicToolSpec = {
   type:'function',name:'tuyan_mobile_douyin',
   description:'当前项目的手机抖音存草稿工具。只操作用户登记的本次图片和唯一手机；用户要求存草稿后才能start。已保存只回查。review提供重开截图，实际查看封面和音乐后才能approve_visual，批准后统一将本次原图移入废纸篓。其他版本及证据保留。不公开发布，不执行任意命令。项目范围来自实际会话，不能覆盖。',
   inputSchema:{type:'object',additionalProperties:false,required:['operation','arguments'],properties:{
-    operation:{type:'string',enum:MOBILE_DOUYIN_OPERATIONS},arguments:{type:'object',description:'操作参数；start需要noteId、title、tags（5个不同话题）、coverText，可选music；其他操作使用noteId。approve_visual另需screenshotSha256和visualConfirmed:true。'}
+    operation:{type:'string',enum:MOBILE_DOUYIN_OPERATIONS},arguments:{type:'object',description:'start: noteId,title,tags(5项),coverText,可选music；add_note: sourceDirectory或imagePaths；export_material: name,sourcePaths,maxPages(最多17)；compose_note: name,sourcePaths(内页),coverPath,templateKey；production_status: jobId；approve_visual: noteId,screenshotSha256,visualConfirmed:true。制作不操作手机。'}
   }}
 };
 const PRODUCT_OPERATIONS = ["workspace", "create_batch", "save_template", "netdisk_upload", "mcp_call", "check_connection"] as const;
@@ -1781,8 +1781,11 @@ export class ConversationService {
         throw new Error("只读准备会话不能切换原流程 Skill");
       }
       const skills = preparation ? [{ name: preparation.rule.name, path: preparation.rule.path }] : input.skillPaths ?? [];
+      if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
+      const mobileSkill=skills.some(skill=>skill?.name==='mobile-douyin');
       const attachments = input.attachments ?? [];
-      if (!Array.isArray(attachments) || attachments.length > 16) throw new Error("附件列表格式无效或超过 16 项");
+      const attachmentLimit=mobileSkill?18:16;
+      if (!Array.isArray(attachments) || attachments.length > attachmentLimit) throw new Error(`附件列表格式无效或超过 ${attachmentLimit} 项`);
       if (preparation && attachments.length) throw new Error("只读准备会话请通过原资料入口选择内容");
       for (const attachment of attachments) {
         if (!attachment || !["localImage", "mention"].includes(attachment.type) || typeof attachment.name !== "string" || !attachment.name.trim() ||
@@ -1797,7 +1800,6 @@ export class ConversationService {
       }
       const nativeInput = [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
         ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
-      if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
       if (skills.length && !preparation) {
         const cwd = current.thread.cwd;
         if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("无法确认会话工作目录，拒绝附加 Skill");
@@ -1815,6 +1817,10 @@ export class ConversationService {
           selected.add(key);
           selectedNames.add(skill.name);
         }
+      }
+      if(mobileSkill&&!preparation){
+        if(!this.options.mobileDouyin||!preparationLink||typeof current.thread.cwd!=='string'||await fs.realpath(current.thread.cwd)!==await fs.realpath(preparationLink.cwd))throw new Error('手机抖音素材缺少有效的项目绑定。');
+        await this.options.mobileDouyin.execute(current.thread.cwd,'prepare_input',{text:input.text,attachments});
       }
       if (!this.#loadedThreads.has(threadId) || (preparation && !isNewIdleThread)) {
         await this.#loadLinks();
