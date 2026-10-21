@@ -4,6 +4,7 @@
 .research-nav__items { display:grid; gap:5px; }
 .research-nav__items button { background:transparent; text-align:left; padding:10px 14px; border:0; border-radius:var(--t-radius-sm); color:var(--t-text-secondary); }
 .research-nav__items button.is-active { background:var(--t-accent); color:var(--t-text-on-accent); }
+.research-nav__items button.is-active:hover:not(:disabled) { background-color:var(--t-accent-hover); color:var(--t-text-on-accent); }
 .research-project { margin:auto 0 0; padding:8px 4px 0; border-top:1px solid var(--t-line-hairline); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--t-font-12); color:var(--t-text-secondary); }
 .research-nav__note { font-size:var(--t-font-12); color:var(--t-text-secondary); line-height:1.6; margin:0; }
 .research-nav__note { border-top:1px solid var(--t-line-hairline); padding-top:14px; }
@@ -67,6 +68,14 @@
 .research-device .research-error { margin:0; }
 .nav-rail .module-icon--research { color:var(--t-accent-on); background:var(--t-accent); }
 .research-form .primary-button { min-height:36px; }
+.research-video-list { list-style:none; margin:16px 0; padding:0; }
+.research-video-list li { padding:14px 0; border-bottom:1px solid var(--t-line-hairline); }
+.research-video-list li > div { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.research-video-list li > div > span,.research-video-list p { font-size:var(--t-font-12); color:var(--t-text-secondary); }
+.research-video-list p { margin:8px 0 0; }
+.research-video-list a { color:var(--t-accent-text); }
+.research-download-files { margin-top:8px; font-size:var(--t-font-12); color:var(--t-text-secondary); }
+.research-download-files summary { cursor:pointer; }
 .research-module .primary-button:disabled { background:var(--t-bg-sunken); color:var(--t-text-secondary); box-shadow:none; }
 .research-account-list article > div { min-width:0; overflow-wrap:anywhere; }
 @media(max-width:1100px) { .research-module { grid-template-columns:175px minmax(0,1fr); } .research-workspace { grid-template-columns:1fr; padding:16px; gap:16px; } }

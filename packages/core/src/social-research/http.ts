@@ -36,18 +36,21 @@ export function publicUrl(input: string): URL {
 
 export interface HttpDocument { url: string; body: string; contentType: string }
 
+export async function resolvePublicAddress(url: URL) {
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await Promise.race([
+    lookup(host, { all: true }),
+    new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('域名解析超时')), 10_000); timer.unref(); })
+  ]);
+  if (!addresses.length || addresses.some(a => !isPublicAddress(a.address))) throw new Error('目标域名包含非公网地址');
+  return addresses[0]!;
+}
+
 /** DNS 解析结果校验后固定到连接，重定向逐跳重新检查；无 Cookie、无自动重试。 */
 export async function readPublic(input: string): Promise<HttpDocument> {
   let url = publicUrl(input);
   for (let hop = 0; hop <= 4; hop++) {
-    const host = url.hostname.replace(/^\[|\]$/g, '');
-    const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] :
-      await Promise.race([
-        lookup(host, { all: true }),
-        new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('域名解析超时')), 10_000); timer.unref(); })
-      ]);
-    if (!addresses.length || addresses.some(a => !isPublicAddress(a.address))) throw new Error('目标域名包含非公网地址');
-    const address = addresses[0]!;
+    const address = await resolvePublicAddress(url);
     const response = await new Promise<{ status: number; location?: string; body: string; contentType: string }>((resolve, reject) => {
       const request = (url.protocol === 'https:' ? https : http).get(url, {
         agent: false,
