@@ -14,6 +14,7 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 }
 const project = (id: string) => `projects/${encodeURIComponent(id)}/jobs`;
 export const socialResearchApi = {
+  downloadUrl: (id: string, jobId: string, index: number, fileIndex: number) => `/api/research/${project(id)}/${encodeURIComponent(jobId)}/downloads/${index}/files/${fileIndex}`,
   setup: () => request<ResearchSetup>('setup'),
   directory: (root: string, useExisting: boolean) => request<ResearchSetup>('setup/directory', { root, useExisting }),
   installEnvironment: () => request<ResearchSetup>('setup/install', { acceptLicenses: true }),

@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { SocialResearchWorkspace, ResearchInput } from '../../../packages/core/src/social-research/workspace.js';
 import { localSessionGuard, type LocalSessionOptions } from '../local-session.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
+import { Readable } from 'node:stream';
 
 export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager) {
   const app = new Hono();
@@ -53,6 +54,14 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
   });
   app.get('/research/projects/:projectId/jobs/:id', async c =>
     c.json(await service.get(c.req.param('projectId'), c.req.param('id'))));
+  app.get('/research/projects/:projectId/jobs/:id/downloads/:index/files/:fileIndex', async c => {
+    if (!/^\d{1,2}$/.test(c.req.param('index')) || !/^\d{1,2}$/.test(c.req.param('fileIndex'))) throw new Error('文件编号无效');
+    const file = await service.downloadFile(c.req.param('projectId'), c.req.param('id'), Number(c.req.param('index')), Number(c.req.param('fileIndex')));
+    return new Response(Readable.toWeb(file.handle.createReadStream()) as ReadableStream<Uint8Array>, {
+      headers: { 'Content-Type': file.mime, 'Content-Length': String(file.size), 'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="${file.name}"`, 'X-Content-Type-Options': 'nosniff' }
+    });
+  });
   app.post('/research/projects/:projectId/jobs', async c => {
     const body = await c.req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body) ||

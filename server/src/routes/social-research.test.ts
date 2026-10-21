@@ -4,6 +4,9 @@ import { Hono } from 'hono';
 import { createSocialResearchRouter } from './social-research.js';
 import type { SocialResearchWorkspace } from '../../../packages/core/src/social-research/workspace.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
+import { mkdtemp, writeFile, open } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
 
 test('内容雷达要求本机会话和同源，仅接收固定设备动作与采集参数', async () => {
   let calls = 0;
@@ -38,4 +41,24 @@ test('环境安装要求本机会话、明确许可与固定参数，拒绝自�
   assert.equal(installs, 0);
   assert.equal((await app.request(base + '/install', { method: 'POST', headers, body: '{"acceptLicenses":true}' })).status, 202);
   assert.equal(installs, 1);
+});
+
+test('媒体副本下载沿用本机会话和同源保护，不接收任意文件路径', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'research-file-'));
+  const file = path.join(directory, 'fixture.mp4'); await writeFile(file, '0000ftypisom12345678');
+  let calls = 0;
+  const service = { downloadFile: async (project: string, job: string, index: number, fileIndex: number) => {
+    calls++; assert.equal(project, 'owned'); assert.equal(job, 'job'); assert.equal(index, 0); assert.equal(fileIndex, 0);
+    return { handle: await open(file), size: 20, name: 'fixture.mp4', mime: 'video/mp4' };
+  } } as unknown as SocialResearchWorkspace;
+  const app = new Hono().route('/api', createSocialResearchRouter(service, { port: 1234, sessionToken: 'synthetic-session' }));
+  const url = 'http://127.0.0.1:1234/api/research/projects/owned/jobs/job/downloads/0/files/0';
+  const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session' };
+  assert.equal((await app.request(url)).status, 401);
+  assert.equal((await app.request(url, { headers: { ...headers, origin: 'https://other.example' } })).status, 403);
+  assert.equal((await app.request(url.replace('files/0', 'files/-1'), { headers })).status, 400);
+  assert.equal(calls, 0);
+  const response = await app.request(url, { headers });
+  assert.equal(response.status, 200); assert.match(response.headers.get('content-disposition') ?? '', /attachment/);
+  assert.equal(await response.text(), '0000ftypisom12345678'); assert.equal(calls, 1);
 });
