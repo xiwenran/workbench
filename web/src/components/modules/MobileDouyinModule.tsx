@@ -55,8 +55,7 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
           <span className="mobile-douyin__music-icon" aria-hidden="true">♪</span><span><strong>{music.name}</strong><small>{[music.artist,music.version,music.seconds?`${music.seconds}秒`:null].filter(Boolean).join(' · ')||'未指定作者与版本'}</small></span><span className="mobile-douyin__selected" aria-hidden="true">{data.selectedMusicId===music.id?'✓':''}</span>
         </button>)}</div>
       </section>
-      <section className="mobile-douyin__notes" aria-labelledby="phone-notes-heading"><div className="mobile-douyin__section-heading"><h2 id="phone-notes-heading">本次笔记</h2></div>
-        {!data?.notes.length&&<p className="mobile-douyin__muted">在右侧拖入或粘贴素材，也可描述要求制作笔记。成品会显示在这里。</p>}
+      <section className="mobile-douyin__notes" aria-label="本次笔记">
         {data?.notes.map(note=><button className="mobile-douyin__note" key={note.id} type="button" onClick={()=>setInsert({requestId:crypto.randomUUID(),text:note.runId?`请读取本次笔记 ${note.id} 的状态，沿用原任务处理，不重复传图、找歌或保存。`:phoneNoteDraft(note)})}>
           <img src={note.previewUrl} alt=""/><span><strong>{note.name}</strong><small>{note.images.length}张 · {statusLabels[note.status]??'处理中'}</small>{note.actualMusic&&<small>{note.actualMusic.name}{note.actualMusic.seconds?` · ${note.actualMusic.seconds}秒`:''}</small>}{note.error&&<small className="mobile-douyin__error">{note.error}</small>}</span>
         </button>)}
