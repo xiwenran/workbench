@@ -13,12 +13,24 @@ import { nativeDevice, pythonExecutable, type NativePlatform } from './native.js
 
 const exec = promisify(execFile);
 export const androidTerms = 'https://developer.android.com/studio/terms';
-export interface EnvironmentProgress { status: 'idle' | 'running' | 'complete' | 'failed'; message: string; downloadedBytes?: number; totalBytes?: number }
+export interface EnvironmentProgress { status: 'idle' | 'running' | 'complete' | 'failed'; message: string; downloadedBytes?: number; totalBytes?: number; percent?: number }
 interface Asset { url: string; size: number; checksum: string; algorithm: 'sha1' | 'sha256'; format: 'zip' | 'tar'; name: string }
 export function environmentTarget(platform = process.platform, arch = process.arch) {
   if (platform === 'darwin' && ['arm64', 'x64'].includes(arch)) return { os: 'mac', javaArch: arch === 'arm64' ? 'aarch64' : 'x64', pythonTarget: arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin', image: arch === 'arm64' ? 'arm64-v8a' : 'x86_64' };
   if (platform === 'win32' && arch === 'x64') return { os: 'windows', javaArch: 'x64', pythonTarget: 'x86_64-pc-windows-msvc', image: 'x86_64' };
   throw new Error('采集环境支持 Apple 芯片／Intel Mac 和 Windows x64；当前电脑暂不支持');
+}
+export function androidToolJavaArgs(toolsRoot: string, tool: 'sdkmanager' | 'avdmanager', dataRoot: string) {
+  // AVD 沿用官方脚本；SDK 的兼容 Java 入口使用完整 classpath。参数数组不经过 shell。
+  return [`-Djava.io.tmpdir=${path.join(dataRoot, 'tmp')}`, `-Djava.util.prefs.userRoot=${path.join(dataRoot, 'java-prefs')}`,
+    `-Dcom.android.sdkmanager.toolsdir=${toolsRoot}`, '-cp', path.join(toolsRoot, 'lib', tool === 'sdkmanager' ? '*' : 'avdmanager-classpath.jar'),
+    tool === 'sdkmanager' ? 'com.android.sdklib.tool.sdkmanager.SdkManagerCli' : 'com.android.sdklib.tool.AvdManagerCli'];
+}
+export async function configureNewAvd(file: string) {
+  // avdmanager 的裸设备默认关闭 GPU；与桌面 AVD 常规设置一致，启用自动选择，并限制并发核心数。
+  const values = { 'hw.gpu.enabled': 'yes', 'hw.gpu.mode': 'auto', 'hw.cpu.ncore': '2', 'hw.audioInput': 'no' };
+  const lines = (await fs.readFile(file, 'utf8')).split(/\r?\n/).filter(line => line.trim() && !(line.split('=')[0]!.trim() in values));
+  await fs.writeFile(file, [...lines, ...Object.entries(values).map(([key, value]) => `${key}=${value}`)].join('\n') + '\n');
 }
 function allowedDownload(url: string) {
   const u = new URL(url);
@@ -85,10 +97,16 @@ export class ResearchEnvironmentManager {
   }
   async status() {
     let supported = true; let reason = ''; try { environmentTarget(); } catch (e) { supported = false; reason = (e as Error).message; }
-    const free = await fs.statfs(this.appData).then(s => Number(s.bavail) * Number(s.bsize));
+    const space = await fs.statfs(this.root).catch(e => { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fs.statfs(this.appData); throw e; });
+    const free = Number(space.bavail) * Number(space.bsize);
     const configured = await this.exists(path.join(this.root, 'platform-runtimes.json')) || await this.exists(path.join(this.root, 'device.json'));
+    const progress = { ...this.progress };
+    if (progress.status === 'idle') {
+      if (configured) progress.message = '已有环境已登记，可检查设备状态';
+      else if (await this.exists(path.join(this.root, 'environment-owner.json'))) progress.message = '上次安装未完成，可重试采集环境';
+    }
     return { root: this.root, supported, reason, platform: process.platform, arch: process.arch, freeBytes: free, configured,
-      progress: { ...this.progress }, termsUrl: androidTerms, minimumFreeBytes: supported ? await this.requiredFreeBytes() : 12 * 1024 ** 3,
+      progress, termsUrl: androidTerms, minimumFreeBytes: supported ? await this.requiredFreeBytes() : 12 * 1024 ** 3,
       windowsNotice: 'Windows 需要已启用虚拟化及 Windows Hypervisor Platform；工作台不会修改系统设置。Windows 原生运行仍需实机验证。' };
   }
   private async persist() {
@@ -124,6 +142,10 @@ export class ResearchEnvironmentManager {
     const space = await fs.statfs(this.root);
     const required = await this.requiredFreeBytes();
     if (Number(space.bavail) * Number(space.bsize) < required) throw new Error(`本次安装至少需要 ${required / 1024 ** 3} GiB 可用空间，请选择容量充足的磁盘；已下载的组件会保留`);
+    if ((await this.status()).configured) for (const platform of ['xhs', 'douyin'] as const) {
+      const state = await nativeDevice('status', platform, { runtimeRoot: this.root, adapterRoot: this.adapterRoot });
+      if (!['stopped', 'unavailable'].includes(state.state)) throw new Error('请先停止采集设备，再修复或重试安装环境');
+    }
     await fs.writeFile(path.join(this.root, 'environment-owner.json'), JSON.stringify({ version: 1, application: 'content-workbench', acceptedAndroidTerms: androidTerms, acceptedAt: new Date().toISOString() }));
     await this.persist(); this.progress = { status: 'running', message: '准备下载采集组件' };
     this.active = this.prepare().then(() => { this.progress = { status: 'complete', message: '采集环境已准备，请启动设备并安装官方 App' }; }, e => {
@@ -161,11 +183,21 @@ export class ResearchEnvironmentManager {
     if (this.controller.signal.aborted) return Promise.reject(new Error('安装已停止'));
     return new Promise<void>((resolve, reject) => {
       const child = spawn(executable, args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); this.children.add(child);
+      const log = createWriteStream(path.join(this.root, 'setup.log'), { flags: 'a' });
+      log.on('error', e => { child.kill(); reject(new Error(`无法保存安装日志：${e.message}`)); });
+      log.write(`\n[${new Date().toISOString()}] ${path.basename(executable)} ${JSON.stringify(args)}\n`);
       let tail = ''; const timer = setTimeout(() => { child.kill(); reject(new Error('组件准备超时，请查看磁盘、网络后重试')); }, 30 * 60_000);
-      const collect = (v: Buffer) => { tail = (tail + v.toString()).slice(-4000); };
+      const collect = (v: Buffer) => {
+        const value = v.toString(); tail = (tail + value).slice(-4000); log.write(v);
+        if (args.includes('com.android.sdklib.tool.sdkmanager.SdkManagerCli')) {
+          const matches = tail.match(/\b\d{1,3}%/g);
+          const percent = matches?.length ? Number.parseInt(matches[matches.length - 1]!, 10) : NaN;
+          if (percent >= 0 && percent <= 100) this.progress.percent = percent;
+        }
+      };
       child.stdout.on('data', collect); child.stderr.on('data', collect); child.stdin.on('error', () => {}); child.stdin.end(input);
-      child.once('error', e => { clearTimeout(timer); this.children.delete(child); reject(e); });
-      child.once('close', code => { clearTimeout(timer); this.children.delete(child); code === 0 ? resolve() : reject(new Error(`组件准备失败：${tail.replace(/https?:\/\/\S+/g, '[组件来源]').slice(-700)}`)); });
+      child.once('error', e => { clearTimeout(timer); log.end(); this.children.delete(child); reject(e); });
+      child.once('close', code => { clearTimeout(timer); log.end(); this.children.delete(child); code === 0 ? resolve() : reject(new Error(`组件准备失败：${tail.replace(/https?:\/\/\S+/g, '[组件来源]').slice(-700)}`)); });
     });
   }
   private async prepare() {
@@ -211,19 +243,30 @@ export class ResearchEnvironmentManager {
     await fs.cp(path.join(unpack, 'cmdline-tools'), toolsRoot, { recursive: true });
     const sdk = path.join(this.root, 'sdk');
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'SSL_CERT_FILE'].includes(key)));
-    const env = { ...inherited, JAVA_HOME: javaHome, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk, ANDROID_USER_HOME: path.join(this.root, 'android-user'), ANDROID_AVD_HOME: path.join(this.root, 'avd'), ANDROID_EMULATOR_HOME: path.join(this.root, 'android-user'), ANDROID_ADB_SERVER_PORT: '5038', ANDROID_ADB_SERVER_HOST: '127.0.0.1', ADB_SERVER_SOCKET: 'tcp:127.0.0.1:5038', PATH: path.join(sdk, 'platform-tools') + path.delimiter + (process.env.PATH ?? '') };
-    for (const folder of ['android-user', 'avd', 'profiles/xhs', 'profiles/douyin']) await fs.mkdir(path.join(this.root, folder), { recursive: true });
-    this.progress = { status: 'running', message: '准备安卓设备及系统镜像，首次下载耗时较长' };
+    const temporary = path.join(this.root, 'tmp');
+    const env = { ...inherited, TMPDIR: temporary, TMP: temporary, TEMP: temporary, JAVA_HOME: javaHome, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk, ANDROID_USER_HOME: path.join(this.root, 'android-user'), ANDROID_AVD_HOME: path.join(this.root, 'avd'), ANDROID_EMULATOR_HOME: path.join(this.root, 'android-user'), ANDROID_ADB_SERVER_PORT: '5038', ANDROID_ADB_SERVER_HOST: '127.0.0.1', ADB_SERVER_SOCKET: 'tcp:127.0.0.1:5038', PATH: path.join(sdk, 'platform-tools') + path.delimiter + (process.env.PATH ?? '') };
+    for (const folder of ['tmp', 'android-user', 'avd', 'profiles/xhs', 'profiles/douyin']) await fs.mkdir(path.join(this.root, folder), { recursive: true });
     const javaBin = path.join(javaHome, 'bin', target.os === 'windows' ? 'java.exe' : 'java');
-    const javaArgs = ['-cp', path.join(toolsRoot, 'lib', '*')];
-    await this.command(javaBin, [...javaArgs, 'com.android.sdklib.tool.sdkmanager.SdkManagerCli', '--sdk_root=' + sdk, 'platform-tools', 'emulator', 'build-tools;35.0.0', `system-images;android-35;google_apis;${target.image}`], env, 'y\n'.repeat(30));
-    await this.command(python, ['-m', 'pip', '--isolated', 'install', '--disable-pip-version-check', '--index-url', 'https://pypi.org/simple', 'uiautomator2==3.5.0'], env);
+    this.progress = { status: 'running', message: '检查安卓管理工具' };
+    await this.command(javaBin, [...androidToolJavaArgs(toolsRoot, 'sdkmanager', this.root), '--sdk_root=' + sdk, '--version'], env);
+    await this.command(javaBin, [...androidToolJavaArgs(toolsRoot, 'avdmanager', this.root), 'list', 'avd'], env);
+    this.progress = { status: 'running', message: '准备安卓设备及系统镜像，首次下载耗时较长' };
+    await this.command(javaBin, [...androidToolJavaArgs(toolsRoot, 'sdkmanager', this.root), '--sdk_root=' + sdk, 'platform-tools', 'emulator', 'build-tools;35.0.0', `system-images;android-35;google_apis;${target.image}`], env, 'y\n'.repeat(30));
+    this.progress = { status: 'running', message: '安装设备读取组件' };
+    await this.command(python, ['-m', 'pip', '--isolated', '--cache-dir', path.join(this.root, 'pip-cache'), 'install', '--disable-pip-version-check', '--index-url', 'https://pypi.org/simple', 'uiautomator2==3.5.0'], env);
     for (const [index, platform] of (['xhs', 'douyin'] as const).entries()) {
+      this.progress = { status: 'running', message: `创建${platform === 'xhs' ? '小红书' : '抖音'}独立设备` };
       const profile = path.join(this.root, 'profiles', platform), name = `workbench-${platform}-35`, avd = path.join(this.root, 'avd', name + '.avd');
-      if (!await this.exists(path.join(avd, 'config.ini'))) await this.command(javaBin, [...javaArgs, 'com.android.sdklib.tool.avdmanager.AvdManagerCli', 'create', 'avd', '--name', name, '--package', `system-images;android-35;google_apis;${target.image}`, '--device', 'pixel_7', '--path', avd], env, 'no\n');
-      await fs.writeFile(path.join(profile, 'runtime-env.json'), JSON.stringify(Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('ANDROID_') || ['JAVA_HOME', 'ADB_SERVER_SOCKET', 'PATH'].includes(key)))));
-      await fs.writeFile(path.join(profile, 'device.json'), JSON.stringify({ name, sdkRoot: sdk, python, emulatorPort: 5560 + index * 2, serial: `emulator-${5560 + index * 2}`, adbPort: 5038, personalAccounts: false, showWindow: true }));
+      if (!await this.exists(path.join(avd, 'config.ini'))) {
+        await this.command(javaBin, [...androidToolJavaArgs(toolsRoot, 'avdmanager', this.root), 'create', 'avd', '--name', name, '--package', `system-images;android-35;google_apis;${target.image}`, '--device', 'pixel_7', '--path', avd], env, 'no\n');
+        await configureNewAvd(path.join(avd, 'config.ini'));
+      }
+      await fs.writeFile(path.join(profile, 'runtime-env.json'), JSON.stringify(Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('ANDROID_') || ['JAVA_HOME', 'ADB_SERVER_SOCKET', 'PATH', 'TMPDIR', 'TMP', 'TEMP'].includes(key)))));
+      const file = path.join(profile, 'device.json');
+      const previous = await this.exists(file) ? JSON.parse(await fs.readFile(file, 'utf8')) : {};
+      await fs.writeFile(file, JSON.stringify({ ...(previous.appPackage ? { appPackage: previous.appPackage } : {}), name, sdkRoot: sdk, python, emulatorPort: 5560 + index * 2, serial: `emulator-${5560 + index * 2}`, adbPort: 5038, personalAccounts: false, showWindow: true }));
     }
+    this.progress = { status: 'running', message: '检查虚拟化准备情况' };
     await this.command(path.join(sdk, 'emulator', target.os === 'windows' ? 'emulator.exe' : 'emulator'), ['-accel-check'], env);
     await fs.writeFile(path.join(this.root, 'platform-runtimes.json'), JSON.stringify({ version: 1, platforms: { xhs: 'profiles/xhs', douyin: 'profiles/douyin' } }));
   }
@@ -233,8 +276,14 @@ export class ResearchEnvironmentManager {
     const device = await nativeDevice('status', platform, { runtimeRoot: this.root, adapterRoot: this.adapterRoot });
     if (device.state !== 'ready') throw new Error('请先启动对应平台的设备');
     const python = await pythonExecutable(this.root);
-    const result = await exec(python, [path.join(this.adapterRoot, 'runtime.py'), 'install-app', '--runtime', this.root, '--platform', platform, '--apk', file], { timeout: 180_000, signal: this.controller.signal });
-    return JSON.parse(result.stdout);
+    try {
+      const result = await exec(python, [path.join(this.adapterRoot, 'runtime.py'), 'install-app', '--runtime', this.root, '--platform', platform, '--apk', file], { timeout: 360_000, signal: this.controller.signal });
+      return JSON.parse(result.stdout);
+    } catch (e) {
+      let message = 'App 安装未完成，请检查设备状态后重试';
+      try { message = JSON.parse(String((e as { stdout?: string }).stdout)).error || message; } catch { /* 无结构化回执时报告安装未完成 */ }
+      throw new Error(message);
+    }
   }
   dispose() { this.controller.abort(); for (const child of this.children) child.kill(); }
 }

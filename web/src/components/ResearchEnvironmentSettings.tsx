@@ -41,7 +41,7 @@ export function ResearchEnvironmentSettings() {
         </div></div>
       </SettingsRow>
       <SettingsRow label="准备状态"><span>{setup?.configured ? '检测到已配置环境' : '尚未配置'} · {setup?.progress.message ?? '读取中'}</span></SettingsRow>
-      {installing && <SettingsRow label="下载进度"><span>{setup?.progress.totalBytes ? `${Math.round((setup.progress.downloadedBytes ?? 0) / setup.progress.totalBytes * 100)}%` : '正在准备组件，请保持工作台打开'}</span></SettingsRow>}
+      {installing && <SettingsRow label="当前步骤进度"><span>{setup?.progress.percent !== undefined ? `${setup.progress.percent}%` : setup?.progress.totalBytes ? `${Math.round((setup.progress.downloadedBytes ?? 0) / setup.progress.totalBytes * 100)}%` : '正在准备组件，请保持工作台打开'}</span></SettingsRow>}
       <SettingsRow label="安装许可"><label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}><input style={{ width: 16, flex: '0 0 16px', marginTop: 4 }} type="checkbox" checked={terms} disabled={disabled} onChange={e => setTerms(e.target.checked)} /><span>我已阅读并同意 <a href={setup?.termsUrl ?? 'https://developer.android.com/studio/terms'} target="_blank" rel="noreferrer">Android SDK 许可</a>，允许下载组件并在本机安装。</span></label></SettingsRow>
       <div className="sc-inline"><button className="primary-button" disabled={disabled || !setup?.supported || !terms} onClick={() => void run(async () => { await socialResearchApi.installEnvironment(); setNotice('安装已开始'); })}>{installing ? '正在准备…' : '安装／重试采集环境'}</button></div>
       {setup?.platform === 'win32' && <p className="sc__hint">{setup.windowsNotice}</p>}

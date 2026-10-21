@@ -131,6 +131,53 @@ class RuntimeBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "包名"):
             self.runtime.package_for("xhs")
 
+    def test_installed_verified_version_is_not_installed_twice(self):
+        apk = self.root / "test.apk"; apk.write_bytes(b"synthetic")
+        with patch.object(self.runtime, "status", return_value={"state": "ready"}), patch.object(
+            self.runtime, "verify_apk", return_value=("com.xingin.xhs", "42")
+        ), patch.object(self.runtime, "installed_version", return_value="42"), patch.object(module.subprocess, "run") as run:
+            result = self.runtime.install_app(apk, "xhs")
+            self.assertTrue(result["alreadyInstalled"])
+            run.assert_not_called()
+
+    def test_install_timeout_requires_version_readback_before_success(self):
+        apk = self.root / "test.apk"; apk.write_bytes(b"synthetic")
+        with patch.object(self.runtime, "status", return_value={"state": "ready"}), patch.object(
+            self.runtime, "verify_apk", return_value=("com.xingin.xhs", "42")
+        ), patch.object(self.runtime, "installed_version", side_effect=[None, "42"]), patch.object(
+            module.subprocess, "run", side_effect=subprocess.TimeoutExpired("synthetic-adb", 240)
+        ):
+            self.assertTrue(self.runtime.install_app(apk, "xhs")["confirmedAfterTimeout"])
+        with patch.object(self.runtime, "status", return_value={"state": "ready"}), patch.object(
+            self.runtime, "verify_apk", return_value=("com.xingin.xhs", "42")
+        ), patch.object(self.runtime, "installed_version", return_value=None), patch.object(
+            module.subprocess, "run", side_effect=subprocess.TimeoutExpired("synthetic-adb", 240)
+        ):
+            with self.assertRaisesRegex(RuntimeError, "结果尚未确认"):
+                self.runtime.install_app(apk, "xhs")
+
+    def test_recycled_launcher_recovers_only_matching_sdk_avd_and_port(self):
+        (self.root / "emulator-process.json").write_text('{"pid":123}')
+        exe = str(self.root / "sdk/emulator/qemu")
+        responses = [
+            subprocess.CompletedProcess([], 0, stdout="/other/python\n"),
+            subprocess.CompletedProcess([], 0, stdout=f"456 {exe}\n457 {exe}\n901 /other-sdk/emulator/qemu\n"),
+            subprocess.CompletedProcess([], 0, stdout=f"{exe} -avd owned-avd -port 5560 -no-window"),
+            subprocess.CompletedProcess([], 0, stdout=f"{exe} -avd other-avd -port 5562 -no-window"),
+        ]
+        with patch.object(module.subprocess, "run", side_effect=responses) as run, patch.object(module.os, "kill") as kill:
+            self.assertEqual(self.runtime.owned_process(), 456)
+            kill.assert_not_called()
+            self.assertFalse(any("901" in args[0] for args, _ in run.call_args_list))
+
+    def test_windows_exited_launcher_recovers_verified_qemu(self):
+        self.runtime.windows = True
+        (self.root / "emulator-process.json").write_text('{"pid":123}')
+        rows = [{"ProcessId":456,"ExecutablePath":str(self.root / "sdk/emulator/qemu.exe"),"CommandLine":"qemu.exe -avd owned-avd -port 5560 -no-window"},
+                {"ProcessId":789,"ExecutablePath":str(self.root / "foreign/qemu.exe"),"CommandLine":"qemu.exe -avd owned-avd -port 5560 -no-window"}]
+        with patch.object(module.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, stdout=""), subprocess.CompletedProcess([], 0, stdout=json.dumps(rows))]):
+            self.assertEqual(self.runtime.owned_process(), 456)
+
 
 if __name__ == "__main__":
     unittest.main()

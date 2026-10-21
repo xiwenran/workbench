@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { archivePath, environmentTarget, extractEnvironmentArchive, ResearchEnvironmentManager } from './environment.js';
+import { androidToolJavaArgs, archivePath, environmentTarget, extractEnvironmentArchive, ResearchEnvironmentManager } from './environment.js';
 
 test('采集环境明确区分 Mac 芯片、Windows x64 与不支持平台', () => {
   assert.equal(environmentTarget('darwin', 'arm64').image, 'arm64-v8a');
@@ -12,6 +12,15 @@ test('采集环境明确区分 Mac 芯片、Windows x64 与不支持平台', () 
   assert.equal(environmentTarget('win32', 'x64').image, 'x86_64');
   assert.throws(() => environmentTarget('win32', 'arm64'), /暂不支持/);
   assert.throws(() => environmentTarget('linux', 'x64'), /暂不支持/);
+});
+test('Android 管理器沿用官方启动参数，路径作为独立参数而非 shell 指令', () => {
+  const tools = path.join(os.tmpdir(), 'SDK & tools');
+  const args = androidToolJavaArgs(tools, 'avdmanager', path.join(os.tmpdir(), '设备 data'));
+  assert.ok(args.includes(`-Dcom.android.sdkmanager.toolsdir=${tools}`));
+  assert.ok(args.includes(path.join(tools, 'lib/avdmanager-classpath.jar')));
+  assert.equal(args[args.length - 1], 'com.android.sdklib.tool.AvdManagerCli');
+  const sdk = androidToolJavaArgs(tools, 'sdkmanager', os.tmpdir());
+  assert.equal(sdk[sdk.length - 1], 'com.android.sdklib.tool.sdkmanager.SdkManagerCli');
 });
 test('组件解压拒绝路径逃逸及 ZIP 链接，普通文件正确展开', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'research-env-'));
@@ -48,5 +57,29 @@ test('安装重试复用已锁定组件，拒绝其他电脑的组件清单', as
   assert.deepEqual(await (manager as any).component('python.tar.gz', resolve), first); assert.equal(calls, 1);
   const file = path.join(manager.root, 'component-lock.json'); const lock = JSON.parse(await fs.readFile(file, 'utf8')); lock.target = 'other-platform'; await fs.writeFile(file, JSON.stringify(lock));
   await assert.rejects((manager as any).component('python.tar.gz', resolve), /不匹配/);
+  manager.dispose();
+});
+
+test('环境状态显示所选磁盘空间，不把工作台内置盘空间冒充目标磁盘', async t => {
+  const data = await fs.mkdtemp(path.join(os.tmpdir(), 'research-space-'));
+  const manager = new ResearchEnvironmentManager(data, data);
+  t.mock.method(fs, 'statfs', async (file: string) => ({ bavail: file === manager.root ? 20 : 3, bsize: 1024 ** 3 }));
+  assert.equal((await manager.status()).freeBytes, 20 * 1024 ** 3);
+  manager.dispose();
+});
+
+test('安装日志进度可读，已登记与未完成环境重开后状态明确', async () => {
+  const data = await fs.mkdtemp(path.join(os.tmpdir(), 'research-progress-'));
+  const manager = new ResearchEnvironmentManager(data, data);
+  await fs.mkdir(manager.root, { recursive: true });
+  await fs.writeFile(path.join(manager.root, 'environment-owner.json'), '{}');
+  assert.match((await manager.status()).progress.message, /未完成/);
+  manager.progress = { status: 'running', message: '准备镜像' };
+  await (manager as any).command(process.execPath, ['-e', 'process.stdout.write("[====] 37% Downloading")', 'com.android.sdklib.tool.sdkmanager.SdkManagerCli'], process.env);
+  assert.equal(manager.progress.percent, 37);
+  assert.match(await fs.readFile(path.join(manager.root, 'setup.log'), 'utf8'), /37%/);
+  await fs.writeFile(path.join(manager.root, 'platform-runtimes.json'), '{}');
+  manager.progress = { status: 'idle', message: '尚未开始安装' };
+  assert.match((await manager.status()).progress.message, /已登记/);
   manager.dispose();
 });

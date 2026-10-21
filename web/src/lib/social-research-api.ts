@@ -2,7 +2,7 @@ import type { ResearchAccount, ResearchEnvironment, ResearchInput, ResearchJob }
 import type { NativePlatform } from '@core/social-research/native.js';
 export type ResearchJobSummary = Omit<ResearchJob, 'items'> & { itemCount: number };
 export interface ResearchSetup { root: string; supported: boolean; reason: string; platform: string; arch: string; freeBytes: number; minimumFreeBytes: number; configured: boolean; termsUrl: string; windowsNotice: string;
-  progress: { status: 'idle' | 'running' | 'complete' | 'failed'; message: string; downloadedBytes?: number; totalBytes?: number } }
+  progress: { status: 'idle' | 'running' | 'complete' | 'failed'; message: string; downloadedBytes?: number; totalBytes?: number; percent?: number } }
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/research/${url}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
