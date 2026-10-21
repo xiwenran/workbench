@@ -177,12 +177,12 @@ export async function startLocalService(options: LocalServiceOptions) {
       "codex-cli": codexCliProvider
     }
   });
-  const research = new SocialResearchWorkspace({
-    projectPath: async id => (await svc.getProject(id)).path,
   const researchAdapterRoot = options.managedCodex?.resourceRoot ? path.join(options.managedCodex.resourceRoot, "social-research/android")
     : fileURLToPath(new URL("../../tools/social-research-android/", import.meta.url));
   const researchEnvironment = new ResearchEnvironmentManager(options.appDataDir, researchAdapterRoot);
   await researchEnvironment.initialize();
+  const research = new SocialResearchWorkspace({
+    projectPath: async id => (await svc.getProject(id)).path,
     get runtimeRoot() { return researchEnvironment.root; },
     adapterRoot: researchAdapterRoot
   });
