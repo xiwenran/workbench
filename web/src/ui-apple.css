@@ -682,7 +682,7 @@ input[type="radio"] {
 /* 统一文件选择与颜色选择控件 */
 .wb-file { display: flex; flex-direction: column; gap: var(--t-space-2); }
 .wb-file__label { font-size: var(--t-font-13); color: var(--t-text-secondary); }
-.wb-file__row { display: flex; align-items: center; gap: var(--t-space-2); min-width: 0; }
+.wb-file__row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--t-space-2); min-width: 0; }
 .wb-file__button { flex: none; padding: 6px 14px; font-size: var(--t-font-13); color: var(--t-text-primary); background: var(--t-gray-6); border: none; border-radius: var(--t-radius-sm); cursor: pointer; transition: background 0.15s ease; }
 .wb-file__button:hover:not(:disabled) { background: var(--t-gray-5); }
 .wb-file__button:disabled { color: var(--t-text-disabled); cursor: not-allowed; }
@@ -698,4 +698,5 @@ input[type="radio"] {
 .wb-color__swatch:disabled { cursor: not-allowed; opacity: 0.5; }
 .wb-color__swatch--custom { display: flex; align-items: center; justify-content: center; font-size: var(--t-font-15); color: var(--t-text-secondary); mix-blend-mode: difference; }
 .wb-color__value { font-size: var(--t-font-12); color: var(--t-text-tertiary); font-variant-numeric: tabular-nums; }
-.wb-file--compact { flex-direction: row; align-items: center; gap: 0; }
+.wb-file--compact { display: inline-flex; max-width: 100%; }
+.wb-file--compact .wb-file__selection { max-width: 150px; }

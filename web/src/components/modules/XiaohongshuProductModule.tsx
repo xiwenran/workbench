@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { xiaohongshuProductApi, type ProductEntry, type ProductTemplate, type ProductWorkspace } from "../../lib/xiaohongshu-product-api.js";
 import { ConversationModule } from "./ConversationModule.js";
-import { WorkbenchSelect } from "../WorkbenchSelect.js";
 
 const entries: Array<{ id: ProductEntry; label: string; placeholder: string }> = [
   { id: "templates", label: "模板生成", placeholder: "描述要制作的商品图片，或添加参考图…" },
@@ -51,13 +50,10 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
     <aside className="xhs-product__sidebar">
       <h2>小红书商品</h2>
       <nav aria-label="商品功能">{entries.map(value => <button type="button" key={value.id} aria-current={entry === value.id ? "page" : undefined} onClick={() => setEntry(value.id)}>{value.label}</button>)}</nav>
-      <div className="xhs-product__project"><WorkbenchSelect label="商品项目" value={selectedProjectId} options={(bootstrap?.projects ?? []).filter(value => value.status !== "missing").map(value => ({ value: value.id, label: value.name }))} onChange={onSelectProject} />
-        {onAddWorkspaceDirectory && <button type="button" onClick={() => { void onAddWorkspaceDirectory().catch(reason => setError(reason instanceof Error ? reason.message : String(reason))); }}>选择文件夹…</button>}
-      </div>
     </aside>
     <main className="xhs-product__main">
       <header className="xhs-product__header"><h2>{current.label}</h2><button type="button" onClick={onOpenSettings}>去设置</button></header>
-      {!project && <p className="xhs-product__notice">请选择项目文件夹，再开始制作。</p>}
+      {!project && <p className="xhs-product__notice">请在设置中添加项目文件夹。</p>}
       {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {project && !data && !error && <p className="xhs-product__notice">正在读取商品工作区…</p>}
       {data && entry === "templates" && <section className="xhs-product__templates" aria-label="商品模板">

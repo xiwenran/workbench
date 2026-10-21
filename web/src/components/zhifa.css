@@ -23,7 +23,7 @@
 .zhifa-module .zf-intro, .zhifa-settings .zf-intro, .zhifa-module .zf-muted, .zhifa-settings .zf-muted { font-size:12px; color:var(--zf-muted); }
 .zhifa-module .zf-actions, .zhifa-settings .zf-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--zf-soft); color:#067d42; }
-.zhifa-module .zf-shell { flex:1; min-height:0; display:grid; grid-template-columns:minmax(320px,360px) minmax(0,1fr); gap:14px; overflow:hidden; }
+.zhifa-module .zf-shell { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:minmax(420px,1.25fr) minmax(260px,.85fr); gap:14px; overflow:hidden; }
 .zhifa-module .zf-workspace-main, .zhifa-module .zf-workspace-preview { min-height:0; min-width:0; background:var(--zf-app-bg); border-radius:16px; box-shadow:0 2px 12px #00000006; }
 .zhifa-module .zf-workspace-main { display:flex; flex-direction:column; overflow:hidden; }
 .zhifa-module .zf-workspace-scroll { padding:24px; overflow:auto; flex:1; min-height:0; }
@@ -64,9 +64,15 @@
 .zhifa-module .zf-fill { width:100%; margin:12px 0; }
 .zhifa-module .zf-record-section { margin:20px 0; }
 .zhifa-module .zf-import-header { display:flex; align-items:center; gap:10px; padding:12px 20px; background:#fafafa; flex-shrink:0; }
-.zhifa-module .zf-shell--import { grid-template-columns:minmax(640px,1.9fr) minmax(270px,1fr); overflow:auto; }
-.zhifa-module .zf-import-workspace { display:grid; grid-template-columns:minmax(220px,.85fr) minmax(360px,1.4fr); min-height:0; flex:1; overflow:hidden; }
+.zhifa-module .zf-shell--import { grid-template-columns:minmax(600px,1.55fr) minmax(260px,.8fr); }
+.zhifa-module .zf-import-workspace { display:grid; grid-template-columns:minmax(210px,.72fr) minmax(0,1.28fr); min-height:0; min-width:0; flex:1; overflow:hidden; }
+.zhifa-module .zf-import-workspace > * { min-width:0; }
 .zhifa-module .zf-import-workspace>.zf-batch-group { border-radius:0; overflow:auto; padding:18px; }
+.zhifa-module .zf-source-controls { display:grid; gap:10px; margin-bottom:20px; }
+.zhifa-module .zf-source-controls h4, .zhifa-module .zf-source-controls .zf-field { margin:0; }
+.zhifa-module .zf-source-path { display:grid; gap:8px; }
+.zhifa-module .zf-source-path > button { justify-self:start; }
+.zhifa-module .zf-source-controls .wb-file { min-width:0; }
 .zhifa-module .zf-material-area { overflow:auto; min-width:0; padding:16px; }
 .zhifa-module .zf-import-workspace .zf-pool-grid, .zhifa-module .zf-import-workspace .zf-time-meta { grid-template-columns:1fr; }
 .zhifa-module .zf-import-workspace .zf-topic-nav { margin-top:0; }
@@ -139,6 +145,6 @@
 .zhifa-settings .zf-period-row>.workbench-select { align-self:flex-end; margin-bottom:1px; }
 .zhifa-settings .zf-check { display:flex; align-items:center; gap:8px; margin:14px 0; }
 .zhifa-settings .zf-check input { accent-color:var(--zf-accent); }
-@media(max-width:1260px) { .zhifa-module .zf-shell, .zhifa-module .zf-shell--import { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
+@media(max-width:1130px) { .zhifa-module .zf-shell, .zhifa-module .zf-shell--import { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
 @media(max-width:850px) { .zhifa-module { gap:10px; padding:10px; } .zhifa-module .zf-primary-rail { flex-basis:132px; padding:16px 8px; } .zhifa-module .zf-workspace-scroll, .zhifa-module .zf-workspace-preview { padding:16px; } .zhifa-settings .zf-config-grid { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { .zhifa-module button, .zhifa-settings button { transition:none; } }

@@ -3,7 +3,6 @@ import type { ProjectRecord } from '@core/types.js';
 import type { ResearchAccount, ResearchEnvironment, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
 import { socialResearchApi, type ResearchJobSummary } from '../../lib/social-research-api.js';
-import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import '../social-research.css';
 
 const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }] as const;
@@ -35,8 +34,8 @@ function ResearchResult({ job }: { job: ResearchJob | null }) {
   </section>;
 }
 
-export function SocialResearchModule({ active, projects, projectId, onProjectChange }: {
-  active: boolean; projects: ProjectRecord[]; projectId: string; onProjectChange: (id: string) => void;
+export function SocialResearchModule({ active, projects, projectId }: {
+  active: boolean; projects: ProjectRecord[]; projectId: string;
 }) {
   const [page, setPage] = useState<typeof pages[number]['id']>('link');
   const [platform, setPlatform] = useState<NativePlatform>('xhs');
@@ -156,9 +155,7 @@ export function SocialResearchModule({ active, projects, projectId, onProjectCha
       <div className="research-nav__items">{pages.map(item => <button key={item.id} type="button"
         className={page === item.id ? 'is-active' : ''} aria-current={page === item.id ? 'page' : undefined}
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
-      <div className="research-project"><span>保存项目</span><WorkbenchSelect label="保存项目" value={projectId}
-        options={projects.filter(p => p.status !== 'missing').map(p => ({ value: p.id, label: p.name }))}
-        onChange={onProjectChange} /><p>采集结果保存在项目文件夹内。</p></div>
+      {projectId && <p className="research-project" title={projects.find(p => p.id === projectId)?.path}>当前项目：{projects.find(p => p.id === projectId)?.name ?? '项目文件夹'}</p>}
       <p className="research-nav__note">收集账号、跟踪更新、分析作品。自动定时检查尚未启用。</p>
     </nav>
     <main className="research-main">
@@ -168,7 +165,7 @@ export function SocialResearchModule({ active, projects, projectId, onProjectCha
       </header>
       {error && <p className="research-error" role="alert">{error}</p>}
       {notice && <p className="research-notice" role="status">{notice}</p>}
-      {!projectId && <p className="research-notice">请先选择保存项目；没有项目时，可先在项目管理中创建。</p>}
+      {!projectId && <p className="research-notice">请在设置中添加项目文件夹。</p>}
       <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : ''}`}>
         {page === 'history' ? <div className="research-history" aria-label="最近采集记录">
           <p className="research-muted">选择采集记录，查看作品与评论</p>

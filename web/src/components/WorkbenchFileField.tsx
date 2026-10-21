@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 export function WorkbenchFileField({ label, ariaLabel, buttonText, selection, hint, accept, multiple, directory, disabled, compact, onFiles }: {
   label?: string; ariaLabel?: string; buttonText: string; selection?: string; hint?: string;
@@ -6,14 +6,15 @@ export function WorkbenchFileField({ label, ariaLabel, buttonText, selection, hi
   onFiles: (files: File[]) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
+  const [picked, setPicked] = useState("");
+  const shownSelection = selection ?? picked;
   return <div className={compact ? "wb-file wb-file--compact" : "wb-file"}>
-    {label && <span className="wb-file__label">{label}</span>}
-    <input ref={picker} aria-label={ariaLabel ?? label ?? buttonText} type="file" accept={accept} multiple={multiple} {...(directory ? { webkitdirectory: "", directory: "" } : {})} hidden disabled={disabled} onChange={event => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-    {compact ? <button type="button" className="wb-file__button" disabled={disabled} onClick={() => picker.current?.click()}>{buttonText}</button>
-      : <div className="wb-file__row">
+    {label && !compact && <span className="wb-file__label">{label}</span>}
+    <input ref={picker} aria-label={ariaLabel ?? label ?? buttonText} type="file" accept={accept} multiple={multiple} {...(directory ? { webkitdirectory: "", directory: "" } : {})} hidden disabled={disabled} onChange={event => { const files = Array.from(event.target.files ?? []); if (files.length) { setPicked(directory ? files[0]!.webkitRelativePath.split("/")[0] || files[0]!.name : files.length > 1 ? `${files.length} 个文件` : files[0]!.name); onFiles(files); } event.target.value = ""; }} />
+    <div className="wb-file__row">
       <button type="button" className="wb-file__button" disabled={disabled} onClick={() => picker.current?.click()}>{buttonText}</button>
-      <span className="wb-file__selection" title={selection}>{selection || "未选择"}</span>
-    </div>}
+      {shownSelection && <span className="wb-file__selection" title={shownSelection}>{shownSelection}</span>}
+    </div>
     {hint && <p className="wb-file__hint">{hint}</p>}
   </div>;
 }

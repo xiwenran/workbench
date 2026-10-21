@@ -1,6 +1,7 @@
 .third-party-skills { grid-template-columns: 200px minmax(0, 1fr); min-height: 0; height: 100%; }
 .third-party-skills__nav { min-width: 0; }
 .studio-settings-main__body.third-party-skills__body { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+.studio-settings-main__body.third-party-skills__body > * { width: 100%; max-width: none; }
 .third-party-skills__conversation { flex: 1 1 240px; min-height: 200px; overflow: hidden; }
 .third-party-skills__conversation .conversation { height: 100%; }
 .third-party-skills__conversation:has(.conversation__empty) { flex: 0 0 auto; min-height: 0; }
@@ -10,7 +11,7 @@
 .app-shell-v2 .third-party-skills .conversation__main { padding-top: 0; }
 .third-party-skills .conversation__empty { display: none; }
 .third-party-skills__empty { padding: 24px; color: var(--studio-text-secondary); }
-.animation-gallery { display: flex; flex-direction: column; flex: 0 0 calc(67% + 8px); min-height: 428px; max-height: 528px; padding: 18px 32px 12px; gap: 12px; border-bottom: 1px solid var(--studio-border-subtle); background: var(--ui-white); }
+.animation-gallery { display: flex; flex-direction: column; flex: 0 0 calc(67% + 8px); min-height: 428px; max-height: 528px; min-width: 0; padding: 18px 32px 12px; gap: 12px; border-bottom: 1px solid var(--studio-border-subtle); background: var(--ui-white); }
 .animation-gallery__header, .animation-gallery__tools { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .animation-gallery__header h2 { margin: 0; font-size: 16px; }
 .animation-gallery__header p { margin: 4px 0 0; font-size: 12px; color: var(--studio-text-secondary); }

@@ -277,8 +277,8 @@
 .knowledge-content-empty details p { margin-top: 12px; }
 .knowledge-content-empty .ghost-button { padding: 10px 16px; min-height: 40px; cursor: pointer; }
 .nav-rail .nav-rail__group-btn { gap: 7px; justify-content: center; padding: 9px 0; min-height: 46px; }
-.nav-rail .cc-sidebar__tools { padding: 4px 0 0 28px; gap: 2px; }
-.nav-rail .cc-tool-card { width: 100%; min-height: 32px; padding: 5px 6px; }
+.nav-rail .cc-sidebar__tools { width:100%; min-width:0; box-sizing:border-box; padding:4px 0 0 22px; gap:2px; }
+.nav-rail .cc-tool-card { width:100%; min-width:0; max-width:100%; min-height:32px; padding:5px 6px; }
 .nav-rail .cc-tool-card__name { font-size: 14px; line-height: 22px; font-weight: 500; }
 .nav-rail__group-btn:hover, .nav-rail .cc-tool-card:hover, .nav-rail__settings-btn:hover { background: var(--ui-white); color: var(--ui-ink); }
 .nav-rail__footer { padding: 8px 7px; border: 0; }
@@ -446,6 +446,8 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .conversation__header--new .conversation__header-title { position: absolute; left: 50%; width: min(360px, calc(100% - 120px)); transform: translateX(-50%); text-align: center; pointer-events: none; }
 .conversation__header--new .conversation__preview-toggle { margin-left: auto; }
 .app-shell-v2 .conversation__header { position: fixed; inset: 0 0 auto 128px; z-index: 30; }
+.app-shell-v2 .native-workflow__conversation { position:relative; }
+.app-shell-v2 .native-workflow__conversation .conversation__header { position:absolute; inset:0 0 auto 0; }
 .app-shell-v2 .conversation__main { padding-top: 44px; }
 .app-shell-v2 .conversation__nav { padding-top: 54px; }
 .app-shell-v2 .native-workflow__settings { padding-top: 54px; }

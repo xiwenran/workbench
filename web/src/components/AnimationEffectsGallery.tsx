@@ -76,11 +76,12 @@ export function AnimationEffectsGallery({ onChoose }: { onChoose: (effect: Effec
     if (!node) return;
     const measure = () => {
       const width = node.clientWidth;
-      const preferred = Math.max(1, Math.min(4, Math.floor((width + 10) / 190)));
-      const rowHeight = (node.clientHeight - 18) / 2;
+      const rows = galleryRef.current?.closest(".third-party-skills")?.querySelector(".conversation__empty") && window.innerHeight >= 850 ? 3 : 2;
+      const preferred = Math.max(1, Math.min(7, Math.floor((width + 10) / 190)));
+      const rowHeight = (node.clientHeight - 18) / rows;
       const maxWidthForTwoRows = Math.max(96, (rowHeight - 52) * 539 / 208);
       const neededForHeight = Math.ceil((width + 6) / (maxWidthForTwoRows + 10));
-      const columns = Math.min(4, Math.max(preferred, neededForHeight));
+      const columns = Math.min(7, Math.max(preferred, neededForHeight));
       const next = Math.max(96, Math.floor((width - 4 - (columns - 1) * 10) / columns));
       setCardWidth((current) => current === next ? current : next);
     };

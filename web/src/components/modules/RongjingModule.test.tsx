@@ -117,16 +117,21 @@ test("融景补齐：缓存先统计与计划，明确确认后清理并保留�
 });
 
 test("融景补齐：水印预览防抖只收最新图与强度，项目切换取消并释放引用", async () => {
-  const original = { ...workbenchApi }, dom = await rjFeatureDOM();
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader;
+  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  Object.assign(globalThis, { FileReader: FixtureReader });
   type Preview = Awaited<ReturnType<typeof workbenchApi.createRongjingPreview>>;
   const pending: { resolve: (value: Preview) => void; signal?: AbortSignal; projectId: string }[] = [], cancelled: string[] = [], leases: [string, boolean][] = [];
-  workbenchApi.listProjectArtifacts = async () => [{ kind: "visual", id: "fixture", skillName: "fixture", timestamp: 1, imagePaths: ["/fixture/first.png", "/fixture/second.png"], promptPaths: [], pptxPaths: [] }];
+  workbenchApi.uploadRongjingSource = async (_project, _data, name) => ({ sourceId: name!, width: 100, height: 100, previewUrl: `/fixture/${name}` });
   workbenchApi.createRongjingPreview = (projectId, _input, signal) => new Promise(resolve => pending.push({ projectId, signal, resolve }));
   workbenchApi.cancelRongjingPreview = async (projectId, previewId) => { cancelled.push(previewId); return { projectId, previewId, kind: "dewatermark", status: "cancelled", expiresAt: Date.now() + 1000 }; };
   workbenchApi.setRongjingPreviewPlaying = async (_projectId, id, playing) => { leases.push([id, playing]); return { expiresAt: Date.now() + 1000 }; };
   const render = (projectId: string) => dom.root.render(<RongjingOperationPage active page="去水印" projectId={projectId} capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />);
   try {
-    await act(async () => render("one")); await dom.click("选择项目图片"); await dom.click("全选"); await dom.click("使用选中图片");
+    await act(async () => render("one"));
+    const input = dom.host.querySelector('[aria-label="去水印导入图片"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", { configurable: true, value: [{ name: "first.png", size: 4 }, { name: "second.png", size: 4 }] });
+    await act(async () => input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
     await dom.wait(280); assert.equal(pending.length, 1);
     await dom.click("强"); assert.equal(pending[0]!.signal?.aborted, true); await dom.wait(280); assert.equal(pending.length, 2);
     await act(async () => pending[1]!.resolve({ projectId: "one", previewId: "latest", kind: "dewatermark", status: "completed", previewUrl: "/preview/latest", expiresAt: Date.now() + 1000 }));
@@ -137,12 +142,14 @@ test("融景补齐：水印预览防抖只收最新图与强度，项目切换�
     await act(async () => render("two")); assert.equal(pending[2]!.signal?.aborted, true); assert.equal(dom.host.querySelector('img[src="/preview/latest"]'), null);
     await act(async () => pending[2]!.resolve({ projectId: "one", previewId: "old-project", kind: "dewatermark", status: "running", expiresAt: Date.now() + 1000 }));
     assert.ok(cancelled.includes("old-project")); assert.ok(leases.some(([id, playing]) => id === "latest" && !playing));
-  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
 });
 
 test("融景补齐：960预览只用前两页首屏幕模板，播放关闭释放且不触正式任务", async () => {
-  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), previewInputs: unknown[] = [], leases: boolean[] = []; let formal = 0, cancels = 0;
-  workbenchApi.listProjectArtifacts = async () => [{ kind: "visual", id: "pages", skillName: "fixture", timestamp: 1, imagePaths: ["/fixture/1.png", "/fixture/2.png", "/fixture/3.png"], promptPaths: [], pptxPaths: [] }];
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader, previewInputs: unknown[] = [], leases: boolean[] = []; let formal = 0, cancels = 0;
+  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  Object.assign(globalThis, { FileReader: FixtureReader });
+  workbenchApi.uploadRongjingSource = async (_project, _data, name) => ({ sourceId: name!, width: 100, height: 100, previewUrl: `/fixture/${name}` });
   workbenchApi.createRongjingPreview = async (projectId, input) => { previewInputs.push(input); return { projectId, previewId: "short", kind: "page-video", status: "completed", previewUrl: "/preview/short.mp4", width: 960, height: 720, expiresAt: Date.now() + 1000 }; };
   workbenchApi.setRongjingPreviewPlaying = async (_project, _id, playing) => { leases.push(playing); return { expiresAt: Date.now() + 1000 }; };
   workbenchApi.cancelRongjingPreview = async (projectId, previewId) => { cancels++; return { projectId, previewId, kind: "page-video", status: "cancelled", expiresAt: Date.now() + 1000 }; };
@@ -150,13 +157,16 @@ test("融景补齐：960预览只用前两页首屏幕模板，播放关闭释�
   const templates = ["first", "second"].map(key => ({ key, name: key, category: "教室", templateType: "screen" as const, points: [], outputWidth: 0, outputHeight: 0, width: 100, height: 100, backgroundUrl: "/fixture.png" }));
   try {
     await act(async () => dom.root.render(<RongjingVideoPage active projectId="fixture" capabilities={rongjingCapabilities} templates={templates} onModeChange={() => undefined} />));
-    await dom.click("选择项目图片"); await dom.click("全选"); await dom.click("使用选中图片"); await dom.click("统一选模板…"); await dom.click("全选"); await dom.click("确定"); await dom.click("预览翻页"); await dom.wait(10);
+    const fileInput = dom.host.querySelector('[aria-label="选择视频或页面图片"]') as HTMLInputElement;
+    Object.defineProperty(fileInput, "files", { configurable: true, value: ["1.png", "2.png", "3.png"].map(name => ({ name, size: 4 })) });
+    await act(async () => fileInput.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    await dom.click("统一选模板…"); await dom.click("全选"); await dom.click("确定"); await dom.click("预览翻页"); await dom.wait(10);
     assert.equal(previewInputs.length, 1); const input = previewInputs[0] as { kind: string; sources: unknown[]; templateKeys: string[] }; assert.equal(input.kind, "page-video"); assert.equal(input.sources.length, 2); assert.deepEqual(input.templateKeys, ["first"]);
     const video = dom.host.querySelector('[aria-label="翻页预览视频"]')!; await act(async () => video.dispatchEvent(new dom.window.Event("play", { bubbles: true }))); assert.ok(leases.includes(true));
     await dom.click("关闭预览"); assert.equal(dom.host.querySelector('[aria-label="翻页预览视频"]'), null); assert.equal(leases.at(-1), false); assert.equal(formal, 0); assert.equal(cancels, 0);
     workbenchApi.createRongjingPreview = async (projectId, input) => { previewInputs.push(input); return { projectId, previewId: "generating", kind: "page-video", status: "running", expiresAt: Date.now() + 1000 }; };
     await dom.click("预览翻页"); await dom.wait(10); await dom.click("停止预览"); assert.equal(cancels, 1); assert.equal(formal, 0);
-  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
 });
 
 test("模板库加载错误与自动识别错误分离", async () => {
@@ -291,7 +301,7 @@ test("文件夹按原直属分组过滤并导入；用户粘贴连接JSON经独�
     assert.ok(input.hasAttribute("webkitdirectory"));
     const files = ["课程/组2/10.png", "课程/组2/2.jpg", "课程/组1/1.PNG", "课程/组1/._2.png", "课程/组1/~$3.jpg", "课程/.隐藏/4.png", "课程/组1/notes.txt", "课程/root.png", "课程/组1/更深/5.png"].map(webkitRelativePath => ({ webkitRelativePath, name: webkitRelativePath.split("/").at(-1)!, size: 4 }));
     Object.defineProperty(input, "files", { value: files });
-    await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true }))); await click("扫描文件夹");
+    await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
     assert.deepEqual(uploaded, ["1.PNG", "2.jpg", "10.png"]); assert.match(host.textContent ?? "", /已导入 3 张图片，2 组；跳过 6 项/);
     assert.deepEqual([...host.querySelectorAll("tbody tr td:first-child")].map(node => node.childNodes[0]?.textContent), ["组1", "组2"]);
     await act(async () => root.render(<RongjingSettings />));
