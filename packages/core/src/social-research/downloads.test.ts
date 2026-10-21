@@ -12,8 +12,10 @@ test('批量输入只接受有界的小红书链接，不把分享文字里的�
   assert.equal(downloadLinks('https://v.douyin.com/example/').length, 1);
 });
 test('媒体地址拒绝非官方、认证、内网和非标准端口，DNS 检查不放行内网', async () => {
+  const authenticated = new URL('https://sns-video-v2.xhscdn.com/a');
+  authenticated.username = 'synthetic-user'; authenticated.password = 'synthetic-value';
   for (const url of ['http://127.0.0.1/a', 'https://sns-video-v2.xhscdn.com.evil.example/a',
-    'https://user:password@sns-video-v2.xhscdn.com/a', 'https://sns-video-v2.xhscdn.com:8080/a'])
+    authenticated.href, 'https://sns-video-v2.xhscdn.com:8080/a'])
     assert.throws(() => mediaUrl(url, 'video'));
   assert.equal(mediaUrl('http://sns-video-v2.xhscdn.com/a', 'video').hostname, 'sns-video-v2.xhscdn.com');
   assert.equal(mediaUrl('https://p3-sign.douyinpic.com/a', 'image').hostname, 'p3-sign.douyinpic.com');
