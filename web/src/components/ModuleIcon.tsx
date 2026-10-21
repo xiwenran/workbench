@@ -1,4 +1,5 @@
 const paths = {
+  products: <><path d="M5 7h14l1 14H4L5 7Z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/></>,
   research: <><path d="M4 3h12v7M4 3v18h7M7 7h6M7 11h3"/><circle cx="16" cy="16" r="4"/><path d="m19 19 3 3"/></>,
   conversation: <><path d="M4 4h16v14H10l-6 3V4Z"/><path d="M8 9h8M8 13h5"/></>,
   skills: <path d="M4 4h6a3 3 0 1 1 6 0h4v6a3 3 0 1 0 0 6v4h-6a3 3 0 1 0-6 0H4v-6a3 3 0 1 1 0-6Z"/>,

@@ -26,6 +26,27 @@ export async function codexFileSha256(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+/** 商品技能仅复制到工作台自己的引擎目录，不修改用户全局技能。 */
+export async function installProductWorkspaceSkills(resourceRoot: string, codexHome: string): Promise<void> {
+  const root = await fs.realpath(resourceRoot);
+  const assertTree = async (directory: string): Promise<void> => {
+    const info = await fs.lstat(directory);
+    if (info.isSymbolicLink()) throw new Error("商品技能资源不能包含重定向");
+    if (info.isDirectory()) for (const entry of await fs.readdir(directory)) await assertTree(path.join(directory, entry));
+  };
+  const pairs = ["xiaohongshu-product-upload", "baidu-netdisk"].map(name => ({
+    name, source: path.join(root, "product-workspace", "skills", name), destination: path.join(codexHome, "skills", name)
+  }));
+  for (const pair of pairs) {
+    if (await fs.realpath(pair.source) !== pair.source) throw new Error("商品技能资源路径无效");
+    await fs.access(path.join(pair.source, "SKILL.md"));
+    await assertTree(pair.source);
+    try { await assertTree(pair.destination); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  await fs.mkdir(path.join(codexHome, "skills"), { recursive: true, mode: 0o700 });
+  for (const pair of pairs) await fs.cp(pair.source, pair.destination, { recursive: true, force: true });
+}
+
 /** 固定资源是唯一入口；缺文件或损坏时由调用端报告不可用。 */
 export async function resolveBundledCodexRuntime(options: {
   resourceRoot: string; codexHome: string; platform?: string; arch?: string;
@@ -66,6 +87,7 @@ export async function resolveBundledCodexRuntime(options: {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     await fs.cp(source, skillHome, { recursive: true, force: true });
+    await installProductWorkspaceSkills(options.resourceRoot, options.codexHome);
   } catch (error) {
     throw new CodexRuntimeUnavailableError("内置 ChatGPT 引擎缺失、损坏或不可执行，请重新准备桌面资源。", { cause: error });
   }

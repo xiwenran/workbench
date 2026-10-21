@@ -1,0 +1,25 @@
+{
+  "product": {
+    "record_id": "YOUR_PRODUCT_RECORD_ID",
+    "product_id": "YOUR_PLATFORM_PRODUCT_ID",
+    "timezone": "Asia/Shanghai",
+    "duration_years": 1,
+    "auto_renew": true,
+    "defaults": {
+      "single_ppt": {"price": "YOUR_ORIGINAL_PRICE", "promo_price": "YOUR_PROMO_PRICE"},
+      "bundle": {"price": "YOUR_BUNDLE_PRICE", "promo_price": "YOUR_BUNDLE_PROMO_PRICE"}
+    }
+  },
+  "skus": [{
+    "record_id": "YOUR_SKU_RECORD_ID",
+    "product_record": "YOUR_PRODUCT_RECORD_ID",
+    "platform_sku_id": "YOUR_PLATFORM_SKU_ID",
+    "name": "YOUR_CURRENT_SKU_NAME",
+    "kind": "single_ppt",
+    "kind_source": "explicit",
+    "price": "YOUR_ORIGINAL_PRICE",
+    "promo_price_override": "YOUR_PROMO_PRICE",
+    "action": "join"
+  }],
+  "targets": ["YOUR_SKU_RECORD_ID"]
+}

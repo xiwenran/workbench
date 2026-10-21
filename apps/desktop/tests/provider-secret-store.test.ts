@@ -66,3 +66,16 @@ test('存储错误按系统可用性、明确拒绝、解密、格式和文件�
  await fs.symlink(file,path.join(linkedDir,'ai-provider-vault.bin'));
  await assert.rejects(new ProviderSecretStore(linkedDir,encryption).read(),verify('STORAGE_READ_FAILED'));
 });
+
+test('商品凭据使用三个独立加密槽，运行时只返回商品用途且不读取知发凭据', async () => {
+ const dir = await fs.mkdtemp(path.resolve('.tmp/product-vault-test-')), key = randomBytes(32);
+ const encryption = { isEncryptionAvailable: () => true, encryptString: (s: string) => { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv); return Buffer.concat([iv, c.update(s), c.final(), c.getAuthTag()]); }, decryptString: (b: Buffer) => { const d = createDecipheriv('aes-256-gcm', key, b.subarray(0,12)); d.setAuthTag(b.subarray(-16)); return Buffer.concat([d.update(b.subarray(12,-16)), d.final()]).toString(); } };
+ const vault = new IntegrationSecretStore(dir, encryption);
+ await vault.write('productMcpToken', 'private-product-mcp'); await vault.write('productBaiduAccessToken', 'private-product-upload'); await vault.write('productFeishuAppSecret', 'private-product-feishu'); await vault.write('feishuAppSecret', 'private-zhifa-feishu');
+ assert.deepEqual(await vault.readRuntime('product'), { mcpToken: 'private-product-mcp', baiduAccessToken: 'private-product-upload', feishuAppSecret: 'private-product-feishu' });
+ assert.equal((await vault.readRuntime('zhifaFeishu')).appSecret, 'private-zhifa-feishu');
+ for (const name of await fs.readdir(dir)) assert.equal((await fs.readFile(path.join(dir, name))).includes('private-'), false);
+ await vault.write('productFeishuAppSecret', null); assert.equal((await vault.readRuntime('product')).feishuAppSecret, null); assert.equal((await vault.readRuntime('zhifaFeishu')).appSecret, 'private-zhifa-feishu');
+ const local = new IntegrationSecretStore(dir, encryption, true); await local.write('productMcpToken', 'private-product-replacement'); assert.equal((await fs.readdir(path.join(dir))).some(name => name === 'private-credentials'), false);
+ const unavailable = new IntegrationSecretStore(dir, { ...encryption, isEncryptionAvailable: () => false }, true); assert.equal(unavailable.available(), true); assert.equal(unavailable.available('product'), false); await assert.rejects(unavailable.write('productMcpToken', 'private-no-plaintext'));
+});

@@ -1,0 +1,53 @@
+{
+  "version": "v0.3.0 (236d9dbe13e1)",
+  "source": "冻结商品样机的14模块公共闭包，含完整主图变更回执、批准与恢复",
+  "private_runtime_data_included": false,
+  "files_sha256": {
+    "uploader.py": "b845002a647a89b21e41019d01ee1efe33a73ee4057d25533f664c7100c47b33",
+    "optimized_uploader.py": "2f74336f9fcf5c3aa838e4be08813c661b55417ad2c419b4f1528313b653a77b",
+    "product_updates.py": "6a408ba9e4bd3383c07c2ff1ac9cb014babf402e7f80ebb259f9bd3c30a6cb98",
+    "sku_updates.py": "f51ff65b1eed591d028d73778f5d8d3348a994d2161beaa6afe10c9b38b9f360",
+    "promotions.py": "e0487e2e1b6f23a57b86a54aaebded1511488eec69fd4161f11c4745abab7bb8",
+    "promotion_browser.py": "8ce471c01e1f4811c636a594d04a739c05aec6358f90c814bacbfcbeffdfd5da",
+    "promotion_results.py": "6eb15111f8118ee3430fb27299de8ddbe8ac2226f859b68c52f81abce2357996",
+    "promotion_rules.py": "ce3868b1f383ec827fafca7e4af88fc38855ab60988dfab5cdc6fa77e071e49e",
+    "product_state.py": "a47ee6a209644039092d95d7909e92301b78085c17e07715d841284618f2c01a",
+    "browser_pages.py": "fb46978b09b44ab39c33350242bc46a71eb512f70353a5e8a4bd486009f48304",
+    "sku_order.py": "89c2be88841299de902e4883389c9cf960e720ce63ee7350ed214bfd1d487749",
+    "delivery_shares.py": "de3d04d12d30a9405ec8064c2221753fe581fa1f78a71853f1b97e70eb7311db",
+    "local_assets.py": "d0aa98d36cdae731151ec87bc0e1d1f5f541854cf4c0ea667724d6c47df8ae4b",
+    "main_assets.py": "bd822f8368c0d447f2847cd5b99e3edd74e251eb2e67ee8589a220268f680ea1"
+  },
+  "entry_files_sha256": {
+    "scripts/upload.py": "3c66739ab5bfea3bea639e5de762ee2c777f3394088a6d05b35eeb3cb12f1602",
+    "requirements.txt": "333b8a523b0281417ec851fa60be6a736debf5abc833d3d575ef6b1989ea4dad"
+  },
+  "validation": {
+    "final_unified_cases": 176,
+    "includes_extracted_package_cases": 3,
+    "unchanged_dom_cases_reused": 20,
+    "prior_full_suite_cases": 185,
+    "counts_are_not_additive": true
+  },
+  "windows_real_device_verified": false,
+  "offline_only_this_revision": true,
+  "live_readonly_observed_by_worker": true,
+  "live_upload_or_submit_this_revision": false,
+  "product_image_templates": {
+    "revision": "20261020",
+    "approved_reference_colors": [
+      "blue-orange",
+      "purple-yellow",
+      "teal-coral"
+    ],
+    "runtime_modules_unchanged": true,
+    "files_sha256": {
+      "references/product-images.md": "896fc2e508c84ff299f5289659835c047598fe5eb55b663d44afa9b5953f3dd0",
+      "scripts/render_product_specs.py": "1318a378413f028f474b21584e6ca074fb363f4de8f70601597fb670cead177f",
+      "assets/product-marketing/blue-orange.png": "67700eafca363a05279f0bed98164863d124e21a15fc190c285de73e659c9a0c",
+      "assets/product-marketing/purple-yellow.png": "05b14605404f263cda32cc21fe5e0580f8be4378431fac0537e80b9e2253d9b2",
+      "assets/product-marketing/teal-coral.png": "fdae8de6c595aa57385f729a7379bdbec686d61586afb31eb2a0017b70d6b77c"
+    },
+    "verification": "3 palettes x 3 real previews; no-overwrite verified; no platform write"
+  }
+}

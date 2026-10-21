@@ -1,0 +1,4 @@
+interface:
+  display_name: "百度网盘 Skill"
+  short_description: "查询核对网盘资料，创建单条或批量分享，按需登记飞书并交接商品流程"
+  default_prompt: "使用 $baidu-netdisk 核对指定网盘资料并准备分享与登记。"

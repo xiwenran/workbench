@@ -17,12 +17,12 @@ let startup: Promise<Awaited<ReturnType<typeof startLocalService>>> | undefined;
 let stopping = false;
 const vaultRequests = new Map<string,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout}>();
 function vaultRequest(action:'read'|'write'|'has'|'remembered',key?:string|null,workbuddy=false,remember?:boolean):Promise<any>{const id=randomUUID();return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{vaultRequests.delete(id);reject(new ProviderStorageError('STORAGE_TIMEOUT'));},10000);vaultRequests.set(id,{resolve,reject,timer});parentPort!.postMessage({type:workbuddy?'workbuddy-secret':'ai-provider-secret',id,action,...(action==='write'?{key,remember}:{})});});}
-function integrationRequest(action: "available" | "has" | "write", name?: string, key?: string | null, remember?: boolean): Promise<any> {
+function integrationRequest(action: "available" | "has" | "write", name?: string, key?: string | null, remember?: boolean, purpose?: IntegrationRuntimePurpose): Promise<any> {
   const id = randomUUID();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { vaultRequests.delete(id); reject(new ProviderStorageError("STORAGE_TIMEOUT")); }, 10000);
     vaultRequests.set(id, { resolve, reject, timer });
-    parentPort!.postMessage({ type: "integration-secret", id, action, name, ...(action === "write" ? { key, remember } : {}) });
+    parentPort!.postMessage({ type: "integration-secret", id, action, name, ...(action === "available" ? { purpose } : {}), ...(action === "write" ? { key, remember } : {}) });
   });
 }
 function runtimeCredentialsRequest<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> {
@@ -59,7 +59,7 @@ try {
   process.once("SIGINT", () => { void stop(); });
   process.once("SIGTERM", () => { void stop(); });
   process.once("disconnect", () => { void stop(); });
-  startup = startLocalService({...localServiceOptionsFromEnvironment(),workbuddyVault:{read:()=>vaultRequest('read',undefined,true),has:()=>vaultRequest('has',undefined,true),remembered:()=>vaultRequest('remembered',undefined,true),write:(key,remember)=>vaultRequest('write',key,true,remember)},providerVault:{read:()=>vaultRequest('read'),has:()=>vaultRequest('has'),write:(key,remember)=>vaultRequest('write',key,false,remember)}, integrationVault: { available: () => integrationRequest("available"), has: name => integrationRequest("has", name), write: (name, key, remember) => integrationRequest("write", name, key, remember), readRuntime: runtimeCredentialsRequest }});
+  startup = startLocalService({...localServiceOptionsFromEnvironment(),workbuddyVault:{read:()=>vaultRequest('read',undefined,true),has:()=>vaultRequest('has',undefined,true),remembered:()=>vaultRequest('remembered',undefined,true),write:(key,remember)=>vaultRequest('write',key,true,remember)},providerVault:{read:()=>vaultRequest('read'),has:()=>vaultRequest('has'),write:(key,remember)=>vaultRequest('write',key,false,remember)}, integrationVault: { available: purpose => integrationRequest("available", undefined, undefined, undefined, purpose), has: name => integrationRequest("has", name), write: (name, key, remember) => integrationRequest("write", name, key, remember), readRuntime: runtimeCredentialsRequest }});
   service = await startup;
   if (!stopping) parentPort.postMessage({ type: "ready", origin: service.origin, sessionToken: service.sessionToken });
 } catch (error) {

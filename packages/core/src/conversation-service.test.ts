@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
@@ -25,6 +26,94 @@ import { GitHubRepositoryService } from "./github-repository-service.js";
 import { LarkConnectionService } from "./lark-connection-service.js";
 import { getProjectContent, listProjectContents } from "./project-content-store.js";
 import { createConversationsRouter } from "../../../server/src/routes/conversations.js";
+
+async function productConversationFixture(options: { configured?: boolean; managed?: boolean; fail?: boolean; unknownUpload?: boolean } = {}) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-product-conversation-")));
+  const fake = new FakeClient(); fake.cwd = root;
+  const executed: Array<{ cwd: string; operation: string; args: unknown }> = [];
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, {
+    ...(options.managed === false ? {} : { namespace: "codex-managed" as const }),
+    ...(options.configured === false ? {} : { productWorkspace: { execute: async (cwd: string, operation: string, args: unknown) => {
+      executed.push({ cwd, operation, args });
+      if (options.fail) throw new Error("synthetic-private-token backend-error-body");
+      if (options.unknownUpload) throw new ProductWorkspaceError("synthetic-private-token", "EXTERNAL_RESULT_UNKNOWN");
+      return { operation, batchDirectory: path.join(root, "商品/阅读/新批次") };
+    } } })
+  });
+  await service.start({ cwd: root });
+  const call = async (args: unknown) => {
+    const requestId = randomUUID();
+    fake.emit("event", { method: "item/tool/call", requestId, connectionNonce: "fixture-connection", params: { threadId: "thread-1", turnId: "turn-2", callId: requestId, tool: "tuyan_product", arguments: args } });
+    for (let i = 0; i < 200; i++) { const response = fake.responses.find(value => value.requestId === requestId); if (response) return response.result; await new Promise(resolve => setTimeout(resolve, 5)); }
+    assert.fail("商品工具 RPC 未返回");
+  };
+  return { service, fake, executed, root, call };
+}
+
+test("product dynamic tool registers only with configured managed namespace and retains provider behavior", async () => {
+  for (const options of [{}, { configured: false }, { managed: false }]) {
+    const f = await productConversationFixture(options);
+    try {
+      const specs = f.fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string; inputSchema: { additionalProperties: boolean; required: string[]; properties: { operation: { enum: string[] } } } }> | undefined;
+      assert.equal(specs?.some(tool => tool.name === "tuyan_product") ?? false, options.configured !== false && options.managed !== false);
+      if (options.configured === false || options.managed === false) {
+        const response = await f.call({ operation: "workspace", arguments: {} }); assert.equal(response.success, false); assert.equal(f.executed.length, 0);
+      } else {
+        const spec = specs!.find(tool => tool.name === "tuyan_product")!;
+        assert.equal(spec.inputSchema.additionalProperties, false);
+        assert.deepEqual(spec.inputSchema.required, ["operation", "arguments"]);
+        assert.deepEqual(spec.inputSchema.properties.operation.enum, ["workspace", "create_batch", "save_template", "netdisk_upload", "mcp_call", "check_connection"]);
+        await f.service.start({ cwd: f.root, provider: "deepseek" });
+        const started = f.fake.calls.filter(call => call.method === "thread/start").at(-1)!;
+        assert.equal(started.params.modelProvider, "deepseek");
+        assert.ok((started.params.dynamicTools as Array<{ name: string }>).some(tool => tool.name === "tuyan_product"));
+      }
+    } finally { await f.service.dispose(); }
+  }
+});
+test("product dynamic tool roundtrip dispatches actual native cwd through existing result response", async () => {
+  const f = await productConversationFixture();
+  try {
+    const argumentsValue = { productName: "阅读" };
+    const response = await f.call({ operation: "create_batch", arguments: argumentsValue });
+    assert.equal(response.success, true);
+    assert.deepEqual(f.executed, [{ cwd: f.root, operation: "create_batch", args: argumentsValue }]);
+    const result = JSON.parse((response.contentItems as Array<{ text: string }>)[0]!.text);
+    assert.equal(result.result.operation, "create_batch"); assert.deepEqual(result.artifactPaths, []);
+    const read = f.fake.calls.find(call => call.method === "thread/read")!;
+    assert.equal(read.params.threadId, "thread-1"); assert.equal(read.params.includeTurns, false);
+    f.fake.cwd = path.dirname(f.root);
+    assert.equal((await f.call({ operation: "workspace", arguments: {} })).success, false); assert.equal(f.executed.length, 1);
+  } finally { await f.service.dispose(); }
+});
+test("product dynamic tool rejects malformed shapes and model supplied roots before dispatch", async () => {
+  const f = await productConversationFixture();
+  try {
+    for (const args of [null, [], "synthetic-private-token", {}, { operation: "shell", arguments: {} }, { operation: "workspace", arguments: [] }, { operation: "workspace", arguments: {}, cwd: "/other" }, { operation: "workspace", arguments: { cwd: "/other" } }, { operation: "workspace", arguments: { root: "/other" } }, { operation: "workspace", arguments: { projectId: "other" } }]) {
+      const response = await f.call(args); assert.equal(response.success, false); assert.doesNotMatch(JSON.stringify(response), /synthetic-private-token/);
+    }
+    assert.equal(f.executed.length, 0);
+  } finally { await f.service.dispose(); }
+});
+test("product dynamic tool hides backend token and response body on both native RPC and direct tool errors", async () => {
+  const f = await productConversationFixture({ fail: true });
+  try {
+    const response = await f.call({ operation: "mcp_call", arguments: { tool: "user_info", arguments: {} } });
+    assert.equal(response.success, false); assert.doesNotMatch(JSON.stringify(response), /synthetic-private|backend-error-body/);
+    await assert.rejects(f.service.runTool("thread-1", "tuyan_product", { operation: "check_connection", arguments: {} }), error => /商品操作未完成/.test(String(error)) && !/synthetic-private|backend-error-body/.test(String(error)));
+  } finally { await f.service.dispose(); }
+});
+
+test("product dynamic upload unknown result stays actionable without leaking the backend message", async () => {
+  const f = await productConversationFixture({ unknownUpload: true });
+  try {
+    const response = await f.call({ operation: "netdisk_upload", arguments: { confirmed: true } });
+    assert.equal(response.success, false);
+    assert.match(JSON.stringify(response), /提交结果未知/);
+    assert.match(JSON.stringify(response), /勿更换文件名或目录再次上传/);
+    assert.doesNotMatch(JSON.stringify(response), /synthetic-private-token/);
+  } finally { await f.service.dispose(); }
+});
 
 async function captureDraftFixture() {
   const f = await preparationFixture();

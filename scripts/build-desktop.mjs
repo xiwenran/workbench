@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = desktopBuildMode(repositoryRoot);
@@ -45,6 +45,12 @@ await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], d
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRoot, "product-workspace"), {
+  recursive: true,
+  filter: source => allowedVendorEntry(path.basename(source)) && path.basename(source) !== "__pycache__" && !source.endsWith(".pyc")
+});
+for (const skill of ["xiaohongshu-product-upload", "baidu-netdisk"])
+  await fs.access(path.join(resourceRoot, "product-workspace/skills", skill, "SKILL.md"));
 const researchAdapters = path.join(resourceRoot, "social-research/android");
 await fs.mkdir(researchAdapters, { recursive: true });
 for (const file of ["runtime.py", "collect_profile.py", "comments.py"])

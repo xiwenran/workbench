@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { SettingsStore } from "./settings-store.js";
-import { createIntegrationRuntimeCredentials, IntegrationSettingsService, type IntegrationRuntimeSecrets } from "./integration-settings.js";
+import { createIntegrationRuntimeCredentials, createProductSettingsAdapter, IntegrationSettingsService, type IntegrationRuntimeSecrets, type IntegrationKeyVault } from "./integration-settings.js";
 import type { IntegrationSecretName } from "./integration-settings-types.js";
 
 test("关闭工作台发布主机保存成功后撤回发布，开启仅保存偏好", async () => {
@@ -39,7 +39,7 @@ test("runtime credential facade maps only fixed purposes and normal settings nev
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-runtime-"));
   const store = new SettingsStore({ appDataDir: root });
   const reads: string[] = [];
-  const bundles: IntegrationRuntimeSecrets = { rongjingImage: { apiKey: "synthetic-image-secret" }, zhifaFeishu: { appSecret: "synthetic-feishu-secret", appToken: "synthetic-table-secret", xiaohongshuAppToken: null, douyinAppToken: "synthetic-douyin-secret" }, zhifaWriting: { apiKey: "synthetic-writing-secret" }, zhifaYixiaoer: { apiKey: "synthetic-publisher-secret" } };
+  const bundles: IntegrationRuntimeSecrets = { product: { mcpToken: null, baiduAccessToken: null, feishuAppSecret: null }, rongjingImage: { apiKey: "synthetic-image-secret" }, zhifaFeishu: { appSecret: "synthetic-feishu-secret", appToken: "synthetic-table-secret", xiaohongshuAppToken: null, douyinAppToken: "synthetic-douyin-secret" }, zhifaWriting: { apiKey: "synthetic-writing-secret" }, zhifaYixiaoer: { apiKey: "synthetic-publisher-secret" } };
   const vault = { available: async () => true, has: async () => true, write: async () => {}, readRuntime: async <P extends keyof IntegrationRuntimeSecrets>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> => { reads.push(purpose); return bundles[purpose]; } };
   const settings = new IntegrationSettingsService(store, vault);
   await settings.update("zhifa", { yixiaoer: { teamId: "sample-team", clientId: "" }, feishu: { appId: "sample-app", tableId: "sample-table" } });
@@ -59,7 +59,7 @@ test("runtime credential facade maps only fixed purposes and normal settings nev
 
 test("Rongjing connection check only queries saved model list and never follows redirects or echoes remote errors", async () => {
   const store = new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-rongjing-connection-")) });
-  const bundles: IntegrationRuntimeSecrets = { rongjingImage: { apiKey: "synthetic-private-key" }, zhifaFeishu: { appSecret: null, appToken: null, xiaohongshuAppToken: null, douyinAppToken: null }, zhifaWriting: { apiKey: null }, zhifaYixiaoer: { apiKey: null } };
+  const bundles: IntegrationRuntimeSecrets = { product: { mcpToken: null, baiduAccessToken: null, feishuAppSecret: null }, rongjingImage: { apiKey: "synthetic-private-key" }, zhifaFeishu: { appSecret: null, appToken: null, xiaohongshuAppToken: null, douyinAppToken: null }, zhifaWriting: { apiKey: null }, zhifaYixiaoer: { apiKey: null } };
   const vault = { available: async () => true, has: async () => true, write: async () => {}, readRuntime: async <P extends keyof IntegrationRuntimeSecrets>(purpose: P) => bundles[purpose] };
   let status = 200; const calls: string[] = [];
   const mockFetch: typeof fetch = async (url, init) => {
@@ -130,4 +130,94 @@ test("secret interface writes only allowlisted slots and returns configured flag
   await assert.rejects(service.setSecret("zhifa", { name: "../../outside", value: "sample" }));
   await assert.rejects(service.setSecret("zhifa", { name: "feishuAppToken", value: "sample", filename: "elsewhere" }));
   await assert.rejects(service.setSecret("zhifa", { name: "feishuAppToken", value: "sample", remember: "yes" }));
+});
+
+function productFixture() {
+  let saved: Record<string, unknown> = {};
+  const store = { load: async () => structuredClone(saved), save: async (value: Record<string, unknown>) => { saved = structuredClone(value); } } as unknown as SettingsStore;
+  const secrets = new Map<IntegrationSecretName, string>();
+  const vault: IntegrationKeyVault = {
+    available: async () => true, has: async name => secrets.has(name), write: async (name, value) => { if (value === null) secrets.delete(name); else secrets.set(name, value); },
+    readRuntime: async <P extends keyof IntegrationRuntimeSecrets>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> => {
+      assert.equal(purpose, "product");
+      return { mcpToken: secrets.get("productMcpToken") ?? null, baiduAccessToken: secrets.get("productBaiduAccessToken") ?? null, feishuAppSecret: secrets.get("productFeishuAppSecret") ?? null } as IntegrationRuntimeSecrets[P];
+    }
+  };
+  return { store, vault, secrets, saved: () => saved };
+}
+function sseFixture(mode: "good" | "foreign" | "wrong-id" | "tool-error" = "good") {
+  const calls: Array<{ url: URL; init?: RequestInit }> = [];
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const emit = (event: string, data: unknown) => stream.enqueue(new TextEncoder().encode(`event: ${event}\r\ndata: ${typeof data === "string" ? data : JSON.stringify(data)}\r\n\r\n`));
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)); calls.push({ url, init });
+    assert.equal(init?.redirect, "error"); assert.equal(url.searchParams.get("access_token"), "private-mcp-token");
+    if (init?.method === "GET") {
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; emit("endpoint", mode === "foreign" ? "https://foreign.test/messages?session_id=one" : "/messages?session_id=one"); } }), { headers: { "content-type": "text/event-stream" } });
+    }
+    const value = JSON.parse(String(init?.body));
+    if (value.id !== undefined) {
+      let result: unknown;
+      if (value.method === "initialize") result = { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "fixture", version: "1" } };
+      else if (value.method === "tools/list") result = { tools: ["user_info", "file_sharelink_set"].map(name => ({ name, inputSchema: { type: "object", properties: {}, additionalProperties: false } })) };
+      else { assert.equal(value.method, "tools/call"); result = mode === "tool-error" ? { isError: true, content: [{ type: "text", text: "private-mcp-token" }] } : { content: [{ type: "text", text: JSON.stringify({ errno: 0, data: { uk: 123, netdisk_name: "fixture" } }) }] }; }
+      emit("message", { jsonrpc: "2.0", id: mode === "wrong-id" ? value.id + 100 : value.id, result });
+    }
+    return new Response(null, { status: 202 });
+  };
+  return { fetch: mockFetch, calls };
+}
+
+test("商品公开设置与独立凭据分离，拒绝未知字段、凭据URL和非本机浏览器", async () => {
+  const fixture = productFixture(), adapter = createProductSettingsAdapter(fixture.store, fixture.vault);
+  assert.equal((await adapter.read()).mcp.url, "https://mcp-pan.baidu.com/sse");
+  for (const [name, value] of [["mcpToken", "private-mcp-token"], ["baiduAccessToken", "private-upload-token"], ["feishuAppSecret", "private-feishu-secret"]]) await adapter.setSecret({ name, value });
+  assert.equal(fixture.secrets.has("feishuAppSecret"), false);
+  assert.equal((await adapter.read()).mcp.tokenConfigured, true);
+  assert.equal(await adapter.readAccessToken(), "private-upload-token");
+  await adapter.update({ qianfan: { bitBrowserUrl: "http://127.0.0.1:54345", windowId: "one", shopName: "店铺" }, upload: { clientId: "client" } });
+  assert.doesNotMatch(JSON.stringify(fixture.saved()) + JSON.stringify(await adapter.read()), /private-mcp|private-upload|private-feishu/);
+  for (const value of [{ mcp: { url: "https://example.test/sse" } }, { mcp: { url: "https://mcp-pan.baidu.com.evil.test/sse" } }, { mcp: { url: "https://mcp-pan.baidu.com/other" } }, { mcp: { url: "https://mcp-pan.baidu.com:444/sse" } }, { mcp: { token: "forbidden" } }, { mcp: { url: "https://example.test/sse?access_token=private" } }, { mcp: { url: "https://user:password@example.test/sse" } }, { qianfan: { bitBrowserUrl: "http://example.test" } }, { qianfan: { shopName: "private-mcp-token" } }, { upload: { clientId: "x".repeat(3000) } }, { capabilities: { secretStorage: true } }]) await assert.rejects(adapter.update(value));
+  await assert.rejects(adapter.setSecret({ name: "feishuAppToken", value: "private" }));
+  await assert.rejects(adapter.setSecret({ name: "mcpToken", value: "https://example.test/?access_token=private" }));
+  await adapter.setSecret("mcpToken", null); assert.equal((await adapter.read()).mcp.tokenConfigured, false);
+  assert.equal((await createProductSettingsAdapter(fixture.store).check("upload")).status, "unconfigured");
+  await assert.rejects(createProductSettingsAdapter(fixture.store).setSecret("mcpToken", "private"), /本机安全存储/);
+});
+
+test("商品MCP完成SSE握手、实时schema核验与账号查询，未发送分享或上传", async () => {
+  const fixture = productFixture(), wire = sseFixture(); fixture.secrets.set("productMcpToken", "private-mcp-token");
+  const adapter = createProductSettingsAdapter(fixture.store, fixture.vault, wire);
+  assert.equal((await adapter.check("mcp")).status, "connected");
+  assert.deepEqual(wire.calls.filter(call => call.init?.method === "POST").map(call => JSON.parse(String(call.init?.body)).method), ["initialize", "notifications/initialized", "tools/list", "tools/call"]);
+  assert.equal(JSON.parse(String(wire.calls.at(-1)!.init?.body)).params.name, "user_info");
+  const count = wire.calls.length; await assert.rejects(adapter.mcpCall("delete_file", {})); assert.equal(wire.calls.length, count);
+  await assert.rejects(adapter.mcpCall("user_info", { arbitrary: true }));
+});
+
+test("商品SSE拒绝跨域事件端点、错误请求ID和工具错误，分享未知结果不重试", async () => {
+  for (const mode of ["foreign", "wrong-id", "tool-error"] as const) {
+    const fixture = productFixture(), wire = sseFixture(mode); fixture.secrets.set("productMcpToken", "private-mcp-token");
+    const adapter = createProductSettingsAdapter(fixture.store, fixture.vault, wire);
+    await assert.rejects(adapter.mcpCall("user_info", {}), error => error instanceof Error && !/private|foreign|access_token/.test(error.message));
+    if (mode === "foreign") assert.equal(wire.calls.length, 1);
+  }
+  const fixture = productFixture(), wire = sseFixture("tool-error"); fixture.secrets.set("productMcpToken", "private-mcp-token");
+  await assert.rejects(createProductSettingsAdapter(fixture.store, fixture.vault, wire).mcpCall("file_sharelink_set", {}), error => error instanceof Error && (error as Error & { metadata?: { status: string; retryable: boolean } }).metadata?.status === "unknown");
+  assert.equal(wire.calls.filter(call => call.init?.body && JSON.parse(String(call.init.body)).method === "tools/call").length, 1);
+});
+
+test("上传独立查询自身token，浏览器连接通过不能冒充店铺已登录", async () => {
+  const fixture = productFixture(); fixture.secrets.set("productMcpToken", "private-mcp-token");
+  const calls: URL[] = [];
+  const mockFetch: typeof fetch = async (input, init) => { const url = new URL(String(input)); calls.push(url); assert.equal(init?.redirect, "error"); return Response.json(url.hostname === "pan.baidu.com" ? { errno: 0, uk: 456 } : { success: true }); };
+  const adapter = createProductSettingsAdapter(fixture.store, fixture.vault, { fetch: mockFetch });
+  assert.equal((await adapter.check("upload")).status, "unconfigured"); assert.equal(calls.length, 0);
+  fixture.secrets.set("productBaiduAccessToken", "private-upload-token");
+  assert.equal((await adapter.check("upload")).status, "connected"); assert.equal(calls[0]!.searchParams.get("access_token"), "private-upload-token");
+  await adapter.update({ qianfan: { bitBrowserUrl: "http://localhost:54345", shopName: "预期店铺", windowId: "one" } });
+  const result = await adapter.check("qianfan"); assert.equal(result.status, "connected"); assert.match(result.message, /尚未核对窗口、店铺身份或登录状态/);
+  assert.equal(calls[1]!.origin, "http://localhost:54345");
+  const broken = createProductSettingsAdapter(fixture.store, fixture.vault, { fetch: async () => { throw new Error("private-upload-token?access_token=private"); } });
+  assert.doesNotMatch(JSON.stringify(await broken.check("upload")), /private|access_token/);
 });

@@ -205,7 +205,7 @@ async function start(): Promise<void> {
     }
     if (value?.type === "integration-secret" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
-      const action = Promise.resolve().then<unknown>(() => value.action === "available" ? integrationVault.available()
+      const action = Promise.resolve().then<unknown>(() => value.action === "available" && (value.purpose === undefined || ["rongjingImage", "zhifaFeishu", "zhifaWriting", "zhifaYixiaoer", "product"].includes(value.purpose)) ? integrationVault.available(value.purpose)
         : value.action === "has" ? integrationVault.has(value.name)
         : value.action === "write" && (value.key === null || typeof value.key === "string" && value.key.length <= 8192) && (value.remember === undefined || typeof value.remember === "boolean") ? integrationVault.write(value.name, value.key, value.remember)
         : Promise.reject(new Error("凭据操作无效。")));

@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { XiaohongshuProductWorkspaceService, type ProductSettingsHooks } from "./xiaohongshu-product-workspace.js";
+
+export const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5v8AAAAASUVORK5CYII=", "base64");
+export async function fixture(settings?: ProductSettingsHooks) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "product-workspace-"));
+  const project = path.join(root, "project"); const resources = path.join(root, "resources");
+  await fs.mkdir(project);
+  const assets = path.join(resources, "skills/xiaohongshu-product-upload/assets/product-marketing"); await fs.mkdir(assets, { recursive: true });
+  for (const id of ["blue-orange", "purple-yellow", "teal-coral"]) await fs.writeFile(path.join(assets, `${id}.png`), png);
+  const source = path.join(project, "参考图.png"); await fs.writeFile(source, png);
+  const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(root, "app"), managedCodexHome: path.join(root, "codex"), resourcesDir: resources, getProjectRoot: async id => { assert.equal(id, "project"); return project; }, settings: settings ?? { read: async () => ({ mcp: { url: "", tokenConfigured: false }, upload: { clientId: "", accessTokenConfigured: false }, qianfan: { bitBrowserUrl: "", windowId: "", shopName: "" }, feishu: { appId: "", appToken: "", productTableId: "", skuTableId: "" }, capabilities: { secretStorage: false } }), update: async () => { throw new Error("unused"); }, setSecret: async () => {}, check: async () => ({ status: "unconfigured", message: "未配置" }) } });
+  return { service, root, project, source };
+}
+test("registered templates preview actual bytes and custom templates persist independently of source", async () => {
+  const { service, source, root } = await fixture();
+  const workspace = await service.workspace("project");
+  assert.equal(workspace.templates.length, 3);
+  assert.equal(workspace.bindings.drive.path, path.join(root, "codex/skills/baidu-netdisk/SKILL.md"));
+  assert.deepEqual((await service.preview("blue-orange")).bytes, png);
+  const template = await service.addTemplate({ projectId: "project", name: "新模板", referencePath: source });
+  await fs.writeFile(source, "changed");
+  assert.deepEqual((await service.preview(template.id)).bytes, png);
+  assert.equal((await service.workspace("project")).templates.length, 4);
+  await assert.rejects(service.preview("../../outside"));
+});
+test("workspace returns the injected public configuration snapshot path", async () => {
+  const f = await fixture(); const configPath = path.join(f.root, "public-settings.json");
+  const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), configPath, getProjectRoot: async () => f.project,
+    settings: { read: () => f.service.settings(), update: input => f.service.updateSettings(input), setSecret: input => f.service.setSecret(input), check: target => f.service.check({ target }) } });
+  assert.equal((await service.workspace("project")).configPath, configPath);
+  assert.deepEqual(JSON.parse(await fs.readFile(configPath, "utf8")), await f.service.settings());
+});
+
+test("会话分享提交未知时按账号和目标锁定，重试不重复外部写入", async () => {
+  const f = await fixture(); let writes = 0;
+  const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), getProjectRoot: async () => f.project,
+    settings: { read: () => f.service.settings(), update: input => f.service.updateSettings(input), setSecret: input => f.service.setSecret(input), check: target => f.service.check({ target }), mcpCall: async tool => {
+      if (tool === "user_info") return { uk: 42 };
+      writes++; throw new Error("private-response-must-not-escape");
+    } } });
+  const input = { tool: "file_sharelink_set", arguments: { fsid_list: "[123]", pwd: "6666", period: 0 }, confirmed: true };
+  await assert.rejects(service.execute("project", "mcp_call", { ...input, confirmed: false }));
+  const first = await service.execute("project", "mcp_call", input) as { status: string };
+  const second = await service.execute("project", "mcp_call", input) as { status: string };
+  assert.equal(first.status, "unknown"); assert.equal(second.status, "unknown"); assert.equal(writes, 1);
+  const folder = path.join(f.root, "app/product-workspace/share-requests");
+  const rows = await fs.readdir(folder); assert.equal(rows.length, 1);
+  assert.equal((await fs.readFile(path.join(folder, rows[0]!), "utf8")).includes("private-response"), false);
+});
+test("templates reject traversal, sibling paths, symlink escapes, protected files and false image extensions", async () => {
+  const { service, root, project, source } = await fixture();
+  const outside = path.join(root, "outside.png"); await fs.writeFile(outside, png);
+  const linked = path.join(project, "linked.png"); await fs.symlink(outside, linked);
+  const fake = path.join(project, "fake.png"); await fs.writeFile(fake, "not image");
+  const secret = path.join(project, ".env.png"); await fs.writeFile(secret, png);
+  for (const referencePath of [outside, "../outside.png", linked, fake, secret]) await assert.rejects(service.addTemplate({ projectId: "project", name: "bad", referencePath }));
+  assert.deepEqual(await fs.readFile(source), png);
+});
+test("batches use unique folders, retain existing outputs and reject output symlink escape", async () => {
+  const { service, root, project } = await fixture();
+  const first = await service.createBatch({ projectId: "project", productName: "阅读资料" });
+  const keep = path.join(first.directories["主图"]!, "keep.png"); await fs.writeFile(keep, png);
+  const second = await service.createBatch({ projectId: "project", productName: "阅读资料" });
+  assert.notEqual(first.batchDirectory, second.batchDirectory); assert.deepEqual(await fs.readFile(keep), png);
+  await assert.rejects(service.createBatch({ projectId: "project", productName: "../outside" }));
+  const outside = path.join(root, "outside"); await fs.mkdir(outside);
+  await fs.symlink(outside, path.join(project, "商品", "逃逸"));
+  await assert.rejects(service.createBatch({ projectId: "project", productName: "逃逸" }));
+  assert.deepEqual(await fs.readdir(outside), []);
+});
+
+test("分享回查按同一账号与参数登记，存在时恢复链接，不存在时仅允许另行授权的重试", async () => {
+  const f = await fixture(); let writes = 0, fail = true, account = 42;
+  const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), getProjectRoot: async () => f.project,
+    settings: { read: () => f.service.settings(), update: input => f.service.updateSettings(input), setSecret: input => f.service.setSecret(input), check: target => f.service.check({ target }), mcpCall: async tool => {
+      if (tool === "user_info") return { uk: account };
+      writes++; if (fail) throw new Error("private-response"); return { link: "https://pan.baidu.com/s/new" };
+    } } });
+  const input = { tool: "file_sharelink_set", arguments: { fsid_list: "[123]", pwd: "6666", period: 0 }, confirmed: true };
+  const reconcile = { confirmed: true, outcome: "absent", note: "用户已核对该账号分享列表，确认未创建" };
+  await service.execute("project", "mcp_call", input); assert.equal(writes, 1);
+  await assert.rejects(service.execute("project", "mcp_call", { ...input, reconcile: { ...reconcile, confirmed: false } }));
+  account = 43; await assert.rejects(service.execute("project", "mcp_call", { ...input, reconcile })); account = 42;
+  assert.equal((await service.execute("project", "mcp_call", { ...input, reconcile }) as { status: string }).status, "retry_allowed");
+  assert.equal(writes, 1);
+  await assert.rejects(service.execute("project", "mcp_call", { ...input, confirmed: false })); assert.equal(writes, 1);
+  fail = false; await service.execute("project", "mcp_call", input); assert.equal(writes, 2);
+  await service.execute("project", "mcp_call", input); assert.equal(writes, 2);
+  const other = { ...input, arguments: { ...input.arguments, fsid_list: "[456]" } };
+  fail = true; await service.execute("project", "mcp_call", other); assert.equal(writes, 3);
+  const existing = { confirmed: true, outcome: "exists", note: "用户已核对资料和分享链接", url: "https://pan.baidu.com/s/existing?pwd=6666", extractCode: "6666" };
+  await assert.rejects(service.execute("project", "mcp_call", { ...other, reconcile: { ...existing, url: "https://evil.test/s/existing" } }));
+  const recovered = await service.execute("project", "mcp_call", { ...other, reconcile: existing });
+  assert.deepEqual(await service.execute("project", "mcp_call", other), recovered); assert.equal(writes, 3);
+});
+
+test("正在提交的分享不能被回查登记解锁", async () => {
+  const f = await fixture(); let release!: () => void, entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), getProjectRoot: async () => f.project,
+    settings: { read: () => f.service.settings(), update: input => f.service.updateSettings(input), setSecret: input => f.service.setSecret(input), check: target => f.service.check({ target }), mcpCall: async tool => {
+      if (tool === "user_info") return { uk: 42 };
+      entered(); await pending; return { link: "https://pan.baidu.com/s/existing" };
+    } } });
+  const input = { tool: "file_sharelink_set", arguments: { fsid_list: "[123]" }, confirmed: true };
+  const first = service.execute("project", "mcp_call", input); await started;
+  try { await assert.rejects(service.execute("project", "mcp_call", { ...input, reconcile: { confirmed: true, outcome: "absent", note: "核对" } }), /正在提交/); }
+  finally { release(); await first; }
+});

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { conversationFilePreview } from './conversation-file-preview.js';
 import { ProviderConversationClient } from './provider-conversation-client.js';
 import { constants as fsConstants } from "node:fs";
@@ -245,6 +246,7 @@ type PendingCaptureSuggestion = { threadId: string; turnId: string; callId: stri
 type PendingMaintenance = { threadId: string; turnId: string; connectionNonce: string; maintenance?: { callId: string; workflow: "publication" | "profile"; previewId: string; previewHash: string }; sync?: { callId: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string } };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  productWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   syncAudit?: EchoSyncAuditService;
   knowledgeIngestContext?: (binding: KnowledgeIngestBinding) => Promise<KnowledgeIngestContext>;
   knowledgeIntakeContext?: (binding: KnowledgeIntakeBinding) => Promise<KnowledgeIntakeContext>;
@@ -282,6 +284,15 @@ const KNOWLEDGE_TOOL_SPECS: DynamicToolSpec[] = [
   } }
 ];
 const EMPTY_ARGS = { type: "object", properties: {}, additionalProperties: false };
+const PRODUCT_OPERATIONS = ["workspace", "create_batch", "save_template", "netdisk_upload", "mcp_call", "check_connection"] as const;
+const PRODUCT_TOOL_SPEC: DynamicToolSpec = {
+  type: "function", name: "tuyan_product",
+  description: "当前会话的商品工作区入口。模板生成和商品上传默认使用 xiaohongshu-product-upload Skill，网盘资料默认使用 baidu-netdisk Skill。可查看工作区、创建独立批次、保存已确认模板、上传项目文件、调用已登记百度 MCP 工具和检查连接。外部上传或分享前，必须取得用户对本次源文件、目标目录和账号的明确授权。目录由真实会话绑定，凭据仅留在主机。分享未知结果回查后，可用 mcp_call 同一分享参数并附 reconcile:{confirmed:true,outcome:exists或absent,note:用户确认的回查依据,url:已存在时的链接,extractCode:实际提取码} 登记结果；absent仅解除锁定，再次创建仍须用户另行授权。不执行任意命令，不读取秘密。",
+  inputSchema: { type: "object", additionalProperties: false, required: ["operation", "arguments"], properties: {
+    operation: { type: "string", enum: PRODUCT_OPERATIONS },
+    arguments: { type: "object", description: "对应操作的业务参数；项目与工作目录由会话提供。" }
+  } }
+};
 const GITHUB_TOOL_SPECS: DynamicToolSpec[] = [
   { type: "function", name: "github_list_repositories", description: "仅在用户要求查看 GitHub 仓库时读取仓库元数据，不会上传或备份内容。", inputSchema: {
     type: "object", additionalProperties: false, properties: { page: { type: "integer", minimum: 1, maximum: 100, default: 1 } }
@@ -1114,6 +1125,7 @@ export class ConversationService {
           ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
           ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, this.#hostTasks && echo ? ECHO_TASK_INSTRUCTIONS : "", knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
     const dynamicTools = preparation ? [...KNOWLEDGE_TOOL_SPECS, ...(preparation.captureSuggestionTools === 1 ? [CAPTURE_SUGGESTION_TOOL] : []), ...(preparation.currentReadTools === 1 ? [KNOWLEDGE_CURRENT_READ_TOOL] : []), ...(preparation.maintenanceTools === 1 ? KNOWLEDGE_MAINTENANCE_TOOLS : [])] : [...(input.projectId ? TOOL_SPECS : []),
+      ...(this.options.namespace === "codex-managed" && this.options.productWorkspace ? [PRODUCT_TOOL_SPEC] : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
       ...(this.options.githubRepositories ? GITHUB_TOOL_SPECS : []),
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : []), ...(this.#hostTasks && echo ? ECHO_TASK_TOOL_SPECS : [])];
@@ -2072,6 +2084,24 @@ export class ConversationService {
     if (preparation) {
       if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
       await this.#validatePreparation(preparation, preparationLink!.cwd);
+    }
+    if (tool === "tuyan_product") {
+      const service = this.options.productWorkspace;
+      if (this.#disposed || this.options.namespace !== "codex-managed" || !service || !preparationLink || !path.isAbsolute(preparationLink.cwd)) throw new Error("商品工具仅供已配置的本机工作台会话使用。");
+      if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) throw new Error("商品工具参数无效。");
+      const value = rawArgs as Record<string, unknown>;
+      if (Object.keys(value).some(key => !["operation", "arguments"].includes(key)) || typeof value.operation !== "string" || !(PRODUCT_OPERATIONS as readonly string[]).includes(value.operation) || !value.arguments || typeof value.arguments !== "object" || Array.isArray(value.arguments)) throw new Error("商品工具参数无效。");
+      if (Object.keys(value.arguments).some(key => ["cwd", "root", "projectId", "projectRoot"].includes(key))) throw new Error("商品工具的项目目录由当前会话提供。");
+      try {
+        const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+        const cwd = await fs.realpath(preparationLink.cwd);
+        if (thread.id !== threadId || typeof thread.cwd !== "string" || await fs.realpath(thread.cwd) !== cwd) throw new Error("目录不一致");
+        const result = await service.execute(cwd, value.operation, value.arguments);
+        return { summary: "商品工作区操作结果", artifactPaths: [], result };
+      } catch (error) {
+        if (error instanceof ProductWorkspaceError && error.code === "EXTERNAL_RESULT_UNKNOWN") throw new Error("上传提交结果未知，请先回查网盘，勿更换文件名或目录再次上传。");
+        throw new Error("商品操作未完成，请核对当前项目、设置与授权范围后重试。");
+      }
     }
     if (tool === "github_list_repositories" || tool === "github_project_mappings") {
       const args = objectArgs(rawArgs, tool === "github_list_repositories" ? ["page"] : []);

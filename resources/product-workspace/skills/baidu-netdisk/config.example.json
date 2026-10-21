@@ -1,0 +1,12 @@
+{
+  "base_id": "BASE_ID",
+  "share_table": "SHARE_TABLE_ID",
+  "product_table": "",
+  "sku_table": "",
+  "identity": "user",
+  "account_id": "",
+  "executor_id": "",
+  "state_dir": "share-state",
+  "password": "6666",
+  "period_days": 0
+}

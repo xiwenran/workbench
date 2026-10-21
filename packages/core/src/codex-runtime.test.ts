@@ -6,10 +6,25 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
-import { codexAppServerArgs, codexChildEnv, CodexRuntimeUnavailableError, resolveBundledCodexRuntime } from "./codex-runtime.js";
+import { codexAppServerArgs, codexChildEnv, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills } from "./codex-runtime.js";
 
 const runtime = { source: "bundled" as const, platform: "darwin", arch: "arm64", executablePath: "/fixed/bin/codex",
   codexHome: "/app-data/codex", version: "0.160.0" };
+
+test("商品技能真实复制到独立引擎并保持参考文件，拒绝来源重定向", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-product-skills-"));
+  const resources = path.join(directory, "resources"), home = path.join(directory, "managed-home");
+  for (const name of ["xiaohongshu-product-upload", "baidu-netdisk"]) {
+    const source = path.join(resources, "product-workspace", "skills", name);
+    await fs.mkdir(path.join(source, "references"), { recursive: true });
+    await fs.writeFile(path.join(source, "SKILL.md"), `name: ${name}`);
+    await fs.writeFile(path.join(source, "references", "usage.md"), "reference");
+  }
+  await installProductWorkspaceSkills(resources, home);
+  assert.equal(await fs.readFile(path.join(home, "skills/baidu-netdisk/references/usage.md"), "utf8"), "reference");
+  await fs.symlink(directory, path.join(resources, "product-workspace/skills/baidu-netdisk/escape"));
+  await assert.rejects(installProductWorkspaceSkills(resources, home), /重定向/);
+});
 
 test("子进程仅继承系统环境，清除旧身份、路由和服务 token", () => {
   const parent = { PATH: "/usr/bin", HOME: "/home/user", HTTPS_PROXY: "http://proxy:1234", SYSTEMROOT: "C:\\Windows",

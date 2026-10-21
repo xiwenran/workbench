@@ -8,6 +8,49 @@ import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 
+export const productResourceFiles = [
+  "skills/baidu-netdisk/SKILL.md",
+  "skills/baidu-netdisk/agents/openai.yaml",
+  "skills/baidu-netdisk/config.example.json",
+  "skills/baidu-netdisk/references/connection.md",
+  "skills/baidu-netdisk/requirements.txt",
+  "skills/baidu-netdisk/scripts/batch.py",
+  "skills/baidu-netdisk/scripts/mcp_server.py",
+  "skills/baidu-netdisk/scripts/netdisk.py",
+  "skills/baidu-netdisk/scripts/registry_batch.py",
+  "skills/baidu-netdisk/scripts/share_flow.py",
+  "skills/xiaohongshu-product-upload/SKILL.md",
+  "skills/xiaohongshu-product-upload/SOURCE.json",
+  "skills/xiaohongshu-product-upload/VERSION",
+  "skills/xiaohongshu-product-upload/assets/product-marketing/blue-orange.png",
+  "skills/xiaohongshu-product-upload/assets/product-marketing/purple-yellow.png",
+  "skills/xiaohongshu-product-upload/assets/product-marketing/teal-coral.png",
+  "skills/xiaohongshu-product-upload/config.example.json",
+  "skills/xiaohongshu-product-upload/promotion-input.example.json",
+  "skills/xiaohongshu-product-upload/references/product-images.md",
+  "skills/xiaohongshu-product-upload/references/usage.md",
+  "skills/xiaohongshu-product-upload/requirements.txt",
+  "skills/xiaohongshu-product-upload/runtime/browser_pages.py",
+  "skills/xiaohongshu-product-upload/runtime/delivery_shares.py",
+  "skills/xiaohongshu-product-upload/runtime/local_assets.py",
+  "skills/xiaohongshu-product-upload/runtime/main_assets.py",
+  "skills/xiaohongshu-product-upload/runtime/optimized_uploader.py",
+  "skills/xiaohongshu-product-upload/runtime/product_state.py",
+  "skills/xiaohongshu-product-upload/runtime/product_updates.py",
+  "skills/xiaohongshu-product-upload/runtime/promotion_browser.py",
+  "skills/xiaohongshu-product-upload/runtime/promotion_results.py",
+  "skills/xiaohongshu-product-upload/runtime/promotion_rules.py",
+  "skills/xiaohongshu-product-upload/runtime/promotions.py",
+  "skills/xiaohongshu-product-upload/runtime/sku_order.py",
+  "skills/xiaohongshu-product-upload/runtime/sku_updates.py",
+  "skills/xiaohongshu-product-upload/runtime/uploader.py",
+  "skills/xiaohongshu-product-upload/scripts/render_product_specs.py",
+  "skills/xiaohongshu-product-upload/scripts/upload.py"
+];
+export function validateProductWorkspaceEntries(entries) {
+  if (JSON.stringify([...entries].sort()) !== JSON.stringify(productResourceFiles)) throw new Error("商品模板与技能资源清单不符");
+}
+
 export function validateArchiveEntries(entries) {
   const names = entries.map((name) => name.replace(/^\//, ""));
   const required = ["package.json", "build-info.json", ...ownBundles, "resources/web/dist/index.html"];
@@ -54,7 +97,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const researchRoot = path.join(external, "social-research");
@@ -85,6 +128,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
     }
   }
   await walk(external);
+  validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith("product-workspace/")).map(file => file.slice("product-workspace/".length)));
   for (const prefix of externalRuntimeRoots) if (!externalEntries.some((file) => file.startsWith(prefix + "/"))) throw new Error(`外置资源缺项：${prefix}`);
   const animationRoot = path.join(external, "animation-effects");
   const animationSkill = await fs.readFile(path.join(animationRoot, "SKILL.md"), "utf8");

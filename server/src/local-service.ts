@@ -1,4 +1,8 @@
 import { WorkBuddyService } from "../../packages/core/src/workbuddy-service.js";
+import { XiaohongshuProductWorkspaceService, ProductWorkspaceError } from "../../packages/core/src/xiaohongshu-product-workspace.js";
+import { BaiduNetdiskUploadService } from "../../packages/core/src/baidu-netdisk-upload.js";
+import { createXiaohongshuProductsRouter } from "./routes/xiaohongshu-products.js";
+import { createProductSettingsAdapter } from "../../packages/core/src/integration-settings.js";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -186,6 +190,25 @@ export async function startLocalService(options: LocalServiceOptions) {
     return {backup:capabilities.backup,restore:capabilities.restore,cacheStats:capabilities.cacheStats,manualCacheCleanup:capabilities.manualCacheCleanup};
   }});
   svc.rongjingWorkspace.setBackupPreferences({read:()=>integrationSettings.readRongjingBackupPreferences(),apply:(expected,value)=>integrationSettings.applyRongjingBackupPreferences(expected,value)});
+  const productSettings = createProductSettingsAdapter(integrationStore, options.integrationVault);
+  const productRoot = options.managedCodex
+    ? path.join(options.managedCodex.resourceRoot, "product-workspace")
+    : fileURLToPath(new URL("../../resources/product-workspace/", import.meta.url));
+  const productWorkspace = new XiaohongshuProductWorkspaceService({
+    appDataDir: options.appDataDir,
+    managedCodexHome: options.managedCodex?.codexHome ?? path.join(options.appDataDir, "codex"),
+    resourcesDir: productRoot,
+    getProjectRoot: async id => (await svc.getProject(id)).path,
+    settings: productSettings,
+    upload: new BaiduNetdiskUploadService({
+      appDataDir: options.appDataDir,
+      getProjectRoot: async id => (await svc.getProject(id)).path,
+      credentials: {
+        available: async () => (await productSettings.read()).capabilities.secretStorage,
+        readAccessToken: productSettings.readAccessToken
+      }
+    })
+  });
   const zhifaIntegration = new ZhifaIntegrationService({
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
@@ -205,6 +228,17 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
+    productWorkspace: { execute: async (cwd, operation, args) => {
+      const canonical = await fs.realpath(cwd);
+      const projects = await svc.listProjects();
+      let projectId: string | undefined;
+      for (const project of projects) {
+        if (project.status === "missing") continue;
+        if (await fs.realpath(project.path) === canonical) { projectId = project.id; break; }
+      }
+      if (!projectId) throw new ProductWorkspaceError("请先将当前会话目录加入工作台项目。");
+      return productWorkspace.execute(projectId, operation, args);
+    } },
     syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks,
     getDefaultProvider: () => aiProviders?.defaultProvider() ?? Promise.resolve('openai'),
     providerConfig: provider => aiProviders?.config(provider) ?? Promise.resolve({}),
@@ -286,6 +320,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route("/", createSocialResearchRouter(research, authorization));
   api.route("/", createSkillsRouter(svc));
+  api.route("/", createXiaohongshuProductsRouter(productWorkspace, authorization));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));

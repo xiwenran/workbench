@@ -37,3 +37,31 @@ test("启动信息只能是带nonce的随机本机服务", () => {
   for (const origin of ["http://example.com:3722", "https://127.0.0.1:3722", "http://127.0.0.1:3722/x", "http://u:p@127.0.0.1:3722"]) assert.throws(() => readyMessage({ type: "ready", origin, sessionToken: "test" }));
   assert.throws(() => readyMessage({ type: "ready", origin: "http://127.0.0.1:48231", sessionToken: "" }));
 });
+
+
+test("商品安全存储用途通过真实 IPC 请求和宿主分支传递，拒绝未知用途", async () => {
+  const fs = await import("node:fs/promises");
+  const { transpileModule } = await import("typescript");
+  const { runInNewContext } = await import("node:vm");
+  const entry = await fs.readFile(new URL("../../../server/src/desktop-entry.ts", import.meta.url), "utf8");
+  const requestSource = entry.slice(entry.indexOf("function integrationRequest("), entry.indexOf("function runtimeCredentialsRequest"));
+  const posted: Array<Record<string, unknown>> = [];
+  const context = { randomUUID: () => "request", vaultRequests: new Map(), parentPort: { postMessage: (value: Record<string, unknown>) => posted.push(value) }, ProviderStorageError: Error, setTimeout: () => 1 };
+  runInNewContext(transpileModule(requestSource, {}).outputText, context);
+  runInNewContext('integrationRequest("available", undefined, undefined, undefined, "product")', context);
+  assert.equal(posted[0]!.purpose, "product");
+  assert.match(entry, /available: purpose => integrationRequest\("available", undefined, undefined, undefined, purpose\)/);
+  const main = await fs.readFile(new URL("../src/main.ts", import.meta.url), "utf8");
+  const begin = main.indexOf('const action = Promise.resolve().then<unknown>(() => value.action === "available"');
+  assert.ok(begin >= 0);
+  const branch = main.slice(begin, main.indexOf("void action.then", begin));
+  const calls: unknown[] = [];
+  const vault = { available: (purpose?: string) => { calls.push(purpose); return purpose !== "product"; } };
+  for (const [purpose, expected] of [["product", false], [undefined, true]] as const) {
+    const result = runInNewContext(transpileModule(branch + "action", {}).outputText, { Promise, value: { action: "available", purpose }, integrationVault: vault });
+    assert.equal(await result, expected);
+  }
+  assert.deepEqual(calls, ["product", undefined]);
+  const invalid = runInNewContext(transpileModule(branch + "action", {}).outputText, { Promise, value: { action: "available", purpose: "arbitrary" }, integrationVault: vault });
+  await assert.rejects(invalid); assert.equal(calls.length, 2);
+});

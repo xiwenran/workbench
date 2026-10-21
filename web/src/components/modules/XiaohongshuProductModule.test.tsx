@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { parseHTML } from "linkedom";
+import { XiaohongshuProductModule } from "./XiaohongshuProductModule.js";
+import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
+import { xiaohongshuProductApi, type ProductSettings, type ProductWorkspace } from "../../lib/xiaohongshu-product-api.js";
+import { conversationApi } from "../../lib/conversation-api.js";
+import { codexAccountApi } from "../../lib/codex-account-api.js";
+import type { BootstrapState } from "../../shared/contracts.js";
+
+const workspace: ProductWorkspace = {
+  templates: [{ id: "one", name: "方形参考", previewUrl: "/reference-preview", referencePath: "/project/references/one.png", custom: false }],
+  bindings: {
+    templates: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" },
+    drive: { name: "baidu-netdisk", path: "/runtime/skills/drive/SKILL.md" },
+    upload: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" }
+  }, outputDirectory: "/project/商品", configPath: "/project/.workbench/products.json"
+};
+const settings: ProductSettings = {
+  mcp: { url: "https://example.test/mcp", tokenConfigured: true },
+  upload: { clientId: "client", accessTokenConfigured: true },
+  qianfan: { bitBrowserUrl: "http://localhost:1234", windowId: "window", shopName: "测试店铺" },
+  feishu: { appId: "app", appToken: "base", productTableId: "products", skuTableId: "skus" }, capabilities: { secretStorage: true }
+};
+async function mount() {
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "5274" } });
+  const values = new Map<string, string>();
+  Object.defineProperty(window, "localStorage", { value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  return { host, root: createRoot(host) };
+}
+
+test("商品三入口沿用嵌入会话、固定技能，创建模板和参考进入未发送草稿", async context => {
+  context.mock.method(xiaohongshuProductApi, "workspace", async () => workspace);
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, "savePreferences", async (value: Parameters<typeof conversationApi.savePreferences>[0]) => value);
+  context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "saveClientState", async () => ({}));
+  context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [workspace.bindings.templates, workspace.bindings.drive].map(binding => ({ ...binding, description: binding.name, enabled: true })), errors: [] }));
+  context.mock.method(conversationApi, "events", () => () => {});
+  context.mock.method(conversationApi, "readPage", async (id: string) => ({ thread: { id, cwd: "/project" }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" }));
+  const start = context.mock.method(conversationApi, "start", async () => ({ thread: { id: "test-thread", cwd: "/project" } }));
+  const send = context.mock.method(conversationApi, "send", async () => { throw new Error("测试边界：不连接真实账号"); });
+  const { host, root } = await mount(); let opened = 0;
+  const bootstrap = { settings: { projectRoot: "/project" }, projects: [{ id: "p", path: "/project", name: "商品项目", status: "available" }] } as unknown as BootstrapState;
+  async function click(text: string) {
+    const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent?.includes(text));
+    assert.ok(button, text); await act(async () => button.click());
+  }
+  try {
+    await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => opened++} />));
+    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 3);
+    assert.equal(host.querySelector(".conversation__nav"), null);
+    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
+    assert.doesNotMatch(host.textContent!, /任务会话|提取码|有效期/);
+    assert.equal(host.querySelector(".xhs-product__template img")?.getAttribute("src"), "/reference-preview");
+    await click("方形参考");
+    assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/references\/one.png/);
+    await click("创建模板");
+    assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /创建一个可复用的商品图片模板/);
+    assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/商品\/商品名\/批次/);
+    await click("网盘资料");
+    assert.equal(host.querySelector(".xhs-product__templates"), null);
+    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).placeholder, "告诉我需要上传、整理或分享哪些资料…");
+    await click("商品上传");
+    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
+    assert.equal(host.querySelector(".xhs-product__main input"), null);
+    await click("去设置"); assert.equal(opened, 1);
+    assert.equal(start.mock.callCount(), 0);
+    for (const [index, label, binding] of [[0, "模板生成", workspace.bindings.templates], [1, "网盘资料", workspace.bindings.drive], [2, "商品上传", workspace.bindings.upload]] as const) {
+      await click(label);
+      await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
+      assert.equal(send.mock.callCount(), index + 1);
+      assert.deepEqual(send.mock.calls[index]!.arguments[1]!.skillPaths, [binding]);
+    }
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("商品设置不回显凭据，保存后清空，检查显示服务真实结果", async context => {
+  context.mock.method(xiaohongshuProductApi, "settings", async () => structuredClone(settings));
+  const updates = context.mock.method(xiaohongshuProductApi, "updateSettings", async () => structuredClone(settings));
+  const secret = context.mock.method(xiaohongshuProductApi, "setSecret", async () => ({}));
+  context.mock.method(xiaohongshuProductApi, "check", async () => ({ status: "unavailable", message: "连接未就绪" }));
+  const { host, root } = await mount();
+  try {
+    await act(async () => root.render(<XiaohongshuProductSettings />));
+    const passwords = [...host.querySelectorAll<HTMLInputElement>('input[type="password"]')];
+    assert.equal(passwords.length, 3); assert.ok(passwords.every(input => input.value === ""));
+    const input = passwords[0]!;
+    await act(async () => {
+      // linkedom does not implement React's browser input value tracker.
+      const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));
+      assert.ok(propsKey);
+      const props = (input as unknown as Record<string, { onChange: (event: { target: { value: string } }) => void }>)[propsKey]!;
+      props.onChange({ target: { value: "replacement-private-value" } });
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "保存连接凭据")!;
+    await act(async () => save.click());
+    assert.equal(secret.mock.callCount(), 1);
+    assert.deepEqual(secret.mock.calls[0]!.arguments, ["mcpToken", "replacement-private-value"]);
+    assert.equal((host.querySelector('input[type="password"]') as HTMLInputElement).value, "");
+    assert.doesNotMatch(host.innerHTML, /replacement-private-value/);
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "保存设置")!.click());
+    assert.equal(updates.mock.callCount(), 1);
+    assert.equal(JSON.stringify(updates.mock.calls[0]!.arguments).includes("tokenConfigured"), false);
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "检查资料连接")!.click());
+    assert.equal(host.querySelector('[role="status"]')!.textContent, "连接未就绪");
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("安全存储不可用时禁用所有凭据写入", async context => {
+  context.mock.method(xiaohongshuProductApi, "settings", async () => ({ ...settings, capabilities: { secretStorage: false } }));
+  const { host, root } = await mount();
+  try {
+    await act(async () => root.render(<XiaohongshuProductSettings />));
+    assert.ok([...host.querySelectorAll<HTMLInputElement>('input[type="password"]')].every(input => input.disabled));
+    assert.ok([...host.querySelectorAll<HTMLButtonElement>("button")].filter(button => /凭据|密钥/.test(button.textContent!)).every(button => button.disabled));
+  } finally { await act(async () => root.unmount()); }
+});

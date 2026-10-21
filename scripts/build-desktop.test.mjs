@@ -100,7 +100,7 @@ test("桌面正式资源只复制静态Echo适配器，与源码字节一致", a
   // 执行实际构建脚本的纯资源步骤，避免启动引擎准备、打包或下载。
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-build-"));
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  await new AsyncFunction("fs", "path", "runtime", "root", "mode", "build", "options", source.slice(start, end))(fs, path, runtime, root, { protectedMode: false }, async () => {}, {});
+  await new AsyncFunction("fs", "path", "runtime", "root", "mode", "build", "options", "allowedVendorEntry", source.slice(start, end))(fs, path, runtime, root, { protectedMode: false }, async () => {}, {}, allowedVendorEntry);
   const destination = path.join(runtime, "resources/echo");
   assert.deepEqual(await fs.readdir(destination), ["echo-hook-runner.py"]);
   assert.deepEqual(await fs.readFile(path.join(destination, "echo-hook-runner.py")), await fs.readFile(path.join(root, "packages/core/src/echo-hook-runner.py")));
@@ -391,4 +391,14 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
   await fs.rename(path.join(root, "worker-manifest.json"), root + "-manifest.json");
   await fs.symlink(root + "-manifest.json", path.join(root, "worker-manifest.json"));
   await assert.rejects(verifyRongjingWorker(root, "darwin-arm64"), /普通文件/);
+});
+
+
+test("商品打包资源必须包含两份技能与三张参考，缺项或混入其他资源均拒绝", async () => {
+  const { productResourceFiles, validateProductWorkspaceEntries } = await import("./check-protected.mjs");
+  assert.doesNotThrow(() => validateProductWorkspaceEntries(productResourceFiles));
+  assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.slice(1)), /商品模板与技能/);
+  assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/other/SKILL.md"]), /商品模板与技能/);
+  assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/baidu-netdisk/tests/test_extra.py"]), /商品模板与技能/);
+  assert.equal(productResourceFiles.filter(file => file.endsWith(".png")).length, 3);
 });

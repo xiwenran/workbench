@@ -8,8 +8,8 @@ export interface Encryption { isEncryptionAvailable():boolean; getSelectedStorag
 /** One fixed application-owned encrypted file; no caller-supplied path or key name. */
 export class ProviderSecretStore {
   #queue:Promise<unknown>=Promise.resolve();
-  constructor(readonly directory:string,readonly encryption:Encryption, private slot?: "workbuddySession" | "aiApiKey" | "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" | "aiWritingApiKey" | "yixiaoerApiKey"){
-    if (slot !== undefined && !["workbuddySession", "aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey"].includes(slot)) throw new Error("凭据名称无效。");
+  constructor(readonly directory:string,readonly encryption:Encryption, private slot?: CredentialSlot){
+    if (slot !== undefined && !["workbuddySession", ...integrationNames].includes(slot)) throw new Error("凭据名称无效。");
   }
   #available(){if(!this.encryption.isEncryptionAvailable()||this.encryption.getSelectedStorageBackend?.()==='basic_text')throw new ProviderStorageError('STORAGE_UNAVAILABLE');}
   async #file(){await fs.mkdir(this.directory,{recursive:true,mode:0o700});const root=await fs.realpath(this.directory);return path.join(root,this.slot ? `integration-${this.slot}.bin` : 'ai-provider-vault.bin');}
@@ -46,7 +46,7 @@ export class ProviderSecretStore {
   write(key:string|null,_remember?:boolean){const action=this.#queue.then(async()=>{this.#available();if(key!==null&&(typeof key!=='string'||!key.trim()||key.length>8192))throw new Error('密钥格式无效。');try{const file=await this.#file();const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,this.encryption.encryptString(JSON.stringify({key})),{flag:'wx',mode:0o600});await fs.rename(temp,file);}catch{throw new ProviderStorageError('STORAGE_WRITE_FAILED');}});this.#queue=action.catch(()=>undefined);return action;}
 }
 
-type CredentialSlot = "workbuddySession" | "aiApiKey" | "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" | "aiWritingApiKey" | "yixiaoerApiKey";
+type CredentialSlot = "workbuddySession" | typeof integrationNames[number];
 type LocalRecord = { version: 1; mode: "remember" | "session"; key: string | null };
 
 /** Per-user file storage. The optional legacy reader migrates an existing encrypted value once. */
@@ -147,18 +147,18 @@ export class LocalProviderSecretStore {
   }
 }
 
-const integrationNames = ["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey"] as const;
+const integrationNames = ["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey", "productMcpToken", "productBaiduAccessToken", "productFeishuAppSecret"] as const;
 /** Fixed app-owned slots, encrypted with the same OS primitive as provider credentials. */
 export class IntegrationSecretStore {
   #stores = new Map<string, ProviderSecretStore | LocalProviderSecretStore>();
   constructor(private directory: string, private encryption: Encryption, private local = false) {}
-  available() { return this.local || this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
+  available(purpose?: IntegrationRuntimePurpose) { return purpose !== "product" && this.local || this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
   #slot(name: unknown) {
     if (typeof name !== "string" || !integrationNames.some(value => value === name)) throw new Error("凭据名称无效。");
     let store = this.#stores.get(name);
     if (!store) {
       const legacy = new ProviderSecretStore(this.directory, this.encryption, name as typeof integrationNames[number]);
-      store = this.local ? new LocalProviderSecretStore(this.directory, legacy, name as CredentialSlot) : legacy;
+      store = this.local && !name.startsWith("product") ? new LocalProviderSecretStore(this.directory, legacy, name as CredentialSlot) : legacy;
       this.#stores.set(name, store);
     }
     return store;
@@ -168,6 +168,7 @@ export class IntegrationSecretStore {
   async readRuntime<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> {
     let result: IntegrationRuntimeSecrets[IntegrationRuntimePurpose];
     switch (purpose) {
+      case "product": result = { mcpToken: await this.#slot("productMcpToken").read(), baiduAccessToken: await this.#slot("productBaiduAccessToken").read(), feishuAppSecret: await this.#slot("productFeishuAppSecret").read() }; break;
       case "rongjingImage": result = { apiKey: await this.#slot("aiApiKey").read() }; break;
       case "zhifaWriting": result = { apiKey: await this.#slot("aiWritingApiKey").read() }; break;
       case "zhifaYixiaoer": result = { apiKey: await this.#slot("yixiaoerApiKey").read() }; break;

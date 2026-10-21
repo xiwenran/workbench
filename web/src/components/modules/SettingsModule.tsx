@@ -19,13 +19,14 @@ import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { WechatSettings } from "../WechatSettings.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
+import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { NativeSkillsPanel } from "../NativeSkillsPanel.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
@@ -39,7 +40,8 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "presets", name: "模板管理", desc: "调整常用模板" },
   { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
   { id: "rongjing", name: "融景", desc: "图片服务与缓存偏好" },
-  { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" }
+  { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" },
+  { id: "products", name: "小红书商品", desc: "百度网盘、千帆与商品资料" }
 ];
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -50,7 +52,7 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 
 export function SettingsModule(props: {
   onSkillConfigurationChanged?: () => void;
-  initialIntegration?: "rongjing" | "zhifa";
+  initialIntegration?: "rongjing" | "zhifa" | "products";
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
   bootstrap: BootstrapState | null;
@@ -212,6 +214,8 @@ export function SettingsModule(props: {
               onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
               directoryError={directoryError}
             />
+          ) : navSection === "products" ? (
+            <XiaohongshuProductSettings />
           ) : navSection === "rongjing" ? (
             <RongjingSettings onOpenSkills={() => setNavSection("skills")} />
           ) : navSection === "zhifa" ? (
