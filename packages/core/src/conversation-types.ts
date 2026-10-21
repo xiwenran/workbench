@@ -198,7 +198,7 @@ export interface KnowledgePreparationBinding {
   currentReadTools?: 1;
   mode: "knowledgePreparation";
   contractVersion: 1;
-  engineVersion: "0.160.0";
+  engineVersion: import("./codex-engine-version.js").CodexEngineVersion;
   requestId: string;
   workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
   connection: import("./knowledge-library.js").KnowledgeConnection;

@@ -47,7 +47,7 @@ def read_hook_input(deadline):
         chunks.append(chunk)
 
 
-def workflow_context(app_data, link, event, context, sha):
+def workflow_context(app_data, link, event, context, sha, engine_version):
     execution = link.get("workflowExecution")
     if not isinstance(execution, dict) or link.get("workflowKind") not in ("text", "image") or not isinstance(link.get("taskId"), str) or not link["taskId"]:
         raise ValueError("controlled workflow contract invalid")
@@ -57,7 +57,7 @@ def workflow_context(app_data, link, event, context, sha):
     if event["turn_id"] != link["workflowTurnId"]:
         return None
     binding = link.get("echoHooks", {})
-    if binding.get("sha256") != sha or binding.get("adapterVersion") != 2 or binding.get("engineVersion") != "0.160.0":
+    if binding.get("sha256") != sha or binding.get("adapterVersion") != 2 or binding.get("engineVersion") != engine_version:
         raise ValueError("controlled workflow hook binding mismatch")
     cwd = str((app_data / "codex-workflows").resolve())
     if any(value != cwd for value in (event.get("cwd"), link.get("cwd"), context.get("cwd"))) or context.get("turn_id") != event["turn_id"]:
@@ -71,7 +71,7 @@ def workflow_context(app_data, link, event, context, sha):
     return {"kind": "tuyan-workflow", "validated": True, "taskId": link["taskId"], "turnId": event["turn_id"]}
 
 
-def managed_execution_context(app_data, event, rows, sha):
+def managed_execution_context(app_data, event, rows, sha, engine_version):
     """受控身份来自宿主登记及实际回合，不冒充 native subagent。"""
     index = app_data / "codex-managed-conversation-links.json"
     if not index.exists():
@@ -95,12 +95,12 @@ def managed_execution_context(app_data, event, rows, sha):
             if link.get("provider", "openai") not in ("openai", "deepseek") or native.get("model_provider", "openai") != link.get("provider", "openai") or link.get("workflowKind") == "image" and link.get("provider", "openai") != "openai":
                 raise ValueError("controlled workflow provider mismatch")
         if link.get("workflowExecution"):
-            return workflow_context(app_data, link, event, context, sha)
+            return workflow_context(app_data, link, event, context, sha, engine_version)
         if any(key in link for key in ("preparation", "hostTask", "workflowExecution")):
             return None
         binding = link.get("echoHooks", {})
         native = next((row.get("payload", {}) for row in rows if row.get("type") == "session_meta"), {})
-        if binding.get("sha256") != sha or binding.get("adapterVersion") != 2 or binding.get("engineVersion") != "0.160.0":
+        if binding.get("sha256") != sha or binding.get("adapterVersion") != 2 or binding.get("engineVersion") != engine_version:
             raise ValueError("conversation hook binding mismatch")
         provider = link.get("provider", "openai")
         if provider not in ("openai", "deepseek") or native.get("model_provider", "openai") != provider:
@@ -115,7 +115,7 @@ def managed_execution_context(app_data, event, rows, sha):
     if task.get("kind") != "tuyan-host" or task.get("status") not in ("running", "completed", "interrupted") or len(parent) != 1 or parent[0].get("hostTask") or parent[0].get("preparation"):
         raise ValueError("host task parent contract invalid")
     hook_binding = link.get("echoHooks", {})
-    if hook_binding.get("sha256") != sha or hook_binding.get("adapterVersion") != 2 or hook_binding.get("engineVersion") != "0.160.0":
+    if hook_binding.get("sha256") != sha or hook_binding.get("adapterVersion") != 2 or hook_binding.get("engineVersion") != engine_version:
         raise ValueError("host task hook binding mismatch")
     if parent[0].get("echoHooks") != hook_binding:
         raise ValueError("host task inherited hook binding mismatch")
@@ -162,6 +162,9 @@ def main():
     if digest(raw) != sha or root.name != sha:
         raise ValueError("bundle manifest mismatch")
     manifest = json.loads(raw)
+    engine_version = manifest.get("engineVersion")
+    if engine_version not in ("0.160.0", "0.163.0"):
+        raise ValueError("bundle engine version unsupported")
     for relative, expected in manifest["files"].items():
         if relative.startswith("/") or ".." in Path(relative).parts:
             raise ValueError("invalid manifest path")
@@ -221,7 +224,7 @@ def main():
         if not any(row.get("type") == "session_meta" and row.get("payload", {}).get("id") == sid for row in rows):
             raise ValueError("transcript session_meta mismatch")
         if manifest.get("adapterVersion") == 2 and check_id in ("self-claim", "skill-entry"):
-            host = managed_execution_context(root.parent.parent, event, rows, sha)
+            host = managed_execution_context(root.parent.parent, event, rows, sha, engine_version)
             if host:
                 if event.get("tool_name") in ("spawn_agent", "Agent", "collaborationspawn_agent"):
                     sys.stdout.write('{"decision":"block","reason":"工作台受控执行末端不能再次派发任务。"}\n')

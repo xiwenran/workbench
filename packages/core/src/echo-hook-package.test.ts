@@ -33,7 +33,7 @@ async function inputBudgetFixture(script = "printf CHECK_OK", eventName = "UserP
   const evidenceRoot = path.resolve(".tmp/echo-completion-20261014/input-timeout");
   await fs.mkdir(evidenceRoot, { recursive: true });
   const root = await fs.realpath(await fs.mkdtemp(path.join(evidenceRoot, "budget-")));
-  const manifest = JSON.stringify({ adapterVersion: 2, files: { "adapted/check.sh": createHash("sha256").update(script).digest("hex") }, checks: [{ id: checkId, event: eventName, script: "check.sh" }] });
+  const manifest = JSON.stringify({ adapterVersion: 2, engineVersion: "0.163.0", files: { "adapted/check.sh": createHash("sha256").update(script).digest("hex") }, checks: [{ id: checkId, event: eventName, script: "check.sh" }] });
   const sha = createHash("sha256").update(manifest).digest("hex"), directory = path.join(root, "echo-hook-packages", sha);
   await fs.mkdir(path.join(directory, "adapted"), { recursive: true });
   await fs.writeFile(path.join(directory, "manifest.json"), manifest);

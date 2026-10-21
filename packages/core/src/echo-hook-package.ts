@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion, type CodexEngineVersion } from "./codex-engine-version.js";
 
-export interface EchoHookBinding { sha256: string; adapterVersion: 1 | 2; engineVersion: "0.160.0" }
+export interface EchoHookBinding { sha256: string; adapterVersion: 1 | 2; engineVersion: CodexEngineVersion }
 export interface EchoHookPackageClient {
   runtime?: { source: string; version: string; codexHome: string };
   request<T>(method: string, params: object): Promise<T>;
@@ -18,7 +19,7 @@ export interface EchoHookPackageOptions {
 }
 export interface EchoHookPackageStatus {
   enabled: boolean; selectedSha256?: string; available: boolean; registeredChecks: number;
-  engineVersion: "0.160.0"; limitation: string;
+  engineVersion: CodexEngineVersion; limitation: string;
   unavailableReason?: string;
   checks: { id: string; label: string; state: "current" | "pending" | "closed"; reason?: string }[];
 }
@@ -33,7 +34,7 @@ export class EchoHookPackageError extends Error {
 type Owned = { sha256: string; event: string; index: number; definitionSha256: string; command: string };
 type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[] };
 type Check = { id: string; event: string; script: string; matcher?: string };
-type Manifest = { adapterVersion: 1 | 2; engineVersion: "0.160.0"; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[]; derivedFrom?: string };
+type Manifest = { adapterVersion: 1 | 2; engineVersion: CodexEngineVersion; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[]; derivedFrom?: string };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const queues = new Map<string, Promise<unknown>>();
@@ -271,7 +272,7 @@ export class EchoHookPackageManager {
   async #client() {
     if (!this.options.getClient) throw new Error("需要内置引擎");
     const client = await this.options.getClient(), runtime = client.runtime;
-    if (!runtime || runtime.source !== "bundled" || runtime.version !== "0.160.0" || path.resolve(runtime.codexHome) !== this.managedHome) throw new Error("需要固定版本内置引擎与受控目录");
+    if (!runtime || runtime.source !== "bundled" || runtime.version !== CODEX_ENGINE_VERSION || path.resolve(runtime.codexHome) !== this.managedHome) throw new Error("需要固定版本内置引擎与受控目录");
     await safePath(this.managedHome);
     if (await fs.realpath(runtime.codexHome) !== this.managedHome) throw new Error("内置引擎目录发生重定向");
     return client;
@@ -281,7 +282,7 @@ export class EchoHookPackageManager {
     const directory = path.join(this.root, sha), raw = await read(path.join(directory, "manifest.json"));
     if (hash(raw) !== sha) throw new Error("运行包 manifest 损坏");
     const manifest = JSON.parse(raw.toString()) as Manifest;
-    if (![1, 2].includes(manifest.adapterVersion) || manifest.engineVersion !== "0.160.0" || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || !isKnownEchoHookSourceSet(manifest.adapterVersion, manifest.sources)) throw new Error("运行包契约不匹配");
+    if (![1, 2].includes(manifest.adapterVersion) || !isSupportedCodexEngineVersion(manifest.engineVersion) || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || !isKnownEchoHookSourceSet(manifest.adapterVersion, manifest.sources)) throw new Error("运行包契约不匹配");
     if (typeof manifest.pythonPath !== "string" || !path.isAbsolute(manifest.pythonPath) || manifest.pythonPath.includes("\0")) throw new Error("运行包解释器路径无效");
     await read(manifest.pythonPath);
     const required = ["runner.py", "bin/python3", ...Object.keys(manifest.sources).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
@@ -295,15 +296,18 @@ export class EchoHookPackageManager {
     if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
     let selectedChecks = checks;
+    let engineVersion: CodexEngineVersion = CODEX_ENGINE_VERSION;
     if (settings.selectedSha256) {
-      selectedChecks = (await this.#package(settings.selectedSha256)).checks;
+      const selected = await this.#package(settings.selectedSha256);
+      selectedChecks = selected.checks;
+      engineVersion = selected.engineVersion;
       const registered = JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString());
       this.#verifyOwned(registered, settings);
       if (settings.owned.filter(owned => owned.sha256 === settings.selectedSha256).length !== selectedChecks.length) throw new Error("所选运行包注册不完整");
     }
     const dependencyError = await this.#dependencies();
     const current = new Set(selectedChecks.map(check => check.id));
-    return { enabled: settings.enabled, selectedSha256: settings.selectedSha256, available: !!settings.selectedSha256 && !dependencyError, unavailableReason: dependencyError ?? (!settings.selectedSha256 ? "尚未导入固定运行包" : undefined), registeredChecks: settings.owned.filter(o => o.sha256 === settings.selectedSha256).length, engineVersion: "0.160.0", limitation: selectedChecks.length === checks.length ? "原包仅适配 Bash 与生命周期检查；结束检查保留审计模式。" : "工作流程包增加文件修改、任务派发与捕获提醒；注册不代表已触发，原生路径与 Windows 仍需按项核验，结束检查保持审计模式。", checks: [
+    return { enabled: settings.enabled, selectedSha256: settings.selectedSha256, available: !!settings.selectedSha256 && !dependencyError, unavailableReason: dependencyError ?? (!settings.selectedSha256 ? "尚未导入固定运行包" : undefined), registeredChecks: settings.owned.filter(o => o.sha256 === settings.selectedSha256).length, engineVersion, limitation: selectedChecks.length === checks.length ? "原包仅适配 Bash 与生命周期检查；结束检查保留审计模式。" : "工作流程包增加文件修改、任务派发与捕获提醒；注册不代表已触发，原生路径与 Windows 仍需按项核验，结束检查保持审计模式。", checks: [
       ...selectedChecks.map(check => ({ id: check.id, label: checkLabels[check.id]!, state: "current" as const })),
       { id: "self-claim", label: "执行派发判定", state: "pending", reason: "须核对现行业务规则" },
       { id: "capture", label: "知识捕获路由", state: "pending", reason: "原生工具匹配未验证" },
@@ -354,7 +358,7 @@ export class EchoHookPackageManager {
     }
     // Recheck the frozen source after the complete read, before any package write.
     for (const [relative, expected] of Object.entries(frozenSources)) if (hash(await read(path.join(sourceRoot, relative))) !== expected) throw new Error("固定来源并发变化");
-    const manifest: Manifest = { adapterVersion: version, engineVersion: "0.160.0", pythonPath, sources: { ...frozenSources }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks: checksFor(version) };
+    const manifest: Manifest = { adapterVersion: version, engineVersion: CODEX_ENGINE_VERSION, pythonPath, sources: { ...frozenSources }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks: checksFor(version) };
     const raw = Buffer.from(JSON.stringify(manifest, null, 2)), sha = hash(raw), directory = path.join(this.root, sha);
     await safePath(directory, true);
     if (await optional(path.join(directory, "manifest.json"))) await this.#package(sha);
@@ -377,6 +381,11 @@ export class EchoHookPackageManager {
     this.#initializationError = null;
     try {
       if (!(await optional(this.settingsPath))) return await this.#prepareBundle(2, true);
+      const settings = await this.#settings();
+      if (settings.selectedSha256) {
+        const selected = await this.#package(settings.selectedSha256);
+        if (selected.engineVersion !== CODEX_ENGINE_VERSION) return await this.#prepareBundle(selected.adapterVersion, settings.enabled);
+      }
       return await this.status();
     } catch (cause) { this.#initializationError = cause instanceof Error ? cause : new Error(String(cause)); throw this.#initializationError; }
   }); }
@@ -438,7 +447,8 @@ export class EchoHookPackageManager {
   async configForNew(cwd: string) {
     if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
-    const binding: EchoHookBinding | undefined = settings.enabled && settings.selectedSha256 ? { sha256: settings.selectedSha256, adapterVersion: (await this.#package(settings.selectedSha256)).adapterVersion, engineVersion: "0.160.0" } : undefined;
+    const selected = settings.enabled && settings.selectedSha256 ? await this.#package(settings.selectedSha256) : undefined;
+    const binding: EchoHookBinding | undefined = selected ? { sha256: settings.selectedSha256!, adapterVersion: selected.adapterVersion, engineVersion: selected.engineVersion } : undefined;
     const adapted = this.#providerAdapter && this.#providerAdapter.selected === settings.selectedSha256 ? this.#providerAdapter.binding : undefined;
     return this.configForBinding(binding ? adapted ?? binding : undefined, cwd);
   }
@@ -472,7 +482,7 @@ export class EchoHookPackageManager {
       }
       await this.#package(sha); await this.#register(sha, settings); await this.#save(settings);
     }
-    this.#providerAdapter = { selected, binding: { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: '0.160.0' } };
+    this.#providerAdapter = { selected, binding: { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: original.engineVersion } };
   }); }
   async configForProviderNew(provider: import('./ai-provider-types.js').AiProviderId, cwd: string) {
     if (provider === 'openai') return this.configForNew(cwd);
@@ -483,10 +493,10 @@ export class EchoHookPackageManager {
     return this.configForBinding(this.#providerAdapter.binding, cwd);
   }
   async validateBinding(binding: EchoHookBinding, cwd: string): Promise<void> {
-    if (![1, 2].includes(binding.adapterVersion) || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
+    if (![1, 2].includes(binding.adapterVersion) || !isSupportedCodexEngineVersion(binding.engineVersion)) throw new Error("会话运行包版本不支持");
     if (!path.isAbsolute(cwd) || cwd.includes("\0") || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
     const manifest = await this.#package(binding.sha256);
-    if (manifest.adapterVersion !== binding.adapterVersion) throw new Error("会话运行包版本不支持");
+    if (manifest.adapterVersion !== binding.adapterVersion || manifest.engineVersion !== binding.engineVersion) throw new Error("会话运行包版本不支持");
     const settings = await this.#settings();
     if (settings.owned.filter(owned => owned.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
     this.#verifyOwned(JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString()), settings);
@@ -496,9 +506,9 @@ export class EchoHookPackageManager {
     const settings = await this.#settings();
     if (!settings.owned.length && !binding) return { config: {} };
     if (binding) {
-      if (![1, 2].includes(binding.adapterVersion) || binding.engineVersion !== "0.160.0") throw new Error("会话运行包版本不支持");
+      if (![1, 2].includes(binding.adapterVersion) || !isSupportedCodexEngineVersion(binding.engineVersion)) throw new Error("会话运行包版本不支持");
       const manifest = await this.#package(binding.sha256);
-      if (manifest.adapterVersion !== binding.adapterVersion) throw new Error("会话运行包版本不支持");
+      if (manifest.adapterVersion !== binding.adapterVersion || manifest.engineVersion !== binding.engineVersion) throw new Error("会话运行包版本不支持");
       const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
       if (settings.owned.filter(o => o.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
     }

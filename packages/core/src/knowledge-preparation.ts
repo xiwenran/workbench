@@ -27,7 +27,7 @@ export const KNOWLEDGE_CURRENT_READ_TOOL = { type: "function" as const, name: "k
   type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string", minLength: 1 }, zone: { type: "string", minLength: 1, maxLength: 200 }, section: { type: "string", minLength: 1, maxLength: 200 }, roadmap: { type: "boolean", enum: [true] } }
 } };
 
-/** Codex 0.160.0 已登记的线程级开关。保持 Echo hooks 配置，不开放执行工具。 */
+/** 固定内置 Codex 已登记的线程级开关。保持 Echo hooks 配置，不开放执行工具。 */
 export const PREPARATION_DISABLED_FEATURES = [
   "image_generation", "imagegenext", "shell_tool", "unified_exec", "apply_patch_freeform", "view_image",
   "multi_agent", "multi_agent_v2", "multi_agent_mode", "collab", "enable_fanout", "js_repl", "code_mode",

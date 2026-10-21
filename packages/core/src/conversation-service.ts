@@ -6,6 +6,7 @@ import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
+import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion } from "./codex-engine-version.js";
 import { readConversationUsage, type ConversationUsageSnapshot } from "./conversation-usage.js";
 import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
@@ -100,7 +101,7 @@ function requireEchoHookBinding(value: unknown): asserts value is EchoHookBindin
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("会话 Hook 绑定格式错误");
   const binding = value as Record<string, unknown>;
   if (typeof binding.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(binding.sha256) ||
-      ![1, 2].includes(binding.adapterVersion as number) || binding.engineVersion !== "0.160.0") throw new Error("会话 Hook 绑定格式错误");
+      ![1, 2].includes(binding.adapterVersion as number) || !isSupportedCodexEngineVersion(binding.engineVersion)) throw new Error("会话 Hook 绑定格式错误");
 }
 
 function skillRegistration(value: unknown): RegisteredSkill {
@@ -990,7 +991,7 @@ export class ConversationService {
   }
 
   async #preparationConfig(cwd: string) {
-    if (this.client.runtime?.version !== "0.160.0" || this.options.namespace !== "codex-managed") throw new Error("只读准备仅支持固定版本内置 Codex 0.160.0");
+    if (this.client.runtime?.version !== CODEX_ENGINE_VERSION || this.options.namespace !== "codex-managed") throw new Error(`只读准备仅支持固定版本内置 Codex ${CODEX_ENGINE_VERSION}`);
     const result = await this.client.request<{ config: Record<string, unknown> }>("config/read", { cwd, includeLayers: true });
     if (!result.config || typeof result.config !== "object" || Array.isArray(result.config)) throw new Error("准备模式无法确认工具边界：配置不可读取");
     return preparationConfig(result.config);
@@ -998,7 +999,7 @@ export class ConversationService {
 
   async #validatePreparation(binding: NonNullable<ConversationLink["preparation"]>, cwd: string, checkSkill = false) {
     if (binding.ingest !== undefined && binding.intake !== undefined) throw new Error("准备会话不能同时绑定收件与沉淀运行");
-    if (binding.mode !== "knowledgePreparation" || binding.contractVersion !== 1 || binding.engineVersion !== "0.160.0" ||
+    if (binding.mode !== "knowledgePreparation" || binding.contractVersion !== 1 || !isSupportedCodexEngineVersion(binding.engineVersion) ||
         !["obsidian-capture", "obsidian-intake", "obsidian-wiki"].includes(binding.workflowId) ||
         typeof binding.requestId !== "string" || !binding.requestId || !binding.rule ||
         typeof binding.rule.name !== "string" || typeof binding.rule.path !== "string" || !path.isAbsolute(binding.rule.path) ||
@@ -1101,7 +1102,7 @@ export class ConversationService {
       const companion = await this.options.knowledgeWorkflowRules!.readCompanion();
       if (!companion.readable || typeof companion.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(companion.sha256) ||
           !Number.isSafeInteger(companion.bytes) || !companion.bytes || companion.bytes < 1 || !path.isAbsolute(companion.sourcePath)) throw new Error("固定配套写作规范不可读取，请检查固定来源");
-      preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: "0.160.0", requestId: candidate.requestId,
+      preparation = { mode: "knowledgePreparation", contractVersion: 1, engineVersion: CODEX_ENGINE_VERSION, requestId: candidate.requestId,
         ...(candidate.workflowId === "obsidian-capture" && !candidate.intake && !candidate.ingest ? { captureSuggestionTools: 1 as const } : {}),
         ...(candidate.workflowId === "obsidian-capture" && !candidate.intake && !candidate.ingest && this.options.knowledgePublication && this.options.knowledgeProfile && this.options.knowledgeSyncWrite ? { maintenanceTools: 1 as const } : {}),
         ...(candidate.workflowId === "obsidian-capture" && !candidate.intake && !candidate.ingest && this.options.knowledgeCurrentReader ? { currentReadTools: 1 as const } : {}),
@@ -1611,7 +1612,7 @@ export class ConversationService {
   }
 
   async #readPreparationFinalMessage(input: KnowledgeIntakeBinding & { threadId: string }, kind: "intake" | "ingest" | "capture"): Promise<KnowledgePreparationFinalMessage> {
-    if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0") throw new Error(kind === "capture" ? "当前连接无法读取稿件，请重新连接后再试" : "收件建议仅供当前独立内置引擎读取");
+    if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== CODEX_ENGINE_VERSION) throw new Error(kind === "capture" ? "当前连接无法读取稿件，请重新连接后再试" : "收件建议仅供当前独立内置引擎读取");
     await this.#loadLinks();
     const link = this.#links.get(input.threadId);
     const binding = link?.preparation;
@@ -2226,7 +2227,7 @@ export class ConversationService {
       let result: unknown;
       if (KNOWLEDGE_MAINTENANCE_TOOLS.some(tool => tool.name === request.tool)) {
         await this.#loadLinks(); const link = this.#links.get(request.threadId), binding = link?.preparation;
-        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0" || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.maintenanceTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId || this.#links.get(request.threadId)?.preparation !== binding) throw new Error("维护准备仅支持新记录会话的当前所属回合与有效连接"); };
+        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== CODEX_ENGINE_VERSION || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.maintenanceTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId || this.#links.get(request.threadId)?.preparation !== binding) throw new Error("维护准备仅支持新记录会话的当前所属回合与有效连接"); };
         guard(); await this.#validatePreparation(binding!, link!.cwd); guard();
         const publication = this.options.knowledgePublication, profile = this.options.knowledgeProfile, sync = this.options.knowledgeSyncWrite;
         if (!publication || !profile || !sync) throw new Error("维护准备服务不可用");
@@ -2262,7 +2263,7 @@ export class ConversationService {
         }
       } else if (request.tool === "knowledge_read_current") {
         await this.#loadLinks(); const link = this.#links.get(request.threadId); const binding = link?.preparation;
-        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0" || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.currentReadTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId) throw new Error("当前读取需要新建记录会话的当前所属回合与有效连接"); };
+        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== CODEX_ENGINE_VERSION || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.currentReadTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId) throw new Error("当前读取需要新建记录会话的当前所属回合与有效连接"); };
         guard(); await this.#validatePreparation(binding!, link!.cwd); guard();
         if (!this.options.knowledgeCurrentReader) throw new Error("当前信息读取服务不可用");
         const args = objectArgs(request.arguments, ["path", "zone", "section", "roadmap"]);
@@ -2271,7 +2272,7 @@ export class ConversationService {
         result = { summary: read.status === "ok" ? "已读取指定当前信息" : "未找到明确当前入口", artifactPaths: [], ...read };
       } else if (request.tool === "suggest_capture_record") {
         await this.#loadLinks(); const link = this.#links.get(request.threadId); const binding = link?.preparation;
-        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== "0.160.0" || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.captureSuggestionTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId) throw new Error("记录建议需要新建记录会话的当前所属回合与有效连接"); };
+        const guard = () => { if (this.#disposed || this.options.namespace !== "codex-managed" || this.client.runtime?.version !== CODEX_ENGINE_VERSION || !binding || link?.hostTask || binding.workflowId !== "obsidian-capture" || binding.intake || binding.ingest || binding.captureSuggestionTools !== 1 || !request.turnId || typeof request.callId !== "string" || !request.callId.trim() || request.callId.length > 200 || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId) throw new Error("记录建议需要新建记录会话的当前所属回合与有效连接"); };
         guard(); await this.#validatePreparation(binding!, link!.cwd); guard();
         const suggestion = captureRecordSuggestion(request.arguments);
         const pending = this.#captureSuggestionPending.get(request.threadId);

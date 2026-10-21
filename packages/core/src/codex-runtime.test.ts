@@ -60,7 +60,7 @@ test("macOS固定系统shell实际执行无写标记命令", { skip: process.pla
 });
 
 test("固定发布清单含两平台官方完整资源与所有Windows辅助程序", () => {
-  assert.equal(manifest.version, "0.160.0");
+  assert.equal(manifest.version, "0.163.0");
   assert.deepEqual(Object.keys(manifest.targets).sort(), ["darwin-arm64", "win32-x64"]);
   const windows = manifest.targets["win32-x64"];
   for (const file of ["bin/codex.exe", "bin/codex-code-mode-host.exe", "codex-resources/codex-command-runner.exe",

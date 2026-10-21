@@ -30,8 +30,8 @@ export async function prepareCodexRuntime(platform = process.platform, arch = pr
   const key = `${platform}-${arch}`;
   const target = manifest.targets[key];
   if (!target) throw new Error(`未固定此平台的官方 Codex：${key}`);
-  const cache = path.join(root, ".tmp/codex-phase2");
-  const destination = path.join(root, "vendor/codex", key);
+  const cache = path.join(root, ".tmp/codex-phase2", manifest.version);
+  const destination = path.join(root, "vendor/codex", manifest.version, key);
   const archive = path.join(cache, target.asset);
   await fs.mkdir(cache, { recursive: true });
   let exists = true;

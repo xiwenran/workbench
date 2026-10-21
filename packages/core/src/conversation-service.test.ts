@@ -446,7 +446,7 @@ test("capture 草稿拒绝未完成、旧身份、摘要、源规则/连接变�
   const items = f.turn.items; f.turn.items = [{ id: "comment", type: "agentMessage", phase: "commentary", text: "仅过程" }];
   await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.turn.items = items;
   f.fake.runtimeStatus = "active"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtimeStatus = "idle";
-  f.fake.runtime.version = "0.159.0"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtime.version = "0.160.0";
+  f.fake.runtime.version = "0.159.0"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtime.version = "0.163.0";
   const skills = f.fake.skillsResponse; f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [], errors: [] }] };
   await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.skillsResponse = skills;
   f.turn.items = [{ id: "empty", type: "agentMessage", phase: "final_answer", text: "   " }];
@@ -758,7 +758,7 @@ async function preparationFixture(prefix = "tuyan-preparation-") {
   await library.register({ root: vault, allowedDirectories: ["allowed"], enabled: true, readonly: true });
   const connection = (await library.status()).connection!;
   class PreparationClient extends FakeClient {
-    runtime = { version: "0.160.0" }; env: unknown = []; config: Record<string, unknown> = { mcp_servers: { fixture: {} }, plugins: { "example@market": {} } };
+    runtime = { version: "0.163.0" }; env: unknown = []; config: Record<string, unknown> = { mcp_servers: { fixture: {} }, plugins: { "example@market": {} } };
     paginationFailure = false;
     includeTurnsFailure = false;
     resumeFailure = false;
@@ -1218,7 +1218,7 @@ test("技能会话依赖读取只接受本机绑定与原生同目录身份，�
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-mcp-")));
   const skillPath = path.join(root, "SKILL.md"); await fs.writeFile(skillPath, "fixture");
   class McpClient extends FakeClient {
-    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: process.execPath, codexHome: path.join(root, "managed"), version: "0.160.0" };
+    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: process.execPath, codexHome: path.join(root, "managed"), version: "0.163.0" };
     override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       if (method === "mcpServerStatus/list") {
         this.calls.push({ method, params });
@@ -1251,7 +1251,7 @@ test("技能启停仅写原生发现的精确来源，强制读回、禁用发�
   await fs.writeFile(skillPath, "fixture");
   class ToggleClient extends FakeClient {
     readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch,
-      executablePath: path.join(root, "fixture-codex"), codexHome: path.join(root, "managed"), version: "0.160.0" };
+      executablePath: path.join(root, "fixture-codex"), codexHome: path.join(root, "managed"), version: "0.163.0" };
     enabled = true; overrideState = false; wrongResponse = false; missing = false;
     sourcePath = skillPath;
     writeGate?: Promise<void>;
@@ -1317,7 +1317,7 @@ test("技能写入须为实际内置引擎且独立目录一致，伪managed选�
   const managedCodexHome = path.join(root, "managed");
   const options = { namespace: "codex-managed" as const, managedCodexHome };
   const runtime = { source: "bundled", platform: process.platform, arch: process.arch,
-    executablePath: path.join(root, "fixture-codex"), codexHome: managedCodexHome, version: "0.160.0" };
+    executablePath: path.join(root, "fixture-codex"), codexHome: managedCodexHome, version: "0.163.0" };
   for (const actual of [undefined, { ...runtime, source: "external" }, { ...runtime, codexHome: path.join(root, "other-home") },
     { ...runtime, codexHome: "relative-home" }]) {
     const fake = Object.assign(new FakeClient(), { runtime: actual });
