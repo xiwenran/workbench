@@ -5,8 +5,8 @@
 .zhifa-module .zf-primary-rail nav { display:flex; flex-direction:column; gap:12px; }
 .zhifa-module .zf-primary-nav-btn { display:flex; align-items:center; justify-content:flex-start; gap:12px; min-height:44px; width:100%; padding:12px 16px; border-radius:10px; background:transparent; color:var(--zf-muted); text-align:left; font-size:13px; font-weight:500; }
 .zhifa-module .zf-primary-nav-btn.active, .zhifa-module .zf-primary-nav-btn.active:hover { background:var(--zf-accent); color:#fff; font-weight:600; }
-.zhifa-module .zf-primary-nav-icon { display:grid; place-items:center; width:20px; flex-shrink:0; font-size:20px; }
-.zhifa-module .zf-primary-nav-icon::before { content:attr(data-icon); }
+.zhifa-module .zf-primary-nav-icon { display:grid; place-items:center; width:20px; height:20px; flex-shrink:0; }
+.zhifa-module .zf-primary-nav-icon svg { display:block; width:20px; height:20px; }
 .zhifa-module .zf-primary-nav-label { white-space:nowrap; }
 .zhifa-module .zf-rail-footer { display:flex; flex-direction:column; gap:10px; margin-top:auto; }
 .zhifa-module .zf-rail-footer .workbench-select { width:100%; }

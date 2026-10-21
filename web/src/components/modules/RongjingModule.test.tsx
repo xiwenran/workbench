@@ -204,7 +204,7 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
   class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
   Object.assign(globalThis, { FileReader: FixtureReader });
   workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: rongjingCapabilities, templates: [{ key: "template-a", name: "教室模板", category: "教室场景", templateType: "screen", points: [[0,0],[99,0],[99,99],[0,99]], outputWidth: 0, outputHeight: 0, width: 100, height: 100, backgroundUrl: "/fixture/bg.png" }] });
-  let uploads = 0, starts = 0, settingsOpened = 0;
+  let uploads = 0, starts = 0;
   workbenchApi.getRongjingOfficeBackends = async () => ({ backends: ["libreoffice"] });
   workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
   workbenchApi.uploadRongjingSource = async () => { uploads++; return { sourceId: "source-a", width: 100, height: 100, previewUrl: "/fixture/source.png" }; };
@@ -213,12 +213,12 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
   const { createRoot } = await import("react-dom/client"), root = createRoot(host);
   const click = async (label: string) => { const node = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!; assert.ok(node, label); await act(async () => node.click()); };
   try {
-    await act(async () => root.render(<RongjingModule projectId="project-a" onOpenSettings={() => settingsOpened++} />));
-    assert.equal(host.querySelectorAll('.rj-nav button').length, 7);
+    await act(async () => root.render(<RongjingModule projectId="project-a" onOpenSettings={() => undefined} />));
+    assert.equal(host.querySelectorAll('.rj-nav button').length, 6);
     await click("教室模板教室场景"); assert.ok(host.querySelector('[aria-label="模板角点画布"]'));
     for (const page of ["资料导出", "拼图", "AI 背景", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.ok(visible?.textContent?.includes(page === "AI 背景" ? "AI 背景图" : page)); }
     await click("模板配置"); assert.equal((host.querySelector('input[placeholder="模板名称…"]') as HTMLInputElement).value, "教室模板");
-    await click("设置"); assert.equal(settingsOpened, 1);
+    assert.equal([...host.querySelectorAll(".rj-nav button")].some(button => button.textContent === "设置"), false);
     await click("批量导出"); await click("图片批量手动选多图统一模板");
     const input = host.querySelector('[aria-label="选择批量图片"]') as HTMLInputElement;
     Object.defineProperty(input, "files", { configurable: true, value: [{ name: "sample.png", size: 4 }] });

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { SetStateAction } from "react";
 import type { DraftImage, LocalDraft } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanEntry, PlanPreview } from "@core/zhifa-planning.js";
-import type { ProjectRecord } from "@core/types.js";
 import { getWorkbenchApi, type ProjectArtifactEntry } from "../../lib/workbench-api.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
@@ -12,9 +11,14 @@ import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 
 type Tab = "overview" | "publish" | "import";
 const pageCopy: Record<Tab, { label: string; icon: string; title: string; description: string }> = {
-  overview: { label: "总览", icon: "🏠", title: "知发工作台", description: "右侧根据所选分类显示服务状态、任务和运行日志。" },
-  publish: { label: "发布", icon: "📤", title: "账号待发布记录", description: "选择中栏账号或本地计划，右侧查看对应详情。" },
-  import: { label: "导入", icon: "📁", title: "素材导入", description: "选择素材来源，右侧查看扫描统计、笔记预览和导入结果。" },
+  overview: { label: "总览", icon: "overview", title: "知发工作台", description: "右侧根据所选分类显示服务状态、任务和运行日志。" },
+  publish: { label: "发布", icon: "publish", title: "账号待发布记录", description: "选择中栏账号或本地计划，右侧查看对应详情。" },
+  import: { label: "导入", icon: "import", title: "素材导入", description: "选择素材来源，右侧查看扫描统计、笔记预览和导入结果。" },
+};
+const navIcons: Record<string, string> = {
+  overview: "M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9Z",
+  publish: "m21 3-9 18-2.5-7.5L3 11l18-8ZM21 3 9.5 13.5",
+  import: "M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
 };
 type Overview = "status" | "task" | "upcoming" | "window" | "activity";
 type Account = PlanEntry["account"];
@@ -61,7 +65,7 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
   });
 }
 
-export function ZhifaModule({ projectId, onProjectChange, onOpenSettings }: { projectId: string | null; onProjectChange?: (id: string) => void; onOpenSettings: () => void }) {
+export function ZhifaModule({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
   const api = getWorkbenchApi();
   const workspace = useZhifaWorkspaceState(projectId);
   function field<K extends keyof ZhifaWorkspaceState>(key: K) {
@@ -69,7 +73,6 @@ export function ZhifaModule({ projectId, onProjectChange, onOpenSettings }: { pr
   }
   const [tab, setTab] = useState<Tab>("overview");
   const [overview, setOverview] = useState<Overview>("status");
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [drafts, setDrafts] = useState<LocalDraft[]>([]);
   const [plans, setPlans] = useState<LocalPlan[]>([]);
@@ -111,11 +114,6 @@ export function ZhifaModule({ projectId, onProjectChange, onOpenSettings }: { pr
   let capacity = "请完善时间窗口";
   try { capacity = `每天 ${windowMinutes(windows, interval).length} 个素材时点，超出顺延至次日`; } catch { /* 编辑未完成的时间窗口有明确可见提示，分配时返回具体错误。 */ }
 
-  useEffect(() => {
-    let active = true;
-    void api.bootstrap().then((value) => { if (active) setProjects(value.projects); }).catch((cause) => { if (active) setError(String(cause instanceof Error ? cause.message : cause)); });
-    return () => { active = false; };
-  }, [api]);
   async function load(id: string, version: number) {
     const [artifacts, savedDrafts, savedPlans, contents] = await Promise.all([api.listProjectArtifacts(id), api.listLocalDrafts(id, ""), api.listLocalPlans(id), projectContentApi.list(id)]);
     if (generation.current !== version) return;
@@ -198,18 +196,15 @@ export function ZhifaModule({ projectId, onProjectChange, onOpenSettings }: { pr
   const summaryRows: { key: Overview; label: string; value: string }[] = [{ key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" }, { key: "task", label: "当前任务", value: remote.status?.scheduler.currentProgress?.stage || "—" }, { key: "upcoming", label: "即将发布", value: remote.status ? `${remote.status.scheduler.scheduledCount} 条` : "—" }, { key: "window", label: "扫描窗口", value: "查看设置" }, { key: "activity", label: "最近动态", value: remote.status?.scheduler.recentLogs.at(-1)?.time || "—" }];
   return <section className="zhifa-module" aria-label="知发工作台">
     <aside className="zf-primary-rail" aria-label="知发模块导航">
-      <nav aria-label="知发页面">{(["overview", "publish", "import"] as const).map(value => <button type="button" key={value} className={`zf-primary-nav-btn${tab === value ? " active" : ""}`} aria-current={tab === value ? "page" : undefined} onClick={() => setTab(value)}><span className="zf-primary-nav-icon" data-icon={pageCopy[value].icon} aria-hidden="true" /><span className="zf-primary-nav-label">{pageCopy[value].label}</span></button>)}</nav>
-      <div className="zf-rail-footer"><WorkbenchSelect label="知发项目" value={projectId ?? ""} displayLabel={projects.find((project) => project.id === projectId)?.name ?? (projectId ? "当前项目" : "选择项目")} options={projects.map((project) => ({ value: project.id, label: project.name }))} onChange={(id) => onProjectChange?.(id)} disabled={!onProjectChange || busy || remote.busy} />
-        {projectId && workspace.ready && <span className="zf-workspace-save" role="status">{workspace.saving ? "正在保存项目工作草稿…" : workspace.error ? "工作草稿未保存" : "项目工作草稿已保存"}</span>}
-        <button type="button" className="zf-primary-nav-btn" onClick={onOpenSettings}><span className="zf-primary-nav-icon" data-icon="⚙️" aria-hidden="true" /><span className="zf-primary-nav-label">知发设置</span></button>
-      </div>
+      <nav aria-label="知发页面">{(["overview", "publish", "import"] as const).map(value => <button type="button" key={value} className={`zf-primary-nav-btn${tab === value ? " active" : ""}`} aria-current={tab === value ? "page" : undefined} onClick={() => setTab(value)}><span className="zf-primary-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={navIcons[pageCopy[value].icon]} /></svg></span><span className="zf-primary-nav-label">{pageCopy[value].label}</span></button>)}</nav>
+      {projectId && workspace.ready && <div className="zf-rail-footer"><span className="zf-workspace-save" role="status">{workspace.saving ? "正在保存项目工作草稿…" : workspace.error ? "工作草稿未保存" : "项目工作草稿已保存"}</span></div>}
     </aside>
     <div className="zf-content">
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}
     {remote.feedback}
     {workspace.notice && <p className="zf-feedback" role="status">{workspace.notice}</p>}
     {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存工作草稿</button></p>}
-    {!projectId && <p className="zf-feedback">选择工作台项目，整理已有图片作品和本地排期。</p>}
+    {!projectId && <p className="zf-feedback">还没有工作台项目，请先在设置的项目管理中新建或登记项目文件夹。</p>}
     <div className={`zf-shell${tab === "import" ? " zf-shell--import" : ""}`} inert={Boolean(projectId && !workspace.ready)}>
       <main className="zf-workspace-main">
         {tab === "overview" && <div className="zf-workspace-scroll"><section className="zf-card"><h3>运行总览</h3><p className="zf-intro">选择下方分类，右侧查看对应详情。</p>{controls}<div className="zf-nav-list">{summaryRows.map((row) => <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span>{row.value}</span></button>)}</div></section></div>}

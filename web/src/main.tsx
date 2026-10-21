@@ -5,6 +5,7 @@ import { App } from "./App.js";
 import "./ui-standard.css";
 import "./design-tokens.css";
 import "./ui-apple.css";
+import "./ui-controls.css";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) throw new Error("Root element not found");

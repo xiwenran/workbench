@@ -4,6 +4,7 @@ import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, 
 import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { SettingsActions, SettingsCard, SettingsFold, SettingsRow, SettingsStatus, SettingsSwitch } from "./SettingsKit.js";
 
 export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
   const [settings, setSettings] = useState<Settings>();
@@ -18,7 +19,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
   const [restorePlan, setRestorePlan] = useState<RongjingRestorePlan>(), [restoreResult, setRestoreResult] = useState<RongjingRestoreResult>();
   const [restoreOpen, setRestoreOpen] = useState(false), [instancesClosed, setInstancesClosed] = useState(false), [restoreSubmitted, setRestoreSubmitted] = useState(false), [committing, setCommitting] = useState(false);
   const [cacheStats, setCacheStats] = useState<RongjingCacheStats>(), [cachePlan, setCachePlan] = useState<RongjingCachePlan>(), [cacheResult, setCacheResult] = useState<RongjingCacheResult>();
-  const pending = useRef<AbortController | null>(null), request = useRef(0);
+  const pending = useRef<AbortController | null>(null), request = useRef(0), restoreInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => { pending.current?.abort(); request.current++; }, []);
   async function prepare<T>(action: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void) {
     pending.current?.abort(); const controller = new AbortController(); pending.current = controller; const revision = ++request.current;
@@ -70,41 +71,55 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   }
-  return <div className="rj-settings" aria-label="融景设置">
-    {error && <p role="alert">{error}</p>}
-    {!settings ? <p>{error ? "融景设置读取失败" : "正在读取设置…"}</p> : <>
-      <section className="settings-card"><h3>AI 背景图 — API 配置</h3>
-        <label>粘贴连接 JSON<input type="password" aria-label="连接 JSON" autoComplete="off" placeholder="支持 key / api_key、url / base_url、model" value={connectionJSON} disabled={busy} onChange={event => setConnectionJSON(event.target.value)} onPaste={event => { event.preventDefault(); setConnectionJSON(event.clipboardData.getData("text/plain")); }} /></label>
-        <button type="button" disabled={busy || !connectionJSON.trim()} onClick={() => void saveConnectionJSON()}>解析并保存连接配置</button>
-        <label>API Key<input type="password" autoComplete="new-password" value={key} disabled={busy || !settings.capabilities.secretStorage} placeholder={settings.ai.apiKeyConfigured ? "已保存密钥，输入可替换" : "输入 API Key"} onChange={event => setKey(event.target.value)} /></label>
-        <label className="credential-remember"><input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} /><span>在这台电脑记住密钥</span></label>
-        <p className="rj-hint">勾选后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；不勾选则只在本次运行中使用。</p>
-        {!settings.capabilities.secretStorage && <p className="rj-hint">当前环境不支持保存密钥，请在桌面版设置。</p>}
-        <div className="rj-actions"><button type="button" disabled={busy || !settings.capabilities.secretStorage || !key.trim()} onClick={() => void save(key.trim())}>保存密钥</button><button type="button" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => void save(null)}>清除密钥</button></div>
-        <label>Base URL<input value={settings.ai.baseUrl} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, baseUrl: event.target.value } })} /></label>
-        <label>模型名<input value={settings.ai.model} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, model: event.target.value } })} /></label>
-        <p className="rj-hint">支持兼容 OpenAI Images API 的服务。</p>
-        <button type="button" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => {
+  return <div className="rj-settings settings-page-stack" aria-label="融景设置">
+    {error && <p className="sc__alert" role="alert">{error}</p>}
+    {!settings ? <p className="sc__hint">{error ? "融景设置读取失败" : "正在读取设置…"}</p> : <>
+      <SettingsCard title="AI 背景图 — API 配置" description="支持兼容 OpenAI Images API 的服务。">
+        <SettingsStatus tone={!settings.capabilities.secretStorage ? "warn" : settings.ai.apiKeyConfigured ? "ok" : "off"}>{!settings.capabilities.secretStorage ? "当前环境不支持保存密钥，请在桌面版设置。" : settings.ai.apiKeyConfigured ? "密钥已保存" : "尚未保存密钥"}</SettingsStatus>
+        <SettingsFold summary="粘贴连接 JSON 快速填写">
+          <input type="password" aria-label="连接 JSON" autoComplete="off" placeholder="支持 key / api_key、url / base_url、model" value={connectionJSON} disabled={busy} onChange={event => setConnectionJSON(event.target.value)} onPaste={event => { event.preventDefault(); setConnectionJSON(event.clipboardData.getData("text/plain")); }} />
+          <SettingsActions><button type="button" className="ghost-button" disabled={busy || !connectionJSON.trim()} onClick={() => void saveConnectionJSON()}>解析并保存连接配置</button></SettingsActions>
+        </SettingsFold>
+        <SettingsRow label="API Key"><input type="password" aria-label="API Key" autoComplete="new-password" value={key} disabled={busy || !settings.capabilities.secretStorage} placeholder={settings.ai.apiKeyConfigured ? "已保存密钥，输入可替换" : "输入 API Key"} onChange={event => setKey(event.target.value)} /></SettingsRow>
+        <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；不勾选则只在本次运行中使用。" checked={remember} disabled={busy} onChange={setRemember} />
+        <SettingsActions>
+          <button type="button" className="primary-button" disabled={busy || !settings.capabilities.secretStorage || !key.trim()} onClick={() => void save(key.trim())}>保存密钥</button>
+          <button type="button" className="ghost-button sc__danger" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => void save(null)}>清除密钥</button>
+        </SettingsActions>
+        <hr className="sc__divider" />
+        <SettingsRow label="Base URL"><input aria-label="Base URL" value={settings.ai.baseUrl} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, baseUrl: event.target.value } })} /></SettingsRow>
+        <SettingsRow label="模型名"><input aria-label="模型名" value={settings.ai.model} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, model: event.target.value } })} /></SettingsRow>
+        <SettingsActions><button type="button" className="ghost-button" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => {
           setBusy(true); setError(""); setMessage("");
           void getWorkbenchApi().checkRongjingConnection().then(result => { if (result.status === "error") setError(result.message); else setMessage(result.message); }).catch(() => setError("连接检查失败，请稍后重试。")).finally(() => setBusy(false));
-        }}>检查已保存的连接</button>
-        <p className="rj-hint">仅查询模型列表，不生成图片。尚未保存的修改不参与检查。</p>
-      </section>
-      <section className="settings-card"><h3>缓存清理</h3>
-        <label className="rj-check"><input type="checkbox" checked={settings.cache.autoCleanup} disabled={busy || !settings.capabilities.cacheCleanup} onChange={event => setSettings({ ...settings, cache: { ...settings.cache, autoCleanup: event.target.checked } })} />启动时自动清理</label>
-        <label>保留最近（天）<input type="number" min={1} max={365} value={settings.cache.retentionDays} disabled={busy} onChange={event => setSettings({ ...settings, cache: { ...settings.cache, retentionDays: Number(event.target.value) } })} /></label>
-        <p className="rj-hint">{settings.capabilities.cacheCleanup ? "按保留天数自动清理派生预览缓存。" : "当前环境未启用派生预览缓存清理。"}</p>
-        <p className="rj-hint">仅清理工作台生成的过期预览，原图、正式成品和背景音乐不参与。清理后可重新生成；正在生成或播放的预览会跳过。</p>
-        <div className="rj-actions"><button type="button" disabled={busy || !settings.capabilities.cacheStats} onClick={() => void prepare(signal => getWorkbenchApi().getRongjingCacheStats(settings.cache.retentionDays, signal), setCacheStats)}>重新统计缓存</button><button type="button" disabled={busy || !settings.capabilities.manualCacheCleanup} onClick={() => void prepare(signal => getWorkbenchApi().previewRongjingCacheCleanup({ days: settings.cache.retentionDays }, signal), value => { setCachePlan(value); setCacheResult(undefined); })}>预览清理计划</button></div>
-        {cacheStats && <p role="status">预览 {cacheStats.totalCount} 项（{size(cacheStats.totalBytes)}）；过期 {cacheStats.expiredCount} 项；正在使用 {cacheStats.activeCount} 项。</p>}
-        {cacheResult && <p role="status">已移除 {cacheResult.removedCount} 项，文件逻辑大小 {size(cacheResult.removedBytes)}；保留 {cacheResult.retainedCount} 项。{cacheResult.errors.length ? `有 ${cacheResult.errors.length} 项未成功，请重新统计后检查。` : ""}</p>}
-      </section>
-      <button type="button" className="rj-primary" disabled={busy || !settings.ai.baseUrl.trim() || !settings.ai.model.trim() || !Number.isInteger(settings.cache.retentionDays) || settings.cache.retentionDays < 1 || settings.cache.retentionDays > 365} onClick={() => void save()}>{busy ? "保存中…" : "保存融景设置"}</button>
-      {message && <p role="status">{message}</p>}
-      <section className="settings-card"><h3>数据备份与恢复</h3><p className="rj-hint">备份包含模板、模板引用的背景、拼图模板，以及缓存偏好和图片模型名称。连接地址、密钥、授权信息、音乐原件、原图、正式成品、预览缓存与回收区不包含在内。</p><div className="rj-actions"><button type="button" disabled={busy || committing || !settings.capabilities.backup} onClick={() => void prepare(() => getWorkbenchApi().createRongjingBackup(), setBackup)}>导出备份 (.zip)</button><label>导入备份 (.zip)<input aria-label="导入融景备份" type="file" accept=".zip,application/zip" disabled={busy || committing || !settings.capabilities.restore} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; setRestoreMode("merge"); setRestoreResult(undefined); setRestorePlan(undefined); setRestoreSubmitted(false); setInstancesClosed(false); setRestoreOpen(true); void prepare(async signal => { const uploaded = await getWorkbenchApi().uploadRongjingRestoreArchive(file, signal); const plan = await getWorkbenchApi().previewRongjingRestore({ archiveId: uploaded.archiveId, mode: "merge" }, signal); return { archiveId: uploaded.archiveId, plan }; }, value => { setArchiveId(value.archiveId); setRestorePlan(value.plan); }); }} /></label></div>{backup && <p role="status">备份已准备：模板 {backup.counts.templates} 个，背景 {backup.counts.backgrounds} 张，拼图模板 {backup.counts.collages} 个。<a href={backup.downloadUrl} download>下载备份 ZIP</a></p>}</section>
-      <section className="settings-card"><h3>Agent 技能</h3><p className="rj-hint">在工作台中查看与管理技能。</p><button type="button" disabled={!onOpenSkills} onClick={onOpenSkills}>打开技能管理</button></section>
-      <section className="settings-card"><h3>数据管理</h3><button type="button" disabled title="数据清除尚未接通">清除所有数据（卸载前使用）</button></section>
-      <section className="settings-card"><h3>关于融景</h3><p>将图片通过透视变换嵌入实拍背景图，制作合成图片或视频。</p></section>
+        }}>检查已保存的连接</button></SettingsActions>
+        <p className="sc__hint">仅查询模型列表，不生成图片。尚未保存的修改不参与检查。</p>
+      </SettingsCard>
+      <SettingsCard title="缓存清理" description={settings.capabilities.cacheCleanup ? "按保留天数自动清理派生预览缓存。" : "当前环境未启用派生预览缓存清理。"}>
+        <SettingsSwitch label="启动时自动清理" checked={settings.cache.autoCleanup} disabled={busy || !settings.capabilities.cacheCleanup} onChange={checked => setSettings({ ...settings, cache: { ...settings.cache, autoCleanup: checked } })} />
+        <SettingsRow label="保留最近（天）"><input type="number" aria-label="保留最近（天）" min={1} max={365} value={settings.cache.retentionDays} disabled={busy} onChange={event => setSettings({ ...settings, cache: { ...settings.cache, retentionDays: Number(event.target.value) } })} /></SettingsRow>
+        <SettingsActions>
+          <button type="button" className="ghost-button" disabled={busy || !settings.capabilities.cacheStats} onClick={() => void prepare(signal => getWorkbenchApi().getRongjingCacheStats(settings.cache.retentionDays, signal), setCacheStats)}>重新统计缓存</button>
+          <button type="button" className="ghost-button" disabled={busy || !settings.capabilities.manualCacheCleanup} onClick={() => void prepare(signal => getWorkbenchApi().previewRongjingCacheCleanup({ days: settings.cache.retentionDays }, signal), value => { setCachePlan(value); setCacheResult(undefined); })}>预览清理计划</button>
+        </SettingsActions>
+        <p className="sc__hint">仅清理工作台生成的过期预览，原图、正式成品和背景音乐不参与。清理后可重新生成；正在生成或播放的预览会跳过。</p>
+        {cacheStats && <p className="sc__hint" role="status">预览 {cacheStats.totalCount} 项（{size(cacheStats.totalBytes)}）；过期 {cacheStats.expiredCount} 项；正在使用 {cacheStats.activeCount} 项。</p>}
+        {cacheResult && <p className="sc__hint" role="status">已移除 {cacheResult.removedCount} 项，文件逻辑大小 {size(cacheResult.removedBytes)}；保留 {cacheResult.retainedCount} 项。{cacheResult.errors.length ? `有 ${cacheResult.errors.length} 项未成功，请重新统计后检查。` : ""}</p>}
+      </SettingsCard>
+      <SettingsCard title="数据备份与恢复" description="备份包含模板、模板引用的背景、拼图模板，以及缓存偏好和图片模型名称。连接地址、密钥、授权信息、音乐原件、原图、正式成品、预览缓存与回收区不包含在内。">
+        <SettingsActions>
+          <button type="button" className="ghost-button" disabled={busy || committing || !settings.capabilities.backup} onClick={() => void prepare(() => getWorkbenchApi().createRongjingBackup(), setBackup)}>导出备份 (.zip)</button>
+          <button type="button" className="ghost-button" disabled={busy || committing || !settings.capabilities.restore} onClick={() => restoreInput.current?.click()}>导入备份 (.zip)</button>
+          <input ref={restoreInput} className="sc-hidden-file" aria-label="导入融景备份" type="file" accept=".zip,application/zip" disabled={busy || committing || !settings.capabilities.restore} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; setRestoreMode("merge"); setRestoreResult(undefined); setRestorePlan(undefined); setRestoreSubmitted(false); setInstancesClosed(false); setRestoreOpen(true); void prepare(async signal => { const uploaded = await getWorkbenchApi().uploadRongjingRestoreArchive(file, signal); const plan = await getWorkbenchApi().previewRongjingRestore({ archiveId: uploaded.archiveId, mode: "merge" }, signal); return { archiveId: uploaded.archiveId, plan }; }, value => { setArchiveId(value.archiveId); setRestorePlan(value.plan); }); }} />
+        </SettingsActions>
+        {backup && <p className="sc__hint" role="status">备份已准备：模板 {backup.counts.templates} 个，背景 {backup.counts.backgrounds} 张，拼图模板 {backup.counts.collages} 个。<a href={backup.downloadUrl} download>下载备份 ZIP</a></p>}
+      </SettingsCard>
+      <SettingsCard title="其他">
+        <SettingsRow label="Agent 技能" hint="在工作台中查看与管理技能。"><button type="button" className="ghost-button" disabled={!onOpenSkills} onClick={onOpenSkills}>打开技能管理</button></SettingsRow>
+        <SettingsRow label="数据管理" hint="数据清除尚未接通。"><button type="button" className="ghost-button" disabled title="数据清除尚未接通">清除所有数据（卸载前使用）</button></SettingsRow>
+        <div className="sc-row sc-row--info"><div className="sc-row__text"><span className="sc-row__label">关于融景</span><small>将图片通过透视变换嵌入实拍背景图，制作合成图片或视频。</small></div></div>
+      </SettingsCard>
+      <div className="sc-savebar">{message && <p role="status">{message}</p>}<button type="button" className="primary-button" disabled={busy || !settings.ai.baseUrl.trim() || !settings.ai.model.trim() || !Number.isInteger(settings.cache.retentionDays) || settings.cache.retentionDays < 1 || settings.cache.retentionDays > 365} onClick={() => void save()}>{busy ? "保存中…" : "保存融景设置"}</button></div>
       {restoreOpen && <WorkbenchModal label="预览恢复融景数据" onClose={closeRestore}>
         <WorkbenchSelect label="恢复方式" value={restoreMode} options={[{ value: "merge", label: "合并，保留已有数据（默认）" }, { value: "replace", label: "覆盖融景管理的数据" }]} disabled={busy || committing || restoreSubmitted} onChange={value => { const mode = value as "merge" | "replace"; setRestoreMode(mode); setRestorePlan(undefined); setInstancesClosed(false); void prepare(signal => getWorkbenchApi().previewRongjingRestore({ archiveId, mode }, signal), setRestorePlan); }} />
         {busy && <p role="status">正在检查备份与变更…</p>}{error && <p role="alert">{error}</p>}

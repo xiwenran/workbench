@@ -22,23 +22,24 @@ import { ZhifaSettings } from "../ZhifaSettings.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { NativeSkillsPanel } from "../NativeSkillsPanel.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
+import { SettingsNavIcon } from "../SettingsNavIcon.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
 type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa";
 
-const NAV_ITEMS: { id: SettingsNavSection; icon: string; name: string; desc: string }[] = [
-  { id: "project", icon: "📁", name: "项目管理", desc: "选择、新建、删除项目" },
-  { id: "echo", icon: "📖", name: "任务规则", desc: "创作规则与操作检查" },
-  { id: "knowledge", icon: "📚", name: "知识库", desc: "连接飞书或本地知识库" },
-  { id: "data", icon: "", name: "会话与数据", desc: "独立保存与主动导入" },
-  { id: "connections", icon: "", name: "外部连接", desc: "GitHub 与飞书账号连接" },
-  { id: "wechat", icon: "💬", name: "微信", desc: "独立绑定工作台会话" },
-  { id: "workspace", icon: "🛠", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
-  { id: "ai", icon: "🤖", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
-  { id: "presets", icon: "🎴", name: "模板管理", desc: "调整常用模板" },
-  { id: "skills", icon: "", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
-  { id: "rongjing", icon: "", name: "融景", desc: "图片服务与缓存偏好" },
-  { id: "zhifa", icon: "", name: "知发", desc: "资料连接与发布偏好" }
+const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
+  { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
+  { id: "echo", name: "任务规则", desc: "创作规则与操作检查" },
+  { id: "knowledge", name: "知识库", desc: "连接飞书或本地知识库" },
+  { id: "data", name: "会话与数据", desc: "独立保存与主动导入" },
+  { id: "connections", name: "外部连接", desc: "GitHub 与飞书账号连接" },
+  { id: "wechat", name: "微信", desc: "独立绑定工作台会话" },
+  { id: "workspace", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
+  { id: "ai", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
+  { id: "presets", name: "模板管理", desc: "调整常用模板" },
+  { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
+  { id: "rongjing", name: "融景", desc: "图片服务与缓存偏好" },
+  { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" }
 ];
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -165,13 +166,14 @@ export function SettingsModule(props: {
             <button
               key={item.id}
               type="button"
-              className={`cc-tool-card studio-settings-nav__item${active ? " is-active" : ""}`}
+              className={`studio-settings-nav__item${active ? " is-active" : ""}`}
+              aria-current={active ? "page" : undefined}
               onClick={() => handleNavSelect(item.id)}
             >
-              <span className="cc-tool-card__icon">{item.icon}</span>
-              <span className="cc-tool-card__body">
-                <span className="cc-tool-card__name">{item.name}</span>
-                <span className="cc-tool-card__desc">{desc}</span>
+              <SettingsNavIcon kind={item.id as Exclude<SettingsNavSection, "github" | "lark">} />
+              <span className="studio-settings-nav__text">
+                <span className="studio-settings-nav__name">{item.name}</span>
+                <span className="studio-settings-nav__desc">{desc}</span>
               </span>
               {item.id === "ai" && (
                 <span className={`studio-settings-nav__dot${(draftLlmReady || draftImageReady) ? " is-on" : ""}`} />

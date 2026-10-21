@@ -29,7 +29,7 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
   const draft: LocalDraft = { schemaVersion: 1, id: "draft-original", projectId: "p1", artifactId: "a1", createdAt: "2026-10-17T08:00:00Z", title: "已保存标题", body: "已保存正文", images, coverIndex: 0 };
   const plan: LocalPlan = { schemaVersion: 1, id: "plan-1", projectId: "p1", status: "local", createdAt: "2026-10-17T08:00:00Z", entries: [{ draftId: draft.id, account: { label: "测试账号", platform: "xiaohongshu", storeGroup: "本地分组" }, scheduledAt: "2026-10-18T10:00:00+08:00" }], sourceDrafts: [draft.id], validation: { ok: true, approvals: [], stats: { warnings: [] } } };
   let stored: LocalDraft | undefined;
-  let openedPlan = 0; let settingsOpened = 0;
+  let openedPlan = 0;
   workbenchApi.bootstrap = async () => ({ projects: [{ id: "p1", name: "项目一" }] } as Awaited<ReturnType<typeof workbenchApi.bootstrap>>);
   workbenchApi.listProjectArtifacts = async () => [{ kind: "visual", id: "a1", skillName: "信息图", timestamp: 1, imagePaths: images.map((image) => image.path), pptxPaths: [], promptPaths: [] }];
   workbenchApi.listLocalDrafts = async () => [draft]; workbenchApi.listLocalPlans = async () => [plan]; projectContentApi.list = async () => [];
@@ -40,7 +40,7 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
   const root = createRoot(document.getElementById("root")!);
   const button = (text: string) => { const result = [...document.querySelectorAll("button")].find((entry) => entry.textContent === text); assert.ok(result, text); return result as HTMLButtonElement; };
   try {
-    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => { settingsOpened++; }} />));
+    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => undefined} />));
     assert.match(document.querySelector(".zf-workspace-main")!.textContent!, /运行总览/);
     assert.equal(document.querySelector(".zf-module-bar"), null);
     assert.equal(document.querySelectorAll('.zf-primary-rail [aria-label="知发页面"] button').length, 3);
@@ -69,7 +69,7 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
     assert.ok(group); await act(async () => group.click());
     assert.match(document.querySelector(".zf-workspace-preview")!.textContent!, /已保存标题/);
     assert.ok(button("立即发布").disabled); assert.match(document.querySelector(".zf-workspace-preview")!.textContent!, /本地计划/);
-    await act(async () => button("知发设置").click()); assert.equal(settingsOpened, 1);
+    assert.equal(document.querySelector(".zf-rail-footer button"), null); assert.equal(document.querySelector('[aria-label="知发项目"]'), null);
     assert.equal(document.querySelector('[role="dialog"]'), null);
   } finally {
     await act(async () => root.unmount());
