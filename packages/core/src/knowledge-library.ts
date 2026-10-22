@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import { createHash } from 'node:crypto';
 
 export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true }
 export interface KnowledgeEntry { path: string; name: string; type: "directory" | "file"; size?: number; modifiedAt?: string }
@@ -218,6 +219,33 @@ export class KnowledgeLibrary {
     const result = await this.readWith(connection, this.allowed(connection, value));
     if (expected) await this.assertConnection(expected);
     return result;
+  }
+  async asset(value: unknown, expectedScope?: unknown): Promise<{ data: Uint8Array; contentType: string }> {
+    const connection = await this.authorized();
+    if (expectedScope !== undefined && (typeof expectedScope !== 'string' || expectedScope !== createHash('sha256').update(connection.root).digest('hex'))) return fail('图片所属知识库已切换，请刷新原文', 'ASSET_SCOPE_CHANGED', 403);
+    const rel = this.allowed(connection, value);
+    const mime: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+    const contentType = mime[path.posix.extname(rel).toLowerCase()];
+    if (!contentType) return fail('当前只支持库内 PNG、JPEG、GIF 和 WebP 图片', 'ASSET_TYPE_UNSUPPORTED');
+    const { target } = await this.resolve(connection, rel, 'file');
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const before = await handle.stat();
+      if (before.nlink !== 1) return fail('图片必须是独立普通文件，不能使用硬链接', 'ASSET_HARDLINK_FORBIDDEN', 403);
+      if (!before.isFile() || before.size > 10 * 1024 * 1024) return fail('图片超过 10 MiB 读取上限', 'ASSET_TOO_LARGE', 413);
+      const bytes = Buffer.alloc(before.size + 1); let total = 0;
+      while (total < bytes.length) { const next = await handle.read(bytes, total, bytes.length - total, null); if (!next.bytesRead) break; total += next.bytesRead; }
+      const after = await handle.stat(); const current = await this.resolve(connection, rel, 'file');
+      if (total !== before.size || before.ino !== after.ino || before.dev !== after.dev || after.ino !== current.stat.ino || after.dev !== current.stat.dev || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail('图片读取期间发生变化，请刷新后重试', 'ASSET_CHANGED', 403);
+      await this.assertConnection(connection);
+      const data = bytes.subarray(0, total);
+      const valid = contentType === 'image/png' ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : contentType === 'image/jpeg' ? data[0] === 255 && data[1] === 216 && data[2] === 255
+        : contentType === 'image/gif' ? /^(GIF87a|GIF89a)$/.test(data.subarray(0, 6).toString('ascii'))
+        : data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP';
+      if (!valid) return fail('图片内容与文件类型不匹配', 'ASSET_INVALID');
+      return { data, contentType };
+    } finally { await handle.close(); }
   }
   async search(query: unknown, expected?: KnowledgeConnection) {
     if (typeof query !== "string" || !query.trim() || query.length > KNOWLEDGE_LIMITS.queryLength) return fail("搜索词需为 1—200 个字符", "INVALID_QUERY");

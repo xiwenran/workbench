@@ -8,13 +8,15 @@ import { KnowledgeSaveError, type KnowledgeSaveService } from "../../../packages
 import { KnowledgeIngestError, type KnowledgeIngestService } from "../../../packages/core/src/knowledge-ingest-service.js";
 import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
 import type { EchoSyncWriteService } from "../../../packages/core/src/echo-sync-write-service.js";
+import type { KnowledgeReaderStore } from '../../../packages/core/src/knowledge-reader-store.js';
+import type { KnowledgePageEditor } from '../../../packages/core/src/knowledge-page-editor.js';
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService, runtimeResources?: { available: boolean; reason?: string }) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService, runtimeResources?: { available: boolean; reason?: string }, reader?: KnowledgeReaderStore, editor?: KnowledgePageEditor) {
   const app = new Hono();
   app.use("/knowledge/*", localSessionGuard(options));
   app.use('/knowledge/*', async (c, next) => {
     const action = c.req.path.split('/knowledge/')[1]?.split('/')[0] ?? '';
-    if (runtimeResources && !runtimeResources.available && !['status', 'register', 'remove', 'list', 'search', 'read', 'usage-rules'].includes(action)) {
+    if (runtimeResources && !runtimeResources.available && !['status', 'register', 'remove', 'list', 'search', 'read', 'asset', 'reader', 'usage-rules'].includes(action)) {
       c.header('Cache-Control', 'no-store');
       return c.json({ error: runtimeResources.reason ?? '知识库运行资源不可用，请更新工作台', code: 'ECHO_RUNTIME_UNAVAILABLE' }, 503);
     }
@@ -43,6 +45,21 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
       return c.json({ error: "知识库操作失败，请检查本机存储权限", code: "KNOWLEDGE_IO_ERROR" }, 500);
     }
   };
+  app.get('/knowledge/reader/document', checked(async c => {
+    if (!reader) throw new KnowledgeLibraryError('阅读记录服务不可用', 'READER_UNAVAILABLE', 500);
+    if (Object.keys(c.req.query()).join(',') !== 'path') throw new KnowledgeLibraryError('阅读记录只接受库内路径', 'READER_INVALID');
+    return c.json({ ...await reader.snapshot(c.req.query('path')), editingAvailable: !!editor });
+  }));
+  app.post('/knowledge/reader/state', checked(async c => {
+    if (!reader) throw new KnowledgeLibraryError('阅读记录服务不可用', 'READER_UNAVAILABLE', 500);
+    const body = await c.req.json().catch(() => { throw new KnowledgeLibraryError('阅读记录请求必须为 JSON', 'READER_INVALID'); });
+    return c.json(await reader.mutate(body));
+  }));
+  for (const operation of ['preview','confirm'] as const) app.post(`/knowledge/editor/${operation}`, checked(async c => {
+    if (!editor) throw new KnowledgeSaveError('正文保存资源不可用，请更新工作台', 'EDITOR_UNAVAILABLE', 500);
+    const body = await c.req.json().catch(() => { throw new KnowledgeSaveError('正文保存请求必须为 JSON', 'EDITOR_INVALID'); });
+    return c.json(await editor[operation](body));
+  }));
   app.get("/knowledge/sync/routes", checked(async c => {
     if (!sync) throw new KnowledgeSaveError("同步服务不可用", "SYNC_UNAVAILABLE", 500);
     if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("同步关系不接受额外参数", "SYNC_REQUEST_INVALID");
@@ -147,5 +164,10 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
   app.get("/knowledge/list", checked(async (c) => c.json(await library.list(c.req.query("directory")))));
   app.get("/knowledge/search", checked(async (c) => c.json(await library.search(c.req.query("q")))));
   app.get("/knowledge/read", checked(async (c) => c.json(await library.read(c.req.query("path")))));
+  app.get('/knowledge/asset', checked(async c => {
+    if (!['path','path,scope'].includes(Object.keys(c.req.query()).sort().join(',')) || c.req.queries('path')?.length !== 1 || (c.req.queries('scope')?.length ?? 0) > 1) throw new KnowledgeLibraryError('图片读取只接受库内路径和来源范围', 'INVALID_ASSET_REQUEST');
+    const result = await library.asset(c.req.query('path'), c.req.query('scope'));
+    return c.body(new Uint8Array(result.data), 200, { 'Content-Type': result.contentType, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  }));
   return app;
 }

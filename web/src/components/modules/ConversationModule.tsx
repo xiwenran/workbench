@@ -13,6 +13,7 @@ import type { CapturePlanPreview } from "@core/knowledge-capture-plan.js";
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContextMenu.js";
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
+import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
@@ -111,7 +112,7 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, productTemplate, onClearProductTemplate, showResearchApproval = false, attachmentLimit = 16 }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, productTemplate, onClearProductTemplate, showResearchApproval = false, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   pinnedSkill?: { name: string; path?: string };
@@ -121,6 +122,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onClearProductTemplate?: () => void;
   showResearchApproval?: boolean;
   attachmentLimit?: 16 | 18;
+  messageReference?: import('../../lib/knowledge-reference.js').KnowledgeMessageReference | null;
+  draftScope?: 'knowledge';
+  onValidateReference?: (reference: import('../../lib/knowledge-reference.js').KnowledgeMessageReference) => Promise<void>;
+  onClearMessageReference?: () => void;
+  onReferenceSent?: (id: string) => void;
   workflow?: ConversationWorkflow;
   active?: boolean;
   openThreadRequest?: { requestId: string; threadId: string; cwd: string } | null;
@@ -201,6 +207,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [draft, setDraft] = useState("");
   const [researchActionApproval, setResearchActionApproval] = useState(false);
   const composerTextarea = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (active && messageReference) composerTextarea.current?.focus(); }, [active, messageReference?.id]);
   useLayoutEffect(() => {
     const input = composerTextarea.current;
     if (!input) return;
@@ -223,7 +230,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [lastExecution, setLastExecution] = useState<NonNullable<import("@core/conversation-types.js").ConversationTurnResult["execution"]> | null>(null);
   const [clientStateLoaded, setClientStateLoaded] = useState(false);
   const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
-  const draftKey = threadId || `new:${workflow ? workflow.kind + ":" + workflow.tool + ":" : ""}${cwd}`;
+  const draftKey = threadId || `new:${workflow ? workflow.kind + ":" + workflow.tool + ":" : draftScope ? draftScope + ':' : ""}${cwd}`;
   const newChatCwd=useRef(cwd);
   useEffect(()=>{if(!threadId)newChatCwd.current=cwd;},[threadId,cwd]);
   const [draftOwner, setDraftOwner] = useState(draftKey);
@@ -865,6 +872,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function send(override?: ConversationTurnInput) {
+    const referenceSnapshot = messageReference;
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : ""));
     if (!text || pasteBusyRef.current || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
@@ -881,6 +889,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const epoch = threadEpoch.current;
     let pending: PendingTurn | undefined;
     try {
+      if (referenceSnapshot) {
+        if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
+        await onValidateReference(referenceSnapshot);
+      }
       let id = threadId;
       if (!id) {
         const associatedProject = projects.find((entry) => entry.path === cwd && entry.status !== "missing");
@@ -894,17 +906,20 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         setThreadId(id);
         setThreads((current) => [result.thread, ...current]);
       }
-      pending = { threadId: id, text };
+      pending = { threadId: id, text: messageWithKnowledgeReference(text, referenceSnapshot) };
       session.dispatch({ type: "begin", pending });
       const sourceHint = selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
-      const started = await conversationApi.send(id, {
+      const input: ConversationTurnInput = {
         ...controls,
         ...workflowInput(text + sourceHint),
         ...override,
         ...(productTemplate ? { productTemplateId: productTemplate.id } : {}),
         ...(researchActionApproval ? { researchActionApproval: true as const } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
-      });
+      };
+      input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
+      const started = await conversationApi.send(id, input);
+      if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
       session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
       if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
@@ -948,11 +963,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
-    const snapshot = draft, epoch = threadEpoch.current;
+    const snapshot = draft, epoch = threadEpoch.current, referenceSnapshot = messageReference;
     const input: ConversationTurnInput = { ...controls, ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), ...(researchActionApproval ? { researchActionApproval: true } : {}), skillPaths: effectiveSkills };
     const action = (productTemplate || researchActionApproval) && inputAction === "steer" ? "queue" : inputAction;
     setWorking(true); setError("");
     try {
+      if (referenceSnapshot) {
+        if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
+        await onValidateReference(referenceSnapshot);
+        input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
+      }
       if (action === "steer") await conversationApi.steer(id, { expectedTurnId: turnId, text: input.text, skillPaths: input.skillPaths, attachments: input.attachments });
       else {
         await conversationApi.queue(id, turnId, input);
@@ -962,6 +982,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           catch (cause) { await conversationApi.cancelQueue(id); throw cause; }
         }
       }
+      if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
       setDraft((current) => current === snapshot ? "" : current); setAttachments([]);
       onClearProductTemplate?.();
@@ -1308,6 +1329,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
         {productTemplate && <div className="conversation__template-binding" role="status"><span>使用「{productTemplate.name}」模板</span><button type="button" aria-label="移除商品模板" onClick={onClearProductTemplate}>×</button></div>}
+        {messageReference && <div className="conversation__knowledge-reference"><div><span>引用 · {messageReference.title}</span><button type="button" aria-label="移除知识库引用" onClick={onClearMessageReference}>×</button></div><blockquote>{messageReference.text}</blockquote></div>}
         {showResearchApproval && <label className="conversation__research-approval"><input type="checkbox" checked={researchActionApproval} onChange={event => setResearchActionApproval(event.target.checked)} />允许本轮登记账号、采集／下载或启停读取设备</label>}
         {!showResearchApproval && researchActionApproval && <div className="conversation__template-binding" role="status"><span>已允许本轮内容雷达操作</span><button type="button" aria-label="取消本轮内容雷达操作授权" onClick={() => setResearchActionApproval(false)}>×</button></div>}
         <textarea ref={composerTextarea} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {

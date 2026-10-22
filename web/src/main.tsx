@@ -6,6 +6,7 @@ import "./ui-standard.css";
 import "./design-tokens.css";
 import "./ui-apple.css";
 import "./ui-controls.css";
+import "./components/modules/knowledge-reader.css";
 import { initializeBrowserSession } from "./lib/browser-session.js";
 
 const rootEl = document.getElementById("root");

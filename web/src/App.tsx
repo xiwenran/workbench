@@ -117,6 +117,8 @@ export function App() {
   }, [bootstrap?.projects]);
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
   const [researchVisited, setResearchVisited] = useState(false);
+  const [knowledgeVisited, setKnowledgeVisited] = useState(false);
+  useEffect(() => { if (activeModule === 'knowledge') setKnowledgeVisited(true); }, [activeModule]);
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
@@ -977,11 +979,11 @@ export function App() {
         {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={bootstrap.projects} projectId={workProjectId} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
         {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
         {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} incoming={mobileDouyinIncoming} onIncomingConsumed={()=>setMobileDouyinIncoming(null)} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory}/></div>}
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "mobile-douyin"].includes(activeModule) ? "none" : undefined }}>
+        {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => setKnowledgeDialog('capture')} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule('settings'); }} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "mobile-douyin", "knowledge"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "knowledge" && <KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => setKnowledgeDialog("capture")} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule("settings"); }} />}
           {activeModule === "ingest" && (
             <ImportModule
               bootstrap={bootstrap}

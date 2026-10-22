@@ -1,4 +1,6 @@
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
+import type { KnowledgeReaderState } from '@core/knowledge-reader-store.js';
+export type { KnowledgeReaderState, KnowledgeAnnotation } from '@core/knowledge-reader-store.js';
 import type { KnowledgeIngestRun, KnowledgeIngestPreview, KnowledgeIngestSnapshotInput, KnowledgeIngestConfirmInput, KnowledgeIngestBinding } from "@core/knowledge-ingest-types.js";
 import type { KnowledgeIntakeRun, KnowledgeIntakeSnapshotInput, KnowledgeIntakeBinding, KnowledgeIntakeSaveInput, KnowledgeIntakeSaveResult } from "@core/knowledge-intake-types.js";
 export type { KnowledgeIntakeRun, KnowledgeIntakeResult } from "@core/knowledge-intake-types.js";
@@ -56,6 +58,10 @@ async function request<T>(method: string, action: string, body?: unknown, signal
   }
 }
 export const knowledgeApi = {
+  readerDocument: (path: string) => request<{ document: { path: string; name: string; content: string; sha256: string }; state: KnowledgeReaderState; editingAvailable: boolean; libraryRoot: string; scopeKey: string }>('GET', `reader/document?path=${encodeURIComponent(path)}`),
+  readerState: (input: { path: string; expectedRevision: number; expectedDocumentId: string; expectedLibraryId: string; action: 'annotation' | 'remove-annotation' | 'draft' | 'clear-draft' | 'archive' | 'location'; value?: unknown }) => request<KnowledgeReaderState>('POST', 'reader/state', input),
+  editPreview: (input: { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }) => request<import('@core/knowledge-page-editor.js').KnowledgeEditPreview>('POST', 'editor/preview', input),
+  editConfirm: (input: { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<{ status: 'saved'; path: string; sha256: string; recoveryId: string; warning?: string }>('POST', 'editor/confirm', input),
   syncRoutes: () => request<EchoSyncRoutes>("GET", "sync/routes"),
   syncPreview: (input: { projectId: string; contentId: string; routeId: string }) => request<EchoSyncPreview>("POST", "sync/preview", input),
   syncConfirm: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "sync/confirm", input),

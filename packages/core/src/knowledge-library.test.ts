@@ -17,6 +17,23 @@ async function fixture() {
 }
 const code = (expected: string) => (error: unknown) => error instanceof KnowledgeLibraryError && error.code === expected;
 
+test('正文图片沿原库授权只读读取，拒绝伪装HTML、SVG、越界和外部链接', async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6hTQAAAAASUVORK5CYII=', 'base64');
+  await fs.writeFile(path.join(f.root,'方案/图.png'),png);
+  assert.deepEqual(Buffer.from((await f.library.asset('方案/图.png')).data),png);
+  await fs.writeFile(path.join(f.root,'方案/伪图.png'),'<script>alert(1)</script>');
+  await assert.rejects(f.library.asset('方案/伪图.png'),code('ASSET_INVALID'));
+  await assert.rejects(f.library.asset('方案/a.svg'),code('ASSET_TYPE_UNSUPPORTED'));
+  await assert.rejects(f.library.asset('其他/a.png'),code('PATH_FORBIDDEN'));
+  await fs.symlink(path.join(f.root,'方案/图.png'),path.join(f.root,'方案/链接.png'));
+  await assert.rejects(f.library.asset('方案/链接.png'),code('SYMLINK_FORBIDDEN'));
+  await fs.writeFile(path.join(f.temp,'库外.png'),png);
+  await fs.link(path.join(f.temp,'库外.png'),path.join(f.root,'方案/硬链接.png'));
+  await assert.rejects(f.library.asset('方案/硬链接.png'),code('ASSET_HARDLINK_FORBIDDEN'));
+  await f.library.remove(); await assert.rejects(f.library.asset('方案/图.png'),code('NOT_CONFIGURED'));
+});
+
 test("两来源规则独立持久化，不改变原库只读范围，拒绝符号链接配置", async () => {
   const f = await fixture(); await f.library.register(f.connection);
   const before = (await f.library.status()).connection;
