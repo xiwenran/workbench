@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { knowledgeApi, type KnowledgeAnnotation, type KnowledgeStatus } from '../../lib/knowledge-api.js';
-import { renderKnowledgeMarkdown } from '../../lib/knowledge-renderer.js';
+import { renderKnowledgeMarkdown, knowledgeHeadingTarget } from '../../lib/knowledge-renderer.js';
 import { paintAnnotations } from '../../lib/knowledge-annotations.js';
 import type { KnowledgeMessageReference } from '../../lib/knowledge-reference.js';
 import { ConversationModule } from './ConversationModule.js';
@@ -25,7 +25,7 @@ function Directory({ entry, selected, onOpen, report }: { entry: Entry; selected
   return <div className="knowledge-tree__directory"><button aria-expanded={open} onClick={() => void toggle()}><span aria-hidden="true">{busy ? '…' : open ? '⌄' : '›'}</span>{entry.name}</button>{open && <div className="knowledge-tree__children">{items?.map(item => <Directory key={item.path} entry={item} selected={selected} onOpen={onOpen} report={report} />)}{items?.length === 0 && <small>此目录没有可读文稿</small>}{truncated && <small>条目较多，请使用搜索继续查找。</small>}</div>}</div>;
 }
 
-function KnowledgePage({ path, onNavigate, onQuote, report, beforeNavigate }: { path: string; onNavigate: (path: string) => void; onQuote: (value: KnowledgeMessageReference) => void; report: (message: string) => void; beforeNavigate: { current: (() => Promise<void>) | null } }) {
+function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavigate }: { path: string; fragment: { id: string; value: string } | null; onNavigate: (path: string, fragment?: string) => void; onQuote: (value: KnowledgeMessageReference) => void; report: (message: string) => void; beforeNavigate: { current: (() => Promise<void>) | null } }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null), [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState(''), [draftStatus, setDraftStatus] = useState('');
   const [selection, setSelection] = useState<Omit<KnowledgeAnnotation, 'id' | 'createdAt' | 'updatedAt'> | null>(null);
@@ -34,6 +34,7 @@ function KnowledgePage({ path, onNavigate, onQuote, report, beforeNavigate }: { 
   const body = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), current = useRef<Snapshot | null>(null), alive = useRef(true);
   const queue = useRef<Promise<unknown>>(Promise.resolve()), pendingDraft = useRef<string | null>(null), draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const locationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), restored = useRef(false);
+  const appliedFragment = useRef('');
   const rendered = useMemo(() => snapshot ? renderKnowledgeMarkdown(snapshot.document.content, snapshot.document.path, snapshot.scopeKey) : null, [snapshot?.document.content, snapshot?.scopeKey]);
   function update(value: Snapshot) { current.current = value; if (alive.current) setSnapshot(value); }
   function mutate(action: Parameters<typeof knowledgeApi.readerState>[0]['action'], value?: unknown) {
@@ -69,23 +70,33 @@ function KnowledgePage({ path, onNavigate, onQuote, report, beforeNavigate }: { 
   useEffect(() => {
     if (!rendered || !body.current || editing) return;
     body.current.innerHTML = rendered.html;
-    setMissing(paintAnnotations(body.current, snapshot?.state.annotations ?? []));
+    setMissing(paintAnnotations(body.current, snapshot?.state.annotations ?? [], snapshot!.document.sha256));
     if (!restored.current && scroll.current) { scroll.current.scrollTop = snapshot?.state.readingOffset ?? 0; restored.current = true; }
-  }, [rendered, editing, snapshot?.state.annotations]);
-  async function navigate(target: string) { try { await saveDraft(); await queue.current; onNavigate(target); } catch (cause) { report(message(cause)); } }
+    if (fragment && fragment.id !== appliedFragment.current) {
+      appliedFragment.current = fragment.id;
+      const target = knowledgeHeadingTarget(fragment.value, rendered.headings);
+      if (target) body.current.querySelector(`#${target}`)?.scrollIntoView({ block: 'start' });
+      else report('链接中的标题缺失或不唯一，已打开知识页，请从本文目录选择。');
+    }
+  }, [rendered, editing, snapshot?.state.annotations, fragment?.id]);
+  async function navigate(target: string, anchor?: string) { try { await saveDraft(); await queue.current; onNavigate(target, anchor); } catch (cause) { report(message(cause)); } }
   async function linkClick(event: React.MouseEvent) {
     const target = (event.target as Element).closest<HTMLAnchorElement>('a'); if (!target) return;
     const file = target.dataset.knowledgePath, wiki = target.dataset.knowledgeWiki;
-    if (file) { event.preventDefault(); await navigate(file); }
+    if (file) { event.preventDefault(); await navigate(file, target.dataset.knowledgeFragment); }
     else if (wiki) {
       event.preventDefault();
       try {
-        const name = wiki.split('#')[0]!; const result = await knowledgeApi.search(name.split('/').at(-1)!.replace(/\.md$/i, ''));
-        const matches = result.results.filter(value => value.path === name || value.path === name + '.md' || value.name.replace(/\.md$/i, '') === name);
+        const [name, ...parts] = wiki.split('#'); const anchor = parts.join('#');
+        if (!name) { await navigate(path, anchor); return; }
+        const result = await knowledgeApi.search(name.split('/').at(-1)!.replace(/\.md$/i, ''));
+        const local = path.split('/').slice(0,-1).concat(name).join('/');
+        const exact = result.results.filter(value => [name,name+'.md',local,local+'.md'].includes(value.path));
+        const matches = exact.length ? exact : result.results.filter(value => value.name.replace(/\.md$/i, '') === name);
         if (result.truncated || matches.length !== 1) throw new Error('链接未能唯一定位，请在左侧搜索并选择知识页。');
-        await navigate(matches[0]!.path);
+        await navigate(matches[0]!.path, anchor);
       } catch (cause) { report(message(cause)); }
-    } else if (target.hash && target.getAttribute('href')?.startsWith('#')) { event.preventDefault(); body.current?.querySelector(`#${CSS.escape(decodeURIComponent(target.hash.slice(1)))}`)?.scrollIntoView({ block: 'start' }); }
+    } else if (target.hash && target.getAttribute('href')?.startsWith('#')) { event.preventDefault(); await navigate(path, target.hash); }
   }
   function selectText() {
     const native = window.getSelection(), element = body.current, document = current.current?.document;
@@ -134,15 +145,17 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
   const [query, setQuery] = useState(''), [results, setResults] = useState<Awaited<ReturnType<typeof knowledgeApi.search>> | null>(null), [searching, setSearching] = useState(false);
   const [reference, setReference] = useState<KnowledgeMessageReference | null>(null), [chatOpen, setChatOpen] = useState(true), [treeVersion, setTreeVersion] = useState(0);
   const scope = useRef('');
+  const [fragment, setFragment] = useState<{ id: string; value: string } | null>(null);
   const beforeNavigate = useRef<(() => Promise<void>) | null>(null);
-  async function openPage(next: string) { try { await beforeNavigate.current?.(); setPath(next); } catch (cause) { setError(message(cause)); } }
+  const navigation = useRef(0);
+  async function openPage(next: string, anchor?: string) { const request = ++navigation.current; try { await beforeNavigate.current?.(); if (request !== navigation.current) return; setPath(next); setFragment(anchor ? { id: crypto.randomUUID(), value: anchor } : null); } catch (cause) { if (request === navigation.current) setError(message(cause)); } }
   async function refresh() {
-    try { await beforeNavigate.current?.(); const value = await knowledgeApi.status(); const next = JSON.stringify(value.connection); if (scope.current !== next) { scope.current = next; setPath(''); } setStatus(value); setTreeVersion(n => n + 1); setError(''); }
+    try { await beforeNavigate.current?.(); const value = await knowledgeApi.status(); const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); setReference(null); } if (!value.health.ok || !value.connection?.enabled) setReference(null); setStatus(value); setTreeVersion(n => n + 1); setError(''); }
     catch (cause) { setError(message(cause)); }
   }
   useEffect(() => {
     if (!active) return; let cancelled = false;
-    void knowledgeApi.status().then(value => { if (cancelled) return; const next = JSON.stringify(value.connection); if (scope.current !== next) { scope.current = next; setPath(''); setResults(null); setTreeVersion(n => n + 1); } setStatus(value); }).catch(cause => { if (!cancelled) setError(message(cause)); });
+    void knowledgeApi.status().then(value => { if (cancelled) return; const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); setReference(null); setResults(null); setTreeVersion(n => n + 1); } if (!value.health.ok || !value.connection?.enabled) setReference(null); setStatus(value); }).catch(cause => { if (!cancelled) setError(message(cause)); });
     return () => { cancelled = true; };
   }, [active]);
   useEffect(() => {
@@ -165,7 +178,7 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
     </nav>
     <main className="knowledge-reader__main">
       {error && <div className="knowledge-reader__error" role="alert"><span>{error}</span><button onClick={() => setError('')} aria-label="关闭提示">×</button></div>}
-      <div className="knowledge-reader__reading">{path && status?.connection?.enabled && status.health.ok ? <KnowledgePage key={`${treeVersion}:${path}`} path={path} onNavigate={next => void openPage(next)} beforeNavigate={beforeNavigate} onQuote={value => { setReference(value); setChatOpen(true); }} report={setError} /> : <div className="knowledge-reader__empty"><h3>知识库阅读</h3><p>{status?.health.error || '在左侧展开真实目录，选择一篇知识页开始阅读。'}</p><button className="ghost-button" onClick={onSettings}>知识库设置</button></div>}</div>
+      <div className="knowledge-reader__reading">{path && status?.connection?.enabled && status.health.ok ? <KnowledgePage key={`${treeVersion}:${path}`} path={path} fragment={fragment} onNavigate={(next, anchor) => void openPage(next, anchor)} beforeNavigate={beforeNavigate} onQuote={value => { setReference(value); setChatOpen(true); }} report={setError} /> : <div className="knowledge-reader__empty"><h3>知识库阅读</h3><p>{status?.health.error || '在左侧展开真实目录，选择一篇知识页开始阅读。'}</p><button className="ghost-button" onClick={onSettings}>知识库设置</button></div>}</div>
       <button className="knowledge-reader__chat-toggle" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>AI 对话 {reference ? '· 已引用选文' : ''}<span>{chatOpen ? '收起' : '展开'}</span></button>
       <div className="knowledge-reader__chat" style={{ display: chatOpen ? undefined : 'none' }}>{bootstrap && <ConversationModule {...chat} bootstrap={bootstrap} selectedProjectId={selectedProjectId} embedded draftScope="knowledge" active={active && chatOpen} composerPlaceholder="针对选文提问，或让 AI 帮助总结…" messageReference={reference} onValidateReference={validateReference} onClearMessageReference={() => setReference(null)} onReferenceSent={id => setReference(value => value?.id === id ? null : value)} />}</div>
     </main>

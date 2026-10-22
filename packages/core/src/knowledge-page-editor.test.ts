@@ -49,3 +49,15 @@ test('同正文的新草稿或基准变更使旧预览失效，不能清除后�
     assert.deepEqual((await f.store.snapshot(document.path)).state.draft,newer.draft);
   }
 });
+test('预览后撤销连接或切换到同路径的新库，旧确认不会写入任何知识页',async()=>{
+  for(const switchLibrary of [false,true]){
+    const f=await fixture();const {document,state}=f.snapshot;
+    await f.store.mutate({path:document.path,expectedDocumentId:state.documentId,expectedLibraryId:state.libraryId,expectedRevision:state.revision,action:'draft',value:{content:f.original.replace('普通正文','新正文'),baseSha256:document.sha256}});
+    const preview=await f.editor.preview({path:document.path,expectedDocumentId:state.documentId,expectedLibraryId:state.libraryId,expectedSourceSha256:document.sha256});
+    const other=path.join(f.base,'另一个库');await fs.mkdir(path.join(other,'允许'),{recursive:true});const otherTarget=path.join(other,'允许/页.md');await fs.writeFile(otherTarget,f.original);
+    if(switchLibrary)await f.library.register({root:other,allowedDirectories:['允许'],enabled:true,readonly:true});else await f.library.remove();
+    await assert.rejects(f.editor.confirm({previewId:preview.previewId,expectedPreviewHash:preview.previewHash,confirmed:true}));
+    assert.equal(await fs.readFile(f.target,'utf8'),f.original);assert.equal(await fs.readFile(otherTarget,'utf8'),f.original);
+    await assert.rejects(fs.stat(path.join(f.app,'knowledge-edits',preview.previewId+'.before.md')), {code:'ENOENT'});
+  }
+});

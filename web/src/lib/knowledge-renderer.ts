@@ -1,6 +1,16 @@
 import MarkdownIt from 'markdown-it';
 
 const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+type Heading = { id: string; text: string; level: number };
+const slug = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\s-]/gu, '').trim().replace(/\s+/g, '-');
+export function knowledgeHeadingTarget(fragment: string, headings: Heading[]): string | null {
+  let value: string; try { value = decodeURIComponent(fragment.replace(/^#/, '')); } catch { return null; }
+  if (!value) return null;
+  const exact = headings.filter(heading => heading.id === value || heading.text === value);
+  if (exact.length) return exact.length === 1 ? exact[0]!.id : null;
+  const matches = headings.filter(heading => slug(heading.text) === value);
+  return matches.length === 1 ? matches[0]!.id : null;
+}
 /** 将库内相对引用归一到根目录；外部地址和越界引用由调用方单独处理。 */
 export function knowledgeRelativePath(document: string, reference: string): string | null {
   if (!reference || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(reference) || reference.includes('\\') || reference.includes('\0')) return null;
@@ -16,15 +26,17 @@ export function knowledgeRelativePath(document: string, reference: string): stri
   return parts.length ? parts.join('/') : null;
 }
 
-export function renderKnowledgeMarkdown(content: string, document: string, scopeKey?: string): { html: string; headings: { id: string; text: string; level: number }[] } {
+export function renderKnowledgeMarkdown(content: string, document: string, scopeKey?: string): { html: string; headings: Heading[] } {
   const md = new MarkdownIt({ html: false, linkify: false, breaks: false });
-  const headings: { id: string; text: string; level: number }[] = [];
+  const headings: Heading[] = [];
   const assetUrl = (file: string) => `/api/knowledge/asset?path=${encodeURIComponent(file)}${scopeKey ? '&amp;scope=' + encodeURIComponent(scopeKey) : ''}`;
   const body = content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/, '');
   let n = 0;
   md.renderer.rules.heading_open = (tokens, i, options, env, renderer) => {
     const t = tokens[i]!; const id = 'knowledge-heading-' + (++n); t.attrSet('id', id);
-    headings.push({ id, text: tokens[i + 1]?.content ?? '', level: Number((t as unknown as { tag: string }).tag.slice(1)) });
+    const inline = tokens[i + 1];
+    const label = inline?.children?.filter(child => ['text','code_inline','image'].includes(child.type)).map(child => child.content).join('') ?? inline?.content ?? '';
+    headings.push({ id, text: label, level: Number((t as unknown as { tag: string }).tag.slice(1)) });
     return renderer.renderToken(tokens, i, options);
   };
   md.renderer.rules.image = (items: any[], i: number) => {
@@ -38,7 +50,7 @@ export function renderKnowledgeMarkdown(content: string, document: string, scope
     const token = items[i], href = token.attrGet('href') ?? '';
     if (!href.startsWith('#')) {
       const relative = knowledgeRelativePath(document, href);
-      if (relative) { token.attrSet('data-knowledge-path', relative); token.attrSet('href', '#'); }
+      if (relative) { token.attrSet('data-knowledge-path', relative); const fragment = href.split('#').slice(1).join('#'); if (fragment) token.attrSet('data-knowledge-fragment', fragment); token.attrSet('href', '#'); }
       else { token.attrSet('target', '_blank'); token.attrSet('rel', 'noopener noreferrer'); }
     }
     return openLink(items, i, options, env, renderer);

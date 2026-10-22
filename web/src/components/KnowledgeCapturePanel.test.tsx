@@ -41,6 +41,7 @@ test("知识管理可见记录入口只创建已登记目录的只读准备会�
 test("记录信息中的目录选择独立处理键盘，Escape 保留正文并逐层关闭", async () => {
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   // linkedom 没有浏览器焦点管理；仅模拟 focus，事件仍经过真实 React portal。
+  Object.defineProperties(window, { innerWidth: { value: 1280, configurable: true }, innerHeight: { value: 800, configurable: true } });
   let activeElement: HTMLElement | null = null;
   Object.defineProperty(window.document, "activeElement", { configurable: true, get: () => activeElement });
   window.HTMLElement.prototype.focus = function () { activeElement = this; };
@@ -69,16 +70,17 @@ test("记录信息中的目录选择独立处理键盘，Escape 保留正文并�
     await act(async () => trigger.click());
     const choice = query<HTMLElement>('[role="dialog"][aria-label="选择准备工作目录"]');
     const options = [...choice.querySelectorAll<HTMLButtonElement>("button")];
-    assert.ok(window.document.activeElement === options[0], "打开选择后聚焦首个按钮");
+    assert.equal(options.length, 2, "短选择面板仅保留两个目录选项");
+    assert.ok(window.document.activeElement === options[0], "打开选择后聚焦当前目录");
     assert.equal((await key(options[0], "ArrowDown")).defaultPrevented, true);
-    assert.ok(window.document.activeElement === options[1], "方向键聚焦首个目录");
+    assert.ok(window.document.activeElement === options[1], "方向键聚焦下一目录");
     assert.equal((await key(options[1], "ArrowDown")).defaultPrevented, true);
-    assert.ok(window.document.activeElement === options[2], "方向键聚焦下一目录");
-    assert.equal((await key(options[2], "Tab")).defaultPrevented, true);
-    assert.ok(window.document.activeElement === options[0], "子层 Tab 返回首个按钮");
+    assert.ok(window.document.activeElement === options[0], "方向键循环回到首个目录");
     assert.equal((await key(options[0], "Tab", true)).defaultPrevented, true);
-    assert.ok(window.document.activeElement === options[2], "子层 Shift+Tab 返回末个按钮");
-    await key(options[2], "Escape");
+    assert.ok(window.document.activeElement === options[1], "子层 Shift+Tab 返回末个目录");
+    assert.equal((await key(options[1], "Tab")).defaultPrevented, true);
+    assert.ok(window.document.activeElement === options[0], "子层 Tab 返回首个目录");
+    await key(options[0], "Escape");
     assert.equal(window.document.querySelector('[aria-label="选择准备工作目录"]'), null);
     assert.ok(window.document.querySelector('[role="dialog"][aria-label="记录信息"]'), "子层 Escape 后外层保持打开");
     assert.equal(query<HTMLTextAreaElement>('[aria-label="信息正文"]').value, "保留这段合成正文");
