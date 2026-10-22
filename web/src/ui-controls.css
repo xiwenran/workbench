@@ -69,6 +69,7 @@
 .studio-settings-nav { gap: 4px; padding: 14px 12px 16px; background: var(--t-bg-sidebar); }
 .app-shell-v2 .studio-settings-nav { padding-top: 54px; }
 .studio-settings-nav__item { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 56px; padding: 10px 12px; border-radius: 10px; color: var(--c-ink); text-align: left; font-size: 14px; transition: background-color 120ms var(--c-ease-out), box-shadow 120ms; }
+.knowledge-content-nav .studio-settings-nav__item { grid-template-columns: minmax(0, 1fr); }
 .studio-settings-nav__item:hover { background: rgba(0, 0, 0, 0.045); }
 .studio-settings-nav__item.is-active { background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.05); }
 .studio-settings-nav__text { display: grid; gap: 2px; min-width: 0; }

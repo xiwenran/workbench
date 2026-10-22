@@ -21,6 +21,7 @@ test("真实知识内容入口点击→现有审阅modal→正确维护panel，A
   const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!;
   try {
     await act(async () => root.render(<Parent />)); assert.deepEqual(calls, []);
+    assert.ok(host.querySelector(".knowledge-content-nav .studio-settings-nav__item"));
     await act(async () => button("归档已发布文章").click()); assert.deepEqual(calls, ["publication"]); assert.ok(document.querySelector('[role="dialog"] [aria-label="已发布文章归档"]'));
     await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLButtonElement).click()); assert.equal(document.querySelector('[role="dialog"]'), null);
     await act(async () => button("维护项目总览与任务看板").click()); assert.deepEqual(calls, ["publication", "profile"]); assert.ok(document.querySelector('[role="dialog"] [aria-label="个人项目与任务维护"]'));

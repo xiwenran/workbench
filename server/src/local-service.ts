@@ -240,6 +240,13 @@ export async function startLocalService(options: LocalServiceOptions) {
     ];
   } });
   conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
+    researchWorkspace: { execute: async (cwd, operation, args) => {
+      const canonical = await fs.realpath(cwd);
+      for (const project of await svc.listProjects()) {
+        if (project.status !== "missing" && await fs.realpath(project.path) === canonical) return research.conversationOperation(project.id, operation, args);
+      }
+      throw new Error("请先将当前会话目录加入工作台项目，再使用内容雷达。");
+    } },
     mobileDouyin:{execute:async(cwd,operation,args)=>{
       const canonical=await fs.realpath(cwd);
       for(const project of await svc.listProjects()){

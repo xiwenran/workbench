@@ -10,6 +10,7 @@ import { downloadMedia, maxVideoBytes, downloadLinks, type DownloadResult } from
 import { collectDownload } from './download-sources.js';
 
 export type ResearchSource = 'link' | 'downloads' | NativePlatform;
+export const RESEARCH_CONVERSATION_OPERATIONS = ['list_accounts', 'add_account', 'list_jobs', 'get_job', 'start_collection', 'environment', 'device'] as const;
 export interface ResearchComment { author: string; text: string; time: string | null }
 export interface ResearchItem { title: string; text: string; url: string | null; imageCount: number; comments: ResearchComment[];
   author?: string; likesRaw?: string | null; savesRaw?: string | null; commentsRaw?: string | null; publishedLabel?: string | null }
@@ -395,6 +396,50 @@ export class SocialResearchWorkspace {
     const job = (await this.list(projectId, Number.MAX_SAFE_INTEGER)).find(job => job.id === id);
     if (!job) throw new Error('没有找到该采集记录');
     return job;
+  }
+  async conversationOperation(projectId: string, operation: string, input: unknown): Promise<unknown> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('内容雷达参数无效');
+    const args = input as Record<string, unknown>;
+    const fields = (allowed: string[]) => {
+      if (Object.keys(args).some(key => !allowed.includes(key))) throw new Error('内容雷达参数包含不支持的字段');
+    };
+    const platform = () => {
+      if (args.platform !== 'xhs' && args.platform !== 'douyin') throw new Error('请选择小红书或抖音账号');
+      return args.platform;
+    };
+    switch (operation) {
+      case 'list_accounts': fields([]); return this.accounts(projectId);
+      case 'add_account': {
+        fields(['name', 'platform', 'url']);
+        return this.addAccount(projectId, { name: args.name as string, platform: platform(), url: args.url as string });
+      }
+      case 'list_jobs': {
+        fields([]);
+        return (await this.list(projectId)).map(({ items, ...job }) => ({ ...job, itemCount: items.length }));
+      }
+      case 'get_job': {
+        fields(['id']);
+        if (typeof args.id !== 'string') throw new Error('采集记录编号无效');
+        return this.get(projectId, args.id);
+      }
+      case 'start_collection': {
+        fields(['source', 'input', 'maxPages', 'accountId']);
+        if (args.accountId !== undefined) {
+          if (typeof args.accountId !== 'string' || !idPattern.test(args.accountId)) throw new Error('账号编号无效');
+          const account = (await this.accounts(projectId)).find(value => value.id === args.accountId);
+          if (!account || args.source !== undefined && args.source !== account.platform) throw new Error('所选账号不属于当前项目或平台');
+          return this.start(projectId, { source: account.platform, input: account.url, accountId: account.id, maxPages: args.maxPages as number | undefined });
+        }
+        return this.start(projectId, { source: args.source as ResearchSource, input: args.input as string, maxPages: args.maxPages as number | undefined });
+      }
+      case 'environment': fields(['platform']); return this.environment(platform());
+      case 'device': {
+        fields(['platform', 'action']);
+        if (args.action !== 'start' && args.action !== 'stop') throw new Error('设备操作无效');
+        return this.device(args.action, platform());
+      }
+      default: throw new Error('内容雷达操作不支持');
+    }
   }
   async wait(id: string) { await this.active.get(id)?.promise; }
   async downloadFile(projectId: string, id: string, index: number, fileIndex: number) {

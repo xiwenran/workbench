@@ -71,6 +71,45 @@ test("product dynamic tool registers only with configured managed namespace and 
     } finally { await f.service.dispose(); }
   }
 });
+test("内容雷达只在本机创作会话暴露，操作绑定原生工作目录", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-research-conversation-")));
+  const fake = new FakeClient(); fake.cwd = root;
+  const calls: Array<{ cwd: string; operation: string; args: unknown }> = [];
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, {
+    namespace: "codex-managed", researchWorkspace: { execute: async (cwd, operation, args) => {
+      calls.push({ cwd, operation, args }); return [{ id: "account" }];
+    } }
+  });
+  try {
+    await service.start({ cwd: root });
+    const specs = fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string }>;
+    assert.ok(specs.some(tool => tool.name === "tuyan_research"));
+    const result = await service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: {} });
+    assert.deepEqual(result.result, [{ id: "account" }]);
+    assert.deepEqual(calls, [{ cwd: root, operation: "list_accounts", args: {} }]);
+    const requestId = randomUUID();
+    fake.emit("event", { method: "item/tool/call", requestId, connectionNonce: "fixture-connection", params: {
+      threadId: "thread-1", turnId: "turn-2", callId: requestId, tool: "tuyan_research", arguments: { operation: "list_jobs", arguments: {} }
+    } });
+    for (let attempt = 0; attempt < 100 && !fake.responses.some(value => value.requestId === requestId); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(fake.responses.find(value => value.requestId === requestId)?.result.success, true);
+    assert.deepEqual(calls[1], { cwd: root, operation: "list_jobs", args: {} });
+    for (const [operation, args] of [["add_account", { name: "账号", platform: "xhs", url: "https://example.com" }], ["start_collection", { source: "link", input: "https://example.com" }], ["device", { platform: "xhs", action: "start" }]] as const) {
+      await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation, arguments: args }), /本轮尚未允许/);
+    }
+    assert.equal(calls.length, 2);
+    const turn = await service.startTurn("thread-1", { text: "检查这个账号", researchActionApproval: true });
+    const approved = await service.runTool("thread-1", "tuyan_research", { operation: "start_collection", arguments: { source: "link", input: "https://example.com" } }, turn.turnId);
+    assert.deepEqual(approved.result, [{ id: "account" }]);
+    fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: turn.turnId, status: "completed" } } });
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "device", arguments: { platform: "xhs", action: "start" } }, turn.turnId), /本轮尚未允许/);
+    assert.equal(calls.length, 3);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: { projectId: "other" } }), /不支持 projectId/);
+    fake.cwd = path.dirname(root);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: {} }), /目录不一致/);
+    assert.equal(calls.length, 3);
+  } finally { await service.dispose(); }
+});
 test("商品模板以应用上下文绑定，用户消息保持原文", async () => {
   const fake = new FakeClient();
   const skill = { name: "xiaohongshu-product-upload", path: "/tmp/product/SKILL.md", description: "商品图片", enabled: true };

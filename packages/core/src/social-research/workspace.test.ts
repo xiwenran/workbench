@@ -35,6 +35,20 @@ test('链接采集真实保存到项目，重建服务后仍可读取，界面�
   assert.equal(record.data.text, saved.items[0]?.text);
   await assert.rejects(f.service.get('another-project', job.id), /项目不存在/);
 });
+test('会话入口沿用当前项目账号库和采集记录，拒绝自带项目路径', async () => {
+  const f = await fixture(async () => observation());
+  assert.deepEqual(await f.service.conversationOperation('owned', 'list_accounts', {}), []);
+  await assert.rejects(f.service.conversationOperation('owned', 'list_accounts', { projectId: 'other' }), /不支持的字段/);
+  const job = await f.service.conversationOperation('owned', 'start_collection', { source: 'link', input: 'https://example.com/article' }) as { id: string };
+  await f.service.wait(job.id);
+  const rows = await f.service.conversationOperation('owned', 'list_jobs', {}) as Array<{ id: string; itemCount: number; items?: unknown }>;
+  assert.equal(rows[0]?.id, job.id);
+  assert.equal(rows[0]?.itemCount, 1);
+  assert.equal('items' in rows[0]!, false);
+  assert.equal((await f.service.conversationOperation('owned', 'get_job', { id: job.id }) as { items: unknown[] }).items.length, 1);
+  await assert.rejects(f.service.conversationOperation('other', 'get_job', { id: job.id }), /项目不存在/);
+  await assert.rejects(f.service.conversationOperation('owned', 'start_collection', { accountId: randomUUID() }), /所选账号不属于当前项目/);
+});
 test('同项目并发请求只运行一次，失败状态不当作成功或无更新', async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectRecord } from '@core/types.js';
+import type { BootstrapState, WorkspaceDirectory } from '../../shared/contracts.js';
 import type { ResearchAccount, ResearchEnvironment, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
 import { socialResearchApi, type ResearchJobSummary } from '../../lib/social-research-api.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
-import '../social-research.css';
+import { ConversationModule } from './ConversationModule.js';
 
 const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '批量下载' }] as const;
 const statusLabels: Record<ResearchJob['status'], string> = {
@@ -45,8 +46,10 @@ function ResearchResult({ job }: { job: ResearchJob | null }) {
   </section>;
 }
 
-export function SocialResearchModule({ active, projects, projectId }: {
-  active: boolean; projects: ProjectRecord[]; projectId: string;
+export function SocialResearchModule({ active, projects, projectId, bootstrap, workspaceDirectories, skillConfigurationRevision, onSelectProject, onAddWorkspaceDirectory }: {
+  active: boolean; projects: ProjectRecord[]; projectId: string; bootstrap: BootstrapState;
+  workspaceDirectories: WorkspaceDirectory[]; skillConfigurationRevision: number;
+  onSelectProject: (id: string) => void; onAddWorkspaceDirectory?: () => Promise<string | null>;
 }) {
   const [page, setPage] = useState<typeof pages[number]['id']>('link');
   const [platform, setPlatform] = useState<NativePlatform>('xhs');
@@ -185,7 +188,7 @@ export function SocialResearchModule({ active, projects, projectId }: {
         className={page === item.id ? 'is-active' : ''} aria-current={page === item.id ? 'page' : undefined}
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
       {projectId && <p className="research-project" title={projects.find(p => p.id === projectId)?.path}>当前项目：{projects.find(p => p.id === projectId)?.name ?? '项目文件夹'}</p>}
-      <p className="research-nav__note">收集账号、跟踪更新、分析作品。自动定时检查尚未启用。</p>
+      <p className="research-nav__note">收集账号、跟踪更新、分析作品。自动定时检查尚未启用。在创作会话中使用雷达，请新建聊天。</p>
     </nav>
     <main className="research-main">
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
@@ -228,12 +231,12 @@ export function SocialResearchModule({ active, projects, projectId }: {
               {deviceError && <p className="research-error" role="alert">{deviceError}</p>}
             </section>
           </>}
-          <label className="research-field">{addingAccount || page === 'account' ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'}
-            <textarea aria-label={addingAccount || page === 'account' ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'} rows={page === 'downloads' ? 8 : 4}
-              placeholder={addingAccount ? '粘贴账号主页链接或完整分享文字' : page === 'account' ? '请先选择关注账号' : page === 'downloads' ? '每行一条链接，也可粘贴多段原始分享文字' : '粘贴链接或完整分享文字'}
-              readOnly={page === 'account'} value={addingAccount ? accountDraft : page === 'account' ? accountUrl : link}
+          {page !== 'account' && <label className="research-field">{addingAccount ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'}
+            <textarea aria-label={addingAccount ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'} rows={page === 'downloads' ? 8 : 4}
+              placeholder={addingAccount ? '粘贴账号主页链接或完整分享文字' : page === 'downloads' ? '每行一条链接，也可粘贴多段原始分享文字' : '粘贴链接或完整分享文字'}
+              value={addingAccount ? accountDraft : link}
               onChange={event => addingAccount ? setAccountDraft(event.target.value) : setLink(event.target.value)} maxLength={8000} />
-          </label>
+          </label>}
           {page === 'account' && <label className="research-field">读取范围<WorkbenchSelect label="读取范围" value={maxPages}
             options={[{ value: '1', label: '首屏' }, { value: '2', label: '最多 2 屏' }, { value: '3', label: '最多 3 屏' }]} onChange={setMaxPages} />
             <small>每屏最多读取 2 条，可能包含置顶或重复作品，不代表账号全部内容。</small></label>}
@@ -260,6 +263,11 @@ export function SocialResearchModule({ active, projects, projectId }: {
           </> : <ResearchResult job={result} />}
         </div>
       </div>
+      {projectId && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
+        bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
+        skillConfigurationRevision={skillConfigurationRevision} showResearchApproval composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
+        onTurnCompleted={() => { setLibraryRevision(value => value + 1); setRevision(value => value + 1); }}
+        onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
     </main>
   </div>;
 }
