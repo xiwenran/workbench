@@ -3,6 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import { XiaohongshuProductModule } from "./XiaohongshuProductModule.js";
+import { withoutLegacyTemplateDraft } from "./ConversationModule.js";
 import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
 import { xiaohongshuProductApi, type ProductSettings, type ProductWorkspace } from "../../lib/xiaohongshu-product-api.js";
 import { conversationApi } from "../../lib/conversation-api.js";
@@ -23,6 +24,11 @@ const settings: ProductSettings = {
   qianfan: { bitBrowserUrl: "http://localhost:1234", windowId: "window", shopName: "测试店铺" },
   feishu: { appId: "app", appToken: "base", productTableId: "products", skuTableId: "skus" }, capabilities: { secretStorage: true }
 };
+test("旧模板自动描述只从未发送草稿移除，保留用户文字", () => {
+  const old = "使用「方形参考」作为商品图片参考。参考文件：/project/references/one.png。请根据我接下来提供的商品资料制作，结果保存到/project/商品/商品名/批次/，按主图、详情图、规格图分类。";
+  assert.equal(withoutLegacyTemplateDraft(`请做阅读资料主图\n${old}`), "请做阅读资料主图");
+  assert.equal(withoutLegacyTemplateDraft("请做阅读资料主图"), "请做阅读资料主图");
+});
 async function mount() {
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "5274" } });
@@ -62,7 +68,12 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     assert.doesNotMatch(host.textContent!, /任务会话|提取码|有效期/);
     assert.equal(host.querySelector(".xhs-product__template img")?.getAttribute("src"), "/reference-preview");
     await click("方形参考");
-    assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/references\/one.png/);
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "");
+    assert.match(host.querySelector(".conversation__template-binding")?.textContent ?? "", /使用「方形参考」模板/);
+    assert.doesNotMatch(host.querySelector(".conversation__composer")?.textContent ?? "", /\/project\/references\/one.png/);
+    await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
+    assert.equal(send.mock.calls[0]!.arguments[1]!.productTemplateId, "one");
+    assert.equal(send.mock.calls[0]!.arguments[1]!.text, "请使用已选商品模板制作图片。");
     await click("创建模板");
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /创建一个可复用的商品图片模板/);
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/商品\/商品名\/批次/);
@@ -74,12 +85,12 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.equal(host.querySelector(".xhs-product__main input"), null);
     await click("去设置"); assert.equal(opened, 1);
-    assert.equal(start.mock.callCount(), 0);
+    assert.equal(start.mock.callCount(), 1);
     for (const [index, label, binding] of [[0, "模板生成", workspace.bindings.templates], [1, "网盘资料", workspace.bindings.drive], [2, "商品上传", workspace.bindings.upload]] as const) {
       await click(label);
       await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
-      assert.equal(send.mock.callCount(), index + 1);
-      assert.deepEqual(send.mock.calls[index]!.arguments[1]!.skillPaths, [binding]);
+      assert.equal(send.mock.callCount(), index + 2);
+      assert.deepEqual(send.mock.calls[index + 1]!.arguments[1]!.skillPaths, [binding]);
     }
   } finally { await act(async () => root.unmount()); }
 });

@@ -214,6 +214,7 @@ export interface CaptureRecordSuggestion {
 }
 export interface ConversationTurnInput {
   text: string;
+  productTemplateId?: string;
   skillPaths?: Array<{ name: string; path: string }>;
   model?: string;
   effort?: string;

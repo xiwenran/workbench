@@ -1782,6 +1782,18 @@ export class ConversationService {
       }
       const skills = preparation ? [{ name: preparation.rule.name, path: preparation.rule.path }] : input.skillPaths ?? [];
       if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
+      let productTemplateContext: string | undefined;
+      if (input.productTemplateId !== undefined) {
+        if (action === "steer") throw new Error("使用商品模板时请将消息加入下一轮。");
+        if (preparation || !this.options.productWorkspace || !skills.some(skill => skill?.name === "xiaohongshu-product-upload") ||
+            typeof input.productTemplateId !== "string" || !input.productTemplateId.trim() || input.productTemplateId.length > 120) throw new Error("商品模板绑定无效。");
+        if (typeof current.thread.cwd !== "string" || !path.isAbsolute(current.thread.cwd)) throw new Error("无法确认商品项目目录。");
+        const selected = await this.options.productWorkspace.execute(current.thread.cwd, "resolve_template", { id: input.productTemplateId });
+        if (!selected || typeof selected !== "object") throw new Error("商品模板无法读取。");
+        const template = selected as { name?: unknown; referencePath?: unknown; outputDirectory?: unknown };
+        if (typeof template.name !== "string" || typeof template.referencePath !== "string" || typeof template.outputDirectory !== "string") throw new Error("商品模板信息不完整。");
+        productTemplateContext = `本轮已在工作台选用商品图片模板「${template.name}」。参考图片：${template.referencePath}。请按用户消息制作，成品存入 ${template.outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
+      }
       const mobileSkill=skills.some(skill=>skill?.name==='mobile-douyin');
       const attachments = input.attachments ?? [];
       const attachmentLimit=mobileSkill?18:16;
@@ -1913,7 +1925,10 @@ export class ConversationService {
           ...(input.serviceTier ? { serviceTierForTurn: input.serviceTier } : {}),
           ...(permissions ? { permissions } : {}),
           ...(approval ? { approvalPolicy: approval.approvalPolicy, approvalsReviewer: approval.approvalsReviewer } : {}),
-          ...(modeRules ? { additionalContext: { "tuyan.echo": { kind: "application", value: modeRules.developerInstructions } } } : {}),
+          ...(modeRules || productTemplateContext ? { additionalContext: {
+            ...(modeRules ? { "tuyan.echo": { kind: "application", value: modeRules.developerInstructions } } : {}),
+            ...(productTemplateContext ? { "workbench.productTemplate": { kind: "application", value: productTemplateContext } } : {})
+          } } : {}),
           summary: input.summary ?? "auto",
           input: nativeInput
         });

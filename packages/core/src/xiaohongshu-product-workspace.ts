@@ -158,6 +158,13 @@ export class XiaohongshuProductWorkspaceService {
     const args = requestObject(input);
     switch (operation) {
       case "workspace": return { projectId, ...await this.workspace(projectId) };
+      case "resolve_template": {
+        const id = requiredText(args.id, "模板");
+        const template = (await this.templates()).find(item => item.id === id);
+        if (!template) throw new ProductWorkspaceError("所选模板已不存在，请刷新后重选。");
+        await this.preview(id);
+        return { name: template.name, referencePath: await fs.realpath(template.referencePath), outputDirectory: path.join(await fs.realpath(await this.options.getProjectRoot(projectId)), "商品") };
+      }
       case "create_batch": return this.createBatch({ ...args, projectId });
       case "save_template": return this.addTemplate({ ...args, projectId });
       case "netdisk_upload": return this.upload({ ...args, projectId });

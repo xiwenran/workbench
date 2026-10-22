@@ -71,6 +71,27 @@ test("product dynamic tool registers only with configured managed namespace and 
     } finally { await f.service.dispose(); }
   }
 });
+test("商品模板以应用上下文绑定，用户消息保持原文", async () => {
+  const fake = new FakeClient();
+  const skill = { name: "xiaohongshu-product-upload", path: "/tmp/product/SKILL.md", description: "商品图片", enabled: true };
+  fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [skill], errors: [] }] };
+  const resolved: Array<{ cwd: string; operation: string; args: unknown }> = [];
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient, undefined, {
+    productWorkspace: { execute: async (cwd, operation, args) => {
+      resolved.push({ cwd, operation, args });
+      return { name: "蓝白＋亮橙", referencePath: "/tmp/templates/blue-orange.png", outputDirectory: "/tmp/商品" };
+    } }
+  });
+  try {
+    await service.startTurn("thread-1", { text: "制作阅读资料主图", skillPaths: [skill], productTemplateId: "blue-orange" });
+    assert.deepEqual(resolved, [{ cwd: "/tmp", operation: "resolve_template", args: { id: "blue-orange" } }]);
+    const turn = fake.calls.find(call => call.method === "turn/start")!.params;
+    assert.equal((turn.input as Array<{ text?: string }>)[0]!.text, "制作阅读资料主图");
+    assert.match(JSON.stringify(turn.additionalContext), /blue-orange.png/);
+    assert.doesNotMatch(JSON.stringify(turn.input), /blue-orange.png/);
+    await assert.rejects(service.startTurn("thread-1", { text: "继续", productTemplateId: "unknown" }), /商品模板绑定无效/);
+  } finally { await service.dispose(); }
+});
 test("product dynamic tool roundtrip dispatches actual native cwd through existing result response", async () => {
   const f = await productConversationFixture();
   try {

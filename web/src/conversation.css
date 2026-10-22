@@ -147,6 +147,10 @@
 .conversation__skill-chip button { border: 0; background: transparent; color: inherit; padding: 0 2px; font-size: 14px; }
 .conversation__composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 11px; }
 .conversation__composer textarea { width: 100%; resize: vertical; min-height: 72px; border: 0; outline: 0; padding: 9px 14px; font: inherit; font-size: 14px; line-height: 1.6; color: var(--studio-text-primary); background: white; }
+.conversation .conversation__composer textarea { max-height: min(40vh, 320px); overflow-y: auto; resize: none; }
+.conversation__template-binding { display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 16px); margin: 4px 8px 0; padding: 4px 5px 4px 9px; border-radius: 7px; background: var(--t-accent-tint); color: var(--t-accent-text); font-size: 12px; }
+.conversation__template-binding span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation__template-binding button { border: 0; background: transparent; color: inherit; padding: 0 3px; font-size: 16px; line-height: 1; }
 .conversation__composer-footer small { color: var(--studio-text-muted); }
 .conversation__input-menu { position: relative; }
 .conversation__input-menu summary { cursor: pointer; padding: 7px 10px; color: var(--studio-accent); }

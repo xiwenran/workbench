@@ -28,6 +28,14 @@ test("registered templates preview actual bytes and custom templates persist ind
   assert.equal((await service.workspace("project")).templates.length, 4);
   await assert.rejects(service.preview("../../outside"));
 });
+test("会话模板绑定仅解析已登记的当前模板", async () => {
+  const { service, project, root } = await fixture();
+  const selected = await service.execute("project", "resolve_template", { id: "blue-orange" }) as { name: string; referencePath: string; outputDirectory: string };
+  assert.equal(selected.name, "蓝白＋亮橙");
+  assert.equal(selected.referencePath, await fs.realpath(path.join(root, "resources/skills/xiaohongshu-product-upload/assets/product-marketing/blue-orange.png")));
+  assert.equal(selected.outputDirectory, path.join(await fs.realpath(project), "商品"));
+  await assert.rejects(service.execute("project", "resolve_template", { id: "../../outside" }), /所选模板已不存在/);
+});
 test("workspace returns the injected public configuration snapshot path", async () => {
   const f = await fixture(); const configPath = path.join(f.root, "public-settings.json");
   const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), configPath, getProjectRoot: async () => f.project,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
@@ -80,6 +80,10 @@ function itemText(item: Item): string {
 
 function isImage(path: string): boolean { return /\.(png|jpe?g|webp|gif|svg)$/i.test(path); }
 function isAbsoluteDirectory(path: string): boolean { return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path); }
+export function withoutLegacyTemplateDraft(value: string): string {
+  const legacy = /(?:^|\n)使用「[^」]+」作为商品图片参考。参考文件：[^\n]+?。请根据我接下来提供的商品资料制作，结果保存到[^\n]+?\/商品名\/批次\/，按主图、详情图、规格图分类。(?=\n|$)/g;
+  return legacy.test(value) ? value.replace(legacy, "").replace(/^\n|\n$/, "") : value;
+}
 export function toolResult(item: Item): { summary?: string; artifactPaths?: string[] } | null {
   if (item.type !== "dynamicToolCall" || !Array.isArray(item.contentItems)) return null;
   const content = item.contentItems.find((entry: unknown) => entry && typeof entry === "object" &&
@@ -107,12 +111,14 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, attachmentLimit = 16 }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, productTemplate, onClearProductTemplate, attachmentLimit = 16 }: {
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   pinnedSkill?: { name: string; path?: string };
   insertTextRequest?: { requestId: string; text: string } | null;
   composerPlaceholder?: string;
+  productTemplate?: { id: string; name: string } | null;
+  onClearProductTemplate?: () => void;
   attachmentLimit?: 16 | 18;
   workflow?: ConversationWorkflow;
   active?: boolean;
@@ -191,6 +197,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [liveTaskPlan, setLiveTaskPlan] = useState<ConversationEvent | null>(null);
   const taskTurnRef = useRef("");
   const [draft, setDraft] = useState("");
+  const composerTextarea = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const input = composerTextarea.current;
+    if (!input) return;
+    const resize = () => { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; };
+    resize();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
+    if (input.parentElement) observer?.observe(input.parentElement);
+    return () => observer?.disconnect();
+  }, [draft]);
   const [controlsByThread, setControlsByThread] = useState<Record<string, ConversationControls>>({});
   const [attachments, setAttachments] = useState<NonNullable<ConversationTurnInput["attachments"]>>([]);
   const attachmentsRef = useRef(attachments);
@@ -276,6 +292,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     lastInsertTextRequest.current = insertTextRequest.requestId;
     setDraft((current) => current.trim() ? `${current.trimEnd()}\n${insertTextRequest.text}` : insertTextRequest.text);
   }, [clientStateLoaded, insertTextRequest]);
+  useEffect(() => {
+    if (clientStateLoaded && productTemplate) setDraft(current => withoutLegacyTemplateDraft(current));
+  }, [clientStateLoaded, productTemplate?.id]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [subtaskView, setSubtaskView] = useState<{ parentId: string; childId: string } | null>(null);
@@ -843,7 +862,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   async function send(override?: ConversationTurnInput) {
     const draftSnapshot = draft;
-    const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : ""));
+    const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : ""));
     if (!text || pasteBusyRef.current || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
     if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
@@ -878,6 +897,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...controls,
         ...workflowInput(text + sourceHint),
         ...override,
+        ...(productTemplate ? { productTemplateId: productTemplate.id } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       });
       if (epoch !== threadEpoch.current) return;
@@ -894,6 +914,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setAttachments([]);
       setSkillSelectionNotice("");
       setSelectedSource("");
+      onClearProductTemplate?.();
     } catch (cause) {
       if (epoch !== threadEpoch.current) return;
       setError(conversationError(cause));
@@ -915,29 +936,31 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!running && session.ref.current.activeTurn?.threadId !== threadId) { await send(); return; }
     const id = threadId;
     const turnId = session.ref.current.activeTurn?.turnId || runtime.turnId || lastTurn?.id;
-    const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (attachments.length ? "请查看所附文件。" : "");
+    const text = draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : "");
     if (!id || !turnId || !text || pasteBusyRef.current || working || sendLock.current || stopPending) return;
     if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     const snapshot = draft, epoch = threadEpoch.current;
-    const input: ConversationTurnInput = { ...controls, ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), skillPaths: effectiveSkills };
+    const input: ConversationTurnInput = { ...controls, ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), skillPaths: effectiveSkills };
+    const action = productTemplate && inputAction === "steer" ? "queue" : inputAction;
     setWorking(true); setError("");
     try {
-      if (inputAction === "steer") await conversationApi.steer(id, { expectedTurnId: turnId, text: input.text, skillPaths: input.skillPaths, attachments: input.attachments });
+      if (action === "steer") await conversationApi.steer(id, { expectedTurnId: turnId, text: input.text, skillPaths: input.skillPaths, attachments: input.attachments });
       else {
         await conversationApi.queue(id, turnId, input);
         if (epoch === threadEpoch.current) setQueuedMessage(input);
-        if (inputAction === "switch") {
+        if (action === "switch") {
           try { await conversationApi.interrupt(id, turnId); }
           catch (cause) { await conversationApi.cancelQueue(id); throw cause; }
         }
       }
       if (epoch !== threadEpoch.current) return;
       setDraft((current) => current === snapshot ? "" : current); setAttachments([]);
+      onClearProductTemplate?.();
       if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
-      setNotice(inputAction === "steer" ? "要求已追加到当前回合。" : "消息已排队，原生前轮结束后执行。");
+      setNotice(action === "steer" ? "要求已追加到当前回合。" : "消息已排队，原生前轮结束后执行。");
     } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
     finally { setWorking(false); }
   }
@@ -1095,10 +1118,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {id:'fork',label:'创建会话分支',description:'从当前会话开启另一条讨论',disabled:!threadId||running||working||!!preparation,run:()=>{setManageTarget(null);setManageAction('fork');setManageOpen(true);}}
   ].filter(command=>!command.disabled&&(!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
   const commandCount=commands.length;
-  const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || attachments.length);
+  const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || attachments.length || productTemplate);
   const ownActiveTurn = activeTurn?.threadId === threadId;
   const showComposerStop = (running || ownActiveTurn) && !hasComposerInput;
-  const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[inputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
+  const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[productTemplate && inputAction === 'steer' ? 'queue' : inputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
   function stopCurrentTurn() {
     if (!threadId) return;
     const id = threadId;
@@ -1277,7 +1300,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
-        <textarea value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
+        {productTemplate && <div className="conversation__template-binding" role="status"><span>使用「{productTemplate.name}」模板</span><button type="button" aria-label="移除商品模板" onClick={onClearProductTemplate}>×</button></div>}
+        <textarea ref={composerTextarea} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
           if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (skillMenuOpen) {
             if (event.key === "Escape") { event.preventDefault(); setSkillMenuOpen(false); return; }
@@ -1297,7 +1321,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
   <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
+</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={productTemplate && inputAction === "steer" ? "queue" : inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={productTemplate ? [{ value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }] : [{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>
 {manageOpen && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}

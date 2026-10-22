@@ -1,5 +1,6 @@
 .third-party-skills { grid-template-columns: 200px minmax(0, 1fr); min-height: 0; height: 100%; }
 .third-party-skills__nav { min-width: 0; }
+.third-party-skills__nav .studio-settings-nav__item { grid-template-columns: minmax(0, 1fr); }
 .studio-settings-main__body.third-party-skills__body { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
 .studio-settings-main__body.third-party-skills__body > * { width: 100%; max-width: none; }
 .third-party-skills__conversation { flex: 1 1 240px; min-height: 200px; overflow: hidden; }
