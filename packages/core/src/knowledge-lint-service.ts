@@ -93,8 +93,9 @@ export async function runLintPython(payload: Payload, candidates = process.platf
 }
 
 export class KnowledgeLintService {
-  constructor(private library: KnowledgeLibrary, private options: { sourceDirectory?: string; runner?: Runner } = {}) {}
+  constructor(private library: KnowledgeLibrary, private options: { sourceDirectory?: string; runner?: Runner; assertResources?: () => Promise<void> } = {}) {}
   async run(): Promise<KnowledgeLintResult> {
+    await this.options.assertResources?.();
     const status = await this.library.status();
     if (!status.connection || !status.connection.enabled || !status.health.ok) throw new KnowledgeLibraryError(status.health.error || "知识库未启用", "LINT_NOT_CONNECTED", 403);
     const connection = status.connection;

@@ -9,9 +9,17 @@ import { KnowledgeIngestError, type KnowledgeIngestService } from "../../../pack
 import { KnowledgeIntakeError, type KnowledgeIntakeService } from "../../../packages/core/src/knowledge-intake-service.js";
 import type { EchoSyncWriteService } from "../../../packages/core/src/echo-sync-write-service.js";
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService, runtimeResources?: { available: boolean; reason?: string }) {
   const app = new Hono();
   app.use("/knowledge/*", localSessionGuard(options));
+  app.use('/knowledge/*', async (c, next) => {
+    const action = c.req.path.split('/knowledge/')[1]?.split('/')[0] ?? '';
+    if (runtimeResources && !runtimeResources.available && !['status', 'register', 'remove', 'list', 'search', 'read', 'usage-rules'].includes(action)) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: runtimeResources.reason ?? '知识库运行资源不可用，请更新工作台', code: 'ECHO_RUNTIME_UNAVAILABLE' }, 503);
+    }
+    await next();
+  });
   app.get("/knowledge/usage-rules", async (c) => {
     try { const source = c.req.query("source") ?? "obsidian"; return c.json({ rules: await library.usageRules(source as "obsidian" | "feishu") }); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "规则读取失败" }, 400); }

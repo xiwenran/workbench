@@ -6,13 +6,14 @@ import { EchoHookPackageError, type EchoHookPackageManager } from "../../../pack
 import type { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
 import type { KnowledgeCurrentReader } from "../../../packages/core/src/knowledge-current-reader.js";
 
-export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle" | "checkSource">>, targets?: { library: KnowledgeLibrary; reader: KnowledgeCurrentReader }) {
+export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle" | "checkSource">>, targets?: { library: KnowledgeLibrary; reader: KnowledgeCurrentReader }, bundledResources?: { available: boolean; version: string | null; capabilities: string[]; reason?: string }) {
   const app = new Hono();
   app.use("/echo/*", localSessionGuard(options));
   app.use("/echo/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     await next();
   });
+  app.get('/echo/resources/status', c => c.json(bundledResources ?? { available: false, version: null, capabilities: [], reason: '此入口尚未提供随包运行资源' }));
   const checked = (handler: (c: Context) => Promise<Response>) => async (c: Context) => {
     try { return await handler(c); }
     catch (error) { return c.json({ error: error instanceof EchoRulePackageError ? error.message : "Echo 操作失败，请检查本机存储权限", code: "ECHO_RULE_PACKAGE_ERROR" }, 400); }

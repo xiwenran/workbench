@@ -68,7 +68,7 @@ export function assertMacSigningIdentityAvailable(identity, listing) {
 
 export function macSigningOptions(appPath, identity) {
   const signingIdentity = identity ? requiredMacSigningIdentity(identity) : "-";
-  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing"].map((relative) => path.join(appPath, "Contents/Resources", relative));
+  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing", "app/resources/echo/runtime", "runtime-resources/echo/runtime"].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
     app: appPath, platform: "darwin", identity: signingIdentity, identityValidation: Boolean(identity),
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,

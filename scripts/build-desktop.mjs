@@ -4,6 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
+import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
+import { tsImport } from 'tsx/esm/api';
+const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 
 import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry } from "./protection-config.mjs";
 
@@ -81,6 +84,17 @@ await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/source.json")
 const echoResourceRoot = path.join(resourceRoot, "echo");
 await fs.mkdir(echoResourceRoot, { recursive: true });
 await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
+if (codexPlatform === 'darwin') {
+  if (mode.protectedMode && !mode.echoRuntimeRoot) throw new Error('保护构建须提供 --echo-runtime-root 冻结 Echo 运行资源');
+  const target = `${codexPlatform}-${codexArch}`;
+  const source = mode.echoRuntimeRoot ?? path.join(repositoryRoot, '.tmp/echo-runtime-build/echo/runtime', target);
+  if (!mode.echoRuntimeRoot) await prepareEchoRuntime({ destination: source, platform: codexPlatform, arch: codexArch });
+  if (path.basename(source) !== target || path.basename(path.dirname(source)) !== 'runtime' || path.basename(path.dirname(path.dirname(source))) !== 'echo') throw new Error('Echo 冻结资源目录结构无效');
+  await resolveEchoRuntimeBundle(path.dirname(path.dirname(path.dirname(source))), codexPlatform, codexArch);
+  const destination = path.join(echoResourceRoot, 'runtime', target);
+  await copyRuntimeDirectory(source, destination, { verbatimSymlinks: true, errorOnExist: true, force: false });
+  await resolveEchoRuntimeBundle(resourceRoot, codexPlatform, codexArch);
+}
 await copyRuntimeDirectory(mode.protectedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
 const workbuddyNotices=path.join(runtime,"resources/web/dist/licenses/workbuddy2api");
 await fs.mkdir(workbuddyNotices,{recursive:true});

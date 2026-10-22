@@ -20,7 +20,7 @@ const identityMatches = (a: { dev: number; ino: number }, b: { dev: number; ino:
 export class KnowledgeCurrentReader {
   constructor(private library: KnowledgeLibrary, private appDataDir: string,
     private sourceRoot = path.join(os.homedir(), "Echo"),
-    private pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3.13", "/usr/local/bin/python3", "/usr/bin/python3"]) {}
+    private pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3.13", "/usr/local/bin/python3", "/usr/bin/python3"], private assertResources: () => Promise<void> = async () => {}) {}
 
   private select(input: KnowledgeCurrentReadInput): KnowledgeCurrentReadResult["selector"] {
     if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !["path", "zone", "section", "roadmap"].includes(key)) || typeof input.path !== "string") return fail("当前信息读取参数无效", "CURRENT_SELECTOR_INVALID");
@@ -69,6 +69,7 @@ export class KnowledgeCurrentReader {
   }
 
   async read(input: KnowledgeCurrentReadInput, expected?: KnowledgeConnection): Promise<KnowledgeCurrentReadResult> {
+    await this.assertResources();
     const selector = this.select(input);
     const connection = expected ?? (await this.library.status()).connection;
     if (!connection) throw new KnowledgeLibraryError("尚未登记知识库", "NOT_CONFIGURED", 403);
@@ -78,6 +79,7 @@ export class KnowledgeCurrentReader {
 
   /** 固定规则来源入口，复用单页原 CLI 镜像；不读取知识库目标。 */
   async ruleSource(sourceFile: string, section: string): Promise<{ read: KnowledgeCurrentReadResult; identity: { dev: number; ino: number }; sha256: string }> {
+    await this.assertResources();
     if (!["config/CLAUDE.md", "config/AGENTS.md"].includes(sourceFile)) return fail("规则来源不在固定文件范围内", "SYNC_SOURCE_INVALID");
     const file = path.join(this.sourceRoot, sourceFile);
     const snapshot = async () => {

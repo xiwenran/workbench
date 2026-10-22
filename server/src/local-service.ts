@@ -37,8 +37,10 @@ import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-packag
 import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-package.js";
 import { createEchoRouter } from "./routes/echo.js";
 import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-status.js";
+import { resolveEchoRuntimeBundle, type EchoRuntimeBundle } from "../../packages/core/src/echo-runtime-bundle.js";
+import { KnowledgeLintService, runLintPython } from "../../packages/core/src/knowledge-lint-service.js";
 import { EchoSyncAuditService } from "../../packages/core/src/echo-sync-audit.js";
-import { KnowledgeLibrary } from "../../packages/core/src/knowledge-library.js";
+import { KnowledgeLibrary, KnowledgeLibraryError } from "../../packages/core/src/knowledge-library.js";
 import { KnowledgeSaveService } from "../../packages/core/src/knowledge-save-service.js";
 import { KnowledgeCurrentCapture } from "../../packages/core/src/knowledge-current-capture.js";
 import { KnowledgeCapturePlan } from "../../packages/core/src/knowledge-capture-plan.js";
@@ -113,9 +115,20 @@ export async function startLocalService(options: LocalServiceOptions) {
       return client;
     }
   }) : undefined;
+  let bundledEcho: EchoRuntimeBundle | undefined;
+  let bundledEchoError: string | undefined;
+  if (options.managedCodex) {
+    try { bundledEcho = await resolveEchoRuntimeBundle(options.managedCodex.resourceRoot); }
+    catch (cause) { bundledEchoError = cause instanceof Error ? cause.message : 'Echo 随包运行资源不可用'; }
+  }
+  // 安装版缺少资源时保持对应能力不可用，不能悄悄借用本机个人 Echo 或 Python。
+  const knowledgeSource = bundledEcho?.sourceRoot ?? (options.managedCodex ? path.join(options.appDataDir, 'unavailable-echo-runtime') : undefined);
+  const knowledgePython = bundledEcho?.pythonCandidates ?? (options.managedCodex ? [] : undefined);
+  const assertKnowledgeResources = async () => { if (options.managedCodex && !bundledEcho) throw new KnowledgeLibraryError('知识库运行资源不可用，请更新工作台', 'ECHO_RUNTIME_UNAVAILABLE', 500); };
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
-  const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir);
-  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir));
+  const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir, knowledgeSource, knowledgePython, assertKnowledgeResources);
+  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), assertKnowledgeResources);
+  const knowledgeLint = options.managedCodex ? new KnowledgeLintService(knowledgeLibrary, { sourceDirectory: path.join(knowledgeSource!, 'scripts/obsidian_lint'), runner: payload => runLintPython(payload, knowledgePython), assertResources: assertKnowledgeResources }) : undefined;
   const knowledgeSync = new EchoSyncWriteService(knowledgeLibrary, knowledgeSaver, knowledgeCurrentReader);
   const knowledgePublication = new KnowledgePublicationService(knowledgeLibrary, options.appDataDir);
   const knowledgeProfile = new KnowledgeProfileService(knowledgeLibrary, options.appDataDir);
@@ -365,8 +378,8 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
-  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, undefined, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync));
+  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { available: !!bundledEcho, version: bundledEcho?.version ?? null, capabilities: bundledEcho?.capabilities ?? [], ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined));
   api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));

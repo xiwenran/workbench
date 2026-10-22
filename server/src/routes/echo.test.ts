@@ -16,6 +16,21 @@ import { CURRENT_CAPTURE_SOURCES } from "../../../packages/core/src/knowledge-cu
 import { checkEchoKnowledgeTargets } from "../../../packages/core/src/echo-knowledge-target-check.js";
 import type { EchoMatrixAudit } from "../../../packages/core/src/echo-matrix-audit.js";
 
+test('随包知识运行资源状态沿会话鉴权返回，缺包保持不可用而不伪称就绪', async () => {
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'echo-resource-status-')));
+  const manager = new EchoRulePackageManager(directory, directory);
+  const resources = { available: true, version: 'fixture-1', capabilities: ['knowledge-current'] };
+  const app = createEchoRouter(manager, { port: 1234, sessionToken: 'fixture' }, undefined, undefined, undefined, resources);
+  withLocalHttp(app, 1234);
+  assert.equal((await app.request('http://localhost/echo/resources/status')).status, 401);
+  const result = await app.request('http://localhost/echo/resources/status', { headers: { cookie: 'tuyan_session_1234=fixture' } });
+  assert.equal(result.status, 200); assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await result.json(), resources);
+  const missing = createEchoRouter(manager, { port: 1234, sessionToken: 'fixture' }); withLocalHttp(missing, 1234);
+  const absent = await missing.request('http://localhost/echo/resources/status', { headers: { cookie: 'tuyan_session_1234=fixture' } });
+  assert.equal((await absent.json()).available, false);
+});
+
 test("本机HTTP目标检查传宿主授权与原CLI，合法交集返回摘要、空交集零页面读取", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-target-check-20261013-http-")));
   const vault = path.join(root, "vault"), source = path.join(root, "source"), appData = path.join(root, "app");

@@ -20,6 +20,21 @@ import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES } from "../../../packa
 import { KnowledgeCurrentReader } from "../../../packages/core/src/knowledge-current-reader.js";
 import { EchoSyncWriteService } from "../../../packages/core/src/echo-sync-write-service.js";
 
+test('随包资源失效在路由入口拒绝依赖操作，巡检不会先读取知识页', async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'echo-unavailable-gate-')));
+  const library = new KnowledgeLibrary(temp); let calls = 0;
+  const lint = new KnowledgeLintService(library); lint.run = async () => { calls++; throw new Error('不应执行'); };
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: 'fixture' }, undefined, undefined, lint, undefined, undefined, undefined, undefined, { available: false, reason: '资源校验未通过' });
+  withLocalHttp(app, 1234); const headers = { cookie: 'tuyan_session_1234=fixture', 'content-type': 'application/json' };
+  assert.equal((await app.request('http://localhost/knowledge/lint', { method: 'POST', body: '{}' })).status, 401);
+  for (const action of ['lint', 'save/preview', 'save/confirm', 'sync/preview', 'ingest/start']) {
+    const response = await app.request(`http://localhost/knowledge/${action}`, { method: 'POST', headers, body: '{}' });
+    assert.equal(response.status, 503); assert.equal((await response.json()).code, 'ECHO_RUNTIME_UNAVAILABLE');
+  }
+  assert.equal(calls, 0);
+  assert.equal((await app.request('http://localhost/knowledge/status', { headers })).status, 200);
+});
+
 test("同步HTTP会话gate与严格宿主参数、原CLI命名区保存、普通入口不能消费", async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-sync-write-20261013-http-")));
   const echo = path.join(temp, "echo"), appData = path.join(temp, "app"), root = path.join(temp, "vault"), project = path.join(temp, "project");

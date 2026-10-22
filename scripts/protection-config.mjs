@@ -33,14 +33,16 @@ export function desktopBuildMode(root, argv = process.argv.slice(2)) {
   const sourceCommit = argv.find((value) => value.startsWith("--source-commit="))?.slice(16);
   const runId = argv.find((value) => value.startsWith("--run-id="))?.slice(9);
   const rongjingWorkerRoot = argv.find((value) => value.startsWith("--rongjing-worker-root="))?.slice(23);
-  if (argv.some((value) => value.startsWith("--") && value !== "--protected" && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root="].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
+  const echoRuntimeRoot = argv.find((value) => value.startsWith("--echo-runtime-root="))?.slice(20);
+  if (argv.some((value) => value.startsWith("--") && value !== "--protected" && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root=", "--echo-runtime-root="].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
   if (!protectedMode && (runId || sourceRoot || sourceCommit)) throw new Error("--run-id 仅用于隔离保护构建");
   if (protectedMode && (!runId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(runId))) throw new Error("保护构建须提供唯一 --run-id=<字母数字或连字符>");
   if (rongjingWorkerRoot && (!path.isAbsolute(rongjingWorkerRoot) || path.resolve(rongjingWorkerRoot) !== rongjingWorkerRoot)) throw new Error("融景冻结资源须提供规范绝对路径");
+  if (echoRuntimeRoot && (!path.isAbsolute(echoRuntimeRoot) || path.resolve(echoRuntimeRoot) !== echoRuntimeRoot)) throw new Error('Echo 冻结资源须提供规范绝对路径');
   const directory = protectedMode ? path.join(root, ".tmp/protection", runId) : null;
   if (sourceRoot && (!path.isAbsolute(sourceRoot) || sourceRoot !== path.join(directory, "work/source"))) throw new Error("冻结源码入口必须位于本 run 的 work/source");
   if (sourceCommit && !/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error("冻结源码须提供完整 commit");
-  return { protectedMode, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot,
+  return { protectedMode, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot, echoRuntimeRoot,
     stage: directory && path.join(directory, "stage"),
     work: directory && path.join(directory, "work"),
     output: directory && path.join(directory, "dist"),

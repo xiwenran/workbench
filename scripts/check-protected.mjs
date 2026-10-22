@@ -7,6 +7,8 @@ import { listPackage, extractFile, getRawHeader } from "@electron/asar";
 import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
+import { tsImport } from 'tsx/esm/api';
+const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 
 export const mobileDouyinResourceFiles = [
   "SKILL.md",
@@ -120,6 +122,11 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
+  const [echoPlatform, echoArch] = info.codexTarget.split('-');
+  const echoResources = await resolveEchoRuntimeBundle(external, echoPlatform, echoArch);
+  const echoManifestRoot = path.join(external, 'echo/runtime', info.codexTarget);
+  const echoManifest = JSON.parse(await fs.readFile(path.join(echoManifestRoot, 'manifest.json'), 'utf8'));
+  if (!echoResources.capabilities.includes('knowledge-current') || !echoResources.capabilities.includes('knowledge-lint')) throw new Error('Echo 随包能力缺项');
   const researchRoot = path.join(external, "social-research");
   if (JSON.stringify(await fs.readdir(researchRoot)) !== JSON.stringify(["android"])) throw new Error("内容雷达资源目录不符合允许清单");
   const researchFiles = (await fs.readdir(path.join(researchRoot, "android"))).sort();
@@ -137,6 +144,11 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   async function walk(directory, prefix = "") {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const relative = path.posix.join(prefix, entry.name);
+      if (relative === 'echo/runtime') {
+        if (JSON.stringify(await fs.readdir(path.join(directory, entry.name))) !== JSON.stringify([info.codexTarget])) throw new Error('Echo 随包平台目录不符');
+        externalEntries.push(...Object.keys(echoManifest.files).map(file => `echo/runtime/${info.codexTarget}/${file}`), `echo/runtime/${info.codexTarget}/manifest.json`);
+        continue;
+      }
       if (relative === "rongjing") {
         externalEntries.push(...Object.keys(workerManifest.bundle_files).map((file) => `rongjing/${info.codexTarget}/${file}`), `rongjing/${info.codexTarget}/worker-manifest.json`);
         continue;

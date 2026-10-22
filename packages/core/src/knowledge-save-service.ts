@@ -78,7 +78,7 @@ export function knowledgeHasWikiLink(content: string, targetPath: string): boole
 export class KnowledgeSaveService {
   private previews = new Map<string, Binding>();
   private pendingPreviews = 0;
-  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now, private currentCapture?: KnowledgeCurrentCapture) {}
+  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now, private currentCapture?: KnowledgeCurrentCapture, private assertResources: () => Promise<void> = async () => {}) {}
   private validateSectionTarget(value: Record<string, unknown>) {
     if (typeof value.targetPath !== "string" || value.targetPath.length > 500 || (value.captureType !== "pitfall" && value.captureType !== "standard")) return fail("请选择项目踩坑或内容规范的固定目标", "SECTION_TARGET_INVALID");
     if (value.captureType === "pitfall" ? !/^项目\/[^/\\]+\/踩坑记录\.md$/.test(value.targetPath) : value.targetPath !== "规范/内容系统总规范.md") return fail("此记录类型只能更新对应的固定知识页", "SECTION_TARGET_INVALID", 403);
@@ -124,6 +124,7 @@ export class KnowledgeSaveService {
     finally { this.pendingPreviews--; }
   }
   private async previewReserved(value: unknown, zone?: string): Promise<KnowledgeSavePreview> {
+    await this.assertResources();
     const section = !!value && typeof value === "object" && (value as { operation?: unknown }).operation === "section_append";
     const body = fields(value, ["projectId", "contentId", "targetPath", "operation", ...(section ? ["captureType", "anchor"] : [])]);
     if (typeof body.projectId !== "string" || !body.projectId || body.projectId.length > 200 || typeof body.contentId !== "string" || !uuid.test(body.contentId) || typeof body.targetPath !== "string" || body.targetPath.length > 500 || (!["create_only", "append", "replace_zone", "section_append"].includes(String(body.operation)))) return fail("请明确选择保存方式、项目草稿与单篇目标", "INVALID_SAVE_REQUEST");
@@ -249,6 +250,7 @@ export class KnowledgeSaveService {
     return this.confirmInternal(value, moc);
   }
   private async confirmInternal(value: unknown, moc: boolean, owner?: KnowledgeBoundSaveOwner): Promise<KnowledgeSaveResult> {
+    await this.assertResources();
     const body = fields(value, ["previewId", "expectedPreviewHash", "confirmed"]);
     if (typeof body.previewId !== "string" || !uuid.test(body.previewId) || typeof body.expectedPreviewHash !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedPreviewHash) || body.confirmed !== true) return fail("需要明确确认这次单篇保存", "CONFIRMATION_REQUIRED");
     const binding = this.previews.get(body.previewId);
