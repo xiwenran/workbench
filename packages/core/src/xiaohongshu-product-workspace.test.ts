@@ -11,7 +11,7 @@ export async function fixture(settings?: ProductSettingsHooks) {
   const project = path.join(root, "project"); const resources = path.join(root, "resources");
   await fs.mkdir(project);
   const assets = path.join(resources, "skills/xiaohongshu-product-upload/assets/product-marketing"); await fs.mkdir(assets, { recursive: true });
-  for (const id of ["blue-orange", "purple-yellow", "teal-coral"]) await fs.writeFile(path.join(assets, `${id}.png`), png);
+  for (const id of ["blue-orange", "purple-yellow", "teal-coral", "college", "college-panel", "college-note", "editorial"]) await fs.writeFile(path.join(assets, `${id}.png`), png);
   const source = path.join(project, "参考图.png"); await fs.writeFile(source, png);
   const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(root, "app"), managedCodexHome: path.join(root, "codex"), resourcesDir: resources, getProjectRoot: async id => { assert.equal(id, "project"); return project; }, settings: settings ?? { read: async () => ({ mcp: { url: "", tokenConfigured: false }, upload: { clientId: "", accessTokenConfigured: false }, qianfan: { bitBrowserUrl: "", windowId: "", shopName: "" }, feishu: { appId: "", appToken: "", productTableId: "", skuTableId: "" }, capabilities: { secretStorage: false } }), update: async () => { throw new Error("unused"); }, setSecret: async () => {}, check: async () => ({ status: "unconfigured", message: "未配置" }) } });
   return { service, root, project, source };
@@ -19,13 +19,15 @@ export async function fixture(settings?: ProductSettingsHooks) {
 test("registered templates preview actual bytes and custom templates persist independently of source", async () => {
   const { service, source, root } = await fixture();
   const workspace = await service.workspace("project");
-  assert.equal(workspace.templates.length, 3);
+  assert.equal(workspace.templates.length, 7);
+  assert.equal(workspace.templates.find(template => template.id === "editorial")?.name, "黑白杂志");
+  assert.deepEqual((await service.preview("editorial")).bytes, png);
   assert.equal(workspace.bindings.drive.path, path.join(root, "codex/skills/baidu-netdisk/SKILL.md"));
   assert.deepEqual((await service.preview("blue-orange")).bytes, png);
   const template = await service.addTemplate({ projectId: "project", name: "新模板", referencePath: source });
   await fs.writeFile(source, "changed");
   assert.deepEqual((await service.preview(template.id)).bytes, png);
-  assert.equal((await service.workspace("project")).templates.length, 4);
+  assert.equal((await service.workspace("project")).templates.length, 8);
   await assert.rejects(service.preview("../../outside"));
 });
 test("会话模板绑定仅解析已登记的当前模板", async () => {

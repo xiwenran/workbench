@@ -94,11 +94,10 @@ export function RongjingModule({ projectId, onOpenSettings, active = true }: { a
   const batchPage = mode === "视频文件" ? <RongjingVideoPage active={active && page === "批量导出"} projectId={projectId} capabilities={capabilities} templates={templates} onModeChange={setMode} /> : <div className="rj-split"><aside className="rj-parameters rj-parameters--batch"><header className="rj-mode-header"><h3>处理模式</h3><div className="rj-modes">{["图片文件夹", "图片批量", "视频文件"].map(value => <button type="button" key={value} aria-pressed={mode === value} disabled={busy || running} onClick={() => setMode(value)}>{value}<small>{value === "图片文件夹" ? "按子文件夹分组批量" : value === "图片批量" ? "手动选多图统一模板" : "视频逐帧嵌入背景"}</small></button>)}</div></header>
     <div className="rj-parameter-scroll"><h3>输入来源</h3>{!projectId && <p className="rj-notice">还没有工作台项目，请先在设置的项目管理中新建或登记项目文件夹。</p>}
     {mode === "图片批量" ? <>
-      <WorkbenchFileField label="图片文件" ariaLabel="选择批量图片" buttonText="选择图片" accept="image/png,image/jpeg" multiple disabled={!projectId || busy || running || !capabilities.imageImport} onFiles={files => void importFiles(files)} />
-      <p className="rj-hint">已导入 {groups.reduce((sum, group) => sum + group.sources.length, 0)} 张图片</p>
+      <WorkbenchFileField compact ariaLabel="选择批量图片" buttonText="选择图片" accept="image/png,image/jpeg" multiple disabled={!projectId || busy || running || !capabilities.imageImport} onFiles={files => void importFiles(files)} />
+      {!!groups.length && <p className="rj-hint">已导入 {groups.reduce((sum, group) => sum + group.sources.length, 0)} 张图片</p>}
     </> : mode === "图片文件夹" ? <>
-      <WorkbenchFileField label="图片文件夹" ariaLabel="选择图片文件夹" buttonText="选择文件夹" accept="image/png,image/jpeg" multiple directory disabled={!projectId || busy || running || !capabilities.imageImport} onFiles={files => void importFiles(files, true)} />
-      <p className="rj-hint">子文件夹自动分组。</p>
+      <WorkbenchFileField compact ariaLabel="选择图片文件夹" buttonText="选择文件夹" accept="image/png,image/jpeg" multiple directory disabled={!projectId || busy || running || !capabilities.imageImport} onFiles={files => void importFiles(files, true)} />
       {progress && <p className="rj-hint" role="status">正在导入 {progress.done} / {progress.total} 张</p>}
     </> : null}
     <hr /><h3>输出设置</h3><p className="rj-hint">输出到当前项目，按本次任务保留成品。</p><label>图片格式<WorkbenchSelect label="图片格式" value={format} options={[{ value: "JPEG", label: "JPEG" }, { value: "PNG", label: "PNG" }]} onChange={setFormat} disabled={busy || running} /></label><label>分辨率<WorkbenchSelect label="分辨率" value={maxWidth} options={[{ value: "0", label: "原始 / 模板尺寸" }, ...[1920, 2560, 3840].map(value => ({ value: String(value), label: `${value} 宽`, disabled: !capabilities.resolution }))]} onChange={setMaxWidth} disabled={busy || running} title={capabilities.resolution ? "输出分辨率" : "指定分辨率尚未接通"} /></label>

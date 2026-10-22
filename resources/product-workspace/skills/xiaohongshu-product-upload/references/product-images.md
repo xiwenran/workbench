@@ -2,6 +2,8 @@
 
 ## 已确认参考与配色
 
+图库同时提供已有的四款商品封面参考：蓝黄学院风的[大字卡片](../assets/product-marketing/college.png)、[信息面板](../assets/product-marketing/college-panel.png)、[便签拼贴](../assets/product-marketing/college-note.png)，以及[黑白杂志](../assets/product-marketing/editorial.png)。学院风沿用蓝黄配色与对应版式；黑白杂志沿用黑白、宋体与细线分栏。选择后先查看对应真实参考，再按本轮商品的实际交付制作；图中示例文字和数量不作为新商品事实。
+
 三款采用同一营销设计，按当前任务选择配色，不按店铺固定分配。未指定时沿用蓝白版。制作时先查看对应参考图，再替换本轮商品内容。
 
 | 配色 | 参考图 | 主色／强调色 |

@@ -30,7 +30,8 @@ export interface ProductWorkspaceOptions {
   settings: ProductSettingsHooks;
   upload?: BaiduNetdiskUploadService;
 }
-const builtins = [["blue-orange", "蓝白＋亮橙"], ["purple-yellow", "紫白＋亮黄"], ["teal-coral", "青绿＋珊瑚橙"]] as const;
+const builtins = [["blue-orange", "蓝白＋亮橙"], ["purple-yellow", "紫白＋亮黄"], ["teal-coral", "青绿＋珊瑚橙"],
+  ["college", "蓝黄学院 · 大字卡片"], ["college-panel", "蓝黄学院 · 信息面板"], ["college-note", "蓝黄学院 · 便签拼贴"], ["editorial", "黑白杂志"]] as const;
 export function insideDirectory(root: string, target: string) {
   const relative = path.relative(root, target);
   return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);

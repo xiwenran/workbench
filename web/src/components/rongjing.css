@@ -43,9 +43,9 @@
 .rj-workspace .rj-template-list button[aria-selected="true"] > small { color:inherit; }
 .rj-canvas { flex:1; background:#262626; min-width:0; min-height:0; display:flex; justify-content:center; align-items:center; padding:12px; overflow:hidden; color:#999; }.rj-canvas--empty { font-size:17px; }.rj-canvas svg { display:block; width:100%; height:100%; touch-action:none; cursor:crosshair; user-select:none; }
 .rj-mode-header { padding:14px; border-bottom:1px solid var(--ui-divider,#e5e5e5); }.rj-modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }.rj-modes button { min-width:0; padding:10px 5px; }.rj-modes small { display:block; margin-top:7px; font-size:10px; line-height:1.5; }
-.rj-source-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+.rj-source-actions { display:flex; flex-wrap:wrap; align-items:start; }
 .rj-source-actions .wb-file { min-width:0; }
-.rj-source-actions .wb-file__button { width:100%; }
+.rj-source-actions .wb-file__button { width:auto; }
 .rj-batch-main { flex:1; min-width:0; overflow:auto; padding:18px 20px; background:var(--ui-white,#fff); }.rj-batch-main table { width:100%; border-collapse:collapse; margin-top:15px; }.rj-batch-main th,.rj-batch-main td { text-align:left; padding:12px 8px; border-bottom:1px solid var(--ui-divider,#e5e5e5); }.rj-batch-main th { color:var(--t-text-secondary); font-size:12px; }.rj-source-strip { display:flex; gap:4px; overflow:auto; max-width:240px; margin-top:8px; }.rj-source-strip img { width:42px; height:48px; object-fit:contain; background:#f0f0f0; }
 .rj-workspace label.rj-check, .rj-settings label.rj-check, .rj-picker label.rj-check { flex-direction:row; align-items:center; gap:8px; }.rj-workspace fieldset { border:0; padding:0; display:flex; flex-direction:column; gap:8px; }
 .rj-results { margin-top:24px; }.rj-results figure { display:inline-block; vertical-align:top; width:180px; margin:0 12px 15px 0; }.rj-results img { width:100%; max-height:210px; object-fit:contain; }.rj-results figcaption { font-size:11px; color:var(--t-text-secondary); overflow-wrap:anywhere; }

@@ -394,13 +394,13 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
 });
 
 
-test("商品打包资源必须包含两份技能与三张参考，缺项或混入其他资源均拒绝", async () => {
+test("商品打包资源必须包含两份技能与七张参考，缺项或混入其他资源均拒绝", async () => {
   const { productResourceFiles, validateProductWorkspaceEntries } = await import("./check-protected.mjs");
   assert.doesNotThrow(() => validateProductWorkspaceEntries(productResourceFiles));
   assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.slice(1)), /商品模板与技能/);
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/other/SKILL.md"]), /商品模板与技能/);
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/baidu-netdisk/tests/test_extra.py"]), /商品模板与技能/);
-  assert.equal(productResourceFiles.filter(file => file.endsWith(".png")).length, 3);
+  assert.equal(productResourceFiles.filter(file => file.endsWith(".png")).length, 7);
 });
 
 test("手机抖音打包仅接受完整的固定资源清单", async () => {
