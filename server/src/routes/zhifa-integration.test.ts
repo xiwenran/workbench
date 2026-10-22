@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -15,6 +16,7 @@ test("知发全部入口有本机会话门禁；状态不泄露凭据且上传/�
   const config: ZhifaRuntimeConfig = { feishu: { appId: "fixture-id", appSecret: "secret-not-for-browser", appToken: null, tableId: "", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { apiKey: null, teamId: "", clientId: "" }, writing: { enabled: false, provider: "openai", apiBaseUrl: "", model: "", apiKey: null }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null };
   const service = new ZhifaIntegrationService({ dataRoot: root, runtimeModulePath: path.resolve("vendor/zhifa/integration-runtime.mjs"), getRuntimeConfig: async () => config, getProjectRoot: async id => { assert.equal(id, "p1"); return path.join(root, "project"); } });
   const app = new Hono(); app.route("/api", createZhifaIntegrationRouter(service, { port: 3219, sessionToken: "fixture-session" }));
+  withLocalHttp(app, 3219);
   for (const endpoint of ["status", "sources/upload-session", "sources/upload", "sources/upload/complete", "scan", "accounts", "accounts/authorize", "records", "media", "writing", "writing/test", "workspace-state", "scheduler/start", "scheduler/stop", "publish", "import/preview", "import/confirm", "music/library", "backups/export", "backups/preview", "backups/restore"]) {
     const response = await app.request(`/api/zhifa/${endpoint}?projectId=p1`); assert.equal(response.status, 401, endpoint);
   }
@@ -36,6 +38,7 @@ test("迁移备份真实路由导出、预览与确认恢复，未确认请求�
   const runtimeConfig = { ...preferences, feishu: { ...preferences.feishu, appSecret: null, appToken: null, tables: { xiaohongshu: { tableId: "", appToken: null }, douyin: { tableId: "", appToken: null } } }, writing: { ...preferences.aiWriting, apiKey: null }, yixiaoer: { ...preferences.yixiaoer, apiKey: null } };
   const service = new ZhifaIntegrationService({ dataRoot: path.join(root, "data"), getProjectRoot: async () => root, getRuntimeConfig: async () => runtimeConfig, runtimeFactory: () => ({ activity: () => ({ running: false, publishing: false, scanning: false, queued: 0 }), dispose() {} } as unknown as ZhifaRuntime), backupSettings: { read: async () => preferences, apply: async (expected, value) => { assert.equal(expected, backupHash(preferences)); preferences = value; } } });
   const app = new Hono(); app.route("/api", createZhifaIntegrationRouter(service, { port: 3229, sessionToken: "fixture-backup-session" }));
+  withLocalHttp(app, 3229);
   const headers = { Host: "localhost:3229", "x-tuyan-session": "fixture-backup-session", "content-type": "application/json" };
   const post = (route: string, body: unknown) => app.request(`/api/zhifa/${route}`, { method: "POST", headers, body: JSON.stringify(body) });
   try {

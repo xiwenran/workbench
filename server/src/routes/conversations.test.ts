@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -12,6 +13,7 @@ test("捕获计划与取消路由：真实 HTTP 令牌、来源与 JSON 门禁�
   const calls: unknown[] = [];
   const service = { prepareCapturePlan: async (id: string, input: unknown) => { calls.push(["prepare", id, input]); return { planId: "fixture-plan" }; }, cancelCapturePlan: async (id: string, input: unknown) => { calls.push(["cancel", id, input]); return { cancelled: true }; } } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
   const headers = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
   for (const suffix of ["capture-plan", "capture-plan/cancel"]) {
     const url = `http://localhost:3722/conversations/thread/${suffix}`;
@@ -29,6 +31,7 @@ test("capture AI建议读取只传回合与正文校验身份，保留HTTP同源
   const calls: unknown[] = [];
   const service = { readCaptureSuggestion: async (id: string, input: unknown) => { calls.push([id, input]); return { suggestion: null }; } } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
   const identity = { turnId: "completed", itemId: "final", expectedTextSha256: "a".repeat(64) };
   const url = `http://localhost:3722/conversations/thread/capture-suggestion?${new URLSearchParams(identity)}`;
   assert.equal((await app.request(url)).status, 401);
@@ -42,6 +45,7 @@ test("技能启停路由保留令牌与来源门禁并区分非法输入、只�
   let error: Error | undefined; const calls: unknown[] = [];
   const service = { setSkillEnabled: async (input: unknown) => { calls.push(input); if (error) throw error; return { cwd: "/tmp", skills: [], errors: [], configWritable: true }; } } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
   const url = "http://localhost:3722/conversations/skills/config";
   const headers = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
   const input = { cwd: "/tmp", path: "/tmp/SKILL.md", enabled: false }; const body = JSON.stringify(input);
@@ -65,6 +69,7 @@ test("原记录来源路由沿用令牌与Origin保护，只有公开读取和�
     importSource: async (...args: unknown[]) => { calls.push(["import", ...args]); return { thread: { id: "new" }, link: {} }; }
   } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
   for (const [method, url] of [["GET", "/conversations/sources"], ["GET", "/conversations/sources/opaque/page?revision=rev"], ["POST", "/conversations/sources/opaque/import"]]) {
     const body = method === "POST" ? JSON.stringify({ revision: "rev", cwd: "/tmp" }) : undefined;
@@ -86,6 +91,7 @@ test("普通目录登记路由沿用会话保护，移出登记保留工程文�
   await fs.writeFile(path.join(cwd, "keep.txt"), "保留");
   const service = new ConversationService(path.join(root, "appData"));
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const url = "http://localhost:3722/conversations/directories";
   const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
   for (const method of ["GET", "POST", "DELETE"]) {
@@ -120,6 +126,7 @@ test("普通目录登记路由沿用会话保护，移出登记保留工程文�
 test("会话路由拒绝外部网页 Origin，接受同源浏览器和无 Origin 的 CLI", async () => {
   const service = { list: async () => ({ threads: [], nextCursor: null }), start: async () => ({ thread: { id: "one" } }) } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const external = await app.request("http://localhost:3722/conversations", { headers: { Origin: "https://other.example", "X-Tuyan-Session": "test-secret" } });
   assert.equal(external.status, 403);
   const opaque = await app.request("http://localhost:3722/conversations", { headers: { Origin: "null", "X-Tuyan-Session": "test-secret" } });
@@ -138,8 +145,10 @@ test("会话路由拒绝外部网页 Origin，接受同源浏览器和无 Origin
 test("会话令牌缺失或端口不符时，读取、SSE 与审批均无法进入处理器", async () => {
   const service = { read: () => { throw new Error("should not read"); }, approve: () => { throw new Error("should not approve"); } } as unknown as ConversationService;
   const noToken = createConversationsRouter(service, {} as WorkbenchService, { port: 3722 });
+  withLocalHttp(noToken, 3722);
   assert.equal((await noToken.request("http://localhost:3722/conversations/thread-1")).status, 401);
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   assert.equal((await app.request("http://localhost:3722/conversations/thread-1")).status, 401);
   assert.equal((await app.request("http://localhost:3722/conversations/thread-1/events", { headers: { Cookie: "tuyan_session_9999=test-secret" } })).status, 401);
   assert.equal((await app.request("http://localhost:3722/conversations/thread-1/approvals/1", {
@@ -151,10 +160,11 @@ test("列表路由仅在 scan=1 时请求补齐旧索引", async () => {
   const calls: unknown[][] = [];
   const service = { list: async (...args: unknown[]) => { calls.push(args); return { threads: [], nextCursor: null }; } } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const headers = { "X-Tuyan-Session": "test-secret" };
   assert.equal((await app.request("http://localhost:3722/conversations", { headers })).status, 200);
   assert.equal((await app.request("http://localhost:3722/conversations?cwd=%2Ftmp&cursor=opaque&scan=1", { headers })).status, 200);
-  assert.deepEqual(calls, [[undefined, undefined, false], ["/tmp", "opaque", true]]);
+  assert.deepEqual(calls, [[undefined, undefined, false, {}], ["/tmp", "opaque", true, {}]]);
 });
 
 test("技能清单路由传递原生字段、错误与刷新参数，损坏清单明确返回错误", async () => {
@@ -163,6 +173,7 @@ test("技能清单路由传递原生字段、错误与刷新参数，损坏清�
     errors: [{ path: "/tmp/broken", message: "格式错误" }] };
   const service = { skillInventory: async (...args: unknown[]) => { calls.push(args); return inventory; } } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const url = "http://localhost:3722/conversations/skills?cwd=%2Ftmp";
   const headers = { "X-Tuyan-Session": "test-secret" };
   assert.equal((await app.request(url)).status, 401);
@@ -180,6 +191,7 @@ test("技能登记路由保存及移出元数据，沿用会话令牌和Origin�
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-registration-routes-"));
   const service = new ConversationService(root);
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const url = "http://localhost:3722/conversations/skill-registrations";
   const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
   const registration = { name: "demo", path: path.join(root, "unread-SKILL.md"), source: "https://example.invalid", version: "1" };
@@ -206,12 +218,13 @@ test("技能登记路由保存及移出元数据，沿用会话令牌和Origin�
 test("会话偏好路由支持读取和保存，并沿用令牌及 Origin 保护", async () => {
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()));
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const url = "http://localhost:3722/conversations/preferences";
   const headers = { "X-Tuyan-Session": "test-secret" };
   assert.equal((await app.request(url)).status, 401);
   const initial = await app.request(url, { headers });
-  assert.deepEqual(await initial.json(), { pinnedThreads: [], collapsedCwds: [] });
-  const body = { pinnedThreads: [{ id: "one", title: "标题", cwd: "/tmp" }], collapsedCwds: ["/tmp"] };
+  assert.deepEqual(await initial.json(), { pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] });
+  const body = { pinnedThreads: [{ id: "one", title: "标题", cwd: "/tmp" }], collapsedCwds: ["/tmp"], hiddenCwds: [] };
   const crossOrigin = await app.request(url, { method: "PUT", headers: { ...headers, Origin: "https://other.example", "Content-Type": "application/json" }, body: JSON.stringify(body) });
   assert.equal(crossOrigin.status, 403);
   const saved = await app.request(url, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -230,6 +243,7 @@ test("分页与媒体路由沿用同源认证，媒体不接受调用方文件�
     readMedia: async (...args: unknown[]) => { calls.push(args); return { bytes: Buffer.from("GIF89a1234567;"), contentType: "image/gif" }; }
   } as unknown as ConversationService;
   const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" });
+  withLocalHttp(app, 3722);
   const base = "http://localhost:3722/conversations/t";
   assert.equal((await app.request(`${base}/page?cursor=older`)).status, 401);
   const headers = { "X-Tuyan-Session": "test-secret" };
@@ -247,6 +261,7 @@ for (const closeMode of ["body-cancel", "signal-abort", "already-aborted"] as co
     let unsubscribed = 0;
     const service = { onEvent: () => () => { unsubscribed++; } } as unknown as ConversationService;
     const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
     const intervals = t.mock.method(globalThis, "setInterval");
     const clears = t.mock.method(globalThis, "clearInterval");
     const controller = new AbortController();

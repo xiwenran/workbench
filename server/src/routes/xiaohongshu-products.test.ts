@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
@@ -21,6 +22,7 @@ function setup(knownSettingsError = false) {
     upload: async () => { calls.push("upload"); throw new ProductWorkspaceError("上传前须确认本次项目文件与网盘目标目录。"); },
   } as unknown as XiaohongshuProductWorkspaceService;
   const app = new Hono(); app.route("/api", createXiaohongshuProductsRouter(service, { port: 3722, sessionToken: "synthetic-session" }));
+  withLocalHttp(app, 3722);
   app.onError((error, c) => c.json({ error: error.message }, 500));
   return { app, calls };
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import JSZip from "jszip";
 
 import { mergeSlideImagesToPptx } from "./slide-deck-runner.js";
 
@@ -22,6 +23,11 @@ test("mergeSlideImagesToPptx 生成非空的 16:9 图片型 PPTX", async () => {
   const pptx = await fs.readFile(outputPath);
   assert.ok(pptx.byteLength > 0);
   assert.equal(pptx.subarray(0, 2).toString("utf8"), "PK");
+  const archive = await JSZip.loadAsync(pptx);
+  const pictures = archive.file(/^ppt\/media\/.*\.png$/);
+  assert.equal(pictures.length, 1);
+  assert.deepEqual(await pictures[0]!.async("nodebuffer"), PNG_1X1);
+  assert.match(await archive.file("ppt/slides/slide1.xml")!.async("string"), /<p:pic>/);
 });
 
 test("mergeSlideImagesToPptx 拒绝不受 PPT 支持的图片格式", async () => {

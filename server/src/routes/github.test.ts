@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
@@ -19,6 +20,7 @@ test("GitHub API cookie鉴权和跨来源拒绝覆盖每条接口；仓库显式
     }
   });
   const app = new Hono(); app.route("/api", createGitHubRouter(service, { port: 1234, sessionToken: "fixture-session" }));
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture-session", "content-type": "application/json" };
   const req = (route: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/github/${route}`, { method, headers: { ...headers, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   for (const [route, method] of [["status", "GET"], ["repositories", "GET"], ["mappings", "GET"], ["mappings", "PUT"]]) {
@@ -44,6 +46,7 @@ test("GitHub API认证错误有code且不泄露命令输出", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "github-router-error-"));
   const service = new GitHubRepositoryService(root, { listLocalProjects: async () => [], execute: async () => ({ status: 1, stdout: "secret stdout", stderr: "HTTP 401 private auth diagnostic" }) });
   const app = new Hono(); app.route("/api", createGitHubRouter(service, { port: 1234, sessionToken: "fixture-session" }));
+  withLocalHttp(app, 1234);
   const response = await app.request("http://localhost/api/github/repositories", { headers: { cookie: "tuyan_session_1234=fixture-session" } });
   assert.equal(response.status, 403);
   const body = await response.json(); assert.equal(body.code, "AUTH_REQUIRED"); assert.doesNotMatch(JSON.stringify(body), /secret stdout|private auth diagnostic/);

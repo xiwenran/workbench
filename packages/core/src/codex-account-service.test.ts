@@ -80,7 +80,13 @@ test('模型分页、默认与偏好校验，缺默认不能硬编；额度多�
   assert.equal(service.readStatus().rateLimits.find((b) => b.limitId === 'codex')?.primary?.usedPercent, null);
   assert.equal(service.readStatus().rateLimits.find((b) => b.limitId === 'work')?.primary?.usedPercent, 2);
 });
-test('API key账户不能冒充个人Codex登录', async () => { const { fake, service } = await setup(); fake.account = { type: 'apiKey', apiKey: 'secret' }; assert.equal((await service.refresh()).state, 'unsupported-account'); await assert.rejects(service.getExecutionConfig()); });
+test('API key账户可执行但不冒充ChatGPT身份或泄露密钥，未知身份仍拒绝', async () => {
+  const { fake, service } = await setup(); fake.account = { type: 'apiKey', apiKey: 'synthetic-private-key' };
+  const status = await service.refresh(); assert.equal(status.state, 'ready'); assert.equal(status.account?.type, 'apiKey');
+  assert.deepEqual(status.rateLimits, []); assert.doesNotMatch(JSON.stringify(status), /synthetic-private-key/);
+  assert.ok(await service.getExecutionConfig());
+  fake.account = { type: 'unknown' }; assert.equal((await service.refresh()).state, 'unsupported-account'); await assert.rejects(service.getExecutionConfig());
+});
 test('登录完成通知早于RPC响应时仍匹配当前登录，disconnect中断刷新不能恢复旧身份', async () => {
   const { fake, service } = await setup();
   const original = fake.request.bind(fake);

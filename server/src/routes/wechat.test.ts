@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
@@ -8,6 +9,7 @@ test("微信入口要求本地会话授权，仅接受所选会话，不开放�
   let calls = 0;
   const service = { status: () => ({ available: true }), async connect(id: string) { calls++; assert.equal(id, "owned"); return { threadId: id }; } } as unknown as WechatService;
   const app = new Hono(); app.route("/api", createWechatRouter(service, { port: 1234, sessionToken: "session" }));
+  withLocalHttp(app, 1234);
   const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
   const request = (body: unknown, extra = {}) => app.request("http://localhost/api/wechat/connect", { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
   assert.equal((await app.request("http://localhost/api/wechat/status")).status, 401);

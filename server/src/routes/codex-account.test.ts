@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
@@ -22,6 +23,7 @@ function fixture(loginFailure = false) {
   // 同 local-service 顶层的脱敏错误处理；子router合并不继承onError。
   app.onError((_error, c) => c.json({ error: "账户操作失败，请重试" }, 502));
   app.route("/api", createCodexAccountRouter(fake as unknown as CodexAccountService, { port: 1234, sessionToken: "test-session" }));
+  withLocalHttp(app, 1234);
   return { app, listeners };
 }
 const headers = { "x-tuyan-session": "test-session" };
@@ -34,7 +36,7 @@ test("账户路由拒绝缺令牌、错令牌、错来源与cross-site，正确s
   for (const input of [{ ...headers, origin: "https://foreign.example" }, { ...headers, "sec-fetch-site": "cross-site" }]) {
     assert.equal((await app.request("http://localhost/api/codex/account/login", { method: "POST", headers: input })).status, 403);
   }
-  assert.equal((await app.request("http://localhost/api/codex/account/status", { headers: { cookie: "tuyan_session_1234=test-session", origin: "http://localhost" } })).status, 200);
+  assert.equal((await app.request("http://localhost/api/codex/account/status", { headers: { cookie: "tuyan_session_1234=test-session", origin: "http://localhost:1234" } })).status, 200);
 });
 
 test("上游登录异常不进入响应或控制台日志", async () => {
@@ -70,6 +72,7 @@ test("旧login取消请求返回冲突，缺资源status明确且登录503", asy
   const { app } = fixture();
   assert.equal((await app.request("http://localhost/api/codex/account/cancel", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ loginId: "old-login" }) })).status, 409);
   const unavailable = createCodexAccountRouter(undefined, { port: 1234, sessionToken: "test-session" });
+  withLocalHttp(unavailable, 1234);
   assert.equal((await (await unavailable.request("http://localhost/codex/account/status", { headers })).json()).state, "unavailable");
   assert.equal((await unavailable.request("http://localhost/codex/account/login", { method: "POST", headers })).status, 503);
 });

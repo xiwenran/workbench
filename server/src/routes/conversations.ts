@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import path from "node:path";
 import { streamSSE } from "hono/streaming";
 import { localSessionGuard } from "../local-session.js";
@@ -15,7 +16,9 @@ export function createConversationsRouter(
 ) {
   const app = new Hono();
 
-  app.use("*", localSessionGuard(options));
+  app.use("/conversations", localSessionGuard(options));
+  app.use("/conversations/*", localSessionGuard(options));
+  app.use("/conversations/*", bodyLimit({ maxSize: 2 * 1024 * 1024 }));
 
   app.get("/conversations/sources", async (c) => {
     try { return c.json(await service.listSources(c.req.query("cursor"))); }

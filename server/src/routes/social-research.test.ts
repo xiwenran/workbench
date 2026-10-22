@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
@@ -16,6 +17,7 @@ test('内容雷达要求本机会话和同源，仅接收固定设备动作与�
     accounts: async () => [], list: async () => []
   } as unknown as SocialResearchWorkspace;
   const app = new Hono().route('/api', createSocialResearchRouter(service, { port: 1234, sessionToken: 'synthetic-session' }));
+  withLocalHttp(app, 1234);
   const base = 'http://127.0.0.1:1234/api/research';
   const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
   assert.equal((await app.request(base + '/environment/xhs')).status, 401);
@@ -33,6 +35,7 @@ test('环境安装要求本机会话、明确许可与固定参数，拒绝自�
   let installs = 0;
   const setup = { status: async () => ({ configured: false }), install: async () => { installs++; return { progress: { status: 'running' } }; } } as unknown as ResearchEnvironmentManager;
   const app = new Hono().route('/api', createSocialResearchRouter({} as SocialResearchWorkspace, { port: 1234, sessionToken: 'synthetic-session' }, setup));
+  withLocalHttp(app, 1234);
   const base = 'http://127.0.0.1:1234/api/research/setup';
   const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
   assert.equal((await app.request(base)).status, 401);
@@ -52,6 +55,7 @@ test('媒体副本下载沿用本机会话和同源保护，不接收任意文�
     return { handle: await open(file), size: 20, name: 'fixture.mp4', mime: 'video/mp4' };
   } } as unknown as SocialResearchWorkspace;
   const app = new Hono().route('/api', createSocialResearchRouter(service, { port: 1234, sessionToken: 'synthetic-session' }));
+  withLocalHttp(app, 1234);
   const url = 'http://127.0.0.1:1234/api/research/projects/owned/jobs/job/downloads/0/files/0';
   const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session' };
   assert.equal((await app.request(url)).status, 401);

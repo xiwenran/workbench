@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
 import type { SocialResearchWorkspace, ResearchInput } from '../../../packages/core/src/social-research/workspace.js';
 import { localSessionGuard, type LocalSessionOptions } from '../local-session.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
@@ -7,10 +8,10 @@ import { Readable } from 'node:stream';
 
 export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager) {
   const app = new Hono();
-  app.use('*', localSessionGuard(options));
-  app.use('*', bodyLimit({ maxSize: 64 * 1024 }));
-  app.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
-  app.onError((error, c) => c.json({ error: error.message || '采集操作失败' }, 400));
+  app.use('/research/*', localSessionGuard(options));
+  app.use('/research/*', bodyLimit({ maxSize: 64 * 1024 }));
+  app.use('/research/*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
+  app.onError((error, c) => c.json({ error: error instanceof HTTPException && error.status === 413 ? '采集请求超过大小限制' : error.message || '采集操作失败' }, error instanceof HTTPException ? error.status : 400));
   if (environment) {
     app.get('/research/setup', async c => c.json(await environment.status()));
     app.post('/research/setup/:action', async c => {

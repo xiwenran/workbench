@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {RongjingWorker} from './rongjing-worker.js';
+import type {RongjingWorker} from './rongjing-worker.js';
 import {RongjingWorkspace} from './rongjing-workspace.js';
 
 test('预览缓存默认保留；仅清理过期且精确归属的派生文件，异常与链接保留',async()=>{
   const base=path.resolve('.tmp/ui-migration-20261017/rongjing-bridge/cache');await fs.mkdir(base,{recursive:true});
   const root=await fs.mkdtemp(path.join(base,'run-')),data=path.join(root,'data');await fs.mkdir(data);
-  const worker=new RongjingWorker({executable:process.execPath,dataRoot:data});
+  const worker={dataRoot:data,run:async(command:string)=>{assert.equal(command,'list-templates');return {workspace_version:3,templates:[]};}} as unknown as RongjingWorker;
   const ws=new RongjingWorkspace(worker,async()=>root,async()=>{throw new Error('未使用');});
   const previewRoot=path.join(data,'derived-previews');await fs.mkdir(previewRoot);
   const bytes=Buffer.from('derived fixture'),digest=createHash('sha256').update(bytes).digest('hex');

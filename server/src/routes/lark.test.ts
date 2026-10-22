@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
@@ -11,6 +12,7 @@ test("飞书每条 API 都要求本机会话并拒跨来源；保存引用不访
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "lark-router-")); let calls = 0;
   const service = new LarkConnectionService(root, { execute: async (input) => { calls++; return { status: 0, stderr: "", stdout: input.args?.[0] === "--version" ? "1.0.0" : '{"identity":"bot","note":"Run auth login"}' }; } });
   const app = new Hono(); app.route("/api", createLarkRouter(service, { port: 1234, sessionToken: "fixture" }));
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   for (const [route, method] of [["status", "GET"], ["targets", "GET"], ["targets", "PUT"]]) {
     assert.equal((await app.request(`http://localhost/api/lark/${route}`, { method })).status, 401);

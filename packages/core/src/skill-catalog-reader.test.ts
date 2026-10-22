@@ -9,7 +9,7 @@ test("六个原创目录不依赖外部目录且未知入口明确失败", async
     assert.equal(await readSkillCatalog(item.skillName), item);
     assert.ok(item.inlineBasePrompt);
     assert.equal("basePromptFile" in item, false);
-    const visible = item.dimensions.filter((dimension) => !["count", "slides"].includes(dimension.key));
+    const visible = item.dimensions.filter((dimension) => !["count", "slides", "density"].includes(dimension.key));
     assert.deepEqual(visible.map((dimension) => dimension.key), ["style"]);
     assert.equal(visible[0]!.options.length, item.skillName === "tuyan-slides" ? 2 : 4);
     for (const option of visible[0]!.options) {

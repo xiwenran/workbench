@@ -6,8 +6,8 @@ import type { KnowledgePublicationService } from "../../../packages/core/src/kno
 import type { KnowledgeProfileService } from "../../../packages/core/src/knowledge-profile-service.js";
 
 export function createKnowledgeMaintenanceRouter(publication: KnowledgePublicationService, profile: KnowledgeProfileService, options: LocalSessionOptions) {
-  const app = new Hono(); app.use("*", localSessionGuard(options));
-  app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+  const app = new Hono(); app.use("/knowledge/maintenance/*", localSessionGuard(options));
+  app.use("/knowledge/maintenance/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   for (const [name, service] of [["publication", publication], ["profile", profile]] as const) {
     for (const operation of ["inspect", "preview", "confirm"] as const) app.post(`/knowledge/maintenance/${name}/${operation}`, async c => {
       try {

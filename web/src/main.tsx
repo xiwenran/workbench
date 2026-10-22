@@ -6,12 +6,11 @@ import "./ui-standard.css";
 import "./design-tokens.css";
 import "./ui-apple.css";
 import "./ui-controls.css";
+import { initializeBrowserSession } from "./lib/browser-session.js";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) throw new Error("Root element not found");
 document.documentElement.dataset.desktopPlatform = window.tuyanDesktop?.platform ?? "";
-createRoot(rootEl).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+void initializeBrowserSession().then(() => {
+  createRoot(rootEl).render(<StrictMode><App /></StrictMode>);
+}).catch(error => { rootEl.textContent = error instanceof Error ? error.message : "工作台会话建立失败，请重新启动。"; });

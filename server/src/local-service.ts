@@ -1,4 +1,5 @@
 import { WorkBuddyService } from "../../packages/core/src/workbuddy-service.js";
+import { bodyLimit } from "hono/body-limit";
 import { XiaohongshuProductWorkspaceService, ProductWorkspaceError } from "../../packages/core/src/xiaohongshu-product-workspace.js";
 import { BaiduNetdiskUploadService } from "../../packages/core/src/baidu-netdisk-upload.js";
 import { createXiaohongshuProductsRouter } from "./routes/xiaohongshu-products.js";
@@ -31,7 +32,7 @@ import { CodexAccountService } from "../../packages/core/src/codex-account-servi
 import { resolveBundledCodexRuntime } from "../../packages/core/src/codex-runtime.js";
 import { CodexNativeWorkflow } from "../../packages/core/src/codex-native-workflow.js";
 import { createCodexAccountRouter } from "./routes/codex-account.js";
-import { localSessionGuard } from "./local-session.js";
+import { localBrowserEntry, localSessionGuard } from "./local-session.js";
 import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-package.js";
 import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-package.js";
 import { createEchoRouter } from "./routes/echo.js";
@@ -313,6 +314,18 @@ export async function startLocalService(options: LocalServiceOptions) {
 
   // ── Hono App ──────────────────────────────────────────────────────────
   const app = new Hono();
+  let browserLaunch: { code: string; expiresAt: number } | undefined;
+  if (!options.managedCodex) app.post("/browser-session", localBrowserEntry(authorization), bodyLimit({ maxSize: 2048, onError: c => c.json({ error: "启动请求过大。" }, 413) }), async c => {
+    let body: unknown;
+    try { body = await c.req.json(); } catch { return c.json({ error: "启动链接无效，请重新启动。" }, 400); }
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !Object.hasOwn(body, "code")) return c.json({ error: "启动请求无效。" }, 400);
+    const code = (body as { code?: unknown }).code;
+    if (typeof code !== "string" || !browserLaunch || Date.now() > browserLaunch.expiresAt || code !== browserLaunch.code) {
+      return c.json({ error: "启动链接已过期或已使用，请重新启动。" }, 401);
+    }
+    browserLaunch = undefined;
+    return c.json({ sessionToken: authorization.sessionToken });
+  });
 
   // 健康检查（P0 验收用）
   app.get("/health", (c) => {
@@ -321,6 +334,7 @@ export async function startLocalService(options: LocalServiceOptions) {
 
   // API 路由（挂载到 /api）
   const api = new Hono();
+  api.use("*", localSessionGuard(authorization));
   let accepting = true;
   api.use("*", async (c, next) => {
     if (!accepting) return c.json({ error: "本地服务正在关闭" }, 503);
@@ -376,6 +390,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   // 静态文件托管（P1 前端 build 产物，web/dist）
   // 当 web/dist 存在时生效；P0 阶段目录不存在，直接跳过
   const WEB_DIST = options.webRoot;
+  if (!options.managedCodex) app.use("/", localBrowserEntry(authorization));
   app.use(
     "/*",
     serveStatic({ root: WEB_DIST })
@@ -440,6 +455,11 @@ export async function startLocalService(options: LocalServiceOptions) {
     origin: `http://127.0.0.1:${address.port}`,
     port: address.port,
     sessionToken: authorization.sessionToken,
+    browserEntryUrl(): string {
+      if (options.managedCodex) throw new Error("桌面会话由宿主管理");
+      browserLaunch = { code: randomBytes(32).toString("hex"), expiresAt: Date.now() + 30000 };
+      return `http://127.0.0.1:${address.port}/#workbench-launch=${browserLaunch.code}`;
+    },
     stop(): Promise<void> {
       return stopping ??= (async () => {
         accepting = false;

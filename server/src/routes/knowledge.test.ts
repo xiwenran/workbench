@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
@@ -31,6 +32,7 @@ test("同步HTTP会话gate与严格宿主参数、原CLI命名区保存、普通
   const saver = new KnowledgeSaveService(library, async () => ({ path: project }), Date.now, new KnowledgeCurrentCapture(appData, echo));
   const sync = new EchoSyncWriteService(library, saver, new KnowledgeCurrentReader(library, appData, echo), echo, async () => ({ state: "attention", checkedRules: 0, coverage: "matrix-validation", issues: [], sources: [], routeConfig: { state: "passed", approvedArticles: 1, mappings: 1, zones: 1, targetVerification: "not_checked", issues: [], root, targets: [{ article: "规范/页.md", zone: "rules", sourceFile: "config/CLAUDE.md", section: "规则" }] } }));
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver, undefined, undefined, sync);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const post = (action: string, body: unknown) => app.request(`http://localhost/knowledge/${action}`, { method: "POST", headers, body: JSON.stringify(body) });
   assert.equal((await app.request("http://localhost/knowledge/sync/routes")).status, 401);
@@ -57,6 +59,7 @@ test("章节追加真实 HTTP 授权读取、唯一章节、完整预览、显�
   const item = await saveProjectTextContent(project, { title: "合成踩坑", text: "新经验" });
   const saver = new KnowledgeSaveService(library, async () => ({ path: project }), Date.now, new KnowledgeCurrentCapture(appData, echo));
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const getSections = (captureType: string, targetPath: string, extra = "") => app.request(`http://localhost/knowledge/save/sections?captureType=${captureType}&targetPath=${encodeURIComponent(targetPath)}${extra}`, { headers });
   assert.equal((await app.request("http://localhost/knowledge/save/sections?captureType=pitfall&targetPath=项目/样本/踩坑记录.md")).status, 401);
@@ -85,6 +88,7 @@ test("current 实际HTTP沿原保存路由：鉴权、严格字段、预览零�
   const item = await saveProjectTextContent(project, { title: "current HTTP fixture", text: "新状态\n下一步" });
   const saver = new KnowledgeSaveService(library, async () => ({ path: project }), Date.now, new KnowledgeCurrentCapture(appData, echo));
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  withLocalHttp(app, 1234);
   const headers: Record<string, string> = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const request = (action: string, body: unknown, h = headers) => app.request(`http://localhost:1234/knowledge/save/${action}`, { method: "POST", headers: h, body: JSON.stringify(body) });
   const input = { projectId: "fixture", contentId: item.id, targetPath: "allowed/page.md", operation: "replace_zone" };
@@ -108,6 +112,7 @@ test("资料收件路由沿本机会话鉴权、严格引用字段与显式保�
     return { id: "run-1", method };
   }])) as unknown as KnowledgeIntakeService;
   const app = createKnowledgeRouter(new KnowledgeLibrary(path.join(base, "app")), { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, undefined, undefined, intake);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const request = (action: string, input: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/intake/${action}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(input) });
   const snapshot = { projectId: "p", sourceText: "用户资料", sourceUrl: null, intent: "本地草稿", requestFeishuSuggestion: false, referencePaths: [] };
@@ -136,7 +141,8 @@ test("沉淀API鉴权、字段限制与真实隔离逐条确认/结果重开", a
   await fs.mkdir(path.join(root,"notes"),{recursive:true});await fs.mkdir(project);await fs.writeFile(path.join(root,"notes/inbox.md"),"- [x] 实际条目\n测试资料\n- [ ] 不选\n不应注入\n");
   const library=new KnowledgeLibrary(path.join(base,"app"));await library.register({root,allowedDirectories:["notes"],readonly:true,enabled:true});const resolver=async()=>({path:project});const saver=new KnowledgeSaveService(library,resolver);
   let text="";const ingest=new KnowledgeIngestService(library,saver,resolver,{startPreparation:async()=>({thread:{id:"t"} as CodexThread,link:{threadId:"t",cwd:project,createdAt:"fixture"} as ConversationLink}),readFinalMessage:async()=>({threadId:"t",turnId:"turn",itemId:"final",text})});
-  const app=createKnowledgeRouter(library,{port:1234,sessionToken:"fixture"},undefined,undefined,undefined,saver,ingest);const headers={cookie:"tuyan_session_1234=fixture","content-type":"application/json"};
+  const app=createKnowledgeRouter(library,{port:1234,sessionToken:"fixture"},undefined,undefined,undefined,saver,ingest);
+  withLocalHttp(app, 1234);const headers={cookie:"tuyan_session_1234=fixture","content-type":"application/json"};
   const request=(action:string,body:unknown,extra={},suffix="")=>app.request(`http://localhost/knowledge/ingest/${action}${suffix}`,{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)});
   assert.equal((await app.request("http://localhost/knowledge/ingest/snapshot",{method:"POST",body:"{}"})).status,401);assert.equal((await request("snapshot",{}, {origin:"https://other.test"})).status,403);
   const input={projectId:"p",inboxPath:"notes/inbox.md",referencePaths:[]};assert.equal((await request("snapshot",input,{},"?root=/other")).status,400);assert.equal((await request("snapshot",{...input,text:"伪造"})).status,400);
@@ -166,6 +172,7 @@ test("MOC API 本机会话防护、真实源校验及独立预览确认", async 
   const source = "# 已有真实知识页\n"; await fs.writeFile(path.join(root, "项目/样本/页.md"), source); await fs.writeFile(path.join(root, "项目/样本/MOC.md"), "# 导航\n");
   const saver = new KnowledgeSaveService(library, async () => { throw new Error("MOC 不读会话草稿"); });
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const input = { sourcePath: "项目/样本/页.md", expectedSourceSha: createHash("sha256").update(source).digest("hex"), mocPath: "项目/样本/MOC.md" };
   const req = (operation: string, body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/moc/${operation}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
@@ -190,6 +197,7 @@ test("新页保存API鉴权、来源与字段限制；预览零目标写入、�
   const item = await saveProjectTextContent(project, { title: "API合成草稿", text: "# 合成正文\nAPI_READBACK_END" });
   const saver = new KnowledgeSaveService(library, async () => ({ path: project }));
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, undefined, saver);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const input = { projectId: "fixture", contentId: item.id, targetPath: "项目/样本/API页.md", operation: "create_only" };
   const req = (operation: string, body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/save/${operation}${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
@@ -225,6 +233,7 @@ test("知识库API复用cookie鉴权，跨来源拒绝，真实tmp注册/搜索/
   const root = path.join(temp, "vault"); await fs.mkdir(path.join(root, "方案"), { recursive: true });
   await fs.writeFile(path.join(root, "方案", "例.md"), "# 正文\n知识样本");
   const app = new Hono(); app.route("/api", createKnowledgeRouter(new KnowledgeLibrary(path.join(temp, "appData")), { port: 1234, sessionToken: "sample-session" }));
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=sample-session", "content-type": "application/json" };
   const req = (route: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/knowledge/${route}`, { method, headers: { ...headers, ...extra }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   assert.equal((await app.request("http://localhost/api/knowledge/status")).status, 401);
@@ -248,6 +257,7 @@ test("只读巡检仅显式 POST、继承本地鉴权，拒绝自定义范围，
   const library = new KnowledgeLibrary(path.join(temp, "app")); let calls = 0; let failure: Error | undefined;
   const lint = { run: async () => { calls++; if (failure) throw failure; return { scope: ["允许"], documentsRead: 2, truncated: true }; } } as unknown as KnowledgeLintService;
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, undefined, undefined, lint);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const req = (body: unknown, extra = {}, suffix = "") => app.request(`http://localhost/knowledge/lint${suffix}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
   assert.equal((await app.request("http://localhost/knowledge/lint", { method: "POST", body: "{}" })).status, 401);
@@ -269,6 +279,7 @@ test("新库接口分开预览和创建、严格字段与鉴权、冲突和部�
     create: async (input: unknown) => { calls.push(["create", input]); if (failure) throw failure; return { target: "/fixture/new", createdDirectories: [], createdFiles: ["README.md"] }; }
   } as unknown as KnowledgeInitializer;
   const app = createKnowledgeRouter(new KnowledgeLibrary(path.join(temp, "app")), { port: 1234, sessionToken: "fixture" }, new KnowledgeWorkflowRules(path.join(temp, "skills")), initializer);
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const req = (operation: string, body: unknown, extra = {}) => app.request(`http://localhost/knowledge/initialize/${operation}`, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(body) });
   const planInput = { parentDirectory: "/fixture", name: "new" }; const createInput = { ...planInput, expectedPreviewHash: "a".repeat(64) };
@@ -296,6 +307,7 @@ test("真实新库API在隔离目录先零写入预览再创建，清单匹配�
   await fs.writeFile(sourcePath, source);
   const library = new KnowledgeLibrary(path.join(parentDirectory, "app"));
   const app = createKnowledgeRouter(library, { port: 1234, sessionToken: "fixture" }, new KnowledgeWorkflowRules(path.join(parentDirectory, "skills")), new KnowledgeInitializer(sourcePath));
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture", "content-type": "application/json" };
   const input = { parentDirectory, name: "隔离基础库" };
   const req = (operation: string, body: unknown) => app.request(`http://localhost/knowledge/initialize/${operation}`, { method: "POST", headers, body: JSON.stringify(body) });
@@ -321,6 +333,7 @@ test("规则来源接口鉴权、固定id懒读、缺失逐项展示，知识库
   const skillRoot = path.join(temp, "skills"); const source = path.join(skillRoot, "obsidian-capture", "SKILL.md");
   await fs.mkdir(path.dirname(source), { recursive: true }); await fs.writeFile(source, "---\nname: fixture\n---\n仅隔离规则正文");
   const app = createKnowledgeRouter(new KnowledgeLibrary(path.join(temp, "appData")), { port: 1234, sessionToken: "fixture" }, new KnowledgeWorkflowRules(skillRoot));
+  withLocalHttp(app, 1234);
   const headers = { cookie: "tuyan_session_1234=fixture" };
   const req = (route: string, extra = {}) => app.request(`http://localhost/knowledge/${route}`, { headers: { ...headers, ...extra } });
   assert.equal((await app.request("http://localhost/knowledge/workflow-rules")).status, 401);

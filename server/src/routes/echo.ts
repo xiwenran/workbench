@@ -8,8 +8,8 @@ import type { KnowledgeCurrentReader } from "../../../packages/core/src/knowledg
 
 export function createEchoRouter(manager: EchoRulePackageManager, options: LocalSessionOptions, runtime = new EchoRuntimeStatusService(), hooks?: Pick<EchoHookPackageManager, "status" | "importFixedBundle" | "setEnabled"> & Partial<Pick<EchoHookPackageManager, "importWorkflowBundle" | "checkSource">>, targets?: { library: KnowledgeLibrary; reader: KnowledgeCurrentReader }) {
   const app = new Hono();
-  app.use("*", localSessionGuard(options));
-  app.use("*", async (c, next) => {
+  app.use("/echo/*", localSessionGuard(options));
+  app.use("/echo/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     await next();
   });

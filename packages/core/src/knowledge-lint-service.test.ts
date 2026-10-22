@@ -92,7 +92,7 @@ test("真实子进程 Python 缺失、解析失败、非法 JSON 与 timeout 不
   await assert.rejects(runLintPython({ ...payload, sources: { ...sources, "fm_compat.py": "import time\ntime.sleep(30)" } }), /巡检超时/);
 });
 
-test("巡检切换到同路径 B 库明确中止，校验后切换仍只读起始 A 库", async () => {
+test("巡检切换到同路径 B 库明确中止，读取期间切换不交出正文", async () => {
   const { temp, library } = await fixture();
   const original = (await library.status()).connection!;
   const other = { ...original, root: path.join(temp, "other") };
@@ -119,7 +119,7 @@ test("巡检切换到同路径 B 库明确中止，校验后切换仍只读起�
   };
   await assert.rejects(new KnowledgeLintService(library, { runner }).run(), changed);
   assert.doesNotMatch(observed, /B 库独有内容/);
-  assert.match(observed, /甲的内容|TODO 处理/);
+  assert.equal(observed, "");
   assert.equal(runnerCalled, false);
   // 普通读取仍按当前连接访问 B 库。
   assert.equal((await read("公开/甲.md")).content, "B 库独有内容");

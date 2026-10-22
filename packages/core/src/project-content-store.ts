@@ -49,14 +49,15 @@ async function safeExistingFile(projectPath: string, candidate: string): Promise
   }
 }
 
-async function readStatus(projectPath: string): Promise<Record<string, ProjectContentStatus>> {
+async function readStatus(projectPath: string, strict = false): Promise<Record<string, ProjectContentStatus>> {
   try {
     const statusPath = path.join(projectPath, "content", "status.json");
     if (!(await safeExistingFile(projectPath, statusPath))) return {};
     const parsed: unknown = JSON.parse(await fs.readFile(statusPath, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("确认记录格式错误");
     return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value === "confirmed"));
-  } catch {
+  } catch (error) {
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("确认记录损坏，已保留原文件，请先恢复后重试");
     return {};
   }
 }
@@ -284,8 +285,23 @@ export async function saveProjectIntakeDraft(projectPath: string, input: { id: s
   return { id: input.id, title: input.title, kind: "text", status: meta.status, path: filePath, tool: "创作会话", timestamp: meta.createdAt, source: meta.source };
 }
 
+const confirmationWrites = new Map<string, Promise<ProjectContentItem>>();
 export async function confirmProjectContent(projectPath: string, contentId: string): Promise<ProjectContentItem> {
   const root = await fs.realpath(projectPath);
+  const previous = confirmationWrites.get(root) ?? Promise.resolve();
+  const write = previous.catch(() => undefined).then(() => confirmContent(root, contentId));
+  confirmationWrites.set(root, write);
+  try { return await write; }
+  finally { if (confirmationWrites.get(root) === write) confirmationWrites.delete(root); }
+}
+
+async function writeConfirmation(file: string, value: unknown): Promise<void> {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify(value, null, 2), { flag: "wx", mode: 0o600 });
+  await fs.rename(temporary, file);
+}
+
+async function confirmContent(root: string, contentId: string): Promise<ProjectContentItem> {
   const item = (await listProjectContents(root)).find((candidate) => candidate.id === contentId);
   if (!item) throw new Error("内容不存在或不属于当前项目");
   if (item.status === "confirmed") return item;
@@ -294,16 +310,16 @@ export async function confirmProjectContent(projectPath: string, contentId: stri
     if (!(await safeExistingFile(root, metaPath))) throw new Error("内容元数据不可写入");
     const meta = JSON.parse(await fs.readFile(metaPath, "utf8")) as SavedMetadata;
     if (meta.id !== contentId) throw new Error("内容元数据不匹配");
-    await fs.writeFile(metaPath, JSON.stringify({ ...meta, status: "confirmed" }, null, 2), "utf8");
+    await writeConfirmation(metaPath, { ...meta, status: "confirmed" });
   } else {
     const statusPath = path.join(root, "content", "status.json");
     const dir = path.dirname(statusPath);
     if (await fs.lstat(dir).then((stat) => stat.isSymbolicLink()).catch(() => false)) throw new Error("内容目录不能是符号链接");
     if (await fs.lstat(statusPath).then((stat) => stat.isSymbolicLink()).catch(() => false)) throw new Error("状态文件不能是符号链接");
-    const status = await readStatus(root);
+    const status = await readStatus(root, true);
     status[contentId] = "confirmed";
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(statusPath, JSON.stringify(status, null, 2), "utf8");
+    await writeConfirmation(statusPath, status);
   }
   return { ...item, status: "confirmed" };
 }

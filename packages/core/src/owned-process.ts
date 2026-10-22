@@ -1,7 +1,17 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
+const stopping = new WeakMap<ChildProcess, Promise<void>>();
+
 /** 只终止本服务启动的进程组；Windows 按精确 PID 终止进程树。 */
-export async function stopOwnedProcess(child: ChildProcess): Promise<void> {
+export function stopOwnedProcess(child: ChildProcess): Promise<void> {
+  const pending = stopping.get(child);
+  if (pending) return pending;
+  const stop = stopProcessTree(child);
+  stopping.set(child, stop);
+  return stop;
+}
+
+async function stopProcessTree(child: ChildProcess): Promise<void> {
   if (!child.pid) return;
   const pid = child.pid;
   if (process.platform === "win32") {

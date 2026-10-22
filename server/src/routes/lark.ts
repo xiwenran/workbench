@@ -4,8 +4,8 @@ import { localSessionGuard, type LocalSessionOptions } from "../local-session.js
 
 export function createLarkRouter(service: LarkConnectionService, options: LocalSessionOptions) {
   const app = new Hono();
-  app.use("*", localSessionGuard(options));
-  app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+  app.use("/lark/*", localSessionGuard(options));
+  app.use("/lark/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   const checked = (handler: (c: Context) => Promise<Response>) => async (c: Context) => {
     try { return await handler(c); }
     catch (error) { if (error instanceof LarkConnectionError) return c.json({ error: error.message, code: error.code }, error.status); return c.json({ error: "飞书本地服务操作失败", code: "LARK_STORAGE_ERROR" }, 500); }

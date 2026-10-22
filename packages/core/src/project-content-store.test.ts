@@ -6,6 +6,22 @@ import path from "node:path";
 import { confirmProjectContent, getProjectContent, listProjectContents, listProjectKnowledgeIngest, listProjectKnowledgeIntake, saveProjectTextContent, saveProjectIntakeDraft, trashSavedProjectContent } from "./project-content-store.js";
 import { createHash, randomUUID } from "node:crypto";
 
+test("同项目并发确认保留每条状态，损坏记录拒绝覆盖", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "content-confirm-"));
+  await fs.mkdir(path.join(root, "content"));
+  await fs.mkdir(path.join(root, "text-tools", "format"), { recursive: true });
+  await fs.writeFile(path.join(root, "content", "normalized.md"), "当前正文");
+  await fs.writeFile(path.join(root, "text-tools", "format", "one.md"), "文字成品");
+  const items = await listProjectContents(root);
+  assert.equal(items.length, 2);
+  await Promise.all(items.map(item => confirmProjectContent(root, item.id)));
+  assert.ok((await listProjectContents(root)).every(item => item.status === "confirmed"));
+  const statusPath = path.join(root, "content", "status.json");
+  await fs.writeFile(statusPath, "{");
+  await assert.rejects(confirmProjectContent(root, items[0]!.id), /确认记录损坏/);
+  assert.equal(await fs.readFile(statusPath, "utf8"), "{");
+});
+
 test("公共项目保存拒绝伪造hostSyncContext，只有内部草稿保存可保留已核验宿主小引用", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "knowledge-capture-handoff-20261013-store-")));
   const hostSyncContext = { routeId: "fixed", sourceFileSha256: "a".repeat(64), mapFingerprint: "b".repeat(64), targetZoneSha256: "c".repeat(64) };

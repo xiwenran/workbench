@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
@@ -34,11 +35,13 @@ test("本机HTTP目标检查传宿主授权与原CLI，合法交集返回摘要�
     assert.equal(targets?.library, library); assert.equal(targets?.reader, reader);
     return { ...matrix, targetCheck: await checkEchoKnowledgeTargets(matrix, targets!.library, targets!.reader, async () => matrix) };
   };
-  const app = new Hono(); app.route("/api", createEchoRouter(manager, { port: 0, sessionToken: "session" }, undefined, undefined, { library, reader }));
+  const authorization = { port: 0, sessionToken: "session" };
+  const app = new Hono(); app.route("/api", createEchoRouter(manager, authorization, undefined, undefined, { library, reader }));
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
   try {
     if (!server.listening) await new Promise<void>(resolve => server.once("listening", resolve));
     const address = server.address(); assert.ok(address && typeof address !== "string");
+    authorization.port = address.port;
     const url = `http://127.0.0.1:${address.port}/api/echo/check-matrix`;
     const request = (body: unknown = {}, headers: Record<string, string> = { "x-tuyan-session": "session", "content-type": "application/json" }) => fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
     assert.equal((await request({}, {})).status, 401);
@@ -65,6 +68,7 @@ test("正式检查导入与启停只接受固定请求，沿用授权且真实�
     setEnabled: async (enabled: boolean) => { ++calls; return state = { ...state, enabled }; }
   };
   const app = new Hono(); app.route("/api", createEchoRouter(rules, { port: 1234, sessionToken: "session" }, undefined, hooks));
+  withLocalHttp(app, 1234);
   const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
   const req = (action: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/echo/hooks/${action}`, { method, headers: { ...headers, ...extra }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   assert.equal((await app.request("http://localhost/api/echo/hooks/status")).status, 401);
@@ -82,6 +86,7 @@ test("正式检查导入与启停只接受固定请求，沿用授权且真实�
   fail = true;
   const broken = await req("status"); assert.equal(broken.status, 409); assert.match((await broken.json()).error, /外部改动/);
   const legacy = new Hono(); legacy.route("/api", createEchoRouter(rules, { port: 1234, sessionToken: "session" }));
+  withLocalHttp(legacy, 1234);
   assert.equal((await legacy.request("http://localhost/api/echo/hooks/import", { method: "POST", headers, body: "{}" })).status, 503);
 });
 
@@ -89,6 +94,7 @@ test("Echo API沿session和origin gate，只显式读取固定来源，错误不
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-router-"));
   const manager = new EchoRulePackageManager(path.join(root, "appData"), path.join(root, "home"));
   const app = new Hono(); app.route("/api", createEchoRouter(manager, { port: 1234, sessionToken: "session" }));
+  withLocalHttp(app, 1234);
   const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
   const req = (route: string, method = "GET", body?: unknown, extra = {}) => app.request(`http://localhost/api/echo/${route}`, { method, headers: { ...headers, ...extra }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   assert.equal((await app.request("http://localhost/api/echo/status")).status, 401);
@@ -107,7 +113,7 @@ test("Echo API沿session和origin gate，只显式读取固定来源，错误不
   assert.equal(selected.scope, "codex-rules");
   assert.equal((await req("enabled", "PUT", { enabled: true })).status, 200);
   const bound = (await manager.instructionsForNew())!;
-  assert.equal(bound.binding.adapterVersion, 2); assert.match(bound.developerInstructions, /\n桌面\n/);
+  assert.equal(bound.binding.adapterVersion, 3); assert.match(bound.developerInstructions, /\n桌面\n/);
   const pack = await req(`package/${selected.snapshot.sha256}`); assert.equal(pack.status, 200); assert.match((await pack.json()).content, /桌面/);
   const check = await req("check-source", "POST", {}); assert.equal(check.status, 200); assert.equal((await check.json()).changed, false);
   assert.equal((await req("package/not-a-sha")).status, 400);
@@ -119,6 +125,7 @@ test("执行检查路由沿用 session/origin，仅 cwd 输入，空结果与不
   let calls = 0;
   const runtime = new EchoRuntimeStatusService({ async request<T>() { ++calls; return { data: [{ cwd, hooks: [], errors: [], warnings: ["尚未配置"] }] } as T; } });
   const app = new Hono(); app.route("/api", createEchoRouter(manager, { port: 1234, sessionToken: "session" }, runtime));
+  withLocalHttp(app, 1234);
   const headers = { "x-tuyan-session": "session", "content-type": "application/json" };
   const url = "http://localhost/api/echo/runtime-status";
   assert.equal((await app.request(url, { method: "POST", body: JSON.stringify({ cwd }) })).status, 401);
@@ -128,6 +135,7 @@ test("执行检查路由沿用 session/origin，仅 cwd 输入，空结果与不
   const response = await app.request(url, { method: "POST", headers, body: JSON.stringify({ cwd }) });
   assert.equal(response.status, 200); assert.deepEqual(await response.json(), { cwd, hooks: [], errors: [], warnings: ["尚未配置"] }); assert.equal(calls, 1);
   const old = new Hono(); old.route("/api", createEchoRouter(manager, { port: 1234, sessionToken: "session" }));
+  withLocalHttp(old, 1234);
   const unsupported = await old.request(url, { method: "POST", headers, body: JSON.stringify({ cwd }) });
   assert.equal(unsupported.status, 503); assert.equal((await unsupported.json()).code, "MANAGED_CODEX_REQUIRED");
 });

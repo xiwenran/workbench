@@ -14,7 +14,8 @@ if (isEntryPoint) {
   process.once("SIGTERM", stop);
   if (process.env["NO_OPEN"] !== "1") {
     const command = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
-    const args = process.platform === "win32" ? ["/c", "start", "", service.origin] : [service.origin];
+    const entry = service.browserEntryUrl();
+    const args = process.platform === "win32" ? ["/c", "start", "", entry] : [entry];
     const browser = spawn(command, args, { detached: true, stdio: "ignore" });
     browser.on("error", (error) => console.error(`打开浏览器失败：${error.message}`));
     browser.unref();

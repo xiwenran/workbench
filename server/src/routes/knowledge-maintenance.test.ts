@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -15,6 +16,7 @@ test("维护API session/origin先拦截且零目标读，拒绝路径/正文注�
   const library = new KnowledgeLibrary(appData); await library.register({ root, allowedDirectories: ["关于我"], enabled: true, readonly: true });
   const profile = new KnowledgeProfileService(library, appData, async () => "fixture"), publication = new KnowledgePublicationService(library, appData); let reads = 0; const snapshot = library.snapshotAppendTarget.bind(library); library.snapshotAppendTarget = async (...args) => { reads++; return snapshot(...args); };
   const app = new Hono().route("/api", createKnowledgeMaintenanceRouter(publication, profile, { port: 8787, sessionToken: "fixture-session" }));
+  withLocalHttp(app, 8787);
   const request = (operation: string, input: unknown, headers: Record<string, string> = {}, query = "") => app.request(`http://localhost:8787/api/knowledge/maintenance/profile/${operation}${query}`, { method: "POST", headers: { "content-type": "application/json", "x-tuyan-session": "fixture-session", ...headers }, body: JSON.stringify(input) });
   assert.equal((await request("inspect", {}, { "x-tuyan-session": "" })).status, 401); assert.equal((await request("inspect", {}, { origin: "https://other.test" })).status, 403); assert.equal((await request("inspect", {}, { "sec-fetch-site": "cross-site" })).status, 403); assert.equal(reads, 0);
   assert.equal((await request("inspect", { root: "/other" })).status, 400); assert.equal((await request("inspect", {}, {}, "?path=other")).status, 400); assert.equal(reads, 0);

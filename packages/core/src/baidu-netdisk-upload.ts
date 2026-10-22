@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ProductWorkspaceError, projectFile, requestObject, requiredText } from "./xiaohongshu-product-workspace.js";
 
 // Official contract verified 2026-10-21:
@@ -19,6 +19,19 @@ export interface BaiduNetdiskUploadOptions {
 export class BaiduNetdiskUploadService {
   private readonly active = new Set<string>();
   constructor(private readonly options: BaiduNetdiskUploadOptions) {}
+  private async readReceipt(file: string): Promise<Receipt | undefined> {
+    try {
+      const stat = await fs.lstat(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 16384) throw new Error();
+      const receipt = JSON.parse(await fs.readFile(file, "utf8")) as Receipt;
+      if (!receipt || !/^[a-f0-9]{64}$/.test(receipt.key) || !["preparing", "submitting", "unknown", "uploaded"].includes(receipt.status) ||
+          typeof receipt.remotePath !== "string" || !Number.isSafeInteger(receipt.size) || receipt.size <= 0 || !/^[a-f0-9]{32}$/.test(receipt.md5)) throw new Error();
+      return receipt;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw new ProductWorkspaceError("上传记录无法读取，请先核对记录。");
+    }
+  }
   private async request(url: URL, body?: URLSearchParams | FormData): Promise<Record<string, any>> {
     try {
       const response = await (this.options.fetch ?? fetch)(url, { method: body ? "POST" : "GET", body, redirect: "error", signal: AbortSignal.timeout(120000), headers: { "User-Agent": "pan.baidu.com" } });
@@ -69,25 +82,44 @@ export class BaiduNetdiskUploadService {
       }
       const md5 = full.digest("hex");
       const key = createHash("sha256").update(JSON.stringify([projectId, source, remotePath, md5])).digest("hex");
-      if (this.active.has(key)) throw new ProductWorkspaceError("该文件正在上传，请等待当前任务。");
-      this.active.add(key);
+      if (this.active.has(remotePath)) throw new ProductWorkspaceError("该网盘目标正在上传，请等待当前任务。");
+      this.active.add(remotePath);
       try {
         const folder = path.join(this.options.appDataDir, "product-workspace", "uploads");
         await fs.mkdir(folder, { recursive: true });
-        const journal = path.join(folder, `${key}.json`);
-        const save = async (receipt: Receipt) => { await fs.writeFile(journal, JSON.stringify(receipt), { mode: 0o600 }); };
-        let previous: Receipt | undefined;
-        try { previous = JSON.parse(await fs.readFile(journal, "utf8")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new ProductWorkspaceError("上传记录无法读取，请先核对记录。"); }
+        const targetKey = createHash("sha256").update(remotePath).digest("hex");
+        const journal = path.join(folder, `target-${targetKey}.json`);
+        const save = async (receipt: Receipt) => {
+          const temporary = `${journal}.${randomUUID()}.tmp`;
+          await fs.writeFile(temporary, JSON.stringify(receipt), { flag: "wx", mode: 0o600 });
+          await fs.rename(temporary, journal);
+        };
+        let previous = await this.readReceipt(journal);
+        if (!previous) {
+          // 承接旧版按来源登记的未知结果；换文件不能绕过原目标的提交状态。
+          const legacy: Receipt[] = [];
+          for (const name of (await fs.readdir(folder)).filter(name => /^[a-f0-9]{64}\.json$/.test(name))) {
+            const receipt = await this.readReceipt(path.join(folder, name));
+            if (receipt?.remotePath === remotePath) legacy.push(receipt);
+          }
+          previous = legacy.find(receipt => ["submitting", "unknown"].includes(receipt.status)) ?? legacy.find(receipt => receipt.status === "uploaded") ?? legacy[0];
+          if (previous) await save(previous);
+        }
         if (previous?.status === "uploaded") {
           const found = await this.findRemote(remotePath, token);
-          if (found && found.path === remotePath && found.size === initial.size && found.fsId === previous.fsId) return previous;
+          if (found && found.path === remotePath && found.size === previous.size && found.fsId === previous.fsId) {
+            if (previous.key !== key) throw new ProductWorkspaceError("目标已有上传文件，请选择新的目录或文件名。");
+            return previous;
+          }
           throw new ProductWorkspaceError("已有上传记录与网盘文件不一致，请先核对。");
         }
         if (previous?.status === "unknown" || previous?.status === "submitting") {
           const found = await this.findRemote(remotePath, token);
-          if (found && found.path === remotePath && found.size === initial.size && found.md5 === md5 && found.fsId && found.fsId !== "undefined") {
-            const receipt: Receipt = { key, status: "uploaded", remotePath, size: initial.size, md5, fsId: found.fsId };
-            await save(receipt); return receipt;
+          if (found && found.path === remotePath && found.size === previous.size && found.md5 === previous.md5 && found.fsId && found.fsId !== "undefined") {
+            const receipt: Receipt = { ...previous, status: "uploaded", fsId: found.fsId };
+            await save(receipt);
+            if (previous.key !== key) throw new ProductWorkspaceError("已确认上次文件存在，请为当前文件选择新的目录或文件名。");
+            return receipt;
           }
           throw new ProductWorkspaceError("上次提交结果未知，未确认到一致文件；请回查网盘，暂不重复上传。", "EXTERNAL_RESULT_UNKNOWN");
         }
@@ -123,7 +155,7 @@ export class BaiduNetdiskUploadService {
           receipt.status = "unknown"; await save(receipt);
           throw new ProductWorkspaceError("创建文件提交结果未知，请回查网盘；本任务不会自动重复提交。", "EXTERNAL_RESULT_UNKNOWN");
         }
-      } finally { this.active.delete(key); }
+      } finally { this.active.delete(remotePath); }
     } finally { await handle.close(); }
   }
 }

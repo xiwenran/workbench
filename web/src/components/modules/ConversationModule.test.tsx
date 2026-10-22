@@ -30,7 +30,7 @@ test("新聊天目录选择保留未发送内容，取消和登记失败不改�
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   const storage = new Map([["tuyan.conversation.panelWidth", "620"]]);
-  Object.defineProperty(window, "localStorage", { value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
+  Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
   Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
   const host = document.createElement("div"); document.body.append(host);
@@ -883,7 +883,7 @@ test('拖入文件夹和图片与粘贴共用附件通道，保留草稿且不�
   Object.defineProperty(window,'location',{configurable:true,value:{protocol:'http:',hostname:'127.0.0.1',port:'5274'}});
   Object.defineProperty(window,'top',{configurable:true,value:window});
   Object.defineProperty(window,'tuyanDesktop',{configurable:true,value:{clipboardFilePath:(file:File)=>'/project/'+file.name,saveClipboardFile:async()=>{throw new Error('已有本机路径，不写副本');}}});
-  const values=new Map<string,string>();Object.defineProperty(window,'localStorage',{value:{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)}});
+  const values=new Map<string,string>();Object.defineProperty(window,'localStorage',{ configurable: true,value:{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)}});
   Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLInputElement:window.HTMLInputElement,HTMLTextAreaElement:window.HTMLTextAreaElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});
   context.mock.method(conversationApi,'preferences',async()=>({pinnedThreads:[],collapsedCwds:[]}));context.mock.method(conversationApi,'savePreferences',async value=>value);
   context.mock.method(conversationApi,'clientState',async()=>({'new:/project':{draft:'保留这段制作要求',attachments:[]}}));context.mock.method(conversationApi,'saveClientState',async()=>({}));

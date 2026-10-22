@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
@@ -13,6 +14,7 @@ import { createBootstrapRouter } from "./bootstrap.js";
 test("integration settings endpoints require same-origin session and reject unsupported/secret patches", async () => {
   const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-route-")) }));
   const app = createIntegrationSettingsRouter(service, { port: 3722, sessionToken: "synthetic-session" });
+  withLocalHttp(app, 3722);
   const headers = { Host: "localhost:3722", "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
   assert.equal((await app.request("http://localhost:3722/settings/integrations/zhifa")).status, 401);
   assert.equal((await app.request("http://localhost:3722/settings/integrations/zhifa", { headers: { ...headers, Origin: "https://other.test" } })).status, 403);
@@ -31,6 +33,7 @@ test("mounted integration routes conceal vault failures and malformed secret req
   const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-errors-")) }), { available: async () => true, has: async () => { throw new Error("synthetic-private-backend-diagnostic"); }, write: async () => { throw new Error("synthetic-private-backend-diagnostic"); } });
   const app = new Hono();
   app.route("/api", createIntegrationSettingsRouter(service, { port: 3722, sessionToken: "synthetic-session" }));
+  withLocalHttp(app, 3722);
   app.onError((error, c) => c.json({ error: error.message }, 500));
   const headers = { Host: "localhost:3722", "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
   const read = await app.request("http://localhost:3722/api/settings/integrations/rongjing", { headers });
@@ -47,6 +50,7 @@ test("unauthenticated legacy settings save preserves integrations while ordinary
   await integration.update("rongjing", { ai: { model: "guarded-original" } });
   const app = new Hono(); app.route("/api", createBootstrapRouter(workbench));
   app.route("/api", createIntegrationSettingsRouter(integration, { port: 3722, sessionToken: "synthetic-session" }));
+  withLocalHttp(app, 3722);
   const preferences = { ...await workbench.loadSettings(), projectRoot: projectsRoot, skillsRepoUrl: "https://example.test/ordinary", integrations: { rongjing: { ai: { model: "legacy-bypass-attempt" } } } };
   const legacy = await app.request("http://localhost:3722/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(preferences) });
   assert.equal(legacy.status, 200);
@@ -62,6 +66,7 @@ test("HTTP settings expose only configured status and provide no runtime credent
   let runtimeReads = 0;
   const service = new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-integration-http-secrets-")) }), { available: async () => true, has: async () => true, write: async () => {}, readRuntime: async () => { runtimeReads++; throw new Error("synthetic-private-runtime"); } });
   const app = createIntegrationSettingsRouter(service, { port: 3722, sessionToken: "synthetic-session" });
+  withLocalHttp(app, 3722);
   const headers = { Host: "localhost:3722", "X-Tuyan-Session": "synthetic-session", "Content-Type": "application/json" };
   const response = await app.request("http://localhost:3722/settings/integrations/zhifa", { headers });
   assert.equal(response.status, 200); const value = await response.json();

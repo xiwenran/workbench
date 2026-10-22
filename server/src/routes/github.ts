@@ -4,8 +4,8 @@ import { localSessionGuard, type LocalSessionOptions } from "../local-session.js
 
 export function createGitHubRouter(service: GitHubRepositoryService, options: LocalSessionOptions) {
   const app = new Hono();
-  app.use("*", localSessionGuard(options));
-  app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+  app.use("/github/*", localSessionGuard(options));
+  app.use("/github/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   const checked = (handler: (c: Context) => Promise<Response>) => async (c: Context) => {
     try { return await handler(c); }
     catch (error) {

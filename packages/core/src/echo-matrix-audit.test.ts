@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../../../server/src/test-http.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -288,6 +289,7 @@ test("实际 Hono 入口执行派单 evaluator，隔离完成回合审计冷重�
   await fs.cp(root, path.join(isolated, "Echo"), { recursive: true });
   const manager = new EchoRulePackageManager(path.join(isolated, "app"), isolated);
   const app = createEchoRouter(manager, { port: 7788, sessionToken: "synthetic-policy-session" });
+  withLocalHttp(app, 7788);
   const request = () => app.request("http://127.0.0.1:7788/echo/check-matrix", { method: "POST", headers: { "x-tuyan-session": "synthetic-policy-session", "content-type": "application/json" }, body: "{}" });
   const response = await request(); assert.equal(response.status, 200);
   const matrix = await response.json() as Awaited<ReturnType<typeof auditEchoMatrix>>;

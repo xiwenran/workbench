@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../test-http.js";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Hono } from 'hono';
@@ -8,7 +9,8 @@ const headers={Host:'127.0.0.1:3722','x-tuyan-session':'synthetic-session','Cont
 function fixture(){
   const calls:string[]=[];
   const service={workspace:async(id:string)=>{calls.push(id);return {notes:[],music:[]};},updateMusic:async()=>{throw new MobileDouyinError('音乐不存在。');},addNote:async()=>{throw new Error('private backend information');}} as unknown as MobileDouyinWorkspaceService;
-  const app=new Hono();app.route('/api',createMobileDouyinRouter(service,{port:3722,sessionToken:'synthetic-session'}));return{app,calls};
+  const app=new Hono();app.route('/api',createMobileDouyinRouter(service,{port:3722,sessionToken:'synthetic-session'}));
+  withLocalHttp(app, 3722);return{app,calls};
 }
 test('手机模块读写都检查本机会话和来源',async()=>{
   const {app,calls}=fixture();

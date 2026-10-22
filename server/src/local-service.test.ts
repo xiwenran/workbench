@@ -54,7 +54,7 @@ test("本地服务随机端口、nonce、持久化与重启停止均在独立临
       headers: { "x-tuyan-session": first.sessionToken, origin: "http://untrusted.example" }
     })).status, 403);
     const created = await fetch(`${first.origin}/api/projects`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "桌面隔离测试" })
+      method: "POST", headers: { "content-type": "application/json", "x-tuyan-session": first.sessionToken }, body: JSON.stringify({ name: "桌面隔离测试" })
     });
     assert.equal(created.status, 201);
     const { project } = await created.json() as { project: { id: string; path: string } };
@@ -64,7 +64,7 @@ test("本地服务随机端口、nonce、持久化与重启停止均在独立临
     // 复用同一端口与数据目录证明监听和 SQLite 资源已释放。
     second = await startLocalService({ ...options, port: first.port });
     assert.notEqual(second.sessionToken, first.sessionToken);
-    assert.equal((await fetch(`${second.origin}/api/projects/${project.id}/artifacts`)).status, 200);
+    assert.equal((await fetch(`${second.origin}/api/projects/${project.id}/artifacts`, { headers: { "x-tuyan-session": second.sessionToken } })).status, 200);
     await second.stop();
     await second.stop();
     await assert.rejects(fetch(`${second.origin}/health`));
@@ -98,7 +98,7 @@ test("managed资源缺失仍提供本地页面和项目API，账户明确不可�
     projectsRoot: path.join(dir, "projects"), port: 0, managedCodex: { resourceRoot: path.join(dir, "absent-resources"), codexHome: path.join(dir, "data", "codex") } });
   try {
     assert.match(await (await fetch(service.origin)).text(), /独立本地页面/);
-    assert.equal((await fetch(`${service.origin}/api/bootstrap`)).status, 200);
+    assert.equal((await fetch(`${service.origin}/api/bootstrap`)).status, 401);
     const headers = { "x-tuyan-session": service.sessionToken };
     assert.deepEqual(await (await fetch(`${service.origin}/api/codex/runtime`, { headers })).json(), { managed: true, available: false });
     assert.equal((await (await fetch(`${service.origin}/api/codex/account/status`, { headers })).json()).state, "unavailable");

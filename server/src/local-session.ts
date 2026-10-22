@@ -2,6 +2,29 @@ import type { MiddlewareHandler } from "hono";
 import { timingSafeEqual } from "node:crypto";
 
 export interface LocalSessionOptions { port: number; sessionToken?: string }
+function originError(request: { header(name: string): string | undefined; url: string }, port: number): string | undefined {
+  const host = request.header("host")?.toLowerCase();
+  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, ...(port === 80 ? ["127.0.0.1", "localhost"] : [])]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !host || !allowedHosts.has(host)) return "请求主机无效";
+  if (request.header("sec-fetch-site") === "cross-site") return "跨来源请求已拒绝";
+  const origin = request.header("origin");
+  if (origin) {
+    try { if (new URL(origin).origin === new URL(request.url).origin) return; } catch { /* 无效来源仍拒绝。 */ }
+    return "跨来源请求已拒绝";
+  }
+}
+
+/** 浏览器首页只接受本机来源；令牌由启动入口交给当前标签页。 */
+export function localBrowserEntry(options: LocalSessionOptions): MiddlewareHandler {
+  return async (c, next) => {
+    const error = originError(c.req, options.port);
+    if (error) return c.json({ error }, 403);
+    if (!options.sessionToken) return c.json({ error: "工作台会话未启用" }, 401);
+    c.header("Cache-Control", "no-store");
+    await next();
+  };
+}
+
 export function localSessionGuard(options: LocalSessionOptions): MiddlewareHandler {
   return async (c, next) => {
     const expected = options.sessionToken;
@@ -12,19 +35,8 @@ export function localSessionGuard(options: LocalSessionOptions): MiddlewareHandl
     const actual = Buffer.from(c.req.header("x-tuyan-session") ?? cookie ?? "");
     const wanted = Buffer.from(expected);
     if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted)) return c.json({ error: "工作台会话未授权" }, 401);
-    // The port comes from the server's bound address, never request or proxy headers.
-    const port = options.port;
-    const host = c.req.header("host")?.toLowerCase();
-    const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`,
-      ...(port === 80 ? ["127.0.0.1", "localhost"] : [])]);
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || !host || !allowedHosts.has(host)) return c.json({ error: "请求主机无效" }, 403);
-    if (c.req.header("sec-fetch-site") === "cross-site") return c.json({ error: "跨来源请求已拒绝" }, 403);
-    const origin = c.req.header("origin");
-    if (origin) {
-      let same = false;
-      try { same = new URL(origin).origin === new URL(c.req.url).origin; } catch { /* malformed origin */ }
-      if (!same) return c.json({ error: "跨来源请求已拒绝" }, 403);
-    }
+    const error = originError(c.req, options.port);
+    if (error) return c.json({ error }, 403);
     await next();
   };
 }

@@ -4,8 +4,8 @@ import { localSessionGuard, type LocalSessionOptions } from "../local-session.js
 
 export function createWechatRouter(service: WechatService, options: LocalSessionOptions) {
   const app = new Hono();
-  app.use("*", localSessionGuard(options));
-  app.use("*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+  app.use("/wechat/*", localSessionGuard(options));
+  app.use("/wechat/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   app.get("/wechat/status", c => c.json(service.status()));
   for (const action of ["refresh", "login", "login-poll", "disconnect", "connect", "cancel-pending"] as const) {
     app.post(`/wechat/${action}`, async c => {

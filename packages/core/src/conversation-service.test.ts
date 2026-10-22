@@ -1,3 +1,4 @@
+import { withLocalHttp } from "../../../server/src/test-http.js";
 import assert from "node:assert/strict";
 import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -237,6 +238,7 @@ test("维护会话链：真实RPC→成功最终稿→真实服务全预览→�
   await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity), /仍在生成/);
   await f.finish();
   const router = createConversationsRouter(f.service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(router, 3722);
   const url = `http://localhost:3722/conversations/thread-1/maintenance-suggestion?${new URLSearchParams(f.identity)}`;
   assert.equal((await router.request(url)).status, 401);
   const response = await router.request(url, { headers: { "X-Tuyan-Session": "fixture-token" } }); assert.equal(response.status, 200);
@@ -369,6 +371,7 @@ test("capture AI结构化建议：新会话工具、真实动态请求与成功�
   f.fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: "turn-2", status: "completed" } } });
   await new Promise(resolve => setTimeout(resolve, 20));
   const app = createConversationsRouter(f.service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
   const url = `http://localhost:3722/conversations/thread-1/capture-suggestion?${new URLSearchParams(identity)}`;
   assert.equal((await app.request(url)).status, 401);
   const response = await app.request(url, { headers: { "X-Tuyan-Session": "fixture-token" } }); assert.equal(response.status, 200);
@@ -452,6 +455,7 @@ test("capture plan 路由严格绑定完成稿、原 CLI 来源与候选，确�
   (f.options as ConversationServiceOptions).knowledgeCapturePlan = new KnowledgeCapturePlan(f.appData, f.options.knowledgeLibrary!);
   const service = f.makeService();
   const app = createConversationsRouter(service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
   const input = { projectId: "target", turnId: f.input.turnId, itemId: f.input.itemId, expectedTextSha256: f.input.expectedTextSha256, recordType: "operation", title: "合成记录", candidatePaths: ["allowed/sample.md"] };
   const request = (body: unknown, token = true) => app.request("http://localhost:3722/conversations/thread-1/capture-plan", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "X-Tuyan-Session": "fixture-token" } : {}) }, body: JSON.stringify(body) });
   assert.equal((await request(input, false)).status, 401);
@@ -477,6 +481,7 @@ test("capture 项目草稿：原生读取 fixture 全文、独立 cwd、跨服�
   const f = await captureDraftFixture();
   assert.notEqual(f.cwd, f.projectPath);
   const app = createConversationsRouter(f.service, f.workbench, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
   const url = "http://localhost:3722/conversations/thread-1/capture-draft";
   const headers: Record<string, string> = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
   const request = (body: unknown, customHeaders = headers) => app.request(url, { method: "POST", headers: customHeaders, body: JSON.stringify(body) });
@@ -783,6 +788,7 @@ class FakeClient extends EventEmitter {
         turns: this.pageTurns ?? [{ id: "turn-1", status: this.status }] } } as T;
     }
     if (method === "thread/turns/list") {
+      if (!this.pageTurns) return { data: [{ id: "turn-1", status: this.status, items: [] }], nextCursor: null } as T;
       const all = this.pageTurns ?? [];
       return { data: params.cursor ? all.slice(0, 1) : all.slice(1).reverse(), nextCursor: params.cursor ? null : "older" } as T;
     }
@@ -1088,7 +1094,7 @@ test("只读准备绑定持久化、精确原生来源与完整规则；同ID并
   const starts = f.fake.calls.filter(call => call.method === "thread/start"); assert.equal(starts.length, 1);
   assert.equal(starts[0].params.sandbox, "read-only"); assert.equal(starts[0].params.approvalPolicy, "never");
   assert.deepEqual(starts[0].params.environments, []);
-  assert.deepEqual((starts[0].params.dynamicTools as { name: string }[]).map(tool => tool.name), ["knowledge_list", "knowledge_search", "knowledge_read"]);
+  assert.deepEqual((starts[0].params.dynamicTools as { name: string }[]).map(tool => tool.name), ["knowledge_list", "knowledge_search", "knowledge_read", "suggest_capture_record"]);
   const config = starts[0].params.config as Record<string, unknown>;
   assert.equal(config["features.image_generation"], false); assert.equal(config['mcp_servers."fixture".enabled'], false);
   assert.equal(config['plugins."example@market".enabled'], false);
@@ -1266,9 +1272,10 @@ test("准备首发前幂等与页面仅读真实元信息；resume排除历史�
   assert.equal(f.fake.calls.some(call => call.method === "thread/turns/list"), false);
   await f.service.startTurn(created.thread.id, { text: "首发" });
   assert.equal(f.fake.calls.some(call => call.method === "thread/resume"), false);
-  f.fake.includeTurnsFailure = false; f.fake.resumeFailure = false;
+  f.fake.includeTurnsFailure = false; f.fake.resumeFailure = false; f.fake.paginationFailure = false;
   await f.service.startTurn(created.thread.id, { text: "次轮" });
   assert.equal(f.fake.calls.find(call => call.method === "thread/resume")!.params.excludeTurns, true);
+  f.fake.paginationFailure = true;
   await assert.rejects(f.service.readPage(created.thread.id), /list_turns is not supported yet/);
   const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options);
   await assert.rejects(cold.readPage(created.thread.id), /list_turns is not supported yet/);
@@ -1530,7 +1537,7 @@ test("完整 Echo 新建与冷续接保留机制条文和版本范围", async ()
   const options = { echoRulePackages: manager };
   const service = new ConversationService(path.join(root, "appData"), client as unknown as CodexConversationClient, undefined, options);
   const result = await service.start({ cwd: root });
-  assert.equal(result.link.echo?.adapterVersion, 2); assert.equal(result.link.echo?.scope, "codex-rules");
+  assert.equal(result.link.echo?.adapterVersion, 3); assert.equal(result.link.echo?.scope, "codex-rules");
   const instructions = client.calls.findLast(call => call.method === "thread/start")!.params.developerInstructions;
   assert.match(String(instructions), /\n桌面规则/);
   await fs.appendFile(source, "新机制\n"); await manager.readSource("codex-rules");
@@ -1871,6 +1878,7 @@ test("本连接首轮停止使用 turn/start 返回的精确 turnId，未知回�
   assert.deepEqual(fake.calls.map((call) => call.method), ["thread/start", "turn/start", "turn/interrupt"]);
   assert.deepEqual(fake.calls.at(-1)?.params, { threadId: "thread-1", turnId: "turn-2" });
 
+  fake.emit("event", { method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-2", status: "interrupted" } } });
   await assert.rejects(service.interrupt("thread-1"), /not materialized yet/);
   assert.equal(fake.calls.at(-1)?.method, "thread/read");
 
@@ -1895,7 +1903,7 @@ test("复用原生 thread 前检查运行状态，且不会覆盖该 thread 的�
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   fake.status = "inProgress";
   await assert.rejects(service.startTurn("thread-1", { text: "你好" }), /进行中的回合/);
-  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read"]);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "thread/turns/list"]);
 
   fake.status = "completed";
   fake.runtimeStatus = "active";
@@ -1903,21 +1911,21 @@ test("复用原生 thread 前检查运行状态，且不会覆盖该 thread 的�
   fake.runtimeStatus = "idle";
   const result = await service.startTurn("thread-1", { text: "继续", skillPaths: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] });
   assert.equal(result.turnId, "turn-2");
-  assert.deepEqual(fake.calls.slice(1).map((call) => call.method), ["thread/read", "thread/read", "skills/list", "thread/resume", "turn/start"]);
+  assert.deepEqual(fake.calls.slice(2).map((call) => call.method), ["thread/read", "thread/turns/list", "thread/read", "thread/turns/list", "skills/list", "thread/resume", "turn/start"]);
   const sent = fake.calls.at(-1)!.params;
   assert.equal(sent.threadId, "thread-1");
   assert.equal("model" in sent, false);
   assert.deepEqual(sent.input, [{ type: "text", text: "继续" }, { type: "skill", name: "demo", path: "/tmp/demo/SKILL.md" }]);
   fake.runtimeStatus = "active";
   await assert.rejects(service.startTurn("thread-1", { text: "又一条" }), /无法确认.*空闲/);
-  assert.equal(fake.calls.at(-1)?.method, "thread/read");
+  assert.equal(fake.calls.at(-1)?.method, "thread/turns/list");
 });
 
 test("拒绝未经当前 cwd skills/list 返回的裸 Skill 路径", async () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await assert.rejects(service.startTurn("thread-1", { text: "用技能", skillPaths: [{ name: "demo", path: "/elsewhere/SKILL.md" }] }), /不属于此会话/);
-  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "skills/list"]);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "thread/turns/list", "skills/list"]);
 });
 
 test("说明相同的第二来源以原始名称和路径发送 turn/start，身份元数据不替代授权", async () => {
@@ -2090,7 +2098,7 @@ test("同一 thread 的 read/resume/start 串行执行", async () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
   await Promise.all([service.startTurn("thread-1", { text: "第一条" }), service.startTurn("thread-1", { text: "第二条" })]);
-  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "thread/resume", "turn/start", "thread/read", "turn/start"]);
+  assert.deepEqual(fake.calls.map((call) => call.method), ["thread/read", "thread/turns/list", "thread/resume", "turn/start", "thread/read", "thread/turns/list", "turn/start"]);
 });
 
 async function knowledgeConversationFixture() {
@@ -2144,7 +2152,7 @@ test("普通工程新聊天按知识库真实状态注入三个严格工具，�
 test("已存在会话续接不补动态工具，启用知识库仍只使用固定原生resume和turn协议", async () => {
   const f = await knowledgeConversationFixture(); await f.library.register(f.connection);
   await f.service.startTurn("existing-thread", { text: "继续" });
-  assert.deepEqual(f.fake.calls.map((call) => call.method), ["thread/read", "thread/resume", "turn/start"]);
+  assert.deepEqual(f.fake.calls.map((call) => call.method), ["thread/read", "thread/turns/list", "thread/resume", "turn/start"]);
   for (const call of f.fake.calls) assert.equal(call.params.dynamicTools, undefined);
 });
 
