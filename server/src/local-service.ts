@@ -72,6 +72,8 @@ import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integrati
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
+import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
+import { createOperationsFeedbackRouter } from "./routes/operations-feedback.js";
 
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 export interface LocalServiceOptions {
@@ -376,6 +378,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
+  api.route("/", createOperationsFeedbackRouter(new OperationsFeedbackService({ projectPath: async id => (await svc.getProject(id)).path }), authorization));
   api.route("/", createSkillsRouter(svc));
   api.route("/", createXiaohongshuProductsRouter(productWorkspace, authorization));
   api.route('/',createMobileDouyinRouter(mobileDouyin,authorization));

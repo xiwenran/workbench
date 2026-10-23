@@ -6,8 +6,9 @@ import type { NativePlatform } from '@core/social-research/native.js';
 import { socialResearchApi, type ResearchJobSummary } from '../../lib/social-research-api.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { ConversationModule } from './ConversationModule.js';
+import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
 
-const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '批量下载' }] as const;
+const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '批量下载' }, { id: 'feedback', label: '我的数据' }] as const;
 const statusLabels: Record<ResearchJob['status'], string> = {
   running: '采集中', complete: '已保存', partial: '已保存部分内容', blocked: '本次未取得内容', failed: '未完成', unknown: '状态待确认'
 };
@@ -199,7 +200,7 @@ export function SocialResearchModule({ active, projects, projectId, bootstrap, w
       {error && <p className="research-error" role="alert">{error}</p>}
       {notice && <p className="research-notice" role="status">{notice}</p>}
       {!projectId && <p className="research-notice">请在设置中添加项目文件夹。</p>}
-      <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : ''}`}>
+      {page === 'feedback' ? projectId && <OperationsFeedbackPanel key={projectId} projectId={projectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : ''}`}>
         {page === 'history' ? <div className="research-history" aria-label="最近采集记录">
           <p className="research-muted">选择采集记录，查看作品与评论</p>
           {!jobs.length && <p className="research-empty-list">这个项目还没有采集记录。</p>}
@@ -262,8 +263,8 @@ export function SocialResearchModule({ active, projects, projectId, bootstrap, w
             </section><ResearchResult job={result} />
           </> : <ResearchResult job={result} />}
         </div>
-      </div>
-      {projectId && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
+      </div>}
+      {projectId && page !== 'feedback' && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
         skillConfigurationRevision={skillConfigurationRevision} showResearchApproval composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
         onTurnCompleted={() => { setLibraryRevision(value => value + 1); setRevision(value => value + 1); }}

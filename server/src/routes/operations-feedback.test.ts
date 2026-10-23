@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Hono } from 'hono';
+import { OperationsFeedbackService } from '../../../packages/core/src/operations-feedback.js';
+import { createOperationsFeedbackRouter } from './operations-feedback.js';
+import { withLocalHttp } from '../test-http.js';
+
+async function fixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'feedback-route-'));
+  await Promise.all(['owned', 'other'].map(id => mkdir(path.join(root, id))));
+  const service = new OperationsFeedbackService({ projectPath: async id => {
+    if (!['owned', 'other'].includes(id)) throw new Error('项目不存在');
+    return path.join(root, id);
+  } });
+  const app = withLocalHttp(new Hono().route('/api', createOperationsFeedbackRouter(service, { port: 1234, sessionToken: 'synthetic-session' })), 1234);
+  const base = 'http://127.0.0.1:1234/api/operations-feedback/projects/';
+  const headers = { 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
+  const post = (suffix: string, body: unknown, project = 'owned') => app.request(base + project + suffix, { method: 'POST', headers, body: JSON.stringify(body) });
+  return { service, app, base, headers, post };
+}
+
+test('运营反馈读写要求本机会话和同源，拒绝未知参数且不写入账号', async () => {
+  const { app, base, headers, post, service } = await fixture();
+  const account = { platform: 'xhs', name: '本人账号', platformAccountId: 'owned-account' };
+  assert.equal((await app.request(base + 'owned')).status, 401);
+  assert.equal((await app.request(base + 'owned', { headers: { ...headers, origin: 'https://other.example' } })).status, 403);
+  assert.equal((await app.request(base + 'owned/accounts', { method: 'POST', headers: { ...headers, 'sec-fetch-site': 'cross-site' }, body: JSON.stringify(account) })).status, 403);
+  for (const [suffix, body] of [
+    ['/accounts', { ...account, projectId: 'other' }],
+    ['/publications', { accountId: 'a', platformPostId: 'p', title: '作品', output: '/outside' }],
+    ['/inspect', { text: 'id,likes\n1,0', format: 'csv', command: 'arbitrary' }],
+    ['/preview', { accountId: 'a', mapping: {}, extra: true }],
+    ['/confirm', { token: 't', confirmed: true, projectId: 'other' }],
+    ['/source-check', { source: 'yixiaoer', install: true }],
+  ] as const) assert.equal((await post(suffix, body)).status, 400, suffix);
+  assert.deepEqual((await service.view('owned')).accounts, []);
+  const response = await post('/accounts', account);
+  assert.equal(response.status, 201);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await response.json()).name, '本人账号');
+});
+
+test('CSV 与 JSON 经预览和明确确认才写入，token 绑定项目且只使用一次', async () => {
+  const { post, service } = await fixture();
+  const account = await (await post('/accounts', { platform: 'xhs', name: '本人账号', platformAccountId: 'owned-account' })).json();
+  for (const format of ['csv', 'json'] as const) {
+    const text = format === 'csv' ? 'id,title,likes\n100,第一篇,0' : JSON.stringify([{ id: '101', title: '第二篇', likes: null }]);
+    const inspect = await post('/inspect', { text, format });
+    assert.equal(inspect.status, 200);
+    assert.equal((await inspect.json()).rowCount, 1);
+    const before = (await service.view('owned')).snapshotCount;
+    const response = await post('/preview', { accountId: account.id, fileName: `数据.${format}`, text, format, mapping: { postId: 'id', title: 'title', likes: 'likes' }, observedAt: '2026-10-23T12:00:00+08:00', basis: 'lifetime' });
+    assert.equal(response.status, 200);
+    const preview = await response.json();
+    assert.equal((await service.view('owned')).snapshotCount, before);
+    for (const confirmed of [undefined, false, 'true']) assert.equal((await post('/confirm', { token: preview.token, confirmed })).status, 400);
+    assert.equal((await post('/confirm', { token: preview.token, confirmed: true }, 'other')).status, 400);
+    assert.equal((await service.view('other')).snapshotCount, 0);
+    assert.equal((await service.view('owned')).snapshotCount, before);
+    assert.equal((await post('/confirm', { token: preview.token, confirmed: true })).status, 200);
+    assert.equal((await service.view('owned')).snapshotCount, before + 1);
+    assert.equal((await post('/confirm', { token: preview.token, confirmed: true })).status, 400);
+  }
+  const view = await service.view('owned');
+  assert.equal(view.publications[0]!.latest!.metrics.likes.value, 0);
+  assert.equal(view.publications[1]!.latest!.metrics.likes.value, null);
+});
+
+test('来源检查仅报告环境可用，不取得作品数据或改写反馈', async context => {
+  const { post, service } = await fixture();
+  const requests: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: unknown, init?: RequestInit) => {
+    requests.push(String(input));
+    assert.equal(init?.method, 'POST');
+    return new Response('{"success":true}', { status: 200 });
+  });
+  const response = await post('/source-check', { source: 'bitbrowser', url: 'http://127.0.0.1:54345' });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.state, 'reachable');
+  assert.equal(result.dataVerified, false);
+  assert.match(result.message, /尚未验证/);
+  assert.deepEqual(requests, ['http://127.0.0.1:54345/health']);
+  assert.equal((await service.view('owned')).snapshotCount, 0);
+  assert.equal((await post('/source-check', { source: 'bitbrowser', url: 'https://external.example' })).status, 400);
+  assert.equal(requests.length, 1);
+});
