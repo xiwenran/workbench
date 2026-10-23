@@ -3,15 +3,18 @@ import { lstat, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedbackTable, feedbackDigest,
-  type Metrics, type MetricKey, type FeedbackImportInput, type ParsedFeedbackImport } from './operations-feedback-import.js';
+  type Metrics, type MetricKey, type FeedbackMapping, type FeedbackImportInput, type ParsedFeedbackImport } from './operations-feedback-import.js';
 
 export type FeedbackPlatform = 'xhs' | 'douyin' | 'x';
 export interface FeedbackAccount { id: string; name: string; platform: FeedbackPlatform; platformAccountId: string; createdAt: string }
 export interface FeedbackPublication { id: string; accountId: string; platformPostId: string; title: string; url: string | null; publishedAt: string | null; topic: string; createdAt: string }
-export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file'; fileName: string; digest: string } }
-interface State { version: 1; accounts: FeedbackAccount[]; publications: FeedbackPublication[]; snapshots: FeedbackSnapshot[]; imports: string[] }
+export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer'; fileName: string; digest: string; coverage?: string } }
+interface State { version: 1; accounts: FeedbackAccount[]; publications: FeedbackPublication[]; snapshots: FeedbackSnapshot[]; imports: string[]; collectionPlans?: FeedbackCollectionPlan[] }
 export interface FeedbackPreview extends ParsedFeedbackImport { token: string; accountId: string; expiresAt: string; duplicate: boolean }
-interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number }
+export interface FeedbackCollectionPlan { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24; mapping: FeedbackMapping; nextRunAt: string | null; lastAttemptAt: string | null; lastSuccessAt: string | null; state: 'idle' | 'running' | 'success' | 'failed'; message: string; runId?: string }
+interface SourceBatch { text: string; observedAt: string; fileName: string; coverage: string }
+interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number; source?: { coverage: string; bind: boolean; runId?: string; scheduled?: boolean } }
+interface RemotePending { projectRoot: string; accountId: string; batch: SourceBatch; expires: number }
 const platforms = ['xhs', 'douyin', 'x'];
 const empty = (): State => ({ version: 1, accounts: [], publications: [], snapshots: [], imports: [] });
 // Directory-relative opens keep IO bound to the opened project even if another
@@ -87,7 +90,17 @@ function checkUrl(platform: FeedbackPlatform, value: string | null, postId: stri
 export class OperationsFeedbackService {
   private locks = new Map<string, Promise<unknown>>();
   private pending = new Map<string, Pending>();
-  constructor(private options: { projectPath(id: string): Promise<string> }) {}
+  private remotePending = new Map<string, RemotePending>();
+  private collections = new Map<string, Promise<{ duplicate: boolean; imported: number }>>();
+  private controllers = new Map<string, AbortController>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
+  private shutdown = new AbortController();
+  constructor(private options: {
+    projectPath(id: string): Promise<string>;
+    projectIds?(): Promise<string[]>;
+    yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch> };
+  }) {}
   private async root(project: string, create = false) {
     boundedText(project, '项目', 128);
     const owner = await realpath(await this.options.projectPath(project));
@@ -102,6 +115,7 @@ export class OperationsFeedbackService {
       const state = JSON.parse(result.content!) as State;
       if (state.version !== 1 || ![state.accounts, state.publications, state.snapshots, state.imports].every(Array.isArray)) throw new Error('反馈记录格式无效');
       if (state.accounts.some(a => !a || !platforms.includes(a.platform) || typeof a.id !== 'string') || state.publications.some(p => !p || !state.accounts.some(a => a.id === p.accountId)) || state.snapshots.some(s => !s || !s.metrics || !state.publications.some(p => p.id === s.publicationId))) throw new Error('反馈记录归属损坏');
+      if (state.collectionPlans !== undefined && (!Array.isArray(state.collectionPlans) || state.collectionPlans.some(p => !p || !state.accounts.some(a => a.id === p.accountId) || typeof p.enabled !== 'boolean' || ![6,12,24].includes(p.intervalHours) || !p.mapping || typeof p.mapping !== 'object' || (p.nextRunAt !== null && !Number.isFinite(Date.parse(p.nextRunAt)))))) throw new Error('定时回收设置格式无效');
       return {state,digest:result.digest!};
   }
   private async load(root: string): Promise<State> { return (await this.readState(root)).state; }
@@ -157,11 +171,22 @@ export class OperationsFeedbackService {
     return { ...parsed, token, accountId: account.id, expiresAt: new Date(expires).toISOString(), duplicate: state.imports.includes(`${account.id}:${parsed.digest}`) };
   }
   async confirmImport(project: string, token: string) {
+    if (this.stopped) throw new Error('反馈服务正在关闭');
     const root = await this.root(project), pending = this.pending.get(token);
     if (!pending || pending.expires < Date.now() || pending.projectRoot !== root) throw new Error('导入预览已过期或不属于当前项目，请重新预览');
     const result = await this.change(project, state => {
       const account = state.accounts.find(a => a.id === pending.accountId); if (!account) throw new Error('账号不存在');
       const batchKey = `${account.id}:${pending.parsed.digest}`;
+      if (pending.source?.runId) {
+        const plan = state.collectionPlans?.find(p => p.accountId === account.id);
+        if (!plan || plan.runId !== pending.source.runId || JSON.stringify(plan.mapping) !== JSON.stringify(pending.parsed.mapping) || (pending.source.scheduled && !plan.enabled) || this.stopped) throw new Error('回收设置已变化，本次未保存');
+      }
+      if (pending.source?.bind) {
+        state.collectionPlans ??= [];
+        const plan: FeedbackCollectionPlan = { accountId: account.id, enabled: false, intervalHours: 24, mapping: pending.parsed.mapping, nextRunAt: null, lastAttemptAt: null, lastSuccessAt: pending.parsed.observedAt, state: 'idle', message: '已确认取数字段，可以设置定时回收。' };
+        const index = state.collectionPlans.findIndex(p => p.accountId === account.id);
+        if (index < 0) state.collectionPlans.push(plan); else state.collectionPlans[index] = plan;
+      }
       if (state.imports.includes(batchKey)) return { duplicate: true, imported: 0 };
       if (state.snapshots.length + pending.parsed.rows.length > 20_000) throw new Error('当前项目最多保存两万条反馈记录');
       for (const row of pending.parsed.rows) {
@@ -169,11 +194,129 @@ export class OperationsFeedbackService {
         if (!publication) { publication = { id: randomUUID(), accountId: account.id, platformPostId: row.platformPostId, title: row.title, url: row.url, publishedAt: row.publishedAt, topic: '', createdAt: new Date().toISOString() }; state.publications.push(publication); }
         state.snapshots.push({ id: randomUUID(), publicationId: publication.id, observedAt: pending.parsed.observedAt, importedAt: new Date().toISOString(),
           basis: pending.parsed.basis, periodStart: pending.parsed.periodStart, periodEnd: pending.parsed.periodEnd, metrics: row.metrics,
-          source: { kind: 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest } });
+          source: { kind: pending.source ? 'yixiaoer' : 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage } : {}) } });
       }
       state.imports.push(batchKey); return { duplicate: false, imported: pending.parsed.rows.length };
     });
     this.pending.delete(token); return result;
+  }
+  private async sourceBatch(project: string, accountId: string, signal?: AbortSignal) {
+    if (this.stopped) throw new Error('反馈服务正在关闭');
+    const state = await this.load(await this.root(project));
+    const account = state.accounts.find(a => a.id === accountId);
+    if (!account) throw new Error('账号不属于当前项目');
+    if (account.platform === 'x') throw new Error('X 数据连接后续接入');
+    if (!this.options.yixiaoer) throw new Error('请在设置 → 知发中配置蚁小二连接');
+    const combined = signal ? AbortSignal.any([signal,this.shutdown.signal]) : this.shutdown.signal;
+    const result = await this.options.yixiaoer.fetchContents({ platform: account.platform, platformAccountId: account.platformAccountId, signal: combined });
+    if (combined.aborted || this.stopped) throw new Error('回收已停止');
+    return result;
+  }
+  async fetchYixiaoer(project: string, accountId: string) {
+    boundedText(accountId, '账号', 128);
+    const root = await this.root(project), batch = await this.sourceBatch(project, accountId);
+    if (batch.text.trim() === '[]') throw new Error('蚁小二本次没有返回作品，已有历史保持不变');
+    const table = inspectFeedbackTable({ text: batch.text, format: 'json' });
+    for (const [key, item] of this.remotePending) if (item.expires < Date.now()) this.remotePending.delete(key);
+    if (this.remotePending.size >= 20) throw new Error('待核对的取数较多，请先完成现有预览');
+    const token = randomUUID();
+    this.remotePending.set(token, { projectRoot: root, accountId, batch, expires: Date.now() + 10 * 60_000 });
+    return { token, columns: table.columns, suggestedMapping: table.suggestedMapping, rowCount: table.rows.length, sampleRows: table.rows.slice(0,3), coverage: batch.coverage, observedAt: batch.observedAt };
+  }
+  async previewYixiaoer(project: string, input: { token: string; mapping: FeedbackMapping; basis: 'lifetime'; confirmedCumulative: boolean }) {
+    const item = this.remotePending.get(input.token), root = await this.root(project);
+    if (!item || item.projectRoot !== root || item.expires < Date.now()) throw new Error('取数预览已过期或不属于当前项目');
+    if (input.basis !== 'lifetime' || input.confirmedCumulative !== true) throw new Error('请先核对这些字段确实是作品累计指标');
+    const preview = await this.previewImport(project, { ...item.batch, format: 'json', mapping: input.mapping, basis: 'lifetime', accountId: item.accountId });
+    this.pending.get(preview.token)!.source = { coverage: item.batch.coverage, bind: true };
+    return preview;
+  }
+  async setSchedule(project: string, input: { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24 }) {
+    if (typeof input.enabled !== 'boolean' || ![6,12,24].includes(input.intervalHours)) throw new Error('定时设置无效');
+    const result = await this.change(project, state => {
+      const plan = state.collectionPlans?.find(p => p.accountId === input.accountId);
+      if (!plan) throw new Error('请先取得一次蚁小二数据并确认字段，再设置定时回收');
+      plan.enabled = input.enabled; plan.intervalHours = input.intervalHours;
+      if (!input.enabled) { delete plan.runId; plan.state = 'idle'; }
+      plan.nextRunAt = input.enabled ? new Date(Date.now() + input.intervalHours * 3_600_000).toISOString() : null;
+      plan.message = input.enabled ? '工作台运行时按设置间隔回收。' : '定时回收已关闭。';
+      return structuredClone(plan);
+    });
+    if (!input.enabled) this.controllers.get(`${await this.root(project)}:${input.accountId}`)?.abort();
+    return result;
+  }
+  async collectNow(project: string, accountId: string, scheduled = false): Promise<{ duplicate: boolean; imported: number }> {
+    const key = `${await this.root(project)}:${accountId}`;
+    const running = this.collections.get(key); if (running) return running;
+    if (this.stopped) throw new Error('反馈服务正在关闭');
+    const controller = new AbortController(); this.controllers.set(key,controller);
+    const work = this.performCollection(project, accountId, controller.signal, scheduled);
+    this.collections.set(key,work);
+    try { return await work; } finally { this.collections.delete(key); this.controllers.delete(key); }
+  }
+  private async performCollection(project: string, accountId: string, signal: AbortSignal, scheduled: boolean) {
+    const runId = randomUUID();
+    const plan = await this.change(project, state => {
+      const value = state.collectionPlans?.find(p => p.accountId === accountId);
+      if (!value) throw new Error('请先取得一次蚁小二数据并确认字段');
+      if (scheduled && !value.enabled) throw new Error('定时回收已关闭');
+      if (value.state === 'running' && value.lastAttemptAt && Date.now() - Date.parse(value.lastAttemptAt) < 6 * 60_000) throw new Error('该账号正在回收，请稍后查看');
+      value.state = 'running'; value.runId = runId; value.lastAttemptAt = new Date().toISOString();
+      value.nextRunAt = value.enabled ? new Date(Date.now() + value.intervalHours * 3_600_000).toISOString() : null;
+      value.message = '正在读取蚁小二已提供的作品数据。';
+      return structuredClone(value);
+    });
+    try {
+      const batch = await this.sourceBatch(project, accountId, signal);
+      if (signal.aborted || this.stopped) throw new Error('回收已停止');
+      const current = (await this.load(await this.root(project))).collectionPlans?.find(p => p.accountId === accountId);
+      if (!current || current.runId !== runId || JSON.stringify(current.mapping) !== JSON.stringify(plan.mapping) || (scheduled && !current.enabled)) throw new Error('回收设置已变化，本次未保存');
+      let result = { duplicate: false, imported: 0 };
+      if (batch.text.trim() !== '[]') {
+        const preview = await this.previewImport(project, { ...batch, accountId, format:'json', basis:'lifetime', mapping:plan.mapping });
+        this.pending.get(preview.token)!.source = { coverage:batch.coverage, bind:false, runId, scheduled };
+        if (signal.aborted || this.stopped) { this.pending.delete(preview.token); throw new Error('回收已停止'); }
+        result = await this.confirmImport(project,preview.token);
+      }
+      await this.change(project,state => {
+        const current = state.collectionPlans?.find(p => p.accountId === accountId);
+        if (current?.runId === runId) { current.state = 'success'; current.lastSuccessAt = batch.observedAt; current.message = `${result.imported} 条反馈已保存。${batch.coverage}`; }
+      });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0,240) : '本次回收未完成，请检查连接和字段';
+      await this.change(project,state => {
+        const current = state.collectionPlans?.find(p => p.accountId === accountId);
+        if (current?.runId === runId) { current.state = 'failed'; current.message = message; }
+      });
+      throw error;
+    }
+  }
+  async runDue() {
+    if (this.stopped || !this.options.projectIds) return;
+    for (const project of await this.options.projectIds()) {
+      if (this.stopped) break;
+      try {
+        const plans = (await this.load(await this.root(project))).collectionPlans ?? [];
+        for (const plan of plans) if (!this.stopped && plan.enabled && plan.nextRunAt && Date.parse(plan.nextRunAt) <= Date.now()) {
+          try { await this.collectNow(project,plan.accountId,true); } catch { /* 失败已保存到该账号状态，不重试风暴。 */ }
+        }
+      } catch { console.warn('发布反馈定时检查未完成，请在我的数据中检查项目状态。'); }
+    }
+  }
+  startScheduler() {
+    if (this.timer || this.stopped || !this.options.projectIds) return;
+    const tick = async () => {
+      try { await this.runDue(); } catch { console.warn('发布反馈项目列表读取失败，稍后重试。'); }
+      if (!this.stopped) { this.timer = setTimeout(tick,60_000); this.timer.unref?.(); }
+    };
+    this.timer = setTimeout(tick,1000); this.timer.unref?.();
+  }
+  dispose() {
+    this.stopped = true; if (this.timer) clearTimeout(this.timer);
+    this.shutdown.abort();
+    for (const controller of this.controllers.values()) controller.abort();
+    this.remotePending.clear(); this.pending.clear();
   }
   async view(project: string) {
     const state = await this.load(await this.root(project));
@@ -189,7 +332,7 @@ export class OperationsFeedbackService {
       })) as Record<Exclude<MetricKey, 'avgWatchSeconds'>, { value: number | null; known: number; total: number; exact: boolean }>;
       return { account, publicationCount: items.length, latestObservedAt: items.flatMap(p => p.history.map(s => s.observedAt)).sort().at(-1) ?? null, metrics };
     });
-    return { accounts: state.accounts, publications, summaries, snapshotCount: state.snapshots.length };
+    return { accounts: state.accounts, publications, summaries, snapshotCount: state.snapshots.length, collectionPlans: state.collectionPlans ?? [] };
   }
 }
 export type FeedbackView = Awaited<ReturnType<OperationsFeedbackService['view']>>;

@@ -7,7 +7,7 @@ import type { FeedbackView, FeedbackPreview } from '../../../packages/core/src/o
 import type { Metrics } from '../../../packages/core/src/operations-feedback-import.js';
 import { METRIC_KEYS } from '../../../packages/core/src/operations-feedback-import.js';
 
-const empty = (): FeedbackView => ({ accounts: [], publications: [], summaries: [], snapshotCount: 0 });
+const empty = (): FeedbackView => ({ accounts: [], publications: [], summaries: [], snapshotCount: 0, collectionPlans: [] });
 const account = { id: 'account', name: '本人测试号', platform: 'xhs' as const, platformAccountId: 'owned', createdAt: '2026-10-23T00:00:00Z' };
 const owned = (): FeedbackView => ({ ...empty(), accounts: [account] });
 const metrics = Object.fromEntries(METRIC_KEYS.map(key => [key, { value: key === 'likes' ? 0 : null, raw: key === 'likes' ? '0' : null, exact: true, status: key === 'likes' ? 'available' : 'not_provided' }])) as Metrics;
@@ -133,5 +133,82 @@ test('项目卸载重建后丢弃旧项目迟到的导入预览', async context 
     assert.equal(ui.host.querySelector('[aria-label="导入预览"]'), null);
     assert.equal(ui.button('确认导入当前项目'), undefined);
     assert.equal(ui.button('预览导入'), undefined);
+  } finally { await act(async () => ui.root.unmount()); }
+});
+
+test('蚁小二取数使用独立映射，明确确认累计口径后才预览，保存后刷新计划', async context => {
+  let reads = 0, bound = false;
+  const plan = { accountId: account.id, enabled: false, intervalHours: 24 as const, mapping: { postId: 'id' }, nextRunAt: null, lastAttemptAt: null, lastSuccessAt: null, state: 'idle' as const, message: '已确认字段' };
+  context.mock.method(api, 'view', async () => { reads++; return { ...owned(), collectionPlans: bound ? [plan] : [] }; });
+  const calls: unknown[] = [];
+  context.mock.method(api, 'fetchYixiaoer', async (project, accountId) => { calls.push({ project, accountId }); return { token: 'remote-token', columns: ['remote-id','remote-likes'], suggestedMapping: { postId: 'remote-id', likes: 'remote-likes' }, rowCount: 3, sampleRows: [], coverage: '最近 30 天可取得的作品', observedAt: '2026-10-23T12:00:00Z' }; });
+  context.mock.method(api, 'previewYixiaoer', async (project, token, mapping) => { calls.push({ project, token, mapping }); return preview(); });
+  context.mock.method(api, 'confirm', async () => { bound = true; return { imported: 1, duplicate: false }; });
+  const ui = await mount();
+  try {
+    assert.equal(ui.button('保存回收设置').disabled, true);
+    await act(async () => ui.button('取得当前账号数据').click());
+    assert.match(ui.host.textContent!, /已取得 3 行 · 最近 30 天/);
+    assert.equal(ui.button('预览蚁小二数据').disabled, true);
+    assert.equal(ui.button('预览导入'), undefined);
+    const checkbox = ui.host.querySelector<HTMLInputElement>('[aria-label="这些字段是作品累计指标"]')!;
+    await act(async () => { checkbox.checked = true; checkbox.dispatchEvent(new Event('click', { bubbles: true })); });
+    assert.equal(ui.button('预览蚁小二数据').disabled, false);
+    await act(async () => ui.button('预览蚁小二数据').click());
+    assert.match(ui.host.querySelector('[aria-label="导入预览"]')!.textContent!, /蚁小二回收/);
+    await act(async () => ui.button('确认导入当前项目').click());
+    assert.deepEqual(calls, [{ project: 'owned', accountId: 'account' }, { project: 'owned', token: 'remote-token', mapping: { postId: 'remote-id', likes: 'remote-likes' } }]);
+    assert.ok(reads >= 2);
+    assert.equal(ui.button('保存回收设置').disabled, false);
+    assert.match(ui.host.textContent!, /后台不会发布内容/);
+  } finally { await act(async () => ui.root.unmount()); }
+});
+
+test('定时回收默认关闭且为24小时，保存和立即回收绑定当前账号并显示实际状态', async context => {
+  const plan = { accountId: account.id, enabled: false, intervalHours: 24 as const, mapping: { postId: 'id' }, nextRunAt: null, lastAttemptAt: '2026-10-24T00:00:00Z', lastSuccessAt: null, state: 'failed' as const, message: '请重新登录' };
+  context.mock.method(api, 'view', async () => ({ ...owned(), collectionPlans: [plan] }));
+  const calls: unknown[] = [];
+  context.mock.method(api, 'schedule', async (project, input) => { calls.push({ project, input }); return plan; });
+  context.mock.method(api, 'collect', async (project, accountId) => { calls.push({ project, accountId }); return { imported: 2, duplicate: false }; });
+  const ui = await mount();
+  try {
+    assert.equal(ui.host.querySelector<HTMLInputElement>('[aria-label="启用定时回收"]')!.checked, false);
+    assert.match(ui.host.querySelector('[aria-label="定时回收间隔"]')!.textContent!, /每 24 小时/);
+    assert.match(ui.host.textContent!, /回收失败.*请重新登录/);
+    await act(async () => ui.button('保存回收设置').click());
+    await act(async () => ui.button('立即回收一次').click());
+    assert.deepEqual(calls, [{ project: 'owned', input: { accountId: 'account', enabled: false, intervalHours: 24 } }, { project: 'owned', accountId: 'account' }]);
+    assert.match(ui.host.textContent!, /本次已回收 2 条反馈/);
+  } finally { await act(async () => ui.root.unmount()); }
+});
+
+test('蚁小二API请求带累计确认与明确账号，计划设置遵守请求合同', async context => {
+  const requests: unknown[] = [];
+  context.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => { requests.push({ url, body: JSON.parse(String(init?.body)) }); return new Response('{}', { status: 200 }); });
+  await api.fetchYixiaoer('project/one', 'owned-account');
+  await api.previewYixiaoer('project/one', 'fetched-token', { postId: 'id' });
+  await api.schedule('project/one', { accountId: 'owned-account', enabled: true, intervalHours: 12 });
+  await api.collect('project/one', 'owned-account');
+  const base = '/api/operations-feedback/projects/project%2Fone';
+  assert.deepEqual(requests, [
+    { url: base+'/yixiaoer/fetch', body: { accountId: 'owned-account' } },
+    { url: base+'/yixiaoer/preview', body: { token: 'fetched-token', mapping: { postId: 'id' }, basis: 'lifetime', confirmedCumulative: true } },
+    { url: base+'/schedule', body: { accountId: 'owned-account', enabled: true, intervalHours: 12 } },
+    { url: base+'/collect', body: { accountId: 'owned-account' } }
+  ]);
+});
+
+test('X账号不开放蚁小二回收，旧项目迟到的取数不会写入新项目', async context => {
+  context.mock.method(api, 'view', async project => project === 'owned' ? owned() : { ...empty(), accounts: [{ ...account, id: 'x-account', platform: 'x' as const }] });
+  let release!: (value: Awaited<ReturnType<typeof api.fetchYixiaoer>>) => void;
+  context.mock.method(api, 'fetchYixiaoer', () => new Promise(resolve => { release = resolve; }));
+  const ui = await mount();
+  try {
+    await act(async () => ui.button('取得当前账号数据').click());
+    await ui.render('other');
+    await act(async () => release({ token: 'old', columns: ['id'], suggestedMapping: { postId: 'id' }, rowCount: 99, sampleRows: [], coverage: '旧项目数据', observedAt: '2026-10-23T00:00:00Z' }));
+    assert.equal(ui.button('取得当前账号数据'), undefined);
+    assert.doesNotMatch(ui.host.textContent!, /旧项目数据|已取得 99/);
+    assert.match(ui.host.textContent!, /请先选择小红书或抖音账号/);
   } finally { await act(async () => ui.root.unmount()); }
 });

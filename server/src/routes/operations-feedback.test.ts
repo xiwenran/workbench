@@ -35,6 +35,10 @@ test('运营反馈读写要求本机会话和同源，拒绝未知参数且不�
     ['/preview', { accountId: 'a', mapping: {}, extra: true }],
     ['/confirm', { token: 't', confirmed: true, projectId: 'other' }],
     ['/source-check', { source: 'yixiaoer', install: true }],
+    ['/yixiaoer/fetch', { accountId: 'a', url: 'https://other.example' }],
+    ['/yixiaoer/preview', { token: 't', mapping: {}, confirmedCumulative: true, basis: 'lifetime', projectId: 'other' }],
+    ['/schedule', { accountId: 'a', enabled: true, intervalHours: 24, command: 'unexpected' }],
+    ['/collect', { accountId: 'a', output: '/outside' }],
   ] as const) assert.equal((await post(suffix, body)).status, 400, suffix);
   assert.deepEqual((await service.view('owned')).accounts, []);
   const response = await post('/accounts', account);

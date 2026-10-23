@@ -108,3 +108,10 @@
 .ops-feedback a { color:var(--t-accent-text); }
 @media(max-width:1100px) { .research-module { grid-template-columns:175px minmax(0,1fr); } .research-workspace { grid-template-columns:minmax(210px,40%) minmax(0,1fr); padding:16px; gap:16px; } }
 @media(max-width:700px) { .research-module { grid-template-columns:1fr; overflow:auto; } .research-nav { border-right:0; gap:10px; } .research-nav__items { grid-template-columns:repeat(3,1fr); } .research-project { margin-top:0; } .research-main { min-height:500px; } }
+
+.ops-feedback__form .ops-feedback__check { flex-direction:row; align-items:center; min-width:0; flex:0 1 auto; }
+.ops-feedback .ops-feedback__check input { width:16px; height:16px; min-height:0; padding:0; flex-shrink:0; accent-color:var(--t-accent); }
+.ops-feedback__wide { flex-basis:100%; margin:0; color:var(--t-text-secondary); }
+.ops-feedback__schedule { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; margin:18px 0 0; }
+.ops-feedback__schedule dt { color:var(--t-text-secondary); font-size:var(--t-font-12); }
+.ops-feedback__schedule dd { margin:5px 0 0; overflow-wrap:anywhere; }

@@ -73,6 +73,7 @@ import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
 import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
+import { YixiaoerFeedbackClient } from "../../packages/core/src/operations-feedback-yixiaoer.js";
 import { createOperationsFeedbackRouter } from "./routes/operations-feedback.js";
 import { VideoWorkspaceService } from '../../packages/core/src/video-workspace.js';
 import { createVideosRouter } from './routes/videos.js';
@@ -394,7 +395,13 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
-  api.route("/", createOperationsFeedbackRouter(new OperationsFeedbackService({ projectPath: async id => (await svc.getProject(id)).path }), authorization));
+  const operationsFeedback = new OperationsFeedbackService({
+    projectPath: async id => (await svc.getProject(id)).path,
+    projectIds: async () => (await svc.listProjects()).map(project => project.id),
+    yixiaoer: new YixiaoerFeedbackClient({ credentials: () => credentials.zhifaYixiaoer() })
+  });
+  api.route("/", createOperationsFeedbackRouter(operationsFeedback, authorization));
+  operationsFeedback.startScheduler();
   api.route("/", createSkillsRouter(svc));
   api.route("/", createXiaohongshuProductsRouter(productWorkspace, authorization));
   api.route('/',createMobileDouyinRouter(mobileDouyin,authorization));
@@ -470,6 +477,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       server.once("error", reject);
     });
   } catch (error) {
+    operationsFeedback.dispose();
     research.dispose(); researchEnvironment.dispose();
     wechat.dispose();
     await zhifaIntegration.dispose();
@@ -501,6 +509,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     stop(): Promise<void> {
       return stopping ??= (async () => {
         accepting = false;
+        operationsFeedback.dispose();
         research.dispose(); researchEnvironment.dispose();
         wechat.dispose();
         await zhifaIntegration.dispose();

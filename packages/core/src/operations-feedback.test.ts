@@ -143,3 +143,61 @@ test('验证目录后替换为外部符号链接，读取和写入阶段均拒�
     assert.equal(await readFile(path.join(preserved, 'state.json'), 'utf8'), before, '原项目文件也应保留');
   });
 });
+
+test('蚁小二取数先确认累计与字段，绑定后计划默认关闭，重开保留并能回收', async () => {
+  const { root, projectPath } = await setup(); let calls = 0;
+  const yixiaoer = { fetchContents: async () => ({ text: JSON.stringify([{ id: '100', title: '样本', likes: ++calls }]), observedAt: `2026-10-${23 + calls}T12:00:00+08:00`, fileName: '蚁小二.json', coverage: '工程样本范围' }) };
+  const service = new OperationsFeedbackService({ projectPath, yixiaoer });
+  const a = await service.addAccount('owned', { platform: 'xhs', name: '样本号', platformAccountId: 'remote-1' });
+  await assert.rejects(service.setSchedule('owned',{ accountId:a.id,enabled:true,intervalHours:24 }),/先取得/);
+  const remote = await service.fetchYixiaoer('owned',a.id);
+  assert.equal((await service.view('owned')).snapshotCount,0);
+  await assert.rejects(service.previewYixiaoer('owned',{ token:remote.token,mapping:{postId:'id',likes:'likes'},basis:'lifetime',confirmedCumulative:false }),/累计/);
+  const preview = await service.previewYixiaoer('owned',{ token:remote.token,mapping:{postId:'id',title:'title',likes:'likes'},basis:'lifetime',confirmedCumulative:true });
+  await service.confirmImport('owned',preview.token);
+  const reopened = new OperationsFeedbackService({ projectPath,yixiaoer });
+  const before = await reopened.view('owned');
+  assert.equal(before.collectionPlans[0]!.enabled,false);
+  assert.equal(before.publications[0]!.latest!.source.kind,'yixiaoer');
+  assert.equal(before.publications[0]!.latest!.source.coverage,'工程样本范围');
+  await reopened.setSchedule('owned',{ accountId:a.id,enabled:true,intervalHours:6 });
+  await reopened.collectNow('owned',a.id);
+  const after=await reopened.view('owned');
+  assert.equal(after.snapshotCount,2); assert.equal(after.summaries[0]!.metrics.likes.value,2);
+  assert.equal(after.collectionPlans[0]!.enabled,true); assert.equal(after.collectionPlans[0]!.state,'success');
+  assert.ok(after.collectionPlans[0]!.nextRunAt);
+  assert.ok((await readFile(path.join(root,'operations-feedback/state.json'),'utf8')).includes('collectionPlans'));
+});
+
+test('到期补一次，字段变化失败可见且不覆盖历史，关闭计划停止后续回收', async () => {
+  const {root,projectPath}=await setup(); let calls=0, changed=false;
+  const yixiaoer={fetchContents:async()=>({text:JSON.stringify([changed?{id:'100',newLikes:2}:{id:'100',likes:1}]),observedAt:new Date(Date.now()+ ++calls *1000).toISOString(),fileName:'蚁小二.json',coverage:'工程样本'})};
+  const service=new OperationsFeedbackService({projectPath,projectIds:async()=>['owned'],yixiaoer});
+  const a=await service.addAccount('owned',{platform:'douyin',name:'抖音样本',platformAccountId:'remote'});
+  const remote=await service.fetchYixiaoer('owned',a.id);
+  const preview=await service.previewYixiaoer('owned',{token:remote.token,mapping:{postId:'id',likes:'likes'},basis:'lifetime',confirmedCumulative:true});
+  await service.confirmImport('owned',preview.token);
+  await service.setSchedule('owned',{accountId:a.id,enabled:true,intervalHours:24});
+  const file=path.join(root,'operations-feedback/state.json');
+  const state=JSON.parse(await readFile(file,'utf8'));state.collectionPlans[0].nextRunAt='2020-01-01T00:00:00Z';await writeFile(file,JSON.stringify(state));
+  changed=true;await service.runDue();await service.runDue();
+  assert.equal(calls,2);
+  const view=await service.view('owned');assert.equal(view.snapshotCount,1);assert.equal(view.collectionPlans[0]!.state,'failed');assert.match(view.collectionPlans[0]!.message,/列|字段/);
+  await service.setSchedule('owned',{accountId:a.id,enabled:false,intervalHours:24});await service.runDue();assert.equal(calls,2);
+  service.dispose();await service.runDue();assert.equal(calls,2);
+});
+
+test('关闭正在运行的计划会中止保存，X 与未绑定账号不发取数请求', async () => {
+  const {projectPath}=await setup();let hold=false, calls=0;let release!:()=>void;
+  const yixiaoer={fetchContents:async()=>{calls++;if(hold) await new Promise<void>(resolve=>{release=resolve;});return {text:'[{"id":"100","likes":1}]',observedAt:new Date().toISOString(),fileName:'蚁小二.json',coverage:'工程样本'};}};
+  const service=new OperationsFeedbackService({projectPath,yixiaoer});
+  const a=await service.addAccount('owned',{platform:'xhs',name:'样本',platformAccountId:'remote'});
+  const x=await service.addAccount('owned',{platform:'x',name:'X',platformAccountId:'remote-x'});
+  await assert.rejects(service.fetchYixiaoer('owned',x.id),/后续/);assert.equal(calls,0);
+  const remote=await service.fetchYixiaoer('owned',a.id);const preview=await service.previewYixiaoer('owned',{token:remote.token,mapping:{postId:'id',likes:'likes'},basis:'lifetime',confirmedCumulative:true});await service.confirmImport('owned',preview.token);
+  await service.setSchedule('owned',{accountId:a.id,enabled:true,intervalHours:6});hold=true;
+  const work=service.collectNow('owned',a.id,true);const failure=assert.rejects(work,/停止|变化/);
+  while(!release)await new Promise(resolve=>setTimeout(resolve,10));
+  await service.setSchedule('owned',{accountId:a.id,enabled:false,intervalHours:6});release();await failure;
+  const view=await service.view('owned');assert.equal(view.snapshotCount,1);assert.equal(view.collectionPlans[0]!.enabled,false);
+});

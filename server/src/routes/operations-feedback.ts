@@ -44,5 +44,21 @@ export function createOperationsFeedbackRouter(service: OperationsFeedbackServic
     if (b.url !== undefined && typeof b.url !== 'string') throw new Error('连接地址无效');
     return c.json(await checkFeedbackSource(b as Parameters<typeof checkFeedbackSource>[0]));
   });
+  app.post(base + '/yixiaoer/fetch', async c => {
+    const b = payload(await c.req.json(), ['accountId']);
+    return c.json(await service.fetchYixiaoer(c.req.param('projectId'), b.accountId));
+  });
+  app.post(base + '/yixiaoer/preview', async c => {
+    const b = payload(await c.req.json(), ['token','mapping','basis','confirmedCumulative']);
+    return c.json(await service.previewYixiaoer(c.req.param('projectId'), b as Parameters<typeof service.previewYixiaoer>[1]));
+  });
+  app.post(base + '/schedule', async c => {
+    const b = payload(await c.req.json(), ['accountId','enabled','intervalHours']);
+    return c.json(await service.setSchedule(c.req.param('projectId'), b as Parameters<typeof service.setSchedule>[1]));
+  });
+  app.post(base + '/collect', async c => {
+    const b = payload(await c.req.json(), ['accountId']);
+    return c.json(await service.collectNow(c.req.param('projectId'), b.accountId));
+  });
   return app;
 }
