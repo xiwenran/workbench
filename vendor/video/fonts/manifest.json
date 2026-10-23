@@ -1,0 +1,14 @@
+[
+  {
+    "file": "LXGWWenKai-Regular.ttf",
+    "sha256": "9375313a2018f308e7cf8568fdf3b51a7eadfda2e49321873fcda7a8efbb71af",
+    "license": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/OFL.txt",
+    "origin": "Existing locally prepared OFL font; Noto Sans SC is the 400-weight static instance."
+  },
+  {
+    "file": "NotoSansSC-Regular.ttf",
+    "sha256": "64413a97238aeee047fb9cb79498b1616e4f89121aacf2d396c13b3808af7ec3",
+    "license": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt",
+    "origin": "Existing locally prepared OFL font; Noto Sans SC is the 400-weight static instance."
+  }
+]

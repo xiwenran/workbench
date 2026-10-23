@@ -12,8 +12,10 @@ import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
-import { inspectProtectedPackage, readDesignatedRequirement } from "./check-protected.mjs";
+import { inspectProtectedPackage, readDesignatedRequirement,verifyVideoSigning } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
+import {tsImport} from 'tsx/esm/api';
+const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export async function archiveDirectory(directory, archive, extraFiles = {}) {
@@ -69,7 +71,7 @@ export function assertMacSigningIdentityAvailable(identity, listing) {
 
 export function macSigningOptions(appPath, identity) {
   const signingIdentity = identity ? requiredMacSigningIdentity(identity) : "-";
-  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing", "app/resources/echo/runtime", "runtime-resources/echo/runtime"].map((relative) => path.join(appPath, "Contents/Resources", relative));
+  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing", "app/resources/echo/runtime", "runtime-resources/echo/runtime",...['app/resources','runtime-resources'].flatMap(root=>['video','node_modules','bin'].map(name=>`${root}/${name}`))].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
     app: appPath, platform: "darwin", identity: signingIdentity, identityValidation: Boolean(identity),
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
@@ -77,6 +79,28 @@ export function macSigningOptions(appPath, identity) {
     ignore: [(filePath) => nativeResources.some((directory) => filePath === directory || filePath.startsWith(directory + path.sep))],
     optionsForFile: () => ({ timestamp: "none", hardenedRuntime: false }),
   };
+}
+
+export async function signVideoRuntime(directory,preSignPath){
+  if(process.platform!=='darwin')throw new Error('视频原生库签名须在 Mac 上执行');
+  await verifyVideoRuntime(directory);
+  const marker=path.join(directory,'video/runtime-manifest.json'),original=await fs.readFile(marker),manifest=JSON.parse(original);
+  if(manifest.signing)throw new Error('视频资源已经签名，请使用未签候选');
+  await fs.writeFile(preSignPath,original,{flag:'wx'});
+  const machoFiles=[],changedFiles=[];
+  for(const relative of Object.keys(manifest.files)){
+    const file=path.join(directory,relative),handle=await fs.open(file,'r'),magic=Buffer.alloc(4);
+    try{await handle.read(magic,0,4,0);}finally{await handle.close();}
+    if(!['cffaedfe','cefaedfe','cafebabe','bebafeca','cafebabf','bfbafeca'].includes(magic.toString('hex')))continue;
+    machoFiles.push(relative);
+    try{execFileSync('/usr/bin/codesign',['--verify','--strict',file],{stdio:'pipe'});}
+    catch{execFileSync('/usr/bin/codesign',['--force','--sign','-','--timestamp=none',file],{stdio:'pipe'});}
+    const sha=createHash('sha256').update(await fs.readFile(file)).digest('hex');
+    if(sha!==manifest.files[relative]){changedFiles.push(relative);manifest.files[relative]=sha;}
+  }
+  manifest.signing={preSignManifestSha256:createHash('sha256').update(original).digest('hex'),machoFiles,changedFiles};
+  await fs.writeFile(marker,JSON.stringify(manifest,null,2)+'\n');
+  await verifyVideoSigning(directory,preSignPath);return manifest;
 }
 
 export async function finalizeMacBundle(appPath, identity) {
@@ -158,12 +182,15 @@ async function main() {
     const appPath = path.join(packagePath, "工作台.app");
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
     if (mode.protectedMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
+    const videoPreSignPath=path.join(mode.protectedMode?mode.work:runtime,`video-pre-sign-${mode.protectedMode?'manifest':runId}.json`);
+    if(platform==='darwin')await signVideoRuntime(path.join(appPath,'Contents/Resources',mode.protectedMode?'runtime-resources':'app/resources'),videoPreSignPath);
     if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity);
-    if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
+    if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"),videoPreSignPath);
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
     const packagedResources = platform === "darwin" ? path.join(packagePath, "工作台.app/Contents/Resources") : path.join(packagePath, "resources");
     if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(packagedResources, 'app/resources/rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
+    if(platform==='darwin')await verifyVideoRuntime(path.join(packagedResources,mode.protectedMode?'runtime-resources':'app/resources'));
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }

@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { validateVideoRenderInput, renderVideo } from './video-renderer.js';
+import {verifyVideoRuntime} from './video-runtime.js';
+
+const root = path.resolve('.tmp/video-20261023/runtime/tests');
+async function fixture() {
+  const projectRoot = path.join(root, randomUUID());
+  await fs.mkdir(projectRoot, { recursive: true });
+  const manifestPath = path.join(projectRoot, 'project.json');
+  const manifest = { version: 1, style: 'B1', voice: { path: 'voice.wav' }, shots: [] };
+  await fs.writeFile(path.join(projectRoot, 'voice.wav'), 'input');
+  await fs.writeFile(manifestPath, JSON.stringify(manifest));
+  return { projectRoot, manifestPath, manifest };
+}
+test('video renderer rejects manifest outside its owning project', async () => {
+  const a = await fixture(), b = await fixture();
+  await assert.rejects(validateVideoRenderInput({ ...a, manifestPath: b.manifestPath }), /清单必须/);
+});
+test('video renderer rejects parent traversal and symlink assets', async () => {
+  const a = await fixture(), b = await fixture();
+  a.manifest.voice.path = '../outside.wav';
+  await fs.writeFile(path.join(root, 'outside.wav'), 'outside');
+  await fs.writeFile(a.manifestPath, JSON.stringify(a.manifest));
+  await assert.rejects(validateVideoRenderInput(a), /素材路径越过/);
+  await fs.symlink(path.join(b.projectRoot, 'voice.wav'), path.join(a.projectRoot, 'linked.wav'));
+  a.manifest.voice.path = 'linked.wav';
+  await fs.writeFile(a.manifestPath, JSON.stringify(a.manifest));
+  await assert.rejects(validateVideoRenderInput(a), /素材路径越过/);
+});
+test('video renderer fingerprints media content and preview settings', async () => {
+  const a = await fixture();
+  const first = await validateVideoRenderInput(a);
+  assert.notEqual(first, await validateVideoRenderInput({ ...a, previewSeconds: 2 }));
+  await fs.writeFile(path.join(a.projectRoot, 'voice.wav'), 'changed');
+  assert.notEqual(first, await validateVideoRenderInput(a));
+});
+test('video renderer rejects an already cancelled task before writing', async () => {
+  const controller = new AbortController(); controller.abort(new Error('cancelled'));
+  await assert.rejects(renderVideo({ projectRoot: '/missing', manifestPath: '/missing' }, controller.signal), /cancelled/);
+});
+test('video renderer rejects shell-like run identifiers and linked output', async () => {
+  const a = await fixture();
+  await assert.rejects(validateVideoRenderInput({ ...a, runId: '../other' }), /批次/);
+  await fs.symlink(root, path.join(a.projectRoot, 'renders'));
+  await assert.rejects(validateVideoRenderInput(a), /符号链接/);
+});
+test('视频运行清单不接受符号链接，避免先读取目录外元数据',async()=>{
+  const a=await fixture();await fs.mkdir(path.join(a.projectRoot,'video'));
+  const outside=path.join(root,`${randomUUID()}.json`);await fs.writeFile(outside,JSON.stringify({version:1,target:`${process.platform}-${process.arch}`,available:true,files:{}}));
+  await fs.symlink(outside,path.join(a.projectRoot,'video/runtime-manifest.json'));
+  await assert.rejects(verifyVideoRuntime(a.projectRoot),/清单路径/);
+});

@@ -8,7 +8,31 @@ import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 import { tsImport } from 'tsx/esm/api';
+import {validateVideoSourceEntries} from './prepare-video-runtime.mjs';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
+const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
+
+export async function verifyVideoSigning(directory,preSignPath){
+  const original=await fs.readFile(preSignPath),before=JSON.parse(original),after=JSON.parse(await fs.readFile(path.join(directory,'video/runtime-manifest.json'),'utf8'));
+  if(!after.signing||after.signing.preSignManifestSha256!==createHash('sha256').update(original).digest('hex'))throw new Error('视频签名前清单无法匹配');
+  for(const key of ['version','target','available','python','lockSha256'])if(before[key]!==after[key])throw new Error('视频签名改变了资源身份');
+  if(JSON.stringify(Object.keys(before.files).sort())!==JSON.stringify(Object.keys(after.files).sort()))throw new Error('视频签名改变了文件范围');
+  const native=after.signing.machoFiles,changed=after.signing.changedFiles;
+  if(!Array.isArray(native)||!Array.isArray(changed)||new Set(native).size!==native.length||native.some(file=>!Object.hasOwn(before.files,file)))throw new Error('视频原生文件登记无效');
+  const differences=Object.keys(before.files).filter(file=>before.files[file]!==after.files[file]).sort();
+  if(JSON.stringify(differences)!==JSON.stringify([...changed].sort())||differences.some(file=>!native.includes(file)))throw new Error('视频签名改动超出原生文件');
+  await verifyVideoRuntime(directory);
+  for(const file of native)execFileSync('/usr/bin/codesign',['--verify','--strict',path.join(directory,file)],{stdio:'pipe'});
+  return after;
+}
+
+export function validateVideoEntries(entries,manifest){
+  validateVideoSourceEntries(Object.keys(manifest.files).filter(file=>file.startsWith('scripts/video/')||file.startsWith('vendor/video/')));
+  const prefixes=['scripts/video/','vendor/video/','video/','bin/','node_modules/'];
+  const actual=entries.filter(file=>prefixes.some(prefix=>file.startsWith(prefix))).sort();
+  const expected=[...Object.keys(manifest.files),'video/runtime-manifest.json'].sort();
+  if(JSON.stringify(actual)!==JSON.stringify(expected))throw new Error('视频运行资源含缺项或清单外文件');
+}
 
 export const mobileDouyinResourceFiles = [
   "SKILL.md",
@@ -104,7 +128,7 @@ export function validatePlistIntegrity(headerString, plist) {
       entry?.algorithm !== "SHA256" || entry?.hash !== expectedHash) throw new Error("macOS ASAR 完整性条目缺失或 header 摘要不符");
   return { algorithm: entry.algorithm, hash: expectedHash, archive: "Resources/app.asar" };
 }
-export async function inspectProtectedPackage(appPath, preSignPath = path.resolve(appPath, "../../../work/rongjing-pre-sign-manifest.json")) {
+export async function inspectProtectedPackage(appPath, preSignPath = path.resolve(appPath, "../../../work/rongjing-pre-sign-manifest.json"),videoPreSignPath=path.resolve(appPath,'../../../work/video-pre-sign-manifest.json')) {
   if (!appPath.endsWith(".app")) throw new Error("首阶段检查仅支持 macOS .app");
   const resources = path.join(appPath, "Contents/Resources");
   const archive = path.join(resources, "app.asar");
@@ -119,7 +143,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const [echoPlatform, echoArch] = info.codexTarget.split('-');
@@ -132,7 +156,10 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const researchFiles = (await fs.readdir(path.join(researchRoot, "android"))).sort();
   if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
-  if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex"])) throw new Error("外置 vendor 不符合允许清单");
+  if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex","video"])) throw new Error("外置 vendor 不符合允许清单");
+  const videoManifest=await verifyVideoSigning(external,videoPreSignPath);
+  const videoFiles=new Set([...Object.keys(videoManifest.files),'video/runtime-manifest.json']);
+  const videoDirectories=new Set([...videoFiles].flatMap(file=>{const parts=file.split('/');return parts.slice(0,-1).map((_,index)=>parts.slice(0,index+1).join('/'));}));
   const workerTargets = await fs.readdir(path.join(external, "rongjing"));
   if (JSON.stringify(workerTargets) !== JSON.stringify([info.codexTarget])) throw new Error("融景平台目录不符合允许清单");
   const workerRoot = path.join(external, "rongjing", info.codexTarget);
@@ -144,6 +171,8 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   async function walk(directory, prefix = "") {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const relative = path.posix.join(prefix, entry.name);
+      if(videoFiles.has(relative)){if(!entry.isFile())throw new Error('视频资源不是普通文件');externalEntries.push(relative);continue;}
+      if(videoDirectories.has(relative)){if(!entry.isDirectory()||entry.isSymbolicLink())throw new Error('视频资源目录不安全');await walk(path.join(directory,entry.name),relative);continue;}
       if (relative === 'echo/runtime') {
         if (JSON.stringify(await fs.readdir(path.join(directory, entry.name))) !== JSON.stringify([info.codexTarget])) throw new Error('Echo 随包平台目录不符');
         externalEntries.push(...Object.keys(echoManifest.files).map(file => `echo/runtime/${info.codexTarget}/${file}`), `echo/runtime/${info.codexTarget}/manifest.json`);
@@ -160,6 +189,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
     }
   }
   await walk(external);
+  validateVideoEntries(externalEntries,videoManifest);
   validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith("product-workspace/")).map(file => file.slice("product-workspace/".length)));
   validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith("mobile-douyin/")).map(file => file.slice("mobile-douyin/".length)));
   for (const prefix of externalRuntimeRoots) if (!externalEntries.some((file) => file.startsWith(prefix + "/"))) throw new Error(`外置资源缺项：${prefix}`);

@@ -1,0 +1,99 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createCanvas, Path2D, GlobalFonts,loadImage } from '@napi-rs/canvas';
+import * as anatomy from '../../vendor/video/anatomy/kit/iso-kit.mjs';
+import { probe, mediaPath } from '../../vendor/video/stickman/scripts/autopilot-core.mjs';
+import { run, encodeFrames, finishVideo } from './render-common.mjs';
+
+const [manifest, output, fingerprint, preview] = process.argv.slice(2);
+const p = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+const base = path.dirname(manifest);
+const number = (x, min, max) => { if (!Number.isFinite(x) || x < min || x > max) throw new Error('Invalid numeric video parameter'); return x; };
+for (const n of [p.width, p.height]) if (!Number.isInteger(n) || n % 2) throw new Error('Even video dimensions required');
+number(p.width, 256, 3840); number(p.height, 256, 3840); number(p.fps, 12, 60);
+if (!Number.isInteger(p.fps)) throw new Error('Integer fps required');
+p.voicePath = mediaPath(base, p.voice.path);
+const info = probe(p.voicePath);
+if (!info.streams.some(s => s.codec_type === 'audio')) throw new Error('旁白文件没有音频流');
+p.lead = number(p.voice.lead ?? 0, 0, 5);
+p.duration = number(Number(info.format.duration), 0.01, 3600) + p.lead + number(p.voice.tail ?? 0, 0, 5);
+const duration = preview ? Math.min(p.duration, number(Number(preview), 0.01, 60)) : p.duration;
+let end = 0;
+if (!Array.isArray(p.captions) || !p.captions.length) throw new Error('需要已对齐的字幕');
+for (const cue of p.captions) {
+  number(cue.start, end, p.duration); number(cue.end, cue.start + 0.01, p.duration); end = cue.end;
+  if (typeof cue.text !== 'string' || !cue.text.trim() || cue.text.length > 240) throw new Error('Invalid caption');
+}
+if (p.music) { p.music = { path: mediaPath(base, p.music.path), gain: number(p.music.gain, 0, 0.2) }; }
+if (p.sfx?.length) throw new Error('此适配尚未接入独立音效');
+if (p.style === 'HANDDRAW') {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  await run(process.env.VIDEO_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [path.join(here, 'render-handdraw.py'), manifest, output, String(duration)]);
+  await finishVideo(p, path.join(output, 'picture.mp4'), output, fingerprint, duration, 'sweety-handdraw draw-v2 bounded adapter');
+} else if (p.style === 'ANATOMY') {
+  if (!Array.isArray(p.shots) || !p.shots.length || p.shots.length > 200) throw new Error('需要原理镜头');
+  const font = p.captionFont ? mediaPath(base, p.captionFont) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../vendor/video/stickman/assets/fonts/NotoSans.ttf');
+  if (!GlobalFonts.registerFromPath(font, 'VideoCaption')) throw new Error('字体注册失败');
+  const canvas = createCanvas(p.width, p.height), ctx = canvas.getContext('2d');
+  const images=new Map();
+  let shotEnd = 0;
+  for (const shot of p.shots) {
+    if(shot.layers!==undefined&&(!Array.isArray(shot.layers)||shot.layers.length>10))throw new Error('Invalid anatomy image layers');
+    for(const layer of shot.layers??[]){
+      if(layer.type!=='image')throw new Error('Anatomy only accepts local image layers');
+      number(layer.x,0,p.width);number(layer.y,0,p.height);number(layer.w,.1,p.width);number(layer.h,.1,p.height);
+      const file=mediaPath(base,layer.path);if(!images.has(file))images.set(file,await loadImage(file));
+    }
+    number(shot.start, shotEnd, shotEnd + .002); number(shot.end, shot.start + .01, p.duration + .01); shotEnd = shot.end;
+    if (!Array.isArray(shot.parts) || !shot.parts.length || shot.parts.length > 100) throw new Error('Invalid anatomy parts');
+    for (const part of shot.parts) {
+      if (!['box', 'cylinder'].includes(part.type)) throw new Error('原理适配仅支持声明式 box/cylinder');
+      for (const key of ['x', 'y', 'z']) number(part[key] ?? 0, -1000, 1000);
+      for (const key of part.type === 'box' ? ['w', 'd', 'h'] : ['radius', 'h']) number(part[key], .1, 1000);
+      if (part.color && !/^#[0-9a-f]{6}$/i.test(part.color)) throw new Error('Invalid part color');
+      if (part.label && (typeof part.label !== 'string' || part.label.length > 80)) throw new Error('Invalid part label');
+      let last = -1;
+      for (const key of part.keys ?? []) { number(key.t, 0, shot.end - shot.start); if (key.t <= last) throw new Error('Keyframes must increase'); last = key.t; for (const field of Object.keys(key)) if (field !== 't') { if (!['x', 'y', 'z'].includes(field)) throw new Error('Unsupported anatomy animation'); number(key[field], -1000, 1000); } }
+    }
+  }
+  if (shotEnd < duration - .05) throw new Error('原理镜头未覆盖旁白');
+  const caption = t => {
+    const cue = p.captions.find(c => t >= c.start && t < c.end); if (!cue) return;
+    ctx.font = `${Math.round(p.width / 30)}px VideoCaption`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    const lines = []; let line = '';
+    for (const ch of cue.text) { if (ctx.measureText(line + ch).width > p.width * .9 && line) { lines.push(line); line = ''; } line += ch; }
+    if (line) lines.push(line); if (lines.length > 2) throw new Error('字幕超过两行');
+    lines.forEach((s, i) => { const y = p.height - 25 - (lines.length - i - 1) * p.width / 25; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.strokeText(s, p.width / 2, y); ctx.fillStyle = '#20242b'; ctx.fillText(s, p.width / 2, y); });
+  };
+  function frame(t) {
+    ctx.fillStyle = '#f7f9fa'; ctx.fillRect(0, 0, p.width, p.height);
+    const shot = p.shots.find(s => t >= s.start && t < s.end) ?? p.shots.at(-1);
+    const parts = shot.parts.map(part => {
+      const state = { ...part };
+      for (const field of ['x', 'y', 'z']) {
+        const keys = (part.keys ?? []).filter(k => k[field] !== undefined), local = t - shot.start;
+        if (!keys.length) continue;
+        if (local <= keys[0].t) state[field] = keys[0][field];
+        else if (local >= keys.at(-1).t) state[field] = keys.at(-1)[field];
+        else { const i = keys.findIndex(k => k.t > local), a = keys[i - 1], b = keys[i], f = (local - a.t) / (b.t - a.t), ease = f * f * (3 - 2 * f); state[field] = a[field] + (b[field] - a[field]) * ease; }
+      }
+      return state;
+    });
+    for(const layer of shot.layers??[])ctx.drawImage(images.get(mediaPath(base,layer.path)),layer.x,layer.y,layer.w,layer.h);
+    const projection = { origin: [p.width*(shot.layers?.length ? .74 : .5), p.height * .54], scale: p.width / 500*(shot.layers?.length ? .55 : 1), azimuth: 45, elevation: 30 };
+    for (const part of parts.sort((a, b) => anatomy.depthOf([a.x ?? 0, a.y ?? 0, a.z ?? 0], projection) - anatomy.depthOf([b.x ?? 0, b.y ?? 0, b.z ?? 0], projection))) {
+      const x = part.x ?? 0, y = part.y ?? 0, z = part.z ?? 0;
+      const shape = part.type === 'box' ? anatomy.slabOf({ x, y, w: part.w, d: part.d, r: 2 }, z, part.h, projection) : anatomy.cylinder(x, y, part.radius, z, part.h, projection);
+      ctx.fillStyle = part.color ?? '#8ccdb1'; ctx.fill(new Path2D(shape.fill));
+      for (let i = 0; i < shape.shades.length; i++) { ctx.fillStyle = `rgba(0,0,0,${.05 + i * .045})`; ctx.fill(new Path2D(shape.shades[i])); }
+      ctx.strokeStyle = '#253841'; ctx.lineWidth = Math.max(1, p.width / 700); ctx.stroke(new Path2D(shape.outline));
+      if (part.label) { const at = anatomy.iso([x, y, z + part.h], projection); ctx.font = `${Math.round(p.width / 38)}px VideoCaption`; ctx.textAlign = 'center'; ctx.fillStyle = '#253841'; ctx.fillText(part.label, at[0], at[1] - 12); }
+    }
+    if (shot.title) { ctx.font = `bold ${Math.round(p.width / 26)}px VideoCaption`; ctx.textAlign = 'center'; ctx.fillStyle = '#253841'; ctx.fillText(String(shot.title).slice(0, 100), p.width / 2, p.height * .12); }
+    caption(t); return canvas;
+  }
+  fs.writeFileSync(path.join(output, 'cover.png'), frame(Math.min(duration / 2, .8)).toBuffer('image/png'));
+  const picture = await encodeFrames(p, frame, output, duration);
+  await finishVideo(p, picture, output, fingerprint, duration, 'Anatomy iso-kit deterministic box/cylinder adapter');
+} else throw new Error('Unsupported native renderer');

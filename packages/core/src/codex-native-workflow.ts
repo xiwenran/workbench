@@ -7,6 +7,7 @@ import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookPackageManager } from "./echo-hook-package.js";
 import type { ChatProvider, ImageProvider, ImageGenerateResult } from "./types.js";
 import { ProviderConversationClient } from './provider-conversation-client.js';
+import { VideoModelSessions } from './video-model-sessions.js';
 
 export interface NativeWorkflowClient {
   request<T>(method: string, params?: object, timeoutMs?: number): Promise<T>;
@@ -24,8 +25,8 @@ export interface CodexNativeWorkflowOptions {
   cwd: string;
   generatedRoots: string[];
   timeoutMs?: number;
-  echoHooks?: Pick<EchoHookPackageManager, "configForNew"> & Partial<Pick<EchoHookPackageManager, "configForProviderNew">>;
-  echoRules?: Pick<EchoRulePackageManager, "instructionsForNew">;
+  echoHooks?: Pick<EchoHookPackageManager, "configForNew"> & Partial<Pick<EchoHookPackageManager, "configForProviderNew" | "configForBinding">>;
+  echoRules?: Pick<EchoRulePackageManager, "instructionsForNew"> & Partial<Pick<EchoRulePackageManager, "instructionsForBinding">>;
   onThreadStarted?(link: NativeWorkflowThreadLink, started: { thread: CodexThread; model: string; reasoningEffort: string }): Promise<void> | void;
   onTurnStarted?(input: { threadId: string; turnId: string }, started: { id: string; status: string }): Promise<void> | void;
   onImageCapabilityChanged?(): void;
@@ -48,8 +49,21 @@ export class CodexNativeWorkflow {
   #active = new Map<string, { turnId?: string; cancel: (error: Error) => void }>();
   #disposed = false;
   #starting = 0;
-  hasActiveWork() { return this.#starting > 0 || this.#active.size > 0; }
+  #videoSessions = new Map<string, VideoModelSessions>();
+  hasActiveWork() { return this.#starting > 0 || this.#active.size > 0 || [...this.#videoSessions.values()].some(sessions => sessions.hasActiveWork()); }
   constructor(readonly options: CodexNativeWorkflowOptions) {}
+
+  /** 显式选择持续视频会话；普通 text/image 仍使用一次性线程。 */
+  createVideoModelSessions({ stateDir }: { stateDir: string }): VideoModelSessions {
+    if (this.#disposed) throw new Error("原生工作流已关闭");
+    const key = path.resolve(stateDir);
+    let sessions = this.#videoSessions.get(key);
+    if (!sessions) {
+      sessions = new VideoModelSessions({ ...this.options, stateDir: key, decodeImage: (items, cwd) => this.#imageFromItems(items, cwd, cwd) });
+      this.#videoSessions.set(key, sessions);
+    }
+    return sessions;
+  }
 
   #setImageCapability(capability: CodexNativeWorkflow["imageCapability"]): void {
     if (this.imageCapability === capability) return;
@@ -172,6 +186,10 @@ export class CodexNativeWorkflow {
 
   async image(prompt: string, scope: NativeWorkflowScope = {}): Promise<ImageGenerateResult> {
     const items = await this.#run(`Use the native image generation tool to create the requested raster image. Return the generated image.\n\n${prompt}`, "image", scope);
+    return this.#imageFromItems(items);
+  }
+
+  async #imageFromItems(items: Item[], cwd = this.options.cwd, videoRoot?: string): Promise<ImageGenerateResult> {
     const item = items.find((entry) => entry.type === "imageGeneration" && entry.status === "completed");
     if (!item || (!item.result && !item.savedPath)) {
       this.#setImageCapability("unsupported");
@@ -184,8 +202,13 @@ export class CodexNativeWorkflow {
       bytes = Buffer.from(data, "base64");
       if (bytes.toString("base64").replace(/=+$/, "") !== data.replace(/=+$/, "")) throw new Error("原生图片编码无效");
     } else {
-      const source = await fs.realpath(path.resolve(this.options.cwd, item.savedPath!));
+      const source = await fs.realpath(path.resolve(cwd, item.savedPath!));
       const roots = await Promise.all(this.options.generatedRoots.map((root) => fs.realpath(root)));
+      if (videoRoot) {
+        const root = await fs.realpath(videoRoot);
+        if (root !== videoRoot || !(await fs.stat(root)).isDirectory()) throw new Error("视频项目输出目录发生变化");
+        roots.push(root);
+      }
       if (!roots.some((root) => { const rel = path.relative(root, source); return rel !== "" && !rel.startsWith(`..${path.sep}`) && rel !== ".." && !path.isAbsolute(rel); })) throw new Error("原生图片路径不属于本次生成目录");
       if (!/\.(png|jpe?g|webp)$/i.test(source)) throw new Error("原生图片路径不是图片文件");
       const before = await fs.stat(source);
@@ -207,6 +230,7 @@ export class CodexNativeWorkflow {
 
   async dispose(): Promise<void> {
     this.#disposed = true;
+    await Promise.all([...this.#videoSessions.values()].map(sessions => sessions.dispose()));
     await Promise.all([...this.#active].map(async ([threadId, task]) => {
       task.cancel(new Error("原生工作流已取消"));
       if (task.turnId) await this.options.client.request("turn/interrupt", { threadId, turnId: task.turnId });

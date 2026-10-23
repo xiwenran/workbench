@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "upstreams": [
+    {
+      "name": "stickman",
+      "repository": "https://github.com/kaomei/stickman-video-director",
+      "commit": "222fe9d59f2e7952b02c0d51a03aaf23fc659fee",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "39db520f9483ddb84418c21d59547f39da00083bf2dae1039166299d64f715c3"
+        },
+        {
+          "path": "assets/b1/LUCIDE-LICENSE.txt",
+          "sha256": "1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc"
+        },
+        {
+          "path": "assets/b1/calendar-crayon.png",
+          "sha256": "97b7fbff3f16ce18457db89db125e8eaebd97ef95537ecfabdf3a089bd4f4a2a"
+        },
+        {
+          "path": "assets/b1/camera-handdrawn.png",
+          "sha256": "56fb555059cab64130b3b26dc5ffa2cd0684136ccf94c6a380ce2b2fa592075b"
+        },
+        {
+          "path": "assets/b1/character-pose-sheet-v6.png",
+          "sha256": "94b601f640112314965525f49536f87942c577e1e5556a11503b19ed00777bb7"
+        },
+        {
+          "path": "assets/b1/clapper-crayon.png",
+          "sha256": "e9aa6455d6153a140fb3bcdcd8f967c9ddd76c7e0f89c0ef590a69f412d031b8"
+        },
+        {
+          "path": "assets/b1/idea-bulb-crayon.png",
+          "sha256": "439ac0f851ce3dc3ecace97e522c0c18bf1ffada833bff93905f9dd91b9f5db7"
+        },
+        {
+          "path": "assets/b1/idea-note-crayon.png",
+          "sha256": "078a53c4b1efa343bdc033371129e62dcab80e752884725202c3d7d79e3b9739"
+        },
+        {
+          "path": "assets/b1/open-source-crayon.png",
+          "sha256": "37a2d8c008d155670dda3af50d944144a8f6d9221c5d47c4adb64c85dba0c2ca"
+        },
+        {
+          "path": "assets/b1/script-page-crayon.png",
+          "sha256": "72c11003b310fec896ce5b5f62a150115efcf10bcc6e8c43d63dcdf5709a508e"
+        },
+        {
+          "path": "assets/b1/youtube-crayon.png",
+          "sha256": "c839717057aeb3c06269eb0e83e1fdc566eb9b4b02d6485212548a21d4d043e4"
+        },
+        {
+          "path": "assets/fonts/Caveat.ttf",
+          "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988"
+        },
+        {
+          "path": "assets/fonts/NotoSans.ttf",
+          "sha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"
+        },
+        {
+          "path": "assets/fonts/OFL-Caveat.txt",
+          "sha256": "163a2b400e16916ad3196296c946c526d0efce6baf22a2164269ffc62fb9f671"
+        },
+        {
+          "path": "assets/fonts/OFL-NotoSans.txt",
+          "sha256": "e2e177a32561584d4fc13aaa3cd8e53758a12910f013fe9ca125419111722029"
+        },
+        {
+          "path": "scripts/autopilot-core.mjs",
+          "sha256": "9fc228ce17a3af28dc8db882b111e06600b7ac1fb330afc59b31e241d5fe48f1"
+        },
+        {
+          "path": "scripts/autopilot-render.mjs",
+          "sha256": "e9495b98595de417525436ed788e174fb12901559aa7c94d9abdf8d739b30af0"
+        }
+      ]
+    },
+    {
+      "name": "handdraw",
+      "repository": "https://github.com/threerocks/sweety-handdraw-video",
+      "commit": "3ae9b78d22af907afe70c1af4b8dc677f883bae1",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "c56704c3fd6b99de34c7e9d2e5dea8e19a18e1978f3614a3f830f1bdbb93f46c"
+        },
+        {
+          "path": "scripts/aspect_ratio.py",
+          "sha256": "5d3e75d6f70d437a044b38659a8c8f8cd03f5c98c152612b617c1f4034b9b2d2"
+        },
+        {
+          "path": "scripts/caption_assets.py",
+          "sha256": "59f60d5e9b78f605be25501c246169e814a51356cd0df1248cc53703609f2b3a"
+        },
+        {
+          "path": "scripts/fonts.py",
+          "sha256": "54236d8da7bc235bf11fea9c5faafc840609b0916ce09e33e7ce1d5d459eaba4"
+        },
+        {
+          "path": "scripts/hand_assets.py",
+          "sha256": "392fd450432043c45778b173eacef4bdc90a367767929047c89facdd66b72302"
+        },
+        {
+          "path": "scripts/handwriting.py",
+          "sha256": "4a79dbfabda154717f39623fb31a6ddd4a1507c1e10a39a6f0367b003e81671c"
+        },
+        {
+          "path": "scripts/hosted_assets.py",
+          "sha256": "611bd683da9e6307839450d0530450ccf8a00744095acdad19297074c3c13b0f"
+        },
+        {
+          "path": "scripts/illustration_layers.py",
+          "sha256": "45418566c5900b250389215ed4ae8a66c8176f81e3940b3697dae77797bfd2ea"
+        },
+        {
+          "path": "scripts/line_drawing.py",
+          "sha256": "e968f2947b1535bb3af482dde5dad52336a47875a346b8ee5d31345f5119b7bd"
+        },
+        {
+          "path": "scripts/line_topology.py",
+          "sha256": "6dfd6842a6514fe53cd1fd09f7ad879bb159590481a527345524fa7f801df9a4"
+        },
+        {
+          "path": "scripts/lineart_gate.py",
+          "sha256": "72052ae8be544abd17db7e2682a932b9531e0bbd6924182a603bbcb8c24d6c16"
+        },
+        {
+          "path": "scripts/motion_profile.py",
+          "sha256": "8dfb26168f493e87aeb44975ea2cb8ed71fcba63772a4bfb1b503c485f926138"
+        },
+        {
+          "path": "scripts/paint_motion.py",
+          "sha256": "a383ee83856e024028f0493b38b6795ceafbb770b33988114c40c37cfd1f4735"
+        },
+        {
+          "path": "scripts/stroke_assets.py",
+          "sha256": "8d9976e3b805103c25c50a61789ef0e7e03c4c2a9dc881afeefd26fe265a2d99"
+        },
+        {
+          "path": "scripts/stroke_paths.py",
+          "sha256": "56b2d2b018a959a9efa7c1e16c078279cc927a23c10927d2a3c101c207f96323"
+        },
+        {
+          "path": "scripts/video_renderer.py",
+          "sha256": "8c31795f5f34115914dcd9daa8f8a5813d85cb736591aba8887ca5a0e6b825d8"
+        },
+        {
+          "path": "scripts/watermark_assets.py",
+          "sha256": "4ef5a2b81126223d655c782dfb92219aaef40814302bc804b60f21ddb9baf01a"
+        },
+        {
+          "path": "assets/hands/navy.png",
+          "sha256": "8be7a4ba993a3e668fdad5fbc7e76cd617d44e851c7da82dc2ffc29d3760fa0d"
+        },
+        {
+          "path": "assets/hands/catalog.json",
+          "sha256": "dbe0313ca5f944ccc689f50386194920ebed9cefebd4a4e92eff1eef3072802b"
+        }
+      ]
+    },
+    {
+      "name": "anatomy",
+      "repository": "https://github.com/wheresryan22/anatomy",
+      "commit": "1482e8469b0a9e0d8cc18ea2740a01423d29ae80",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "87c078ab9d90a3044f359e6b563d4e6afea7aa060897cf4f21618687b3856796"
+        },
+        {
+          "path": "kit/iso-kit.mjs",
+          "sha256": "6d3ecc725d30c3b0346da309cf61dfa5a65017c23620bbd4093009d4fb104018"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "canvas": "0.1.100",
+    "ffmpeg": "host or packaged binary; actual version must be verified per platform"
+  }
+}

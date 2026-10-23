@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
+    "@napi-rs/canvas": "0.1.100",
     "linkedom": "^0.18.12",
     "markdown-it": "^14.1.0",
     "pptxgenjs": "^4.0.1",

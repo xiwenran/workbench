@@ -74,6 +74,8 @@ import { SocialResearchWorkspace } from "../../packages/core/src/social-research
 import { createSocialResearchRouter } from "./routes/social-research.js";
 import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
 import { createOperationsFeedbackRouter } from "./routes/operations-feedback.js";
+import { VideoWorkspaceService } from '../../packages/core/src/video-workspace.js';
+import { createVideosRouter } from './routes/videos.js';
 
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 export interface LocalServiceOptions {
@@ -332,6 +334,20 @@ export async function startLocalService(options: LocalServiceOptions) {
 
 
   // ── Hono App ──────────────────────────────────────────────────────────
+  const videoResources = options.managedCodex?.resourceRoot ?? options.applicationRoot;
+  const videoSessions = nativeWorkflow?.createVideoModelSessions({ stateDir: path.join(options.appDataDir, 'video-model-sessions') });
+  const videos = new VideoWorkspaceService({
+    getProject: id => svc.getProject(id),
+    sessions: videoSessions,
+    recoverModel: videoSessions?.recover.bind(videoSessions),
+    inspectModels: videoSessions?.inspect.bind(videoSessions),
+    readUsage: options.managedCodex ? id => conversations.readUsage(id) : undefined,
+    currentReader: knowledgeCurrentReader,
+    research,
+    runtimeRoot: videoResources,
+    knowledge: knowledgeLibrary,
+    fonts: { hand: path.join(videoResources, 'vendor/video/fonts/LXGWWenKai-Regular.ttf'), caption: path.join(videoResources, 'vendor/video/fonts/NotoSansSC-Regular.ttf') }
+  });
   const app = new Hono();
   let browserLaunch: { code: string; expiresAt: number } | undefined;
   if (!options.managedCodex) app.post("/browser-session", localBrowserEntry(authorization), bodyLimit({ maxSize: 2048, onError: c => c.json({ error: "启动请求过大。" }, 413) }), async c => {
@@ -382,6 +398,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSkillsRouter(svc));
   api.route("/", createXiaohongshuProductsRouter(productWorkspace, authorization));
   api.route('/',createMobileDouyinRouter(mobileDouyin,authorization));
+  api.route('/', createVideosRouter(videos, authorization));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
@@ -458,6 +475,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     await zhifaIntegration.dispose();
     await githubRepositories.dispose();
     await larkConnection.dispose();
+    await videos.dispose();
     await nativeWorkflow?.dispose();
     account?.dispose();
     await conversations.dispose();
@@ -490,6 +508,7 @@ export async function startLocalService(options: LocalServiceOptions) {
           server.close((error) => error ? reject(error) : resolve());
           server.closeAllConnections();
         });
+        await videos.dispose();
         await nativeWorkflow?.dispose();
         await githubRepositories.dispose();
         await larkConnection.dispose();

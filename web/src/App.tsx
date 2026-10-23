@@ -57,6 +57,8 @@ import { ModuleIcon } from "./components/ModuleIcon.js";
 import { SocialResearchModule } from "./components/modules/SocialResearchModule.js";
 import { XiaohongshuProductModule } from "./components/modules/XiaohongshuProductModule.js";
 import { MobileDouyinModule, type PhoneIncoming } from './components/modules/MobileDouyinModule.js';
+import { VideoModule } from './components/modules/VideoModule.js';
+import './components/modules/video.css';
 import "./components/xiaohongshu-product.css";
 import "./components/social-research.css";
 import "./conversation.css";
@@ -75,6 +77,7 @@ import {
 
 /** 各分组下的子页面 */
 type AppModule =
+  | "video"
   | "mobile-douyin"
   | "research"
   | "products"
@@ -123,6 +126,7 @@ export function App() {
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
   const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
+  const [videoVisited, setVideoVisited] = useState(false);
   const [mobileDouyinIncoming,setMobileDouyinIncoming]=useState<PhoneIncoming|null>(null);
   function openIntegration(kind: "rongjing" | "zhifa" | "products") {
     setVisitedIntegrations(current => ({ ...current, [kind]: true }));
@@ -886,6 +890,7 @@ export function App() {
               {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
             </div>}
           </div>
+          <button type="button" className={`nav-rail__group-btn${activeModule === 'video' ? ' is-active' : ''}`} onClick={() => { setVideoVisited(true); setActiveModule('video'); }}><ModuleIcon kind="video" /><span className="nav-rail__group-label">视频制作</span></button>
           <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">图文合成</span></button>
           <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">发布排期</span></button>
           <button type="button" className={`nav-rail__group-btn${activeModule === 'mobile-douyin' ? ' is-active' : ''}`} onClick={()=>{setMobileDouyinVisited(true);setActiveModule('mobile-douyin');}}><ModuleIcon kind="phone"/><span className="nav-rail__group-label">抖音草稿</span></button>
@@ -977,11 +982,12 @@ export function App() {
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={workProjectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
         {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={workProjectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
+        {videoVisited && <div className="main-stage__content" hidden={activeModule !== 'video'} style={{ display: activeModule === 'video' ? undefined : 'none' }}><VideoModule projectId={workProjectId} active={activeModule === 'video'} conversationContext={{bootstrap,workspaceDirectories,skillConfigurationRevision,onSelectProject:setSelectedProjectId,onResearch:()=>{setResearchVisited(true);setActiveModule('research');}}} /></div>}
         {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={bootstrap.projects} projectId={workProjectId} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
         {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
         {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} incoming={mobileDouyinIncoming} onIncomingConsumed={()=>setMobileDouyinIncoming(null)} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory}/></div>}
         {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onCapture={() => { setOutcomeCapture(null); setKnowledgeDialog('capture'); }} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule('settings'); }} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "mobile-douyin", "knowledge"].includes(activeModule) ? "none" : undefined }}>
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "video", "rongjing", "zhifa", "research", "products", "mobile-douyin", "knowledge"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}

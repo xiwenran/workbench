@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
+import {prepareVideoRuntime} from './prepare-video-runtime.mjs';
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
@@ -98,6 +99,7 @@ if (codexPlatform === 'darwin') {
   await copyRuntimeDirectory(source, destination, { verbatimSymlinks: true, errorOnExist: true, force: false });
   await resolveEchoRuntimeBundle(resourceRoot, codexPlatform, codexArch);
 }
+await prepareVideoRuntime({sourceRoot:root,resourceRoot,platform:codexPlatform,arch:codexArch});
 await copyRuntimeDirectory(mode.protectedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
 const workbuddyNotices=path.join(runtime,"resources/web/dist/licenses/workbuddy2api");
 await fs.mkdir(workbuddyNotices,{recursive:true});

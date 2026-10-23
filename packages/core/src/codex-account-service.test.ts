@@ -25,6 +25,15 @@ class Fake extends EventEmitter {
 }
 async function setup() { const fake = new Fake(); const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'account-')); const service = new CodexAccountService(fake as unknown as CodexConversationClient, dir); return { fake, dir, service }; }
 const tick = () => new Promise((r) => setTimeout(r, 10));
+test('额度接口失败保留已读取的账号和模型，配置可用且不把缺失额度记为零',async()=>{
+  const {fake,service}=await setup();fake.account={type:'chatgpt',planType:'plus'};
+  const original=fake.request.bind(fake);let failQuota=true,failIdentity=false;
+  fake.request=async<T>(method:string,params:any):Promise<T>=>{if(method==='account/rateLimits/read'&&failQuota)throw new Error('wham/usage unavailable');if(method==='account/read'&&failIdentity)throw new Error('auth unavailable');return original<T>(method,params);};
+  assert.deepEqual(await service.getExecutionConfig(),{model:'one',effort:'medium'});
+  const status=service.readStatus();assert.equal(status.state,'ready');assert.equal(status.account?.type,'chatgpt');assert.equal(status.models.length,1);assert.deepEqual(status.rateLimits,[]);assert.match(status.error!,/额度暂时无法读取/);
+  failQuota=false;await service.refresh();assert.equal(service.readStatus().error,undefined);assert.equal(service.readStatus().rateLimits.length,2);
+  failIdentity=true;await assert.rejects(service.getExecutionConfig(),/登录/);assert.equal(service.readStatus().state,'disconnected');assert.equal(service.readStatus().account,null);service.dispose();
+});
 test('图片能力从工作流单一状态投影，变更推送不请求模型或修改账号身份', () => {
   const fake = new Fake();
   let capability: 'unverified' | 'supported' | 'unsupported' = 'unverified';

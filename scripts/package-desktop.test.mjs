@@ -48,6 +48,8 @@ import fs from "node:fs/promises";
 import { protectedFuses } from "./protection-config.mjs";
 import { FuseV1Options } from "@electron/fuses";
 import { validateArchiveEntries, validatePlistIntegrity } from "./check-protected.mjs";
+import {validateVideoEntries} from './check-protected.mjs';
+import {videoSourceFiles,verifyVideoSources,prepareVideoRuntime} from './prepare-video-runtime.mjs';
 
 test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
   const app = path.resolve(".tmp/工作台.app");
@@ -56,6 +58,33 @@ test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
   assert.equal(ignore(path.join(app, "Contents/Resources/app.asar")), false);
   assert.equal(ignore(path.join(app, "Contents/Resources/runtime-resources/rongjing/darwin-arm64/tuyan-rongjing-worker")), true);
   assert.equal(ignore(path.join(app, "Contents/Frameworks/Electron Framework.framework")), false);
+  assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/video/python-packages/library.so')),true);
+  assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node')),true);
+  assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/bin/ffmpeg')),true);
+  assert.equal(ignore(path.join(app,'Contents/Resources/app/dist/server.mjs')),false);
+});
+
+test('视频静态资源严格匹配固定清单，额外源码或缺项仍被拒绝',()=>{
+  const manifest={files:{...Object.fromEntries(videoSourceFiles.map(file=>[file,'hash'])),'node_modules/@napi-rs/canvas/index.d.ts':'hash','video/ffmpeg-LICENSE.txt':'hash','bin/ffmpeg':'hash'}};
+  const valid=[...Object.keys(manifest.files),'video/runtime-manifest.json','echo/manifest.json'];
+  assert.doesNotThrow(()=>validateVideoEntries(valid,manifest));
+  assert.throws(()=>validateVideoEntries([...valid,'node_modules/private/source.ts'],manifest),/清单外/);
+  assert.throws(()=>validateVideoEntries(valid.filter(file=>file!=='bin/ffmpeg'),manifest),/缺项/);
+  const forged={files:{...manifest.files,'scripts/video/extra.ts':'hash'}};
+  assert.throws(()=>validateVideoEntries([...valid,'scripts/video/extra.ts'],forged),/清单外/);
+});
+
+test('构建在复制和下载前拒绝额外视频源码与来源链接',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'video-source-gate-'));
+  for(const relative of videoSourceFiles){const file=path.join(root,relative);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,'fixture');}
+  await verifyVideoSources(root);
+  await fs.writeFile(path.join(root,'scripts/video/extra.ts'),'extra source');
+  const output=path.join(root,'output');
+  await assert.rejects(prepareVideoRuntime({sourceRoot:root,resourceRoot:output}),/清单外/);
+  await assert.rejects(fs.access(output),{code:'ENOENT'});
+  const linked=path.join(root,'linked');await fs.mkdir(path.join(linked,'scripts'),{recursive:true});
+  await fs.symlink(path.join(root,'scripts/video'),path.join(linked,'scripts/video'));
+  await assert.rejects(verifyVideoSources(linked),/符号链接/);
 });
 
 test("ASAR 允许清单拒绝源码、外置脚本和缺失入口", () => {

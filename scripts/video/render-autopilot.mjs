@@ -1,0 +1,49 @@
+// Fixed trusted worker. Input JSON is data; no project code or shell is evaluated.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { loadProject } from '../../vendor/video/stickman/scripts/autopilot-core.mjs';
+import { painter } from '../../vendor/video/stickman/scripts/autopilot-render.mjs';
+
+const [manifest, output, fingerprint, preview] = process.argv.slice(2);
+const p = loadProject(manifest, preview ? { seconds: Number(preview) } : {});
+const duration = preview ? Math.min(p.duration, Number(preview)) : p.duration;
+if (p.music || p.sfx?.length) throw new Error('Autopilot 薄适配尚未接入独立音乐与音效');
+const count = Math.ceil(duration * p.fps - 1e-6);
+const videoPath = path.join(output, 'film.mp4'), coverPath = path.join(output, 'cover.png'), subtitlePath = path.join(output, 'captions.srt');
+function run(executable, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', b => { stdout += b; });
+    child.stderr.on('data', b => { stderr = (stderr + b).slice(-4000); });
+    child.on('error', reject); child.on('close', code => code === 0 ? resolve(stdout) : reject(new Error(stderr)));
+  });
+}
+const frame = await painter(p);
+fs.writeFileSync(coverPath, frame(Math.min(duration / 2, 0.8)).toBuffer('image/png'));
+const silentPath = path.join(output, 'picture.mp4');
+const child = spawn(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${p.width}x${p.height}`, '-framerate', String(p.fps), '-i', 'pipe:0', '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-pix_fmt', 'yuv420p', silentPath], { shell: false, stdio: ['pipe', 'ignore', 'pipe'] });
+let error = '';
+child.stderr.on('data', b => { error = (error + b).slice(-4000); });
+child.stdin.on('error', () => {});
+const completion = new Promise((resolve, reject) => { child.on('error', reject); child.on('close', code => code === 0 ? resolve() : reject(new Error(error))); });
+completion.catch(() => {});
+for (let i = 0; i < count; i++) {
+  if (!child.stdin.write(frame(i / p.fps).data())) await Promise.race([once(child.stdin, 'drain'), completion.then(() => { throw new Error('编码器提前退出'); })]);
+}
+child.stdin.end(); await completion;
+// Preserve narration speed. Only leading delay and trailing padding are applied.
+if (p.music || p.sfx?.length) throw new Error('当前薄适配尚未接入背景音乐与独立音效，请先移除这两项');
+await run(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-y', '-i', silentPath, '-i', p.voicePath, '-filter_complex', `[1:a]adelay=${Math.round(p.lead * 1000)}:all=1,apad,atrim=0:${count / p.fps},alimiter=limit=0.97:level=false:latency=true[a]`, '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-t', String(count / p.fps), '-movflags', '+faststart', videoPath]);
+const probe = JSON.parse(await run(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', videoPath]));
+if (!probe.streams.some(s => s.codec_type === 'video') || !probe.streams.some(s => s.codec_type === 'audio')) throw new Error('成片缺少视频或音频流');
+if (Math.abs(Number(probe.format.duration) - count / p.fps) > 0.2) throw new Error('成片时长不符');
+await run(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-i', videoPath, '-f', 'null', '-']);
+function stamp(s) { const ms = Math.round(s * 1000); return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`; }
+fs.writeFileSync(subtitlePath, p.captions.filter(c => c.start < duration).map((c, i) => `${i + 1}\n${stamp(c.start)} --> ${stamp(Math.min(c.end, duration))}\n${c.text}\n`).join('\n'));
+const result = { videoPath, coverPath, subtitlePath, duration: Number(probe.format.duration), cacheHit: false };
+const hashes = Object.fromEntries([videoPath, coverPath, subtitlePath].map(f => [path.basename(f), createHash('sha256').update(fs.readFileSync(f)).digest('hex')]));
+fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ fingerprint, result, hashes, frames: count, fullDecode: 'pass', narrationSpeed: 'unchanged', humanReview: 'required', upstream: 'kaomei/stickman-video-director@222fe9d59f2e7952b02c0d51a03aaf23fc659fee' }, null, 2));

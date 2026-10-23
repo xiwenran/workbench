@@ -1,4 +1,5 @@
 const paths = {
+  video: <><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3M8 9l4 3-4 3Z"/></>,
   phone: <><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4M11 19h2"/></>,
   products: <><path d="M5 7h14l1 14H4L5 7Z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/></>,
   research: <><path d="M4 3h12v7M4 3v18h7M7 7h6M7 11h3"/><circle cx="16" cy="16" r="4"/><path d="m19 19 3 3"/></>,

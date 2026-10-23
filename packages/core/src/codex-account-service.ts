@@ -6,6 +6,7 @@ import type { ConversationEvent } from './conversation-types.js';
 import type { CodexAccountStatus, CodexModelOption, CodexModelPreference, CodexRateLimitBucket, CodexRateLimitWindow } from './codex-account-types.js';
 export type { CodexAccountStatus, CodexModelOption, CodexModelPreference, CodexRateLimitBucket } from './codex-account-types.js';
 const numberOrNull = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const quotaUnavailable='额度暂时无法读取，可继续使用已读取的模型配置。';
 function windowDto(raw: unknown): CodexRateLimitWindow | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -67,7 +68,14 @@ export class CodexAccountService {
       this.#status.requiresOpenaiAuth = typeof r.requiresOpenaiAuth === 'boolean' ? r.requiresOpenaiAuth : null;
       this.#status.state = this.#pending ? 'logging-in' : !a ? 'signed-out' : ['chatgpt', 'apiKey'].includes(String(a.type)) ? 'ready' : 'unsupported-account';
       this.#status.error = undefined;
-      if (this.#status.state === 'ready') { await this.listModels(); if (a?.type === 'chatgpt') await this.readRateLimits(); else this.#status.rateLimits = []; }
+      if (this.#status.state === 'ready') {
+        await this.listModels();
+        if(generation!==this.#generation)return this.readStatus();
+        if(a?.type==='chatgpt'){
+          try{await this.readRateLimits();}
+          catch{if(generation!==this.#generation)return this.readStatus();this.#status.rateLimits=[];this.#status.error=quotaUnavailable;}
+        }else this.#status.rateLimits=[];
+      }
       else { this.#status.models = []; this.#status.rateLimits = []; }
     } catch (error) {
       if (generation !== this.#generation) return this.readStatus();
@@ -188,7 +196,9 @@ export class CodexAccountService {
       const raw = event.params.rateLimits;
       const id = raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).limitId === 'string' ? (raw as Record<string, unknown>).limitId as string : 'codex';
       const value = bucket(raw, id);
-      this.#status.rateLimits = [...this.#status.rateLimits.filter((entry) => entry.limitId !== id), value]; this.#publish();
+      this.#status.rateLimits = [...this.#status.rateLimits.filter((entry) => entry.limitId !== id), value];
+      if(this.#status.error===quotaUnavailable)this.#status.error=undefined;
+      this.#publish();
     }
   }
   dispose(): void { this.client.off('event', this.#eventHandler); this.client.off('disconnect', this.#disconnectHandler); this.#listeners.clear(); this.#pending = undefined; ++this.#generation; }
