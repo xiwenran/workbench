@@ -29,6 +29,21 @@ test("旧 15 项与新 20 项固定来源都可读取，其他组合仍拒绝", 
   assert.equal(isKnownEchoHookSourceSet(2, { ...previousWorkflow, "scripts/pre-push-sanitize.sh": "changed" }), false);
 });
 
+test("看板退役前已安装的固定来源继续识别，任意来源变化及跨版本组合仍拒绝", () => {
+  for (const version of [1, 2] as const) {
+    const sources: Record<string, string> = { ...(version === 2 ? ECHO_WORKFLOW_HOOK_SOURCES : ECHO_HOOK_FROZEN_SOURCES),
+      "scripts/obsidian_capture/types.yml": "549db48d14cac211fa6c1a77243f67c8feb88f547f318f47b5091db3e50d7308" };
+    assert.equal(isKnownEchoHookSourceSet(version, sources), true);
+    assert.equal(isKnownEchoHookSourceSet(version === 1 ? 2 : 1, sources), false);
+    for (const name of Object.keys(sources)) {
+      assert.equal(isKnownEchoHookSourceSet(version, { ...sources, [name]: "0".repeat(64) }), false);
+      const missing = { ...sources }; delete missing[name];
+      assert.equal(isKnownEchoHookSourceSet(version, missing), false);
+    }
+    assert.equal(isKnownEchoHookSourceSet(version, { ...sources, "unregistered.sh": "0".repeat(64) }), false);
+  }
+});
+
 async function inputBudgetFixture(script = "printf CHECK_OK", eventName = "UserPromptSubmit", checkId = "correction") {
   const evidenceRoot = path.resolve(".tmp/echo-completion-20261014/input-timeout");
   await fs.mkdir(evidenceRoot, { recursive: true });

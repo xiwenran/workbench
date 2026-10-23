@@ -95,8 +95,14 @@ const previousWorkflowSources = Object.freeze({
 });
 const sourcesFor = (version: 1 | 2) => version === 2 ? ECHO_WORKFLOW_HOOK_SOURCES : ECHO_HOOK_FROZEN_SOURCES;
 const previousSourcesFor = (version: 1 | 2) => version === 2 ? previousWorkflowSources : previousFrozenSources;
+// Exact source-set identities from the committed package before board retirement.
+const preBoardRetirementSourceSets = Object.freeze({
+  1: "4d9d2eb3fce33a262f91c0f8e209eacaf0a9b50ee3c86f720601dc642cce2981",
+  2: "797543acc96ddde0b7fd09311fc6b2c839aa0a3b6ce7e45ea425fcd4f86a0c3e"
+});
 export const isKnownEchoHookSourceSet = (version: 1 | 2, sources: Record<string, string>) =>
-  [sourcesFor(version), previousSourcesFor(version)].some(known => JSON.stringify(sources) === JSON.stringify(known));
+  [sourcesFor(version), previousSourcesFor(version)].some(known => JSON.stringify(sources) === JSON.stringify(known)) ||
+  hash(JSON.stringify(sources)) === preBoardRetirementSourceSets[version];
 const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
 /** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
 const nativeSkillParser = `def loaded_native_skill(text):
