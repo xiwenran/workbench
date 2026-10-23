@@ -876,20 +876,20 @@ export function App() {
             onClick={() => { setConversationSourcePath(""); setActiveModule("conversation"); }}
           >
             <ModuleIcon kind="conversation" />
-            <span className="nav-rail__group-label">创作会话</span>
+            <span className="nav-rail__group-label">AI 对话</span>
           </button>
 
           <div className="cc-sidebar__section">
-            <button type="button" className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} aria-expanded={activeModule === "content-creation" && visualToolsExpanded} aria-controls="visual-tool-navigation" onClick={() => { setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded); setActiveModule("content-creation"); }}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">内容做图</span><span aria-hidden="true">{activeModule === "content-creation" && visualToolsExpanded ? "▾" : "▸"}</span></button>
+            <button type="button" className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} aria-expanded={activeModule === "content-creation" && visualToolsExpanded} aria-controls="visual-tool-navigation" onClick={() => { setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded); setActiveModule("content-creation"); }}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">图片创作</span><span aria-hidden="true">{activeModule === "content-creation" && visualToolsExpanded ? "▾" : "▸"}</span></button>
             {activeModule === "content-creation" && visualToolsExpanded && <div id="visual-tool-navigation" className="cc-sidebar__tools" role="group" aria-label="图类选择">
               {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
             </div>}
           </div>
-          <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">融景</span></button>
-          <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">知发</span></button>
-          <button type="button" className={`nav-rail__group-btn${activeModule === 'mobile-douyin' ? ' is-active' : ''}`} onClick={()=>{setMobileDouyinVisited(true);setActiveModule('mobile-douyin');}}><ModuleIcon kind="phone"/><span className="nav-rail__group-label">手机抖音</span></button>
-          <button className={`nav-rail__group-btn${activeModule === "products" ? " is-active" : ""}`} onClick={() => openIntegration("products")}><ModuleIcon kind="products" /><span className="nav-rail__group-label">小红书商品</span></button>
-          <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容雷达</span></button>
+          <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">图文合成</span></button>
+          <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">发布排期</span></button>
+          <button type="button" className={`nav-rail__group-btn${activeModule === 'mobile-douyin' ? ' is-active' : ''}`} onClick={()=>{setMobileDouyinVisited(true);setActiveModule('mobile-douyin');}}><ModuleIcon kind="phone"/><span className="nav-rail__group-label">抖音草稿</span></button>
+          <button className={`nav-rail__group-btn${activeModule === "products" ? " is-active" : ""}`} onClick={() => openIntegration("products")}><ModuleIcon kind="products" /><span className="nav-rail__group-label">商品管理</span></button>
+          <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容采集</span></button>
 
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
@@ -898,19 +898,19 @@ export function App() {
             onClick={() => setActiveModule("skills")}
           >
             <ModuleIcon kind="skills" />
-            <span className="nav-rail__group-label">第三方技能</span>
+            <span className="nav-rail__group-label">扩展技能</span>
           </button>
 
           <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
             <ModuleIcon kind="knowledge" />
-            <span className="nav-rail__group-label">知识库内容</span>
+            <span className="nav-rail__group-label">知识库</span>
           </button>
           <button
             className={`nav-rail__group-btn${activeModule === "history" ? " is-active" : ""}`}
             onClick={() => setActiveModule("history")}
           >
             <ModuleIcon kind="history" />
-            <span className="nav-rail__group-label">历史记录</span>
+            <span className="nav-rail__group-label">创作记录</span>
           </button>
 
         </div>

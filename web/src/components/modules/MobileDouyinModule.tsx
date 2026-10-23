@@ -47,7 +47,7 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
     setBusy(true);try{const value=await mobileDouyinApi.music({add:{name:song,artist,version}});setWorkspace(current=>current?{...current,value:{...current.value,...value}}:current);setMusicDialog(false);setSong('');setArtist('');setVersion('');setError('');}
     catch(reason){setError(reason instanceof Error?reason.message:String(reason));}finally{setBusy(false);}
   }
-  return <div className="mobile-douyin" aria-label="手机抖音" hidden={!active}>
+  return <div className="mobile-douyin" aria-label="抖音草稿" hidden={!active}>
     <link rel="stylesheet" href={new URL('./mobile-douyin.css',import.meta.url).href}/>
     <aside className="mobile-douyin__sidebar">
       <section aria-labelledby="phone-music-heading"><div className="mobile-douyin__section-heading"><h2 id="phone-music-heading">常用音乐</h2><button type="button" disabled={busy} onClick={()=>setMusicDialog(true)} aria-label="添加常用音乐">＋</button></div>

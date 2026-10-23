@@ -182,8 +182,8 @@ export function SocialResearchModule({ active, projects, projectId, bootstrap, w
     } catch { setError('复制失败，请检查系统剪贴板权限。'); }
   }
   return <div className="research-module">
-    <nav className="research-nav" aria-label="内容雷达">
-      <h2 className="workbench-section-heading">内容雷达</h2>
+    <nav className="research-nav" aria-label="内容采集">
+      <h2 className="workbench-section-heading">内容采集</h2>
       <div className="research-nav__items">{pages.map(item => <button key={item.id} type="button"
         className={page === item.id ? 'is-active' : ''} aria-current={page === item.id ? 'page' : undefined}
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
@@ -263,7 +263,7 @@ export function SocialResearchModule({ active, projects, projectId, bootstrap, w
           </> : <ResearchResult job={result} />}
         </div>
       </div>
-      {projectId && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
+      {projectId && <div className="research-conversation" aria-label="内容采集会话"><ConversationModule key={projectId} embedded active={active}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
         skillConfigurationRevision={skillConfigurationRevision} showResearchApproval composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
         onTurnCompleted={() => { setLibraryRevision(value => value + 1); setRevision(value => value + 1); }}

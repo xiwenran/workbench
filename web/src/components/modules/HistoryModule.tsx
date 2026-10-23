@@ -130,7 +130,7 @@ export function HistoryModule(props: HistoryModuleProps) {
   const canDelete = Boolean(artifact) || selected?.tool === "创作会话";
 
   return <div className="history-shell history-workspace">
-    <header className="history-header"><h2>历史记录</h2><p>「{projectName}」的内容与生成产物</p></header>
+    <header className="history-header"><h2>创作记录</h2><p>「{projectName}」的内容与生成产物</p></header>
     {loading ? <div className="history-empty">正在加载…</div> : items.length === 0 ? <div className="history-empty">还没有内容记录</div> : <div className="history-workspace__panes">
       <section className="history-workspace__list" aria-label="历史列表">
         <div className="history-workspace__filters" role="group" aria-label="按工具筛选">

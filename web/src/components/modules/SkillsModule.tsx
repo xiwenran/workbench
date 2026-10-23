@@ -27,7 +27,7 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
   const entries: SkillEntry[] = [animationSkill, ...registrations.filter((entry) => entry.inWorkbench && entry.name !== animationSkill.pinnedSkill.name).map((entry) => ({ id: entry.path, name: entry.name, source: entry.source, pinnedSkill: { name: entry.name, path: entry.path }, gallery: false }))];
   const selected = entries.find((entry) => entry.id === selectedId) ?? animationSkill;
   return <div className="studio-settings-shell third-party-skills">
-    <nav className="studio-settings-nav third-party-skills__nav" aria-label="第三方技能">
+    <nav className="studio-settings-nav third-party-skills__nav" aria-label="扩展技能">
       {entries.map((entry) => <button key={entry.id} type="button" className={`cc-tool-card studio-settings-nav__item${selected.id === entry.id ? " is-active" : ""}`} onClick={() => { setSelectedId(entry.id); setInsertTextRequest(null); }}><span className="cc-tool-card__body"><span className="cc-tool-card__name">{entry.name}</span></span></button>)}
       {loading && <p role="status">正在读取已加入的技能…</p>}
       {error && <p role="alert">技能列表读取失败：{error}</p>}

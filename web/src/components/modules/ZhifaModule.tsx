@@ -12,7 +12,7 @@ import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 
 type Tab = "overview" | "publish" | "import";
 const pageCopy: Record<Tab, { label: string; icon: string; title: string; description: string }> = {
-  overview: { label: "总览", icon: "overview", title: "知发工作台", description: "右侧根据所选分类显示服务状态、任务和运行日志。" },
+  overview: { label: "总览", icon: "overview", title: "发布排期", description: "右侧根据所选分类显示服务状态、任务和运行日志。" },
   publish: { label: "发布", icon: "publish", title: "账号待发布记录", description: "选择中栏账号或本地计划，右侧查看对应详情。" },
   import: { label: "导入", icon: "import", title: "素材导入", description: "选择素材来源，右侧查看扫描统计、笔记预览和导入结果。" },
 };
@@ -195,9 +195,9 @@ export function ZhifaModule({ projectId, onOpenSettings }: { projectId: string |
   }
   const controls = remote.controls;
   const summaryRows: { key: Overview; label: string; value: string }[] = [{ key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" }, { key: "task", label: "当前任务", value: remote.status?.scheduler.currentProgress?.stage || "—" }, { key: "upcoming", label: "即将发布", value: remote.status ? `${remote.status.scheduler.scheduledCount} 条` : "—" }, { key: "window", label: "扫描窗口", value: "查看设置" }, { key: "activity", label: "最近动态", value: remote.status?.scheduler.recentLogs.at(-1)?.time || "—" }];
-  return <section className="zhifa-module" aria-label="知发工作台">
-    <aside className="zf-primary-rail" aria-label="知发模块导航">
-      <nav aria-label="知发页面">{(["overview", "publish", "import"] as const).map(value => <button type="button" key={value} className={`zf-primary-nav-btn${tab === value ? " active" : ""}`} aria-current={tab === value ? "page" : undefined} onClick={() => setTab(value)}><span className="zf-primary-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={navIcons[pageCopy[value].icon]} /></svg></span><span className="zf-primary-nav-label">{pageCopy[value].label}</span></button>)}</nav>
+  return <section className="zhifa-module" aria-label="发布排期">
+    <aside className="zf-primary-rail" aria-label="发布排期导航">
+      <nav aria-label="发布排期页面">{(["overview", "publish", "import"] as const).map(value => <button type="button" key={value} className={`zf-primary-nav-btn${tab === value ? " active" : ""}`} aria-current={tab === value ? "page" : undefined} onClick={() => setTab(value)}><span className="zf-primary-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={navIcons[pageCopy[value].icon]} /></svg></span><span className="zf-primary-nav-label">{pageCopy[value].label}</span></button>)}</nav>
       {projectId && workspace.ready && <div className="zf-rail-footer"><span className="zf-workspace-save" role="status">{workspace.saving ? "正在保存项目工作草稿…" : workspace.error ? "工作草稿未保存" : "项目工作草稿已保存"}</span></div>}
     </aside>
     <div className="zf-content">

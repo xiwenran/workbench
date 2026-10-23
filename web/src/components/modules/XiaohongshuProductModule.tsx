@@ -43,9 +43,9 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
   const current = entries.find(value => value.id === entry)!;
   const binding = data?.bindings[entry];
   function addDraft(text: string) { setInsert({ requestId: crypto.randomUUID(), text }); }
-  return <div className="xhs-product" aria-label="小红书商品" hidden={!active}>
+  return <div className="xhs-product" aria-label="商品管理" hidden={!active}>
     <aside className="xhs-product__sidebar">
-      <h2>小红书商品</h2>
+      <h2>商品管理</h2>
       <nav aria-label="商品功能">{entries.map(value => <button type="button" key={value.id} aria-current={entry === value.id ? "page" : undefined} onClick={() => setEntry(value.id)}>{value.label}</button>)}</nav>
     </aside>
     <main className="xhs-product__main">
