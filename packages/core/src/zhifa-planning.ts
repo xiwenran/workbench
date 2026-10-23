@@ -69,6 +69,7 @@ export async function previewLocalPlan(input: PlanInput, readDraft: (id: string)
     accountGroups, existingReservations: [], coverageStrategy: "minimum",
   }, runtime.constraints);
   if (validation?.ok !== true || !Array.isArray(validation.approvals) || !Array.isArray(validation.stats?.warnings)) throw new Error("本地排期校验结果不完整");
+  validation.stats.warnings.push("本地草稿没有可信模板身份，且未核对历史排期；本次校验不覆盖同选题同模板的 7 天间隔。请在正式导入时完成模板与历史校验。");
   return { entries, sourceDrafts, validation };
 }
 

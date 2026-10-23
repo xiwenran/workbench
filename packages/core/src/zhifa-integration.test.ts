@@ -235,3 +235,43 @@ test("发布数据根：拒绝自身/祖先/事实目录链接且不写目标，
   const missing = path.join(root, "new-parent", "owned"); const valid = create(missing); assert.equal((await valid.status("p1")).scheduler.running, false);
   assert.equal((await fs.lstat(path.join(missing, "publish-facts"))).isDirectory(), true); await valid.dispose();
 });
+
+
+test("同recordId导入回执恢复历史模板：前后10079分钟拒绝，10080允许，客户端历史无效", async () => {
+  const f = await fixture(); const { input } = await prepare(f);
+  const preview = await f.service.previewImport("p1", [input]);
+  const { jobId } = await f.service.confirmImport("p1", preview.previewId);
+  const job = await finished(f.service, jobId);
+  assert.equal(job.results[0].status, "created");
+  f.state.rows[0].fields["小红书发布状态"] = "已发布";
+  const timestamp = Date.parse(input.scheduledAt);
+  const request = (minutes: number) => ({
+    schedule: [{ noteKey: input.noteKey, platform: input.platform, account: input.accountName, publishTime: new Date(timestamp + (minutes + 480) * 60000).toISOString().slice(0, 16) + ":00+08:00" }],
+    existingReservations: [], currentItems: [{ noteKey: input.noteKey, topicKey: "伪造其他选题" }], allowPartialSchedule: true,
+  });
+  for (const minutes of [-10079, 10079]) await assert.rejects(f.service.validateSchedule("p1", request(minutes)), /10080/);
+  for (const minutes of [-10080, 10080]) assert.equal((await f.service.validateSchedule("p1", request(minutes))).ok, true);
+  const state = await f.service.getWorkspaceState("p1");
+  await f.service.saveWorkspaceState("p1", state.revision, { ...state.state!, topicOverrides: { "主题甲": "其他选题" } });
+  assert.equal((await f.service.validateSchedule("p1", request(10079))).ok, true);
+  await f.service.dispose();
+});
+
+test("旧job同recordId可恢复模板，错recordId与无关联旧回执在相关7天窗口保守拒绝", async () => {
+  const f = await fixture(); const { input } = await prepare(f);
+  f.state.rows.push({ record_id: "record-history", fields: { "笔记主题": "主题甲", "小红书账号": "账号甲", "小红书发布状态": "待发布", "发布时间": Date.parse(input.scheduledAt) } });
+  const runtimeRoot = path.join(f.root, "p1", ".zhifa", "runtime");
+  const jobPath = path.join(runtimeRoot, "job-00000000-0000-4000-8000-000000000001.json");
+  const schedule = [{ noteKey: input.noteKey, platform: input.platform, account: input.accountName, publishTime: "2026-11-08T08:59:00+08:00" }];
+  await fs.writeFile(jobPath, JSON.stringify({ projectId: "p1", results: [{ recordId: "different-record", noteKey: input.noteKey, status: "created" }] }));
+  await assert.rejects(f.service.validateSchedule("p1", { schedule, allowPartialSchedule: true, existingReservations: [{ noteKey: "伪造/不同模板" }] }), /模板未知/);
+  // 同recordId旧job是合法身份来源；另一模板不触发同模板7天约束。
+  await fs.writeFile(jobPath, JSON.stringify({ projectId: "p1", results: [{ recordId: "record-history", noteKey: "历史来源/主题甲/其他模板", status: "created" }] }));
+  assert.equal((await f.service.validateSchedule("p1", { schedule, allowPartialSchedule: true })).ok, true);
+  // 恢复未知身份后，边界满7天放行并明确提示覆盖限制。
+  await fs.writeFile(jobPath, JSON.stringify({ projectId: "p1", results: [] }));
+  const result = await f.service.validateSchedule("p1", { schedule: [{ ...schedule[0], publishTime: "2026-11-08T09:00:00+08:00" }], allowPartialSchedule: true });
+  assert.equal(result.ok, true);
+  assert.ok(result.stats.warnings.some(warning => String(warning).includes("可信模板身份")));
+  await f.service.dispose();
+});

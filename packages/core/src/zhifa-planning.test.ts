@@ -75,3 +75,13 @@ test("真实知发规则→只读预览→唯一计划保存→服务重开与�
   await fs.writeFile(path.join(run, "receipt.json"), JSON.stringify({ projectId: project.id, planId: plan.id, planPath, status: plan.status, approvals: plan.validation.approvals.length, assertions: "非法草稿/时间/账号/跨项目输入拒绝，现有规则真实拒绝同分钟，校验错误不保存，只读预览无计划目录，审批保留，唯一计划保存/重开/路由回读，篡改图片拒绝", boundaries: "未核对远端已有排期，未上传，未创建远端记录" }, null, 2));
   console.log(`本地计划实物：${planPath}`);
 });
+
+
+test("本地草稿不将draft编号冒充模板，显式披露模板与历史未覆盖", async () => {
+  const { previewLocalPlan } = await import("./zhifa-planning.js");
+  const draftId = "00000000-0000-4000-8000-000000000001";
+  const draft = { schemaVersion: 1 as const, id: draftId, projectId: "p1", artifactId: "作品甲", createdAt: "2026-10-23T00:00:00Z", title: "标题", body: "正文", images: [], coverIndex: 0 };
+  const result = await previewLocalPlan({ entries: [{ draftId, account: { label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }, scheduledAt: "2026-11-01T09:00:00+08:00" }] }, async () => draft);
+  assert.equal(result.validation.ok, true);
+  assert.ok(result.validation.stats.warnings.some(warning => warning.includes("没有可信模板身份") && warning.includes("不覆盖")));
+});

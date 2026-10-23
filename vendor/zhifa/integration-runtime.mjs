@@ -4,12 +4,16 @@ const require = createRequire(import.meta.url); const module = { exports: {} }; 
 "use strict";
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __commonJS = (cb, mod) => function __require() {
-  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
 };
 
-// ../zhifa/src/import-preparation.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/import-preparation.js
 var require_import_preparation = __commonJS({
-  "../zhifa/src/import-preparation.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/import-preparation.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     function parseAttachmentSortKey(name) {
@@ -358,9 +362,9 @@ var require_import_preparation = __commonJS({
   }
 });
 
-// ../zhifa/src/publish-guard.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-guard.js
 var require_publish_guard = __commonJS({
-  "../zhifa/src/publish-guard.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-guard.js"(exports2, module2) {
     var MIN_SAME_ACCOUNT_INTERVAL_MINUTES = 360;
     var MIN_SAME_ACCOUNT_INTERVAL_MS = MIN_SAME_ACCOUNT_INTERVAL_MINUTES * 60 * 1e3;
     var PLATFORM_ALIASES = /* @__PURE__ */ new Map([
@@ -548,26 +552,28 @@ var require_publish_guard = __commonJS({
   }
 });
 
-// ../zhifa/src/schedule-constraints.json
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/schedule-constraints.json
 var require_schedule_constraints = __commonJS({
-  "../zhifa/src/schedule-constraints.json"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/schedule-constraints.json"(exports2, module2) {
     module2.exports = {
       minSameAccountIntervalMinutes: 361,
       uniqueMinuteAcrossBatch: true,
       minCrossStoreTopicIntervalMinutes: 2880,
       topicVolumeWindowDays: 7,
       topicVolumeMaxCount: 10,
-      topicVolumeLongWindowDays: 30
+      topicVolumeLongWindowDays: 30,
+      templateReuseIntervalMinutes: 10080
     };
   }
 });
 
-// ../zhifa/src/scheduler-allocator.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler-allocator.js
 var require_scheduler_allocator = __commonJS({
-  "../zhifa/src/scheduler-allocator.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler-allocator.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     var { parsePublishTimestamp } = require_publish_guard();
+    var TEMPLATE_REUSE_INTERVAL_MINUTES = 10080;
     var SUPPORTED_PLATFORMS = /* @__PURE__ */ new Set(["xiaohongshu", "douyin"]);
     var EXACT_MINUTE_PATTERN = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/;
     var BEIJING_MINUTE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::00)?\+08:00$/;
@@ -690,13 +696,16 @@ var require_scheduler_allocator = __commonJS({
           accountLabel: `${platform}:${account}`,
           timestamp,
           minute: formatMinute(timestamp, item.publishTime),
+          noteKey: String(item?.noteKey || ""),
+          template: parseNoteKey(item?.noteKey)?.template || "",
+          templateKnown: Boolean(parseNoteKey(item?.noteKey)),
           topicKey,
           topicGroupKey: normalizeGroupKey(topicKey),
           storeGroup,
           storeGroupKey: normalizeGroupKey(storeGroup),
           storeGroupKnown: item?.storeGroupKnown !== false,
           constraintKind: String(item?.constraintKind || ""),
-          label: `\u65E2\u6709\u6392\u671F:${platform}:${account}@${formatMinute(timestamp, item.publishTime)}`
+          label: `\u65E2\u6709\u6392\u671F:${String(item?.recordId || "")}:${platform}:${account}@${formatMinute(timestamp, item.publishTime)}`
         };
       });
       const deduped = /* @__PURE__ */ new Map();
@@ -886,26 +895,22 @@ var require_scheduler_allocator = __commonJS({
         }
       }
     }
-    function checkDuplicateTemplate(items, violations, allowTemplateReuseAcrossTopics) {
-      const byAccount = /* @__PURE__ */ new Map();
-      for (const item of items) {
-        if (!byAccount.has(item.accountKey)) {
-          byAccount.set(item.accountKey, { accountLabel: item.accountLabel, byTemplate: /* @__PURE__ */ new Map() });
-        }
-        const { byTemplate } = byAccount.get(item.accountKey);
-        if (!byTemplate.has(item.template)) byTemplate.set(item.template, []);
-        byTemplate.get(item.template).push(item);
-      }
-      for (const { accountLabel, byTemplate } of byAccount.values()) {
-        for (const [template, entries] of byTemplate.entries()) {
-          if (entries.length > 1 && !(allowTemplateReuseAcrossTopics && new Set(entries.map((entry) => entry.topicGroupKey)).size === entries.length)) {
-            const labels = entries.map((entry) => entry.label);
-            violations.push({
-              rule: "duplicate_template",
-              message: `\u8D26\u53F7 ${accountLabel} \u5185\u6A21\u677F "${template}" \u91CD\u590D\u51FA\u73B0 ${labels.length} \u6B21\uFF1A${labels.join("\u3001")}`,
-              items: labels
-            });
-          }
+    function checkDuplicateTemplate(items, reservations, violations) {
+      const entries = [
+        ...items.map((item) => ({ ...item, isCurrent: true })),
+        ...reservations.filter((item) => item.scope === "topic").map((item) => ({ ...item, isCurrent: false }))
+      ];
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = i + 1; j < entries.length; j++) {
+          const a = entries[i], b = entries[j];
+          if (!a.isCurrent && !b.isCurrent || a.accountKey !== b.accountKey || a.topicGroupKey !== b.topicGroupKey || Math.abs(a.timestamp - b.timestamp) >= TEMPLATE_REUSE_INTERVAL_MINUTES * 6e4) continue;
+          const unknown = !a.isCurrent && !a.templateKnown || !b.isCurrent && !b.templateKnown;
+          if (!unknown && a.template !== b.template) continue;
+          violations.push({
+            rule: unknown ? "legacy_template_unknown" : "duplicate_template",
+            message: unknown ? `\u76F8\u5173\u5386\u53F2\u6A21\u677F\u672A\u77E5\uFF0C\u65E0\u6CD5\u6838\u5BF9\u540C\u8D26\u53F7\u540C\u9009\u9898\u6A21\u677F\u7684 7 \u5929\u95F4\u9694\uFF1A${a.label}\u3001${b.label}\uFF1B\u8BF7\u4FEE\u6B63\u53EF\u4FE1\u4E3B\u9898\u7D22\u5F15\u6216\u5C06\u65B0\u6392\u671F\u79FB\u81F3\u76F8\u9694\u6EE1 10080 \u5206\u949F` : `\u8D26\u53F7 ${a.accountLabel} \u540C\u9009\u9898\u300C${a.topicKey}\u300D\u6A21\u677F\u300C${a.template}\u300D\u95F4\u9694\u4E0D\u8DB3 10080 \u5206\u949F\uFF1A${a.label}\u3001${b.label}`,
+            items: [a.label, b.label]
+          });
         }
       }
     }
@@ -1111,11 +1116,11 @@ var require_scheduler_allocator = __commonJS({
       if (input.allowTemplateReuseAcrossTopics !== void 0 && typeof input.allowTemplateReuseAcrossTopics !== "boolean") {
         throw createInputError("allowTemplateReuseAcrossTopics \u5FC5\u987B\u662F\u5E03\u5C14\u503C");
       }
-      const allowTemplateReuseAcrossTopics = validateTemplateReuseAssignments(input, items);
+      validateTemplateReuseAssignments(input, items);
       checkMinInterval(items, reservations, constraints.minSameAccountIntervalMinutes, violations);
       checkDuplicateMinute(items, reservations, violations);
       checkDuplicateNoteKey(items, violations);
-      checkDuplicateTemplate(items, violations, allowTemplateReuseAcrossTopics);
+      checkDuplicateTemplate(items, reservations, violations);
       const topicScopedReservations = reservations.filter((reservation) => reservation.scope === "topic");
       const approvals = [];
       checkTopicSpacing(
@@ -1151,6 +1156,7 @@ var require_scheduler_allocator = __commonJS({
           topicVolumeLongWindowDays: constraints.topicVolumeLongWindowDays
         },
         constraints: {
+          templateReuseIntervalMinutes: TEMPLATE_REUSE_INTERVAL_MINUTES,
           minSameAccountIntervalMinutes: constraints.minSameAccountIntervalMinutes,
           minCrossStoreTopicIntervalMinutes: constraints.minCrossStoreTopicIntervalMinutes,
           topicVolumeWindowDays: constraints.topicVolumeWindowDays,
@@ -12880,9 +12886,9 @@ var require_follow_redirects = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/axios/dist/node/axios.cjs
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/node_modules/axios/dist/node/axios.cjs
 var require_axios = __commonJS({
-  "../zhifa/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
     "use strict";
     var FormData$1 = require_form_data();
     var crypto = require("crypto");
@@ -16528,9 +16534,9 @@ var require_axios = __commonJS({
   }
 });
 
-// ../zhifa/src/ai-writer.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/ai-writer.js
 var require_ai_writer = __commonJS({
-  "../zhifa/src/ai-writer.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/ai-writer.js"(exports2, module2) {
     var axios = require_axios();
     var fs = require("fs");
     var path = require("path");
@@ -17239,9 +17245,9 @@ var require_zhifa_integration_writing = __commonJS({
   }
 });
 
-// ../zhifa/src/async-utils.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/async-utils.js
 var require_async_utils = __commonJS({
-  "../zhifa/src/async-utils.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/async-utils.js"(exports2, module2) {
     async function mapWithConcurrency(items, limit, worker) {
       const list = Array.isArray(items) ? items : [];
       if (list.length === 0) return [];
@@ -17266,9 +17272,9 @@ var require_async_utils = __commonJS({
   }
 });
 
-// ../zhifa/src/feishu.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/feishu.js
 var require_feishu = __commonJS({
-  "../zhifa/src/feishu.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/feishu.js"(exports2, module2) {
     var axios = require_axios().create({ timeout: 3e4 });
     var fs = require("fs");
     var path = require("path");
@@ -18349,9 +18355,9 @@ var require_feishu = __commonJS({
   }
 });
 
-// ../zhifa/src/publisher.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publisher.js
 var require_publisher = __commonJS({
-  "../zhifa/src/publisher.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publisher.js"(exports2, module2) {
     var path = require("path");
     var fs = require("fs");
     var crypto = require("crypto");
@@ -19507,9 +19513,9 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
   }
 });
 
-// ../zhifa/src/platform-reservations.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/platform-reservations.js
 var require_platform_reservations = __commonJS({
-  "../zhifa/src/platform-reservations.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/platform-reservations.js"(exports2, module2) {
     var ACTIVE_PUBLISH_STATUSES = /* @__PURE__ */ new Set(["\u5F85\u5904\u7406", "\u5F85\u53D1\u5E03", "\u53D1\u5E03\u4E2D"]);
     var MIN_RESERVATION_TIME = Date.UTC(2e3, 0, 1);
     var MAX_RESERVATION_TIME = Date.UTC(2100, 0, 1);
@@ -19692,9 +19698,9 @@ var require_platform_reservations = __commonJS({
   }
 });
 
-// ../zhifa/src/publish-attempts.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-attempts.js
 var require_publish_attempts = __commonJS({
-  "../zhifa/src/publish-attempts.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-attempts.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     var crypto = require("crypto");
@@ -20056,6 +20062,14 @@ var require_publish_attempts = __commonJS({
           return attempt;
         });
       }
+      recordRemoteDeletion(scope, attemptId) {
+        return this._mutate(scope, (state) => {
+          const attempt = this._attempt(state, attemptId);
+          if (!["accepted", "unknown", "published", "failed_confirmed"].includes(attempt.state)) reject("INVALID_STATE", "\u5C1A\u65E0\u53EF\u540C\u6B65\u7684\u53D1\u5E03\u7ED3\u679C");
+          attempt.sync = { ...attempt.sync, state: "record_deleted", at: this.now(), error: null };
+          return attempt;
+        });
+      }
       list(ownsLock = false) {
         return fs.readdirSync(this.root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name)).map((entry) => {
           const statePath = path.join(this.root, entry.name, "state.json");
@@ -20086,9 +20100,9 @@ var require_publish_attempts = __commonJS({
   }
 });
 
-// ../zhifa/src/account-mapping.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/account-mapping.js
 var require_account_mapping = __commonJS({
-  "../zhifa/src/account-mapping.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/account-mapping.js"(exports2, module2) {
     function normalizeAccountAlias(value) {
       return String(value || "").trim();
     }
@@ -20262,9 +20276,9 @@ var require_account_mapping = __commonJS({
   }
 });
 
-// ../zhifa/src/scheduler.js
+// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler.js
 var require_scheduler = __commonJS({
-  "../zhifa/src/scheduler.js"(exports2, module2) {
+  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     var FeishuClient = require_feishu();
@@ -20857,16 +20871,27 @@ ${entry}`;
         if (!Number.isFinite(this.getPublishTimeMs(record))) throw new Error("\u8BF7\u5148\u8BBE\u7F6E\u6709\u6548\u53D1\u5E03\u65F6\u95F4");
         return this.publishAttempts.issuePermit(scope, { source: "manual", intentId });
       }
-      async syncAttemptResult(scope, attemptId) {
+      async syncAttemptResult(scope, attemptId, { prefetchedRecord, generation } = {}) {
         const platform = scope.platform === "xiaohongshu" ? "\u5C0F\u7EA2\u4E66" : "\u6296\u97F3";
+        const isCurrent = () => generation === void 0 || this.running && generation === this.workGeneration;
         try {
+          if (!isCurrent()) return;
           const state = this.publishAttempts.read(scope);
           const attempt = state.attempts[attemptId];
           if (!attempt || state.frozen || state.currentPermitId !== attempt.permitId) return;
+          if (attempt.sync?.state === "record_deleted") return;
+          if (attempt.sync?.state === "failed" && attempt.sync.error === "\u8BB0\u5F55\u5DF2\u5220\u9664\uFF0C\u53D1\u5E03\u4E8B\u5B9E\u4ECD\u4FDD\u7559\u672C\u673A") {
+            this.publishAttempts.recordRemoteDeletion(scope, attemptId);
+            return;
+          }
           const target = { accepted: "\u53D1\u5E03\u4E2D", published: "\u5DF2\u53D1\u5E03", failed_confirmed: "\u53D1\u5E03\u5931\u8D25" }[attempt.state];
-          if (!target) return;
-          const latest = await this.loadCurrentPendingRecord(scope.recordId, scope.platform);
-          if (!latest) throw new Error("\u8BB0\u5F55\u5DF2\u5220\u9664\uFF0C\u53D1\u5E03\u4E8B\u5B9E\u4ECD\u4FDD\u7559\u672C\u673A");
+          if (!target || attempt.sync?.state === "synced" && attempt.sync.expectedStatus === target) return;
+          const latest = prefetchedRecord === void 0 ? await this.loadCurrentPendingRecord(scope.recordId, scope.platform) : prefetchedRecord;
+          if (!isCurrent()) return;
+          if (!latest) {
+            this.publishAttempts.recordRemoteDeletion(scope, attemptId);
+            return;
+          }
           const accountName = latest[`${scope.platform}Account`];
           const snapshot = {
             status: latest[`${scope.platform}Status`],
@@ -20883,6 +20908,7 @@ ${entry}`;
           if (samePayload && snapshot.status === target && this.publishAttempts.getProjection(scope, attemptId).current) {
             const floor = Number.isSafeInteger(observedVersion) ? observedVersion : expected.observedVersion;
             if (Number.isSafeInteger(floor) && Number.isSafeInteger(snapshot.observedVersion) && (observedStatus === target ? snapshot.observedVersion >= floor : snapshot.observedVersion > floor)) {
+              if (!isCurrent()) return;
               this.publishAttempts.recordStatusObservation(scope, attemptId, snapshot);
               return;
             }
@@ -20894,8 +20920,11 @@ ${entry}`;
             return;
           }
           if (!this.publishAttempts.getProjection(scope, attemptId).current) return;
+          if (!isCurrent()) return;
           if (snapshot.status !== target) await this.feishu.writePublishStatusOnce(scope.recordId, platform, target);
+          if (!isCurrent()) return;
           const readback = await this.loadCurrentPendingRecord(scope.recordId, scope.platform);
+          if (!isCurrent()) return;
           if (!readback || readback[`${scope.platform}Status`] !== target) throw new Error("\u72B6\u6001\u56DE\u5199\u540E\u672A\u8BFB\u5230\u76EE\u6807\u503C\uFF0C\u7B49\u5F85\u4E0B\u6B21\u6838\u9A8C");
           this.publishAttempts.recordStatusObservation(scope, attemptId, {
             status: target,
@@ -20906,6 +20935,7 @@ ${entry}`;
             observedVersion: readback.serverModifiedTime ?? readback.modifiedTime ?? null
           });
         } catch (error) {
+          if (!isCurrent()) return;
           this.log("warn", `\u72B6\u6001\u540C\u6B65\u672A\u5B8C\u6210\uFF0C\u53D1\u5E03\u4E8B\u5B9E\u4ECD\u4FDD\u7559\u672C\u673A\uFF1A${error.message}`);
           try {
             this.publishAttempts.recordSync(scope, attemptId, { success: false, error: error.message });
@@ -20916,7 +20946,17 @@ ${entry}`;
       }
       async reconcileCloudPublishing(generation = this.workGeneration) {
         const isCurrent = () => this.running && generation === this.workGeneration;
-        for (const state of this.publishAttempts.list()) {
+        const states = this.publishAttempts.list();
+        for (const state of states) {
+          if (!isCurrent()) return;
+          if (state.frozen || !this.activePlatforms.includes(state.scope.platform)) continue;
+          for (const attempt of Object.values(state.attempts)) {
+            if (attempt.sync?.state === "failed" && attempt.sync.error === "\u8BB0\u5F55\u5DF2\u5220\u9664\uFF0C\u53D1\u5E03\u4E8B\u5B9E\u4ECD\u4FDD\u7559\u672C\u673A") {
+              await this.syncAttemptResult(state.scope, attempt.attemptId, { generation });
+            }
+          }
+        }
+        for (const state of states) {
           if (!isCurrent()) return;
           if (state.frozen || !this.activePlatforms.includes(state.scope.platform)) continue;
           for (const attempt of Object.values(state.attempts)) {
@@ -20933,8 +20973,43 @@ ${entry}`;
                 this.log("warn", `\u672C\u8F6E\u7CBE\u786E\u4EFB\u52A1\u6838\u9A8C\u5931\u8D25\uFF0C\u7EE7\u7EED\u51BB\u7ED3\uFF1A${error.message}`);
               }
             }
-            await this.syncAttemptResult(state.scope, attempt.attemptId);
           }
+        }
+        if (!isCurrent()) return;
+        const candidates = [];
+        const idsByPlatform = /* @__PURE__ */ new Map();
+        for (const state of this.publishAttempts.list()) {
+          if (state.frozen || !this.activePlatforms.includes(state.scope.platform)) continue;
+          for (const attempt of Object.values(state.attempts)) {
+            if (state.currentPermitId !== attempt.permitId) continue;
+            const target = { accepted: "\u53D1\u5E03\u4E2D", published: "\u5DF2\u53D1\u5E03", failed_confirmed: "\u53D1\u5E03\u5931\u8D25" }[attempt.state];
+            if (!target || attempt.sync?.state === "record_deleted" || attempt.sync?.state === "synced" && attempt.sync.expectedStatus === target) continue;
+            candidates.push({ scope: state.scope, attemptId: attempt.attemptId, target });
+            if (!idsByPlatform.has(state.scope.platform)) idsByPlatform.set(state.scope.platform, /* @__PURE__ */ new Set());
+            idsByPlatform.get(state.scope.platform).add(state.scope.recordId);
+          }
+        }
+        const readbacks = /* @__PURE__ */ new Map();
+        const unavailable = /* @__PURE__ */ new Set();
+        for (const [platform, recordIds] of idsByPlatform) {
+          if (!isCurrent()) return;
+          try {
+            const { records, absent } = await this.feishu.getRecordsByIds([...recordIds], platform);
+            if (!isCurrent()) return;
+            for (const raw of records) readbacks.set(`${platform}:${raw.record_id}`, this.feishu.parseRecord(raw));
+            for (const recordId of absent) readbacks.set(`${platform}:${recordId}`, null);
+          } catch (error) {
+            unavailable.add(platform);
+            this.log("warn", `\u6279\u91CF\u72B6\u6001\u56DE\u8BFB\u5931\u8D25\uFF0C\u53D1\u5E03\u4E8B\u5B9E\u4ECD\u4FDD\u7559\u672C\u673A\uFF1A${error.message}`);
+          }
+        }
+        for (const { scope, attemptId, target } of candidates) {
+          if (!isCurrent()) return;
+          if (unavailable.has(scope.platform)) continue;
+          const key = `${scope.platform}:${scope.recordId}`;
+          const latest = readbacks.get(key);
+          const prefetchedRecord = readbacks.has(key) && (!latest || latest[`${scope.platform}Status`] === target) ? latest : void 0;
+          await this.syncAttemptResult(scope, attemptId, { prefetchedRecord, generation });
         }
       }
       async publishRecords(records, reason = "auto", options = {}) {

@@ -303,14 +303,49 @@ export class ZhifaIntegrationService {
     }
     return { accountGroups, currentItems: [...c.notes.values()].map(note => ({ noteKey: note.noteKey, topicKey: workspace.state?.topicOverrides?.[note.topic] || note.topic })) };
   }
-  async #reservations(c: Context) {
+  async #reservations(c: Context, projectId: string) {
     const records: ZhifaRecord[] = [];
     for (const selected of platforms.filter(p => configured(c.config, "feishu", p))) records.push(...(await c.runtime.feishu.getRecords(undefined, selected)).map(record => c.runtime.feishu.parseRecord({ ...record, __platform: selected })));
     const { accountGroups } = await this.#scheduleContext(c);
-    const existing = c.runtime.collectReservations(records).map(reservation => {
-      const record = records.find(r => r.topic && [r.xiaohongshuAccount, r.douyinAccount].includes(String(reservation.account)) && Date.parse(String(r.publishTime)) === Number(reservation.timestamp));
-      return record ? { ...reservation, scope: "topic", topicKey: record.topic, storeGroup: accountGroups[String(reservation.account)] || "" } : reservation;
-    });
+    // 模板身份只从同 recordId 的本机导入回执恢复；远端标题和时间不是身份。
+    const identities = new Map<string, string | null>();
+    const bind = (recordId: unknown, noteKey: unknown, selected = "") => {
+      if (typeof recordId !== "string" || typeof noteKey !== "string" || !noteKey.includes("/") || !noteKey.split("/").at(-1)?.trim()) return;
+      const key = `${selected}:${recordId}`;
+      if (!identities.has(key)) identities.set(key, noteKey);
+      else if (identities.get(key) !== noteKey) identities.set(key, null);
+    };
+    for (const name of await fs.readdir(c.dir)) {
+      if (/^job-[a-f0-9-]+\.json$/i.test(name)) {
+        const job = await json<{ projectId?: string; results?: ZhifaImportResult[] }>(path.join(c.dir, name), {});
+        if (job.projectId !== projectId) continue;
+        for (const result of job.results || []) if (["created", "skipped"].includes(result.status)) bind(result.recordId, result.noteKey);
+      } else if (/^import-[a-f0-9]{64}\.json$/i.test(name)) {
+        const receipt = await json<{ state?: string; recordId?: string; noteKey?: string; platform?: string }>(path.join(c.dir, name), {});
+        if (receipt.state === "created" && platforms.includes(receipt.platform as ZhifaPlatform)) bind(receipt.recordId, receipt.noteKey, receipt.platform);
+      }
+    }
+    const existing: JsonObject[] = [];
+    for (const record of records) {
+      const reservations = c.runtime.collectReservations([record]);
+      // 已发布记录使用服务端读取的真实时间，不伪装为活跃状态。
+      for (const selected of platforms) {
+        if (record.platform && ![selected, selected === "xiaohongshu" ? "小红书" : "抖音"].includes(record.platform)) continue;
+        const account = selected === "xiaohongshu" ? record.xiaohongshuAccount : record.douyinAccount;
+        const status = selected === "xiaohongshu" ? record.xiaohongshuStatus : record.douyinStatus;
+        const timestamp = record.publishTime instanceof Date ? record.publishTime.getTime() : Date.parse(String(record.publishTime));
+        if (status === "已发布" && account && Number.isFinite(timestamp)) reservations.push({ platform: selected, account, publishTime: new Date(timestamp).toISOString(), timestamp });
+      }
+      for (const reservation of reservations) {
+        const selected = String(reservation.platform);
+        const key = `${selected}:${record.recordId}`;
+        const noteKey = identities.has(key) ? identities.get(key) : identities.get(`:${record.recordId}`);
+        const timestamp = Number(reservation.timestamp);
+        // 时间统一为显式北京时间，避免本机 TZ 影响窗口边界。
+        const publishTime = new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16) + ":00+08:00";
+        existing.push({ ...reservation, publishTime, recordId: record.recordId, noteKey: noteKey || "", scope: record.topic ? "topic" : "time", topicKey: record.topic, storeGroup: accountGroups[String(reservation.account)] || "" });
+      }
+    }
     const planDir = path.join(c.root, ".zhifa", "plans");
     let names: string[] = []; try { names = await fs.readdir(planDir); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     for (const name of names.filter(n => /^[a-f0-9-]+\.json$/i.test(n))) {
@@ -320,7 +355,14 @@ export class ZhifaIntegrationService {
     }
     return existing;
   }
-  async validateSchedule(projectId: string, input: JsonObject) { const c = await this.#context(projectId); return c.runtime.validateImportSchedule({ ...input, ...await this.#scheduleContext(c), existingReservations: await this.#reservations(c) }); }
+  async validateSchedule(projectId: string, input: JsonObject) {
+    const c = await this.#context(projectId);
+    const existingReservations = await this.#reservations(c, projectId);
+    const validation = c.runtime.validateImportSchedule({ ...input, ...await this.#scheduleContext(c), existingReservations });
+    const unknown = existingReservations.filter(item => !item.noteKey);
+    if (unknown.length) validation.stats.warnings.push("部分历史记录缺少可信模板身份；有选题的相关 7 天窗口按保守规则校验，无选题记录仅核对时间占用。");
+    return validation;
+  }
   async #freeze(c: Context, input: ZhifaImportInput): Promise<FrozenEntry> {
     platform(input.platform); text(input.accountName, "目标账号", 200); text(input.title, "标题", 200); text(input.body, "正文", 30000, true);
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::00)?\+08:00$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt)) || new Date(Date.parse(input.scheduledAt) + 8 * 3600000).toISOString().slice(0, 16) !== input.scheduledAt.slice(0, 16)) fail("排期须为有效的北京时间，精确到分钟");
@@ -360,7 +402,7 @@ export class ZhifaIntegrationService {
     }
     // 同批和远端/本地占用使用同一原始规则，不相信客户端提供的reservation。
     if (entries.length) {
-      try { const validation = c.runtime.validateImportSchedule({ ...await this.#scheduleContext(c), schedule: entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), existingReservations: await this.#reservations(c), allowPartialSchedule: true }); if (validation.approvals.length) fail("排期需要人工审批，请调整后重新预览"); }
+      try { const validation = await this.validateSchedule(projectId, { schedule: entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true }); if (validation.approvals.length) fail("排期需要人工审批，请调整后重新预览"); }
       catch (error) { const message = error instanceof Error ? error.message : "排期校验失败"; for (const item of results) if (item.status === "preview") { item.status = "failed"; item.error = message; } entries.length = 0; }
     }
     const view: ZhifaImportPreview = { previewId: randomUUID(), records: results, summary: { total: results.length, ready: entries.length, skipped: results.filter(r => r.status === "skipped").length, failed: results.filter(r => r.status === "failed").length } };
@@ -402,7 +444,7 @@ export class ZhifaIntegrationService {
           await atomic(journal, { state: "creating", jobId: job.id, fingerprint: entry.fingerprint }); creating = true;
           const created = await c.runtime.createRecordOnce(fields, entry.input.platform);
           result.status = "created"; result.recordId = created.recordId;
-          await atomic(journal, { state: "created", recordId: created.recordId, fingerprint: entry.fingerprint });
+          await atomic(journal, { state: "created", recordId: created.recordId, fingerprint: entry.fingerprint, noteKey: entry.input.noteKey, platform: entry.input.platform });
         }
       } catch (error) {
         if (creating) {

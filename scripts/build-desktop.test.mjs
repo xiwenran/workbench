@@ -409,3 +409,21 @@ test("手机抖音打包仅接受完整的固定资源清单", async () => {
   assert.throws(() => validateMobileDouyinEntries(mobileDouyinResourceFiles.slice(1)), /手机抖音资源/);
   assert.throws(() => validateMobileDouyinEntries([...mobileDouyinResourceFiles, "scripts/extra.py"]), /手机抖音资源/);
 });
+
+
+test("新知发bundle执行固定10080分钟模板窗口：双向边界、不同选题及旧历史", async () => {
+  const { validateImportSchedule, constraints } = await import("../vendor/zhifa/integration-runtime.mjs");
+  const current = { platform: "xiaohongshu", account: "账号1", noteKey: "主题A/1", publishTime: "2026-11-08T09:00:00+08:00" };
+  const history = { platform: "xiaohongshu", account: "账号1", noteKey: "历史源/主题A/1", topicKey: "主题A", storeGroup: "店铺A", scope: "topic", publishTime: "2026-11-01T09:01:00+08:00" };
+  const input = (reservation) => ({ schedule: [current], currentItems: [{ noteKey: current.noteKey, topicKey: "主题A" }], existingReservations: [reservation], accountGroups: { "账号1": "店铺A", "账号2": "店铺A" }, coverageStrategy: "minimum" });
+  const rejectsRule = (reservation, rule = "duplicate_template", override = constraints) => assert.throws(() => validateImportSchedule(input(reservation), override), error => error.violations?.some(violation => violation.rule === rule));
+  rejectsRule(history);
+  rejectsRule({ ...history, publishTime: "2026-11-15T08:59:00+08:00" });
+  for (const publishTime of ["2026-11-01T09:00:00+08:00", "2026-11-15T09:00:00+08:00"]) assert.equal(validateImportSchedule(input({ ...history, publishTime }), constraints).ok, true);
+  for (const different of [{ topicKey: "主题B", noteKey: "历史源/主题B/1" }, { account: "账号2" }, { platform: "douyin" }]) assert.equal(validateImportSchedule(input({ ...history, ...different }), constraints).ok, true);
+  rejectsRule({ ...history, noteKey: "" }, "legacy_template_unknown");
+  assert.equal(validateImportSchedule(input({ ...history, noteKey: "", publishTime: "2026-11-01T09:00:00+08:00" }), constraints).ok, true);
+  rejectsRule(history, "duplicate_template", { ...constraints, templateReuseIntervalMinutes: 1 });
+  const differentTopics = { ...input(history), schedule: [current, { ...current, noteKey: "主题B/1", publishTime: "2026-11-09T09:00:00+08:00" }], currentItems: [{ noteKey: current.noteKey, topicKey: "主题A" }, { noteKey: "主题B/1", topicKey: "主题B" }], existingReservations: [] };
+  assert.equal(validateImportSchedule(differentTopics, constraints).ok, true);
+});
