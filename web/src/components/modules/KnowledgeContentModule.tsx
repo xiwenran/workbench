@@ -5,14 +5,34 @@ import { paintAnnotations } from '../../lib/knowledge-annotations.js';
 import type { KnowledgeMessageReference } from '../../lib/knowledge-reference.js';
 import { ConversationModule } from './ConversationModule.js';
 import { WorkbenchModal } from '../WorkbenchModal.js';
+import { WorkbenchSelect } from '../WorkbenchSelect.js';
+import { sortKnowledgeEntries, type KnowledgeSort } from '@core/knowledge-sort.js';
 
 type Snapshot = Awaited<ReturnType<typeof knowledgeApi.readerDocument>>;
 type Entry = Awaited<ReturnType<typeof knowledgeApi.list>>['entries'][number];
 type ChatProps = Partial<Pick<ComponentProps<typeof ConversationModule>, 'bootstrap' | 'workspaceDirectories' | 'selectedProjectId' | 'skillConfigurationRevision' | 'onSelectProject' | 'onAddWorkspaceDirectory'>>;
 const message = (cause: unknown) => cause instanceof Error ? cause.message : '操作失败，请重试。';
 
-function Directory({ entry, selected, onOpen, report }: { entry: Entry; selected: string; onOpen: (path: string) => void; report: (error: string) => void }) {
+function Directory({ entry, selected, onOpen, report, libraryRoot }: { libraryRoot: string; entry: Entry; selected: string; onOpen: (path: string) => void; report: (error: string) => void }) {
   const [open, setOpen] = useState(false), [items, setItems] = useState<Entry[] | null>(null), [busy, setBusy] = useState(false), [truncated, setTruncated] = useState(false);
+  const [order, setOrder] = useState<KnowledgeSort>('name');
+  const preferenceKey = `workbench:knowledge-sort:v1:${JSON.stringify([libraryRoot, entry.path])}`;
+  useEffect(() => {
+    if (entry.type !== 'directory') return;
+    try {
+      const saved = window.localStorage?.getItem(preferenceKey);
+      if (saved && saved !== 'name' && saved !== 'modified') throw new Error('排序设置无效，请重新选择。');
+      setOrder(saved === 'modified' ? 'modified' : 'name');
+    } catch { report('无法读取文件夹排序设置，本次按名称显示。'); }
+  }, [preferenceKey, entry.type, report]);
+  function changeOrder(value: string) {
+    if (value !== 'name' && value !== 'modified') return;
+    setOrder(value);
+    try {
+      if (!window.localStorage) throw new Error('本地存储不可用');
+      window.localStorage.setItem(preferenceKey, value);
+    } catch { report('排序已用于本次显示，但未能记住设置。'); }
+  }
   async function toggle() {
     if (busy) return;
     if (!open && !items) {
@@ -22,7 +42,7 @@ function Directory({ entry, selected, onOpen, report }: { entry: Entry; selected
     } else setOpen(!open);
   }
   if (entry.type === 'file') return <button className={`knowledge-tree__file${selected === entry.path ? ' is-active' : ''}`} title={entry.path} onClick={() => onOpen(entry.path)}>{entry.name.replace(/\.md$/i, '')}</button>;
-  return <div className="knowledge-tree__directory"><button aria-expanded={open} onClick={() => void toggle()}><span aria-hidden="true">{busy ? '…' : open ? '⌄' : '›'}</span>{entry.name}</button>{open && <div className="knowledge-tree__children">{items?.map(item => <Directory key={item.path} entry={item} selected={selected} onOpen={onOpen} report={report} />)}{items?.length === 0 && <small>此目录没有可读文稿</small>}{truncated && <small>条目较多，请使用搜索继续查找。</small>}</div>}</div>;
+  return <div className="knowledge-tree__directory"><button aria-expanded={open} onClick={() => void toggle()}><span aria-hidden="true">{busy ? '…' : open ? '⌄' : '›'}</span>{entry.name}</button>{open && <div className="knowledge-tree__children">{items && items.length > 0 && <WorkbenchSelect label={`${entry.name}的排序`} value={order} options={[{ value: 'name', label: '名称顺序' }, { value: 'modified', label: '最近修改' }]} onChange={changeOrder} />}{items && sortKnowledgeEntries(items, order).map(item => <Directory key={item.path} entry={item} selected={selected} onOpen={onOpen} report={report} libraryRoot={libraryRoot} />)}{items?.length === 0 && <small>此目录没有可读文稿</small>}{truncated && <small>当前仅显示部分条目，排序只对已显示条目生效；请使用搜索继续查找。</small>}</div>}</div>;
 }
 
 function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavigate }: { path: string; fragment: { id: string; value: string } | null; onNavigate: (path: string, fragment?: string) => void; onQuote: (value: KnowledgeMessageReference) => void; report: (message: string) => void; beforeNavigate: { current: (() => Promise<void>) | null } }) {
@@ -203,7 +223,7 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
   return <div className="knowledge-reader"><nav className="knowledge-reader__nav knowledge-content-nav" aria-label="知识管理">
     <div className="knowledge-reader__nav-heading"><h2 className="workbench-section-heading">知识库</h2><button className="ghost-button" onClick={() => void refresh()}>刷新</button></div>
     <input type="search" placeholder="搜索知识库" aria-label="搜索知识库" value={query} onChange={event => setQuery(event.target.value)} />
-    <div className="knowledge-tree" key={treeVersion}>{query.trim() ? <>{searching && <p>正在搜索…</p>}{results?.results.map(item => <button className={`knowledge-tree__file${path === item.path ? ' is-active' : ''}`} key={item.path} title={item.path} onClick={() => void openPage(item.path)}>{item.name.replace(/\.md$/i, '')}<small>{item.path}</small></button>)}{results?.results.length === 0 && <p>没有找到匹配的知识页。</p>}{results?.truncated && <small>结果较多，请缩小关键词。</small>}</> : status?.connection?.enabled && status.health.ok ? status.connection.allowedDirectories.map(directory => <Directory key={directory} entry={{ path: directory, name: directory === '.' ? status.connection!.root.split(/[\\/]/).at(-1)! : directory, type: 'directory' }} selected={path} onOpen={next => void openPage(next)} report={setError} />) : <p>{status ? '连接知识库后可查看目录。' : '正在检查连接…'}</p>}</div>
+    <div className="knowledge-tree" key={treeVersion}>{query.trim() ? <>{searching && <p>正在搜索…</p>}{results?.results.map(item => <button className={`knowledge-tree__file${path === item.path ? ' is-active' : ''}`} key={item.path} title={item.path} onClick={() => void openPage(item.path)}>{item.name.replace(/\.md$/i, '')}<small>{item.path}</small></button>)}{results?.results.length === 0 && <p>没有找到匹配的知识页。</p>}{results?.truncated && <small>结果较多，请缩小关键词。</small>}</> : status?.connection?.enabled && status.health.ok ? status.connection.allowedDirectories.map(directory => <Directory key={`${status.connection!.root}:${directory}`} libraryRoot={status.connection!.root} entry={{ path: directory, name: directory === '.' ? status.connection!.root.split(/[\\/]/).at(-1)! : directory, type: 'directory' }} selected={path} onOpen={next => void openPage(next)} report={setError} />) : <p>{status ? '连接知识库后可查看目录。' : '正在检查连接…'}</p>}</div>
     <footer><button className="studio-settings-nav__item" onClick={onSettings}>知识库设置</button>{onCapture && <button className="studio-settings-nav__item" onClick={onCapture}>记录信息</button>}{onMaintenance && <details><summary>知识维护</summary><button className="studio-settings-nav__item" onClick={() => onMaintenance('publication')}>归档已发布文章</button><button className="studio-settings-nav__item" onClick={() => onMaintenance('profile')}>维护项目总览与任务看板</button></details>}</footer>
     </nav>
     <main ref={main} className="knowledge-reader__main">

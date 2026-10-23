@@ -3,6 +3,8 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { createHash } from 'node:crypto';
 
+import { sortKnowledgeEntries } from './knowledge-sort.js';
+
 export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true }
 export interface KnowledgeEntry { path: string; name: string; type: "directory" | "file"; size?: number; modifiedAt?: string }
 export interface KnowledgeCreateTarget {
@@ -190,11 +192,10 @@ export class KnowledgeLibrary {
       const file = rel === "." ? item.name : `${rel}/${item.name}`;
       const { stat } = await this.resolve(connection, file);
       if (!stat.isDirectory() && !stat.isFile()) continue;
-      if (entries.length >= KNOWLEDGE_LIMITS.results) { truncated = true; break; }
       entries.push({ path: file, name: item.name, type: stat.isDirectory() ? "directory" : "file", ...(stat.isFile() ? { size: stat.size, modifiedAt: stat.mtime.toISOString() } : {}) });
     }
     if (expected) await this.assertConnection(expected);
-    return { entries, scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated };
+    return { entries: sortKnowledgeEntries(entries).slice(0, KNOWLEDGE_LIMITS.results), scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated: truncated || entries.length > KNOWLEDGE_LIMITS.results };
   }
   private async readWith(connection: KnowledgeConnection, rel: string) {
     if (!rel.toLowerCase().endsWith(".md")) return fail("仅可读取 Markdown 文件", "INVALID_FILE_TYPE");
