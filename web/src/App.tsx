@@ -889,7 +889,7 @@ export function App() {
           <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="history" /><span className="nav-rail__group-label">发布排期</span></button>
           <button type="button" className={`nav-rail__group-btn${activeModule === 'mobile-douyin' ? ' is-active' : ''}`} onClick={()=>{setMobileDouyinVisited(true);setActiveModule('mobile-douyin');}}><ModuleIcon kind="phone"/><span className="nav-rail__group-label">抖音草稿</span></button>
           <button className={`nav-rail__group-btn${activeModule === "products" ? " is-active" : ""}`} onClick={() => openIntegration("products")}><ModuleIcon kind="products" /><span className="nav-rail__group-label">商品管理</span></button>
-          <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容采集</span></button>
+          <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容雷达</span></button>
 
 
           {/* 历史记录：合并原「历史产物」+「生成记录」，带回收站式管理 */}
