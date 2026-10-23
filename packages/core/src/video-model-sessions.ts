@@ -39,6 +39,7 @@ export type VideoRecoveredResult = { state: 'unknown' | 'failed' | 'interrupted'
   { state: 'completed'; result: VideoModelResult<string | ImageGenerateResult> };
 type Item = { type?: string; text?: string; phase?: string; status?: string; result?: string; savedPath?: string };
 type Turn = { id: string; status: string; items?: Item[]; error?: { message?: string } | null };
+type ThreadContext = { thread: CodexThread; model: string; reasoningEffort: string; approvalPolicy?: string; sandbox?: { type?: string } };
 type RequestRecord = { id: string; taskId: string; hash: string; status: "pending" | "completed" | "failed" | "interrupted" | "unknown"; turnId?: string;beforeLastTurnId?:string|null;nativeInputSha256?:string };
 interface SessionRecord {
   version: 1;
@@ -240,7 +241,7 @@ export class VideoModelSessions {
     let record = await this.#load(file);
     if (record && (record.projectId !== input.projectId || record.purpose !== input.purpose || record.cwd !== input.cwd || record.provider !== config.provider || record.model !== config.model || record.effort !== config.effort)) throw new Error("视频模型会话配置与已绑定配置不一致，已停止复用");
     const providerConfig = await this.options.getProviderConfig?.(config.provider);
-    let thread: CodexThread;
+    let thread: CodexThread, startedContext: ThreadContext | undefined;
     if (!record) {
       const echo = await this.options.echoRules?.instructionsForNew();
       const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(config.provider, input.cwd) : this.options.echoHooks?.configForNew(input.cwd));
@@ -248,7 +249,7 @@ export class VideoModelSessions {
         ...(echo ? { echo: echo.binding } : {}), ...(hooks?.binding ? { echoHooks: hooks.binding } : {}), registered: false, requests: [] };
       // 先记录创建意图；响应未知时保留现场，重开不自动再创建。
       await this.#save(file, record);
-      const started = await this.options.client.request<{ thread: CodexThread; model: string; reasoningEffort: string }>("thread/start", {
+      const started = await this.options.client.request<ThreadContext>("thread/start", {
         ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
         config: { ...providerConfig, model_reasoning_effort: config.effort, ...hooks?.config, "features.multi_agent": false, "features.multi_agent_v2": false },
         model: config.model, modelProvider: config.provider, cwd: input.cwd, approvalPolicy: "never", sandbox: "read-only"
@@ -258,6 +259,7 @@ export class VideoModelSessions {
       this.#assertThread(started.thread, record);
       if (!record.threadId || started.model !== config.model || started.reasoningEffort !== config.effort) throw new Error("视频模型实际配置与已确认配置不一致");
       thread = started.thread;
+      startedContext = started;
       await this.options.onThreadStarted?.({ threadId: record.threadId, provider: config.provider, taskId: input.taskId, projectId: input.projectId, kind, continuousWorkflow:true,
         cwd: input.cwd, execution: { model: config.model, effort: config.effort }, ...(record.echo ? { echo: record.echo } : {}), ...(record.echoHooks ? { echoHooks: record.echoHooks } : {}) }, started);
       record.registered = true;
@@ -296,7 +298,8 @@ export class VideoModelSessions {
     }
     if (record.echoHooks && !this.options.echoHooks?.configForBinding) throw new Error("视频会话 Hook 绑定服务不可用");
     const hooks = await this.options.echoHooks?.configForBinding?.(record.echoHooks, input.cwd);
-    const resumed = await this.options.client.request<{ thread: CodexThread; model: string; reasoningEffort: string; approvalPolicy?: string; sandbox?: { type?: string } }>("thread/resume", {
+    // 首轮尚未持久化 rollout，直接使用本进程刚创建且已登记的线程。
+    const resumed = startedContext ?? await this.options.client.request<ThreadContext>("thread/resume", {
       threadId: record.threadId, model: config.model, modelProvider: config.provider, cwd: input.cwd, approvalPolicy: "never", sandbox: "read-only",
       ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
       config: { ...providerConfig, model_reasoning_effort: config.effort, ...hooks?.config, "features.multi_agent": false, "features.multi_agent_v2": false }

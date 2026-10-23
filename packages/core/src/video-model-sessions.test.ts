@@ -24,7 +24,7 @@ class Rpc extends EventEmitter {
       if (this.failCreate) throw new Error("创建响应丢失");
       const thread = { id: `t${++this.count}`, cwd: params.cwd, modelProvider: params.modelProvider, turns: [] as Turn[] };
       this.threads.set(thread.id, thread);
-      return { thread, model: params.model, reasoningEffort: params.config.model_reasoning_effort } as T;
+      return { thread, model: params.model, reasoningEffort: params.config.model_reasoning_effort, approvalPolicy: 'never', sandbox: {type:'readOnly'} } as T;
     }
     const thread = this.threads.get(params.threadId);
     if (method === "thread/read") return { thread: structuredClone(thread) } as T;
@@ -67,6 +67,20 @@ const until = async (condition: () => boolean) => {
   }
   throw new Error("等待测试回合超时");
 };
+
+test('新线程首轮直接发送，已有线程继续恢复并核对权限',async()=>{
+  class PersistedOnly extends Rpc {
+    override async request<T>(method:string,params:any):Promise<T>{
+      if(method==='thread/resume'&&!this.threads.get(params.threadId)?.turns.length)throw new Error('no rollout found for thread id');
+      return super.request<T>(method,params);
+    }
+  }
+  const {sessions,input,rpc}=await setup(new PersistedOnly());
+  await sessions.text(input);assert.equal(rpc.calls.filter(c=>c.method==='thread/resume').length,0);
+  await sessions.text({...input,requestId:'second',prompt:'继续修改'});
+  assert.equal(rpc.count,1);assert.equal(rpc.turns,2);assert.equal(rpc.calls.filter(c=>c.method==='thread/resume').length,1);
+  await sessions.dispose();
+});
 
 test('recover只读取原回合，不创建或恢复模型线程、不重复发送', async () => {
   const { sessions, input, rpc } = await setup();
@@ -256,14 +270,17 @@ test("登记失败重开拒绝发送，恢复权限漂移也不发送", async ()
   await assert.rejects(broken.text(failed.input), /关联失败/);
   await assert.rejects(failed.sessions.text(failed.input), /归属登记未完成/);
   assert.equal(failed.rpc.turns, 0);
-  const policy = await setup();
-  const original = policy.rpc.request.bind(policy.rpc);
-  policy.rpc.request = async <T>(method: string, params: any): Promise<T> => {
-    const result = await original<any>(method, params);
-    return method === "thread/resume" ? { ...result, approvalPolicy: "on-request", sandbox: { type: "workspaceWrite" } } : result;
-  };
-  await assert.rejects(policy.sessions.text(policy.input), /权限不匹配/);
-  assert.equal(policy.rpc.turns, 0);
+  for(const changedMethod of ['thread/start','thread/resume']){
+    const policy = await setup();
+    if(changedMethod==='thread/resume')await policy.sessions.text(policy.input);
+    const count=policy.rpc.turns,original = policy.rpc.request.bind(policy.rpc);
+    policy.rpc.request = async <T>(method: string, params: any): Promise<T> => {
+      const result = await original<any>(method, params);
+      return method === changedMethod ? { ...result, approvalPolicy: "on-request", sandbox: { type: "workspaceWrite" } } : result;
+    };
+    await assert.rejects(policy.sessions.text({...policy.input,requestId:'policy-check'}), /权限不匹配/);
+    assert.equal(policy.rpc.turns,count);
+  }
 });
 
 test("只有显式video分支接收本视频输出目录，普通生图和其他视频路径仍拒绝", async () => {
