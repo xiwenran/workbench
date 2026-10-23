@@ -178,6 +178,71 @@ export function createConversationsRouter(
     }
   });
 
+  // Dedicated application inputs stay separate from native/model tool calls.
+  app.get("/conversations/:id/collaboration", async (c) => {
+    try { return c.json(await service.readCollaboration(c.req.param("id"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "协作记录读取失败" }, collaborationErrorStatus(error)); }
+  });
+  app.get("/conversations/:id/collaboration/previews/:previewId", async (c) => {
+    try { return c.json(await service.readCollaborationPreview(c.req.param("id"), c.req.param("previewId"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "确认卡读取失败" }, collaborationErrorStatus(error)); }
+  });
+  app.get("/conversations/:id/collaboration/outcomes", async (c) => {
+    try { return c.json(await service.listCollaborationOutcomes(c.req.param("id"))); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "成果记录读取失败" }, collaborationErrorStatus(error)); }
+  });
+  for (const action of ["prepare", "save"] as const) app.post(`/conversations/:id/collaboration/tasks/:taskId/outcomes/${action}`, async c => {
+    let value: unknown;
+    try { value = await c.req.json(); } catch { return c.json({ error: "成果请求必须是有效 JSON" }, 400); }
+    try {
+      const threadId = c.req.param("id"), taskId = c.req.param("taskId");
+      return action === "prepare" ? c.json(await service.prepareCollaborationOutcome(threadId, taskId, value as Parameters<ConversationService["prepareCollaborationOutcome"]>[2])) : c.json(await service.saveCollaborationOutcome(threadId, taskId, value as Parameters<ConversationService["saveCollaborationOutcome"]>[2]));
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "成果记录处理失败" }, collaborationErrorStatus(error)); }
+  });
+  const collaborationRoutes = [
+    ["prepare", "prepareCollaboration", ["action", "operationId", "contract", "sourceMessage", "taskId", "expectedRevision", "summary", "nextStep", "unresolvedOperations"]],
+    ["confirm", "confirmCollaboration", ["operationId", "previewId", "expectedContractHash", "confirmed", "consent"]],
+    ["tasks/:taskId/messages", "sendCollaboration", ["operationId", "expectedRevision", "contractHash", "text"]],
+    ["tasks/:taskId/stop", "stopCollaboration", ["operationId", "expectedRevision", "expectedTurnId"]],
+    ["questions/:questionId/answer", "answerCollaboration", ["operationId", "expectedRevision", "answers"]],
+    ["tasks/:taskId/verify", "verifyCollaboration", ["operationId", "expectedRevision", "accepted", "evidenceRefs"]]
+  ] as const;
+  for (const [suffix, action, fields] of collaborationRoutes) {
+    app.post(`/conversations/:id/collaboration/${suffix}`, async (c) => {
+      let input: unknown;
+      try { input = await c.req.json(); }
+      catch { return c.json({ error: "协作请求必须是有效 JSON" }, 400); }
+      if (!hasOnlyFields(input, fields)) return c.json({ error: "协作请求包含无效或额外字段" }, 400);
+      const handoff = action === "prepareCollaboration" && (input.action === "executor-handoff" || input.action === "controller-handoff");
+      if (handoff && (!hasOnlyFields(input, ["action", "operationId", "taskId", "expectedRevision", "summary", "nextStep", "unresolvedOperations"]) || typeof input.summary !== "string" || typeof input.nextStep !== "string" || !Array.isArray(input.unresolvedOperations) || input.unresolvedOperations.some((v: unknown) => typeof v !== "string"))) return c.json({ error: "交接请求格式无效" }, 400);
+      if (action === "prepareCollaboration" && !handoff && (!hasOnlyFields(input, ["action", "operationId", "contract", "sourceMessage"]) || input.action !== undefined && input.action !== "create" || !hasOnlyFields(input.contract, ["name", "goal", "references", "writableFiles", "completionCriteria", "resultLocations"]))) {
+        return c.json({ error: "协作合同包含无效或额外字段" }, 400);
+      }
+      if (action === "prepareCollaboration" && input.sourceMessage !== undefined) {
+        const source = input.sourceMessage;
+        if (!hasOnlyFields(source, ["turnId", "itemId", "textSha256"]) ||
+          ["turnId", "itemId", "textSha256"].some((key) => typeof source[key] !== "string")) {
+          return c.json({ error: "协作来源消息格式无效" }, 400);
+        }
+      }
+      if (action === "answerCollaboration" && (!isRecord(input.answers) ||
+        Object.values(input.answers).some((value) => !hasOnlyFields(value, ["answers"]) || !Array.isArray(value.answers) || value.answers.some((answer: unknown) => typeof answer !== "string")))) {
+        return c.json({ error: "协作答案格式无效" }, 400);
+      }
+      try {
+        const threadId = c.req.param("id");
+        switch (action) {
+          case "prepareCollaboration": return c.json(await service.prepareCollaboration(threadId, input as unknown as Parameters<ConversationService["prepareCollaboration"]>[1]));
+          case "confirmCollaboration": return c.json(await service.confirmCollaboration(threadId, input as unknown as Parameters<ConversationService["confirmCollaboration"]>[1]));
+          case "sendCollaboration": return c.json(await service.sendCollaboration(threadId, c.req.param("taskId")!, input as unknown as Parameters<ConversationService["sendCollaboration"]>[2]));
+          case "stopCollaboration": return c.json(await service.stopCollaboration(threadId, c.req.param("taskId")!, input as unknown as Parameters<ConversationService["stopCollaboration"]>[2]));
+          case "answerCollaboration": return c.json(await service.answerCollaboration(threadId, c.req.param("questionId")!, input as unknown as Parameters<ConversationService["answerCollaboration"]>[2]));
+          case "verifyCollaboration": return c.json(await service.verifyCollaboration(threadId, c.req.param("taskId")!, input as unknown as Parameters<ConversationService["verifyCollaboration"]>[2]));
+        }
+      } catch (error) { return c.json({ error: error instanceof Error ? error.message : "协作操作失败" }, collaborationErrorStatus(error)); }
+    });
+  }
+
   app.get("/conversations/:id", async (c) => c.json(await service.read(c.req.param("id"))));
   app.post("/conversations/:id/capture-draft", async (c) => {
     try { return c.json(await service.saveCaptureDraft(c.req.param("id"), await c.req.json())); }
@@ -291,4 +356,17 @@ export function createConversationsRouter(
   });
 
   return app;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasOnlyFields(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+  return isRecord(value) && Object.keys(value).every((key) => fields.includes(key));
+}
+
+function collaborationErrorStatus(error: unknown): 400 | 403 | 404 | 409 | 500 | 503 {
+  const status = error !== null && typeof error === "object" && "status" in error ? error.status : undefined;
+  return status === 400 || status === 403 || status === 404 || status === 409 || status === 503 ? status : 500;
 }

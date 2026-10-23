@@ -5,8 +5,8 @@ import path from "node:path";
 import os from "node:os";
 import test from "node:test";
 import { EchoTaskService } from "./echo-task-service.js";
-import type { CodexConversationClient } from "./codex-conversation-client.js";
-import type { ConversationLink, CodexThread } from "./conversation-types.js";
+import { CodexRpcError, type CodexConversationClient } from "./codex-conversation-client.js";
+import type { ConversationLink, CodexThread, CollaborationTask } from "./conversation-types.js";
 
 async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
   const selectedModel = provider === 'deepseek' ? 'deepseek-flash' : 'gpt-6.1-sol', selectedEffort = provider === 'deepseek' ? 'high' : 'medium';
@@ -100,4 +100,130 @@ test("真实执行身份变化不算成功，停止只中断准确回合，失�
   const stop = await fixture(); stop.running(); const active = await stop.spawn();
   const result = await stop.service.stop("parent", active.id); assert.equal(result.task.status, "interrupted");
   assert.deepEqual(stop.calls.find((call) => call.method === "turn/interrupt")!.params, { threadId: "child", turnId: "child-turn" });
+});
+
+test("普通宿主和独立执行末端均不能绕过用户入口再建独立任务", async () => {
+  const f = await fixture(), task = await f.spawn();
+  f.links[0]!.hostTask = task; const before = f.calls.length;
+  await assert.rejects(f.service.startIndependent(f.links[0]!, {} as CollaborationTask, async () => {}, async () => {}), /主控身份/);
+  assert.equal(f.calls.length, before);
+  const independent = { ...f.links[0]!, hostTask: undefined, collaboration: { kind: "independent" as const, taskId: "independent-task", role: "executor" as const } };
+  await assert.rejects(f.service.startIndependent(independent, {} as CollaborationTask, async () => {}, async () => {}), /主控身份/);
+  assert.equal(f.calls.length, before);
+});
+
+async function independentFixture() {
+  const f = await fixture(); await f.spawn();
+  const file = path.join(f.home, "sessions", "rollout-child.jsonl");
+  const meta = { type: "session_meta", payload: { id: "child" } };
+  const context = { type: "turn_context", payload: { turn_id: "child-turn", cwd: f.cwd, model: "gpt-6.1-sol", effort: "medium", approval_policy: "never", sandbox_policy: { type: "read-only", network_access: false } } };
+  const write = (rows: unknown[]) => fs.writeFile(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  await write([meta, context]);
+  f.links[1] = { threadId: "child", cwd: f.cwd, createdAt: "now", collaboration: { kind: "independent", taskId: "independent-task", role: "executor" } };
+  const task: CollaborationTask = { kind: "independent", taskId: "independent-task", revision: 1, controllerThreadId: "parent", executorThreadId: "child", cwd: f.cwd,
+    contract: { name: "读取", goal: "核对资料", references: [], writableFiles: [], completionCriteria: ["有结果"], resultLocations: [] }, contractHash: "hash", previewId: "preview", generation: 1, currentTurnId: "child-turn",
+    executionState: "running", reviewState: "unreviewed", execution: { model: "gpt-6.1-sol", effort: "medium" }, evidenceRefs: [], createdAt: "now", updatedAt: "now" };
+  const body = (first = file, second = first) => `failed to read thread: thread-store internal error: failed to read session metadata ${first}: rollout at ${second} is empty`;
+  return { ...f, file, meta, context, write, task, body };
+}
+
+test("仅完整空 rollout 原生错误按相同路径有限重读，相似 migration 错误只读一次", async () => {
+  const f = await independentFixture(), request = f.service.host.client.request.bind(f.service.host.client);
+  let reads = 0;
+  const exact = new CodexRpcError(-32603, "thread/read", f.body());
+  f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
+    if (method === "thread/read" && ++reads <= 2) throw exact;
+    return request<T>(method, params);
+  };
+  assert.equal((await f.service.readIndependent(f.task)).id, "child-turn"); assert.equal(reads, 3);
+  for (const error of [
+    new CodexRpcError(-32603, "thread/read", "failed to read thread: thread-store internal error: rollout migration is empty"),
+    new CodexRpcError(-32603, "thread/read", f.body(f.file, path.join(f.home, "sessions", "rollout-other.jsonl"))),
+    new CodexRpcError(-32603, "thread/read", `${f.body()} extra`),
+    new CodexRpcError(-32603, "thread/read", `${f.body()}\n`),
+    new CodexRpcError(-32602, "thread/read", f.body()),
+    new CodexRpcError(-32603, "thread/resume", f.body()),
+    new Error(exact.message)
+  ]) {
+    reads = 0;
+    f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
+      if (method === "thread/read" && ++reads === 1) throw error;
+      return request<T>(method, params);
+    };
+    await assert.rejects(f.service.readIndependent(f.task), actual => actual === error);
+    assert.equal(reads, 1);
+  }
+});
+
+test("候选只等待准确 turn_context；身份或目录不匹配立即拒绝", async t => {
+  const f = await independentFixture(), original = fs.readFile.bind(fs);
+  let reads = 0;
+  const readFile = t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
+    if (args[0] === f.file) reads++;
+    return original(...args);
+  });
+  await f.write([f.meta, { ...f.context, payload: { ...f.context.payload, turn_id: "old-turn" } }]);
+  const writing = new Promise<void>((resolve, reject) => setTimeout(() => { f.write([f.meta, f.context]).then(resolve, reject); }, 50));
+  assert.equal((await f.service.readIndependent(f.task, true)).id, "child-turn"); await writing;
+  assert.ok(reads >= 2);
+  for (const [rows, expected] of [
+    [[{ ...f.meta, payload: { id: "different-thread" } }, f.context], /执行记录身份不匹配/],
+    [[f.meta, { ...f.context, payload: { ...f.context.payload, cwd: path.join(f.cwd, "other") } }], /执行目录未核实/]
+  ] as const) {
+    await f.write([...rows]); reads = 0;
+    await assert.rejects(f.service.readIndependent(f.task, true), expected); assert.equal(reads, 1);
+  }
+  await f.write([f.meta, { ...f.context, payload: { ...f.context.payload, turn_id: "old-turn" } }]); reads = 0;
+  await assert.rejects(f.service.readIndependent(f.task, true), /真实回合身份或执行目录未核实/);
+  assert.equal(reads, 21); readFile.mock.restore();
+});
+
+test("主控来源的已知只读和工作区策略按协议补缺省网络false，并交叉核实实际会话", async () => {
+  const f = await independentFixture(), request = f.service.host.client.request.bind(f.service.host.client), sentinel = new Error("来源核实完成，测试不创建接收者");
+  let actualSandbox: Record<string, unknown> = { type: "readOnly", networkAccess: false };
+  f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
+    if (method === "thread/turns/list" && (params as { threadId?: string }).threadId === "parent") return { data: [{ id: "parent-turn", status: "completed", items: [] }] } as T;
+    if (method === "thread/resume") return { thread: { id: "parent", cwd: f.cwd, environments: [{ environmentId: "local", cwd: f.cwd }] }, model: "gpt-6.1-sol", reasoningEffort: "medium", approvalPolicy: "on-request", sandbox: actualSandbox } as T;
+    return request<T>(method, params);
+  };
+  const check = async (sandbox: Record<string, unknown>) => {
+    await fs.writeFile(path.join(f.home, "sessions", "rollout-parent.jsonl"), [
+      { type: "session_meta", payload: { id: "parent" } },
+      { ...f.context, payload: { ...f.context.payload, turn_id: "parent-turn", approval_policy: "on-request", sandbox_policy: sandbox } }
+    ].map(row => JSON.stringify(row)).join("\n"));
+    return f.service.startControllerContinuation(f.links[0]!, "preview-controller", "parent-turn", "接续", async () => {}, async () => {}, async () => { throw sentinel; });
+  };
+  for (const type of ["read-only", "readOnly", "workspace-write", "workspaceWrite"]) {
+    const writable = type.startsWith("workspace");
+    actualSandbox = writable ? { type: "workspaceWrite", writableRoots: [f.cwd], networkAccess: false } : { type: "readOnly", networkAccess: false };
+    await assert.rejects(check({ type, ...(writable ? { writable_roots: [f.cwd] } : {}) }), error => error === sentinel);
+  }
+  actualSandbox = { type: "readOnly", networkAccess: false };
+  for (const sandbox of [
+    { type: "read-only", network_access: true }, { type: "read-only", networkAccess: "false" }, { type: "read-only", network_access: null },
+    { type: "read-only", network_access: false, networkAccess: true }, { type: "unknown" }
+  ]) await assert.rejects(check(sandbox), /权限信息缺失或变化/);
+  actualSandbox = { type: "readOnly", networkAccess: true };
+  await assert.rejects(check({ type: "read-only" }), /权限信息缺失或变化/);
+  // Existing source access can be wider; the new controller is still narrowed separately.
+  await assert.rejects(check({ type: "read-only", network_access: true }), error => error === sentinel);
+  actualSandbox = { type: "readOnly" };
+  await assert.rejects(check({ type: "read-only" }), error => error === sentinel);
+});
+
+test("接续主控接受已知策略省略false，显式true、无效值和未知策略仍拒绝", async () => {
+  const f = await independentFixture();
+  for (const type of ["read-only", "readOnly", "workspace-write", "workspaceWrite"]) {
+    const writable = type.startsWith("workspace"), link: ConversationLink = { ...f.links[1]!, collaboration: undefined, controllerContinuation: { previewId: "preview-controller", writable, state: "active" } };
+    await f.write([f.meta, { ...f.context, payload: { ...f.context.payload, sandbox_policy: { type, ...(writable ? { writable_roots: [f.cwd], exclude_tmpdir_env_var: true, exclude_slash_tmp: true } : {}) } } }]);
+    await f.service.assertControllerContinuation(link, "child-turn");
+  }
+  const link: ConversationLink = { ...f.links[1]!, collaboration: undefined, controllerContinuation: { previewId: "preview-controller", writable: false, state: "active" } };
+  for (const sandbox of [
+    { type: "read-only", network_access: true }, { type: "readOnly", networkAccess: true }, { type: "read-only", network_access: false, networkAccess: true },
+    { type: "read-only", network_access: "false" }, { type: "read-only", networkAccess: null }, { type: "unknown", networkAccess: false }
+  ]) {
+    await f.write([f.meta, { ...f.context, payload: { ...f.context.payload, sandbox_policy: sandbox } }]);
+    await assert.rejects(f.service.assertControllerContinuation(link, "child-turn"), /网络权限未核实/);
+  }
 });

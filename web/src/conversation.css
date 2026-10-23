@@ -211,3 +211,17 @@
 .conversation .conversation__composer .conversation__controls select { width: auto; max-width: 170px; min-width: 0; padding: 4px 22px 4px 7px; font-size: 12px; border: 1px solid var(--border, #e6e3df); border-radius: 7px; background: var(--panel, #fff); }
 .conversation .conversation__composer .conversation__controls button:not(.workbench-select) { width: auto; padding: 8px 12px; font-size: 14px; }
 .conversation__search button { border: 0; border-radius: 7px; background: #FFFFFF; padding: 8px; min-width: 40px; height: 40px; }
+/* 独立协作沿用会话区域与公共控件，不改变普通子任务视图。 */
+.conversation__collaboration { display: grid; gap: var(--t-space-3); margin-top: var(--t-space-4); color: var(--t-text-primary); }
+.conversation__collaboration-task, .conversation__collaboration-message, .conversation__collaboration-question { padding: var(--t-space-4); background: var(--t-bg-subtle); border-radius: var(--t-radius-sm); overflow-wrap: anywhere; }
+.conversation__collaboration-task > header, .conversation__collaboration-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--t-space-2); }
+.conversation__collaboration-task > header { justify-content: space-between; }
+.conversation__collaboration-task header span, .conversation__collaboration small, .conversation__collaboration details, .conversation__collaboration-unknown { color: var(--t-text-secondary); font-size: 12px; }
+.conversation__collaboration p { white-space: pre-wrap; margin: var(--t-space-2) 0; }
+.conversation__collaboration label { display: grid; gap: var(--t-space-2); margin-top: var(--t-space-3); }
+.conversation__collaboration textarea, .conversation__collaboration input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; padding: var(--t-space-2); font: inherit; color: inherit; background: var(--t-bg-raised); border: 0; border-radius: var(--t-radius-xs); box-shadow: var(--ui-shadow-input); }
+.conversation__collaboration textarea { min-height: 64px; resize: vertical; }
+.conversation__collaboration button { min-height: 30px; padding: 4px 10px; border-radius: var(--t-radius-xs); }
+.conversation__collaboration-question fieldset { border: 0; padding: var(--t-space-2) 0; margin: 0; min-width: 0; }
+.conversation__nav-thread:has(.conversation__collaboration-related) { flex-wrap: wrap; }
+.conversation__collaboration-related { flex-basis: 100%; text-align: left; padding: 6px 12px 6px 26px; font-size: 12px; color: var(--t-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

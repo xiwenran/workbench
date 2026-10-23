@@ -1,3 +1,5 @@
+import type { ConversationService } from "@core/conversation-service.js";
+import { getNativeBridge } from "./native-bridge.js";
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
   ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput,
@@ -26,13 +28,48 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({})) as { error?: string };
-    throw new Error(payload.error ?? `请求失败（${response.status}）`);
+    throw Object.assign(new Error(payload.error ?? `请求失败（${response.status}）`), { status: response.status });
   }
   return response.json() as Promise<T>;
 }
 
 export interface KnowledgeMaintenanceHandoff { requestId: string; projectId: string; workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview }
 export const conversationApi = {
+  listCollaborationOutcomes(id: string) {
+    return request<Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/outcomes`, "GET");
+  },
+  prepareCollaborationOutcome(id: string, taskId: string, input: Parameters<ConversationService["prepareCollaborationOutcome"]>[2]) {
+    return request<Awaited<ReturnType<ConversationService["prepareCollaborationOutcome"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/outcomes/prepare`, "POST", input);
+  },
+  saveCollaborationOutcome(id: string, taskId: string, input: Parameters<ConversationService["saveCollaborationOutcome"]>[2]) {
+    return request<Awaited<ReturnType<ConversationService["saveCollaborationOutcome"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/outcomes/save`, "POST", input);
+  },
+  prepareCollaboration(id: string, input: Parameters<ConversationService["prepareCollaboration"]>[1]) {
+    return request<Awaited<ReturnType<ConversationService["prepareCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/prepare`, "POST", input);
+  },
+  async confirmCollaboration(id: string, input: Parameters<ConversationService["confirmCollaboration"]>[1]): Promise<import("@core/conversation-types.js").CollaborationConfirmResult> {
+    const confirm = getNativeBridge()?.confirmCollaboration;
+    if (!confirm) throw Object.assign(new Error("请在桌面应用中确认创建与派发"), { status: 403 });
+    const task = await confirm(id, input);
+    if (!task) throw Object.assign(new Error("已取消本次创建与派发"), { status: 403 });
+    if ("rejected" in task) throw Object.assign(new Error(task.error), { status: 403 });
+    return task;
+  },
+  readCollaboration(id: string, signal?: AbortSignal) {
+    return request<Awaited<ReturnType<ConversationService["readCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration`, "GET", undefined, signal);
+  },
+  sendCollaboration(id: string, taskId: string, input: Parameters<ConversationService["sendCollaboration"]>[2]) {
+    return request<Awaited<ReturnType<ConversationService["sendCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/messages`, "POST", input);
+  },
+  stopCollaboration(id: string, taskId: string, input: Parameters<ConversationService["stopCollaboration"]>[2]) {
+    return request<Awaited<ReturnType<ConversationService["stopCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/stop`, "POST", input);
+  },
+  answerCollaboration(id: string, questionId: string, input: Parameters<ConversationService["answerCollaboration"]>[2]) {
+    return request<Awaited<ReturnType<ConversationService["answerCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/questions/${encodeURIComponent(questionId)}/answer`, "POST", input);
+  },
+  verifyCollaboration(id: string, taskId: string, input: Parameters<ConversationService["verifyCollaboration"]>[2]) {
+    return request<Awaited<ReturnType<ConversationService["verifyCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/verify`, "POST", input);
+  },
   sources(cursor?: string) {
     return request<SourceCodexListResult>(`${base}/sources${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
   },

@@ -292,3 +292,106 @@ for (const closeMode of ["body-cancel", "signal-abort", "already-aborted"] as co
     }
   });
 }
+
+test("协作专用路由隔离读写、透传版本并拒绝伪造来源和无效 JSON", async () => {
+  const calls: unknown[][] = [];
+  const contract = { name: "执行", goal: "修改指定文件", references: [], writableFiles: ["a.ts"], completionCriteria: ["验证"], resultLocations: ["a.ts"] };
+  const cases = [
+    ["prepare", "prepareCollaboration", { operationId: "prepare-1", contract }],
+    ["prepare", "prepareCollaboration", { action: "executor-handoff", operationId: "prepare-handoff", taskId: "task-1", expectedRevision: 2, summary: "已有结果", nextStep: "继续核对", unresolvedOperations: ["上传结果未知"] }],
+    ["prepare", "prepareCollaboration", { action: "controller-handoff", operationId: "prepare-controller", summary: "管理既有执行任务", nextStep: "处理问题", unresolvedOperations: [] }],
+    ["confirm", "confirmCollaboration", { operationId: "confirm-1", previewId: "preview", expectedContractHash: "hash", confirmed: true }],
+    ["tasks/task-1/messages", "sendCollaboration", { operationId: "message-1", expectedRevision: 2, contractHash: "hash", text: "继续同范围" }, "task-1"],
+    ["tasks/task-1/stop", "stopCollaboration", { operationId: "stop-1", expectedRevision: 2, expectedTurnId: "turn-1" }, "task-1"],
+    ["questions/question-1/answer", "answerCollaboration", { operationId: "answer-1", expectedRevision: 2, answers: { choice: { answers: ["A"] } } }, "question-1"],
+    ["tasks/task-1/verify", "verifyCollaboration", { operationId: "verify-1", expectedRevision: 2, accepted: true, evidenceRefs: ["a.ts"] }, "task-1"]
+  ] as const;
+  let failure: Error | undefined;
+  const handlers = Object.fromEntries(cases.map(([, method]) => [method, async (...args: unknown[]) => {
+    calls.push([method, ...args]); if (failure) throw failure; return { result: method };
+  }]));
+  const service = { ...handlers, readCollaboration: async (id: string) => {
+    calls.push(["readCollaboration", id]); if (failure) throw failure; return { tasks: [], messages: [], questions: [] };
+  } } as unknown as ConversationService;
+  const app = withLocalHttp(createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" }), 3722);
+  const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
+  const base = "http://localhost:3722/conversations/thread-1/collaboration";
+  for (const [suffix, , body] of cases) {
+    const url = `${base}/${suffix}`;
+    assert.equal((await app.request(url, { method: "POST", body: JSON.stringify(body) })).status, 401);
+    assert.equal((await app.request(url, { method: "POST", headers: { ...headers, Origin: "https://external.example" }, body: JSON.stringify(body) })).status, 403);
+    for (const invalid of ["{", "null", "[]", JSON.stringify({ ...body, actor: "user" }), JSON.stringify({ ...body, userApproved: true })]) {
+      assert.equal((await app.request(url, { method: "POST", headers, body: invalid })).status, 400);
+    }
+  }
+  assert.equal((await app.request(`${base}/prepare`, { method: "POST", headers, body: JSON.stringify({ operationId: "x", contract: { ...contract, userApproved: true } }) })).status, 400);
+  for (const body of [
+    { action: "executor-handoff", operationId: "x", summary: "现场", nextStep: "继续", unresolvedOperations: [], contract },
+    { action: "controller-handoff", operationId: "x", summary: "现场", nextStep: "继续", unresolvedOperations: [42] },
+    { action: "unknown-action", operationId: "x", contract }
+  ]) assert.equal((await app.request(`${base}/prepare`, { method: "POST", headers, body: JSON.stringify(body) })).status, 400);
+  for (const sourceMessage of [null, [], { turnId: "t", itemId: "i" }, { turnId: "t", itemId: "i", textSha256: "sha", actor: "user" }]) {
+    assert.equal((await app.request(`${base}/prepare`, { method: "POST", headers, body: JSON.stringify({ operationId: "p", contract, sourceMessage }) })).status, 400);
+  }
+  for (const answers of [null, [], { q: { answers: ["A"], userApproved: true } }, { q: { answers: [42] } }]) {
+    assert.equal((await app.request(`${base}/questions/q/answer`, { method: "POST", headers, body: JSON.stringify({ operationId: "a", expectedRevision: 2, answers }) })).status, 400);
+  }
+  assert.equal((await app.request(base)).status, 401);
+  assert.equal((await app.request(base, { headers: { ...headers, Origin: "https://external.example" } })).status, 403);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await (await app.request(base, { headers })).json(), { tasks: [], messages: [], questions: [] });
+  for (const [suffix, method, body, objectId] of cases) {
+    const response = await app.request(`${base}/${suffix}`, { method: "POST", headers, body: JSON.stringify(body) });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { result: method });
+    assert.deepEqual(calls.at(-1), [method, "thread-1", ...(objectId ? [objectId] : []), body]);
+  }
+  assert.equal((await app.request(base, { method: "POST", headers, body: "{}" })).status, 404);
+  const beforeLimit = calls.length;
+  assert.equal((await app.request(`${base}/prepare`, { method: "POST", headers, body: JSON.stringify({ operationId: "large", contract, sourceMessage: "x".repeat(2 * 1024 * 1024) }) })).status, 413);
+  assert.equal(calls.length, beforeLimit);
+  for (const status of [400, 403, 404, 409, 500, 503] as const) {
+    failure = Object.assign(new Error(`失败 ${status}`), { status });
+    for (const [suffix, , body] of cases) {
+      const response = await app.request(`${base}/${suffix}`, { method: "POST", headers, body: JSON.stringify(body) });
+      assert.equal(response.status, status); assert.deepEqual(await response.json(), { error: failure.message });
+    }
+    assert.equal((await app.request(base, { headers })).status, status);
+  }
+});
+
+test("成果记录路由沿用认证与来源保护，准确透传任务版本和确认摘要", async () => {
+  const seen: unknown[] = [];
+  const service = { listCollaborationOutcomes: async (id: string) => { seen.push(["list", id]); return []; },
+    prepareCollaborationOutcome: async (...args: unknown[]) => { seen.push(["prepare", ...args]); return { outcome: { id: "record" } }; },
+    saveCollaborationOutcome: async (...args: unknown[]) => { seen.push(["save", ...args]); return { status: "saved" }; } } as unknown as ConversationService;
+  const app = withLocalHttp(createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" }), 3722);
+  const headers = { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" };
+  const base = "http://localhost:3722/conversations/thread/collaboration";
+  assert.equal((await app.request(`${base}/outcomes`)).status, 401);
+  assert.equal((await app.request(`${base}/tasks/task/outcomes/prepare`, { method: "POST", headers: { ...headers, Origin: "https://outside.example" }, body: "{}" })).status, 403);
+  assert.equal((await app.request(`${base}/tasks/task/outcomes/save`, { method: "POST", headers, body: "{" })).status, 400); assert.equal(seen.length, 0);
+  const prepare = { operationId: "outcome-prepare", expectedRevision: 7, notes: { summary: "实际结果", solved: "", lessons: "", limitations: "" } };
+  const save = { expectedRevision: 7, outcomeId: "record", expectedHash: "hash", confirmed: true };
+  assert.equal((await app.request(`${base}/outcomes`, { headers })).status, 200);
+  assert.equal((await app.request(`${base}/tasks/task/outcomes/prepare`, { method: "POST", headers, body: JSON.stringify(prepare) })).status, 200);
+  assert.equal((await app.request(`${base}/tasks/task/outcomes/save`, { method: "POST", headers, body: JSON.stringify(save) })).status, 200);
+  assert.deepEqual(seen, [["list", "thread"], ["prepare", "thread", "task", prepare], ["save", "thread", "task", save]]);
+});
+
+test("并发协作补充原样传递操作身份与版本，核心冲突不被包装为成功", async () => {
+  const seen: unknown[] = [];
+  const service = { sendCollaboration: async (id: string, taskId: string, input: unknown) => {
+    seen.push([id, taskId, input]);
+    if (seen.length > 1) throw Object.assign(new Error("版本冲突"), { status: 409 });
+    return { task: { revision: 3 }, message: { status: "pending" } };
+  } } as unknown as ConversationService;
+  const app = withLocalHttp(createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "test-secret" }), 3722);
+  const input = { operationId: "same-operation", expectedRevision: 2, contractHash: "hash", text: "同一条补充" };
+  const responses = await Promise.all([1, 2].map(() => app.request("http://localhost:3722/conversations/thread/collaboration/tasks/task/messages", {
+    method: "POST", headers: { "X-Tuyan-Session": "test-secret", "Content-Type": "application/json" }, body: JSON.stringify(input)
+  })));
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409]);
+  assert.deepEqual(seen, [["thread", "task", input], ["thread", "task", input]]);
+  assert.deepEqual(await responses.find((response) => response.status === 409)!.json(), { error: "版本冲突" });
+});

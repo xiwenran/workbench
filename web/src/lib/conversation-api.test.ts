@@ -87,3 +87,99 @@ test("会话 API 使用原生 thread 接口并保留审批结果结构", async (
     globalThis.fetch = original;
   }
 });
+
+test("协作 API 编码对象身份，读写分离并保留合同、版本和操作 ID", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init }); return new Response(JSON.stringify({ tasks: [], messages: [], questions: [] }));
+  }) as typeof fetch;
+  try {
+    const contract = { name: "任务", goal: "改文件", references: [], writableFiles: ["a.ts"], completionCriteria: ["通过检查"], resultLocations: ["a.ts"] };
+    const prepare = { operationId: "p", contract, sourceMessage: { turnId: "turn", itemId: "user-message", textSha256: "a".repeat(64) } };
+    const confirm = { operationId: "c", previewId: "preview", expectedContractHash: "hash", confirmed: true as const };
+    const send = { operationId: "m", expectedRevision: 2, contractHash: "hash", text: "继续" };
+    const stop = { operationId: "s", expectedRevision: 3, expectedTurnId: "turn" };
+    const answer = { operationId: "a", expectedRevision: 4, answers: { choice: { answers: ["A"] } } };
+    const verify = { operationId: "v", expectedRevision: 5, accepted: true, evidenceRefs: ["a.ts"] };
+    const signal = new AbortController().signal;
+    await conversationApi.readCollaboration("thread/1", signal);
+    await conversationApi.prepareCollaboration("thread/1", prepare);
+    await assert.rejects(conversationApi.confirmCollaboration("thread/1", confirm), /桌面应用/);
+    await Promise.all([conversationApi.sendCollaboration("thread/1", "task/2", send), conversationApi.sendCollaboration("thread/1", "task/2", send)]);
+    await conversationApi.stopCollaboration("thread/1", "task/2", stop);
+    await conversationApi.answerCollaboration("thread/1", "question/3", answer);
+    await conversationApi.verifyCollaboration("thread/1", "task/2", verify);
+    const base = "/api/conversations/thread%2F1/collaboration";
+    assert.deepEqual(calls.map((call) => call.url), [base, `${base}/prepare`, `${base}/tasks/task%2F2/messages`, `${base}/tasks/task%2F2/messages`, `${base}/tasks/task%2F2/stop`, `${base}/questions/question%2F3/answer`, `${base}/tasks/task%2F2/verify`]);
+    assert.equal(calls[0]?.init?.method, "GET"); assert.equal(calls[0]?.init?.body, undefined); assert.equal(calls[0]?.init?.signal, signal);
+    assert.deepEqual(calls.slice(1).map((call) => JSON.parse(String(call.init?.body))), [prepare, send, send, stop, answer, verify]);
+    for (const call of calls.slice(1)) { assert.equal(call.init?.method, "POST"); assert.deepEqual(call.init?.headers, { "Content-Type": "application/json" }); }
+  } finally { globalThis.fetch = original; }
+});
+
+test("创建只走桌面桥，取消与响应丢失不回退 HTTP", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const native = { location: { protocol: "http:", hostname: "127.0.0.1", port: "49001" }, top: null as unknown, tuyanDesktop: { confirmCollaboration: async (_id: string, _input: unknown): Promise<unknown> => null } };
+  native.top = native;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: native });
+  const input = { operationId: "confirm-operation", previewId: "preview-one", expectedContractHash: "hash", confirmed: true as const };
+  try {
+    await assert.rejects(conversationApi.confirmCollaboration("parent", input), /已取消/);
+    native.tuyanDesktop.confirmCollaboration = async () => ({ rejected: true, error: "服务连接已变化" });
+    await assert.rejects(conversationApi.confirmCollaboration("parent", input), (error: unknown) => error instanceof Error && error.message === "服务连接已变化" && "status" in error && error.status === 403);
+    native.tuyanDesktop.confirmCollaboration = async (id, value) => { assert.equal(id, "parent"); assert.deepEqual(value, input); return { taskId: "created" }; };
+    assert.deepEqual(await conversationApi.confirmCollaboration("parent", input), { taskId: "created" });
+    const controllerResult = { kind: "controller-handoff", controllerThreadId: "new-controller", previousControllerThreadId: "parent", tasks: [] };
+    native.tuyanDesktop.confirmCollaboration = async () => controllerResult;
+    assert.deepEqual(await conversationApi.confirmCollaboration("parent", input), controllerResult);
+    native.tuyanDesktop.confirmCollaboration = async () => { throw new Error("响应丢失"); };
+    await assert.rejects(conversationApi.confirmCollaboration("parent", input), /响应丢失/);
+  } finally { if (original) Object.defineProperty(globalThis, "window", original); else Reflect.deleteProperty(globalThis, "window"); }
+});
+
+test("可靠交接准备原样传递动作、现场、轮次和未知操作，不混入创建合同", async () => {
+  const previous = globalThis.fetch, seen: { url: string; input: unknown }[] = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const input = JSON.parse(String(init?.body)); seen.push({ url: String(url), input });
+    return new Response(JSON.stringify({ action: input.action, previewId: "frozen-preview", contractHash: "snapshot-hash" }));
+  }) as typeof fetch;
+  try {
+    const input = { action: "executor-handoff" as const, operationId: "prepare-handoff", taskId: "fixed-task", expectedRevision: 3, summary: "已完成读取", nextStep: "检查产物", unresolvedOperations: ["发送结果待核实"] };
+    assert.equal((await conversationApi.prepareCollaboration("thread/source", input)).action, "executor-handoff");
+    const controller = { action: "controller-handoff" as const, operationId: "prepare-controller", summary: "现有任务保持运行", nextStep: "查看任务结果", unresolvedOperations: [] };
+    await conversationApi.prepareCollaboration("thread/source", controller);
+    assert.deepEqual(seen, [{ url: "/api/conversations/thread%2Fsource/collaboration/prepare", input }, { url: "/api/conversations/thread%2Fsource/collaboration/prepare", input: controller }]);
+  } finally { globalThis.fetch = previous; }
+});
+
+test("成果 API 编码任务与会话身份，预览和保存保持独立请求", async () => {
+  const original = globalThis.fetch, calls: Array<[string, RequestInit | undefined]> = [];
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => { calls.push([String(url), init]); return new Response("{}"); }) as typeof fetch;
+  const notes = { summary: "实际结果", solved: "", lessons: "", limitations: "" };
+  try {
+    await conversationApi.listCollaborationOutcomes("thread/one");
+    await conversationApi.prepareCollaborationOutcome("thread/one", "task/one", { operationId: "preview-op", expectedRevision: 5, notes });
+    await conversationApi.saveCollaborationOutcome("thread/one", "task/one", { outcomeId: "record", expectedHash: "hash", expectedRevision: 5, confirmed: true });
+    assert.deepEqual(calls.map(call => call[0]), ["/api/conversations/thread%2Fone/collaboration/outcomes", "/api/conversations/thread%2Fone/collaboration/tasks/task%2Fone/outcomes/prepare", "/api/conversations/thread%2Fone/collaboration/tasks/task%2Fone/outcomes/save"]);
+    assert.equal(calls[0]![1]!.method, "GET"); assert.deepEqual(JSON.parse(String(calls[1]![1]!.body)), { operationId: "preview-op", expectedRevision: 5, notes });
+  } finally { globalThis.fetch = original; }
+});
+
+test("协作失败保留服务端可读错误，未知响应不伪报成功且不自动重试", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => { calls += 1; return new Response(JSON.stringify({ error: "执行轮次已变化" }), { status: 409 }); }) as typeof fetch;
+  try {
+    await assert.rejects(conversationApi.stopCollaboration("t", "task", { operationId: "s", expectedRevision: 2, expectedTurnId: "turn" }), /执行轮次已变化/);
+    assert.equal(calls, 1);
+    for (const status of [409, 503]) {
+      globalThis.fetch = (async () => new Response(JSON.stringify({ error: "保留服务端说明" }), { status })) as typeof fetch;
+      await assert.rejects(conversationApi.readCollaboration("t"), (error: unknown) => error instanceof Error && error.message === "保留服务端说明" && "status" in error && error.status === status);
+    }
+    globalThis.fetch = (async () => new Response("not JSON", { status: 500 })) as typeof fetch;
+    await assert.rejects(conversationApi.readCollaboration("t"), /请求失败（500）/);
+    globalThis.fetch = (async () => { throw new Error("连接中断，结果未知"); }) as typeof fetch;
+    await assert.rejects(conversationApi.sendCollaboration("t", "task", { operationId: "c", expectedRevision: 1, contractHash: "h", text: "同范围补充" }), /结果未知/);
+  } finally { globalThis.fetch = original; }
+});

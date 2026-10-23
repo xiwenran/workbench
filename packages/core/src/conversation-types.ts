@@ -6,6 +6,8 @@ export interface ConversationLink {
   captureSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; suggestion: CaptureRecordSuggestion };
   hostTask?: import("./echo-task-service.js").EchoHostTask;
   hostTaskTools?: 1;
+  collaboration?: { kind: "independent"; taskId: string; role: "executor" };
+  controllerContinuation?: { previewId: string; state: "source" | "candidate" | "active" | "retired"; writable: boolean; successorThreadId?: string };
   preparation?: KnowledgePreparationBinding;
   echo?: import("./echo-rule-package.js").EchoBinding;
   echoHooks?: import("./echo-hook-package.js").EchoHookBinding;
@@ -18,6 +20,7 @@ export interface ConversationLink {
   workflowKind?: "text" | "image";
   workflowExecution?: { model: string; effort: string };
   workflowTurnId?: string;
+  continuousWorkflow?: boolean;
   source?: { threadId: string; sha256: string; cwd: string; importedAt: string; originalHistoryMode?: "legacy" | "paginated"; forkParentId?: string };
   goalOwned?: boolean;
 }
@@ -59,6 +62,7 @@ export interface SourceCodexImportInput {
 }
 
 export interface WorkflowThreadRegistration {
+  continuousWorkflow?: boolean;
   provider?: import('./ai-provider-types.js').AiProviderId;
   execution?: { model: string; effort: string };
   echo?: import("./echo-rule-package.js").EchoBinding;
@@ -254,3 +258,64 @@ export interface ConversationToolResult {
   artifactPaths: string[];
   [key: string]: unknown;
 }
+
+export interface CollaborationContract {
+  name: string; goal: string; references: string[]; writableFiles: string[];
+  completionCriteria: string[]; resultLocations: string[];
+}
+export interface CollaborationSourceMessage { turnId: string; itemId: string; textSha256: string }
+export interface CollaborationPreview {
+  action?: "create" | "executor-handoff" | "controller-handoff";
+  handoff?: CollaborationHandoffSnapshot;
+  transfer?: { operationId: string; state: "starting" | "unknown" | "completed" | "failed"; candidateThreadId?: string; candidateTurnId?: string; writable?: boolean; transferredTaskIds?: string[] };
+  previewId: string; operationId: string; controllerThreadId: string; contract: CollaborationContract;
+  contractHash: string; cwd: string; projectId?: string; expiresAt: number;
+  source: { kind: "ui-confirmation"; message?: CollaborationSourceMessage }; consumedBy?: string;
+}
+export interface CollaborationTask {
+  history?: Array<{ generation: number; executorThreadId?: string; currentTurnId?: string; result?: string; evidenceRefs: string[]; reviewState: CollaborationTask["reviewState"]; reviewedAt?: string }>;
+  handoff?: { previewId: string; operationId: string; state: "starting" | "unknown" | "completed" | "failed"; candidateThreadId?: string; candidateTurnId?: string; execution?: CollaborationTask["execution"] };
+  kind: "independent"; taskId: string; revision: number; controllerThreadId: string; executorThreadId?: string;
+  creationOperationId?: string;
+  cwd: string; projectId?: string; contract: CollaborationContract; contractHash: string; previewId: string;
+  generation: number; currentTurnId?: string;
+  stopOperation?: { operationId: string; generation: number; turnId: string; settled: boolean };
+  executionState: "queued" | "starting" | "running" | "waiting_confirmation" | "stopping" | "stopped" | "blocked" | "ended" | "unknown";
+  reviewState: "unreviewed" | "needs_review" | "accepted" | "rejected";
+  reviewedAt?: string;
+  execution?: { provider?: import('./ai-provider-types.js').AiProviderId; model: string; effort: string; verified?: boolean };
+  result?: string; error?: string; evidenceRefs: string[]; createdAt: string; updatedAt: string;
+}
+export interface CollaborationMessage {
+  messageId: string; operationId: string; taskId: string; generation: number;
+  source: { actor: "user" | "agent" | "system"; threadId: string; turnId?: string; itemId?: string };
+  targetThreadId: string; body: string; bodySha256: string;
+  status: "recorded" | "sending" | "delivered" | "unknown" | "failed";
+  delivery?: { operationId: string; generation: number; priorItemIds: string[]; acknowledgedTurnId?: string };
+  receipt?: { kind: "native-turn" | "task-inbox"; threadId: string; turnId?: string; itemId?: string; observedAt: string }; createdAt: string;
+}
+export interface CollaborationQuestion {
+  questionId: string; taskId: string; generation: number; revision: number;
+  origin: { threadId: string; turnId: string; requestId: string; connectionNonce: string; method: string };
+  questions: unknown[]; payloadHash: string;
+  state: "open" | "answer_recorded" | "sending" | "answered" | "stale" | "unknown";
+  answers?: Record<string, { answers: string[] }>; answerOperationId?: string;
+}
+export interface CollaborationSnapshot { tasks: CollaborationTask[]; messages: CollaborationMessage[]; questions: CollaborationQuestion[]; handoffs?: CollaborationPreview[] }
+export interface CollaborationHandoffSnapshot {
+  contextPath?: string; contextSha256?: string;
+  taskId?: string; expectedRevision?: number; sourceThreadId: string; sourceTurnId: string; generation?: number;
+  stateHash: string; nativeHash: string; files: Array<{ path: string; sha256: string | null }>; gitStatus: string | null;
+  summary: string; nextStep: string; unresolvedOperations: string[];
+}
+export interface CollaborationControllerHandoffResult {
+  kind: "controller-handoff"; controllerThreadId: string; previousControllerThreadId: string; tasks: CollaborationTask[];
+}
+export type CollaborationConfirmResult = CollaborationTask | CollaborationControllerHandoffResult;
+export type CollaborationPrepareInput = { action?: "create"; operationId: string; contract: CollaborationContract; sourceMessage?: CollaborationSourceMessage }
+  | { action: "executor-handoff" | "controller-handoff"; operationId: string; taskId?: string; expectedRevision?: number; summary: string; nextStep: string; unresolvedOperations: string[] };
+export interface CollaborationConfirmInput { operationId: string; previewId: string; expectedContractHash: string; confirmed: true; consent?: { expiresAt: number; signature: string } }
+export interface CollaborationSendInput { operationId: string; expectedRevision: number; contractHash: string; text: string }
+export interface CollaborationStopInput { operationId: string; expectedRevision: number; expectedTurnId: string }
+export interface CollaborationAnswerInput { operationId: string; expectedRevision: number; answers: Record<string, { answers: string[] }> }
+export interface CollaborationVerifyInput { operationId: string; expectedRevision: number; accepted: boolean; evidenceRefs: string[] }

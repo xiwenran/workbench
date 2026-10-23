@@ -12,6 +12,67 @@ import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("独立执行会话使用专用输入，父回合结束不自动停止关联任务", async context => {
+  const original = { ...conversationApi };
+  const warnings: string[] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); });
+  const contract = { name: "协作任务", goal: "处理同范围文件", references: ["/work/a.md"], writableFiles: ["/work/b.md"], completionCriteria: ["核对结果"], resultLocations: ["/work/b.md"] };
+  const task = { kind: "independent" as const, taskId: "independent-task", revision: 1, controllerThreadId: "controller", executorThreadId: "executor", cwd: "/work", contract, contractHash: "hash", previewId: "preview", generation: 1, currentTurnId: "execute-turn", executionState: "running" as const, reviewState: "unreviewed" as const, evidenceRefs: [], createdAt: "now", updatedAt: "now" };
+  const events = new Map<string, Parameters<typeof conversationApi.events>[1]>(); let stopped = 0, ordinarySends = 0;
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async value => value;
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] }); conversationApi.clientState = async () => ({}); conversationApi.saveClientState = async () => ({});
+  conversationApi.list = async () => ({ threads: [{ id: "controller", name: "主会话", cwd: "/work" }, { id: "executor", name: "执行会话", cwd: "/work" }], nextCursor: null });
+  conversationApi.readPage = async id => ({ thread: { id, cwd: "/work", name: id === "controller" ? "主会话" : "执行会话" }, link: { threadId: id, cwd: "/work", createdAt: "now", ...(id === "executor" ? { collaboration: { kind: "independent", taskId: task.taskId, role: "executor" } as const } : {}) }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  conversationApi.readCollaboration = async () => ({ tasks: [task], messages: [], questions: [] });
+  conversationApi.stopCollaboration = async () => { stopped++; return task; };
+  conversationApi.send = async () => { ordinarySends++; throw new Error("独立任务不能走普通发送"); };
+  conversationApi.events = (id, callback) => { events.set(id, callback); return () => {}; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  const storage = new Map<string, string>(); Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true }); Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text);
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
+    await act(async () => button("主会话")!.click()); assert.ok(button("打开执行会话")); assert.ok(host.querySelector('[aria-label="打开协作任务：协作任务"]'));
+    assert.equal(host.querySelectorAll('.conversation__nav-thread-main[title="主会话"]').length, 1);
+    assert.equal(host.querySelectorAll('.conversation__nav-thread-main[title="执行会话"]').length, 0);
+    assert.equal(host.querySelectorAll('[aria-label="打开协作任务：协作任务"]').length, 1);
+    await act(async () => events.get("controller")?.({ method: "turn/completed", params: { threadId: "controller", turn: { id: "parent-turn", status: "completed" } } })); assert.equal(stopped, 0);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="打开协作任务：协作任务"]')!.click());
+    assert.equal(host.querySelector(".conversation__composer"), null); assert.ok(button("打开主会话")); assert.ok(button("发送补充"));
+    assert.equal(button("新建独立协作任务"), undefined); assert.equal(ordinarySends, 0);
+    await act(async () => button("停止任务")!.click()); assert.equal(stopped, 1);
+    assert.equal(warnings.filter(value => value.includes("same key")).length, 0, "关联侧栏与时间线使用独立身份且没有重复关系");
+  } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); }
+});
+
+test("接续主控只提交文字并锁定既定权限，退休主控隐藏输入", async context => {
+  const original = { ...conversationApi }; const sent: unknown[] = []; let state: "active" | "retired" = "active";
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async value => value;
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] }); conversationApi.clientState = async () => ({ "next-controller": { draft: "", controls: { provider: "openai", model: "gpt-6.1-sol", effort: "medium", permissions: ":danger-full-access" } } }); conversationApi.saveClientState = async () => ({});
+  conversationApi.list = async () => ({ threads: [{ id: "next-controller", name: "接续主控", cwd: "/work" }], nextCursor: null });
+  conversationApi.readPage = async id => ({ thread: { id, cwd: "/work", name: "接续主控" }, link: { threadId: id, cwd: "/work", createdAt: "now", controllerContinuation: { previewId: "handoff", state, writable: false } }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  conversationApi.readCollaboration = async () => ({ tasks: [], messages: [], questions: [] }); conversationApi.listCollaborationOutcomes = async () => [];
+  conversationApi.events = () => () => {}; conversationApi.send = async (_id, input) => { sent.push(input); return { turnId: "next-turn" }; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
+  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
+  const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
+  try {
+    await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());
+    const input=host.querySelector<HTMLTextAreaElement>(".conversation__composer textarea")!;assert.ok(input);
+    await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value")!.set!.call(input,"继续核对当前任务");input.dispatchEvent(new window.Event("input",{bubbles:true}));});
+    await act(async()=>host.querySelector<HTMLButtonElement>(".conversation__send")!.click());
+    assert.deepEqual(sent,[{text:"继续核对当前任务"}]);
+    state="retired";await act(async()=>root.render(<ConversationModule key="retired" bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());
+    assert.equal(host.querySelector(".conversation__composer"),null);
+  } finally {await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});
+
 beforeEach(context => { context.mock.method(codexAccountApi, "subscribe", () => () => {}); });
 
 test("新聊天目录选择保留未发送内容，取消和登记失败不改目标，已有会话草稿隔离", async () => {

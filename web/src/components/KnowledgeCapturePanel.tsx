@@ -3,9 +3,9 @@ import { knowledgeApi } from "../lib/knowledge-api.js";
 import { conversationApi, type KnowledgePreparationHandoff } from "../lib/conversation-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
-export function KnowledgeCapturePanel({ directories, onPreparation }: { directories: string[]; onPreparation: (value: KnowledgePreparationHandoff) => void }) {
-  const [cwd, setCwd] = useState(directories[0] ?? "");
-  const [text, setText] = useState(""); const [source, setSource] = useState("");
+export function KnowledgeCapturePanel({ directories, onPreparation, initialText = "", initialSource = "", initialCwd }: { directories: string[]; onPreparation: (value: KnowledgePreparationHandoff) => void; initialText?: string; initialSource?: string; initialCwd?: string }) {
+  const [cwd, setCwd] = useState(initialCwd && directories.includes(initialCwd) ? initialCwd : directories[0] ?? "");
+  const [text, setText] = useState(initialText); const [source, setSource] = useState(initialSource);
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const mounted = useRef(false); const lock = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);

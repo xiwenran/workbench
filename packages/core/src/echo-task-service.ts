@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { CodexConversationClient } from "./codex-conversation-client.js";
-import type { CodexThread, CodexTurn, ConversationEvent, ConversationLink } from "./conversation-types.js";
+import { CodexRpcError, type CodexConversationClient } from "./codex-conversation-client.js";
+import type { CodexThread, CodexTurn, ConversationEvent, ConversationLink, CollaborationTask } from "./conversation-types.js";
 
 export interface EchoHostTask {
   kind: "tuyan-host";
@@ -55,6 +55,12 @@ type TaskHost = {
 const inside = (root: string, file: string) => { const relative = path.relative(root, file); return relative === "" || relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); };
 const protectedFile = (file: string) => /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|\.codex|\.claude|\.agents|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(file);
 const record = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+function sandboxNetworkAccess(policy: Record<string, unknown>): boolean | undefined {
+  if (!["read-only", "readOnly", "workspace-write", "workspaceWrite"].includes(String(policy.type))) return undefined;
+  const values = ["network_access", "networkAccess"].filter(key => Object.hasOwn(policy, key)).map(key => policy[key]);
+  if (values.some(value => typeof value !== "boolean") || values.length === 2 && values[0] !== values[1]) return undefined;
+  return values.length ? values[0] as boolean : false;
+}
 
 /** 宿主关联与原生执行记录分别保存；不构造官方 subagent 来源。 */
 export class EchoTaskService {
@@ -63,17 +69,20 @@ export class EchoTaskService {
   #starting = new Set<string>();
   constructor(readonly host: TaskHost) {}
 
-  async #context(thread: CodexThread, turnId: string): Promise<Record<string, unknown>> {
+  async #context(thread: CodexThread, turnId: string, waitForContext = false): Promise<Record<string, unknown>> {
     const home = await fs.realpath(this.host.home);
     if (typeof thread.path !== "string" || !path.isAbsolute(thread.path)) throw new Error("执行记录路径缺失");
     const file = await fs.realpath(thread.path);
     if (!inside(path.join(home, "sessions"), file) || !(await fs.stat(file)).isFile()) throw new Error("执行记录不属于工作台独立运行目录");
     if ((await fs.stat(file)).size > 30_000_000) throw new Error("执行记录过大，无法核对身份");
-    const rows = (await fs.readFile(file, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    if (!rows.some((r) => r.type === "session_meta" && r.payload?.id === thread.id)) throw new Error("执行记录身份不匹配");
-    const context = rows.filter((r) => r.type === "turn_context" && r.payload?.turn_id === turnId).at(-1)?.payload;
-    if (!context || context.cwd !== thread.cwd) throw new Error("真实回合身份或执行目录未核实");
-    return context;
+    for (let attempt = 0; ; attempt++) {
+      const rows = (await fs.readFile(file, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      if (!rows.some((r) => r.type === "session_meta" && r.payload?.id === thread.id)) throw new Error("执行记录身份不匹配");
+      const context = rows.filter((r) => r.type === "turn_context" && r.payload?.turn_id === turnId).at(-1)?.payload;
+      if (!context && waitForContext && attempt < 20) { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
+      if (!context || context.cwd !== thread.cwd) throw new Error("真实回合身份或执行目录未核实");
+      return context;
+    }
   }
 
   async spawn(parentThreadId: string, parentTurnId: string, requestId: string, nonce: string | undefined, raw: unknown): Promise<EchoHostTask> {
@@ -94,7 +103,7 @@ export class EchoTaskService {
       typeof args.message !== "string" || !args.message.trim() || args.message.length > 24000 ||
       !Array.isArray(args.writableFiles) || args.writableFiles.length > 20) throw new Error("子任务合同格式错误");
     const parent = await this.host.parent(parentThreadId, parentTurnId, nonce);
-    if (parent.preparation || parent.hostTask) throw new Error("只读准备和执行末端没有派发入口");
+    if (parent.preparation || parent.hostTask || parent.collaboration) throw new Error("只读准备和执行末端没有派发入口");
     const links = await this.host.links();
     const old = links.find((link) => link.hostTask?.requestId === requestId && link.hostTask.parentThreadId === parentThreadId && link.hostTask.parentTurnId === parentTurnId);
     if (old?.hostTask) return old.hostTask;
@@ -165,7 +174,7 @@ export class EchoTaskService {
     } finally { this.#starting.delete(`${parentThreadId}:${requestId}`); }
   }
 
-  #assertSession(session: NativeSession, task: EchoHostTask, profileId: string) {
+  #assertSession(session: NativeSession, task: Pick<EchoHostTask, "provider" | "model" | "effort" | "cwd" | "writableFiles">, profileId: string) {
     if((task.provider??'openai')!=='openai'&&session.thread.modelProvider!==task.provider)throw new Error('子任务实际 AI 服务与父会话不一致。');
     if (session.model !== task.model || session.reasoningEffort !== task.effort || session.approvalPolicy !== "never" || session.thread.cwd !== task.cwd || session.sandbox.networkAccess !== false ||
       !Array.isArray(session.thread.environments) || session.thread.environments.length !== 1 || record(session.thread.environments[0]).environmentId !== "local" || record(session.thread.environments[0]).cwd !== task.cwd) throw new Error("子任务实际模型、权限或环境与合同不一致");
@@ -173,6 +182,216 @@ export class EchoTaskService {
     if (!task.writableFiles.length) { if (sandbox.type !== "readOnly") throw new Error("只读子任务实际权限扩大"); }
     else if (session.activePermissionProfile?.id !== profileId || session.activePermissionProfile.extends !== ":read-only" || sandbox.type !== "workspaceWrite" ||
       sandbox.excludeTmpdirEnvVar !== true || sandbox.excludeSlashTmp !== true || JSON.stringify([...(sandbox.writableRoots ?? [])].sort()) !== JSON.stringify([...task.writableFiles].sort())) throw new Error("子任务单文件权限未准确生效");
+  }
+
+  async #materializedThread(threadId: string): Promise<CodexThread> {
+    for (let attempt = 0; ; attempt++) {
+      try { return (await this.host.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false })).thread; }
+      catch (error) {
+        if (!(error instanceof CodexRpcError) || error.code !== -32603 || error.method !== "thread/read" || !/^Codex -32603: failed to read thread: thread-store internal error: failed to read session metadata (\/(?:[^/\r\n]+\/)*rollout-[^/\r\n]+\.jsonl): rollout at \1 is empty(?![\s\S])/.test(error.message) || attempt >= 20) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    }
+  }
+
+  async #independentPolicy(task: CollaborationTask) {
+    const cwd = await fs.realpath(task.cwd);
+    if (cwd !== task.cwd) throw new Error("协作目录已变化");
+    for (const file of task.contract.writableFiles) {
+      if (!path.isAbsolute(file) || protectedFile(file) || !inside(cwd, file) || await fs.realpath(path.dirname(file)) !== path.dirname(file)) throw new Error("协作文件范围越界");
+      try { const stat = await fs.lstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || await fs.realpath(file) !== file) throw new Error("协作文件不再是普通文件"); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+    }
+    const profileId = `tuyan-collaboration-${task.taskId}`;
+    const profile = { extends: ":read-only", filesystem: Object.fromEntries(task.contract.writableFiles.map(f => [f, "write"])), network: { enabled: false } };
+    return { profileId, environments: [{ environmentId: "local", cwd, runtimeWorkspaceRoots: [cwd] }],
+      permissions: task.contract.writableFiles.length ? profileId : ":read-only",
+      config: { "features.apps": false, "features.plugins": false, web_search: "disabled", "features.multi_agent": false,
+        "features.multi_agent_v2": false, "features.multi_agent_v2_dynamic_tools": false, "features.remote_plugin": false,
+        ...(task.contract.writableFiles.length ? { default_permissions: profileId, permissions: { [profileId]: profile } } : {}) } };
+  }
+
+  /** 仅受控用户确认入口调用；不使用普通子任务的父回合 nonce 作为独立生命周期。 */
+  async startIndependent(parent: ConversationLink, task: CollaborationTask, created: (threadId: string, execution: NonNullable<CollaborationTask["execution"]>) => Promise<void>, started: (turnId: string) => Promise<void>, continuation?: string): Promise<void> {
+    if (parent.hostTask || parent.preparation || parent.collaboration || parent.cwd !== task.cwd) throw new Error("协作主控身份无效");
+    const policy = await this.#independentPolicy(task);
+    const { thread } = await this.host.client.request<{ thread: CodexThread }>("thread/read", { threadId: parent.threadId, includeTurns: false });
+    if (thread.id !== parent.threadId || thread.cwd !== task.cwd) throw new Error("协作主控原生身份不匹配");
+    if (task.contract.writableFiles.length) {
+      const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: parent.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
+      if (!page.data[0]) throw new Error("尚无可核对的主控实际写入权限");
+      const context = await this.#context(thread, page.data[0].id), sandbox = record(context.sandbox_policy);
+      if (!["workspace-write", "workspaceWrite"].includes(String(sandbox.type))) throw new Error("主控实际权限不允许协作写入");
+    }
+    const execution = await this.host.execution(parent), fixed = await this.host.instructions(parent);
+    const provider = parent.provider ?? "openai";
+    if (provider === "openai" && (execution.model !== "gpt-6.1-sol" || execution.effort !== "medium") || provider !== "openai" && execution.provider !== provider) throw new Error("协作执行服务或档位不一致");
+    const result = await this.host.client.request<NativeSession>("thread/start", {
+      cwd: task.cwd, model: execution.model, modelProvider: provider, allowProviderModelFallback: false, historyMode: "paginated", environments: policy.environments,
+      approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions,
+      config: { ...await this.host.providerConfig?.(provider), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort }, dynamicTools: [],
+      developerInstructions: `${fixed.instructions}\n\n工作台独立协作执行末端。按固定合同完成工作，同范围补充经宿主送达。只写合同文件；网络和权限提升关闭。遇到范围冲突或材料不足时提问并等待主控；不再派任务、不删除文件、不改 Git 历史或远端。合同：${JSON.stringify(task.contract)}`
+    });
+    if (!result.thread.id || result.thread.id === parent.threadId) throw new Error("协作新会话身份无效");
+    const link: ConversationLink = { threadId: result.thread.id, cwd: task.cwd, provider, projectId: task.projectId, createdAt: new Date().toISOString(),
+      collaboration: { kind: "independent", taskId: task.taskId, role: "executor" }, echo: parent.echo, echoHooks: parent.echoHooks };
+    await this.host.save(link);
+    await created(result.thread.id, { ...execution, provider });
+    this.#assertSession(result, { ...execution, provider, cwd: task.cwd, writableFiles: task.contract.writableFiles }, policy.profileId);
+    await this.#assertIndependentTools(result.thread.id);
+    const response = await this.host.client.request<{ turn: { id: string } }>("turn/start", { threadId: result.thread.id,
+      model: execution.model, effort: execution.effort, environments: policy.environments, approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions,
+        input: [{ type: "text", text: continuation ?? task.contract.goal }] });
+    await started(response.turn.id);
+  }
+
+  async #assertIndependentTools(threadId: string) {
+    const tools = await this.host.client.request<{ data: Array<{ tools: Record<string, unknown> }>; nextCursor: string | null }>("mcpServerStatus/list", { threadId, detail: "full" });
+    if (tools.nextCursor || tools.data.some(server => Object.keys(server.tools).length)) throw new Error("协作执行末端仍有外部工具入口");
+  }
+
+  async readControllerContinuationSource(parent: ConversationLink): Promise<CodexTurn> {
+    if (parent.hostTask || parent.collaboration || parent.preparation) throw new Error("执行末端不能交接主控");
+    const { thread } = await this.host.client.request<{ thread: CodexThread }>("thread/read", { threadId: parent.threadId, includeTurns: false });
+    if (thread.id !== parent.threadId || thread.cwd !== parent.cwd || await fs.realpath(parent.cwd) !== parent.cwd) throw new Error("原主控身份或目录未核实");
+    const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: parent.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
+    const turn = page.data[0];
+    if (!turn || !["completed", "failed", "interrupted", "cancelled"].includes(turn.status)) throw new Error("原执行主控回合尚未结束");
+    await this.#context(thread, turn.id);
+    return turn;
+  }
+
+  async controllerContinuationEvidence(parent: ConversationLink) {
+    const turn = await this.readControllerContinuationSource(parent);
+    const { thread } = await this.host.client.request<{ thread: CodexThread }>("thread/read", { threadId: parent.threadId, includeTurns: false });
+    const context = await this.#context(thread, turn.id);
+    return { turn, cwd: context.cwd, model: context.model, effort: context.effort, sandbox: context.sandbox_policy, approvalPolicy: context.approval_policy };
+  }
+
+  async #controllerSourcePolicy(parent: ConversationLink) {
+    const turn = await this.readControllerContinuationSource(parent);
+    const { thread } = await this.host.client.request<{ thread: CodexThread }>("thread/read", { threadId: parent.threadId, includeTurns: false });
+    const context = await this.#context(thread, turn.id), policy = record(context.sandbox_policy);
+    const actual = await this.host.client.request<NativeSession>("thread/resume", { threadId: parent.threadId, excludeTurns: true, deferGoalContinuation: true });
+    const sourceNetwork = sandboxNetworkAccess(policy), actualNetwork = sandboxNetworkAccess(record(actual.sandbox));
+    if (typeof context.model !== "string" || !context.model || typeof context.effort !== "string" || !context.effort || actual.thread.id !== parent.threadId || actual.thread.cwd !== parent.cwd || actual.model !== context.model || actual.reasoningEffort !== context.effort || typeof context.approval_policy !== "string" || actual.approvalPolicy !== context.approval_policy ||
+      !Array.isArray(actual.thread.environments) || actual.thread.environments.length !== 1 || record(actual.thread.environments[0]).environmentId !== "local" || record(actual.thread.environments[0]).cwd !== parent.cwd || sourceNetwork === undefined || actualNetwork === undefined || actualNetwork !== sourceNetwork) throw new Error("原主控有效模型、审批或权限信息缺失或变化");
+    const readOnly = ["read-only", "readOnly"].includes(String(policy.type));
+    const roots = policy.writable_roots ?? policy.writableRoots;
+    if (readOnly) {
+      if (actual.sandbox.type !== "readOnly") throw new Error("原主控实际只读权限与记录不一致");
+    } else if (!["workspace-write", "workspaceWrite"].includes(String(policy.type)) || actual.sandbox.type !== "workspaceWrite" || !Array.isArray(roots) || !roots.some(root => typeof root === "string" && path.isAbsolute(root) && inside(root, parent.cwd)) || !actual.sandbox.writableRoots?.some(root => path.isAbsolute(root) && inside(root, parent.cwd))) throw new Error("无法证明项目目录属于原主控实际写入范围");
+    return { turn, writable: !readOnly, execution: { model: context.model as string, effort: context.effort as string, provider: parent.provider ?? "openai" as const } };
+  }
+
+  #controllerPolicy(link: ConversationLink) {
+    const binding = link.controllerContinuation!;
+    const profileId = `tuyan-controller-${binding.previewId}`;
+    const writableFiles = binding.writable ? [link.cwd] : [];
+    const config = { "features.apps": false, "features.plugins": false, web_search: "disabled", "features.multi_agent": false, "features.multi_agent_v2": false, "features.multi_agent_v2_dynamic_tools": false, "features.remote_plugin": false,
+      ...(binding.writable ? { default_permissions: profileId, permissions: { [profileId]: { extends: ":read-only", filesystem: { [link.cwd]: "write" }, network: { enabled: false } } } } : {}) };
+    return { profileId, writableFiles, config, permissions: binding.writable ? profileId : ":read-only", environments: [{ environmentId: "local", cwd: link.cwd, runtimeWorkspaceRoots: [link.cwd] }] };
+  }
+
+  async startControllerContinuation(parent: ConversationLink, previewId: string, sourceTurnId: string, text: string, created: (link: ConversationLink) => Promise<void>, started: (turnId: string) => Promise<void>, attempting: () => Promise<void>): Promise<void> {
+    const source = await this.#controllerSourcePolicy(parent);
+    if (source.turn.id !== sourceTurnId) throw new Error("原主控回合变化");
+    const fixed = await this.host.instructions(parent);
+    const link: ConversationLink = { threadId: "", cwd: parent.cwd, projectId: parent.projectId, provider: parent.provider, createdAt: new Date().toISOString(), echo: parent.echo, echoHooks: parent.echoHooks, hostTaskTools: 1,
+      controllerContinuation: { previewId, writable: source.writable, state: "candidate" } };
+    const policy = this.#controllerPolicy(link), execution = source.execution;
+    await attempting();
+    const response = await this.host.client.request<NativeSession>("thread/start", { cwd: link.cwd, model: execution.model, modelProvider: execution.provider, allowProviderModelFallback: false, historyMode: "paginated", environments: policy.environments,
+      approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort },
+      dynamicTools: ECHO_TASK_TOOL_SPECS, developerInstructions: `${fixed.instructions}\n\n${ECHO_TASK_INSTRUCTIONS}\n同项目接续主控，权限收窄到本项目，外部服务访问关闭。接管既有任务关系，不重建独立执行者。\n${text}` });
+    if (!response.thread.id || response.thread.id === parent.threadId) throw new Error("新主控原生身份无效");
+    link.threadId = response.thread.id;
+    await this.host.save(link); await created(link);
+    this.#assertSession(response, { ...execution, cwd: link.cwd, writableFiles: policy.writableFiles }, policy.profileId);
+    await this.#assertIndependentTools(link.threadId);
+    const turn = await this.host.client.request<{ turn: { id: string } }>("turn/start", { threadId: link.threadId, model: execution.model, effort: execution.effort, environments: policy.environments,
+      approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, input: [{ type: "text", text }] });
+    await started(turn.turn.id);
+    await this.assertControllerContinuation(link, turn.turn.id, execution);
+  }
+
+  async assertControllerContinuation(link: ConversationLink, turnId: string, expected?: { model: string; effort: string }) {
+    const thread = await this.#materializedThread(link.threadId);
+    if (thread.id !== link.threadId || thread.cwd !== link.cwd) throw new Error("接续主控原生身份变化");
+    const context = await this.#context(thread, turnId, Boolean(expected)), sandbox = record(context.sandbox_policy), policy = this.#controllerPolicy(link);
+    if (expected && (context.model !== expected.model || context.effort !== expected.effort) || context.approval_policy !== "never" || sandboxNetworkAccess(sandbox) !== false) throw new Error("接续主控实际回合模型或审批、网络权限未核实");
+    if (!policy.writableFiles.length) {
+      if (!["read-only", "readOnly"].includes(String(sandbox.type))) throw new Error("接续主控只读权限扩大");
+    } else if (!["workspace-write", "workspaceWrite"].includes(String(sandbox.type)) || JSON.stringify(sandbox.writable_roots ?? sandbox.writableRoots) !== JSON.stringify(policy.writableFiles) || sandbox.exclude_tmpdir_env_var !== true || sandbox.exclude_slash_tmp !== true) throw new Error("接续主控项目权限扩大");
+    await this.#assertIndependentTools(link.threadId);
+    return context;
+  }
+
+  async continueController(link: ConversationLink, action: "start" | "steer" | "compact", text: string, expectedTurnId?: string) {
+    const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: link.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
+    const last = page.data[0];
+    if (!last || (action === "steer" ? last.id !== expectedTurnId || last.status !== "inProgress" : !["completed", "failed", "interrupted", "cancelled"].includes(last.status))) throw new Error("接续主控回合状态未核实");
+    const context = await this.assertControllerContinuation(link, last.id), policy = this.#controllerPolicy(link);
+    if (action === "steer") return this.host.client.request<{ turnId: string }>("turn/steer", { threadId: link.threadId, expectedTurnId, input: [{ type: "text", text }] });
+    const fixed = await this.host.instructions(link), execution = { model: context.model as string, effort: context.effort as string, provider: link.provider ?? "openai" as const };
+    const session = await this.host.client.request<NativeSession>("thread/resume", { threadId: link.threadId, excludeTurns: true, deferGoalContinuation: true, model: execution.model, modelProvider: execution.provider, approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions,
+      config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort }, developerInstructions: `${fixed.instructions}\n\n${ECHO_TASK_INSTRUCTIONS}` });
+    this.#assertSession(session, { ...execution, cwd: link.cwd, writableFiles: policy.writableFiles }, policy.profileId);
+    await this.#assertIndependentTools(link.threadId);
+    if (action === "compact") { await this.host.client.request("thread/compact/start", { threadId: link.threadId }); return { ok: true as const }; }
+    const result = await this.host.client.request<{ turn: { id: string } }>("turn/start", { threadId: link.threadId, model: execution.model, effort: execution.effort, permissions: policy.permissions, environments: policy.environments,
+      approvalPolicy: "never", approvalsReviewer: "user", input: [{ type: "text", text }] });
+    await this.assertControllerContinuation(link, result.turn.id, execution);
+    return { turnId: result.turn.id };
+  }
+
+  async readIndependent(task: CollaborationTask, waitForContext = false): Promise<CodexTurn> {
+    if (!task.executorThreadId || !task.currentTurnId || !task.execution) throw new Error("协作原生回执尚不完整");
+    const link = (await this.host.links()).find(l => l.threadId === task.executorThreadId);
+    if (link?.collaboration?.taskId !== task.taskId || link.cwd !== task.cwd) throw new Error("协作执行会话归属不匹配");
+    const thread = await this.#materializedThread(task.executorThreadId);
+    if (thread.id !== task.executorThreadId || thread.cwd !== task.cwd) throw new Error("协作原生会话身份变化");
+    const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: task.executorThreadId, limit: 1, sortDirection: "desc", itemsView: "full" });
+    const turn = page.data[0];
+    if (turn?.id !== task.currentTurnId) throw new Error("协作执行回合变化，拒绝操作其它回合");
+    const context = await this.#context(thread, turn.id, waitForContext);
+    if (context.model !== task.execution.model || context.effort !== task.execution.effort) throw new Error("协作实际执行档位未核实");
+    const sandbox = record(context.sandbox_policy);
+    if (context.approval_policy !== "never") throw new Error("协作实际审批权限扩大或未核实");
+    if (sandbox.network_access === true || sandbox.networkAccess === true) throw new Error("协作实际网络权限扩大");
+    if (!task.contract.writableFiles.length) {
+      if (!["read-only", "readOnly"].includes(String(sandbox.type))) throw new Error("协作实际只读权限扩大");
+    } else {
+      const roots = sandbox.writable_roots ?? sandbox.writableRoots;
+      if (!["workspace-write", "workspaceWrite"].includes(String(sandbox.type)) || !Array.isArray(roots) || JSON.stringify([...roots].sort()) !== JSON.stringify([...task.contract.writableFiles].sort()) || sandbox.exclude_tmpdir_env_var !== true || sandbox.exclude_slash_tmp !== true) throw new Error("协作实际单文件权限扩大");
+    }
+    return turn;
+  }
+
+  async sendIndependent(task: CollaborationTask, text: string): Promise<{ turnId: string; newTurn: boolean }> {
+    const turn = await this.readIndependent(task), policy = await this.#independentPolicy(task);
+    if (turn.status === "inProgress") {
+      const response = await this.host.client.request<{ turnId: string }>("turn/steer", { threadId: task.executorThreadId, expectedTurnId: task.currentTurnId, input: [{ type: "text", text }] });
+      if (response.turnId !== task.currentTurnId) throw new Error("协作补充回执回合不匹配");
+      return { turnId: response.turnId, newTurn: false };
+    }
+    if (!["completed", "failed", "interrupted", "cancelled"].includes(turn.status)) throw new Error("协作回合状态无法确认");
+    const link = (await this.host.links()).find(l => l.threadId === task.executorThreadId)!;
+    const fixed = await this.host.instructions(link), execution = task.execution!;
+    const resumed = await this.host.client.request<NativeSession>("thread/resume", { threadId: task.executorThreadId, excludeTurns: true, deferGoalContinuation: true,
+      model: execution.model, modelProvider: execution.provider ?? "openai", approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions,
+      config: { ...await this.host.providerConfig?.(execution.provider ?? "openai"), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort } });
+    this.#assertSession(resumed, { ...execution, cwd: task.cwd, writableFiles: task.contract.writableFiles }, policy.profileId);
+    await this.#assertIndependentTools(task.executorThreadId!);
+    const response = await this.host.client.request<{ turn: { id: string } }>("turn/start", { threadId: task.executorThreadId, model: execution.model, effort: execution.effort,
+      approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, environments: policy.environments, input: [{ type: "text", text }] });
+    return { turnId: response.turn.id, newTurn: true };
+  }
+
+  async stopIndependent(task: CollaborationTask): Promise<CodexTurn> {
+    const turn = await this.readIndependent(task);
+    if (turn.status === "inProgress") await this.host.client.request("turn/interrupt", { threadId: task.executorThreadId, turnId: task.currentTurnId });
+    return this.readIndependent(task);
   }
 
   async read(parentThreadId: string, taskId: string, wait = false) {

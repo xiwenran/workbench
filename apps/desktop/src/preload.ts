@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   platform: process.platform,
+  confirmCollaboration: (threadId: string, input: import("../../../packages/core/src/conversation-types.js").CollaborationConfirmInput): Promise<import("../../../packages/core/src/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }> => ipcRenderer.invoke("tuyan:confirm-collaboration", threadId, input),
   selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("tuyan:select-directory"),
   selectConversationFiles: (kind: "files" | "folders" = "files"): Promise<string[]> => ipcRenderer.invoke("tuyan:select-conversation-files", kind),
   clipboardFilePath: (file: File): string => webUtils.getPathForFile(file),

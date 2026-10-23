@@ -38,6 +38,29 @@ test("知识管理可见记录入口只创建已登记目录的只读准备会�
   } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); Object.assign(knowledgeApi, originalKnowledge); }
 });
 
+test("成果预填保留正文与来源，仍由用户进入只读整理会话", async context => {
+  const { window } = parseHTML("<html><body></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const connection = { root: "/wiki", allowedDirectories: ["."], readonly: true as const, enabled: true }; let starts = 0;
+  context.mock.method(knowledgeApi, "status", async () => ({ configured: true, connection, health: { ok: true } }));
+  context.mock.method(knowledgeApi, "workflowRules", async () => ({ rules: [{ id: "obsidian-capture", name: "记录信息", purpose: "记录", sourcePath: "/capture", readable: true, sha256: "a".repeat(64) }], companion: { readable: true } }));
+  context.mock.method(conversationApi, "start", async (input: Parameters<typeof conversationApi.start>[0]) => {
+    starts++; assert.equal(input.cwd, "/selected-project");
+    return { thread: { id: "outcome-preparation", cwd: input.cwd }, link: { threadId: "outcome-preparation", cwd: input.cwd, preparation: { requestId: input.preparation!.requestId, workflowId: "obsidian-capture" } } };
+  });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"); const root = createRoot(host);
+  let handoff: KnowledgePreparationHandoff | undefined;
+  try {
+    await act(async () => root.render(<KnowledgeCapturePanel directories={["/first-project", "/selected-project"]} initialCwd="/selected-project" initialText="# 已核对成果\n\n实际结果" initialSource="原任务与产物" onPreparation={value => { handoff = value; }} />));
+    assert.equal(starts, 0);
+    const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "进入整理会话")!;
+    assert.equal(button.disabled, false); await act(async () => button.click());
+    assert.equal(starts, 1); assert.match(handoff!.intent, /# 已核对成果/); assert.match(handoff!.intent, /原任务与产物/);
+  } finally { await act(async () => root.unmount()); }
+});
+
 test("记录信息中的目录选择独立处理键盘，Escape 保留正文并逐层关闭", async () => {
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   // linkedom 没有浏览器焦点管理；仅模拟 focus，事件仍经过真实 React portal。

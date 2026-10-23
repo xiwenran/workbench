@@ -26,7 +26,7 @@ test("真实知识内容入口点击→现有审阅modal→正确维护panel，A
     assert.equal(host.querySelector(".knowledge-reader__empty button"), null);
     await act(async () => button("归档已发布文章").click()); assert.deepEqual(calls, ["publication"]); assert.ok(document.querySelector('[role="dialog"] [aria-label="已发布文章归档"]'));
     await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLButtonElement).click()); assert.equal(document.querySelector('[role="dialog"]'), null);
-    await act(async () => button("维护项目总览与任务看板").click()); assert.deepEqual(calls, ["publication", "profile"]); assert.ok(document.querySelector('[role="dialog"] [aria-label="个人项目与任务维护"]'));
+    await act(async () => button("维护项目总览").click()); assert.deepEqual(calls, ["publication", "profile"]); assert.ok(document.querySelector('[role="dialog"] [aria-label="项目总览维护"]'));
     const app = await fs.readFile(new URL("../../App.tsx", import.meta.url), "utf8");
     assert.match(app, /KnowledgeContentModule onMaintenance=\{workflow => \{ setKnowledgeMaintenanceHandoff\(null\); setKnowledgeDialog\(workflow\); \}\}/);
     assert.match(app, /knowledgeDialog === "publication" && <KnowledgePublicationPanel/); assert.match(app, /knowledgeDialog === "profile" && <KnowledgeProfilePanel/);

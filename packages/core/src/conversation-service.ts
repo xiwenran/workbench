@@ -1,16 +1,21 @@
 import fs from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { RESEARCH_CONVERSATION_OPERATIONS } from "./social-research/workspace.js";
 import { conversationFilePreview } from './conversation-file-preview.js';
 import { ProviderConversationClient } from './provider-conversation-client.js';
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, verify as verifySignature } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion } from "./codex-engine-version.js";
 import { readConversationUsage, type ConversationUsageSnapshot } from "./conversation-usage.js";
 import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
+import { ConversationOutcomeService, type OutcomeNotes } from "./conversation-outcome.js";
+import { ConversationCollaborationStore, CollaborationError, collaborationHash, collaborationFields, collaborationId, collaborationConsentPayload, type CollaborationState } from "./conversation-collaboration-store.js";
+import type { CollaborationContract, CollaborationTask, CollaborationPreview, CollaborationHandoffSnapshot, CollaborationSnapshot, CollaborationMessage, CollaborationQuestion, CollaborationPrepareInput, CollaborationConfirmInput, CollaborationSendInput, CollaborationStopInput, CollaborationAnswerInput, CollaborationVerifyInput } from "./conversation-types.js";
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { readSkillMcpConnections, type SkillMcpSnapshot } from "./skill-mcp-connections.js";
@@ -248,6 +253,7 @@ type PendingCaptureSuggestion = { threadId: string; turnId: string; callId: stri
 type PendingMaintenance = { threadId: string; turnId: string; connectionNonce: string; maintenance?: { callId: string; workflow: "publication" | "profile"; previewId: string; previewHash: string }; sync?: { callId: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string } };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  collaborationPublicKey?: string;
   mobileDouyin?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   productWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   researchWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
@@ -407,9 +413,15 @@ export class ConversationService {
   #liveHostTasks = new Set<string>();
   #syncAudit?: EchoSyncAuditService;
   #syncAuditing = new Map<string, Promise<void>>();
+  #collaboration: ConversationCollaborationStore;
+  #outcomes: ConversationOutcomeService;
+  #collaborationQueue: Promise<unknown> = Promise.resolve();
+  #activeCollaborations = new Set<string>();
 
   constructor(appDataDir: string, client = new CodexConversationClient(), workbench?: ToolWorkbench, readonly options: ConversationServiceOptions = {}) {
     this.client = client;
+    this.#outcomes = new ConversationOutcomeService(appDataDir);
+    this.#collaboration = new ConversationCollaborationStore(path.join(appDataDir, `${options.namespace ?? "browser"}-conversation-collaboration.json`));
     this.#syncAudit = options.syncAudit;
     this.#clientStatePath = path.join(appDataDir, `${options.namespace ?? "browser"}-conversation-client-state.json`);
     this.#sourceStore = options.sourceStore ?? new SourceCodexSessionStore();
@@ -424,13 +436,14 @@ export class ConversationService {
       parent: async (threadId, turnId, nonce) => {
         await this.#loadLinks();
         const link = this.#links.get(threadId);
-        if (!link || link.hostTask || link.preparation || this.#disposed || !nonce || nonce !== client.connectionNonce || this.#ownTurns.get(threadId) !== turnId) throw new Error("派发父会话、活动回合或连接已失效");
+        if (!link || link.hostTask || link.collaboration || link.preparation || link.controllerContinuation && link.controllerContinuation.state !== "active" || this.#disposed || !nonce || nonce !== client.connectionNonce || this.#ownTurns.get(threadId) !== turnId) throw new Error("派发父会话、活动回合或连接已失效");
         return structuredClone(link);
       },
       links: async () => { await this.#loadLinks(); return [...this.#links.values()].map((link) => structuredClone(link)); },
       save: async (link) => { await this.#loadLinks(); if(link.hostTask&&!this.#links.has(link.threadId))this.#liveHostTasks.add(link.threadId);if(link.hostTask&&!['pendingInit','running'].includes(link.hostTask.status))this.#liveHostTasks.delete(link.threadId);this.#links.set(link.threadId, structuredClone(link)); this.#threadCwds.set(link.threadId, link.cwd); await this.#saveLinks(); },
       instructions: async (link) => {
         if (!link.echo || !this.options.echoRulePackages) throw new Error("宿主派发需要已绑定的 Echo 规则，拒绝无规则执行");
+        if (link.echoHooks && !this.options.echoHooks) throw new Error("已绑定的 Hook 服务不可用，拒绝无检查接续");
         const rules = await this.options.echoRulePackages.instructionsForBinding(link.echo);
         const hooks = await this.options.echoHooks?.configForBinding(link.echoHooks, link.cwd);
         return { instructions: rules.developerInstructions, config: hooks?.config ?? {} };
@@ -447,7 +460,15 @@ export class ConversationService {
       const threadMetadata = event.params.thread as CodexThread | undefined;
       if (event.method === "thread/started" && !event.params.threadId && typeof threadMetadata?.id === "string") event = { ...event, params: { ...event.params, threadId: threadMetadata.id } };
       const threadId = event.params.threadId as string | undefined;
+      if (event.method === "serverRequest/resolved") void this.#collaborationResolved(event).catch(() => {});
       if (!threadId) return;
+      if (this.#links.get(threadId)?.collaboration) {
+        // 原生问题持久化后才由协作快照呈现；普通审批入口保持关闭。
+        if (event.requestId && event.method === "item/tool/requestUserInput") void this.#collaborationQuestion(event).catch(() => {
+          this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId, error: "协作问题记录失败，请重新核对" } });
+        });
+        if (event.method === "turn/completed") void this.readCollaboration(threadId).catch(() => {});
+      }
       if (this.#syncAudit && event.method === "turn/completed" && (event.params.turn as { status?: string } | undefined)?.status === "completed" && this.options.namespace === "codex-managed") {
         const turnId = (event.params.turn as { id?: string }).id;
         if (turnId && !this.#syncAuditing.has(`${threadId}:${turnId}`)) {
@@ -551,7 +572,7 @@ export class ConversationService {
     if(client instanceof ProviderConversationClient){
       // Only known thread entry points switch context; global preferences/registries retain one owner.
       const api=this as unknown as Record<string,(...args:any[])=>any>;
-      const threadMethods=['read','readPage','readUsage','readSyncAudit','readMedia','readFilePreview','readBridgeTurnResult','readItemDetail','startTurn','steer','compact','queue','interrupt','approve','nativeAction','review','realtime','runTool','readMaintenanceSuggestion','readCaptureSuggestion','cancelCapturePlan','prepareCapturePlan','saveCaptureDraft'];
+      const threadMethods=['read','readPage','readUsage','readSyncAudit','readMedia','readFilePreview','readBridgeTurnResult','readItemDetail','startTurn','steer','compact','queue','interrupt','approve','nativeAction','review','realtime','runTool','readMaintenanceSuggestion','readCaptureSuggestion','cancelCapturePlan','prepareCapturePlan','saveCaptureDraft','prepareCollaboration','readCollaborationPreview','confirmCollaboration','readCollaboration','sendCollaboration','stopCollaboration','answerCollaboration','verifyCollaboration','listCollaborationOutcomes','prepareCollaborationOutcome','saveCollaborationOutcome'];
       for(const name of threadMethods){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0],()=>original(...args));}
       for(const name of ['readIngestFinalMessage','readIntakeFinalMessage','registerWorkflowTurn']){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0].threadId,()=>original(...args));}
       const start=this.start.bind(this);this.start=async input=>client.run(input.provider??await options.getDefaultProvider?.()??'openai',()=>start(input));
@@ -559,6 +580,601 @@ export class ConversationService {
       const register=this.registerWorkflowThread.bind(this);this.registerWorkflowThread=(input,started)=>client.run(input.provider??'openai',()=>register(input,started));
       const inventory=this.skillInventory.bind(this);this.skillInventory=(cwd,force,id)=>id?client.forThread(id,()=>inventory(cwd,force,id)):inventory(cwd,force,id);
     }
+  }
+
+  async #collaborationAccess(threadId: string, controller = false, historical = false): Promise<ConversationLink> {
+    await this.#loadLinks(); const link = this.#links.get(threadId);
+    if (this.#disposed || this.options.namespace !== "codex-managed" || !this.#hostTasks || !link || link.hostTask || link.preparation || controller && link.collaboration) throw new CollaborationError("当前会话没有独立协作入口", 403);
+    if (!historical && link.controllerContinuation && link.controllerContinuation.state !== "active") throw new CollaborationError("主控交接尚未核实或本会话已经交出责任", 403);
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+    if (thread.id !== threadId || thread.cwd !== link.cwd || await fs.realpath(link.cwd) !== link.cwd) throw new CollaborationError("会话目录或归属已变化", 403);
+    return link;
+  }
+  #collaborationTask(state: CollaborationState, threadId: string, taskId: string): CollaborationTask {
+    const task = state.tasks.find(t => t.taskId === taskId);
+    if (!task || ![task.controllerThreadId, task.executorThreadId].includes(threadId)) throw new CollaborationError("协作任务不属于当前会话", 403);
+    return task;
+  }
+  #collaborationRevision(task: CollaborationTask, revision: number) {
+    if (!Number.isSafeInteger(revision) || task.revision !== revision) throw new CollaborationError("协作状态已变化，请刷新后确认");
+  }
+  #collaborationChanged(task: CollaborationTask) { task.revision++; task.updatedAt = new Date().toISOString(); }
+  #archiveCollaborationRound(task: CollaborationTask) {
+    task.history ??= []; task.history.push({ generation: task.generation, executorThreadId: task.executorThreadId, currentTurnId: task.currentTurnId, result: task.result, evidenceRefs: task.evidenceRefs, reviewState: task.reviewState, reviewedAt: task.reviewedAt });
+  }
+  #collaborationNotify(task: CollaborationTask) {
+    if (["ended", "stopped", "blocked"].includes(task.executionState)) this.#activeCollaborations.delete(task.taskId); else this.#activeCollaborations.add(task.taskId);
+    for (const threadId of [task.controllerThreadId, task.executorThreadId].filter(Boolean)) this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId, taskId: task.taskId, revision: task.revision } });
+  }
+  #collaborationSerial<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.#collaborationQueue.then(work);
+    this.#collaborationQueue = result.then(() => {}, () => {}); return result;
+  }
+  async #collaborationOperation<T>(threadId: string, operationId: string, payload: unknown, entityId: string, work: () => Promise<void>, result: (state: CollaborationState, id: string) => T): Promise<T> {
+    collaborationId(operationId); const hash = collaborationHash({ threadId, payload });
+    const existing = await this.#collaboration.update(state => {
+      const old = state.operations.find(o => o.operationId === operationId);
+      if (old) {
+        if (old.payloadHash !== hash) throw new CollaborationError("同一操作标识已绑定其它内容");
+        return old;
+      }
+      state.operations.push({ operationId, payloadHash: hash, entityId, state: "pending" }); return null;
+    });
+    if (!existing) {
+      try {
+        await work();
+        await this.#collaboration.update(state => { state.operations.find(o => o.operationId === operationId)!.state = "succeeded"; });
+      } catch (error) {
+        await this.#collaboration.update(state => { const op = state.operations.find(o => o.operationId === operationId)!; op.state = "unknown"; op.error = error instanceof Error ? error.message : String(error); });
+        throw error;
+      }
+    } else if (existing.state !== "succeeded") throw new CollaborationError(`上次操作结果待核实，不会重复执行${existing.error ? `：${existing.error}` : ""}`);
+    return result(await this.#collaboration.read(), existing?.entityId ?? entityId);
+  }
+
+  /** 此方法只准备卡片，模型输出不产生独立执行授权。 */
+  async prepareCollaboration(threadId: string, input: CollaborationPrepareInput): Promise<CollaborationPreview> {
+    if (input.action === "executor-handoff" || input.action === "controller-handoff") return this.#prepareHandoff(threadId, input);
+    if (!("contract" in input) || input.action !== undefined && input.action !== "create") throw new CollaborationError("协作动作无效", 400);
+    collaborationFields(input, ["action", "operationId", "contract", "sourceMessage"]); collaborationId(input.operationId);
+    const parent = await this.#collaborationAccess(threadId, true);
+    const raw = collaborationFields(input.contract, ["name", "goal", "references", "writableFiles", "completionCriteria", "resultLocations"]);
+    const bounded = (v: unknown, limit: number) => { if (typeof v !== "string" || !v.trim() || v.length > limit || v.includes("\0")) throw new CollaborationError("任务合同文字无效", 400); return v.trim(); };
+    const list = (v: unknown, required = false) => { if (!Array.isArray(v) || v.length > 20 || required && !v.length) throw new CollaborationError("任务合同列表无效", 400); return v.map(s => bounded(s, 4096)); };
+    const contract: CollaborationContract = { name: bounded(raw.name, 120), goal: bounded(raw.goal, 24000), references: list(raw.references), writableFiles: list(raw.writableFiles), completionCriteria: list(raw.completionCriteria, true), resultLocations: list(raw.resultLocations) };
+    for (const file of contract.writableFiles) {
+      const relative = path.relative(parent.cwd, file);
+      if (!path.isAbsolute(file) || relative === "" || relative.startsWith("..") || path.isAbsolute(relative) || /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|\.codex|\.claude|\.agents|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(file) || await fs.realpath(path.dirname(file)) !== path.dirname(file)) throw new CollaborationError("合同可写文件越界或受保护", 403);
+    }
+    if (new Set(contract.writableFiles).size !== contract.writableFiles.length) throw new CollaborationError("合同可写文件重复", 400);
+    if (input.sourceMessage) {
+      collaborationFields(input.sourceMessage, ["turnId", "itemId", "textSha256"]);
+      const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: true });
+      const item = thread.turns?.find(t => t.id === input.sourceMessage!.turnId)?.items?.find(i => i.id === input.sourceMessage!.itemId);
+      const text = item?.type === "userMessage" && Array.isArray(item.content) ? item.content.map(p => p && typeof p === "object" && (p as { type?: string }).type === "text" ? (p as { text?: string }).text ?? "" : "").join("\n") : "";
+      if (!text || collaborationHash(text) !== input.sourceMessage.textSha256) throw new CollaborationError("用户来源消息未核实", 403);
+    }
+    const hash = collaborationHash(contract), previewId = randomUUID();
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "prepare", input }, previewId, async () => {
+      await this.#collaboration.update(state => {
+        state.previews.push({ previewId, operationId: input.operationId, controllerThreadId: threadId, cwd: parent.cwd, projectId: parent.projectId,
+          contract, contractHash: hash, expiresAt: Date.now() + 15 * 60_000, source: { kind: "ui-confirmation", ...(input.sourceMessage ? { message: input.sourceMessage } : {}) } });
+      });
+    }, (state, id) => { const preview = state.previews.find(p => p.previewId === id); if (!preview) throw new CollaborationError("合同卡不存在"); return preview; }));
+  }
+
+  async #handoffFiles(cwd: string, contract: CollaborationContract): Promise<Pick<CollaborationHandoffSnapshot, "files" | "gitStatus">> {
+    const git = promisify(execFile);
+    let gitStatus: string | null = null, dirty: string[] = [];
+    try {
+      await git("git", ["rev-parse", "--show-toplevel"], { cwd });
+    } catch (error) {
+      if (!String((error as { stderr?: string }).stderr).includes("not a git repository")) throw error;
+      return this.#fingerprintHandoffFiles(cwd, contract, dirty, gitStatus);
+    }
+    let head: string | null;
+    try { head = (await git("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd })).stdout.trim(); }
+    catch (error) { if ((error as { code?: number }).code !== 1) throw error; head = null; }
+    const [status, index] = await Promise.all([
+      git("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd, maxBuffer: 8 * 1024 * 1024 }),
+      git("git", ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z"], { cwd, maxBuffer: 8 * 1024 * 1024 })
+    ]);
+    gitStatus = JSON.stringify({ head, status: status.stdout, index: index.stdout });
+    const [working, staged] = await Promise.all([
+      git("git", ["ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"], { cwd, maxBuffer: 8 * 1024 * 1024 }),
+      git("git", ["diff", "--cached", "--name-only", "-z"], { cwd, maxBuffer: 8 * 1024 * 1024 })
+    ]);
+    dirty = [...working.stdout.split("\0"), ...staged.stdout.split("\0")].filter(Boolean).map(file => path.resolve(cwd, file));
+    return this.#fingerprintHandoffFiles(cwd, contract, dirty, gitStatus);
+  }
+
+  async #fingerprintHandoffFiles(cwd: string, contract: CollaborationContract, dirty: string[], gitStatus: string | null) {
+    const files: CollaborationHandoffSnapshot["files"] = [];
+    const references: string[] = [];
+    for (const reference of contract.references) {
+      if (path.isAbsolute(reference)) { references.push(reference); continue; }
+      const resolved = path.resolve(cwd, reference), relative = path.relative(cwd, resolved);
+      if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new CollaborationError("相对材料路径超出当前项目", 403);
+      try { await fs.lstat(resolved); references.push(resolved); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    for (const file of [...new Set([...dirty, ...contract.writableFiles, ...references])].sort()) {
+      const relative = path.relative(cwd, file);
+      if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|\.codex|\.claude|\.agents|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(file)) throw new CollaborationError("现场文件包含越界或受保护路径，无法准备交接", 403);
+      try {
+        const stat = await fs.lstat(file);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || await fs.realpath(file) !== file) throw new CollaborationError("现场材料不是可访问的普通文件");
+        const handle = await fs.open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+        try {
+          const opened = await handle.stat();
+          if (opened.dev !== stat.dev || opened.ino !== stat.ino) throw new CollaborationError("现场材料在读取时变化");
+          const hash = createHash("sha256");
+          for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+          files.push({ path: file, sha256: hash.digest("hex") });
+        } finally { await handle.close(); }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" || references.includes(file)) throw error; files.push({ path: file, sha256: null }); }
+    }
+    return { files, gitStatus };
+  }
+
+  #handoffState(state: CollaborationState, threadId: string, taskId?: string) {
+    const tasks = state.tasks.filter(t => taskId ? t.taskId === taskId : t.controllerThreadId === threadId);
+    const ids = new Set(tasks.map(t => t.taskId));
+    return { tasks, messages: state.messages.filter(m => ids.has(m.taskId)), questions: state.questions.filter(q => ids.has(q.taskId)) };
+  }
+
+  async #writeHandoffContext(related: Pick<CollaborationSnapshot, "tasks" | "messages" | "questions">) {
+    const directory = path.join(path.dirname(this.#collaboration.file), "conversation-handoff-contexts");
+    await fs.mkdir(directory, { recursive: true });
+    if (await fs.realpath(directory) !== directory) throw new CollaborationError("接续材料目录不能重定向", 403);
+    const contextPath = path.join(directory, `${randomUUID()}.json`), text = JSON.stringify(related);
+    await fs.writeFile(contextPath, text, { flag: "wx", mode: 0o400 });
+    return { contextPath, contextSha256: collaborationHash(text) };
+  }
+
+  async #assertHandoffContext(handoff: CollaborationHandoffSnapshot) {
+    const file = handoff.contextPath, directory = path.join(path.dirname(this.#collaboration.file), "conversation-handoff-contexts");
+    if (!file || !handoff.contextSha256 || path.dirname(file) !== directory || await fs.realpath(file) !== file) throw new CollaborationError("接续材料引用失效，请重新准备", 403);
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new CollaborationError("接续材料不是原普通文件", 403);
+    const handle = await fs.open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    try {
+      const opened = await handle.stat(); if (opened.dev !== stat.dev || opened.ino !== stat.ino) throw new CollaborationError("接续材料在读取时变化");
+      const hash = createHash("sha256"); for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+      if (hash.digest("hex") !== handoff.contextSha256) throw new CollaborationError("接续材料已变化，请重新准备");
+    } finally { await handle.close(); }
+  }
+
+  async #prepareHandoff(threadId: string, input: Extract<CollaborationPrepareInput, { action: "executor-handoff" | "controller-handoff" }>): Promise<CollaborationPreview> {
+    collaborationFields(input, ["action", "operationId", "taskId", "expectedRevision", "summary", "nextStep", "unresolvedOperations"]); collaborationId(input.operationId);
+    const parent = await this.#collaborationAccess(threadId, true);
+    if ([input.summary, input.nextStep].some(v => typeof v !== "string" || !v.trim() || v.length > 12000) || !Array.isArray(input.unresolvedOperations) || input.unresolvedOperations.length > 20 || input.unresolvedOperations.some(v => typeof v !== "string" || !v.trim() || v.length > 4096)) throw new CollaborationError("接续摘要、下一步或未确定操作无效", 400);
+    return this.#collaborationSerial(async () => {
+      let state = await this.#collaboration.read();
+      const existing = state.operations.find(o => o.operationId === input.operationId);
+      if (existing) return this.#collaborationOperation(threadId, input.operationId, { action: "prepare-handoff", input }, existing.entityId, async () => {}, (s, id) => s.previews.find(p => p.previewId === id)!);
+      let task: CollaborationTask | undefined, turn: CodexTurn;
+      if (input.action === "executor-handoff") {
+        task = this.#collaborationTask(state, threadId, input.taskId ?? ""); this.#collaborationRevision(task, input.expectedRevision!);
+        if (task.controllerThreadId !== threadId || task.handoff && ["starting", "unknown"].includes(task.handoff.state) || ["starting", "stopping", "unknown"].includes(task.executionState)) throw new CollaborationError("原执行状态未核实，不能交接");
+        turn = await this.#hostTasks!.readIndependent(task);
+      } else {
+        if (input.taskId !== undefined || input.expectedRevision !== undefined) throw new CollaborationError("主控交接不接受执行任务标识", 400);
+        turn = await this.#hostTasks!.readControllerContinuationSource(parent);
+      }
+      if (!["completed", "interrupted", "cancelled", "failed"].includes(turn.status)) throw new CollaborationError("原执行回合尚未结束，不能交接");
+      if (task) {
+        await this.#reconcileCollaboration(threadId);
+        state = await this.#collaboration.read(); task = this.#collaborationTask(state, threadId, task.taskId);
+        if (task.currentTurnId !== turn.id || task.taskId !== input.taskId || ["unknown", "starting", "stopping"].includes(task.executionState)) throw new CollaborationError("原执行状态已变化，不能交接");
+      }
+      const related = this.#handoffState(state, threadId, task?.taskId);
+      const contract: CollaborationContract = task?.contract ?? { name: "主控接续", goal: input.summary, references: [...new Set(related.tasks.flatMap(t => t.contract.references))], writableFiles: [...new Set(related.tasks.flatMap(t => t.contract.writableFiles))], completionCriteria: [input.nextStep], resultLocations: [...new Set(related.tasks.flatMap(t => t.contract.resultLocations))] };
+      const handoff: CollaborationHandoffSnapshot = { ...await this.#writeHandoffContext(related), ...(task ? { taskId: task.taskId, expectedRevision: task.revision, generation: task.generation } : {}), sourceThreadId: task?.executorThreadId ?? threadId, sourceTurnId: turn.id,
+        nativeHash: collaborationHash(task ? turn : await this.#hostTasks!.controllerContinuationEvidence(parent)), stateHash: collaborationHash(related), ...await this.#handoffFiles(parent.cwd, contract), summary: input.summary, nextStep: input.nextStep, unresolvedOperations: input.unresolvedOperations };
+      const previewId = randomUUID();
+      const preview: CollaborationPreview = { action: input.action, handoff, previewId, operationId: input.operationId, controllerThreadId: threadId, contract, cwd: parent.cwd, projectId: parent.projectId,
+        contractHash: collaborationHash({ action: input.action, contract, handoff }), expiresAt: Date.now() + 15 * 60_000, source: { kind: "ui-confirmation" } };
+      return this.#collaborationOperation(threadId, input.operationId, { action: "prepare-handoff", input }, previewId, async () => { await this.#collaboration.update(s => { s.previews.push(preview); }); }, (s, id) => s.previews.find(p => p.previewId === id)!);
+    });
+  }
+
+  async readCollaborationPreview(threadId: string, previewId: string): Promise<CollaborationPreview> {
+    await this.#collaborationAccess(threadId, true);
+    const preview = (await this.#collaboration.read()).previews.find(p => p.previewId === previewId && p.controllerThreadId === threadId);
+    if (!preview || preview.expiresAt < Date.now() || preview.consumedBy) throw new CollaborationError("确认卡已过期或被消费");
+    return preview;
+  }
+
+  /** 创建授权由桌面宿主签名，与 HTTP 登录及模型文本分开核对。 */
+  async confirmCollaboration(threadId: string, input: CollaborationConfirmInput): Promise<import("./conversation-types.js").CollaborationConfirmResult> {
+    collaborationFields(input, ["operationId", "previewId", "expectedContractHash", "confirmed", "consent"]);
+    if (input.confirmed !== true) throw new CollaborationError("请本人确认新会话和任务合同", 403);
+    const key = this.options.collaborationPublicKey ?? process.env.CONTENT_WORKBENCH_COLLABORATION_PUBLIC_KEY;
+    const consent = input.consent;
+    if (!key || !consent || typeof consent.signature !== "string" || consent.signature.length > 256 || !Number.isSafeInteger(consent.expiresAt) || consent.expiresAt < Date.now() || consent.expiresAt > Date.now() + 300000) throw new CollaborationError("请通过桌面确认窗口授权本次创建与派发", 403);
+    collaborationFields(consent, ["expiresAt", "signature"]);
+    let valid = false;
+    try { valid = verifySignature(null, collaborationConsentPayload(threadId, input, consent.expiresAt), key, Buffer.from(consent.signature, "base64")); }
+    catch { throw new CollaborationError("桌面确认凭证无效", 403); }
+    if (!valid) throw new CollaborationError("桌面确认凭证与本次操作或范围不匹配", 403);
+    const selected = (await this.#collaboration.read()).previews.find(p => p.previewId === input.previewId && p.controllerThreadId === threadId);
+    await this.#loadLinks();
+    const cachedParent = this.#links.get(threadId);
+    if (selected?.action === "controller-handoff" && cachedParent?.controllerContinuation?.previewId === selected.previewId) return this.#confirmHandoff(cachedParent, selected, input);
+    const parent = await this.#collaborationAccess(threadId, true);
+    if (selected?.action === "executor-handoff" || selected?.action === "controller-handoff") return this.#confirmHandoff(parent, selected, input);
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "confirm", input }, randomUUID(), async () => {
+      let task!: CollaborationTask;
+      await this.#collaboration.update(state => {
+        const preview = state.previews.find(p => p.previewId === input.previewId);
+        if (!preview || preview.controllerThreadId !== threadId || preview.cwd !== parent.cwd || preview.projectId !== parent.projectId || preview.contractHash !== input.expectedContractHash || collaborationHash(preview.contract) !== preview.contractHash || preview.expiresAt < Date.now() || preview.consumedBy) throw new CollaborationError("确认卡已过期、被消费或范围变化");
+        if (state.tasks.some(t => t.controllerThreadId === threadId && !["ended", "stopped", "blocked"].includes(t.executionState))) throw new CollaborationError("请先处理当前独立执行任务");
+        if (state.tasks.some(t => !["ended", "stopped", "blocked"].includes(t.executionState) && t.contract.writableFiles.some(file => preview.contract.writableFiles.includes(file)))) throw new CollaborationError("任务文件正被其它协作执行者使用");
+        const taskId = state.operations.find(o => o.operationId === input.operationId)!.entityId;
+        const now = new Date().toISOString();
+        task = { kind: "independent", taskId, revision: 1, creationOperationId: input.operationId, controllerThreadId: threadId, cwd: parent.cwd, projectId: parent.projectId,
+          contract: preview.contract, contractHash: preview.contractHash, previewId: preview.previewId, generation: 1, executionState: "starting", reviewState: "unreviewed", evidenceRefs: [], createdAt: now, updatedAt: now };
+        preview.consumedBy = taskId; state.tasks.push(task);
+      });
+      this.#activeCollaborations.add(task.taskId);
+      try {
+        await this.#hostTasks!.startIndependent(parent, task, async (id, execution) => {
+          await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, task.taskId); t.executorThreadId = id; t.execution = execution; this.#collaborationChanged(t); });
+        }, async turnId => {
+          await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, task.taskId); t.currentTurnId = turnId; t.executionState = "running"; this.#collaborationChanged(t); });
+        });
+      } catch (error) {
+        await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, task.taskId); t.executionState = "unknown"; t.error = error instanceof Error ? error.message : String(error); this.#collaborationChanged(t); }); throw error;
+      }
+      this.#collaborationNotify(this.#collaborationTask(await this.#collaboration.read(), threadId, task.taskId));
+    }, (state, id) => this.#collaborationTask(state, threadId, id)));
+  }
+
+  #handoffText(preview: CollaborationPreview): string {
+    const h = preview.handoff!;
+    return `接续既有任务；先核查下列现场，再执行下一步。未确定的外部操作先核实真实状态。\n合同：${JSON.stringify(preview.contract)}\n现场摘要：${h.summary}\n下一步：${h.nextStep}\n未确定操作：${JSON.stringify(h.unresolvedOperations)}\n原线程：${h.sourceThreadId}；原回合：${h.sourceTurnId}；原轮次：${h.generation ?? "主控"}\n文件引用及指纹：${JSON.stringify(h.files)}\n本次接续的任务、旧结果、来源消息和问题保存在独立只读快照：${h.contextPath}（SHA-256：${h.contextSha256}）。先校验指纹，再按任务和轮次读取；引用保留到验收结束。`;
+  }
+
+  async #confirmHandoff(parent: ConversationLink, selected: CollaborationPreview, input: CollaborationConfirmInput): Promise<import("./conversation-types.js").CollaborationConfirmResult> {
+    const threadId = parent.threadId, h = selected.handoff!;
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "confirm", input }, h.taskId ?? selected.previewId, async () => {
+      const state = await this.#collaboration.read(), preview = state.previews.find(p => p.previewId === selected.previewId)!;
+      if (!preview || preview.contractHash !== input.expectedContractHash || preview.contractHash !== collaborationHash({ action: preview.action, contract: preview.contract, handoff: preview.handoff }) || preview.expiresAt < Date.now() || preview.consumedBy || preview.cwd !== parent.cwd || preview.projectId !== parent.projectId) throw new CollaborationError("确认卡已过期、被消费或范围变化");
+      await this.#assertHandoffContext(h);
+      if (collaborationHash(this.#handoffState(state, threadId, h.taskId)) !== h.stateHash) throw new CollaborationError("交接状态或材料版本已变化，请重新准备");
+      if (collaborationHash(await this.#handoffFiles(parent.cwd, preview.contract)) !== collaborationHash({ files: h.files, gitStatus: h.gitStatus })) throw new CollaborationError("现场文件指纹已变化，请重新准备");
+      if (preview.action === "controller-handoff") {
+        if (this.#turnLocks.has(threadId)) throw new CollaborationError("原执行主控仍有活动回合");
+        return this.#withThreadTurnLock(threadId, () => this.#confirmControllerHandoff(parent, preview, input));
+      }
+      const source = this.#collaborationTask(state, threadId, h.taskId!);
+      const native = await this.#hostTasks!.readIndependent(source);
+      if (native.id !== h.sourceTurnId || !["completed", "interrupted", "cancelled", "failed"].includes(native.status) || collaborationHash(native) !== h.nativeHash) throw new CollaborationError("原执行回合变化或尚未结束");
+      await this.#collaboration.update(s => {
+        const t = this.#collaborationTask(s, threadId, source.taskId);
+        if (collaborationHash(this.#handoffState(s, threadId, source.taskId)) !== h.stateHash) throw new CollaborationError("交接状态或材料版本已变化");
+        if (t.revision !== h.expectedRevision || t.executorThreadId !== h.sourceThreadId || t.generation !== h.generation) throw new CollaborationError("交接状态已变化");
+        if (s.tasks.some(other => other.taskId !== t.taskId && !["ended", "stopped", "blocked"].includes(other.executionState) && (other.controllerThreadId === t.controllerThreadId || other.contract.writableFiles.some(f => t.contract.writableFiles.includes(f))))) throw new CollaborationError("当前独立执行任务或文件正被占用");
+        t.handoff = { previewId: preview.previewId, operationId: input.operationId, state: "starting" }; t.executionState = "starting"; this.#collaborationChanged(t);
+        s.previews.find(p => p.previewId === preview.previewId)!.consumedBy = input.operationId;
+      });
+      this.#activeCollaborations.add(source.taskId);
+      const candidate = structuredClone(source); delete candidate.executorThreadId; delete candidate.currentTurnId; candidate.generation++;
+      try {
+        await this.#hostTasks!.startIndependent(parent, candidate, async (id, execution) => {
+          candidate.executorThreadId = id; candidate.execution = execution;
+          await this.#collaboration.update(s => { const t = this.#collaborationTask(s, threadId, source.taskId); t.handoff!.candidateThreadId = id; t.handoff!.execution = execution; this.#collaborationChanged(t); });
+        }, async id => {
+          candidate.currentTurnId = id;
+          await this.#collaboration.update(s => { const t = this.#collaborationTask(s, threadId, source.taskId); t.handoff!.candidateTurnId = id; this.#collaborationChanged(t); });
+        }, this.#handoffText(preview));
+        await this.#hostTasks!.readIndependent(candidate, true);
+        const still = await this.#hostTasks!.readIndependent(source);
+        if (still.id !== h.sourceTurnId || collaborationHash(still) !== h.nativeHash) throw new CollaborationError("原执行回合变化，接管未完成");
+        await this.#collaboration.update(s => {
+          const t = this.#collaborationTask(s, threadId, source.taskId);
+          this.#archiveCollaborationRound(t);
+          t.executorThreadId = candidate.executorThreadId; t.currentTurnId = candidate.currentTurnId; t.execution = { ...candidate.execution!, verified: true }; t.generation = candidate.generation;
+          t.executionState = s.questions.some(q => q.taskId === t.taskId && q.generation === t.generation && q.origin.threadId === t.executorThreadId && q.origin.turnId === t.currentTurnId && q.state === "open") ? "waiting_confirmation" : "running";
+          t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt; delete t.result; delete t.error; delete t.stopOperation;
+          t.handoff!.state = "completed"; this.#collaborationChanged(t);
+        });
+      } catch (error) {
+        await this.#collaboration.update(s => { const t = this.#collaborationTask(s, threadId, source.taskId); t.handoff!.state = "unknown"; t.executionState = "unknown"; t.error = error instanceof Error ? error.message : String(error); this.#collaborationChanged(t); }); throw error;
+      }
+      this.#collaborationNotify(this.#collaborationTask(await this.#collaboration.read(), threadId, source.taskId));
+    }, (s, id) => {
+      if (selected.action === "controller-handoff") {
+        const p = s.previews.find(p => p.previewId === id)!;
+        return { kind: "controller-handoff" as const, controllerThreadId: p.transfer!.candidateThreadId!, previousControllerThreadId: threadId, tasks: s.tasks.filter(t => t.controllerThreadId === p.transfer!.candidateThreadId) };
+      }
+      return this.#collaborationTask(s, threadId, id);
+    }));
+  }
+
+  async #confirmControllerHandoff(parent: ConversationLink, preview: CollaborationPreview, input: CollaborationConfirmInput): Promise<void> {
+    const h = preview.handoff!, threadId = parent.threadId;
+    if (this.#ownTurns.has(threadId) || this.#startingTurns.has(threadId) || this.#queuedTurns.has(threadId) || this.#realtimeThreads.has(threadId) || this.#goalThreads.has(threadId)) throw new CollaborationError("原执行主控仍有活动或待发送回合");
+    const native = await this.#hostTasks!.controllerContinuationEvidence(parent);
+    if (native.turn.id !== h.sourceTurnId || collaborationHash(native) !== h.nativeHash) throw new CollaborationError("原主控回合或权限变化");
+    // Freeze the old controller before any native creation; active children continue independently.
+    await this.#collaboration.update(s => {
+      if (collaborationHash(this.#handoffState(s, threadId)) !== h.stateHash) throw new CollaborationError("交接状态或材料版本已变化");
+      const p = s.previews.find(p => p.previewId === preview.previewId)!; p.consumedBy = input.operationId; p.transfer = { operationId: input.operationId, state: "starting" };
+    });
+    this.#links.set(threadId, { ...parent, controllerContinuation: { previewId: preview.previewId, state: "source", writable: false } }); await this.#saveLinks();
+    const related = this.#handoffState(await this.#collaboration.read(), threadId);
+    let attempted = false;
+    try {
+      await this.#hostTasks!.startControllerContinuation(parent, preview.previewId, h.sourceTurnId,
+        `${this.#handoffText(preview)}\n既有任务索引：${JSON.stringify(related.tasks.map(t => ({ taskId: t.taskId, executorThreadId: t.executorThreadId, generation: t.generation, executionState: t.executionState, reviewState: t.reviewState })))}\n问题索引：${JSON.stringify(related.questions.filter(q => q.state !== "stale").map(q => ({ questionId: q.questionId, state: q.state, origin: q.origin })))}\n来源消息索引：${JSON.stringify(related.messages.map(m => ({ messageId: m.messageId, taskId: m.taskId, source: m.source, status: m.status })))}`, async link => {
+          await this.#collaboration.update(s => { const p = s.previews.find(p => p.previewId === preview.previewId)!; p.transfer!.candidateThreadId = link.threadId; p.transfer!.writable = link.controllerContinuation!.writable; });
+        }, async turnId => {
+          await this.#collaboration.update(s => { s.previews.find(p => p.previewId === preview.previewId)!.transfer!.candidateTurnId = turnId; });
+        }, async () => { attempted = true; });
+      // The source must still be terminal immediately before changing business ownership.
+      const still = await this.#hostTasks!.controllerContinuationEvidence(parent);
+      if (still.turn.id !== h.sourceTurnId || collaborationHash(still) !== h.nativeHash) throw new CollaborationError("原主控回合或权限变化，接管未完成");
+      await this.#collaboration.update(s => {
+        const p = s.previews.find(p => p.previewId === preview.previewId)!, next = p.transfer!.candidateThreadId!;
+        p.transfer!.transferredTaskIds = s.tasks.filter(t => t.controllerThreadId === threadId).map(t => t.taskId);
+        for (const task of s.tasks.filter(t => t.controllerThreadId === threadId)) { task.controllerThreadId = next; this.#collaborationChanged(task); }
+        p.transfer!.state = "completed";
+      });
+      const p = (await this.#collaboration.read()).previews.find(p => p.previewId === preview.previewId)!;
+      const candidate = this.#links.get(p.transfer!.candidateThreadId!)!;
+      candidate.controllerContinuation!.state = "active";
+      const old = this.#links.get(threadId)!; old.controllerContinuation!.state = "retired"; old.controllerContinuation!.successorThreadId = candidate.threadId;
+      await this.#saveLinks();
+      this.#ownTurns.set(candidate.threadId, p.transfer!.candidateTurnId!);
+      for (const task of (await this.#collaboration.read()).tasks.filter(t => t.controllerThreadId === candidate.threadId)) this.#collaborationNotify(task);
+    } catch (error) {
+      await this.#collaboration.update(s => { const p = s.previews.find(p => p.previewId === preview.previewId)!; if (p.transfer!.state !== "completed") p.transfer!.state = attempted ? "unknown" : "failed"; });
+      if (!attempted) { this.#links.set(threadId, parent); await this.#saveLinks(); }
+      throw error;
+    }
+  }
+
+  async #collaborationQuestion(event: ConversationEvent): Promise<void> {
+    const threadId = String(event.params.threadId), relation = this.#links.get(threadId)?.collaboration;
+    if (!relation || !event.requestId || !event.connectionNonce || event.connectionNonce !== this.client.connectionNonce || !Array.isArray(event.params.questions)) return;
+    const changed = await this.#collaboration.update(state => {
+      const task = state.tasks.find(t => t.taskId === relation.taskId);
+      if (!task) throw new CollaborationError("协作任务不属于当前会话", 403);
+      const turnId = typeof event.params.turnId === "string" ? event.params.turnId : task.currentTurnId;
+      const candidate = task.handoff && ["starting", "unknown"].includes(task.handoff.state) && threadId === task.handoff.candidateThreadId && typeof event.params.turnId === "string" && turnId === task.handoff.candidateTurnId;
+      if (!candidate) {
+        this.#collaborationTask(state, threadId, relation.taskId);
+        if (!turnId || task.currentTurnId && turnId !== task.currentTurnId) throw new CollaborationError("问题不属于当前执行轮次");
+      }
+      if (!turnId) throw new CollaborationError("问题不属于当前执行轮次");
+      if (state.questions.some(q => q.origin.requestId === event.requestId && q.origin.connectionNonce === event.connectionNonce && q.origin.threadId === threadId)) return task;
+      state.questions.push({ questionId: randomUUID(), taskId: task.taskId, generation: task.generation + (candidate ? 1 : 0), revision: 1,
+        origin: { threadId, turnId, requestId: event.requestId!, connectionNonce: event.connectionNonce!, method: event.method },
+        questions: event.params.questions as unknown[], payloadHash: collaborationHash(event.params.questions), state: "open" });
+      if (!candidate) task.executionState = "waiting_confirmation";
+      this.#collaborationChanged(task); return task;
+    });
+    this.#collaborationNotify(changed);
+  }
+
+  async #collaborationResolved(event: ConversationEvent): Promise<void> {
+    if (!event.connectionNonce) return;
+    const id = String(event.params.requestId ?? "");
+    const tasks = await this.#collaboration.update(state => {
+      const affected: CollaborationTask[] = [];
+      for (const q of state.questions.filter(q => q.origin.requestId === id && q.origin.connectionNonce === event.connectionNonce &&
+        (!event.params.threadId || q.origin.threadId === event.params.threadId) && ["sending", "unknown"].includes(q.state))) {
+        q.state = "answered"; q.revision++;
+        const t = state.tasks.find(t => t.taskId === q.taskId)!; if (t.generation === q.generation) { t.executionState = "running"; this.#collaborationChanged(t); affected.push(t); }
+      }
+      return affected;
+    });
+    for (const t of tasks) this.#collaborationNotify(t);
+  }
+
+  async #reconcileCollaboration(threadId: string): Promise<void> {
+    const snapshot = await this.#collaboration.read();
+    for (const task of snapshot.tasks.filter(t => [t.controllerThreadId, t.executorThreadId].includes(threadId))) {
+      // A pending receiver owns a reservation; an old source terminal turn cannot release it.
+      if (task.handoff && ["starting", "unknown"].includes(task.handoff.state)) { this.#activeCollaborations.add(task.taskId); continue; }
+      let turn: CodexTurn | undefined, error: string | undefined;
+      if (task.currentTurnId && task.executorThreadId) {
+        try { turn = await this.#hostTasks!.readIndependent(task); }
+        catch (e) { error = e instanceof Error ? e.message : String(e); }
+      } else if (["starting", "running", "stopping"].includes(task.executionState)) error = "原生创建或回合回执不完整，结果待核实";
+      const updated = await this.#collaboration.update(state => {
+        const t = this.#collaborationTask(state, threadId, task.taskId);
+        if (t.currentTurnId !== task.currentTurnId || t.generation !== task.generation) return t;
+        const before = collaborationHash(t);
+        if (state.messages.some(m => m.taskId === t.taskId && ["sending", "unknown"].includes(m.status) && !m.delivery?.acknowledgedTurnId)) {
+          t.executionState = "unknown";
+          if (before !== collaborationHash(t)) this.#collaborationChanged(t);
+          return t;
+        }
+        for (const q of state.questions.filter(q => q.taskId === t.taskId && ["open", "answer_recorded", "sending"].includes(q.state))) {
+          if (q.origin.connectionNonce !== this.client.connectionNonce || q.generation !== t.generation || turn && turn.status !== "inProgress") { q.state = q.state === "sending" || q.state === "answer_recorded" ? "unknown" : "stale"; q.revision++; }
+        }
+        if (error) { t.executionState = "unknown"; t.error = error; }
+        if (turn) {
+          if (!t.execution?.verified) t.execution = { ...t.execution!, verified: true }; delete t.error;
+          // Only a response bound to this operation and an unclaimed new native item can confirm delivery.
+          const pending = state.messages.filter(m => m.taskId === t.taskId && m.source.actor === "user" && m.targetThreadId === t.executorThreadId && ["sending", "unknown"].includes(m.status));
+          for (const m of pending) {
+            const delivery = m.delivery;
+            if (!delivery || delivery.operationId !== m.operationId || delivery.generation !== m.generation || m.generation !== t.generation || delivery.acknowledgedTurnId !== turn.id) continue;
+            const candidates = turn.items?.filter(i => i.type === "userMessage" && typeof i.id === "string" && !delivery.priorItemIds.includes(i.id) &&
+              !state.messages.some(other => other.messageId !== m.messageId && other.receipt?.turnId === turn.id && other.receipt?.itemId === i.id) &&
+              Array.isArray(i.content) && i.content.map(p => p && typeof p === "object" && (p as { type?: string }).type === "text" ? (p as { text?: string }).text ?? "" : "").join("\n") === m.body) ?? [];
+            if (candidates.length === 1) { m.status = "delivered"; m.receipt = { kind: "native-turn", threadId: t.executorThreadId!, turnId: turn.id, itemId: candidates[0]!.id as string, observedAt: new Date().toISOString() }; }
+            else m.status = "unknown";
+          }
+          if (turn.status === "inProgress") {
+            const uncertain = state.messages.some(m => m.taskId === t.taskId && ["sending", "unknown"].includes(m.status)) || state.questions.some(q => q.taskId === t.taskId && q.state === "unknown");
+            if (t.executionState !== "stopping") t.executionState = uncertain ? "unknown" : state.questions.some(q => q.taskId === t.taskId && q.state === "open") ? "waiting_confirmation" : "running";
+          } else if (["completed", "interrupted", "failed", "cancelled"].includes(turn.status)) {
+            if (t.stopOperation?.generation === t.generation && t.stopOperation.turnId === turn.id) t.stopOperation.settled = true;
+            t.executionState = turn.status === "completed" ? "ended" : turn.status === "interrupted" || turn.status === "cancelled" ? "stopped" : "blocked";
+            if (t.reviewState === "unreviewed") t.reviewState = "needs_review";
+            const final = turn.items?.filter(i => i.type === "agentMessage" && i.phase === "final_answer" && typeof i.text === "string").at(-1);
+            if (final) {
+              t.result = (final.text as string).slice(0, 24000);
+              if (!state.messages.some(m => m.taskId === t.taskId && m.source.turnId === turn!.id && m.source.actor === "agent")) state.messages.push({ messageId: randomUUID(), operationId: `result-${turn.id}`, taskId: t.taskId, generation: t.generation,
+                source: { actor: "agent", threadId: t.executorThreadId!, turnId: turn.id, itemId: typeof final.id === "string" ? final.id : undefined }, targetThreadId: t.controllerThreadId,
+                body: t.result, bodySha256: collaborationHash(t.result), status: "delivered", receipt: { kind: "task-inbox", threadId: t.controllerThreadId, observedAt: new Date().toISOString() }, createdAt: new Date().toISOString() });
+            }
+          }
+        }
+        if (before !== collaborationHash(t)) this.#collaborationChanged(t);
+        return t;
+      });
+      if (updated.revision !== task.revision) this.#collaborationNotify(updated);
+    }
+  }
+
+  async readCollaboration(threadId: string): Promise<CollaborationSnapshot> {
+    await this.#collaborationAccess(threadId, false, true);
+    await this.#reconcileCollaboration(threadId);
+    const state = await this.#collaboration.read(), handoffs = state.previews.filter(p => p.handoff && [p.controllerThreadId, p.handoff.sourceThreadId, p.transfer?.candidateThreadId].includes(threadId));
+    const oldTasks = new Set(handoffs.flatMap(p => p.transfer?.transferredTaskIds ?? []));
+    const tasks = state.tasks.filter(t => [t.controllerThreadId, t.executorThreadId].includes(threadId) || oldTasks.has(t.taskId));
+    const ids = new Set(tasks.map(t => t.taskId));
+    return { tasks, messages: state.messages.filter(m => ids.has(m.taskId)), questions: state.questions.filter(q => ids.has(q.taskId)), ...(handoffs.length ? { handoffs } : {}) };
+  }
+
+  async sendCollaboration(threadId: string, taskId: string, input: CollaborationSendInput): Promise<{ task: CollaborationTask; message: CollaborationMessage }> {
+    collaborationFields(input, ["operationId", "expectedRevision", "contractHash", "text"]);
+    if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 24000) throw new CollaborationError("请填写范围内补充要求", 400);
+    await this.#collaborationAccess(threadId);
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "send", taskId, input }, randomUUID(), async () => {
+      let task!: CollaborationTask, message!: CollaborationMessage;
+      await this.#collaboration.update(state => {
+        task = this.#collaborationTask(state, threadId, taskId); this.#collaborationRevision(task, input.expectedRevision);
+        if (task.contractHash !== input.contractHash || !task.executorThreadId || !task.currentTurnId || ["unknown", "starting", "stopping", "waiting_confirmation"].includes(task.executionState)) throw new CollaborationError("任务范围或执行状态未核实");
+        if (state.messages.some(m => m.taskId === taskId && ["sending", "unknown"].includes(m.status))) throw new CollaborationError("上次消息尚未核实，请先查回执");
+        const next = ["ended", "stopped", "blocked"].includes(task.executionState);
+        if (next && state.tasks.some(t => t.taskId !== task.taskId && t.controllerThreadId === task.controllerThreadId && !["ended", "stopped", "blocked"].includes(t.executionState))) throw new CollaborationError("请先处理当前独立执行任务");
+        if (state.tasks.some(t => t.taskId !== task.taskId && !["ended", "stopped", "blocked"].includes(t.executionState) && t.contract.writableFiles.some(file => task.contract.writableFiles.includes(file)))) throw new CollaborationError("任务文件正被其它协作执行者使用");
+        message = { messageId: state.operations.find(o => o.operationId === input.operationId)!.entityId, operationId: input.operationId, taskId, generation: task.generation + (next ? 1 : 0),
+          source: { actor: "user", threadId }, targetThreadId: task.executorThreadId, body: input.text, bodySha256: collaborationHash(input.text), status: "sending", createdAt: new Date().toISOString() };
+        state.messages.push(message);
+        // Reserve before native I/O, including when a running turn completes during the request.
+        const previous = structuredClone(task);
+        if (next) { this.#archiveCollaborationRound(task); task.generation++; task.currentTurnId = undefined; task.reviewState = "unreviewed"; task.evidenceRefs = []; delete task.reviewedAt; delete task.result; delete task.stopOperation; }
+        task.executionState = "starting"; this.#collaborationChanged(task);
+        task = previous;
+      });
+      try {
+        const before = await this.#hostTasks!.readIndependent(task);
+        const priorItemIds = before.items?.map(i => i.id).filter((id): id is string => typeof id === "string") ?? [];
+        if (before.items?.some(i => i.type === "userMessage" && typeof i.id !== "string")) throw new CollaborationError("原生消息身份不完整，投递结果无法唯一核实");
+        await this.#collaboration.update(state => { const m = state.messages.find(m => m.messageId === message.messageId)!;
+          m.delivery = { operationId: m.operationId, generation: m.generation, priorItemIds }; });
+        const sent = await this.#hostTasks!.sendIndependent(task, input.text);
+        await this.#collaboration.update(state => {
+          const t = this.#collaborationTask(state, threadId, taskId), m = state.messages.find(m => m.messageId === message.messageId)!;
+          if (sent.newTurn) {
+            if (t.generation === task.generation) t.generation++;
+            t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt;
+          }
+          t.currentTurnId = sent.turnId; t.executionState = "running"; m.generation = t.generation;
+          m.delivery!.generation = t.generation; m.delivery!.acknowledgedTurnId = sent.turnId;
+          if (sent.newTurn) m.delivery!.priorItemIds = [];
+          this.#collaborationChanged(t);
+        });
+        await this.#reconcileCollaboration(threadId);
+      } catch (error) {
+        await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, taskId); t.executionState = "unknown"; t.error = error instanceof Error ? error.message : String(error); const m = state.messages.find(m => m.messageId === message.messageId)!; m.status = "unknown"; this.#collaborationChanged(t); }); throw error;
+      }
+      this.#collaborationNotify(this.#collaborationTask(await this.#collaboration.read(), threadId, taskId));
+    }, (state, id) => ({ task: this.#collaborationTask(state, threadId, taskId), message: state.messages.find(m => m.messageId === id)! })));
+  }
+
+  async stopCollaboration(threadId: string, taskId: string, input: CollaborationStopInput): Promise<CollaborationTask> {
+    collaborationFields(input, ["operationId", "expectedRevision", "expectedTurnId"]); await this.#collaborationAccess(threadId);
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "stop", taskId, input }, taskId, async () => {
+      const task = await this.#collaboration.update(state => {
+        const t = this.#collaborationTask(state, threadId, taskId); this.#collaborationRevision(t, input.expectedRevision);
+        if (!input.expectedTurnId || t.currentTurnId !== input.expectedTurnId || ["starting", "unknown"].includes(t.executionState)) throw new CollaborationError("停止目标回合尚未核实");
+        t.stopOperation = { operationId: input.operationId, generation: t.generation, turnId: input.expectedTurnId, settled: false };
+        t.executionState = "stopping"; this.#collaborationChanged(t); return t;
+      });
+      try { await this.#hostTasks!.stopIndependent(task); await this.#reconcileCollaboration(threadId); }
+      catch (error) { await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, taskId); t.executionState = "unknown"; t.error = error instanceof Error ? error.message : String(error); this.#collaborationChanged(t); }); throw error; }
+    }, (state, id) => this.#collaborationTask(state, threadId, id)));
+  }
+
+  async answerCollaboration(threadId: string, questionId: string, input: CollaborationAnswerInput): Promise<CollaborationQuestion> {
+    collaborationFields(input, ["operationId", "expectedRevision", "answers"]); await this.#collaborationAccess(threadId);
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "answer", questionId, input }, questionId, async () => {
+      const question = await this.#collaboration.update(state => {
+        const q = state.questions.find(q => q.questionId === questionId);
+        if (!q) throw new CollaborationError("协作问题不存在", 403);
+        const task = this.#collaborationTask(state, threadId, q.taskId);
+        if (["answered", "answer_recorded", "sending", "unknown"].includes(q.state)) {
+          if (collaborationHash(q.answers) !== collaborationHash(input.answers)) throw new CollaborationError("问题已经收到不同答案");
+          return q;
+        }
+        if (q.revision !== input.expectedRevision || q.state !== "open" || q.generation !== task.generation || q.origin.turnId !== task.currentTurnId || q.origin.connectionNonce !== this.client.connectionNonce) throw new CollaborationError("问题或连接已失效");
+        if (!input.answers || typeof input.answers !== "object" || Array.isArray(input.answers) || !Object.keys(input.answers).length) throw new CollaborationError("回答格式无效", 400);
+        for (const [id, value] of Object.entries(input.answers)) {
+          const raw = q.questions.find(v => v && typeof v === "object" && (v as { id?: string }).id === id) as { options?: { label: string }[]; isOther?: boolean } | undefined;
+          if (!raw || !value || !Array.isArray(value.answers) || value.answers.some(s => typeof s !== "string" || s.length > 10000 || raw.options?.length && !raw.isOther && !raw.options.some(o => o.label === s))) throw new CollaborationError("回答不属于原问题", 400);
+        }
+        q.answers = input.answers; q.answerOperationId = input.operationId; q.state = "answer_recorded"; q.revision++; return q;
+      });
+      if (question.state !== "answer_recorded") return;
+      await this.#collaboration.update(state => { state.questions.find(q => q.questionId === questionId)!.state = "sending"; });
+      try {
+        this.client.respondApproval(question.origin.threadId, question.origin.requestId, { answers: question.answers }, question.origin.connectionNonce);
+        // respondApproval 只证明写入原生通道；等待准确 serverRequest/resolved 才表示已答。
+      } catch (error) { await this.#collaboration.update(state => { const q = state.questions.find(q => q.questionId === questionId)!; q.state = "unknown"; q.revision++; }); throw error; }
+    }, state => { const q = state.questions.find(q => q.questionId === questionId)!; this.#collaborationTask(state, threadId, q.taskId); return q; }));
+  }
+
+  async listCollaborationOutcomes(threadId: string) {
+    const snapshot = await this.readCollaboration(threadId);
+    const records = [...await this.#outcomes.list(threadId), ...await this.#outcomes.listForTasks(snapshot.tasks.map(task => task.taskId))];
+    return [...new Map(records.map(record => [record.id, record])).values()];
+  }
+
+  async prepareCollaborationOutcome(threadId: string, taskId: string, input: { operationId: string; expectedRevision: number; notes: OutcomeNotes }) {
+    collaborationFields(input, ["operationId", "expectedRevision", "notes"]);
+    await this.#collaborationAccess(threadId, true);
+    return this.#collaborationSerial(async () => {
+      const task = this.#collaborationTask(await this.#collaboration.read(), threadId, taskId);
+      if (task.controllerThreadId !== threadId) throw new CollaborationError("请在主控会话记录成果", 403);
+      this.#collaborationRevision(task, input.expectedRevision);
+      return this.#outcomes.prepare(task, { operationId: input.operationId, notes: input.notes });
+    });
+  }
+
+  async saveCollaborationOutcome(threadId: string, taskId: string, input: { expectedRevision: number; outcomeId: string; expectedHash: string; confirmed: true }) {
+    collaborationFields(input, ["expectedRevision", "outcomeId", "expectedHash", "confirmed"]);
+    await this.#collaborationAccess(threadId, true);
+    return this.#collaborationSerial(async () => {
+      const task = this.#collaborationTask(await this.#collaboration.read(), threadId, taskId);
+      if (task.controllerThreadId !== threadId) throw new CollaborationError("请在主控会话保存成果", 403);
+      this.#collaborationRevision(task, input.expectedRevision);
+      if (!task.projectId || !this.#workbench) throw new CollaborationError("请先为当前目录登记项目；成果预览仍可导出 Markdown", 403);
+      const project = await this.#workbench.getProject(task.projectId);
+      if (await fs.realpath(project.path) !== task.cwd) throw new CollaborationError("项目目录与任务来源不一致", 403);
+      const result = await this.#outcomes.save(task, { outcomeId: input.outcomeId, expectedHash: input.expectedHash, confirmed: input.confirmed });
+      await this.#recordArtifacts(this.#links.get(threadId)!, task.cwd, [result.savedPath!]);
+      this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId, taskId, revision: task.revision } });
+      return result;
+    });
+  }
+
+  async verifyCollaboration(threadId: string, taskId: string, input: CollaborationVerifyInput): Promise<CollaborationTask> {
+    collaborationFields(input, ["operationId", "expectedRevision", "accepted", "evidenceRefs"]); await this.#collaborationAccess(threadId, true);
+    if (typeof input.accepted !== "boolean" || !Array.isArray(input.evidenceRefs) || input.evidenceRefs.length > 20 || input.accepted && !input.evidenceRefs.length || input.evidenceRefs.some(p => typeof p !== "string" || !p.trim() || p.length > 4096)) throw new CollaborationError("请提供真实结果核对依据", 400);
+    return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "verify", taskId, input }, taskId, async () => {
+      await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, taskId); this.#collaborationRevision(t, input.expectedRevision);
+        if (t.controllerThreadId !== threadId || !["ended", "stopped", "blocked"].includes(t.executionState) || !t.execution?.verified) throw new CollaborationError("执行结果尚未核实，不能确认完成");
+        t.reviewState = input.accepted ? "accepted" : "rejected"; t.reviewedAt = new Date().toISOString(); t.evidenceRefs = input.evidenceRefs; this.#collaborationChanged(t); });
+    }, (state, id) => this.#collaborationTask(state, threadId, id)));
   }
 
   #hostTaskItem(task: EchoHostTask) {
@@ -587,6 +1203,15 @@ export class ConversationService {
         if (!Array.isArray(links)) throw new Error("会话关联索引格式错误");
         for (const link of links) requireEchoHookBinding(link.echoHooks);
         this.#links = new Map(links.map((link) => [link.threadId, link]));
+        const state = await this.#collaboration.read();
+        for (const task of state.tasks.filter(t => !["ended", "stopped", "blocked"].includes(t.executionState))) this.#activeCollaborations.add(task.taskId);
+        for (const preview of state.previews.filter(p => p.action === "controller-handoff" && p.transfer)) {
+          const source = this.#links.get(preview.controllerThreadId), candidate = this.#links.get(preview.transfer!.candidateThreadId ?? "");
+          if (source?.controllerContinuation?.previewId === preview.previewId && preview.transfer!.state === "completed") {
+            source.controllerContinuation.state = "retired"; source.controllerContinuation.successorThreadId = preview.transfer!.candidateThreadId;
+          }
+          if (candidate?.controllerContinuation?.previewId === preview.previewId && preview.transfer!.state === "completed") candidate.controllerContinuation.state = "active";
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
@@ -685,8 +1310,12 @@ export class ConversationService {
     return this.client.request<{ data: Array<{ name: string; mode?: "default" | "plan" | null }> }>("collaborationMode/list", {});
   }
   async realtime(threadId: string, action: "start" | "stop", sdp?: string) {
+    return this.#withThreadTurnLock(threadId, () => this.#realtime(threadId, action, sdp));
+  }
+  async #realtime(threadId: string, action: "start" | "stop", sdp?: string) {
     await this.#loadLinks();
-    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务不能独立启动语音回合");
+    if (this.#links.get(threadId)?.controllerContinuation) throw new Error("接续主控保持已确认权限，不独立启动语音回合");
+    if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("执行末端不能独立启动语音回合");
     if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation) throw new Error("语音会话只供工作台普通会话使用");
     const page = await this.readPage(threadId);
     const home = await fs.realpath(this.options.managedCodexHome);
@@ -721,7 +1350,8 @@ export class ConversationService {
 
   async #nativeAction(threadId: string, actionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
     await this.#loadLinks();
-    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务操作由父会话管理，不能独立更换权限或派发");
+    if (this.#links.get(threadId)?.controllerContinuation) throw new Error("接续主控保持已确认权限，不支持此原生管理操作");
+    if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("执行末端操作由父会话管理，不能独立更换权限或派发");
     const action = nativeActions.find((entry) => entry.id === actionId);
     if (!action) throw new Error("此原生会话操作尚未登记");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("会话操作参数无效");
@@ -790,8 +1420,20 @@ export class ConversationService {
     } catch (error) { if (actionId === "goal-set" || actionId === "goal-resume") this.#goalThreads.delete(threadId); throw error; }
   }
   async review(threadId: string, target: Record<string, unknown>) {
+    return this.#withThreadTurnLock(threadId, () => this.#review(threadId, target));
+  }
+  async #withThreadTurnLock<T>(threadId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.#turnLocks.get(threadId) ?? Promise.resolve();
+    let unlock!: () => void;
+    const lock = new Promise<void>(resolve => { unlock = resolve; }); this.#turnLocks.set(threadId, lock);
+    await previous;
+    try { return await work(); }
+    finally { unlock(); if (this.#turnLocks.get(threadId) === lock) this.#turnLocks.delete(threadId); }
+  }
+  async #review(threadId: string, target: Record<string, unknown>) {
     await this.#loadLinks();
-    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务不能独立启动审查回合");
+    if (this.#links.get(threadId)?.controllerContinuation) throw new Error("接续主控保持已确认权限，不独立启动审查回合");
+    if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("执行末端不能独立启动审查回合");
     if (!target || !["uncommittedChanges", "baseBranch", "commit", "custom"].includes(String(target.type))) throw new Error("审查范围无效");
     if (target.type !== "uncommittedChanges" && typeof target[target.type === "baseBranch" ? "branch" : target.type === "commit" ? "sha" : "instructions"] !== "string") throw new Error("请填写审查范围");
     const page = await this.readPage(threadId);
@@ -846,7 +1488,7 @@ export class ConversationService {
       if (!execution) throw new SourceCodexSessionError("当前账户执行设置不可用", 503);
       await this.#loadLinks();
       return await this.#sourceStore.withSnapshot(sourceKey, input.revision, this.#sourceTemporaryRoot, async (snapshot) => {
-        if (this.#links.get(snapshot.source.threadId)?.preparation) throw new SourceCodexSessionError("只读准备会话不能通过来源导入丢弃限制", 409);
+        if (this.#links.get(snapshot.source.threadId)?.preparation || this.#links.get(snapshot.source.threadId)?.collaboration || this.#links.get(snapshot.source.threadId)?.controllerContinuation) throw new SourceCodexSessionError("只读准备、独立执行或接续主控会话不能通过来源导入丢弃限制", 409);
         const existing = [...this.#links.values()].find((link) => link.source?.threadId === snapshot.source.threadId &&
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
         if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从工作台会话列表继续", 409);
@@ -980,7 +1622,7 @@ export class ConversationService {
     ++this.#pendingStarts;
     try { return await this.#startValidated(input); } finally { --this.#pendingStarts; }
   }
-  hasActiveWork(): boolean { return this.#pendingStarts > 0 || this.#ownTurns.size > 0 || this.#startingTurns.size > 0 || this.#queuedTurns.size > 0 || this.#goalThreads.size > 0 || this.#realtimeThreads.size > 0 || this.#liveHostTasks.size > 0 || Boolean(this.#hostTasks?.hasPendingStarts()); }
+  hasActiveWork(): boolean { return [...this.#links.values()].some(l => l.controllerContinuation && ["candidate", "source"].includes(l.controllerContinuation.state)) || this.#activeCollaborations.size > 0 || this.#pendingStarts > 0 || this.#ownTurns.size > 0 || this.#startingTurns.size > 0 || this.#queuedTurns.size > 0 || this.#goalThreads.size > 0 || this.#realtimeThreads.size > 0 || this.#liveHostTasks.size > 0 || Boolean(this.#hostTasks?.hasPendingStarts()); }
   async #startValidated(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
     if (input.mode !== undefined && input.mode !== "knowledgePreparation") throw new Error("未知会话模式");
     if (!input.mode && input.preparation) throw new Error("准备绑定需指定只读准备模式");
@@ -1210,10 +1852,11 @@ export class ConversationService {
     await this.#loadLinks();
     const existing = this.#links.get(input.threadId);
     if (existing && (existing.taskId !== input.taskId || existing.workflowKind !== input.kind || existing.projectId !== input.projectId || existing.cwd !== thread.cwd ||
-        JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo) || JSON.stringify(existing.workflowExecution) !== JSON.stringify(input.execution))) {
+        !!existing.continuousWorkflow !== !!input.continuousWorkflow || JSON.stringify(existing.echoHooks) !== JSON.stringify(input.echoHooks) || JSON.stringify(existing.echo) !== JSON.stringify(input.echo) || JSON.stringify(existing.workflowExecution) !== JSON.stringify(input.execution))) {
       throw new Error("此原生会话已属于其他关联，拒绝覆盖");
     }
     const link: ConversationLink = existing ?? { threadId: thread.id, provider: input.provider ?? (thread.modelProvider === 'workbuddy' ? 'workbuddy' : thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai'), cwd: thread.cwd, taskId: input.taskId, workflowKind: input.kind,
+      ...(input.continuousWorkflow ? {continuousWorkflow:true} : {}),
       ...(input.echo ? { echo: input.echo } : {}), ...(input.echoHooks ? { echoHooks: input.echoHooks } : {}),
       ...(input.execution ? { workflowExecution: { ...input.execution } } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}), createdAt: new Date().toISOString() };
@@ -1227,7 +1870,12 @@ export class ConversationService {
   async registerWorkflowTurn(input: { threadId: string; turnId: string }, started?: { id: string; status: string }): Promise<void> {
     if (this.#disposed || this.options.namespace !== "codex-managed" || typeof input.turnId !== "string" || !input.turnId.trim()) throw new Error("工作流回合登记只供当前独立执行端使用");
     await this.#loadLinks(); const link = this.#links.get(input.threadId);
-    if (!link?.taskId || !link.workflowKind || !link.workflowExecution || link.hostTask || link.preparation || link.workflowTurnId) throw new Error("工作流执行身份缺失或回合已登记");
+    if (!link?.taskId || !link.workflowKind || !link.workflowExecution || link.hostTask || link.preparation || link.workflowTurnId && !link.continuousWorkflow) throw new Error("工作流执行身份缺失或回合已登记");
+    if(link.workflowTurnId){
+      const {thread}=await this.client.request<{thread:CodexThread}>("thread/read",{threadId:input.threadId,includeTurns:true});
+      const prior=thread.turns?.find(t=>t.id===link.workflowTurnId);
+      if(thread.id!==input.threadId||thread.cwd!==link.cwd||!prior||!["completed","failed","interrupted"].includes(prior.status)||link.workflowTurnId===input.turnId)throw new Error("视频工作流上一回合尚未结清或重复登记");
+    }
     // 内部回调只传实际 turn/start 响应；新回合尚未落盘时也不开放外部登记接口。
     if (started) {
       if (started.id !== input.turnId || !["inProgress", "completed", "failed", "interrupted"].includes(started.status)) throw new Error("工作流回合与原生记录不匹配");
@@ -1741,7 +2389,7 @@ export class ConversationService {
 
   async #controlTurn(threadId: string, action: "start" | "steer" | "compact", input: ConversationTurnInput, expectedTurnId?: string, expectedPreviousTurnId?: string): Promise<ConversationTurnResult | { ok: true }> {
     await this.#loadLinks();
-    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主执行末端不能由普通发送入口续发或提升权限");
+    if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("宿主执行末端不能由普通发送入口续发或提升权限");
     if (this.#disposed) throw new Error("会话服务已关闭");
       if (action !== "compact" && (typeof input?.text !== "string" || !input.text.trim())) throw new Error("请输入消息");
       if (input.researchActionApproval !== undefined && (input.researchActionApproval !== true || action !== "start" || !this.options.researchWorkspace || this.options.namespace !== "codex-managed")) throw new Error("内容雷达操作授权无效");
@@ -1759,6 +2407,17 @@ export class ConversationService {
     try {
       await this.#loadLinks();
       const preparationLink = this.#links.get(threadId);
+      if (preparationLink?.controllerContinuation) {
+        const binding = preparationLink.controllerContinuation;
+        if (binding.state !== "active") throw new CollaborationError("主控交接尚未核实或本会话已经交出责任", 403);
+        if (Object.keys(input).some(key => key !== "text" && key !== "expectedTurnId")) throw new CollaborationError("接续主控保持已确认模型和项目权限，仅接受文本补充", 403);
+        this.#startingTurns.add(threadId);
+        try {
+          const result = await this.#hostTasks!.continueController(preparationLink, action, input.text, expectedTurnId);
+          if ("turnId" in result && action === "start") this.#ownTurns.set(threadId, result.turnId);
+          return result;
+        } finally { this.#startingTurns.delete(threadId); }
+      }
       const preparation = preparationLink?.preparation;
       if (preparation && input.mode !== undefined) throw new Error("只读准备会话保持原流程模式");
       if (preparation && input.permissions !== undefined) throw new Error("只读准备会话不可更改权限配置");
@@ -1967,7 +2626,9 @@ export class ConversationService {
 
   async interrupt(threadId: string, expectedTurnId?: string): Promise<void> {
     await this.#loadLinks();
-    if (this.#links.get(threadId)?.hostTask) throw new Error("宿主子任务停止由父会话工具管理");
+    const continuation = this.#links.get(threadId)?.controllerContinuation;
+    if (continuation && continuation.state !== "active") throw new CollaborationError("主控交接尚未核实或本会话已经交出责任", 403);
+    if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("宿主子任务停止由父会话工具管理，独立任务使用专用停止入口");
     const ownTurnId = this.#ownTurns.get(threadId);
     if (expectedTurnId && ownTurnId !== expectedTurnId) throw new Error("当前回合已变化，未中断其他回合");
     if (this.#hostTasks) for (const link of this.#links.values()) {
@@ -2131,8 +2792,9 @@ export class ConversationService {
     if (["suggest_capture_record", "knowledge_read_current", ...KNOWLEDGE_MAINTENANCE_TOOLS.map(value => value.name)].includes(tool)) throw new Error("记录建议与当前读取只接受原生所属回合的动态请求");
     await this.#loadLinks();
     const preparationLink = this.#links.get(threadId);
+    if (preparationLink?.controllerContinuation) throw new Error("接续主控的宿主子任务只通过当前原生回合调用，外部业务服务关闭");
     const preparation = preparationLink?.preparation;
-    if (preparationLink?.hostTask) throw new Error("宿主执行末端没有工作台业务或派发工具入口");
+    if (preparationLink?.hostTask || preparationLink?.collaboration) throw new Error("宿主执行末端没有工作台业务或派发工具入口");
     if (preparation) {
       if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
       await this.#validatePreparation(preparation, preparationLink!.cwd);
@@ -2357,6 +3019,7 @@ export class ConversationService {
         this.#captureSuggestionPending.set(request.threadId, { threadId: request.threadId, turnId: request.turnId!, callId: request.callId!, connectionNonce: connectionNonce!, suggestion });
         result = { accepted: true, message: "建议已接收，成功回合完成后供用户修订确认；未写入知识库" };
       } else if (request.tool.startsWith("tuyan_") && ["tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task"].includes(request.tool)) {
+        if (this.#links.get(request.threadId)?.collaboration) throw new CollaborationError("执行末端没有派发工具入口", 403);
         if (!this.#hostTasks || !request.turnId || !connectionNonce || connectionNonce !== this.client.connectionNonce || this.#ownTurns.get(request.threadId) !== request.turnId || this.#links.get(request.threadId)?.hostTask || this.#links.get(request.threadId)?.preparation) throw new Error("宿主子任务工具需要当前有效父回合");
         if (request.tool === "tuyan_spawn_task") result = await this.#hostTasks.spawn(request.threadId, request.turnId, request.callId ?? requestId, connectionNonce, request.arguments);
         else { const args = objectArgs(request.arguments, request.tool === "tuyan_read_task" ? ["taskId", "wait"] : ["taskId"]); const taskId = requiredString(args.taskId, "子任务标识");
@@ -2379,6 +3042,8 @@ export class ConversationService {
 
   async approve(threadId: string, requestId: string, input: ConversationApprovalInput): Promise<void> {
     await this.#loadLinks();
+    if (this.#links.get(threadId)?.controllerContinuation && (this.#links.get(threadId)!.controllerContinuation!.state !== "active" || !input.answers || input.permissions || input.scope || input.action || input.decision)) throw new Error("接续主控不能提升已确认的项目权限");
+    if (this.#links.get(threadId)?.collaboration) throw new CollaborationError("独立协作问题使用统一答复入口", 403);
     if (this.#links.get(threadId)?.hostTask && !input.answers) throw new Error("宿主子任务不允许提升权限，修改合同须回父会话");
     if (this.#links.get(threadId)?.preparation && !input.answers) throw new Error("只读准备会话不能通过审批提升文件、网络或工具权限");
     if (this.#links.get(threadId)?.preparation && (input.action || input.permissions || input.decision || input.scope)) throw new Error("只读准备仅接受概念确认的文本答案");

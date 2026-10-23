@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preparationConfig, ingestInstructions, preparationInstructions, CAPTURE_SUGGESTION_TOOL, captureRecordSuggestion, KNOWLEDGE_CURRENT_READ_TOOL } from "./knowledge-preparation.js";
+import { preparationConfig, ingestInstructions, preparationInstructions, CAPTURE_SUGGESTION_TOOL, captureRecordSuggestion, KNOWLEDGE_CURRENT_READ_TOOL, KNOWLEDGE_MAINTENANCE_TOOLS } from "./knowledge-preparation.js";
 import { KnowledgeIngestService } from "./knowledge-ingest-service.js";
 import type { KnowledgeIngestContext, KnowledgeIngestStoredRun, KnowledgeIngestSuggestion } from "./knowledge-ingest-types.js";
 
@@ -54,4 +54,10 @@ test("宿主建议prompt合同直接通过核心parsePlan，输入与输出使�
   assert.deepEqual(parser.parsePlan(JSON.stringify(example), record), example.decisions);
   assert.equal(supplied.inboxSha256, context.inboxSha256);
   assert.doesNotMatch(prompt, /\binboxSha\b/);
+});
+
+ test("个人资料准备工具只声明项目表格维护", () => {
+  const tool = KNOWLEDGE_MAINTENANCE_TOOLS.find(tool => tool.name === "prepare_knowledge_maintenance")!;
+  assert.doesNotMatch(JSON.stringify(tool), /task_move|itemId|checked/);
+  assert.match(JSON.stringify(tool), /table_update/);
 });

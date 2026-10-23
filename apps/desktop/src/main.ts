@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender, readyMessage } from "./security.js";
 import { stopService } from "./lifecycle.js";
 import { SnapshotConsent } from "./snapshot-consent.js";
+import { DesktopCollaborationConsent } from "./collaboration-consent.js";
+import type { CollaborationConfirmInput, CollaborationPreview, CollaborationConfirmResult } from "../../../packages/core/src/conversation-types.js";
 import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
 import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
 import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-publisher-install.js";
@@ -23,6 +25,7 @@ let quitting = false;
 let startupTimer: NodeJS.Timeout | undefined;
 let microphoneAllowedUntil = 0;
 const snapshotConsent = new SnapshotConsent();
+const collaborationConsent = new DesktopCollaborationConsent();
 let snapshotRevision = 0;
 
 app.setName("工作台");
@@ -63,6 +66,42 @@ function errorPage(message: string): void {
 function assertSender(event: Electron.IpcMainInvokeEvent): void {
   if (!window || !isTrustedSender(event, window.webContents, origin)) throw new Error("来源不受信任");
 }
+
+ipcMain.handle("tuyan:confirm-collaboration", async (event, threadId: string, input: CollaborationConfirmInput) => {
+  let submitted = false;
+  try {
+  assertSender(event);
+  const serviceOrigin = origin;
+  const sessionNonce = nonce;
+  if (!serviceOrigin || !sessionNonce) throw new Error("本地服务尚未就绪");
+  const target = `${serviceOrigin}/api/conversations/${encodeURIComponent(threadId)}/collaboration`;
+  const request = async <T,>(url: string, body?: unknown): Promise<T> => {
+    assertSender(event);
+    if (origin !== serviceOrigin || nonce !== sessionNonce) throw new Error("服务连接已变化");
+    if (body) submitted = true;
+    const response = await fetch(url, { method: body ? "POST" : "GET", redirect: "error", headers: { "X-Tuyan-Session": sessionNonce, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const value = await response.json();
+    if (!response.ok) throw Object.assign(new Error(value.error || `请求失败（${response.status}）`), { status: response.status });
+    return value as T;
+  };
+  return await collaborationConsent.confirm(threadId, input, {
+    readPreview: () => request<CollaborationPreview>(`${target}/previews/${encodeURIComponent(input.previewId)}`),
+    ask: async preview => {
+      assertSender(event);
+      const label = preview.action === "controller-handoff" ? "确认移交主控" : preview.action === "executor-handoff" ? "确认交给新会话继续" : "确认创建并派发";
+      const handoff = preview.handoff ? `\n接续现场：${preview.handoff.summary}\n下一步：${preview.handoff.nextStep}\n未确定操作：${preview.handoff.unresolvedOperations.join("\n") || "无登记项"}\n${preview.action === "controller-handoff" ? "新主控权限收窄到当前项目；源只读时保持只读；网络和外部服务关闭。" : "原执行回合已终止后才可转移执行责任。"}` : "";
+      const result = await dialog.showMessageBox(window!, { type: "question", title: label, message: preview.contract.name,
+        detail: `目标：${preview.contract.goal}\n执行目录：${preview.cwd}\n材料：${preview.contract.references.join("\n")}\n可改文件：${preview.contract.writableFiles.join("\n") || "只读"}\n完成条件：${preview.contract.completionCriteria.join("\n")}\n结果位置：${preview.contract.resultLocations.join("\n")}${handoff}`,
+        buttons: [label, "取消"], defaultId: 1, cancelId: 1 });
+      assertSender(event); return result.response === 0;
+    },
+    submit: signed => request<CollaborationConfirmResult>(`${target}/confirm`, signed),
+  });
+  } catch (error) {
+    if (!submitted || error && typeof error === "object" && "status" in error && [400, 403, 409].includes(Number(error.status))) return { rejected: true, error: error instanceof Error ? error.message : String(error) };
+    throw error;
+  }
+});
 
 ipcMain.handle("tuyan:select-directory", async (event) => {
   assertSender(event);
@@ -184,6 +223,7 @@ async function start(): Promise<void> {
   service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "工作台本地服务", stdio: "pipe", env: {
     ...process.env, CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
+    CONTENT_WORKBENCH_COLLABORATION_PUBLIC_KEY: collaborationConsent.publicKey,
     CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_CODEX_HOME: path.join(appData, "codex"),
     CONTENT_WORKBENCH_PROJECTS_ROOT: checkRoot ? path.join(checkRoot, "projects") : path.join(app.getPath("documents"), "内容工作台"),

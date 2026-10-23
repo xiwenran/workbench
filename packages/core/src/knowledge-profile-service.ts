@@ -1,17 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { KnowledgeLibrary, type KnowledgeAppendTarget, type KnowledgeConnection } from "./knowledge-library.js";
-import { maintenanceBackup, maintenanceChange, maintenanceConfirmation, maintenanceConnection, maintenanceFail, maintenanceFields, maintenanceHash, maintenanceId, maintenanceJournal, maintenanceLock, maintenancePreview, maintenanceReplace, maintenanceStructure, maintenanceUnchanged, maintenanceVersion, MAINTENANCE_TTL, KnowledgeMaintenanceError, type MaintenancePreview, type MaintenanceResult, type MaintenanceSection } from "./knowledge-maintenance-io.js";
+import { maintenanceBackup, maintenanceChange, maintenanceConfirmation, maintenanceConnection, maintenanceFail, maintenanceFields, maintenanceHash, maintenanceId, maintenanceJournal, maintenanceLock, maintenancePreview, maintenanceReplace, maintenanceStructure, maintenanceUnchanged, maintenanceVersion, MAINTENANCE_TTL, KnowledgeMaintenanceError, type MaintenancePreview, type MaintenanceResult } from "./knowledge-maintenance-io.js";
 
-export const PROFILE_PATHS = ["关于我/项目总览.md", "关于我/任务看板.md"] as const;
+export const PROFILE_PATHS = ["关于我/项目总览.md"] as const;
 export interface ProfileRow { id: string; values: string[] }
 export interface ProfileTable { id: string; headers: string[]; rows: ProfileRow[] }
 export interface ProfileTask { id: string; content: string; sectionId: string; checked: boolean }
 export interface ProfileInspection { inspectId: string; expiresAt: number; tables: ProfileTable[]; tasks: ProfileTask[]; sections: { id: string; title: string }[]; unavailable: string[] }
-export type ProfilePreviewInput = { inspectId: string; operation: "table_update" | "table_add"; tableId: string; rowId?: string; cellValues: string[] } | { inspectId: string; operation: "task_move"; itemId: string; sectionId: string; checked?: boolean };
+export type ProfilePreviewInput = { inspectId: string; operation: "table_update" | "table_add"; tableId: string; rowId?: string; cellValues: string[] };
 interface Row extends ProfileRow { start: number; end: number; raw: string; segments: string[] }
 interface Table extends ProfileTable { rows: Row[]; end: number; ending: string; leading: boolean; trailing: boolean }
-interface Task extends ProfileTask { start: number; end: number }
-interface Inspection { public: ProfileInspection; connection: KnowledgeConnection; originals: KnowledgeAppendTarget[]; version: string; tables: Table[]; tasks: Task[]; sections: MaintenanceSection[] }
+interface Inspection { public: ProfileInspection; connection: KnowledgeConnection; originals: KnowledgeAppendTarget[]; version: string; tables: Table[] }
 interface Binding { inspection: Inspection; preview: MaintenancePreview; original: KnowledgeAppendTarget; bytes: Buffer }
 
 function cells(line: string) {
@@ -43,23 +42,7 @@ function parseOverview(original: KnowledgeAppendTarget): { tables: Table[]; unav
   if (!unique.length && !unavailable.length) unavailable.push("项目总览没有可唯一定位的标准 Markdown 表格");
   return { tables: unique, unavailable };
 }
-function parseTasks(original: KnowledgeAppendTarget) {
-  const structure = maintenanceStructure(original.content), tasks: Task[] = [];
-  for (const token of structure.tokens.filter(token => token.type === "list_item_open" && token.level === 1 && token.map && token.map[0] > structure.frontmatter)) {
-    const [start, end] = token.map!, line = structure.lines[start]!, match = /^ {0,3}[-*+] \[([ xX])\]\s+\S/.exec(line.text);
-    if (!match) continue;
-    const section = structure.sections.filter(section => line.start >= section.start && line.start < section.end).sort((a, b) => b.line - a.line)[0];
-    if (!section) continue;
-    const finish = structure.lines[end - 1]?.end ?? original.content.length, content = original.content.slice(line.start, finish);
-    tasks.push({ id: maintenanceHash(`${maintenanceHash(original.bytes)}:task:${start}:${content}`), content, start: line.start, end: finish, sectionId: section.id, checked: match[1]!.toLowerCase() === "x" });
-  }
-  const unique = tasks.filter(task => tasks.filter(other => other.content.trim() === task.content.trim()).length === 1);
-  const unavailable = tasks.length !== unique.length ? ["看板存在重复任务块，重复条目不可选"] : [];
-  if (!unique.length) unavailable.push("任务看板没有可唯一定位的标准 Markdown 任务块与现存章节，任务移动不可用");
-  return { tasks: unique, sections: structure.sections, unavailable };
-}
-
-/** 固定两页的结构化维护；不开放整页替换或未存在布局。 */
+/** 项目总览的结构化维护；不开放整页替换或未存在布局。 */
 export class KnowledgeProfileService {
   private inspections = new Map<string, Inspection>(); private previews = new Map<string, Binding>();
   constructor(private library: KnowledgeLibrary, private appDataDir: string, private version = maintenanceVersion, private now = Date.now) {}
@@ -71,12 +54,12 @@ export class KnowledgeProfileService {
     if (expected) await this.library.assertConnection(expected);
     const originals: KnowledgeAppendTarget[] = [];
     for (const target of PROFILE_PATHS) originals.push(await this.library.snapshotAppendTarget(target, connection));
-    const overview = parseOverview(originals[0]!), board = parseTasks(originals[1]!);
+    const overview = parseOverview(originals[0]!);
     await maintenanceUnchanged(this.library, connection, originals);
     if (version !== await this.version()) return maintenanceFail("记录流程来源已变化", "MAINTENANCE_VERSION_CHANGED", 409);
     this.prune(); if (this.inspections.size >= 32) return maintenanceFail("待审阅结构过多，请稍后重试", "MAINTENANCE_CAPACITY", 409);
-    const publicValue: ProfileInspection = { inspectId: randomUUID(), expiresAt: this.now() + MAINTENANCE_TTL, tables: overview.tables.map(table => ({ id: table.id, headers: table.headers, rows: table.rows.map(row => ({ id: row.id, values: row.values })) })), tasks: board.tasks.map(task => ({ id: task.id, content: task.content, sectionId: task.sectionId, checked: task.checked })), sections: board.sections.map(section => ({ id: section.id, title: section.title })), unavailable: [...overview.unavailable, ...board.unavailable] };
-    this.inspections.set(publicValue.inspectId, { public: publicValue, connection, originals, version, tables: overview.tables, tasks: board.tasks, sections: board.sections }); return publicValue;
+    const publicValue: ProfileInspection = { inspectId: randomUUID(), expiresAt: this.now() + MAINTENANCE_TTL, tables: overview.tables.map(table => ({ id: table.id, headers: table.headers, rows: table.rows.map(row => ({ id: row.id, values: row.values })) })), tasks: [], sections: [], unavailable: overview.unavailable };
+    this.inspections.set(publicValue.inspectId, { public: publicValue, connection, originals, version, tables: overview.tables }); return publicValue;
   }
   private prune() { for (const [id, value] of this.inspections) if (value.public.expiresAt <= this.now()) this.inspections.delete(id); for (const [id, value] of this.previews) if (value.preview.expiresAt <= this.now()) this.previews.delete(id); }
   private async frozen(inspection: Inspection) {
@@ -85,6 +68,7 @@ export class KnowledgeProfileService {
   }
   async preview(value: unknown): Promise<MaintenancePreview> {
     const body = maintenanceFields(value, ["inspectId", "operation", "tableId", "rowId", "cellValues", "itemId", "sectionId", "checked"]), inspectId = maintenanceId(body.inspectId);
+    if (body.operation === "task_move") return maintenanceFail("任务看板维护已停用，不支持 task_move", "MAINTENANCE_OPERATION_UNSUPPORTED");
     const inspection = this.inspections.get(inspectId); if (!inspection) return maintenanceFail("结构读取不存在或已过期", "MAINTENANCE_INSPECTION_UNAVAILABLE", 409);
     await this.frozen(inspection); let original: KnowledgeAppendTarget, after: string, action: string, section: string | undefined;
     if (body.operation === "table_update" || body.operation === "table_add") {
@@ -104,18 +88,6 @@ export class KnowledgeProfileService {
         const prefix = table.end && !/[\r\n]$/.test(original.content.slice(0, table.end)) ? table.ending : "";
         after = original.content.slice(0, table.end) + prefix + row + table.ending + original.content.slice(table.end); action = "向明确选中的现存表格新增一行";
       }
-    } else if (body.operation === "task_move") {
-      if (body.tableId !== undefined || body.rowId !== undefined || body.cellValues !== undefined || (body.checked !== undefined && typeof body.checked !== "boolean")) return maintenanceFail("任务移动请求含不适用字段");
-      const task = inspection.tasks.find(task => task.id === maintenanceId(body.itemId)), target = inspection.sections.find(section => section.id === maintenanceId(body.sectionId));
-      if (!task || !target || target.id === task.sectionId || target.start <= task.start && task.end <= target.end) return maintenanceFail("请选择唯一任务块和其它现存章节");
-      original = inspection.originals[1]!; let block = task.content;
-      if (typeof body.checked === "boolean") block = block.replace(/^([ ]{0,3}[-*+] \[)[ xX](\])/, `$1${body.checked ? "x" : " "}$2`);
-      const without = original.content.slice(0, task.start) + original.content.slice(task.end);
-      const insertAt = target.end > task.end ? target.end - (task.end - task.start) : target.end;
-      const ending = original.content.includes("\r\n") ? "\r\n" : "\n";
-      const prefix = insertAt > 0 && !/[\r\n]$/.test(without.slice(0, insertAt)) ? ending : "";
-      const suffix = /[\r\n]$/.test(block) ? "" : ending;
-      after = without.slice(0, insertAt) + prefix + block + suffix + without.slice(insertAt); action = "移动完整任务块"; section = target.title;
     } else return maintenanceFail("不支持的个人资料维护类型");
     if (after === original.content) return maintenanceFail("本次没有内容变化", "MAINTENANCE_NO_CHANGE");
     const preview = maintenancePreview([maintenanceChange(original.path, original.content, after, action, { section })], inspection.version, this.now());

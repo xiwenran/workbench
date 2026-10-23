@@ -29,7 +29,7 @@ export function captureSectionAnchors(content: string): string[] {
 
 export const CURRENT_CAPTURE_SOURCES = {
   "scripts/obsidian_capture/capture.py": "6e4542b5381b0f1f15515b355d1cda1dda737996c9ff327b8862d64386cddfc2",
-  "scripts/obsidian_capture/types.yml": "549db48d14cac211fa6c1a77243f67c8feb88f547f318f47b5091db3e50d7308",
+  "scripts/obsidian_capture/types.yml": "50371ff8be58fa60cd90c9c7a435fba7b0931c8a1a2c88f122991ab55d7691b0",
   "scripts/obsidian_lint/graph.py": "25cbcd4965cc2e41c1a05cfc9a32808ac4ef2151386423c690410d26a610ec58",
   "scripts/obsidian_lint/fm_compat.py": "65c1cfbcc5a735132c6dcb9405dc3a1f23edbc59126d45a0b1779e20f4fee375",
   "scripts/obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06"
