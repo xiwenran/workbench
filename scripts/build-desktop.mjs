@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
+import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 
@@ -68,12 +69,14 @@ for (const file of ["runtime.py", "collect_profile.py", "comments.py"])
 if (mode.protectedMode) await copyRuntimeDirectory(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"));
 else await fs.cp(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"), { recursive: true, force: true });
 if (mode.protectedMode && !mode.rongjingWorkerRoot) throw new Error("保护构建须提供 --rongjing-worker-root 冻结融景程序");
+if (codexPlatform === 'win32' && !mode.rongjingWorkerRoot) throw new Error('Windows 构建须提供 --rongjing-worker-root 完整兼容组件目录');
 if (mode.rongjingWorkerRoot) {
   const target = `${codexPlatform}-${codexArch}`;
-  await verifyRongjingWorker(mode.rongjingWorkerRoot, target);
+  const verifyWorker = codexPlatform === 'win32' ? verifyWindowsRongjingWorker : verifyRongjingWorker;
+  await verifyWorker(mode.rongjingWorkerRoot, target);
   const destination = path.join(resourceRoot, "rongjing", target);
   await copyRuntimeDirectory(mode.rongjingWorkerRoot, destination, { verbatimSymlinks: true, errorOnExist: true, force: false });
-  await verifyRongjingWorker(destination, target);
+  await verifyWorker(destination, target);
 }
 await fs.mkdir(path.join(resourceRoot, "wechat"), { recursive: true });
 await build({ ...options, entryPoints: [path.join(root, "server/src/wechat-worker.ts")], outfile: path.join(resourceRoot, "wechat/worker.mjs"), format: "esm" });

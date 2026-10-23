@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import JSZip from "jszip";
 import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
+import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
 import { inspectProtectedPackage, readDesignatedRequirement } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
@@ -129,6 +130,7 @@ async function main() {
   if (!codexTarget) throw new Error(`未固定内置引擎平台：${platform}-${arch}`);
   const runtime = mode.protectedMode ? mode.stage : desktopRuntimeDirectory(root, platform, arch);
   const runtimeResources = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+  if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(runtimeResources, 'rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
   await verifyCodexResources(path.join(runtimeResources, "vendor/codex", `${platform}-${arch}`), codexTarget);
   const electronVersion = JSON.parse(await fs.readFile(path.join(root, "node_modules/electron/package.json"), "utf8")).version;
   const buildInfo = JSON.parse(await fs.readFile(path.join(runtime, "build-info.json"), "utf8"));
@@ -160,6 +162,7 @@ async function main() {
     if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
     const packagedResources = platform === "darwin" ? path.join(packagePath, "工作台.app/Contents/Resources") : path.join(packagePath, "resources");
+    if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(packagedResources, 'app/resources/rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
