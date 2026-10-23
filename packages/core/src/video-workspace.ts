@@ -314,6 +314,13 @@ export class VideoWorkspaceService {
   async #checkpoint(projectId: string, id: string, job: VideoJob) {
     await this.#change(projectId, id, d => { const current = d.jobs.find(j => j.id === job.id); if (!current || current.state !== 'running' || d.revision !== job.revision) return fail('任务归属或版本已变化。', 409); Object.assign(current, job); });
   }
+  #drawingParts(value:string){
+    let parsed:unknown;try{parsed=JSON.parse(value.replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{return fail('AI 返回的手绘画面分区无法读取，原会话结果保留。');}
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return fail('AI 未返回有效的手绘画面分区。');
+    const parts=visualParts(parsed as Record<string,unknown>).drawingParts;
+    if(!parts?.length)return fail('AI 未返回有效的手绘画面分区。');
+    return parts;
+  }
   async images(projectId: string, id: string, revision: number, shotId?: string) {
     if (!this.options.sessions) return fail('请先连接工作台内置出图服务。');
     const initial = await this.get(projectId, id); if (!initial.shots.length || shotId && !initial.shots.some(s => s.id === shotId)) return fail('请先生成或选择有效分镜。');
@@ -332,19 +339,32 @@ export class VideoWorkspaceService {
       }
       const refs = await Promise.all(d.referenceAssetIds.map(a => this.#file(root, d.assets.find(v => v.id === a)!.path)));
       const generated:Array<{shotId:string;asset:VideoAsset}>=[];
-      job.shotIds = d.shots.filter(s => shotId ? s.id === shotId : !s.imageAssetId).map(s => s.id);
+      job.shotIds = d.shots.filter(s => shotId ? s.id === shotId : !s.imageAssetId || d.template==='handdraw'&&s.drawingImageSha256!==d.assets.find(a=>a.id===s.imageAssetId)?.sha256).map(s => s.id);
       job.completedShotIds = [];
       for (const shot of d.shots.filter(s => job.shotIds!.includes(s.id))) {
-        signal.throwIfAborted(); job.submitted = true;job.modelCompleted=false; job.shotId = shot.id; delete job.turnId;
+        signal.throwIfAborted(); job.submitted = true;job.modelCompleted=false; job.shotId = shot.id; delete job.turnId;delete job.stage;
         await this.#checkpoint(projectId, id, job);
+        let asset=d.assets.find(a=>a.id===shot.imageAssetId);
+        if(!asset||shotId){
         const result = await this.options.sessions!.image({ projectId: `${projectId}:${id}`, purpose: 'image', cwd: root, taskId: id, requestId: `${job.id}:${shot.id}`, referenceImagePaths: refs, signal,
           prompt: `生成视频分镜插画，画幅${d.ratio}。${d.template === 'handdraw' ? '清晰手绘轮廓与平涂，适合描线填色。' : d.template === 'characters' ? '使用参考图中的草地牛和水豚噜噜，保持角色外形，按内容变化表情和动作。' : '清楚呈现原理中的结构或过程，图中文字保持准确简短。'}画面：${shot.imagePrompt}。旁白供理解：${shot.narration}。字幕后期添加。` });
         job.threadId = result.threadId; job.turnId = result.turnId;job.modelCompleted=true;
-        const asset = await this.#storeAsset(root, 'image', `.${result.value.extension}`, Buffer.from(result.value.binary)); asset.threadId = result.threadId; asset.turnId = result.turnId;
+        asset = await this.#storeAsset(root, 'image', `.${result.value.extension}`, Buffer.from(result.value.binary)); asset.threadId = result.threadId; asset.turnId = result.turnId;
         generated.push({shotId:shot.id,asset});
         const temporary=path.join(root,`generation-${job.id}-${randomUUID()}.tmp`);await fs.writeFile(temporary,JSON.stringify(generated,null,2),{flag:'wx',mode:0o600});await fs.rename(temporary,path.join(root,`generation-${job.id}.json`));
         job.completedShotIds.push(shot.id);
-        await this.#change(projectId, id, current => {this.#check(current,revision,false);if(current.jobs.find(j=>j.id===job.id)?.state!=='running')return fail('原任务状态已变化，生成素材已单独保存。',409); current.assets.push(asset); current.shots.find(s => s.id === shot.id)!.imageAssetId = asset.id; Object.assign(current.jobs.find(j => j.id === job.id)!, job); });
+        const stored=asset;
+        await this.#change(projectId, id, current => {this.#check(current,revision,false);if(current.jobs.find(j=>j.id===job.id)?.state!=='running')return fail('原任务状态已变化，生成素材已单独保存。',409); current.assets.push(stored); current.shots.find(s => s.id === shot.id)!.imageAssetId = stored.id; Object.assign(current.jobs.find(j => j.id === job.id)!, job); });
+        }else job.completedShotIds.push(shot.id);
+        if(d.template==='handdraw'){
+          job.stage='drawing-parts';job.modelCompleted=false;delete job.threadId;delete job.turnId;
+          await this.#checkpoint(projectId,id,job);
+          const result=await this.options.sessions!.text({projectId:`${projectId}:${id}`,purpose:'creation',cwd:root,taskId:id,requestId:`${job.id}:parts:${shot.id}`,referenceImagePaths:[await this.#file(root,asset.path)],signal,
+            prompt:'为所附实际手绘成图划分绘制区域，只返回JSON {"drawingParts":[{"id":"物体语义名称","polygon":[[0,0],[1,0],[1,1],[0,1]]}]}。以实际画面中的完整主要物体为部件，将文字、折角、纹理等细节并入所属物体。polygon 使用整张图片的0到1坐标，以物体之间的空白划分互不重叠的宽松区域，可延伸到画布边缘，所有可见笔画与色块均包含在所属区域。旁白仅供理解：'+shot.narration});
+          job.threadId=result.threadId;job.turnId=result.turnId;job.modelCompleted=true;
+          const parts=this.#drawingParts(result.value),imageSha=asset.sha256;
+          await this.#change(projectId,id,current=>{this.#check(current,revision,false);const s=current.shots.find(s=>s.id===shot.id)!;s.drawingParts=parts;s.drawingImageSha256=imageSha;Object.assign(current.jobs.find(j=>j.id===job.id)!,job);});
+        }
       }
       return current => { this.#edited(current); };
     });
@@ -359,16 +379,22 @@ export class VideoWorkspaceService {
       if(job.revision!==d.revision&&job.recoveryRevision!==d.revision)return fail('原任务属于其他内容版本，已保留现场，请先核对版本。',409);
       if (job.kind === 'render' || job.kind === 'voice') return this.#change(projectId, id, current => { const j = current.jobs.find(j => j.id === job.id)!; j.state = 'failed'; j.error = '本地制作已中断，已有完整缓存会在下次制作时核验复用。'; current.status = 'failed'; current.error = j.error; });
       if (!this.options.recoverModel) return fail('原模型恢复服务不可用，请先恢复连接。', 409);
-      const requestId = job.kind === 'image' ? job.shotId ? `${job.id}:${job.shotId}` : undefined : job.id;
+      const drawingStage=job.kind==='image'&&job.stage==='drawing-parts';
+      const requestId = job.kind === 'image' ? job.shotId ? drawingStage?`${job.id}:parts:${job.shotId}`:`${job.id}:${job.shotId}` : undefined : job.id;
       if (!requestId) return fail('旧任务缺少镜头请求登记，需核对原模型现场。', 409);
-      const recovered = await this.options.recoverModel({ projectId: `${projectId}:${id}`, purpose: job.kind === 'image' ? 'image' : 'creation', cwd: root, taskId: id, requestId, kind: job.kind === 'image' ? 'image' : 'text' }).catch(async error=>{
+      const recovered = await this.options.recoverModel({ projectId: `${projectId}:${id}`, purpose: job.kind === 'image'&&!drawingStage ? 'image' : 'creation', cwd: root, taskId: id, requestId, kind: job.kind === 'image'&&!drawingStage ? 'image' : 'text' }).catch(async error=>{
         if(error instanceof VideoModelResultError){await this.#change(projectId,id,d=>{this.#check(d,revision,false);const current=d.jobs.find(j=>j.id===job.id)!;Object.assign(current,{state:'failed',modelCompleted:true,threadId:error.threadId,turnId:error.turnId,finishedAt:new Date().toISOString(),error:error.message});d.status='failed';d.error=error.message;});return {state:'invalid_result' as const};}throw error;
       });
       if(recovered.state==='invalid_result')return this.get(projectId,id);
       if (recovered.state === 'unknown') return fail('原模型回合仍在执行或结果未知，未重新提交生成。', 409);
       let apply: (current: VideoDocument) => void = () => {};
       if (recovered.state === 'completed') {
-        if (job.kind === 'plan') {
+        if(drawingStage){
+          if(typeof recovered.result.value!=='string')return fail('原手绘分区结果类型不符。');
+          const parts=this.#drawingParts(recovered.result.value),shot=d.shots.find(s=>s.id===job.shotId),asset=d.assets.find(a=>a.id===shot?.imageAssetId);
+          if(!asset)return fail('原手绘分区对应的画面不存在。');
+          apply=current=>{const s=current.shots.find(s=>s.id===job.shotId)!;s.drawingParts=parts;s.drawingImageSha256=asset.sha256;};
+        }else if (job.kind === 'plan') {
           if (typeof recovered.result.value !== 'string') return fail('原分镜结果类型不符。');
           const shots = this.#parseShots(recovered.result.value); apply = current => { current.shots = shots; };
         } else if (job.kind==='image'&&!job.completedShotIds?.includes(job.shotId!)) {
@@ -382,7 +408,7 @@ export class VideoWorkspaceService {
         this.#check(current, revision, false); apply(current);
         const j = current.jobs.find(j => j.id === job.id)!;
         if (recovered.state === 'completed' && job.kind === 'image') j.completedShotIds = [...new Set([...(j.completedShotIds ?? []), job.shotId!])];
-        const all = recovered.state === 'completed' && (job.kind !== 'image' || !!j.shotIds && j.shotIds.every(s => j.completedShotIds?.includes(s)));
+        const all = recovered.state === 'completed' && (job.kind !== 'image' || !!j.shotIds && j.shotIds.every(id => j.completedShotIds?.includes(id)&&(current.template!=='handdraw'||current.shots.find(s=>s.id===id)?.drawingImageSha256===current.assets.find(a=>a.id===current.shots.find(s=>s.id===id)?.imageAssetId)?.sha256)));
         j.state = all ? 'complete' : 'failed'; j.finishedAt = new Date().toISOString();
         j.error = all ? undefined : '已核对原请求并保留完成素材，可继续制作缺少的画面。';
         this.#edited(current); if (!all) { current.status = 'failed'; current.error = j.error; }
@@ -437,7 +463,7 @@ export class VideoWorkspaceService {
       if(parts.some(p=>p.keys?.some(k=>k.t>s.seconds!)))return fail('科普动作超过镜头时长，请调整时间。');
       let layers:Array<{type:string;path:string;x:number;y:number;w:number;h:number}>|undefined;
       if(s.imageAssetId){const asset=d.assets.find(a=>a.id===s.imageAssetId&&a.kind==='image');if(!asset)return fail('科普配图不存在。');const size=await this.#validateImage(await this.#file(root,asset.path)),scale=Math.min(width*.43/size.width,height*.6/size.height),w=size.width*scale,h=size.height*scale;layers=[{type:'image',path:asset.path,x:width*.035+(width*.43-w)/2,y:height*.21+(height*.6-h)/2,w,h}];}
-      return {start,end,title:s.title||s.imagePrompt.slice(0,18)+(s.imagePrompt.length>18?'…':''),parts,...(layers?{layers}:{})};
+      return {start,end,title:s.title||d.title,parts,...(layers?{layers}:{})};
     }))};
     let hand: {path:string;nib:number[];wrist:number[]}|undefined;
     if(d.template==='handdraw'&&d.drawingTool!=='none'){

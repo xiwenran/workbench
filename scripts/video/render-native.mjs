@@ -22,7 +22,8 @@ const duration = preview ? Math.min(p.duration, number(Number(preview), 0.01, 60
 let end = 0;
 if (!Array.isArray(p.captions) || !p.captions.length) throw new Error('需要已对齐的字幕');
 for (const cue of p.captions) {
-  number(cue.start, end, p.duration); number(cue.end, cue.start + 0.01, p.duration); end = cue.end;
+  // FFprobe 的秒数保留六位小数，PCM 样本时间可能多出不足一微秒。
+  number(cue.start, end, p.duration + 1e-6); number(cue.end, cue.start + 0.01, p.duration + 1e-6); end = cue.end;
   if (typeof cue.text !== 'string' || !cue.text.trim() || cue.text.length > 240) throw new Error('Invalid caption');
 }
 if (p.music) { p.music = { path: mediaPath(base, p.music.path), gain: number(p.music.gain, 0, 0.2) }; }
@@ -82,14 +83,31 @@ if (p.style === 'HANDDRAW') {
     });
     for(const layer of shot.layers??[])ctx.drawImage(images.get(mediaPath(base,layer.path)),layer.x,layer.y,layer.w,layer.h);
     const projection = { origin: [p.width*(shot.layers?.length ? .74 : .5), p.height * .54], scale: p.width / 500*(shot.layers?.length ? .55 : 1), azimuth: 45, elevation: 30 };
+    const labels=[];
     for (const part of parts.sort((a, b) => anatomy.depthOf([a.x ?? 0, a.y ?? 0, a.z ?? 0], projection) - anatomy.depthOf([b.x ?? 0, b.y ?? 0, b.z ?? 0], projection))) {
       const x = part.x ?? 0, y = part.y ?? 0, z = part.z ?? 0;
       const shape = part.type === 'box' ? anatomy.slabOf({ x, y, w: part.w, d: part.d, r: 2 }, z, part.h, projection) : anatomy.cylinder(x, y, part.radius, z, part.h, projection);
       ctx.fillStyle = part.color ?? '#8ccdb1'; ctx.fill(new Path2D(shape.fill));
       for (let i = 0; i < shape.shades.length; i++) { ctx.fillStyle = `rgba(0,0,0,${.05 + i * .045})`; ctx.fill(new Path2D(shape.shades[i])); }
       ctx.strokeStyle = '#253841'; ctx.lineWidth = Math.max(1, p.width / 700); ctx.stroke(new Path2D(shape.outline));
-      if (part.label) { const at = anatomy.iso([x, y, z + part.h], projection); ctx.font = `${Math.round(p.width / 38)}px VideoCaption`; ctx.textAlign = 'center'; ctx.fillStyle = '#253841'; ctx.fillText(part.label, at[0], at[1] - 12); }
+      if(part.label)labels.push({text:part.label,at:anatomy.iso([x,y,z+part.h],projection)});
     }
+    const occupied=[],labelSize=Math.round(p.width/38);ctx.font=`${labelSize}px VideoCaption`;ctx.textAlign='center';ctx.textBaseline='middle';
+    for(const label of labels.sort((a,b)=>a.at[1]-b.at[1])){
+      const w=ctx.measureText(label.text).width+12,h=labelSize+8;
+      let box;
+      const baseY=Math.max(p.height*.18,Math.min(p.height*.8-h,label.at[1]-h-12));
+      for(let row=0;row<10&&!box;row++)for(const dx of [0,-w-12,w+12,-2*(w+12),2*(w+12)]){
+        const offset=(row%2?-Math.ceil(row/2):row/2)*(h+6);
+        const x=Math.max(8,Math.min(p.width-w-8,label.at[0]-w/2+dx)),y=Math.max(p.height*.18,Math.min(p.height*.8-h,baseY+offset));
+        const candidate={x,y,w,h};
+        if(!occupied.some(b=>x<b.x+b.w+6&&x+w+6>b.x&&y<b.y+b.h+6&&y+h+6>b.y)){box=candidate;break;}
+      }
+      if(!box)throw new Error('科普标签过密，请减少构件或缩短标签');
+      occupied.push(box);ctx.strokeStyle='#657780';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(label.at[0],label.at[1]);ctx.lineTo(box.x+box.w/2,box.y+box.h);ctx.stroke();
+      ctx.fillStyle='rgba(247,249,250,.94)';ctx.fillRect(box.x,box.y,box.w,box.h);ctx.fillStyle='#253841';ctx.fillText(label.text,box.x+box.w/2,box.y+box.h/2);
+    }
+    ctx.textBaseline='alphabetic';
     if (shot.title) { ctx.font = `bold ${Math.round(p.width / 26)}px VideoCaption`; ctx.textAlign = 'center'; ctx.fillStyle = '#253841'; ctx.fillText(String(shot.title).slice(0, 100), p.width / 2, p.height * .12); }
     caption(t); return canvas;
   }

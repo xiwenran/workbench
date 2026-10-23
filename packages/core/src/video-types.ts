@@ -2,11 +2,11 @@ export type VideoTemplate = 'characters' | 'handdraw' | 'science';
 export type VideoStatus = 'draft' | 'planned' | 'making_images' | 'making_audio' | 'ready' | 'rendering' | 'preview_ready' | 'approved' | 'complete' | 'failed' | 'unknown';
 export interface VideoDrawingPart { id: string; polygon: number[][] }
 export interface VideoSciencePart { type: 'box' | 'cylinder'; x: number; y: number; z: number; w?: number; d?: number; h: number; radius?: number; color?: string; label?: string; keys?: Array<{ t: number; x?: number; y?: number; z?: number }> }
-export interface VideoShot { id: string; narration: string; imagePrompt: string; title?:string; imageAssetId?: string; seconds?: number; drawingParts?: VideoDrawingPart[]; scienceParts?: VideoSciencePart[] }
+export interface VideoShot { id: string; narration: string; imagePrompt: string; title?:string; imageAssetId?: string; seconds?: number; drawingParts?: VideoDrawingPart[]; drawingImageSha256?:string; scienceParts?: VideoSciencePart[] }
 export interface VideoSource { id: string; kind: 'text' | 'link' | 'knowledge'; title: string; text: string; url?: string; knowledgePath?: string; knowledgeSection?: string; knowledgeExcerpt?: string; sourceSha256?: string; sha256: string }
 export interface VideoAsset { id: string; kind: 'image' | 'audio'; path: string; sha256: string; bytes: number; createdAt: string; threadId?: string; turnId?: string;sourceUrl?:string }
 export interface VideoCaption { start: number; end: number; text: string }
-export interface VideoJob { id: string; kind: 'plan' | 'chat' | 'image' | 'voice' | 'render'; state: 'running' | 'complete' | 'failed' | 'unknown' | 'cancelled'; revision: number;recoveryRevision?:number; shotId?: string; shotIds?: string[]; completedShotIds?: string[]; threadId?: string; turnId?: string; submitted?: boolean;modelCompleted?:boolean; startedAt: string; finishedAt?: string; error?: string;diagnosticPath?:string }
+export interface VideoJob { id: string; kind: 'plan' | 'chat' | 'image' | 'voice' | 'render'; state: 'running' | 'complete' | 'failed' | 'unknown' | 'cancelled'; revision: number;recoveryRevision?:number; shotId?: string; shotIds?: string[]; completedShotIds?: string[]; stage?:'drawing-parts'; threadId?: string; turnId?: string; submitted?: boolean;modelCompleted?:boolean; startedAt: string; finishedAt?: string; error?: string;diagnosticPath?:string }
 export interface VideoOutput { kind: 'preview' | 'final'; revision: number; video: string; cover: string; subtitles: string; report: string; fingerprint: string; createdAt: string }
 export interface VideoDocument {
   version: 1; id: string; projectId: string; title: string; brief: string; audience: string;

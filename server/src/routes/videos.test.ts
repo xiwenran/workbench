@@ -73,6 +73,19 @@ test('三模板从同一业务服务生成各自原生清单，手绘保留持�
   assert.ok(f.manifests[1]!.data.hand.path);assert.equal(f.manifests[1]!.data.actions[0].sceneEnd,1);assert.equal(f.manifests[1]!.data.actions[0].end,.8);
 });
 
+test('手绘按实际成图校准分区，未知校准只恢复原文本回合且不重复生图',async()=>{
+  const f=await fixture();let d=await prepared(f,'handdraw'),calls=0;
+  const assets=d.assets.map(a=>a.sha256),parts=[{id:'actual_object',polygon:[[0,0],[1,0],[1,1],[0,1]]}];
+  f.service.options.sessions!.image=async()=>{throw new Error('已有画面不应再次生图');};
+  f.service.options.sessions!.text=async input=>{++calls;assert.equal(input.purpose,'creation');assert.equal(input.referenceImagePaths?.length,1);assert.deepEqual(await fs.readFile(input.referenceImagePaths![0]!),png);throw new Error('校准响应丢失');};
+  await f.service.images('p',d.id,d.revision);await f.service.idle();d=await f.service.get('p',d.id);
+  assert.equal(d.jobs.at(-1)!.state,'unknown');assert.equal(d.jobs.at(-1)!.stage,'drawing-parts');
+  f.service.options.recoverModel=async input=>{assert.equal(input.kind,'text');assert.equal(input.purpose,'creation');assert.match(input.requestId,/:parts:/);return {state:'completed',result:{threadId:'creation',turnId:'parts-turn',requestId:input.requestId,value:JSON.stringify({drawingParts:parts})}};};
+  d=await f.service.recover('p',d.id,d.revision);assert.equal(d.jobs.at(-1)!.state,'complete');assert.deepEqual(d.shots[0]!.drawingParts,parts);assert.equal(d.shots[0]!.drawingImageSha256,d.assets.find(a=>a.id===d.shots[0]!.imageAssetId)!.sha256);assert.deepEqual(d.assets.map(a=>a.sha256),assets);
+  await f.service.images('p',d.id,d.revision);await f.service.idle();assert.equal(calls,1);
+  await f.service.dispose();
+});
+
 test('同路径图片字节或源字体变化使短样确认失效，正式渲染不会开始',async()=>{
   for(const kind of ['image','font']){
     const f=await fixture();let d=await prepared(f);
