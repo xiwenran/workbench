@@ -8,11 +8,12 @@
 
 ## 当前主线状态
 
-### [windows-rongjing-compat-20261023] Windows 融景组件兼容接入 🚧
+### [windows-rongjing-compat-20261023] Windows 融景组件兼容包已生成，待真机复验 🚧
 
 - 用户批准：Windows 内置融景改用 Python 核心文件夹包，Mac 保持现有保护组件。
 - 实现：构建时提供 `--rongjing-worker-root=<完整组件目录>`；Windows 逐文件校验后整目录复制，打包前后再次核对。缺失、篡改、错误平台或混入自行编译核心时拒绝打包。
-- 验证：兼容组件 2 项测试与原有构建／打包 27 项测试通过；融景侧真实 Python 协议的模板创建和合成回读通过。最终 Windows 包和用户原报错电脑仍待验证。
+- 验证：`7bf82d6` 的兼容组件 2 项、原有构建／打包 27 项和 worker 协议 6 项测试通过。Windows CI `39977958763` 的 `fdd4693` 组件通过 7 个 Python 核心实际加载、中文路径模板创建与合成回读；与 GUI 一起保存为私有未发布草稿，下载 SHA-256 已匹配。纯净 `7bf82d6` 源生成完整 Windows 工作台包，打包前后组件校验和最终 ZIP CRC／版本／组件来源读回通过；Mac 安装版未替换。完整 Windows 工作台运行和原报错电脑策略仍待复验。
+- 交付：融景仓库 `.tmp/windows-compat-delivery-39977958763/` 保存两款应用 ZIP、组件 ZIP、SHA256SUMS 与交付回执；工作台 ZIP 为 `工作台_Windows兼容版_7bf82d6.zip`。工作台本轮只提交接入脚本、组件测试与本专项段落，其他会话的未提交改动未进入纯净构建。
 
 ### [zhifa-template-seven-days-20261023] 知发选题模板七天间隔同步 🚧
 
