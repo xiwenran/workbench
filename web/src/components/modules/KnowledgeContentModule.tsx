@@ -29,6 +29,8 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null), [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState(''), [draftStatus, setDraftStatus] = useState('');
   const [selection, setSelection] = useState<Omit<KnowledgeAnnotation, 'id' | 'createdAt' | 'updatedAt'> | null>(null);
+  const [selectionPoint, setSelectionPoint] = useState({ x: 0, y: 0 });
+  const selectionToolbar = useRef<HTMLDivElement>(null);
   const [note, setNote] = useState<string | null>(null), [notesOpen, setNotesOpen] = useState(false), [missing, setMissing] = useState<string[]>([]);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof knowledgeApi.editPreview>> | null>(null), [busy, setBusy] = useState(false);
   const body = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), current = useRef<Snapshot | null>(null), alive = useRef(true);
@@ -98,7 +100,25 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
       } catch (cause) { report(message(cause)); }
     } else if (target.hash && target.getAttribute('href')?.startsWith('#')) { event.preventDefault(); await navigate(path, target.hash); }
   }
-  function selectText() {
+  useEffect(() => {
+    if (!selection) return;
+    const close = (event: MouseEvent) => { if (note === null && !selectionToolbar.current?.contains(event.target as Node)) setSelection(null); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setSelection(null); };
+    const dismiss = () => setSelection(null);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    scroll.current?.addEventListener('scroll', dismiss);
+    window.addEventListener('resize', dismiss);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape); scroll.current?.removeEventListener('scroll', dismiss); window.removeEventListener('resize', dismiss); };
+  }, [selection, note]);
+  useEffect(() => {
+    const toolbar = selectionToolbar.current;
+    if (!selection || !toolbar) return;
+    const rect = toolbar.getBoundingClientRect();
+    toolbar.style.left = `${Math.max(8, Math.min(selectionPoint.x, window.innerWidth - rect.width - 8))}px`;
+    toolbar.style.top = `${Math.max(8, selectionPoint.y + rect.height + 12 > window.innerHeight ? selectionPoint.y - rect.height - 12 : selectionPoint.y + 12)}px`;
+  }, [selection, selectionPoint]);
+  function selectText(event: React.MouseEvent | React.KeyboardEvent) {
     const native = window.getSelection(), element = body.current, document = current.current?.document;
     if (!native?.rangeCount || !element || !document || native.isCollapsed) { setSelection(null); return; }
     const range = native.getRangeAt(0);
@@ -106,6 +126,8 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
     const before = range.cloneRange(); before.selectNodeContents(element); before.setEnd(range.startContainer, range.startOffset);
     const start = before.toString().length, text = range.toString(), all = element.textContent ?? '';
     if (!text.trim() || text.length > 20000) { setSelection(null); return; }
+    const rect = range.getBoundingClientRect();
+    setSelectionPoint('clientX' in event && event.detail !== 0 ? { x: event.clientX, y: event.clientY } : { x: rect.right, y: rect.bottom });
     setSelection({ text, start, end: start + text.length, prefix: all.slice(Math.max(0, start - 48), start), suffix: all.slice(start + text.length, start + text.length + 48), color: 'yellow', note: '', sourceSha256: document.sha256 });
   }
   async function annotate(value = '') {
@@ -130,11 +152,11 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
   if (!snapshot) return <div className="knowledge-reader__empty">知识页未能读取，请重新选择或检查连接范围。</div>;
   return <section className="knowledge-page">
     <header className="knowledge-page__toolbar"><div title={path}><strong>{snapshot.document.name.replace(/\.md$/i, '')}</strong><small>{path}</small></div><button className="ghost-button" onClick={() => setNotesOpen(!notesOpen)}>批注 {snapshot.state.annotations.length}</button><button className="ghost-button" onClick={() => void mutate('archive', !snapshot.state.archived).catch(cause => report(message(cause)))}>{snapshot.state.archived ? '取消归档' : '归档'}</button><button className="ghost-button" disabled={!snapshot.editingAvailable || busy} title={!snapshot.editingAvailable ? '编辑所需运行资源未就绪' : undefined} onClick={() => setEditing(!editing)}>{editing ? '阅读' : '编辑'}</button></header>
-    {selection && !editing && <div className="knowledge-selection" role="toolbar" aria-label="选中文字操作"><span>已选 {selection.text.length} 字</span><button onClick={() => void annotate()}>荧光笔</button><button onClick={() => setNote('')}>批注</button><button onClick={() => { onQuote({ id: crypto.randomUUID(), title: snapshot.document.name.replace(/\.md$/i, ''), path, text: selection.text, libraryRoot: snapshot.libraryRoot, sourceSha256: snapshot.document.sha256 }); setSelection(null); }}>问 AI</button><button aria-label="关闭选文操作" onClick={() => setSelection(null)}>×</button></div>}
+    {selection && !editing && <div ref={selectionToolbar} className="knowledge-selection" style={{ left: selectionPoint.x, top: selectionPoint.y + 12 }} role="toolbar" aria-label="选中文字操作" onMouseDown={event => event.preventDefault()}><span>已选 {selection.text.length} 字</span><button onClick={() => void annotate()}>荧光笔</button><button onClick={() => setNote('')}>批注</button><button onClick={() => { onQuote({ id: crypto.randomUUID(), title: snapshot.document.name.replace(/\.md$/i, ''), path, text: selection.text, libraryRoot: snapshot.libraryRoot, sourceSha256: snapshot.document.sha256 }); setSelection(null); }}>问 AI</button><button aria-label="关闭选文操作" onClick={() => setSelection(null)}>×</button></div>}
     <div className="knowledge-page__columns"><div className="knowledge-page__scroll" ref={scroll} onScroll={() => { const offset = Math.round(scroll.current?.scrollTop ?? 0); clearTimeout(locationTimer.current); locationTimer.current = setTimeout(() => void mutate('location', offset).catch(cause => report(message(cause))), 800); }}>
       {editing ? <div className="knowledge-editor"><p>草稿自动保存在工作台。确认保存后才会修改原知识页；同步生成区需按来源更新。</p><textarea aria-label="知识页正文" value={draft} onChange={event => { const text = event.target.value; setDraft(text); pendingDraft.current = text; setDraftStatus('草稿尚未保存'); clearTimeout(draftTimer.current); draftTimer.current = setTimeout(() => void saveDraft().catch(cause => report(message(cause))), 600); }} /><footer><span role="status">{draftStatus || (snapshot.state.draft ? '已恢复工作台草稿' : '正在编辑工作台草稿')}</span><button className="primary-button" disabled={busy || draft === snapshot.document.content} onClick={() => void prepareSave()}>预览并保存原文</button></footer></div> : <article className="knowledge-reader__article" ref={body} onClick={event => void linkClick(event)} onMouseUp={selectText} onKeyUp={selectText} />}
     </div>{notesOpen && <aside className="knowledge-notes" aria-label="页面批注"><h3>荧光笔与批注</h3>{snapshot.state.annotations.length === 0 && <p>选中文字，即可标注或添加批注。</p>}{snapshot.state.annotations.map(item => <div className="knowledge-notes__item" key={item.id}><button onClick={() => { setEditing(false); requestAnimationFrame(() => body.current?.querySelector(`[data-annotation="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: 'center' })); }}><blockquote>{item.text}</blockquote></button>{item.note && <p>{item.note}</p>}{missing.includes(item.id) && <small>原文已变，需重新选文标注。</small>}<button onClick={() => void mutate('remove-annotation', item.id).catch(cause => report(message(cause)))}>移除标注</button></div>)}</aside>}</div>
-    {rendered && !editing && rendered.headings.length > 1 && <details className="knowledge-page__outline"><summary>本文目录</summary>{rendered.headings.map(heading => <button key={heading.id} style={{ paddingLeft: 12 + (heading.level - 1) * 10 }} onClick={() => body.current?.querySelector(`#${heading.id}`)?.scrollIntoView({ block: 'start' })}>{heading.text}</button>)}</details>}
+    {rendered && !editing && rendered.headings.length > 0 && <details className="knowledge-page__outline" open><summary>本文目录</summary>{rendered.headings.map(heading => <button key={heading.id} style={{ paddingLeft: 12 + (heading.level - 1) * 10 }} onClick={() => body.current?.querySelector(`#${heading.id}`)?.scrollIntoView({ block: 'start' })}>{heading.text}</button>)}</details>}
     {note !== null && <WorkbenchModal label="添加批注" onClose={() => setNote(null)} compact><blockquote>{selection?.text}</blockquote><textarea aria-label="批注内容" value={note} onChange={event => setNote(event.target.value)} /><button className="primary-button" onClick={() => void annotate(note)}>保存批注</button></WorkbenchModal>}
     {preview && <WorkbenchModal label="确认修改知识页" onClose={() => { if (!busy) setPreview(null); }}><p>保存到：{preview.path}。原文备份会保留在工作台；此操作不会推送知识库。</p><div className="knowledge-save-preview"><section><h3>原文</h3><pre>{preview.originalContent}</pre></section><section><h3>修改后</h3><pre>{preview.content}</pre></section></div><button className="primary-button" disabled={busy} onClick={() => void confirmSave()}>{busy ? '正在保存…' : '确认修改原知识页'}</button></WorkbenchModal>}
   </section>;
@@ -148,6 +170,14 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
   const [fragment, setFragment] = useState<{ id: string; value: string } | null>(null);
   const beforeNavigate = useRef<(() => Promise<void>) | null>(null);
   const navigation = useRef(0);
+  const main = useRef<HTMLElement>(null), chatFloat = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = chatFloat.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => main.current?.style.setProperty('--knowledge-chat-height', `${element.getBoundingClientRect().height + 12}px`));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   async function openPage(next: string, anchor?: string) { const request = ++navigation.current; try { await beforeNavigate.current?.(); if (request !== navigation.current) return; setPath(next); setFragment(anchor ? { id: crypto.randomUUID(), value: anchor } : null); } catch (cause) { if (request === navigation.current) setError(message(cause)); } }
   async function refresh() {
     try { await beforeNavigate.current?.(); const value = await knowledgeApi.status(); const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); setReference(null); } if (!value.health.ok || !value.connection?.enabled) setReference(null); setStatus(value); setTreeVersion(n => n + 1); setError(''); }
@@ -176,11 +206,13 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
     <div className="knowledge-tree" key={treeVersion}>{query.trim() ? <>{searching && <p>正在搜索…</p>}{results?.results.map(item => <button className={`knowledge-tree__file${path === item.path ? ' is-active' : ''}`} key={item.path} title={item.path} onClick={() => void openPage(item.path)}>{item.name.replace(/\.md$/i, '')}<small>{item.path}</small></button>)}{results?.results.length === 0 && <p>没有找到匹配的知识页。</p>}{results?.truncated && <small>结果较多，请缩小关键词。</small>}</> : status?.connection?.enabled && status.health.ok ? status.connection.allowedDirectories.map(directory => <Directory key={directory} entry={{ path: directory, name: directory === '.' ? status.connection!.root.split(/[\\/]/).at(-1)! : directory, type: 'directory' }} selected={path} onOpen={next => void openPage(next)} report={setError} />) : <p>{status ? '连接知识库后可查看目录。' : '正在检查连接…'}</p>}</div>
     <footer><button className="studio-settings-nav__item" onClick={onSettings}>知识库设置</button>{onCapture && <button className="studio-settings-nav__item" onClick={onCapture}>记录信息</button>}{onMaintenance && <details><summary>知识维护</summary><button className="studio-settings-nav__item" onClick={() => onMaintenance('publication')}>归档已发布文章</button><button className="studio-settings-nav__item" onClick={() => onMaintenance('profile')}>维护项目总览与任务看板</button></details>}</footer>
     </nav>
-    <main className="knowledge-reader__main">
+    <main ref={main} className="knowledge-reader__main">
       {error && <div className="knowledge-reader__error" role="alert"><span>{error}</span><button onClick={() => setError('')} aria-label="关闭提示">×</button></div>}
-      <div className="knowledge-reader__reading">{path && status?.connection?.enabled && status.health.ok ? <KnowledgePage key={`${treeVersion}:${path}`} path={path} fragment={fragment} onNavigate={(next, anchor) => void openPage(next, anchor)} beforeNavigate={beforeNavigate} onQuote={value => { setReference(value); setChatOpen(true); }} report={setError} /> : <div className="knowledge-reader__empty"><h3>知识库阅读</h3><p>{status?.health.error || '在左侧展开真实目录，选择一篇知识页开始阅读。'}</p><button className="ghost-button" onClick={onSettings}>知识库设置</button></div>}</div>
+      <div className="knowledge-reader__reading">{path && status?.connection?.enabled && status.health.ok ? <KnowledgePage key={`${treeVersion}:${path}`} path={path} fragment={fragment} onNavigate={(next, anchor) => void openPage(next, anchor)} beforeNavigate={beforeNavigate} onQuote={value => { setReference(value); setChatOpen(true); }} report={setError} /> : <div className="knowledge-reader__empty"><h3>知识库阅读</h3><p>{status?.health.error || '在左侧展开真实目录，选择一篇知识页开始阅读。'}</p></div>}</div>
+      <div ref={chatFloat} className="knowledge-reader__chat-float">
       <button className="knowledge-reader__chat-toggle" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>AI 对话 {reference ? '· 已引用选文' : ''}<span>{chatOpen ? '收起' : '展开'}</span></button>
       <div className="knowledge-reader__chat" style={{ display: chatOpen ? undefined : 'none' }}>{bootstrap && <ConversationModule {...chat} bootstrap={bootstrap} selectedProjectId={selectedProjectId} embedded draftScope="knowledge" active={active && chatOpen} composerPlaceholder="针对选文提问，或让 AI 帮助总结…" messageReference={reference} onValidateReference={validateReference} onClearMessageReference={() => setReference(null)} onReferenceSent={id => setReference(value => value?.id === id ? null : value)} />}</div>
+      </div>
     </main>
   </div>;
 }
