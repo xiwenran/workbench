@@ -1,4 +1,4 @@
-import type { FeedbackPlatform, FeedbackPreview, FeedbackView } from '@core/operations-feedback.js';
+import type { FeedbackPlatform, FeedbackPreview, FeedbackView, FeedbackPublication } from '@core/operations-feedback.js';
 import type { FeedbackImportInput, FeedbackMapping } from '@core/operations-feedback-import.js';
 import type { FeedbackSourceStatus } from '@core/operations-feedback-sources.js';
 export interface FeedbackCollectionPlan {
@@ -35,6 +35,7 @@ export const operationsFeedbackApi = {
   view: (project: string) => request<OperationsFeedbackView>(project),
   addAccount: (project: string, input: { platform: FeedbackPlatform; name: string; platformAccountId: string }) => request<FeedbackView['accounts'][number]>(project,'/accounts',input),
   addPublication: (project: string, input: { accountId: string; platformPostId: string; title: string; url?: string; publishedAt?: string; topic?: string }) => request(project,'/publications',input),
+  updateMetadata: (project: string, publicationId: string, input: { topic?: string; publishedAt?: string|null }) => request<FeedbackPublication>(project, `/publications/${encodeURIComponent(publicationId)}/metadata`, input),
   inspect: (project: string, input: { text: string; format: 'csv' | 'json' }) => request<{ columns: string[]; rowCount: number; suggestedMapping: FeedbackMapping }>(project,'/inspect',input),
   preview: (project: string, input: FeedbackImportInput & { accountId: string }) => request<FeedbackPreview>(project,'/preview',input),
   confirm: (project: string, token: string) => request<{ duplicate: boolean; imported: number }>(project,'/confirm',{ token, confirmed: true }),

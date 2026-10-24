@@ -25,6 +25,10 @@ export function createOperationsFeedbackRouter(service: OperationsFeedbackServic
     const b = payload(await c.req.json(), ['accountId','platformPostId','title','url','publishedAt','topic']);
     return c.json(await service.addPublication(c.req.param('projectId'), b as Parameters<typeof service.addPublication>[1]),201);
   });
+  app.post(base + '/publications/:publicationId/metadata', async c => {
+    const b=payload(await c.req.json(),['topic','publishedAt']);
+    return c.json(await service.updatePublication(c.req.param('projectId'),c.req.param('publicationId'),b as Parameters<typeof service.updatePublication>[2]));
+  });
   app.post(base + '/inspect', async c => {
     const b = payload(await c.req.json(), ['text','format']);
     return c.json(await service.inspect(c.req.param('projectId'), b as Parameters<typeof service.inspect>[1]));

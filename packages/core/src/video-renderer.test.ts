@@ -89,3 +89,15 @@ test('角色字幕接受 PCM 微秒舍入差，真实越界仍拒绝；WebP 可�
   manifest.captions[0]!.end=duration+.02;await fs.writeFile(a.manifestPath,JSON.stringify(manifest));
   assert.throws(()=>loadProject(a.manifestPath),/Invalid caption end/);
 });
+
+test('独立手绘语境纳入素材指纹、确认失效与路径边界',async()=>{
+  const root=path.resolve('.tmp/video-polish-20261024/final-context-tests',randomUUID());await fs.mkdir(root,{recursive:true});
+  const manifestPath=path.join(root,'project.json');for(const file of ['voice.wav','focus.png','context.png'])await fs.writeFile(path.join(root,file),'before');
+  const manifest={version:1,style:'HANDDRAW',voice:{path:'voice.wav'},actions:[{path:'focus.png',context:{path:'context.png'}}]};await fs.writeFile(manifestPath,JSON.stringify(manifest));
+  const input={projectRoot:root,manifestPath,renderer:'handdraw' as const,runtimeRoot:process.env.VIDEO_TEST_SOURCE_ROOT??process.cwd()};
+  const fingerprint=await validateVideoRenderInput(input);await fs.writeFile(path.join(root,'context.png'),'changed');assert.notEqual(await validateVideoRenderInput(input),fingerprint);
+  await assert.rejects(renderVideo({...input,expectedInputFingerprint:fingerprint}),/短样确认后的素材/);
+  const outside=path.join(path.dirname(root),'outside-'+randomUUID()+'.png');await fs.writeFile(outside,'outside');
+  manifest.actions[0]!.context.path='../'+path.basename(outside);await fs.writeFile(manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
+  await fs.symlink(outside,path.join(root,'linked.png'));manifest.actions[0]!.context.path='linked.png';await fs.writeFile(manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
+});

@@ -85,7 +85,7 @@ test('三模板从同一业务服务生成各自原生清单，手绘保留持�
   for(const template of ['characters','handdraw','science'] as const){const d=await prepared(f,template);await f.service.preview('p',d.id,d.revision);await f.service.idle();assert.equal((await f.service.get('p',d.id)).status,'preview_ready');}
   assert.deepEqual(f.manifests.map(m=>m.renderer),['autopilot','handdraw','anatomy']);
   assert.deepEqual(f.manifests.map(m=>m.data.style),['B1','HANDDRAW','ANATOMY']);
-  assert.ok(f.manifests[1]!.data.hand.path);assert.equal(f.manifests[1]!.data.actions[0].sceneEnd,1);assert.equal(f.manifests[1]!.data.actions[0].end,.8);
+  assert.ok(f.manifests[1]!.data.hand.path);assert.equal(f.manifests[1]!.data.actions[0].sceneEnd,1);assert.equal(f.manifests[1]!.data.actions[0].end,.95);
 });
 
 test('手绘按实际成图校准分区，未知校准只恢复原文本回合且不重复生图',async()=>{

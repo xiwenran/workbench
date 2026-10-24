@@ -5,10 +5,27 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { loadProject } from '../../vendor/video/stickman/scripts/autopilot-core.mjs';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { painter } from '../../vendor/video/stickman/scripts/autopilot-render.mjs';
 
 const [manifest, output, fingerprint, preview] = process.argv.slice(2);
-const p = loadProject(manifest, preview ? { seconds: Number(preview) } : {});
+// Source sheets stay immutable. Only renderer-owned crops are materialized.
+const source = JSON.parse(fs.readFileSync(manifest, 'utf8')), sourceBase = path.dirname(manifest);
+const local = file => file?.startsWith('@b1/') ? file : path.resolve(sourceBase,file);
+source.voice.path=local(source.voice.path);
+for(const field of ['font','captionFont'])if(source[field])source[field]=local(source[field]);
+for(const [si,shot] of source.shots.entries())for(const [li,layer] of shot.layers.entries())if(layer.type==='image'){
+  layer.path=local(layer.path);
+  if(layer.crop){
+    const r=layer.crop;
+    if(!['x','y','w','h'].every(k=>Number.isFinite(r[k]))||r.x<0||r.y<0||r.w<=0||r.h<=0||r.x+r.w>1.000001||r.y+r.h>1.000001)throw new Error('Invalid source crop');
+    const image=await loadImage(layer.path),w=Math.max(1,Math.round(r.w*image.width)),h=Math.max(1,Math.round(r.h*image.height));
+    const canvas=createCanvas(w,h);canvas.getContext('2d').drawImage(image,r.x*image.width,r.y*image.height,r.w*image.width,r.h*image.height,0,0,w,h);
+    layer.path=path.join(output,`source-crop-${si}-${li}.png`);fs.writeFileSync(layer.path,canvas.toBuffer('image/png'));delete layer.crop;
+  }
+}
+const preparedManifest=path.join(output,'prepared-manifest.json');fs.writeFileSync(preparedManifest,JSON.stringify(source));
+const p = loadProject(preparedManifest, preview ? { seconds: Number(preview) } : {});
 const duration = preview ? Math.min(p.duration, Number(preview)) : p.duration;
 if (p.music || p.sfx?.length) throw new Error('Autopilot 薄适配尚未接入独立音乐与音效');
 const count = Math.ceil(duration * p.fps - 1e-6);

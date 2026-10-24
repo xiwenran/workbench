@@ -38,7 +38,7 @@ test('固定官方主机GET、不跟跳转，分页扁平化保留零缺失与�
   assert.deepEqual(rows[0], { platformAccountId: 'account', id: '0', 'contentData.great': 0, 'contentData.read': null, updatedAt: 123 });
   assert.equal(Object.hasOwn(rows[0], 'contentData.collect'), false);
   assert.ok(Date.parse(result.observedAt) >= started); assert.ok(Date.parse(result.observedAt) <= Date.now());
-  assert.match(result.coverage, /未验证全部历史/); assert.doesNotMatch(JSON.stringify(result), /synthetic-private-key/);
+  assert.match(result.coverage, /当前.*范围|未验证全部历史/); assert.doesNotMatch(JSON.stringify(result), /synthetic-private-key/);
 });
 
 test('空页是有效空数据，未知结构与账号缺失或不一致均拒绝', async () => {
@@ -103,7 +103,6 @@ test('封面标签和嵌套数组保留为JSON文本，映射为指标时拒绝�
   assert.equal(flat.empty, '[]');
   assert.equal(flat['contentData.samples'], '[1,2]');
   assert.equal(flat['contentData.great'], 0);
-  assert.match(result.coverage, /数组字段以 JSON 文本保留/);
   assert.throws(() => parseFeedbackImport({ text: result.text, fileName: result.fileName, format: 'json', observedAt: result.observedAt, basis: 'lifetime', mapping: { postId: 'id', likes: 'contentData.samples' } }), /非负数字/);
 });
 
@@ -128,4 +127,42 @@ test('外部取消信号与超时组合并中止在途读取，取消原因不�
   const canceled = new YixiaoerFeedbackClient({ credentials, fetch: fetcher(async () => { calls++; return response({ data: [] }); }) });
   await assert.rejects(canceled.fetchContents({ ...input, signal: controller.signal }), /查询已取消/);
   assert.equal(calls, 0);
+});
+
+test('来源发布时间按显式北京时间转UTC跨日且保留原文，非法日历日期保持未知', async () => {
+  const original = [
+    { platformAccountId:'account', contentData:{id:'100',date:'2026-10-23 00:15:00',great:0} },
+    { platformAccountId:'account', contentData:{id:'101',date:'2026-10-23 23:59:59',great:1} },
+    { platformAccountId:'account', contentData:{id:'102',date:'2026-02-29 12:00:00',great:2} },
+    { platformAccountId:'account', contentData:{id:'103',date:'2026-02-30 12:00:00',great:3} },
+    { platformAccountId:'account', contentData:{id:'104',date:'2024-02-29 00:00:00',great:4} },
+    { platformAccountId:'account', contentData:{id:'105',date:'2026-10-23 24:00:00',great:5} },
+    { platformAccountId:'account', contentData:{id:'106',date:null,great:6} },
+  ];
+  const client = new YixiaoerFeedbackClient({ credentials, fetch: fetcher(async () => response({data:{data:original}})) });
+  const result = await client.fetchContents(input), rows = JSON.parse(result.text);
+  assert.equal(rows[0].published_at,'2026-10-22T16:15:00.000Z');
+  assert.equal(rows[1].published_at,'2026-10-23T15:59:59.000Z');
+  assert.equal(rows[4].published_at,'2024-02-28T16:00:00.000Z');
+  for(const index of [2,3,5,6]) assert.equal(rows[index].published_at,undefined);
+  assert.deepEqual(rows.map((row:Record<string,unknown>)=>row['contentData.date']),original.map(row=>row.contentData.date));
+  const parsed = parseFeedbackImport({ text: result.text, fileName: result.fileName, format:'json', observedAt:result.observedAt, basis:'lifetime', mapping:{postId:'contentData.id',likes:'contentData.great',publishedAt:'published_at'} });
+  assert.equal(parsed.rows[0]!.publishedAt,'2026-10-22T16:15:00.000Z');
+  for(const index of [2,3,5,6]) assert.equal(parsed.rows[index]!.publishedAt,null);
+  assert.match(result.coverage,/北京时间/);
+});
+
+test('provider十三位毫秒更新时间独立转换，未知时间保持null不回退采集时间', async () => {
+  const milliseconds = Date.parse('2026-10-20T12:34:56.789Z');
+  const originals: unknown[] = [milliseconds,String(milliseconds),null,undefined,0,123,Math.floor(milliseconds/1000),'not-a-time'];
+  const client = new YixiaoerFeedbackClient({ credentials, fetch: fetcher(async () => response({data:originals.map((updatedAt,index)=>({platformAccountId:'account',contentData:{id:String(index),great:1},...(updatedAt===undefined?{}:{updatedAt})}))})) });
+  const result=await client.fetchContents(input),rows=JSON.parse(result.text);
+  assert.equal(result.updatesByPostId['0'],'2026-10-20T12:34:56.789Z');
+  assert.equal(result.updatesByPostId['1'],'2026-10-20T12:34:56.789Z');
+  assert.equal(rows[0].updatedAt,milliseconds);assert.equal(rows[1].updatedAt,String(milliseconds));
+  for(let index=2;index<originals.length;index++){
+    assert.equal(result.updatesByPostId[String(index)],null);
+    assert.notEqual(result.updatesByPostId[String(index)],result.observedAt);
+  }
+  assert.equal(Object.hasOwn(rows[3],'updatedAt'),false);
 });

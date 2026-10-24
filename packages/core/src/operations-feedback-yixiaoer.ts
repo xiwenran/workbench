@@ -6,6 +6,18 @@ type Credentials = { teamId: string; clientId: string; apiKey: string | null };
 type Input = { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal };
 type FlatRow = Record<string, Scalar>;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+function beijingPublished(value: unknown): string | null {
+  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value))return null;
+  const local=value.replace(' ','T'),time=Date.parse(local+'+08:00');
+  if(!Number.isFinite(time)||new Date(time+8*3_600_000).toISOString().slice(0,19)!==local)return null;
+  return new Date(time).toISOString();
+}
+function providerUpdated(value:unknown):string|null {
+  const numeric=typeof value==='number'?value:typeof value==='string'&&/^\d{13}$/.test(value)?Number(value):null;
+  if(numeric!==null&&Number.isSafeInteger(numeric)&&numeric>=1_000_000_000_000&&numeric<10_000_000_000_000)return new Date(numeric).toISOString();
+  if(typeof value==='string'&&/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)))return new Date(value).toISOString();
+  return null;
+}
 
 function flatten(row: Record<string, unknown>): FlatRow {
   const result: FlatRow = Object.create(null);
@@ -54,14 +66,14 @@ export class YixiaoerFeedbackClient {
   constructor(private readonly options: { credentials: () => Promise<Credentials>; fetch?: typeof fetch }) {
     this.fetcher = options.fetch ?? globalThis.fetch;
   }
-  async fetchContents(input: Input): Promise<{ text: string; observedAt: string; fileName: string; coverage: string }> {
+  async fetchContents(input: Input): Promise<{ text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId:Record<string,string|null> }> {
     if (!Object.hasOwn(platformNames, input.platform) || typeof input.platformAccountId !== 'string' || !input.platformAccountId.trim() || input.platformAccountId.length > 200 || /[\x00-\x1f\x7f]/.test(input.platformAccountId)) throw new Error('请选择有效的已登记平台账号');
     let credentials: Credentials;
     try { credentials = await this.options.credentials(); }
     catch { throw new Error('请前往现有设置 → 知发，配置蚁小二连接'); }
     if (!credentials || typeof credentials.teamId !== 'string' || !credentials.teamId.trim() || typeof credentials.apiKey !== 'string' || !credentials.apiKey.trim() || /[\r\n]/.test(credentials.apiKey)) throw new Error('请前往现有设置 → 知发，配置蚁小二连接');
     const observedAt = new Date().toISOString();
-    const rows: FlatRow[] = [], columns = new Set<string>(), pages = new Set<string>();
+    const rows: FlatRow[] = [], columns = new Set<string>(), pages = new Set<string>(),updatesByPostId:Record<string,string|null>=Object.create(null);
     for (let page = 1; page <= 10; page++) {
       if (input.signal?.aborted) throw new Error('蚁小二查询已取消');
       const url = new URL(ENDPOINT);
@@ -89,6 +101,9 @@ export class YixiaoerFeedbackClient {
       for (const value of data) {
         if (!record(value) || value.platformAccountId !== input.platformAccountId) throw new Error('蚁小二作品账号归属无法确认，已停止读取');
         const flat = flatten(value);
+        const published=beijingPublished(flat['contentData.date']);
+        if(published&&!Object.hasOwn(flat,'published_at'))flat.published_at=published;
+        const postId=flat['contentData.id'];if(typeof postId==='string')updatesByPostId[postId]=providerUpdated(flat.updatedAt);
         for (const key of Object.keys(flat)) columns.add(key);
         if (columns.size > 100) throw new Error('蚁小二作品字段超过 100 列，请改用文件导入');
         current.push(flat);
@@ -102,7 +117,7 @@ export class YixiaoerFeedbackClient {
       if (data.length < 100) {
         const text = JSON.stringify(rows);
         if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new Error('蚁小二导入内容超过 2 MB，请改用文件导入');
-        return { text, observedAt, fileName: `蚁小二-${platformNames[input.platform]}-作品数据.json`, coverage: `本次读取 ${page} 页、${rows.length} 篇作品；仅代表接口当前返回范围，未验证全部历史、字段完整性及统计口径。数组字段以 JSON 文本保留，未转换为指标。` };
+        return { text, observedAt, fileName: `蚁小二-${platformNames[input.platform]}-作品数据.json`,updatesByPostId, coverage: `本次读取 ${page} 页、${rows.length} 篇作品，仅代表接口当前保留范围。无时区的发布时间按北京时间解释并保留原文；来源更新时间独立保存，未知时保持缺失。` };
       }
     }
     throw new Error('蚁小二已读取 10 个满页，达到单次范围上限，未保存部分结果；请改用文件导入');

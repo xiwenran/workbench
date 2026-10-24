@@ -8,12 +8,12 @@ import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedba
 export type FeedbackPlatform = 'xhs' | 'douyin' | 'x';
 export interface FeedbackAccount { id: string; name: string; platform: FeedbackPlatform; platformAccountId: string; createdAt: string }
 export interface FeedbackPublication { id: string; accountId: string; platformPostId: string; title: string; url: string | null; publishedAt: string | null; topic: string; createdAt: string }
-export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer'; fileName: string; digest: string; coverage?: string } }
+export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer'; fileName: string; digest: string; coverage?: string; updatedAt?: string | null } }
 interface State { version: 1; accounts: FeedbackAccount[]; publications: FeedbackPublication[]; snapshots: FeedbackSnapshot[]; imports: string[]; collectionPlans?: FeedbackCollectionPlan[] }
 export interface FeedbackPreview extends ParsedFeedbackImport { token: string; accountId: string; expiresAt: string; duplicate: boolean }
 export interface FeedbackCollectionPlan { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24; mapping: FeedbackMapping; nextRunAt: string | null; lastAttemptAt: string | null; lastSuccessAt: string | null; state: 'idle' | 'running' | 'success' | 'failed'; message: string; runId?: string }
-interface SourceBatch { text: string; observedAt: string; fileName: string; coverage: string }
-interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number; source?: { coverage: string; bind: boolean; runId?: string; scheduled?: boolean } }
+interface SourceBatch { text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId?: Record<string,string | null> }
+interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number; source?: { coverage: string; bind: boolean; runId?: string; scheduled?: boolean; updatesByPostId?: Record<string,string | null> } }
 interface RemotePending { projectRoot: string; accountId: string; batch: SourceBatch; expires: number }
 const platforms = ['xhs', 'douyin', 'x'];
 const empty = (): State => ({ version: 1, accounts: [], publications: [], snapshots: [], imports: [] });
@@ -158,6 +158,23 @@ export class OperationsFeedbackService {
     await this.root(project); const table = inspectFeedbackTable(input);
     return { columns: table.columns, suggestedMapping: table.suggestedMapping, rowCount: table.rows.length };
   }
+  async updatePublication(project: string, publicationId: string, input: {topic?: string; publishedAt?: string | null}) {
+    boundedText(publicationId,'作品',128);
+    if (input.topic === undefined && input.publishedAt === undefined) throw new Error('请填写需要修改的选题或发布时间');
+    let topic: string | undefined;
+    if (input.topic !== undefined) {
+      if (typeof input.topic !== 'string') throw new Error('选题无效');
+      topic = input.topic.trim() ? boundedText(input.topic,'选题',100) : '';
+    }
+    const publishedAt = input.publishedAt === undefined ? undefined : input.publishedAt === null ? null : timestamp(input.publishedAt,'发布时间');
+    return this.change(project,state => {
+      const item=state.publications.find(p=>p.id===publicationId);
+      if(!item)throw new Error('作品不属于当前项目');
+      if(topic!==undefined)item.topic=topic;
+      if(publishedAt!==undefined)item.publishedAt=publishedAt;
+      return structuredClone(item);
+    });
+  }
   async previewImport(project: string, input: FeedbackImportInput & { accountId: string }): Promise<FeedbackPreview> {
     const root = await this.root(project), state = await this.load(root), account = state.accounts.find(a => a.id === input.accountId);
     if (!account) throw new Error('账号不属于当前项目');
@@ -194,7 +211,7 @@ export class OperationsFeedbackService {
         if (!publication) { publication = { id: randomUUID(), accountId: account.id, platformPostId: row.platformPostId, title: row.title, url: row.url, publishedAt: row.publishedAt, topic: '', createdAt: new Date().toISOString() }; state.publications.push(publication); }
         state.snapshots.push({ id: randomUUID(), publicationId: publication.id, observedAt: pending.parsed.observedAt, importedAt: new Date().toISOString(),
           basis: pending.parsed.basis, periodStart: pending.parsed.periodStart, periodEnd: pending.parsed.periodEnd, metrics: row.metrics,
-          source: { kind: pending.source ? 'yixiaoer' : 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage } : {}) } });
+          source: { kind: pending.source ? 'yixiaoer' : 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage,updatedAt:pending.source.updatesByPostId?.[row.platformPostId] ?? null } : {}) } });
       }
       state.imports.push(batchKey); return { duplicate: false, imported: pending.parsed.rows.length };
     });
@@ -228,7 +245,7 @@ export class OperationsFeedbackService {
     if (!item || item.projectRoot !== root || item.expires < Date.now()) throw new Error('取数预览已过期或不属于当前项目');
     if (input.basis !== 'lifetime' || input.confirmedCumulative !== true) throw new Error('请先核对这些字段确实是作品累计指标');
     const preview = await this.previewImport(project, { ...item.batch, format: 'json', mapping: input.mapping, basis: 'lifetime', accountId: item.accountId });
-    this.pending.get(preview.token)!.source = { coverage: item.batch.coverage, bind: true };
+    this.pending.get(preview.token)!.source = { coverage: item.batch.coverage, bind: true, updatesByPostId:item.batch.updatesByPostId };
     return preview;
   }
   async setSchedule(project: string, input: { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24 }) {
@@ -274,7 +291,7 @@ export class OperationsFeedbackService {
       let result = { duplicate: false, imported: 0 };
       if (batch.text.trim() !== '[]') {
         const preview = await this.previewImport(project, { ...batch, accountId, format:'json', basis:'lifetime', mapping:plan.mapping });
-        this.pending.get(preview.token)!.source = { coverage:batch.coverage, bind:false, runId, scheduled };
+        this.pending.get(preview.token)!.source = { coverage:batch.coverage, bind:false, runId, scheduled,updatesByPostId:batch.updatesByPostId };
         if (signal.aborted || this.stopped) { this.pending.delete(preview.token); throw new Error('回收已停止'); }
         result = await this.confirmImport(project,preview.token);
       }

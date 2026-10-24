@@ -2,7 +2,10 @@ export type VideoTemplate = 'characters' | 'handdraw' | 'science';
 export type VideoStatus = 'draft' | 'planned' | 'making_images' | 'making_audio' | 'ready' | 'rendering' | 'preview_ready' | 'approved' | 'complete' | 'failed' | 'unknown';
 export interface VideoDrawingPart { id: string; polygon: number[][] }
 export interface VideoSciencePart { type: 'box' | 'cylinder'; x: number; y: number; z: number; w?: number; d?: number; h: number; radius?: number; color?: string; label?: string; keys?: Array<{ t: number; x?: number; y?: number; z?: number }> }
-export interface VideoShot { id: string; narration: string; imagePrompt: string; title?:string; imageAssetId?: string; seconds?: number; drawingParts?: VideoDrawingPart[]; drawingImageSha256?:string; scienceParts?: VideoSciencePart[] }
+export interface VideoSourceRect { x: number; y: number; w: number; h: number }
+export interface VideoCharacterLayer { crop?: VideoSourceRect; type: 'image' | 'text' | 'arrow'; assetId?: string; text?: string; x: number; y: number; w: number; h?: number; size?: number; color?: string; from?: number; to?: number; keys?: Array<{ t: number; x?: number; y?: number; w?: number; angle?: number; alpha?: number; progress?: number }> }
+export interface VideoScienceLink { from: number; to: number; start: number; end: number; color?: string; label?: string }
+export interface VideoShot { id: string; narration: string; imagePrompt: string; title?:string; imageAssetId?: string; seconds?: number; drawingParts?: VideoDrawingPart[]; drawingSourceRect?: VideoSourceRect; drawingContextRect?: VideoSourceRect; drawingContextAssetId?: string; drawingSourcePolygon?: number[][]; drawingImageSha256?:string; scienceParts?: VideoSciencePart[]; scienceLinks?: VideoScienceLink[]; characterLayers?: VideoCharacterLayer[] }
 export interface VideoSource { id: string; kind: 'text' | 'link' | 'knowledge'; title: string; text: string; url?: string; knowledgePath?: string; knowledgeSection?: string; knowledgeExcerpt?: string; sourceSha256?: string; sha256: string }
 export interface VideoAsset { id: string; kind: 'image' | 'audio'; path: string; sha256: string; bytes: number; createdAt: string; threadId?: string; turnId?: string;sourceUrl?:string }
 export interface VideoCaption { start: number; end: number; text: string }

@@ -41,7 +41,10 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
   if (data.version !== 1 || data.style !== style) throw new Error(`当前渲染器需要 version 1 / ${style} 清单`);
   const files: string[] = [data.voice?.path, data.font, data.captionFont, data.music?.path].filter(Boolean);
   for (const shot of data.shots ?? []) for (const layer of shot.layers ?? []) if (layer.type === 'image') files.push(layer.path);
-  for (const action of data.actions ?? []) if (action.path) files.push(action.path);
+  for (const action of data.actions ?? []) {
+    if (action.path) files.push(action.path);
+    if (action.context?.path !== undefined) files.push(action.context.path);
+  }
   if (data.hand?.path) files.push(data.hand.path);
   const fingerprints: string[] = [];
   for (const file of files) {

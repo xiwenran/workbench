@@ -31,6 +31,7 @@ actions = p.get('actions', [])
 if not actions or len(actions) > 100:
     raise ValueError('Handdraw requires 1–100 semantic illustration actions')
 prepared = []
+contexts = []
 for index, action in enumerate(actions):
     start, end = action['start'], action['end']
     scene_end = action.get('sceneEnd', duration)
@@ -49,7 +50,43 @@ for index, action in enumerate(actions):
     if action['w'] <= 0 or action['h'] <= 0:
         raise ValueError('Positive illustration dimensions required')
     name = f'action-{index:03d}'
-    metadata = stroke_assets.build_illustration(name, base / action['path'], int(action['w']), int(action['h']), parts=action['parts'], seconds=end - start)
+    if action.get('context'):
+        context=action['context'];r=context['crop']
+        if not all(isinstance(r.get(k),(int,float)) and math.isfinite(r[k]) for k in ('x','y','w','h')) or r['x']<0 or r['y']<0 or r['w']<=0 or r['h']<=0 or r['x']+r['w']>1.000001 or r['y']+r['h']>1.000001:
+            raise ValueError('Invalid context crop')
+        if not all(isinstance(context.get(k),(int,float)) and math.isfinite(context[k]) for k in ('x','y','w','h')) or context['x']<0 or context['y']<0 or context['w']<=0 or context['h']<=0 or context['x']+context['w']>width or context['y']+context['h']>height*.82:
+            raise ValueError('Invalid context display bounds')
+        context_path=(base/context.get('path',action['path'])).resolve()
+        try:
+            context_path.relative_to(base.resolve())
+        except ValueError:
+            raise ValueError('Context image escapes the video project')
+        if not context_path.is_file():
+            raise ValueError('Context image must be a project-owned file')
+        original=Image.open(context_path).convert('RGBA')
+        crop=original.crop((round(r['x']*original.width),round(r['y']*original.height),round((r['x']+r['w'])*original.width),round((r['y']+r['h'])*original.height)))
+        scale=min(context['w']/crop.width,context['h']/crop.height)
+        crop=crop.resize((max(1,round(crop.width*scale)),max(1,round(crop.height*scale))),Image.Resampling.LANCZOS)
+        contexts.append((action,crop,round(context['x']+(context['w']-crop.width)/2),round(context['y']+(context['h']-crop.height)/2)))
+    source_path = base / action['path']
+    if action.get('crop'):
+        r = action['crop']
+        if not all(isinstance(r.get(k), (int, float)) and math.isfinite(r[k]) for k in ('x', 'y', 'w', 'h')) or r['x'] < 0 or r['y'] < 0 or r['w'] <= 0 or r['h'] <= 0 or r['x'] + r['w'] > 1.000001 or r['y'] + r['h'] > 1.000001:
+            raise ValueError('Invalid source crop')
+        original = Image.open(source_path).convert('RGBA')
+        source_path = output / f'{name}-source-crop.png'
+        cropped=original.crop((round(r['x'] * original.width), round(r['y'] * original.height), round((r['x'] + r['w']) * original.width), round((r['y'] + r['h']) * original.height)))
+        if action.get('polygon') is not None:
+            polygon=action['polygon']
+            if not isinstance(polygon,list) or not 3<=len(polygon)<=100 or any(not isinstance(point,list) or len(point)!=2 or any(not isinstance(n,(int,float)) or isinstance(n,bool) or not math.isfinite(n) or not 0<=n<=1 for n in point) for point in polygon):
+                raise ValueError('Invalid semantic crop polygon')
+            mask=Image.new('L',cropped.size)
+            ImageDraw.Draw(mask).polygon([(round(x*cropped.width),round(y*cropped.height)) for x,y in polygon],fill=255)
+            cropped.putalpha(Image.fromarray(np.minimum(np.asarray(cropped.getchannel('A')),np.asarray(mask))))
+        paper_source=Image.new('RGBA',cropped.size,'white')
+        paper_source.alpha_composite(cropped)
+        paper_source.convert('RGB').save(source_path)
+    metadata = stroke_assets.build_illustration(name, source_path, int(action['w']), int(action['h']), parts=action['parts'], seconds=end - start)
     if metadata['engine'] != 'draw-v2':
         raise ValueError('Expected real draw-v2 strokes')
     if metadata['drawability']['minimum_seconds'] > end - start:
@@ -64,19 +101,34 @@ hand, nib = None, [0, 0]
 if p.get('hand'):
     calibrated = prepare_hand(dict(p['hand'], source=str(base / p['hand']['path'])), base, output, height, str(font), 0)
     source = Image.open(calibrated['source']).convert('RGBA')
-    scale = calibrated['scale']
+    # Display sizing is independent of the upstream full-canvas forearm calibration.
+    scale = min(calibrated['scale'], height * .32 / source.height)
     hand = source.resize((max(1, round(source.width * scale)), max(1, round(source.height * scale))), Image.Resampling.LANCZOS)
     nib = [v * scale for v in calibrated['nib']]
 def frame(t):
     image = Image.new('RGBA', (width, height), paper)
+    for action, context, x, y in contexts:
+        if action['start'] <= t < action.get('sceneEnd',duration):
+            image.alpha_composite(context,(x,y))
     for action, metadata, layers in prepared:
         if t < action['start'] or t >= action.get('sceneEnd', duration):
             continue
-        progress = min(1., (t - action['start']) / (action['end'] - action['start']))
+        progress = min(1., .025 + .975 * (t - action['start']) / (action['end'] - action['start']))
         image.alpha_composite(Image.fromarray(illustration_layers.compose(layers, progress)), (round(action['x']), round(action['y'])))
+        if action.get('title'):
+            draw = ImageDraw.Draw(image)
+            draw.text((width / 2, height * .07), str(action['title']), font=caption_font, fill='#253841', anchor='mm')
         if hand is not None and progress < 1:
             tip, lift = asset_tip(metadata, progress)
-            image.alpha_composite(hand, (round(action['x'] + tip[0] - nib[0]), round(action['y'] + tip[1] - nib[1] - lift)))
+            tool = Image.new('RGBA', (width, height))
+            tool.alpha_composite(hand, (round(action['x'] + tip[0] - nib[0]), round(action['y'] + tip[1] - nib[1] - lift)))
+            # Keep the tool out of the subtitle band; fade its cut edge and exit.
+            alpha = np.asarray(tool.getchannel('A')).astype(float)
+            bottom = height * .81
+            fade = np.clip((bottom - np.arange(height)) / max(1, height * .04), 0, 1)
+            exit_alpha = min(1., (1 - progress) / .06)
+            tool.putalpha(Image.fromarray((alpha * fade[:, None] * exit_alpha).astype('uint8')))
+            image.alpha_composite(tool)
     cue = next((c for c in p['captions'] if c['start'] <= t < c['end']), None)
     if cue:
         draw = ImageDraw.Draw(image)
@@ -106,4 +158,4 @@ except BaseException:
     encoder.terminate()
     encoder.wait()
     raise
-(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'actions': [{'path': a['path'], 'drawability': m['drawability']} for a, m, _ in prepared]}, indent=2))
+(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sourceCrop': a.get('crop')} for a, m, _ in prepared]}, indent=2))

@@ -25,7 +25,10 @@ export function boundedText(value: unknown, label: string, max = 300): string {
 }
 export function timestamp(value: unknown, label: string): string {
   const s = boundedText(value, label, 80);
-  if (!/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/i.test(s) || !Number.isFinite(Date.parse(s))) throw new Error(`${label}需要带时区的完整时间`);
+  const m=s.match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/i);
+  if(!m)throw new Error(`${label}需要带时区的完整时间`);
+  const year=Number(m[1]),month=Number(m[2]),day=Number(m[3]),days=[31,year%4===0&&(year%100!==0||year%400===0)?29:28,31,30,31,30,31,31,30,31,30,31];
+  if(year<1||month<1||month>12||day<1||day>days[month-1]!||Number(m[4])>23||Number(m[5])>59||Number(m[6])>59||!Number.isFinite(Date.parse(s)))throw new Error(`${label}需要有效日期和带时区的完整时间`);
   return new Date(s).toISOString();
 }
 function csv(text: string): string[][] {
