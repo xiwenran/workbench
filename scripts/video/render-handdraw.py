@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+os.environ['HANDDRAW_HANZI_FETCH'] = '0'
 RESOURCE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RESOURCE / 'vendor/video/handdraw/scripts'))
 import stroke_assets
@@ -27,11 +28,13 @@ font = base / p['captionFont'] if p.get('captionFont') else RESOURCE / 'vendor/v
 caption_font = ImageFont.truetype(str(font), round(width / 30))
 assets = output / 'draw-assets'
 stroke_assets.configure_assets(assets, str(font), 0, fps)
+os.environ['HANDDRAW_ASSET_CACHE'] = str(assets / 'hanzi-cache')
 actions = p.get('actions', [])
 if not actions or len(actions) > 100:
     raise ValueError('Handdraw requires 1–100 semantic illustration actions')
 prepared = []
 contexts = []
+titles = []
 for index, action in enumerate(actions):
     start, end = action['start'], action['end']
     scene_end = action.get('sceneEnd', duration)
@@ -41,6 +44,22 @@ for index, action in enumerate(actions):
         if start >= duration:
             continue
         raise ValueError('Drawing action must fit the preview; preview should include complete drawing actions')
+    if action.get('title'):
+        title = str(action['title'])
+        if len(title) > 20:
+            raise ValueError('Handwritten scene title must fit twenty characters')
+        title_name = f'title-{index:03d}'
+        title_metadata = stroke_assets.build_text(title_name, title, round(width / 27), color='#253841')
+        handwriting = title_metadata['handwriting']
+        if handwriting.get('mode') != 'stroke_order' or handwriting.get('compressed'):
+            raise ValueError('Scene title requires available uncompressed stroke-order handwriting')
+        title_seconds = float(handwriting['seconds'])
+        if start + title_seconds >= end:
+            raise ValueError('Narration window is too short for the handwritten title and illustration')
+        titles.append({'metadata': title_metadata, 'pixels': np.asarray(Image.open(assets / (title_name + '.png')).convert('RGBA')),
+                       'reveal': np.load(assets / (title_name + '.npz'))['reveal'], 'start': start,
+                       'end': start + title_seconds, 'sceneEnd': scene_end, 'x': round(width * .055), 'y': round(height * .035)})
+        start += title_seconds
     if not action.get('parts'):
         raise ValueError('Semantic drawing parts are required; a brush reveal is not substituted')
     for key in ('x', 'y', 'w', 'h'):
@@ -91,7 +110,9 @@ for index, action in enumerate(actions):
         raise ValueError('Expected real draw-v2 strokes')
     if metadata['drawability']['minimum_seconds'] > end - start:
         raise ValueError('Drawing window is too short for the measured stroke complexity')
-    action = dict(action, x=action['x'] + (action['w'] - metadata['width']) / 2,
+    if metadata.get('time_compression', 1) > 1.001:
+        raise ValueError('Illustration cannot be compressed to fit the narration window')
+    action = dict(action, start=start, end=start + metadata['seconds'], x=action['x'] + (action['w'] - metadata['width']) / 2,
                   y=action['y'] + (action['h'] - metadata['height']) / 2)
     prepared.append((action, metadata, illustration_layers.load(assets, name)))
 if not prepared:
@@ -107,17 +128,24 @@ if p.get('hand'):
     nib = [v * scale for v in calibrated['nib']]
 def frame(t):
     image = Image.new('RGBA', (width, height), paper)
+    for title in titles:
+        if not title['start'] <= t < title['sceneEnd']:
+            continue
+        progress = min(1., max(0., (t - title['start']) / (title['end'] - title['start'])))
+        pixels = title['pixels'].copy()
+        pixels[:, :, 3] = np.rint(pixels[:, :, 3] * np.clip((progress - title['reveal']) * 250, 0, 1)).astype('uint8')
+        image.alpha_composite(Image.fromarray(pixels), (title['x'], title['y']))
+        if hand is not None and progress < 1:
+            tip, lift = asset_tip(title['metadata'], progress)
+            image.alpha_composite(hand, (round(title['x'] + tip[0] - nib[0]), round(title['y'] + tip[1] - nib[1] - lift)))
     for action, context, x, y in contexts:
         if action['start'] <= t < action.get('sceneEnd',duration):
             image.alpha_composite(context,(x,y))
     for action, metadata, layers in prepared:
         if t < action['start'] or t >= action.get('sceneEnd', duration):
             continue
-        progress = min(1., .025 + .975 * (t - action['start']) / (action['end'] - action['start']))
+        progress = min(1., max(0., (t - action['start']) / (action['end'] - action['start'])))
         image.alpha_composite(Image.fromarray(illustration_layers.compose(layers, progress)), (round(action['x']), round(action['y'])))
-        if action.get('title'):
-            draw = ImageDraw.Draw(image)
-            draw.text((width / 2, height * .07), str(action['title']), font=caption_font, fill='#253841', anchor='mm')
         if hand is not None and progress < 1:
             tip, lift = asset_tip(metadata, progress)
             tool = Image.new('RGBA', (width, height))
@@ -164,4 +192,4 @@ except BaseException:
     encoder.terminate()
     encoder.wait()
     raise
-(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sourceCrop': a.get('crop')} for a, m, _ in prepared]}, indent=2))
+(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'timeCompression': m.get('time_compression', 1)} for a, m, _ in prepared]}, indent=2))

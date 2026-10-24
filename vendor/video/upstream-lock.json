@@ -158,6 +158,18 @@
         {
           "path": "assets/hands/catalog.json",
           "sha256": "dbe0313ca5f944ccc689f50386194920ebed9cefebd4a4e92eff1eef3072802b"
+        },
+        {
+          "path": "assets/hanzi/ARPHICPL.TXT",
+          "sha256": "5590533436c70f10f2f524ee61456238c290175c6662fbe1c700b5f038a6d328"
+        },
+        {
+          "path": "assets/hanzi/NOTICE.txt",
+          "sha256": "efbfb5773082d2ef8c495fb330a69d2252b127a1b3a593bd815e1bfc7f74693d"
+        },
+        {
+          "path": "assets/hanzi/gb2312-strokes.json.xz",
+          "sha256": "9c11d4e6368433ce27212a41d05c1d4bd4121e1cc761a688c6d756de60f2934f"
         }
       ]
     },

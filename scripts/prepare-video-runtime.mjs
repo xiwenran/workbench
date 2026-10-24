@@ -9,11 +9,11 @@ const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const filtered=source=>!['__pycache__','.DS_Store'].includes(path.basename(source))&&!/\.(?:pyc|pyo)$/.test(source);
 export const videoSourceFiles=Object.entries({
-  'scripts/video':['render-autopilot.mjs','render-common.mjs','render-handdraw.py','render-native.mjs'],
+  'scripts/video':['render-autopilot.mjs','render-common.mjs','render-handdraw.py','render-native.mjs','science-scene.mjs'],
   'vendor/video':['README.md','character-references.json','runtime-lock.json','upstream-lock.json'],
   'vendor/video/anatomy':['LICENSE','kit/iso-kit.mjs'],
   'vendor/video/fonts':['LXGWWenKai-Regular.ttf','LXGWWenKai-Regular.ttf.OFL.txt','NotoSansSC-Regular.ttf','NotoSansSC-Regular.ttf.OFL.txt','manifest.json'],
-  'vendor/video/handdraw':['LICENSE','assets/hands/catalog.json','assets/hands/navy.png'],
+  'vendor/video/handdraw':['LICENSE','assets/hands/catalog.json','assets/hands/navy.png','assets/hanzi/gb2312-strokes.json.xz','assets/hanzi/ARPHICPL.TXT','assets/hanzi/NOTICE.txt'],
   'vendor/video/handdraw/scripts':['aspect_ratio.py','caption_assets.py','fonts.py','hand_assets.py','handwriting.py','hosted_assets.py','illustration_layers.py','line_drawing.py','line_topology.py','lineart_gate.py','motion_profile.py','paint_motion.py','stroke_assets.py','stroke_paths.py','video_renderer.py','watermark_assets.py'],
   'vendor/video/stickman':['LICENSE','scripts/autopilot-core.mjs','scripts/autopilot-render.mjs'],
   'vendor/video/stickman/assets/b1':['LUCIDE-LICENSE.txt','calendar-crayon.png','camera-handdrawn.png','character-pose-sheet-v6.png','clapper-crayon.png','idea-bulb-crayon.png','idea-note-crayon.png','open-source-crayon.png','script-page-crayon.png','youtube-crayon.png'],

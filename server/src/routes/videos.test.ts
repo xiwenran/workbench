@@ -32,7 +32,7 @@ async function fixture() {
     getProject: async id => { if (id !== 'p' && id !== 'q') throw new VideoWorkspaceError('项目不存在。', 404); return { path: id === 'p' ? p : q }; },
     sessions: {
       hasActiveWork: () => false,
-      text: async input => { ++modelCalls; return { threadId: 'synthetic-thread', turnId: 'synthetic-turn', requestId: input.requestId, value: JSON.stringify({ shots: [{ narration: '测试旁白', imagePrompt: '角色讲解' }] }) }; },
+      text: async input => { ++modelCalls; return { threadId: 'synthetic-thread', turnId: 'synthetic-turn', requestId: input.requestId, value: JSON.stringify(input.requestId.includes(':parts:') ? {characterLayers:[{type:'image',assetId:'shot',x:0,y:0,w:200,crop:{x:0,y:0,w:1,h:1}}],drawingParts:[{id:'完整物体',polygon:[[0,0],[1,0],[1,1],[0,1]]}]} : { shots: [{ narration: '测试旁白', imagePrompt: '角色讲解' }] }) }; },
       image: async input => { ++modelCalls; return { threadId: 'synthetic-image-thread', turnId: 'synthetic-image-turn', requestId: input.requestId, value: { binary: png, mimeType: 'image/png', extension: 'png' } }; }
     },
     fonts: { hand: font, caption: font },
@@ -85,7 +85,7 @@ test('三模板从同一业务服务生成各自原生清单，手绘保留持�
   for(const template of ['characters','handdraw','science'] as const){const d=await prepared(f,template);await f.service.preview('p',d.id,d.revision);await f.service.idle();assert.equal((await f.service.get('p',d.id)).status,'preview_ready');}
   assert.deepEqual(f.manifests.map(m=>m.renderer),['autopilot','handdraw','anatomy']);
   assert.deepEqual(f.manifests.map(m=>m.data.style),['B1','HANDDRAW','ANATOMY']);
-  assert.ok(f.manifests[1]!.data.hand.path);assert.equal(f.manifests[1]!.data.actions[0].sceneEnd,1);assert.equal(f.manifests[1]!.data.actions[0].end,.95);
+  assert.ok(f.manifests[1]!.data.hand.path);assert.equal(f.manifests[1]!.data.actions[0].sceneEnd,1);assert.equal(f.manifests[1]!.data.actions[0].end,.7);
 });
 
 test('手绘按实际成图校准分区，未知校准只恢复原文本回合且不重复生图',async()=>{
@@ -206,7 +206,9 @@ test('批量生图中断保留已完成镜头，恢复当前请求后无需重�
   assert.equal(d.assets.length, 2); assert.ok(d.shots[0]!.imageAssetId); assert.equal(d.jobs[0]!.state, 'unknown');
   service.options.recoverModel = async input => ({ state: 'completed', result: { threadId: 'images', turnId: 'turn-2', requestId: input.requestId, value: { binary: png, extension: 'png', mimeType: 'image/png' } } });
   d = await service.recover('p', d.id, d.revision);
-  assert.equal(d.assets.length, 3); assert.ok(d.shots[1]!.imageAssetId); assert.equal(d.jobs[0]!.state, 'complete'); assert.equal(calls, 2);
+  assert.equal(d.assets.length, 3); assert.ok(d.shots[1]!.imageAssetId); assert.equal(d.jobs[0]!.state, 'failed');
+  await service.images('p',d.id,d.revision);await service.idle();d=await service.get('p',d.id);
+  assert.equal(d.jobs.at(-1)!.state,'complete');assert.ok(d.shots[1]!.characterImageSha256);assert.equal(calls,2);
 });
 
 test('模型已完成但图片不可用时可明确失败，允许修改；不误留为结果未知',async()=>{
@@ -268,7 +270,7 @@ test('plan和images使用真实service任务状态，模型仅使用注入测试
   assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision, shotId: 'bad' })).status, 400);
   assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision })).status, 200);
   await service.idle(); d = await service.get('p', d.id); assert.equal(d.assets.length, 2); assert.ok(d.shots[0]!.imageAssetId);
-  assert.equal(modelCalls(), 2);
+  assert.equal(modelCalls(), 3);
   assert.equal((await json('POST', `/${d.id}/cancel`, { projectId: 'p', revision: d.revision })).status, 409);
 });
 

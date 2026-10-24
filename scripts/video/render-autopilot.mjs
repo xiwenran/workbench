@@ -13,6 +13,7 @@ const [manifest, output, fingerprint, preview] = process.argv.slice(2);
 const source = JSON.parse(fs.readFileSync(manifest, 'utf8')), sourceBase = path.dirname(manifest);
 const local = file => file?.startsWith('@b1/') ? file : path.resolve(sourceBase,file);
 source.voice.path=local(source.voice.path);
+if(source.music)source.music.path=local(source.music.path);
 for(const field of ['font','captionFont'])if(source[field])source[field]=local(source[field]);
 for(const [si,shot] of source.shots.entries())for(const [li,layer] of shot.layers.entries())if(layer.type==='image'){
   layer.path=local(layer.path);
@@ -27,7 +28,6 @@ for(const [si,shot] of source.shots.entries())for(const [li,layer] of shot.layer
 const preparedManifest=path.join(output,'prepared-manifest.json');fs.writeFileSync(preparedManifest,JSON.stringify(source));
 const p = loadProject(preparedManifest, preview ? { seconds: Number(preview) } : {});
 const duration = preview ? Math.min(p.duration, Number(preview)) : p.duration;
-if (p.music || p.sfx?.length) throw new Error('Autopilot 薄适配尚未接入独立音乐与音效');
 const count = Math.ceil(duration * p.fps - 1e-6);
 const videoPath = path.join(output, 'film.mp4'), coverPath = path.join(output, 'cover.png'), subtitlePath = path.join(output, 'captions.srt');
 function run(executable, args) {
@@ -52,9 +52,31 @@ for (let i = 0; i < count; i++) {
   if (!child.stdin.write(frame(i / p.fps).data())) await Promise.race([once(child.stdin, 'drain'), completion.then(() => { throw new Error('编码器提前退出'); })]);
 }
 child.stdin.end(); await completion;
-// Preserve narration speed. Only leading delay and trailing padding are applied.
-if (p.music || p.sfx?.length) throw new Error('当前薄适配尚未接入背景音乐与独立音效，请先移除这两项');
-await run(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-y', '-i', silentPath, '-i', p.voicePath, '-filter_complex', `[1:a]adelay=${Math.round(p.lead * 1000)}:all=1,apad,atrim=0:${count / p.fps},alimiter=limit=0.97:level=false:latency=true[a]`, '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-t', String(count / p.fps), '-movflags', '+faststart', videoPath]);
+// Upstream's four deterministic program sounds, timed on the video timeline.
+// Narration keeps its original speed and gain; supporting audio is never normalized over it.
+function makeSfx(file) {
+  const rate=48000,n=Math.ceil(count/p.fps*rate),samples=new Float32Array(n);
+  let seed=8731;
+  const noise=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1;};
+  for(const s of p.sfx){
+    const len=s.kind==='chime'?.55:s.kind==='paper'?.22:.12;
+    for(let i=0;i<len*rate;i++){
+      const index=Math.round(s.time*rate)+i;if(index>=n)break;
+      const t=i/rate,env=Math.exp(-t*(s.kind==='chime'?8:25));
+      const value=s.kind==='paper'?noise():s.kind==='tap'?noise()*.6+Math.sin(t*2*Math.PI*170)*.4:Math.sin(2*Math.PI*(s.kind==='chime'?880:500-900*t)*t);
+      samples[index]+=value*env*s.gain;
+    }
+  }
+  const bytes=Buffer.alloc(44+n*2);bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(rate,24);bytes.writeUInt32LE(rate*2,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(n*2,40);
+  samples.forEach((s,i)=>bytes.writeInt16LE(Math.round(Math.max(-1,Math.min(1,s))*32767),44+i*2));fs.writeFileSync(file,bytes);
+}
+const audioArgs=['-v','error','-y','-i',silentPath,'-i',p.voicePath];
+const filters=[`[1:a]adelay=${Math.round(p.lead*1000)}:all=1,apad,atrim=0:${count/p.fps}[voice]`],mixes=['[voice]'];let audioIndex=2;
+if(p.sfx?.length){const f=path.join(output,'sfx.wav');makeSfx(f);audioArgs.push('-i',f);mixes.push(`[${audioIndex++}:a]`);}
+if(p.music){audioArgs.push('-stream_loop','-1','-i',p.music.path);filters.push(`[${audioIndex++}:a]volume=${p.music.gain}[music]`);mixes.push('[music]');}
+filters.push(`${mixes.join('')}amix=inputs=${mixes.length}:normalize=0:duration=first,alimiter=limit=0.97:level=false:latency=true[a]`);
+audioArgs.push('-filter_complex',filters.join(';'),'-map','0:v:0','-map','[a]','-c:v','copy','-c:a','aac','-b:a','192k','-t',String(count/p.fps),'-movflags','+faststart',videoPath);
+await run(process.env.FFMPEG || 'ffmpeg',audioArgs);
 const probe = JSON.parse(await run(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', videoPath]));
 if (!probe.streams.some(s => s.codec_type === 'video') || !probe.streams.some(s => s.codec_type === 'audio')) throw new Error('成片缺少视频或音频流');
 if (Math.abs(Number(probe.format.duration) - count / p.fps) > 0.2) throw new Error('成片时长不符');
@@ -63,4 +85,4 @@ function stamp(s) { const ms = Math.round(s * 1000); return `${String(Math.floor
 fs.writeFileSync(subtitlePath, p.captions.filter(c => c.start < duration).map((c, i) => `${i + 1}\n${stamp(c.start)} --> ${stamp(Math.min(c.end, duration))}\n${c.text}\n`).join('\n'));
 const result = { videoPath, coverPath, subtitlePath, duration: Number(probe.format.duration), cacheHit: false };
 const hashes = Object.fromEntries([videoPath, coverPath, subtitlePath].map(f => [path.basename(f), createHash('sha256').update(fs.readFileSync(f)).digest('hex')]));
-fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ fingerprint, result, hashes, frames: count, fullDecode: 'pass', narrationSpeed: 'unchanged', humanReview: 'required', upstream: 'kaomei/stickman-video-director@222fe9d59f2e7952b02c0d51a03aaf23fc659fee' }, null, 2));
+fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ fingerprint, result, hashes, frames: count, fullDecode: 'pass', narrationSpeed: 'unchanged', audioMix:{sfxCount:p.sfx?.length??0,musicGain:p.music?.gain??0,normalize:false}, humanReview: 'required', upstream: 'kaomei/stickman-video-director@222fe9d59f2e7952b02c0d51a03aaf23fc659fee' }, null, 2));

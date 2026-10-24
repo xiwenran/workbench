@@ -53,3 +53,39 @@ test('独立手绘语境仅接受本视频已登记图片与有效裁切边界',
   await assert.rejects(service.update('test',d.id,{revision:saved.revision,shots:[{...visual,drawingContextAssetId:'foreign'}]}),/不属于本视频/);
   await assert.rejects(service.update('test',d.id,{revision:saved.revision,shots:[{...visual,drawingSourcePolygon:[[0,0],[1,0],[Infinity,1]]}]}),/裁切边界/);
 });
+
+test('角色图层按实际新成图校准裁区，重试复用已登记且已校准的图片',async()=>{
+  const root=path.resolve('.tmp/video-replication-20261025/tests',randomUUID());await fs.mkdir(root,{recursive:true});
+  const {createCanvas}=await import('@napi-rs/canvas');const png=createCanvas(32,32).toBuffer('image/png');let images=0,calibrations=0;
+  const calibrated={type:'image' as const,assetId:'shot',x:50,y:80,w:240,crop:{x:.1,y:.2,w:.7,h:.6},keys:[{t:0,angle:0},{t:3,angle:.1}]};
+  const service=new VideoWorkspaceService({getProject:async()=>({path:root}),sessions:{hasActiveWork:()=>false,
+    image:async()=>{images++;return {threadId:'image',turnId:'turn',requestId:'request',value:{binary:png,extension:'png',mimeType:'image/png'}};},
+    text:async input=>{calibrations++;assert.equal(input.referenceImagePaths?.length,1);assert.ok((await fs.readFile(input.referenceImagePaths![0]!)).equals(png));return {threadId:'creation',turnId:'parts',requestId:'request',value:JSON.stringify({characterLayers:[calibrated]})};}}});
+  try{
+    let d=await service.create('test',{title:'递交资料',template:'characters'});
+    d=await service.addAsset('test',d.id,{revision:d.revision,kind:'image',filename:'identity.png',bytes:png,reference:true});
+    d=await service.update('test',d.id,{revision:d.revision,shots:[{id:randomUUID(),narration:'递交资料',imagePrompt:'独立构件',seconds:8,characterLayers:[{...calibrated,crop:{x:0,y:0,w:1,h:1}}]}]});
+    await service.images('test',d.id,d.revision);await service.idle();d=await service.get('test',d.id);
+    assert.equal(d.error,undefined);assert.deepEqual(d.shots[0]!.characterLayers,[calibrated]);
+    assert.equal(d.shots[0]!.characterImageSha256,d.assets.find(a=>a.id===d.shots[0]!.imageAssetId)!.sha256);
+    await service.images('test',d.id,d.revision);await service.idle();assert.equal(images,1);assert.equal(calibrations,1);
+  }finally{await service.dispose();}
+});
+
+test('科普具体结构与生命周期字段完整保存，拒绝不受控的几何和动作',async()=>{
+  const {service,d,shot}=await fixture();
+  const parts=[{type:'coil' as const,x:0,y:0,z:0,radius:6,h:12,turns:5,keys:[{t:0,h:12},{t:3,h:4}]},{type:'globe' as const,x:20,y:10,z:8,radius:7,glow:.7},{type:'extrude' as const,x:0,y:0,z:0,h:3,points:[[0,0],[10,0],[10,10],[0,10]]}];
+  const link={from:0,to:1,start:2,end:5,mode:'flow' as const,speed:.5,points:[[0,0,0],[20,0,0],[20,10,8]]};
+  const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,scienceParts:parts,scienceLinks:[link]}]});
+  assert.deepEqual(next.shots[0]!.scienceParts,parts);assert.deepEqual(next.shots[0]!.scienceLinks,[link]);
+  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,scienceParts:[{...parts[0],turns:25}]}]}),/圈数/);
+  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,scienceParts:[{...parts[0],keys:[{t:0,svg:'run'} as any]}]}]}),/不支持字段/);
+});
+
+test('角色手绘强调和原生低增益动作音效可保存，非法音量与线条被拒绝',async()=>{
+  const {service,d,shot}=await fixture();const layer={type:'line' as const,x:20,y:40,w:200,lineWidth:3,points:[[0,0],[200,0]],keys:[{t:0,progress:0},{t:2,progress:1}]};
+  const sfx=[{kind:'paper' as const,time:2,gain:.06}];const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,characterLayers:[layer]}],sfx});
+  assert.deepEqual(next.shots[0]!.characterLayers,[layer]);assert.deepEqual(next.sfx,sfx);
+  await assert.rejects(service.update('test',d.id,{revision:next.revision,sfx:[{...sfx[0]!,gain:.31}]}),/音效参数/);
+  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,characterLayers:[{...layer,points:[[0,0],[Infinity,1]]}]}]}),/点位/);
+});
