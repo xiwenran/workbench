@@ -5,20 +5,40 @@ import { createHash, randomUUID } from 'node:crypto';
 import { KnowledgeLibrary, type KnowledgeConnection, type KnowledgeAppendTarget } from './knowledge-library.js';
 import { KnowledgeReaderStore } from './knowledge-reader-store.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
-import { reserveKnowledgeTargets } from './knowledge-target-lock.js';
+import { reserveKnowledgeTargets, type KnowledgeTargetLease } from './knowledge-target-lock.js';
 
 const hash = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
-function zones(value: string): string[] {
-  const result: string[] = []; let start = -1; const names = new Set<string>();
-  for (const token of value.matchAll(/<!--\s*sync:(?:start|end)\b[\s\S]*?-->/g)) {
-    const name = /^<!--\s*sync:start\s+section="([^"\r\n]+)"\s*-->$/.exec(token[0]);
-    if (name) { if (start !== -1 || names.has(name[1]!)) throw new KnowledgeSaveError('同步区域边界不明确，请先核对来源', 'EDITOR_ZONE_INVALID', 409); start = token.index!; names.add(name[1]!); }
-    else if (/^<!--\s*sync:end\s*-->$/.test(token[0]) && start !== -1) { result.push(value.slice(start, token.index! + token[0].length)); start = -1; }
-    else throw new KnowledgeSaveError('同步区域边界不明确，请先核对来源', 'EDITOR_ZONE_INVALID', 409);
+/** 与原 capture 按行解析相同：围栏示例不作为真实区域。 */
+export function knowledgeSyncZones(value: string): { name: string; start: number; end: number; innerStart: number; innerEnd: number }[] {
+  const result: { name: string; start: number; end: number; innerStart: number; innerEnd: number }[] = [];
+  let offset = 0, fence = '', length = 0;
+  let active: { name: string; start: number; innerStart: number } | undefined;
+  const invalid = () => { throw new KnowledgeSaveError('同步区域边界不明确，请先核对来源', 'EDITOR_ZONE_INVALID', 409); };
+  for (const line of value.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g) ?? []) {
+    if (!line) continue;
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker) {
+      if (!fence) { fence = marker[0]!; length = marker.length; offset += line.length; continue; }
+      if (marker[0] === fence && marker.length >= length) { fence = ''; length = 0; offset += line.length; continue; }
+    }
+    if (!fence) {
+      const start = /^\s*<!--\s*sync:start\s+section="([^"\r\n]+)"\s*-->\s*$/.exec(line);
+      const end = /^\s*<!--\s*sync:end\s*-->\s*$/.test(line);
+      if (/^<!--\s*sync:(?:start|end)\b/.test(line.trim()) && !start && !end) invalid();
+      if (start) {
+        if (active || result.some(zone => zone.name === start[1])) invalid();
+        active = { name: start[1]!, start: offset, innerStart: offset + line.length };
+      } else if (end) {
+        if (!active) invalid();
+        result.push({ ...active!, innerEnd: offset, end: offset + line.length }); active = undefined;
+      }
+    }
+    offset += line.length;
   }
-  if (start !== -1 || (value.match(/<!--\s*sync:/g)?.length ?? 0) !== result.length * 2) throw new KnowledgeSaveError('同步区域缺失或损坏，请先核对来源', 'EDITOR_ZONE_INVALID', 409);
+  if (active) invalid();
   return result;
 }
+function zones(value: string): string[] { return knowledgeSyncZones(value).map(zone => value.slice(zone.start, zone.end)); }
 export function validateOrdinaryKnowledgeEdit(original: string, content: string): void {
   if (JSON.stringify(zones(original)) !== JSON.stringify(zones(content))) throw new KnowledgeSaveError('同步生成区需要通过来源或区块更新，普通保存只修改区外正文', 'EDITOR_ZONE_PROTECTED', 409);
 }
@@ -72,7 +92,11 @@ export class KnowledgePageEditor {
   private previews = new Map<string, Binding>();
   private directory: string;
   constructor(private library: KnowledgeLibrary, private reader: KnowledgeReaderStore, appDataDir: string, private python: string | undefined, private assertResources: () => Promise<void> = async () => {}) { this.directory = path.join(appDataDir, 'knowledge-edits'); }
-  async preview(input: unknown): Promise<KnowledgeEditPreview> {
+  async preview(input: unknown): Promise<KnowledgeEditPreview> { return this.prepare(input); }
+  /** 仅供宿主组合事务调用；普通 HTTP 入口不传入正文覆盖或 lease。 */
+  async previewComposite(input: unknown, ordinaryContent: string, recovery?: { draftFingerprint: string; baseSha256: string }): Promise<KnowledgeEditPreview> { return this.prepare(input, ordinaryContent, recovery); }
+  forgetCompositePreview(previewId: string): void { this.previews.delete(previewId); }
+  private async prepare(input: unknown, ordinaryContent?: string, recovery?: { draftFingerprint: string; baseSha256: string }): Promise<KnowledgeEditPreview> {
     await this.assertResources();
     if (!this.python) throw new KnowledgeSaveError('保存运行资源尚未准备', 'EDITOR_UNAVAILABLE', 500);
     const p = input as { path?: unknown; expectedSourceSha256?: unknown; expectedDocumentId?: unknown; expectedLibraryId?: unknown };
@@ -83,8 +107,8 @@ export class KnowledgePageEditor {
     const document = await this.reader.snapshot(p.path); const draft = document.state.draft;
     if (document.state.documentId !== p.expectedDocumentId || document.state.libraryId !== p.expectedLibraryId) throw new KnowledgeSaveError('知识库或页面已切换，请重新加载', 'EDITOR_CONTEXT_CHANGED', 409);
     const original = await this.library.snapshotAppendTarget(p.path, connection);
-    if (!draft || draft.baseSha256 !== p.expectedSourceSha256 || hash(original.bytes) !== p.expectedSourceSha256) throw new KnowledgeSaveError('原文已更新或草稿未保存，请保留草稿并重新核对', 'EDITOR_SOURCE_CHANGED', 409);
-    let content = draft.content;
+    if (!draft || (recovery ? hash(JSON.stringify(draft)) !== recovery.draftFingerprint || draft.baseSha256 !== recovery.baseSha256 : draft.baseSha256 !== p.expectedSourceSha256) || hash(original.bytes) !== p.expectedSourceSha256) throw new KnowledgeSaveError('原文已更新或草稿未保存，请保留草稿并重新核对', 'EDITOR_SOURCE_CHANGED', 409);
+    let content = ordinaryContent ?? draft.content;
     if (original.content.startsWith('\uFEFF') && !content.startsWith('\uFEFF')) content = '\uFEFF' + content;
     if (original.content.includes('\r\n') && !original.content.replace(/\r\n/g, '').includes('\n')) content = content.replace(/\r?\n/g, '\r\n');
     if (Buffer.byteLength(content) > 1024 * 1024) throw new KnowledgeSaveError('正文超过 1 MiB 上限', 'EDITOR_TOO_LARGE', 413);
@@ -95,14 +119,16 @@ export class KnowledgePageEditor {
     const preview = { ...details, previewHash: hash(JSON.stringify({ ...details, connection, draft: draft.content, identity: original.identity, parent: original.parentIdentity })) };
     this.previews.set(preview.previewId, { preview, connection, original, draftFingerprint: hash(JSON.stringify(draft)), documentId: document.state.documentId, libraryId: document.state.libraryId }); return preview;
   }
-  async confirm(input: unknown) {
+  async confirm(input: unknown) { return this.confirmPrepared(input); }
+  async confirmComposite(input: unknown, lease: KnowledgeTargetLease) { return this.confirmPrepared(input, lease); }
+  private async confirmPrepared(input: unknown, lease?: KnowledgeTargetLease) {
     await this.assertResources();
     const p = input as { previewId?: unknown; expectedPreviewHash?: unknown; confirmed?: unknown };
     if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).sort().join(',') !== 'confirmed,expectedPreviewHash,previewId' || typeof p.previewId !== 'string' || p.confirmed !== true) throw new KnowledgeSaveError('需要确认本次正文保存', 'EDITOR_CONFIRMATION_REQUIRED');
     const binding = this.previews.get(p.previewId); if (!binding || binding.preview.previewHash !== p.expectedPreviewHash || binding.preview.expiresAt <= Date.now()) throw new KnowledgeSaveError('保存预览失效，请重新预览', 'EDITOR_PREVIEW_CHANGED', 409);
     this.previews.delete(p.previewId);
     const { preview, original, connection } = binding;
-    const release = reserveKnowledgeTargets([original.target]); if (!release) throw new KnowledgeSaveError('此页正在保存，请稍后重新预览', 'TARGET_BUSY', 409);
+    const release = reserveKnowledgeTargets([original.target], lease); if (!release) throw new KnowledgeSaveError('此页正在保存，请稍后重新预览', 'TARGET_BUSY', 409);
     let attempted = false;
     try {
       const live = await this.library.snapshotAppendTarget(original.path, connection);
@@ -125,7 +151,7 @@ export class KnowledgePageEditor {
       const receipt = path.join(this.directory, `${preview.previewId}.${randomUUID()}.tmp`);
       await fs.writeFile(receipt, JSON.stringify({ ...details, status: 'saved' }), { flag: 'wx', mode: 0o600 }); await fs.rename(receipt, record);
       let stateWarning: string | undefined;
-      try { await this.reader.clearSavedDraft(original.path, binding.documentId, binding.libraryId, binding.draftFingerprint, preview.sha256); }
+      try { if (!lease) await this.reader.clearSavedDraft(original.path, binding.documentId, binding.libraryId, binding.draftFingerprint, preview.sha256); }
       catch { stateWarning = '正文已保存，但草稿状态未更新，请刷新核对，勿重复保存。'; }
       return { status: 'saved' as const, path: original.path, sha256: preview.sha256, recoveryId: preview.previewId, ...(stateWarning ? { warning: stateWarning } : {}) };
     } catch (cause) {

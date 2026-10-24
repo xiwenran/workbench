@@ -25,11 +25,13 @@ export class EchoSyncWriteService {
   private writer: ReturnType<KnowledgeSaveService["namedZoneWriter"]>;
   private previews = new Map<string, { owner: KnowledgeBoundSaveOwner; preview: EchoSyncPreview; saveHash: string }>();
   constructor(private library: KnowledgeLibrary, private saver: KnowledgeSaveService, private reader: KnowledgeCurrentReader,
-    private sourceRoot = path.join(os.homedir(), "Echo"), private audit: () => Promise<EchoMatrixAudit> = () => auditEchoMatrix(sourceRoot)) {
+    private sourceRoot = path.join(os.homedir(), "Echo"), private audit: () => Promise<EchoMatrixAudit> = () => auditEchoMatrix(sourceRoot),
+    private maintenance?: { root(): Promise<string>; audit(): Promise<EchoMatrixAudit> }) {
     this.writer = saver.namedZoneWriter(this.authority);
   }
   private async map() {
-    const file = path.join(this.sourceRoot, "docs/obsidian-sync-map.yml");
+    const root = this.maintenance ? await this.maintenance.root() : this.sourceRoot;
+    const file = path.join(root, "docs/obsidian-sync-map.yml");
     if (await fs.realpath(file) !== file) return fail("同步映射路径不安全", "SYNC_MAP_INVALID", 403);
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
@@ -40,11 +42,14 @@ export class EchoSyncWriteService {
       const after = await handle.stat(); const current = await fs.lstat(file);
       if (before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.dev || after.ino !== current.ino || total !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) return fail("映射读取期间变化", "SYNC_MAP_CHANGED", 409);
       try { new TextDecoder("utf-8", { fatal: true }).decode(raw.subarray(0, total)); } catch { return fail("同步映射不是 UTF-8", "SYNC_MAP_INVALID"); }
-      return { sha256: hash(raw.subarray(0, total)), dev: after.dev, ino: after.ino };
+      return { root, sha256: hash(raw.subarray(0, total)), dev: after.dev, ino: after.ino };
     } finally { await handle.close(); }
   }
   private async available(): Promise<EchoSyncRoutes> {
-    const matrix = await this.audit(); const config = matrix.routeConfig;
+    let matrix: EchoMatrixAudit;
+    try { matrix = this.maintenance ? await this.maintenance.audit() : await this.audit(); }
+    catch (error) { if (error instanceof KnowledgeSaveError && error.code === "MAINTENANCE_NOT_CONFIGURED") return { routes: [], reason: error.message, unauthorized: 0 }; throw error; }
+    const config = matrix.routeConfig;
     if (!config || config.state !== "passed" || !config.root || !config.targets) return { routes: [], reason: "映射配置尚未通过核对", unauthorized: 0 };
     const status = await this.library.status(); const connection = status.connection;
     if (!connection?.enabled || !status.health.ok || connection.root !== config.root) return { routes: [], reason: "知识库连接不可用或与固定映射库根不一致", unauthorized: config.targets.length };

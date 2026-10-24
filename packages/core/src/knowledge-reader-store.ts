@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { KnowledgeLibrary, KnowledgeLibraryError } from './knowledge-library.js';
+import { KnowledgeLibrary, KnowledgeLibraryError, knowledgeConnectionScope } from './knowledge-library.js';
 
 export interface KnowledgeAnnotation {
   id: string; text: string; start: number; end: number; prefix: string; suffix: string;
@@ -12,7 +12,7 @@ export interface KnowledgeReaderState {
   annotations: KnowledgeAnnotation[]; draft?: { content: string; baseSha256: string; updatedAt: string; version?: string };
   readingOffset?: number;
 }
-type Index = { version: 1; libraries: { id: string; root: string }[]; documents: { id: string; libraryId: string; path: string; sha256: string; dev: number; ino: number }[] };
+type Index = { version: 1; libraries: { id: string; root: string; connectionId?: string; rootIdentity?: { dev: number; ino: number } }[]; documents: { id: string; libraryId: string; path: string; sha256: string; dev: number; ino: number }[] };
 const hash = (v: Buffer | string) => createHash('sha256').update(v).digest('hex');
 const validHash = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const fail = (message: string, code = 'READER_INVALID', status: 400 | 403 | 404 | 413 | 500 = 400): never => { throw new KnowledgeLibraryError(message, code, status); };
@@ -50,9 +50,10 @@ export class KnowledgeReaderStore {
     const snapshot = await this.library.snapshotAppendTarget(value, connection);
     await this.prepare();
     const index = await this.readJson<Index>('index.json', { version: 1, libraries: [], documents: [] });
-    if (index.version !== 1 || !Array.isArray(index.libraries) || !Array.isArray(index.documents) || index.documents.length > 100000 || index.libraries.some(x => !x || typeof x.id !== 'string' || typeof x.root !== 'string' || !path.isAbsolute(x.root)) || index.documents.some(x => !x || typeof x.id !== 'string' || typeof x.libraryId !== 'string' || typeof x.path !== 'string' || !validHash(x.sha256) || !Number.isSafeInteger(x.dev) || !Number.isSafeInteger(x.ino))) return fail('阅读索引结构损坏', 'READER_STORAGE_INVALID', 500);
-    let library = index.libraries.find(x => x.root === connection.root), changed = false;
-    if (!library) { library = { id: randomUUID(), root: connection.root }; index.libraries.push(library); changed = true; }
+    if (index.version !== 1 || !Array.isArray(index.libraries) || !Array.isArray(index.documents) || index.documents.length > 100000 || index.libraries.some(x => !x || typeof x.id !== 'string' || typeof x.root !== 'string' || !path.isAbsolute(x.root) || x.connectionId !== undefined && typeof x.connectionId !== 'string' || x.rootIdentity !== undefined && (!x.rootIdentity || !Number.isSafeInteger(x.rootIdentity.dev) || !Number.isSafeInteger(x.rootIdentity.ino))) || index.documents.some(x => !x || typeof x.id !== 'string' || typeof x.libraryId !== 'string' || typeof x.path !== 'string' || !validHash(x.sha256) || !Number.isSafeInteger(x.dev) || !Number.isSafeInteger(x.ino))) return fail('阅读索引结构损坏', 'READER_STORAGE_INVALID', 500);
+    let library = index.libraries.find(x => x.root === connection.root && (x.connectionId === connection.id || !x.connectionId && connection.authorizationRevision === 'legacy') && (!x.rootIdentity || x.rootIdentity.dev === snapshot.rootIdentity.dev && x.rootIdentity.ino === snapshot.rootIdentity.ino)), changed = false;
+    if (library && (!library.rootIdentity || !library.connectionId)) { library.rootIdentity = snapshot.rootIdentity; library.connectionId = connection.id; changed = true; }
+    if (!library) { library = { id: randomUUID(), root: connection.root, connectionId: connection.id, rootIdentity: snapshot.rootIdentity }; index.libraries.push(library); changed = true; }
     const sha256 = hash(snapshot.bytes);
     let document = index.documents.find(x => x.libraryId === library!.id && x.path === snapshot.path);
     if (!document) {
@@ -76,7 +77,7 @@ export class KnowledgeReaderStore {
   snapshot(document: unknown) {
     return this.exclusive(async () => {
       const c = await this.context(document);
-      return { document: { path: c.snapshot.path, name: path.basename(c.snapshot.path), content: c.snapshot.content, sha256: c.sha256 }, state: c.state, libraryRoot: c.connection.root, scopeKey: hash(c.connection.root) };
+      return { document: { path: c.snapshot.path, name: path.basename(c.snapshot.path), content: c.snapshot.content, sha256: c.sha256 }, state: c.state, libraryRoot: c.connection.root, connectionId: c.connection.id, authorizationRevision: c.connection.authorizationRevision, scopeKey: knowledgeConnectionScope(c.connection) };
     });
   }
   clearSavedDraft(document: string, documentId: string, libraryId: string, expectedDraftFingerprint: string, savedSha256: string) {

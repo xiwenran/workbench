@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { KnowledgeLibrary } from "./knowledge-library.js";
-import { KnowledgeSaveService } from "./knowledge-save-service.js";
+import { KnowledgeSaveService, KnowledgeSaveError } from "./knowledge-save-service.js";
 import { KnowledgeCurrentCapture, CURRENT_CAPTURE_SOURCES } from "./knowledge-current-capture.js";
 import { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
 import { saveProjectTextContent } from "./project-content-store.js";
@@ -107,4 +107,20 @@ test("写入已发生但读回字节变化明确update_unverified且不能重试
   const service = new EchoSyncWriteService(f.library, saver, f.reader, f.echo, async () => f.matrix);
   const p = await service.preview(f.input); await assert.rejects(service.confirm(confirm(p)), { stage: "update_unverified" });
   await assert.rejects(service.confirm(confirm(p)), { code: "PREVIEW_UNAVAILABLE" }); assert.equal(calls, 1);
+});
+
+test('显式维护来源与capture执行资源分离，未连接不回退作者目录', async () => {
+  const f = await fixture(); const maintenance = path.join(f.temp, 'maintenance');
+  await fs.mkdir(path.join(maintenance, 'config'), { recursive: true }); await fs.mkdir(path.join(maintenance, 'docs'));
+  await fs.writeFile(path.join(maintenance, 'config/CLAUDE.md'), '# 规则\n## 沟通原则\n显式维护目录规则\n');
+  await fs.writeFile(path.join(maintenance, 'docs/obsidian-sync-map.yml'), 'explicit-map');
+  let configured = true;
+  const provider = { root: async () => { if (!configured) throw new KnowledgeSaveError('尚未连接规则维护来源', 'MAINTENANCE_NOT_CONFIGURED', 403); return maintenance; }, audit: async () => { await provider.root(); return f.matrix; } };
+  const reader = new KnowledgeCurrentReader(f.library, f.app, f.echo, undefined, undefined, provider.root);
+  const service = new EchoSyncWriteService(f.library, f.saver, reader, f.echo, async () => f.matrix, provider);
+  const preview = await service.preview(f.input); assert.match(preview.sourceContent, /显式维护目录规则/); assert.doesNotMatch(preview.sourceContent, /规则要求/);
+  await fs.appendFile(path.join(maintenance, 'config/CLAUDE.md'), '外部变化');
+  await assert.rejects(service.confirm(confirm(preview)), { code: 'SYNC_SOURCE_CHANGED' });
+  configured = false; assert.match((await service.routes()).reason, /尚未连接/);
+  await assert.rejects(service.preview(f.input), { code: 'MAINTENANCE_NOT_CONFIGURED' });
 });

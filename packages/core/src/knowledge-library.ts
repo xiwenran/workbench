@@ -1,11 +1,13 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { sortKnowledgeEntries } from './knowledge-sort.js';
 
-export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true }
+export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true; id?: string; activationNonce?: string; authorizationRevision?: string; rootIdentity?: { dev: number; ino: number } }
+export interface KnowledgeLibraryRegistry { version: 2; activeId: string | null; libraries: KnowledgeConnection[]; activationNonce: string }
+export const knowledgeConnectionScope = (connection: KnowledgeConnection) => createHash('sha256').update(JSON.stringify({ id: connection.id, authorizationRevision: connection.authorizationRevision, root: connection.root, rootIdentity: connection.rootIdentity, allowedDirectories: connection.allowedDirectories, enabled: connection.enabled })).digest('hex');
 export interface KnowledgeEntry { path: string; name: string; type: "directory" | "file"; size?: number; modifiedAt?: string }
 export interface KnowledgeCreateTarget {
   path: string; target: string; parent: string;
@@ -60,18 +62,53 @@ export class KnowledgeLibrary {
     });
     return { rules: await this.usageRules(source) };
   }
-  private async load(): Promise<KnowledgeConnection | null> {
+  private async registry(): Promise<KnowledgeLibraryRegistry> {
     let raw: string;
-    try { raw = await fs.readFile(this.metadata, "utf8"); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; return fail("无法读取知识库连接配置", "CONFIG_UNREADABLE", 500); }
-    try { const parsed: unknown = JSON.parse(raw); return parsed === null ? null : this.parse(parsed); } catch { return fail("知识库连接配置损坏，请重新登记", "CONFIG_INVALID", 500); }
+    try {
+      const stat = await fs.lstat(this.metadata);
+      if (!stat.isFile() || stat.isSymbolicLink()) return fail("连接配置必须为独立文件", "CONFIG_INVALID", 500);
+      raw = await fs.readFile(this.metadata, "utf8");
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, activeId: null, libraries: [], activationNonce: "legacy" }; if (error instanceof KnowledgeLibraryError) throw error; return fail("无法读取知识库连接配置", "CONFIG_UNREADABLE", 500); }
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed === null) return { version: 2, activeId: null, libraries: [], activationNonce: "legacy" };
+      if (parsed.version !== 2) {
+        const connection = this.parse(parsed);
+        const id = knowledgeConnectionScope(connection);
+        return { version: 2, activeId: id, libraries: [{ ...connection, id, authorizationRevision: "legacy" }], activationNonce: "legacy" };
+      }
+      if (Object.keys(parsed).sort().join(',') !== 'activationNonce,activeId,libraries,version' || typeof parsed.activationNonce !== 'string' || !parsed.activationNonce || !Array.isArray(parsed.libraries) || parsed.libraries.length > 32 || !(parsed.activeId === null || typeof parsed.activeId === 'string')) throw new Error('registry');
+      const libraries = parsed.libraries.map((item: unknown) => {
+        const connection = this.parse(item, true);
+        if (!connection.id || !connection.authorizationRevision || !connection.rootIdentity && connection.authorizationRevision !== 'legacy') throw new Error('identity');
+        return connection;
+      });
+      if (new Set(libraries.map((item: KnowledgeConnection) => item.id)).size !== libraries.length || new Set(libraries.map((item: KnowledgeConnection) => item.root)).size !== libraries.length || parsed.activeId !== null && !libraries.some((item: KnowledgeConnection) => item.id === parsed.activeId)) throw new Error('registry');
+      return { ...parsed, libraries };
+    } catch { return fail("知识库连接配置损坏，请重新登记", "CONFIG_INVALID", 500); }
   }
-  private parse(input: unknown): KnowledgeConnection {
+  private async load(): Promise<KnowledgeConnection | null> {
+    const registry = await this.registry();
+    const connection = registry.libraries.find(item => item.id === registry.activeId);
+    return connection ? { ...connection, activationNonce: registry.activationNonce } : null;
+  }
+  private async persist(registry: KnowledgeLibraryRegistry) {
+    await fs.mkdir(path.dirname(this.metadata), { recursive: true });
+    try { if ((await fs.lstat(this.metadata)).isSymbolicLink()) return fail("连接配置不能指向外部文件", "CONFIG_INVALID", 500); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    // 仅用户登记、激活或撤销时写入；旧单连接读取不触发迁移。
+    for (const connection of registry.libraries) delete connection.activationNonce;
+    const temporary = `${this.metadata}.${randomUUID()}.tmp`;
+    await fs.writeFile(temporary, JSON.stringify(registry, null, 2), { mode: 0o600, flag: 'wx' });
+    await fs.rename(temporary, this.metadata);
+  }
+  private parse(input: unknown, stored = false): KnowledgeConnection {
     if (!input || typeof input !== "object" || Array.isArray(input)) return fail("连接参数无效", "INVALID_CONNECTION");
     const record = input as Record<string, unknown>;
-    if (Object.keys(record).sort().join(",") !== "allowedDirectories,enabled,readonly,root" || typeof record.root !== "string" || !path.isAbsolute(record.root) || record.root.includes("\0") || typeof record.enabled !== "boolean" || record.readonly !== true || !Array.isArray(record.allowedDirectories) || !record.allowedDirectories.length || record.allowedDirectories.length > 32) return fail("需明确库根、允许目录、启用状态和只读授权", "INVALID_CONNECTION");
+    if (Object.keys(record).filter(key => !stored || !["id", "rootIdentity", "authorizationRevision"].includes(key)).sort().join(",") !== "allowedDirectories,enabled,readonly,root" || typeof record.root !== "string" || !path.isAbsolute(record.root) || record.root.includes("\0") || typeof record.enabled !== "boolean" || record.readonly !== true || !Array.isArray(record.allowedDirectories) || !record.allowedDirectories.length || record.allowedDirectories.length > 32) return fail("需明确库根、允许目录、启用状态和只读授权", "INVALID_CONNECTION");
     if (record.root.split(path.sep).filter(Boolean).some(sensitive)) return fail("库根不能指向隐藏或凭据目录", "PATH_FORBIDDEN", 403);
-    return { root: path.resolve(record.root), allowedDirectories: [...new Set(record.allowedDirectories.map(relative))], enabled: record.enabled, readonly: true };
+    if (stored && (typeof record.id !== 'string' || !record.id || typeof record.authorizationRevision !== 'string' || !record.authorizationRevision || record.rootIdentity !== undefined && (!record.rootIdentity || typeof record.rootIdentity !== 'object' || !Number.isSafeInteger((record.rootIdentity as { dev: number }).dev) || !Number.isSafeInteger((record.rootIdentity as { ino: number }).ino)))) return fail('库身份无效', 'CONFIG_INVALID', 500);
+    return { ...(stored ? { id: record.id as string, authorizationRevision: record.authorizationRevision as string, rootIdentity: record.rootIdentity as KnowledgeConnection['rootIdentity'] } : {}), root: path.resolve(record.root), allowedDirectories: [...new Set(record.allowedDirectories.map(relative))], enabled: record.enabled, readonly: true };
   }
   private async resolve(connection: KnowledgeConnection, rel?: string, type?: "directory" | "file") {
     const target = rel ? path.join(connection.root, rel) : connection.root;
@@ -90,7 +127,8 @@ export class KnowledgeLibrary {
     }
   }
   private async validate(connection: KnowledgeConnection) {
-    await this.resolve(connection, undefined, "directory");
+    const { stat } = await this.resolve(connection, undefined, "directory");
+    if (connection.rootIdentity && (connection.rootIdentity.dev !== stat.dev || connection.rootIdentity.ino !== stat.ino)) return fail("知识库根目录身份已变化，请重新登记", "ROOT_IDENTITY_CHANGED", 403);
     for (const directory of connection.allowedDirectories) await this.resolve(connection, directory, "directory");
   }
   async status() {
@@ -102,20 +140,71 @@ export class KnowledgeLibrary {
   private mutate(action: () => Promise<void>) {
     const result = this.mutations.then(action); this.mutations = result.catch(() => undefined); return result;
   }
-  async register(input: unknown) {
+  /** 兼容单连接调用：登记当前库并明确激活，不清除其他库。 */
+  async register(input: unknown) { return this.registerLibrary(input, true); }
+  /** 新增或更新库授权；默认仅登记，需单独激活。 */
+  async registerLibrary(input: unknown, activate = false) {
     const connection = this.parse(input);
     await this.validate(connection);
+    const { stat } = await this.resolve(connection, undefined, "directory");
     await this.mutate(async () => {
-      await fs.mkdir(path.dirname(this.metadata), { recursive: true });
-      await fs.writeFile(this.metadata + ".tmp", JSON.stringify(connection, null, 2), { mode: 0o600 });
-      await fs.rename(this.metadata + ".tmp", this.metadata);
+      const registry = await this.registry();
+      const existing = registry.libraries.find(item => item.root === connection.root);
+      if (!existing && registry.libraries.length >= 32) return fail('最多登记 32 个知识库', 'LIBRARY_LIMIT');
+      const entry = { ...connection, id: existing && (!existing.rootIdentity || existing.rootIdentity.dev === stat.dev && existing.rootIdentity.ino === stat.ino) ? existing.id! : randomUUID(), authorizationRevision: randomUUID(), rootIdentity: { dev: stat.dev, ino: stat.ino } };
+      registry.libraries = [...registry.libraries.filter(item => item.root !== entry.root), entry];
+      if (activate || existing && registry.activeId === existing.id) registry.activeId = entry.id;
+      registry.activationNonce = randomUUID();
+      await this.persist(registry);
+    });
+    return this.status();
+  }
+  async libraries() {
+    const registry = await this.registry();
+    return { activeId: registry.activeId, libraries: await Promise.all(registry.libraries.map(async connection => {
+      try { await this.validate(connection); return { ...connection, health: { ok: true } }; }
+      catch (error) { if (!(error instanceof KnowledgeLibraryError)) throw error; return { ...connection, health: { ok: false, code: error.code, error: error.message } }; }
+    })) };
+  }
+  async activateLibrary(id: unknown) {
+    if (typeof id !== 'string') return fail('请选择已登记的知识库', 'INVALID_LIBRARY');
+    await this.mutate(async () => {
+      const registry = await this.registry(); const connection = registry.libraries.find(item => item.id === id);
+      if (!connection) return fail('知识库未登记', 'LIBRARY_MISSING', 404);
+      await this.validate(connection);
+      registry.activeId = id; registry.activationNonce = randomUUID(); await this.persist(registry);
+    });
+    return this.status();
+  }
+  async removeLibrary(id: unknown) {
+    if (typeof id !== 'string') return fail('请选择已登记的知识库', 'INVALID_LIBRARY');
+    await this.mutate(async () => {
+      const registry = await this.registry();
+      if (!registry.libraries.some(item => item.id === id)) return fail('知识库未登记', 'LIBRARY_MISSING', 404);
+      registry.libraries = registry.libraries.filter(item => item.id !== id);
+      if (registry.activeId === id) registry.activeId = null;
+      registry.activationNonce = randomUUID(); await this.persist(registry);
     });
     return this.status();
   }
   async remove() {
-    // 保留空连接标记，不删除源库或元数据文件。
-    await this.mutate(async () => { await fs.mkdir(path.dirname(this.metadata), { recursive: true }); await fs.writeFile(this.metadata, "null", { mode: 0o600 }); });
-    return { configured: false, connection: null, health: { ok: false, code: "NOT_CONFIGURED", error: "尚未登记知识库" } };
+    const registry = await this.registry();
+    if (registry.activeId) return this.removeLibrary(registry.activeId);
+    return this.status();
+  }
+  async referenceConnection(libraryId: unknown, authorizationRevision: unknown): Promise<KnowledgeConnection> {
+    if (typeof libraryId !== 'string' || typeof authorizationRevision !== 'string') return fail('引用缺少知识库授权身份，请重新选择', 'REFERENCE_CONTEXT_CHANGED', 403);
+    const registry = await this.registry();
+    const connection = registry.libraries.find(item => item.id === libraryId);
+    if (!connection?.enabled || connection.authorizationRevision !== authorizationRevision) return fail('引用知识库授权已变化或撤销，请重新选择', 'REFERENCE_CONTEXT_CHANGED', 403);
+    await this.validate(connection);
+    return connection;
+  }
+  async readFromLibrary(libraryId: unknown, authorizationRevision: unknown, value: unknown) {
+    const connection = await this.referenceConnection(libraryId, authorizationRevision);
+    const result = await this.readWith(connection, this.allowed(connection, value));
+    await this.referenceConnection(libraryId, authorizationRevision);
+    return result;
   }
   private async authorized() {
     const connection = await this.load();
@@ -222,8 +311,13 @@ export class KnowledgeLibrary {
     return result;
   }
   async asset(value: unknown, expectedScope?: unknown): Promise<{ data: Uint8Array; contentType: string }> {
-    const connection = await this.authorized();
-    if (expectedScope !== undefined && (typeof expectedScope !== 'string' || expectedScope !== createHash('sha256').update(connection.root).digest('hex'))) return fail('图片所属知识库已切换，请刷新原文', 'ASSET_SCOPE_CHANGED', 403);
+    let connection: KnowledgeConnection;
+    if (expectedScope === undefined) connection = await this.authorized();
+    else {
+      const registry = await this.registry(); const selected = registry.libraries.find(item => knowledgeConnectionScope(item) === expectedScope);
+      if (typeof expectedScope !== 'string' || !selected?.enabled) return fail('图片所属知识库授权已撤销或变化，请刷新原文', 'ASSET_SCOPE_CHANGED', 403);
+      connection = await this.referenceConnection(selected.id, selected.authorizationRevision);
+    }
     const rel = this.allowed(connection, value);
     const mime: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
     const contentType = mime[path.posix.extname(rel).toLowerCase()];
@@ -238,7 +332,8 @@ export class KnowledgeLibrary {
       while (total < bytes.length) { const next = await handle.read(bytes, total, bytes.length - total, null); if (!next.bytesRead) break; total += next.bytesRead; }
       const after = await handle.stat(); const current = await this.resolve(connection, rel, 'file');
       if (total !== before.size || before.ino !== after.ino || before.dev !== after.dev || after.ino !== current.stat.ino || after.dev !== current.stat.dev || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail('图片读取期间发生变化，请刷新后重试', 'ASSET_CHANGED', 403);
-      await this.assertConnection(connection);
+      if (expectedScope === undefined) await this.assertConnection(connection);
+      else await this.referenceConnection(connection.id, connection.authorizationRevision);
       const data = bytes.subarray(0, total);
       const valid = contentType === 'image/png' ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
         : contentType === 'image/jpeg' ? data[0] === 255 && data[1] === 216 && data[2] === 255

@@ -58,3 +58,44 @@ test("知识库设置仅配置连接与授权，业务浏览转至知识管理�
     await act(async () => button("刷新连接状态").click()); assert.match(host.textContent!, /知识库已移动/); assert.equal(host.querySelector('[aria-label="知识库检索"]'), null);
   } finally { await act(async () => root.unmount()); Object.assign(knowledgeApi, original); workbenchApi.pickProjectDirectory = originalPick; }
 });
+
+test('多知识库设置明确激活项，编辑与登记保留各库范围，撤销指定库', async () => {
+  const originalStatus = knowledgeApi.status;
+  const originalPick = workbenchApi.pickProjectDirectory;
+  const a = { id: 'a', root: '/fixture/a', allowedDirectories: ['范围A'], enabled: true, readonly: true as const, health: { ok: true } };
+  const b = { id: 'b', root: '/fixture/b', allowedDirectories: ['范围B'], enabled: true, readonly: true as const, health: { ok: true } };
+  const data = { activeId: 'a' as string | null, libraries: [a, b] };
+  const status = (): KnowledgeStatus => ({ configured: data.activeId !== null, connection: data.libraries.find(item => item.id === data.activeId) ?? null, health: { ok: true } });
+  const calls: string[] = [];
+  knowledgeApi.status = async () => status();
+  const registryApi = {
+    list: async () => ({ activeId: data.activeId, libraries: [...data.libraries] }),
+    register: async (connection: KnowledgeConnection) => { calls.push(`register:${connection.root}:${connection.allowedDirectories.join(',')}`); return status(); },
+    activate: async (id: string) => { calls.push(`activate:${id}`); data.activeId = id; return status(); },
+    remove: async (id: string) => { calls.push(`remove:${id}`); data.libraries = data.libraries.filter(item => item.id !== id); if (data.activeId === id) data.activeId = null; return status(); }
+  };
+  const { window } = parseHTML('<html><body></body></html>');
+  globalThis.window = window as typeof globalThis.window; globalThis.document = window.document;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: window.navigator });
+  globalThis.HTMLElement = window.HTMLElement; globalThis.HTMLInputElement = window.HTMLInputElement; globalThis.HTMLTextAreaElement = window.HTMLTextAreaElement;
+  globalThis.Event = window.Event; globalThis.MouseEvent = window.MouseEvent; globalThis.Node = window.Node; globalThis.React = React;
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const host = window.document.createElement('div'); window.document.body.append(host);
+  const { createRoot } = await import('react-dom/client'); const root = createRoot(host);
+  const row = (name: string) => [...host.querySelectorAll('[aria-label="已登记知识库"] li')].find(item => item.textContent?.includes(name))!;
+  const buttonIn = (entry: Element, name: string) => [...entry.querySelectorAll('button')].find(item => item.textContent === name)!;
+  try {
+    await act(async () => root.render(React.createElement(KnowledgeLibraryPanel, { registryApi })));
+    assert.match(row('/fixture/a').textContent!, /当前激活/); assert.match(row('/fixture/b').textContent!, /未激活/); assert.equal(calls.length, 0);
+    await act(async () => buttonIn(row('/fixture/b'), '编辑读取范围').click());
+    assert.equal((host.querySelector('[aria-label="知识库根目录"]') as HTMLInputElement).value, '/fixture/b');
+    assert.match(host.querySelector('.knowledge-folder-list')!.textContent!, /范围B/); assert.doesNotMatch(host.querySelector('.knowledge-folder-list')!.textContent!, /范围A/);
+    await act(async () => host.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.equal(calls.join('|'), 'register:/fixture/b:范围B');
+    await act(async () => buttonIn(row('/fixture/b'), '设为当前知识库').click());
+    assert.match(row('/fixture/b').textContent!, /当前激活/); assert.ok(calls.includes('activate:b'));
+    await act(async () => buttonIn(row('/fixture/a'), '撤销此库连接').click());
+    assert.ok(calls.includes('remove:a')); assert.equal(host.querySelectorAll('[aria-label="已登记知识库"] li').length, 1);
+    assert.match(host.textContent!, /原库文件保持原样/);
+  } finally { await act(async () => root.unmount()); knowledgeApi.status = originalStatus; workbenchApi.pickProjectDirectory = originalPick; }
+});

@@ -6,6 +6,8 @@ import type { KnowledgeMessageReference } from '../../lib/knowledge-reference.js
 import { ConversationModule } from './ConversationModule.js';
 import { WorkbenchModal } from '../WorkbenchModal.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
+import { EchoMaintenanceSourcePanel } from '../EchoMaintenanceSourcePanel.js';
+import { registerKnowledgeConnectionGuard } from '../../lib/knowledge-connection-guard.js';
 import { sortKnowledgeEntries, type KnowledgeSort } from '@core/knowledge-sort.js';
 
 type Snapshot = Awaited<ReturnType<typeof knowledgeApi.readerDocument>>;
@@ -47,12 +49,13 @@ function Directory({ entry, selected, onOpen, report, libraryRoot }: { libraryRo
 
 function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavigate }: { path: string; fragment: { id: string; value: string } | null; onNavigate: (path: string, fragment?: string) => void; onQuote: (value: KnowledgeMessageReference) => void; report: (message: string) => void; beforeNavigate: { current: (() => Promise<void>) | null } }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null), [loading, setLoading] = useState(true);
+  const [previousDraft, setPreviousDraft] = useState<string | null>(null);
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState(''), [draftStatus, setDraftStatus] = useState('');
   const [selection, setSelection] = useState<Omit<KnowledgeAnnotation, 'id' | 'createdAt' | 'updatedAt'> | null>(null);
   const [selectionPoint, setSelectionPoint] = useState({ x: 0, y: 0 });
   const selectionToolbar = useRef<HTMLDivElement>(null);
   const [note, setNote] = useState<string | null>(null), [notesOpen, setNotesOpen] = useState(false), [missing, setMissing] = useState<string[]>([]);
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof knowledgeApi.editPreview>> | null>(null), [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof knowledgeApi.compositePrepare>> | Awaited<ReturnType<typeof knowledgeApi.editPreview>> | null>(null), [busy, setBusy] = useState(false);
   const body = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), current = useRef<Snapshot | null>(null), alive = useRef(true);
   const queue = useRef<Promise<unknown>>(Promise.resolve()), pendingDraft = useRef<string | null>(null), draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const locationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), restored = useRef(false);
@@ -86,7 +89,7 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
   useEffect(() => {
     alive.current = true; let cancelled = false;
     beforeNavigate.current = async () => { await saveDraft(); await queue.current; };
-    void knowledgeApi.readerDocument(path).then(value => { if (!cancelled) { update(value); setDraft(value.state.draft?.content ?? value.document.content); setEditing(!!value.state.draft); } }).catch(cause => { if (!cancelled) report(message(cause)); }).finally(() => { if (!cancelled) setLoading(false); });
+    void knowledgeApi.readerDocument(path).then(async value => { if (!cancelled) { update(value); setDraft(value.state.draft?.content ?? value.document.content); setEditing(!!value.state.draft); if (value.compositeAvailable) { const pending = await knowledgeApi.compositePending({ path, expectedDocumentId: value.state.documentId, expectedLibraryId: value.state.libraryId }); if (!cancelled && pending && pending.status !== 'saved') setPreview(pending); } } }).catch(cause => { if (!cancelled) report(message(cause)); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; alive.current = false; beforeNavigate.current = null; clearTimeout(draftTimer.current); clearTimeout(locationTimer.current); void saveDraft().catch(cause => report(message(cause))); };
   }, [path]);
   useEffect(() => {
@@ -157,13 +160,31 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
   }
   async function prepareSave() {
     setBusy(true);
-    try { await saveDraft(); await queue.current; const value = current.current!; setPreview(await knowledgeApi.editPreview({ path, expectedSourceSha256: value.document.sha256, expectedDocumentId: value.state.documentId, expectedLibraryId: value.state.libraryId })); }
+    try { await saveDraft(); await queue.current; const value = await knowledgeApi.readerDocument(path); update(value); setPreview(await (value.compositeAvailable ? knowledgeApi.compositePrepare : knowledgeApi.editPreview)({ path, expectedSourceSha256: value.document.sha256, expectedDocumentId: value.state.documentId, expectedLibraryId: value.state.libraryId })); }
     catch (cause) { report(message(cause)); } finally { setBusy(false); }
+  }
+  async function restartAfterConflict() {
+    if (!preview || !('steps' in preview)) return;
+    setBusy(true);
+    try {
+      const abandoned = await knowledgeApi.compositeAbandon({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
+      const originalDraft = abandoned.current.state.draft?.content ?? '';
+      update({ ...abandoned.current, editingAvailable: current.current?.editingAvailable ?? false, compositeAvailable: current.current?.compositeAvailable });
+      if (abandoned.draftNeedsRebase) {
+        setPreviousDraft(originalDraft);
+        const content = abandoned.current.document.content;
+        await mutate('draft', { content, baseSha256: abandoned.current.document.sha256 });
+        setDraft(content); pendingDraft.current = null;
+        setDraftStatus('已保留旧草稿和保存记录，当前原文已成为新草稿基准。可对照旧草稿重新编辑。');
+      } else { setDraft(abandoned.current.state.draft ? originalDraft : abandoned.current.document.content); setDraftStatus('旧恢复计划已终止，当前草稿保留，可重新预览。'); }
+      setPreview(null); setEditing(true);
+    } catch (cause) { report(message(cause)); } finally { setBusy(false); }
   }
   async function confirmSave() {
     if (!preview) return; setBusy(true);
     try {
-      const result = await knowledgeApi.editConfirm({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
+      const result = await ('steps' in preview ? knowledgeApi.compositeConfirm : knowledgeApi.editConfirm)({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
+      if (result.status !== 'saved') { setPreview(result); report(result.status === 'source_changed' ? '原文或草稿已变化，请保留草稿并重新预览剩余修改。' : '部分区域尚未保存，已保存步骤会保留。请核对每步结果后继续。'); return; }
       const value = await knowledgeApi.readerDocument(path); update(value); setDraft(value.document.content); setPreview(null); setEditing(false); setDraftStatus('');
       if (result.warning) report(result.warning);
     } catch (cause) { report(message(cause)); } finally { setBusy(false); }
@@ -172,17 +193,18 @@ function KnowledgePage({ path, fragment, onNavigate, onQuote, report, beforeNavi
   if (!snapshot) return <div className="knowledge-reader__empty">知识页未能读取，请重新选择或检查连接范围。</div>;
   return <section className="knowledge-page">
     <header className="knowledge-page__toolbar"><div title={path}><strong>{snapshot.document.name.replace(/\.md$/i, '')}</strong><small>{path}</small></div><button className="ghost-button" onClick={() => setNotesOpen(!notesOpen)}>批注 {snapshot.state.annotations.length}</button><button className="ghost-button" onClick={() => void mutate('archive', !snapshot.state.archived).catch(cause => report(message(cause)))}>{snapshot.state.archived ? '取消归档' : '归档'}</button><button className="ghost-button" disabled={!snapshot.editingAvailable || busy} title={!snapshot.editingAvailable ? '编辑所需运行资源未就绪' : undefined} onClick={() => setEditing(!editing)}>{editing ? '阅读' : '编辑'}</button></header>
-    {selection && !editing && <div ref={selectionToolbar} className="knowledge-selection" style={{ left: selectionPoint.x, top: selectionPoint.y + 12 }} role="toolbar" aria-label="选中文字操作" onMouseDown={event => event.preventDefault()}><span>已选 {selection.text.length} 字</span><button onClick={() => void annotate()}>荧光笔</button><button onClick={() => setNote('')}>批注</button><button onClick={() => { onQuote({ id: crypto.randomUUID(), title: snapshot.document.name.replace(/\.md$/i, ''), path, text: selection.text, libraryRoot: snapshot.libraryRoot, sourceSha256: snapshot.document.sha256 }); setSelection(null); }}>问 AI</button><button aria-label="关闭选文操作" onClick={() => setSelection(null)}>×</button></div>}
+    {selection && !editing && <div ref={selectionToolbar} className="knowledge-selection" style={{ left: selectionPoint.x, top: selectionPoint.y + 12 }} role="toolbar" aria-label="选中文字操作" onMouseDown={event => event.preventDefault()}><span>已选 {selection.text.length} 字</span><button onClick={() => void annotate()}>荧光笔</button><button onClick={() => setNote('')}>批注</button><button onClick={() => { onQuote({ id: crypto.randomUUID(), title: snapshot.document.name.replace(/\.md$/i, ''), path, text: selection.text, libraryRoot: snapshot.libraryRoot, libraryId: snapshot.connectionId, authorizationRevision: snapshot.authorizationRevision, sourceSha256: snapshot.document.sha256 }); setSelection(null); }}>问 AI</button><button aria-label="关闭选文操作" onClick={() => setSelection(null)}>×</button></div>}
     <div className="knowledge-page__columns"><div className="knowledge-page__scroll" ref={scroll} onScroll={() => { const offset = Math.round(scroll.current?.scrollTop ?? 0); clearTimeout(locationTimer.current); locationTimer.current = setTimeout(() => void mutate('location', offset).catch(cause => report(message(cause))), 800); }}>
-      {editing ? <div className="knowledge-editor"><p>草稿自动保存在工作台。确认保存后才会修改原知识页；同步生成区需按来源更新。</p><textarea aria-label="知识页正文" value={draft} onChange={event => { const text = event.target.value; setDraft(text); pendingDraft.current = text; setDraftStatus('草稿尚未保存'); clearTimeout(draftTimer.current); draftTimer.current = setTimeout(() => void saveDraft().catch(cause => report(message(cause))), 600); }} /><footer><span role="status">{draftStatus || (snapshot.state.draft ? '已恢复工作台草稿' : '正在编辑工作台草稿')}</span><button className="primary-button" disabled={busy || draft === snapshot.document.content} onClick={() => void prepareSave()}>预览并保存原文</button></footer></div> : <article className="knowledge-reader__article" ref={body} onClick={event => void linkClick(event)} onMouseUp={selectText} onKeyUp={selectText} />}
+      {editing ? <div className="knowledge-editor">{previousDraft !== null && <details><summary>查看已保留的旧草稿</summary><textarea aria-label="保留的旧草稿" readOnly value={previousDraft} /></details>}<p>草稿自动保存在工作台。确认保存后才会修改原知识页；当前信息区与普通正文按预览分步保存，同步生成区需按来源更新。</p><textarea aria-label="知识页正文" value={draft} onChange={event => { const text = event.target.value; setDraft(text); pendingDraft.current = text; setDraftStatus('草稿尚未保存'); clearTimeout(draftTimer.current); draftTimer.current = setTimeout(() => void saveDraft().catch(cause => report(message(cause))), 600); }} /><footer><span role="status">{draftStatus || (snapshot.state.draft ? '已恢复工作台草稿' : '正在编辑工作台草稿')}</span><button className="primary-button" disabled={busy || draft === snapshot.document.content} onClick={() => void prepareSave()}>预览并保存原文</button></footer></div> : <article className="knowledge-reader__article" ref={body} onClick={event => void linkClick(event)} onMouseUp={selectText} onKeyUp={selectText} />}
     </div>{notesOpen && <aside className="knowledge-notes" aria-label="页面批注"><h3>荧光笔与批注</h3>{snapshot.state.annotations.length === 0 && <p>选中文字，即可标注或添加批注。</p>}{snapshot.state.annotations.map(item => <div className="knowledge-notes__item" key={item.id}><button onClick={() => { setEditing(false); requestAnimationFrame(() => body.current?.querySelector(`[data-annotation="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: 'center' })); }}><blockquote>{item.text}</blockquote></button>{item.note && <p>{item.note}</p>}{missing.includes(item.id) && <small>原文已变，需重新选文标注。</small>}<button onClick={() => void mutate('remove-annotation', item.id).catch(cause => report(message(cause)))}>移除标注</button></div>)}</aside>}</div>
     {rendered && !editing && rendered.headings.length > 0 && <details className="knowledge-page__outline" open><summary>本文目录</summary>{rendered.headings.map(heading => <button key={heading.id} style={{ paddingLeft: 12 + (heading.level - 1) * 10 }} onClick={() => body.current?.querySelector(`#${heading.id}`)?.scrollIntoView({ block: 'start' })}>{heading.text}</button>)}</details>}
     {note !== null && <WorkbenchModal label="添加批注" onClose={() => setNote(null)} compact><blockquote>{selection?.text}</blockquote><textarea aria-label="批注内容" value={note} onChange={event => setNote(event.target.value)} /><button className="primary-button" onClick={() => void annotate(note)}>保存批注</button></WorkbenchModal>}
-    {preview && <WorkbenchModal label="确认修改知识页" onClose={() => { if (!busy) setPreview(null); }}><p>保存到：{preview.path}。原文备份会保留在工作台；此操作不会推送知识库。</p><div className="knowledge-save-preview"><section><h3>原文</h3><pre>{preview.originalContent}</pre></section><section><h3>修改后</h3><pre>{preview.content}</pre></section></div><button className="primary-button" disabled={busy} onClick={() => void confirmSave()}>{busy ? '正在保存…' : '确认修改原知识页'}</button></WorkbenchModal>}
+    {preview && <WorkbenchModal label="确认修改知识页" onClose={() => { if (!busy) setPreview(null); }}><p>保存到：{preview.path}。原文备份会保留在工作台；此操作不会推送知识库。</p>{'steps' in preview && 'status' in preview && ['partial', 'source_changed'].includes(preview.status) && <div><p>如需手动处理冲突，可保留旧草稿与全部保存记录，终止未完成的恢复计划，再以当前原文重新编辑。此操作不会修改知识页。</p><button className="ghost-button" disabled={busy} onClick={() => void restartAfterConflict()}>保留记录，以当前原文重新编辑</button></div>}{'steps' in preview && <ol aria-label="分步保存结果">{preview.steps.map((step, index) => <li key={index}>{step.type === 'current' ? '当前信息区' : '普通正文'}：{'status' in step ? step.status === 'saved' ? '已保存' : step.status === 'failed' ? '待核对' : '尚未执行' : '待确认'}{'error' in step && step.error ? `，${step.error}` : ''}</li>)}</ol>}<div className="knowledge-save-preview"><section><h3>原文</h3><pre>{preview.originalContent}</pre></section><section><h3>修改后</h3><pre>{preview.content}</pre></section></div><button className="primary-button" disabled={busy || 'status' in preview && preview.status === 'source_changed'} onClick={() => void confirmSave()}>{busy ? '正在保存…' : 'status' in preview && preview.status === 'partial' ? '核对并继续未保存部分' : '确认修改原知识页'}</button></WorkbenchModal>}
   </section>;
 }
 
-export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, active = true, bootstrap = null, selectedProjectId = '', ...chat }: ChatProps & { onSettings: () => void; onCapture?: () => void; onMaintenance?: (workflow: 'publication' | 'profile') => void; active?: boolean }) {
+export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, onSourceHandoff, active = true, bootstrap = null, selectedProjectId = '', ...chat }: ChatProps & { onSettings: () => void; onCapture?: () => void; onMaintenance?: (workflow: 'publication' | 'profile') => void; onSourceHandoff?: (input: {root: string; prompt: string; planId: string}) => Promise<void>; active?: boolean }) {
+  const [registry, setRegistry] = useState<Awaited<ReturnType<typeof knowledgeApi.libraries>> | null>(null), [sourceOpen, setSourceOpen] = useState(false);
   const [status, setStatus] = useState<KnowledgeStatus | null>(null), [path, setPath] = useState(''), [error, setError] = useState('');
   const [query, setQuery] = useState(''), [results, setResults] = useState<Awaited<ReturnType<typeof knowledgeApi.search>> | null>(null), [searching, setSearching] = useState(false);
   const [reference, setReference] = useState<KnowledgeMessageReference | null>(null), [chatOpen, setChatOpen] = useState(true), [treeVersion, setTreeVersion] = useState(0);
@@ -198,14 +220,21 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => registerKnowledgeConnectionGuard(async () => { await beforeNavigate.current?.(); }), []);
   async function openPage(next: string, anchor?: string) { const request = ++navigation.current; try { await beforeNavigate.current?.(); if (request !== navigation.current) return; setPath(next); setFragment(anchor ? { id: crypto.randomUUID(), value: anchor } : null); } catch (cause) { if (request === navigation.current) setError(message(cause)); } }
+  function acceptRegistry(value: Awaited<ReturnType<typeof knowledgeApi.libraries>>) {
+    setRegistry(value);
+    setReference(current => current && !value.libraries.some(library => library.id === current.libraryId && library.authorizationRevision === current.authorizationRevision && library.enabled && library.health.ok) ? null : current);
+  }
+  async function switchLibrary(id: string) { try { await knowledgeApi.activateLibrary(id); beforeNavigate.current = null; await refresh(); } catch (cause) { setError(message(cause)); } }
   async function refresh() {
-    try { await beforeNavigate.current?.(); const value = await knowledgeApi.status(); const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); setReference(null); } if (!value.health.ok || !value.connection?.enabled) setReference(null); setStatus(value); setTreeVersion(n => n + 1); setError(''); }
+    try { await beforeNavigate.current?.(); const value = await knowledgeApi.status(); const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); }  setStatus(value); acceptRegistry(await knowledgeApi.libraries()); setTreeVersion(n => n + 1); setError(''); }
     catch (cause) { setError(message(cause)); }
   }
   useEffect(() => {
     if (!active) return; let cancelled = false;
-    void knowledgeApi.status().then(value => { if (cancelled) return; const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); setReference(null); setResults(null); setTreeVersion(n => n + 1); } if (!value.health.ok || !value.connection?.enabled) setReference(null); setStatus(value); }).catch(cause => { if (!cancelled) setError(message(cause)); });
+    void knowledgeApi.libraries().then(value => { if (!cancelled) acceptRegistry(value); }).catch(cause => { if (!cancelled) setError(message(cause)); });
+    void knowledgeApi.status().then(value => { if (cancelled) return; const next = JSON.stringify(value.connection); if (scope.current !== next) { navigation.current++; scope.current = next; setPath(''); setFragment(null); setResults(null); setTreeVersion(n => n + 1); }  setStatus(value); }).catch(cause => { if (!cancelled) setError(message(cause)); });
     return () => { cancelled = true; };
   }, [active]);
   useEffect(() => {
@@ -215,13 +244,15 @@ export function KnowledgeContentModule({ onSettings, onCapture, onMaintenance, a
     return () => { cancelled = true; clearTimeout(timer); };
   }, [query, treeVersion]);
   async function validateReference(value: KnowledgeMessageReference) {
-    const current = await knowledgeApi.status();
-    if (!current.connection?.enabled || !current.health.ok || current.connection.root !== value.libraryRoot) throw new Error('引用所属知识库已断开或切换，请重新选择文字。');
-    const doc = await knowledgeApi.readerDocument(value.path);
-    if (doc.libraryRoot !== value.libraryRoot) throw new Error('引用来源已切换，请重新选择文字。');
+    if (!value.libraryId || !value.authorizationRevision) throw new Error('引用缺少原库授权身份，请重新选择文字。');
+    const doc = await knowledgeApi.referenceDocument({ libraryId: value.libraryId, authorizationRevision: value.authorizationRevision, path: value.path });
+    if (doc.sha256 !== value.sourceSha256) throw new Error('引用来源正文已变化，请重新选择文字。');
   }
-  return <div className="knowledge-reader"><nav className="knowledge-reader__nav knowledge-content-nav" aria-label="知识管理">
+
+  return <div className="knowledge-reader">{sourceOpen && onSourceHandoff && <WorkbenchModal label="维护同步来源" onClose={() => setSourceOpen(false)}><EchoMaintenanceSourcePanel api={knowledgeApi.maintenanceSource} onProjectHandoff={async input => { await onSourceHandoff(input); setSourceOpen(false); }} /></WorkbenchModal>}<nav className="knowledge-reader__nav knowledge-content-nav" aria-label="知识管理">
     <div className="knowledge-reader__nav-heading"><h2 className="workbench-section-heading">知识库</h2><button className="ghost-button" onClick={() => void refresh()}>刷新</button></div>
+    {registry && registry.libraries.length > 0 && <WorkbenchSelect label="当前知识库" value={registry.activeId ?? ''} options={registry.libraries.map(value => ({ value: value.id!, label: value.root.split('/').pop() || value.root }))} onChange={id => void switchLibrary(id)} />}
+    {onSourceHandoff && <button className="ghost-button" onClick={() => setSourceOpen(true)}>同步来源</button>}
     <input type="search" placeholder="搜索知识库" aria-label="搜索知识库" value={query} onChange={event => setQuery(event.target.value)} />
     <div className="knowledge-tree" key={treeVersion}>{query.trim() ? <>{searching && <p>正在搜索…</p>}{results?.results.map(item => <button className={`knowledge-tree__file${path === item.path ? ' is-active' : ''}`} key={item.path} title={item.path} onClick={() => void openPage(item.path)}>{item.name.replace(/\.md$/i, '')}<small>{item.path}</small></button>)}{results?.results.length === 0 && <p>没有找到匹配的知识页。</p>}{results?.truncated && <small>结果较多，请缩小关键词。</small>}</> : status?.connection?.enabled && status.health.ok ? status.connection.allowedDirectories.map(directory => <Directory key={`${status.connection!.root}:${directory}`} libraryRoot={status.connection!.root} entry={{ path: directory, name: directory === '.' ? status.connection!.root.split(/[\\/]/).at(-1)! : directory, type: 'directory' }} selected={path} onOpen={next => void openPage(next)} report={setError} />) : <p>{status ? '连接知识库后可查看目录。' : '正在检查连接…'}</p>}</div>
     <footer><button className="studio-settings-nav__item" onClick={onSettings}>知识库设置</button>{onCapture && <button className="studio-settings-nav__item" onClick={onCapture}>记录信息</button>}{onMaintenance && <details><summary>知识维护</summary><button className="studio-settings-nav__item" onClick={() => onMaintenance('publication')}>归档已发布文章</button><button className="studio-settings-nav__item" onClick={() => onMaintenance('profile')}>维护项目总览</button></details>}</footer>

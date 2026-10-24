@@ -20,7 +20,7 @@ WorkBuddy 已接入源码：在「设置 → AI 服务 → WorkBuddy」选择国
 
 新版 macOS arm64 App 已内置融景程序及草稿整理、排期校验资源，无需另装 Python 或知发。当前为个人临时签名，未公证；实际本地主链已在前版验证，系统安全存储的合成凭据写入与重启持久性尚未验收，其他 Mac 与 Windows 实机也未验收。
 
-**当前形态**：V7 个人工作台继续开发，macOS 采用个人构建，内置 Codex 0.160.0。做图与创作会话使用同一会话组件；界面采用中性浅灰导航、浅灰聊天背景与彩色图标，项目／会话列表位于中栏，预览按需展开。当前安装版本见下方「隔离保护构建」，视觉与交互以 [现行界面方案](docs/ui-conversation-design.md) 为准。Windows 实机测试后置。
+**当前形态**：V7 个人工作台继续开发，macOS 采用个人构建，内置 Codex 0.163.0。做图与创作会话使用同一会话组件；界面采用中性浅灰导航、浅灰聊天背景与彩色图标，项目／会话列表位于中栏，预览按需展开。当前安装版本见下方「隔离保护构建」，视觉与交互以 [现行界面方案](docs/ui-conversation-design.md) 为准。Windows 实机测试后置。
 
 内容做图提供小红书卡片、信息图、封面、知识漫画、文章配图和 PPT。点击最左导航的「内容做图」可展开或收起图类列表；中栏上方选择风格参考，底部固定显示画幅与内容密度设置，风格参考区域独立滚动。前五类各四种原创参考，PPT 保留两种。小红书参考包含封面、两张内容页和收尾页，可逐页查看；内容页采用更高的正文信息量，其他类型直接展示完整成图。样张用于说明风格，实际作品和张数以本轮材料与消息为准。文字工具入口暂时撤下，已有文件和历史保留。PPT 输出图片型幻灯片，图片内文字不提供逐字编辑。
 
@@ -28,9 +28,9 @@ WorkBuddy 已接入源码：在「设置 → AI 服务 → WorkBuddy」选择国
 
 「资料收件与分流」接收资料正文，也可附上来源链接。只读 AI 整理后生成结构化报告，审阅后明确点击保存，才形成项目草稿；保存成功后可继续进入知识管理。链接用于标注来源，当前不抓取网页，只有链接而没有正文时会提示补充正文。飞书建议由独立选项开启，仅提供建议。
 
-知识管理入口为「知识库内容」。连接 Obsidian 库后，可按真实目录阅读 Markdown 正文、搜索、查看本文目录，并对选文使用荧光笔、添加批注或引用问 AI。阅读记录、归档状态与编辑草稿保存在工作台，切换模块保留阅读和对话界面。普通正文修改先预览，再明确确认写回原知识页；原文备份保留在工作台，版本冲突会停止保存。同步生成区通过对应来源维护，普通正文保存不会覆盖生成区，也不会自动推送知识库。此批源码已接线，正式安装版状态以路线图为准。
+知识管理入口为「知识库内容」。连接 Obsidian 库后，可按真实目录阅读 Markdown 正文、搜索、查看本文目录，并对选文使用荧光笔、添加批注或引用问 AI。阅读记录、归档状态与编辑草稿保存在工作台，切换模块保留阅读和对话界面。普通正文与 current 区可形成一次组合预览，再明确确认分步写回原知识页；原文备份和每步结果保留在工作台。部分保存后可重开核对，只继续未完成部分；外部变更需要重新预览。同步生成区通过对应来源维护，普通正文保存不会覆盖生成区，也不会自动推送知识库。此批源码已接线，正式安装版状态以路线图为准。
 
-连接、规则与新建位于「设置 → 知识库」。当前连接一个本地库，多库切换与飞书云端阅读仍在施工。飞书使用规则可保存，云端连接与新建尚未接入。普通聊天回复不附加快捷保存按钮；「记录信息」可先保存项目草稿，再进入知识页预览确认。完整 Echo 的同步、防漂移、更新、扩展与分享交付按 [完整施工方案](docs/echo-knowledge-complete-plan.md) 继续实施，不以阅读器一项代替整套接入。
+连接、规则与新建位于「设置 → 知识库」。可分别登记多个本地库，逐库授权并明确切换；草稿、标注和引用按库身份隔离，撤销连接不删除原文件。飞书云端阅读仍在施工。飞书使用规则可保存，云端连接与新建尚未接入。普通聊天回复不附加快捷保存按钮；「记录信息」可先保存项目草稿，再进入知识页预览确认。完整 Echo 的同步、防漂移、更新、扩展与分享交付按 [完整施工方案](docs/echo-knowledge-complete-plan.md) 继续实施，不以阅读器一项代替整套接入。
 
 Skills 支持原生清单、来源展示、用户登记与启停；运行前置检查说明本机程序是否存在，会话内 MCP 连接已接入只读状态核对，实际技能业务仍按项验收。Echo 已有固定版本规则与部分操作检查接线，创作会话显示正文、执行活动及可展开详情；原生引擎不保存完整检查历史，重开不能恢复全部检查记录。
 
@@ -96,7 +96,7 @@ Echo 本阶段的源码接线与约定检查已完成，随 `3839b35` 安装后�
 
 新建记录会话可只读准备文章归档、项目资料更新或同步建议。成功回合的会话侧区提供「查看归档建议」或「查看资料更新建议」，检查完整对象变化后进入真人确认面板。AI 只准备建议，不能确认写入，旧会话、普通聊天和资料收件保持原能力。
 
-手工维护可从「知识库内容」选择「归档已发布文章」或「维护项目总览」。前者处理本人已经发布的草稿及个人简介发布记录，不向平台发布文章；后者更新现存项目表格行，已解除对任务看板文件的依赖。固定目标必须位于已保存授权范围内，授权不足时不可用，文章移动在 Windows 暂不可用。操作前分别核对完整预览，未全部完成时查看各对象结果，不自动重试或回滚。
+手工维护可从「知识库内容」选择「归档已发布文章」或「维护项目总览」。前者处理本人已经发布的草稿及个人简介发布记录，不向平台发布文章；后者更新现存项目表格行，已解除对任务看板文件的依赖。项目总览可选择现有 Markdown 的库内相对路径，目标必须位于已保存授权范围内，授权不足时不可用，文章移动在 Windows 暂不可用。操作前分别核对完整预览，未全部完成时查看各对象结果，不自动重试或回滚。
 
 已保存项目稿可选择「同步规则对应的知识区」，目标按固定来源映射和已授权范围提供。查看来源、稿件、完整原文、新文及差异后，须本人核对来源与稿件关系并明确确认，保存后读回核对；会话来源记录不等于内容语义一致，空授权交集不可写入。
 
@@ -230,6 +230,8 @@ npm run package:desktop:win
 
 当前 [Linux 云端发布运行包](https://github.com/xiwenran/zhifa-downloads/releases/tag/linux-agent-preview-20261019) 为 `v2.3.2 (c7bc37f)`，支持 x64、arm64。首次在云电脑配置飞书、蚁小二、任务表和账号白名单，先检查服务，再经确认启用小红书发布。同一飞书任务表只启用一台发布主机。复制说明不发送本机密钥、配置或项目内容。
 
+知识库中的「同步来源」用于显式连接规则维护项目，查看来源当前版本、预览具体修改及受影响知识区。点击交接只把建议填入该项目的已有会话，审阅和发送由本人决定；不会自动创建会话、发送或修改规则。源项目完成修改后，再核对实际来源并走知识区预览确认。未连接来源时不会借用制作者的个人目录。新会话规则与操作检查的增量更新继续使用「设置 → 任务规则」已有检查和更新入口，旧会话保留原绑定版本。
+
 ## 隔离保护构建
 
 最新知发原版界面更新包为 `v1.1.0 (4ac3c97)`，位于 `.tmp/protection/tuyan-zhifa-original-ui-20261019/dist/`，已安装并重开，服务健康检查返回 200。原版导航、分类切换和详情层级已在真实组件的隔离预览核对；正式窗口辅助读取超时，未声称本轮正式窗口点击复验通过。旧 `4b3cee1` 完整保留在同 run 的 `backup/工作台.app`。此前原生安装指令复制及整合功能验证结果继续保留，证据见 [路线图](docs/roadmap.md) 。真实账号业务及 Windows 实机仍属非阻塞使用验收。
@@ -244,8 +246,11 @@ source_commit=$(git rev-parse HEAD)
 mkdir -p "$run_root/work/source"
 git archive "$source_commit" | tar -x -C "$run_root/work/source"
 ln -s "$PWD/node_modules" "$run_root/work/source/node_modules"
-ln -s "$PWD/vendor/codex/darwin-arm64" "$run_root/work/source/vendor/codex/darwin-arm64"
-npm run build:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit" --rongjing-worker-root="$worker_root"
+codex_version=$(node -p "require('./vendor/codex/manifest.json').version")
+mkdir -p "$run_root/work/source/vendor/codex/$codex_version"
+ln -s "$PWD/vendor/codex/$codex_version/darwin-arm64" "$run_root/work/source/vendor/codex/$codex_version/darwin-arm64"
+echo_runtime_root=/absolute/path/to/echo/runtime/darwin-arm64
+npm run build:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit" --rongjing-worker-root="$worker_root" --echo-runtime-root="$echo_runtime_root"
 npm run package:desktop:protected -- darwin arm64 --run-id="$run_id" --source-root="$run_root/work/source" --source-commit="$source_commit"
 node scripts/check-protected.mjs "$run_root/dist/工作台-darwin-arm64/工作台.app"
 ```

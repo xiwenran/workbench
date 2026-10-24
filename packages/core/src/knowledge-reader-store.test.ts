@@ -43,3 +43,19 @@ test('库切换后的同路径同版本号不能让旧页面请求写入新库�
   await assert.rejects(f.store.mutate({path:'允许/页.md',expectedRevision:old.state.revision,expectedDocumentId:old.state.documentId,expectedLibraryId:old.state.libraryId,action:'archive',value:true}),/已切换/);
   assert.equal((await f.store.snapshot('允许/页.md')).state.archived,false);
 });
+
+test('同路径同正文的两库草稿隔离，重开保留，撤销重登记不继承旧库记录', async () => {
+  const f = await fixture(); const first = await f.store.snapshot('允许/页.md');
+  await f.store.mutate({ path: first.document.path, expectedDocumentId: first.state.documentId, expectedLibraryId: first.state.libraryId, expectedRevision: 0, action: 'draft', value: { content: 'A草稿', baseSha256: first.document.sha256 } });
+  const activeA = (await f.library.status()).connection!;
+  const rootB = path.join(f.base, 'vault-b'); await fs.mkdir(path.join(rootB, '允许'), { recursive: true }); await fs.writeFile(path.join(rootB, '允许/页.md'), f.content);
+  await f.library.register({ root: rootB, allowedDirectories: ['允许'], enabled: true, readonly: true });
+  const other = await f.store.snapshot('允许/页.md');
+  assert.notEqual(other.state.libraryId, first.state.libraryId); assert.notEqual(other.state.documentId, first.state.documentId); assert.equal(other.state.draft, undefined);
+  await assert.rejects(f.store.mutate({ path: first.document.path, expectedDocumentId: first.state.documentId, expectedLibraryId: first.state.libraryId, expectedRevision: 1, action: 'clear-draft' }), /知识库已切换/);
+  await f.library.activateLibrary(activeA.id);
+  const reopened = await new KnowledgeReaderStore(new KnowledgeLibrary(f.app), f.app).snapshot('允许/页.md');
+  assert.equal(reopened.state.draft?.content, 'A草稿');
+  await f.library.removeLibrary(activeA.id); await f.library.register({ root: f.vault, allowedDirectories: ['允许'], enabled: true, readonly: true });
+  const reconnected = await f.store.snapshot('允许/页.md'); assert.notEqual(reconnected.state.libraryId, first.state.libraryId); assert.equal(reconnected.state.draft, undefined);
+});

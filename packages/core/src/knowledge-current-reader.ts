@@ -20,7 +20,8 @@ const identityMatches = (a: { dev: number; ino: number }, b: { dev: number; ino:
 export class KnowledgeCurrentReader {
   constructor(private library: KnowledgeLibrary, private appDataDir: string,
     private sourceRoot = path.join(os.homedir(), "Echo"),
-    private pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3.13", "/usr/local/bin/python3", "/usr/bin/python3"], private assertResources: () => Promise<void> = async () => {}) {}
+    private pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3.13", "/usr/local/bin/python3", "/usr/bin/python3"], private assertResources: () => Promise<void> = async () => {},
+    private rulesRoot?: () => Promise<string>) {}
 
   private select(input: KnowledgeCurrentReadInput): KnowledgeCurrentReadResult["selector"] {
     if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !["path", "zone", "section", "roadmap"].includes(key)) || typeof input.path !== "string") return fail("当前信息读取参数无效", "CURRENT_SELECTOR_INVALID");
@@ -81,7 +82,8 @@ export class KnowledgeCurrentReader {
   async ruleSource(sourceFile: string, section: string): Promise<{ read: KnowledgeCurrentReadResult; identity: { dev: number; ino: number }; sha256: string }> {
     await this.assertResources();
     if (!["config/CLAUDE.md", "config/AGENTS.md"].includes(sourceFile)) return fail("规则来源不在固定文件范围内", "SYNC_SOURCE_INVALID");
-    const file = path.join(this.sourceRoot, sourceFile);
+    const root = this.rulesRoot ? await this.rulesRoot() : this.sourceRoot;
+    const file = path.join(root, sourceFile);
     const snapshot = async () => {
       if (await fs.realpath(file) !== file) return fail("规则来源含符号链接", "SYNC_SOURCE_INVALID");
       const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -100,7 +102,7 @@ export class KnowledgeCurrentReader {
     const original = await snapshot();
     const headings = captureSectionAnchors(original.text).filter(title => title.replace(/^#+\s+/, "") === section || title === section);
     if (headings.length !== 1) return fail("规则来源章节缺失、重复或无法精确定位", "SYNC_SECTION_INVALID");
-    const guard = async () => { const fresh = await snapshot(); if (!identityMatches(fresh.identity, original.identity) || fresh.sha256 !== original.sha256) return fail("规则来源已变化", "SYNC_SOURCE_CHANGED"); };
+    const guard = async () => { if (this.rulesRoot && await this.rulesRoot() !== root) return fail("规则维护来源连接已变化", "SYNC_SOURCE_CHANGED"); const fresh = await snapshot(); if (!identityMatches(fresh.identity, original.identity) || fresh.sha256 !== original.sha256) return fail("规则来源已变化", "SYNC_SOURCE_CHANGED"); };
     const read = await this.readMirror(original.raw, sourceFile, { type: "section", value: headings[0]! }, guard);
     if (read.status !== "ok") return fail("原流程无法精确定位来源章节", "SYNC_SECTION_INVALID");
     return { read, identity: original.identity, sha256: original.sha256 };

@@ -1,3 +1,4 @@
+import { beforeKnowledgeConnectionChange } from "./knowledge-connection-guard.js";
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
 import type { KnowledgeReaderState } from '@core/knowledge-reader-store.js';
 export type { KnowledgeReaderState, KnowledgeAnnotation } from '@core/knowledge-reader-store.js';
@@ -58,7 +59,20 @@ async function request<T>(method: string, action: string, body?: unknown, signal
   }
 }
 export const knowledgeApi = {
-  readerDocument: (path: string) => request<{ document: { path: string; name: string; content: string; sha256: string }; state: KnowledgeReaderState; editingAvailable: boolean; libraryRoot: string; scopeKey: string }>('GET', `reader/document?path=${encodeURIComponent(path)}`),
+  maintenanceSource: {
+    status: () => request<import('@core/echo-maintenance-source.js').MaintenanceStatus>('GET', 'maintenance-source/status'),
+    setRoot: (input: { root: string }) => request<import('@core/echo-maintenance-source.js').MaintenanceStatus>('POST', 'maintenance-source/setRoot', input),
+    disconnect: () => request<import('@core/echo-maintenance-source.js').MaintenanceStatus>('POST', 'maintenance-source/disconnect', {}),
+    context: (input: { sourceFile: import('@core/echo-maintenance-source.js').MaintenanceSourceFile }) => request<import('@core/echo-maintenance-source.js').MaintenanceContext>('POST', 'maintenance-source/context', input),
+    prepare: (input: { sourceFile: import('@core/echo-maintenance-source.js').MaintenanceSourceFile; expectedSourceSha256: string; proposedContent: string }) => request<import('@core/echo-maintenance-source.js').SourceChangePlan>('POST', 'maintenance-source/prepare', input),
+    reconcile: (input: { planId: string }) => request<import('@core/echo-maintenance-source.js').SourceChangeCheck>('POST', 'maintenance-source/reconcile', input),
+  },
+  compositePrepare: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositeInput) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositePreview | import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('POST', 'composite/prepare', input),
+  compositeAbandon: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositeAbandonInput) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeAbandonResult>('POST', 'composite/abandon', input),
+  compositeConfirm: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositeConfirmation) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('POST', 'composite/confirm', input),
+  compositePending: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositePendingInput) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus | null>('POST', 'composite/pending', input),
+  compositeStatus: (previewId: string) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('GET', `composite/status?previewId=${encodeURIComponent(previewId)}`),
+  readerDocument: (path: string) => request<{ document: { path: string; name: string; content: string; sha256: string }; state: KnowledgeReaderState; editingAvailable: boolean; compositeAvailable?: boolean; libraryRoot: string; scopeKey: string; connectionId?: string; authorizationRevision?: string }>('GET', `reader/document?path=${encodeURIComponent(path)}`),
   readerState: (input: { path: string; expectedRevision: number; expectedDocumentId: string; expectedLibraryId: string; action: 'annotation' | 'remove-annotation' | 'draft' | 'clear-draft' | 'archive' | 'location'; value?: unknown }) => request<KnowledgeReaderState>('POST', 'reader/state', input),
   editPreview: (input: { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }) => request<import('@core/knowledge-page-editor.js').KnowledgeEditPreview>('POST', 'editor/preview', input),
   editConfirm: (input: { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<{ status: 'saved'; path: string; sha256: string; recoveryId: string; warning?: string }>('POST', 'editor/confirm', input),
@@ -95,9 +109,14 @@ export const knowledgeApi = {
   createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
   workflowRules: () => request<{ rules: KnowledgeWorkflowRule[]; companion: KnowledgeRuleCompanion }>("GET", "workflow-rules"),
   workflowRule: (id: KnowledgeWorkflowId) => request<KnowledgeWorkflowDocument>("GET", `workflow-rules/${encodeURIComponent(id)}`),
+  libraries: () => request<Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['libraries']>>>('GET', 'libraries'),
+  registerLibrary: async (connection: KnowledgeConnection) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/register', connection); },
+  activateLibrary: async (id: string) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/activate', { id }); },
+  removeLibrary: async (id: string) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/remove', { id }); },
+  referenceDocument: (input: { libraryId: string; authorizationRevision: string; path: string }) => request<KnowledgeDocument & { sha256: string }>('POST', 'reference', input),
   status: (signal?: AbortSignal) => request<KnowledgeStatus>("GET", "status", undefined, signal),
-  register: (connection: KnowledgeConnection) => request<KnowledgeStatus>("PUT", "register", connection),
-  remove: () => request<KnowledgeStatus>("DELETE", "remove"),
+  register: async (connection: KnowledgeConnection) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("PUT", "register", connection); },
+  remove: async () => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("DELETE", "remove"); },
   list: (directory: string) => request<KnowledgeList>("GET", `list?directory=${encodeURIComponent(directory)}`),
   search: (query: string) => request<KnowledgeSearch>("GET", `search?q=${encodeURIComponent(query)}`),
   read: (path: string) => request<KnowledgeDocument>("GET", `read?path=${encodeURIComponent(path)}`)

@@ -118,7 +118,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   pinnedSkill?: { name: string; path?: string };
-  insertTextRequest?: { requestId: string; text: string } | null;
+  insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
   composerPlaceholder?: string;
   productTemplate?: { id: string; name: string } | null;
   onClearProductTemplate?: () => void;
@@ -307,10 +307,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => { if (pinnedSkill) setSkillsRequested(true); }, [pinnedSkill?.name, pinnedSkill?.path]);
   const lastInsertTextRequest = useRef("");
   useEffect(() => {
-    if (!clientStateLoaded || !insertTextRequest || lastInsertTextRequest.current === insertTextRequest.requestId) return;
+    if (!clientStateLoaded || !insertTextRequest || lastInsertTextRequest.current === insertTextRequest.requestId || insertTextRequest.threadId && (threadId !== insertTextRequest.threadId || threadLoading || cwd !== insertTextRequest.cwd)) return;
     lastInsertTextRequest.current = insertTextRequest.requestId;
     setDraft((current) => current.trim() ? `${current.trimEnd()}\n${insertTextRequest.text}` : insertTextRequest.text);
-  }, [clientStateLoaded, insertTextRequest]);
+  }, [clientStateLoaded, insertTextRequest, threadId, threadLoading, cwd]);
   useEffect(() => {
     if (clientStateLoaded && productTemplate) setDraft(current => withoutLegacyTemplateDraft(current));
   }, [clientStateLoaded, productTemplate?.id]);

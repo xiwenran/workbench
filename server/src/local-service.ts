@@ -40,6 +40,8 @@ import { EchoRuntimeStatusService } from "../../packages/core/src/echo-runtime-s
 import { resolveEchoRuntimeBundle, type EchoRuntimeBundle } from "../../packages/core/src/echo-runtime-bundle.js";
 import { KnowledgeLintService, runLintPython } from "../../packages/core/src/knowledge-lint-service.js";
 import { KnowledgeReaderStore } from '../../packages/core/src/knowledge-reader-store.js';
+import { KnowledgeCompositeSaveService } from '../../packages/core/src/knowledge-composite-save.js';
+import { EchoMaintenanceSource } from '../../packages/core/src/echo-maintenance-source.js';
 import { KnowledgePageEditor } from '../../packages/core/src/knowledge-page-editor.js';
 import { EchoSyncAuditService } from "../../packages/core/src/echo-sync-audit.js";
 import { KnowledgeLibrary, KnowledgeLibraryError } from "../../packages/core/src/knowledge-library.js";
@@ -137,10 +139,12 @@ export async function startLocalService(options: LocalServiceOptions) {
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
   const knowledgeReaderState = new KnowledgeReaderStore(knowledgeLibrary, options.appDataDir);
   const knowledgePageEditor = bundledEcho ? new KnowledgePageEditor(knowledgeLibrary, knowledgeReaderState, options.appDataDir, bundledEcho.pythonCandidates[0], assertKnowledgeResources) : undefined;
-  const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir, knowledgeSource, knowledgePython, assertKnowledgeResources);
+  const knowledgeMaintenance = new EchoMaintenanceSource(options.appDataDir);
+  const knowledgeComposite = knowledgePageEditor ? new KnowledgeCompositeSaveService(knowledgeLibrary, knowledgeReaderState, knowledgePageEditor, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), options.appDataDir) : undefined;
+  const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir, knowledgeSource, knowledgePython, assertKnowledgeResources, () => knowledgeMaintenance.root());
   const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), assertKnowledgeResources);
   const knowledgeLint = options.managedCodex ? new KnowledgeLintService(knowledgeLibrary, { sourceDirectory: path.join(knowledgeSource!, 'scripts/obsidian_lint'), runner: payload => runLintPython(payload, knowledgePython), assertResources: assertKnowledgeResources }) : undefined;
-  const knowledgeSync = new EchoSyncWriteService(knowledgeLibrary, knowledgeSaver, knowledgeCurrentReader);
+  const knowledgeSync = new EchoSyncWriteService(knowledgeLibrary, knowledgeSaver, knowledgeCurrentReader, knowledgeSource, undefined, knowledgeMaintenance);
   const knowledgePublication = new KnowledgePublicationService(knowledgeLibrary, options.appDataDir);
   const knowledgeProfile = new KnowledgeProfileService(knowledgeLibrary, options.appDataDir);
   const knowledgeWorkflowRules = new KnowledgeWorkflowRules();
@@ -413,7 +417,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   api.route("/", createConversationsRouter(conversations, svc, authorization));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { available: !!bundledEcho, version: bundledEcho?.version ?? null, capabilities: bundledEcho?.capabilities ?? [], ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined, knowledgeReaderState, knowledgePageEditor));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance));
   api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization));
   api.route("/", createLarkRouter(larkConnection, authorization));

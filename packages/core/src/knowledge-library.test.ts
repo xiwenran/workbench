@@ -146,3 +146,55 @@ test("扫描计数有硬上限，配置损坏不能伪装未配置", async () =>
   await fs.writeFile(path.join(f.appData, "knowledge-library.json"), "{bad");
   await assert.rejects(f.library.status(), code("CONFIG_INVALID"));
 });
+
+test('旧单库只读兼容不落盘，多个库显式激活、独立授权、重开和撤销保留源文件', async () => {
+  const f = await fixture(); await fs.mkdir(f.appData, { recursive: true });
+  const metadata = path.join(f.appData, 'knowledge-library.json'); const legacy = JSON.stringify(f.connection);
+  await fs.writeFile(metadata, legacy);
+  const first = await f.library.status(); assert.equal(first.connection?.root, f.root);
+  assert.equal((await f.library.libraries()).libraries.length, 1);
+  assert.equal(await fs.readFile(metadata, 'utf8'), legacy);
+  const rootB = path.join(f.temp, 'vault-b'); await fs.mkdir(path.join(rootB, '不同范围'), { recursive: true });
+  await fs.writeFile(path.join(rootB, '不同范围', '样本.md'), 'B库正文');
+  await f.library.registerLibrary({ root: rootB, allowedDirectories: ['不同范围'], enabled: true, readonly: true });
+  assert.equal((await f.library.status()).connection?.root, f.root);
+  const registry = await f.library.libraries(); const b = registry.libraries.find(item => item.root === rootB)!;
+  await f.library.activateLibrary(b.id); const reopened = new KnowledgeLibrary(f.appData);
+  assert.equal((await reopened.status()).connection?.root, rootB);
+  await assert.rejects(reopened.read('方案/样本.md'), code('PATH_FORBIDDEN'));
+  assert.equal((await reopened.read('不同范围/样本.md')).content, 'B库正文');
+  await reopened.removeLibrary(b.id); assert.equal((await reopened.status()).configured, false);
+  assert.equal((await reopened.libraries()).libraries.length, 1);
+  assert.equal(await fs.readFile(path.join(rootB, '不同范围', '样本.md'), 'utf8'), 'B库正文');
+});
+
+test('切库世代拒绝旧预览；非活跃原库引用和图片仍按独立授权读取，撤销后拒绝', async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  const a = (await f.library.status()).connection!;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6hTQAAAAASUVORK5CYII=', 'base64');
+  await fs.writeFile(path.join(f.root,'方案/图.png'), png);
+  const { knowledgeConnectionScope } = await import('./knowledge-library.js'); const scope = knowledgeConnectionScope(a);
+  const rootB = path.join(f.temp, 'vault-b'); await fs.mkdir(path.join(rootB, '其他'), { recursive: true });
+  await f.library.registerLibrary({ root: rootB, allowedDirectories: ['其他'], enabled: true, readonly: true });
+  const b = (await f.library.libraries()).libraries.find(item => item.root === rootB)!;
+  await f.library.activateLibrary(b.id);
+  assert.match((await f.library.readFromLibrary(a.id, a.authorizationRevision, '方案/样本.md')).content, /只读/);
+  assert.deepEqual(Buffer.from((await f.library.asset('方案/图.png', scope)).data), png);
+  await assert.rejects(f.library.readFromLibrary(b.id, a.authorizationRevision, '方案/样本.md'), code('REFERENCE_CONTEXT_CHANGED'));
+  await assert.rejects(f.library.readFromLibrary(a.id, a.authorizationRevision, '其他/私有.md'), code('PATH_FORBIDDEN'));
+  await f.library.activateLibrary(a.id);
+  await assert.rejects(f.library.assertConnection(a), code('CONNECTION_CHANGED'));
+  await f.library.removeLibrary(a.id);
+  await assert.rejects(f.library.readFromLibrary(a.id, a.authorizationRevision, '方案/样本.md'), code('REFERENCE_CONTEXT_CHANGED'));
+  await assert.rejects(f.library.asset('方案/图.png', scope), code('ASSET_SCOPE_CHANGED'));
+});
+
+test('根目录替换与权限变更失效旧身份，重新登记建立新根身份', async () => {
+  const f = await fixture(); await f.library.register(f.connection); const a = (await f.library.status()).connection!;
+  await f.library.register({ ...f.connection, allowedDirectories: ['其他'] });
+  await assert.rejects(f.library.readFromLibrary(a.id, a.authorizationRevision, '方案/样本.md'), code('REFERENCE_CONTEXT_CHANGED'));
+  await fs.rename(f.root, f.root + '-old'); await fs.mkdir(path.join(f.root, '方案'), { recursive: true }); await fs.mkdir(path.join(f.root, '其他'));
+  assert.equal((await f.library.status()).health.code, 'ROOT_IDENTITY_CHANGED');
+  await f.library.register(f.connection); const replacement = (await f.library.status()).connection!;
+  assert.notEqual(replacement.id, a.id);
+});
