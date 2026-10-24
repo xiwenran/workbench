@@ -68,7 +68,7 @@ async function directoryIO(root: string, operation: 'read' | 'write', content?: 
   const executable = python === undefined ? '/usr/bin/python3' : python;
   if (!executable || !path.isAbsolute(executable)) throw new Error('反馈安全读写运行资源不可用，请更新工作台');
   return new Promise((resolve,reject) => {
-    const child = spawn(executable,['-I','-c',DIRECTORY_IO],{ stdio:['pipe','pipe','pipe'], env:{ PATH:'/usr/bin:/bin',LANG:'C.UTF-8' } });
+    const child = spawn(executable,['-I','-B','-c',DIRECTORY_IO],{ stdio:['pipe','pipe','pipe'], env:{ PATH:'/usr/bin:/bin',LANG:'C.UTF-8' } });
     let output = '', failure = '', bytes = 0;
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     const timer = setTimeout(()=>child.kill(),15_000);

@@ -22,6 +22,20 @@ test('反馈存储接受受信任的显式解释器并可重开回读', { skip: 
   } finally { service.dispose(); }
 });
 
+test('真实随包解释器读写反馈后运行资源仍保持完整', { skip: !process.env.FEEDBACK_BUNDLED_RUNTIME_ROOT || process.platform === 'win32' }, async () => {
+  const { resolveEchoRuntimeBundle } = await import('./echo-runtime-bundle.js');
+  const resourceRoot = process.env.FEEDBACK_BUNDLED_RUNTIME_ROOT!;
+  const before = await resolveEchoRuntimeBundle(resourceRoot);
+  const { projectPath } = await setup();
+  const service = new OperationsFeedbackService({ projectPath, storagePython: before.pythonCandidates[0] });
+  try {
+    await service.addAccount('owned', { platform: 'xhs', name: '资源完整性验收', platformAccountId: 'immutable-runtime' });
+    assert.equal((await service.view('owned')).accounts[0]!.platformAccountId, 'immutable-runtime');
+  } finally { service.dispose(); }
+  const after = await resolveEchoRuntimeBundle(resourceRoot);
+  assert.equal(after.manifestSha256, before.manifestSha256);
+});
+
 test('正式运行资源缺失或不可执行时明确失败，不回退系统解释器', { skip: process.platform === 'win32' }, async () => {
   const { root, projectPath } = await setup();
   for(const storagePython of [null,'relative-python',path.join(root,'missing-python')]){
