@@ -398,6 +398,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,
     projectIds: async () => (await svc.listProjects()).map(project => project.id),
+    storagePython: options.managedCodex ? bundledEcho?.pythonCandidates[0] ?? null : undefined,
     yixiaoer: new YixiaoerFeedbackClient({ credentials: () => credentials.zhifaYixiaoer() })
   });
   api.route("/", createOperationsFeedbackRouter(operationsFeedback, authorization));

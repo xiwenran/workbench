@@ -134,7 +134,8 @@ def frame(t):
         draw = ImageDraw.Draw(image)
         lines, line = [], ''
         for char in cue['text']:
-            if draw.textlength(line + char, font=caption_font) > width * .9 and line:
+            next_width = draw.textlength(line + char, font=caption_font)
+            if next_width > width * .9 and line and (char not in '，。！？；：、）》」』】' or next_width > width * .96):
                 lines.append(line)
                 line = ''
             line += char

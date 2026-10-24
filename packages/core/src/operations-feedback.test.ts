@@ -10,6 +10,30 @@ const input = (text: string, observedAt = '2026-10-23T12:00:00+08:00') => ({
   fileName: '反馈.csv', format: 'csv' as const, text, observedAt, basis: 'lifetime' as const,
   mapping: { postId: '作品编号', title: '标题', likes: '点赞', saves: '收藏' }
 });
+test('反馈存储接受受信任的显式解释器并可重开回读', { skip: process.platform === 'win32' }, async () => {
+  const { projectPath } = await setup();
+  const python = '/usr/bin/python3';
+  const service = new OperationsFeedbackService({projectPath,storagePython:python});
+  try {
+    await service.addAccount('owned',{platform:'xhs',name:'显式运行资源',platformAccountId:'runtime-account'});
+    const reopened = new OperationsFeedbackService({projectPath,storagePython:python});
+    try { assert.equal((await reopened.view('owned')).accounts[0]!.platformAccountId,'runtime-account'); }
+    finally { reopened.dispose(); }
+  } finally { service.dispose(); }
+});
+
+test('正式运行资源缺失或不可执行时明确失败，不回退系统解释器', { skip: process.platform === 'win32' }, async () => {
+  const { root, projectPath } = await setup();
+  for(const storagePython of [null,'relative-python',path.join(root,'missing-python')]){
+    const service = new OperationsFeedbackService({projectPath,storagePython});
+    try {
+      await assert.rejects(service.view('owned'),/运行资源|读写环境/);
+      await assert.rejects(service.addAccount('owned',{platform:'xhs',name:'不得回退',platformAccountId:'blocked'}),/运行资源|读写环境/);
+    } finally { service.dispose(); }
+  }
+  await assert.rejects(readFile(path.join(root,'operations-feedback/state.json')),{code:'ENOENT'});
+});
+
 test('蚁小二真实字段路径可识别，含糊播放字段与无时区日期仍需确认', () => {
   const text = JSON.stringify([{ 'contentData.id':'post-1', 'contentData.title':'测试作品', 'contentData.pageUrl':'https://www.xiaohongshu.com/explore/post-1', 'contentData.read':'95', 'contentData.great':'11', 'contentData.collect':'7', 'contentData.comment':'0', 'contentData.share':'1', 'contentData.date':'2026-10-23 14:23:00' }]);
   const table=inspectFeedbackTable({text,format:'json'});

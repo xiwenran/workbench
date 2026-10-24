@@ -63,10 +63,12 @@ try:
  finally: os.close(directory)
 finally: os.close(parent)
 `;
-async function directoryIO(root: string, operation: 'read' | 'write', content?: string, expected?: string | null): Promise<{ found?: boolean; content?: string; digest?: string | null; written?: boolean }> {
+async function directoryIO(root: string, operation: 'read' | 'write', content?: string, expected?: string | null, python?: string | null): Promise<{ found?: boolean; content?: string; digest?: string | null; written?: boolean }> {
   if (process.platform === 'win32') throw new Error('Windows 的反馈安全目录读写尚未验收，请暂用已验证的 macOS 环境');
+  const executable = python === undefined ? '/usr/bin/python3' : python;
+  if (!executable || !path.isAbsolute(executable)) throw new Error('反馈安全读写运行资源不可用，请更新工作台');
   return new Promise((resolve,reject) => {
-    const child = spawn('/usr/bin/python3',['-I','-c',DIRECTORY_IO],{ stdio:['pipe','pipe','pipe'], env:{ PATH:'/usr/bin:/bin',LANG:'C.UTF-8' } });
+    const child = spawn(executable,['-I','-c',DIRECTORY_IO],{ stdio:['pipe','pipe','pipe'], env:{ PATH:'/usr/bin:/bin',LANG:'C.UTF-8' } });
     let output = '', failure = '', bytes = 0;
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     const timer = setTimeout(()=>child.kill(),15_000);
@@ -99,6 +101,8 @@ export class OperationsFeedbackService {
   constructor(private options: {
     projectPath(id: string): Promise<string>;
     projectIds?(): Promise<string[]>;
+    /** Trusted bundled interpreter; null means packaged resources unavailable. */
+    storagePython?: string | null;
     yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch> };
   }) {}
   private async root(project: string, create = false) {
@@ -110,7 +114,7 @@ export class OperationsFeedbackService {
     return dir;
   }
   private async readState(root: string): Promise<{ state: State; digest: string | null }> {
-      const result = await directoryIO(root,'read');
+      const result = await directoryIO(root,'read',undefined,undefined,this.options.storagePython);
       if (!result.found) return { state:empty(),digest:null };
       const state = JSON.parse(result.content!) as State;
       if (state.version !== 1 || ![state.accounts, state.publications, state.snapshots, state.imports].every(Array.isArray)) throw new Error('反馈记录格式无效');
@@ -126,7 +130,7 @@ export class OperationsFeedbackService {
       const loaded = await this.readState(root), state = loaded.state, result = await action(state, root);
       const json = JSON.stringify(state, null, 2);
       if (Buffer.byteLength(json) > 30_000_000) throw new Error('当前项目反馈记录已达容量上限');
-      await directoryIO(root,'write',json,loaded.digest);
+      await directoryIO(root,'write',json,loaded.digest,this.options.storagePython);
       return result;
     });
     this.locks.set(root, work); try { return await work; } finally { if (this.locks.get(root) === work) this.locks.delete(root); }
