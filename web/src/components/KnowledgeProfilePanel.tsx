@@ -3,6 +3,7 @@ import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { knowledgeMaintenanceApi, KnowledgeMaintenanceApiError, type ProfileInspection, type MaintenancePreview, type MaintenanceResult } from "../lib/knowledge-maintenance-api.js";
 
 export function KnowledgeProfilePanel({ projectId, preparedPreview, onReturnRevision }: { projectId: string; preparedPreview?: MaintenancePreview; onReturnRevision?: () => void }) {
+  const [targetPath, setTargetPath] = useState("关于我/项目总览.md");
   const [inspection, setInspection] = useState<ProfileInspection | null>(null), [operation, setOperation] = useState<"table_update" | "table_add">("table_update");
   const [tableId, setTableId] = useState(""), [rowId, setRowId] = useState(""), [cellValues, setCells] = useState<string[]>([]);
   const [preview, setPreview] = useState<MaintenancePreview | null>(null), [result, setResult] = useState<MaintenanceResult | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -15,18 +16,19 @@ export function KnowledgeProfilePanel({ projectId, preparedPreview, onReturnRevi
     try { await action(id, owner); } catch (cause) { if (current(id, owner)) { setError(cause instanceof Error ? cause.message : "个人资料维护未完成"); if (cause instanceof KnowledgeMaintenanceApiError) setResult(cause.result ?? null); } }
     finally { if (flight.current === id) { flight.current = null; if (current(id, owner)) setBusy(false); } }
   }
-  async function refresh(id: number, owner: string) { const value = await knowledgeMaintenanceApi.profileInspect(); if (current(id, owner)) { setInspection(value); resetSelection(); setPreview(null); setResult(null); } }
-  useEffect(() => { active.current = true; ++revision.current; flight.current = null; setBusy(false); setInspection(null); resetSelection(); setPreview(null); setResult(null); setError(""); if (preparedPreview) { if (preparedPreview.expiresAt <= Date.now()) setError("维护建议已过期，请返回会话修订。"); else setPreview(preparedPreview); } else void run(refresh); return () => { active.current = false; ++revision.current; flight.current = null; }; }, [projectId, preparedPreview?.previewId]);
+  async function refresh(id: number, owner: string, selectedPath = targetPath) { const value = await knowledgeMaintenanceApi.profileInspect(selectedPath); if (current(id, owner)) { setInspection(value); resetSelection(); setPreview(null); setResult(null); } }
+  useEffect(() => { const initialPath = preparedPreview?.changes[0]?.path ?? "关于我/项目总览.md"; setTargetPath(initialPath); active.current = true; ++revision.current; flight.current = null; setBusy(false); setInspection(null); resetSelection(); setPreview(null); setResult(null); setError(""); if (preparedPreview) { if (preparedPreview.expiresAt <= Date.now()) setError("维护建议已过期，请返回会话修订。"); else setPreview(preparedPreview); } else void run((id, owner) => refresh(id, owner, initialPath)); return () => { active.current = false; ++revision.current; flight.current = null; }; }, [projectId, preparedPreview?.previewId]);
   const table = inspection?.tables.find(table => table.id === tableId);
   const canPreview = !!table && cellValues.length === table.headers.length && (operation === "table_add" || !!rowId);
   return <section className="knowledge-library-panel" aria-label="项目总览维护">
     {onReturnRevision && <button className="ghost-button" disabled={busy} onClick={() => { clear(); onReturnRevision(); }}>返回会话修订</button>}
     <h4>维护项目总览</h4><p>读取已授权项目总览中的真实表格和行，只修改明确选择的对象。页面结构无法唯一定位时，请先在原库核对。</p>
-    <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run(refresh); }}>读取项目表格</button>
+    <label className="field-label">知识页相对路径<input aria-label="项目总览知识页路径" value={targetPath} disabled={busy} onChange={event => { clear(); setTargetPath(event.target.value); setInspection(null); resetSelection(); }} /></label>
+    <button className="ghost-button" disabled={busy || !targetPath.trim()} onClick={() => { clear(); setInspection(null); resetSelection(); void run(refresh); }}>读取项目表格</button>
     {inspection?.unavailable.map(value => <p role="status" key={value}>{value}</p>)}
     <label className="field-label">维护方式<WorkbenchSelect label="个人资料维护方式" value={operation} disabled={busy} options={[{ value: "table_update", label: "更新现存项目行" }, { value: "table_add", label: "向现存项目表格新增行" }]} onChange={value => { clear(); setOperation(value as typeof operation); resetSelection(); }} /></label>
     <>
-      <p>固定页面：关于我/项目总览.md</p><label className="field-label">现存表格<WorkbenchSelect label="项目现存表格" value={tableId} disabled={busy} options={[{ value: "", label: "选择唯一表头的真实表格" }, ...(inspection?.tables ?? []).map(table => ({ value: table.id, label: table.headers.join(" / ") }))]} onChange={value => { clear(); setTableId(value); setRowId(""); setCells(inspection?.tables.find(table => table.id === value)?.headers.map(() => "") ?? []); }} /></label>
+      <p>当前页面：{inspection?.path ?? targetPath}</p><label className="field-label">现存表格<WorkbenchSelect label="项目现存表格" value={tableId} disabled={busy} options={[{ value: "", label: "选择唯一表头的真实表格" }, ...(inspection?.tables ?? []).map(table => ({ value: table.id, label: table.headers.join(" / ") }))]} onChange={value => { clear(); setTableId(value); setRowId(""); setCells(inspection?.tables.find(table => table.id === value)?.headers.map(() => "") ?? []); }} /></label>
       {operation === "table_update" && <label className="field-label">现存行<WorkbenchSelect label="项目现存行" value={rowId} disabled={busy} options={[{ value: "", label: "选择要更新的原行" }, ...(table?.rows ?? []).map(row => ({ value: row.id, label: row.values.join(" / ") }))]} onChange={value => { clear(); setRowId(value); setCells(table?.rows.find(row => row.id === value)?.values ?? []); }} /></label>}
       {table?.headers.map((header, index) => <label className="field-label" key={header}>{header}<input aria-label={`项目字段 ${header}`} value={cellValues[index] ?? ""} disabled={busy || operation === "table_update" && !rowId} onChange={event => { clear(); setCells(values => values.map((value, position) => position === index ? event.target.value : value)); }} /></label>)}
     </>

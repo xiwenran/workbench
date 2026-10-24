@@ -18,7 +18,7 @@ const info = probe(p.voicePath);
 if (!info.streams.some(s => s.codec_type === 'audio')) throw new Error('旁白文件没有音频流');
 p.lead = number(p.voice.lead ?? 0, 0, 5);
 p.duration = number(Number(info.format.duration), 0.01, 3600) + p.lead + number(p.voice.tail ?? 0, 0, 5);
-const duration = preview ? Math.min(p.duration, number(Number(preview), 0.01, 60)) : p.duration;
+const duration = preview ? Math.min(p.duration, number(Number(preview), 0.01, 600)) : p.duration;
 let end = 0;
 if (!Array.isArray(p.captions) || !p.captions.length) throw new Error('需要已对齐的字幕');
 for (const cue of p.captions) {

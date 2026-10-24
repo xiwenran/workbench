@@ -602,6 +602,15 @@ export class ConversationService {
   #archiveCollaborationRound(task: CollaborationTask) {
     task.history ??= []; task.history.push({ generation: task.generation, executorThreadId: task.executorThreadId, currentTurnId: task.currentTurnId, result: task.result, evidenceRefs: task.evidenceRefs, reviewState: task.reviewState, reviewedAt: task.reviewedAt });
   }
+  #recordCollaborationResult(state: CollaborationState, t: CollaborationTask, turn: CodexTurn) {
+    const final = turn.items?.filter(i => i.type === "agentMessage" && i.phase === "final_answer" && typeof i.text === "string").at(-1);
+    if (final) {
+      t.result = (final.text as string).slice(0, 24000);
+      if (!state.messages.some(m => m.taskId === t.taskId && m.source.turnId === turn.id && m.source.actor === "agent")) state.messages.push({ messageId: randomUUID(), operationId: `result-${turn.id}`, taskId: t.taskId, generation: t.generation,
+        source: { actor: "agent", threadId: t.executorThreadId!, turnId: turn.id, itemId: typeof final.id === "string" ? final.id : undefined }, targetThreadId: t.controllerThreadId,
+        body: t.result, bodySha256: collaborationHash(t.result), status: "delivered", receipt: { kind: "task-inbox", threadId: t.controllerThreadId, observedAt: new Date().toISOString() }, createdAt: new Date().toISOString() });
+    }
+  }
   #collaborationNotify(task: CollaborationTask) {
     if (["ended", "stopped", "blocked"].includes(task.executionState)) this.#activeCollaborations.delete(task.taskId); else this.#activeCollaborations.add(task.taskId);
     for (const threadId of [task.controllerThreadId, task.executorThreadId].filter(Boolean)) this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId, taskId: task.taskId, revision: task.revision } });
@@ -1017,13 +1026,7 @@ export class ConversationService {
             if (t.stopOperation?.generation === t.generation && t.stopOperation.turnId === turn.id) t.stopOperation.settled = true;
             t.executionState = turn.status === "completed" ? "ended" : turn.status === "interrupted" || turn.status === "cancelled" ? "stopped" : "blocked";
             if (t.reviewState === "unreviewed") t.reviewState = "needs_review";
-            const final = turn.items?.filter(i => i.type === "agentMessage" && i.phase === "final_answer" && typeof i.text === "string").at(-1);
-            if (final) {
-              t.result = (final.text as string).slice(0, 24000);
-              if (!state.messages.some(m => m.taskId === t.taskId && m.source.turnId === turn!.id && m.source.actor === "agent")) state.messages.push({ messageId: randomUUID(), operationId: `result-${turn.id}`, taskId: t.taskId, generation: t.generation,
-                source: { actor: "agent", threadId: t.executorThreadId!, turnId: turn.id, itemId: typeof final.id === "string" ? final.id : undefined }, targetThreadId: t.controllerThreadId,
-                body: t.result, bodySha256: collaborationHash(t.result), status: "delivered", receipt: { kind: "task-inbox", threadId: t.controllerThreadId, observedAt: new Date().toISOString() }, createdAt: new Date().toISOString() });
-            }
+            this.#recordCollaborationResult(state, t, turn);
           }
         }
         if (before !== collaborationHash(t)) this.#collaborationChanged(t);
@@ -1075,7 +1078,13 @@ export class ConversationService {
         await this.#collaboration.update(state => {
           const t = this.#collaborationTask(state, threadId, taskId), m = state.messages.find(m => m.messageId === message.messageId)!;
           if (sent.newTurn) {
-            if (t.generation === task.generation) t.generation++;
+            if (t.generation === task.generation) {
+              this.#recordCollaborationResult(state, t, sent.previousTurn);
+              if (t.reviewState === "unreviewed") t.reviewState = "needs_review";
+              this.#archiveCollaborationRound(t);
+              t.generation++;
+              delete t.result; delete t.stopOperation;
+            }
             t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt;
           }
           t.currentTurnId = sent.turnId; t.executionState = "running"; m.generation = t.generation;
@@ -2973,10 +2982,12 @@ export class ConversationService {
         const owner = { threadId: request.threadId, turnId: request.turnId!, callId: request.callId!, connectionNonce: connectionNonce! };
         let prepared: PendingMaintenance["maintenance"] | undefined, syncContext: PendingMaintenance["sync"] | undefined;
         if (request.tool === "get_knowledge_maintenance_context") {
-          const args = objectArgs(request.arguments, ["workflow"]);
+          const args = objectArgs(request.arguments, ["workflow", "path"]);
+          if (args.path !== undefined && (args.workflow !== "profile" || typeof args.path !== "string" || !args.path.trim())) throw new Error("画像维护路径须为非空字符串且仅用于画像流程");
           if (args.workflow === "sync") result = await sync.routesBound(binding!.connection);
           else if (args.workflow === "publication" || args.workflow === "profile") {
-            const context = await (args.workflow === "publication" ? publication : profile).inspectBound(binding!.connection);
+            const context = args.workflow === "publication" ? await publication.inspectBound(binding!.connection)
+              : await profile.inspectBound(binding!.connection, args.path as string | undefined);
             guard(); const old = this.#maintenanceContexts.get(request.threadId);
             this.#maintenanceContexts.set(request.threadId, { ...(old && old.turnId === request.turnId && old.nonce === connectionNonce ? old : {}), turnId: request.turnId!, nonce: connectionNonce!, [args.workflow]: context.inspectId });
             result = context;

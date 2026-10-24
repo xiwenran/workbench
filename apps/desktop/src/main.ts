@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender, readyMessage } from "./security.js";
 import { stopService } from "./lifecycle.js";
 import { SnapshotConsent } from "./snapshot-consent.js";
-import { DesktopCollaborationConsent } from "./collaboration-consent.js";
+import { DesktopCollaborationConsent, CollaborationSubmissionError } from "./collaboration-consent.js";
 import type { CollaborationConfirmInput, CollaborationPreview, CollaborationConfirmResult } from "../../../packages/core/src/conversation-types.js";
 import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
 import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
@@ -98,7 +98,7 @@ ipcMain.handle("tuyan:confirm-collaboration", async (event, threadId: string, in
     submit: signed => request<CollaborationConfirmResult>(`${target}/confirm`, signed),
   });
   } catch (error) {
-    if (!submitted || error && typeof error === "object" && "status" in error && [400, 403, 409].includes(Number(error.status))) return { rejected: true, error: error instanceof Error ? error.message : String(error) };
+    if (!submitted && !(error instanceof CollaborationSubmissionError) || error && typeof error === "object" && "status" in error && [400, 403, 409].includes(Number(error.status))) return { rejected: true, error: error instanceof Error ? error.message : String(error) };
     throw error;
   }
 });

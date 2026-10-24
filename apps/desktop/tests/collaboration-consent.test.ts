@@ -4,7 +4,7 @@ import { verify } from "node:crypto";
 import fs from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { transpileModule } from "typescript";
-import { DesktopCollaborationConsent } from "../src/collaboration-consent.js";
+import { DesktopCollaborationConsent, CollaborationSubmissionError } from "../src/collaboration-consent.js";
 import { collaborationConsentPayload } from "../../../packages/core/src/conversation-collaboration-store.js";
 import type { CollaborationConfirmInput, CollaborationPreview, CollaborationTask } from "../../../packages/core/src/conversation-types.js";
 
@@ -53,9 +53,28 @@ test("真实 IPC 处理器区分提交前拒绝、提交后断线和确定 HTTP 
         if (init.method === "GET") return new Response(JSON.stringify(preview()));
         posted++; if (mode === "network") throw new Error("响应丢失");
         return new Response(JSON.stringify({ error: "确认卡已消费" }), { status: 409 });
-      }, Error, Object, JSON, Number, encodeURIComponent };
+      }, CollaborationSubmissionError, Error, Object, JSON, Number, encodeURIComponent };
     runInNewContext(transpileModule(handlerSource, {}).outputText, context);
     if (mode === "network") { await assert.rejects(handler({}, "parent", input), /响应丢失/); assert.equal(posted, 1); }
     else { const result = await handler({}, "parent", input) as { rejected: boolean }; assert.equal(result.rejected, true); assert.equal(posted, mode === "conflict" ? 1 : 0); }
   }
+});
+
+
+test("真实 IPC 重复读取已缓存的提交异常时仍保持结果未知", async () => {
+  const source = await fs.readFile(new URL("../src/main.ts", import.meta.url), "utf8");
+  const handlerSource = source.slice(source.indexOf('ipcMain.handle("tuyan:confirm-collaboration"'), source.indexOf('ipcMain.handle("tuyan:select-directory"'));
+  let handler!: (...args: unknown[]) => Promise<unknown>, posted = 0, prompts = 0;
+  const context = { ipcMain: { handle: (_name: string, callback: typeof handler) => { handler = callback; } },
+    origin: "http://127.0.0.1:49001", nonce: "fixture-nonce", window: {}, assertSender: () => {},
+    collaborationConsent: new DesktopCollaborationConsent(), CollaborationSubmissionError,
+    dialog: { showMessageBox: async () => { prompts++; return { response: 0 }; } },
+    fetch: async (_url: string, init: RequestInit) => {
+      if (init.method === "GET") return new Response(JSON.stringify(preview()));
+      posted++; throw new Error("提交响应丢失");
+    }, Error, Object, JSON, Number, encodeURIComponent };
+  runInNewContext(transpileModule(handlerSource, {}).outputText, context);
+  await assert.rejects(handler({}, "parent", input), /提交响应丢失/);
+  await assert.rejects(handler({}, "parent", input), /提交响应丢失/);
+  assert.equal(posted, 1); assert.equal(prompts, 1);
 });

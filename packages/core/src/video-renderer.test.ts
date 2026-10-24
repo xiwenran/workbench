@@ -16,6 +16,12 @@ async function fixture() {
   await fs.writeFile(manifestPath, JSON.stringify(manifest));
   return { projectRoot, manifestPath, manifest };
 }
+test('完整首镜头可预览至六百秒，仍拒绝超出镜头时长上限',async()=>{
+  const a=await fixture();
+  await validateVideoRenderInput({...a,previewSeconds:90});
+  await validateVideoRenderInput({...a,previewSeconds:600});
+  await assert.rejects(validateVideoRenderInput({...a,previewSeconds:600.01}),/预览时长/);
+});
 test('video renderer rejects manifest outside its owning project', async () => {
   const a = await fixture(), b = await fixture();
   await assert.rejects(validateVideoRenderInput({ ...a, manifestPath: b.manifestPath }), /清单必须/);
@@ -64,4 +70,22 @@ test('视频运行清单不接受符号链接，避免先读取目录外元数�
   const outside=path.join(root,`${randomUUID()}.json`);await fs.writeFile(outside,JSON.stringify({version:1,target:`${process.platform}-${process.arch}`,available:true,files:{}}));
   await fs.symlink(outside,path.join(a.projectRoot,'video/runtime-manifest.json'));
   await assert.rejects(verifyVideoRuntime(a.projectRoot),/清单路径/);
+});
+
+
+test('角色字幕接受 PCM 微秒舍入差，真实越界仍拒绝；WebP 可解码', {skip:process.env.VIDEO_LIVE_RENDER!=='1'}, async()=>{
+  const a=await fixture(),samples=24002,rate=24000,duration=samples/rate;
+  const wav=Buffer.alloc(44+samples*2);
+  wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*2,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(samples*2,40);
+  await fs.writeFile(path.join(a.projectRoot,'voice.wav'),wav);
+  const {createCanvas}=await import('@napi-rs/canvas');
+  await fs.writeFile(path.join(a.projectRoot,'image.webp'),createCanvas(20,20).toBuffer('image/webp'));
+  const manifest={version:1,style:'B1',width:320,height:256,fps:12,voice:{path:'voice.wav'},captions:[{start:0,end:duration,text:'PCM'}],shots:[{start:0,end:duration,layers:[{type:'image',path:'image.webp',x:0,y:0,w:20,h:20}]}]};
+  await fs.writeFile(a.manifestPath,JSON.stringify(manifest));
+  const coreModule='../../../vendor/video/stickman/scripts/autopilot-core.mjs',renderModule='../../../vendor/video/stickman/scripts/autopilot-render.mjs';
+  const {loadProject}=await import(coreModule),{painter}=await import(renderModule);
+  const project=loadProject(a.manifestPath),frame=await painter(project);
+  assert.ok(frame(0).toBuffer('image/png').length>0);
+  manifest.captions[0]!.end=duration+.02;await fs.writeFile(a.manifestPath,JSON.stringify(manifest));
+  assert.throws(()=>loadProject(a.manifestPath),/Invalid caption end/);
 });

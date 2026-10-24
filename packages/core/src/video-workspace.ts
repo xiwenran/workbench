@@ -496,7 +496,7 @@ export class VideoWorkspaceService {
       const input = {projectRoot:dir,manifestPath,runtimeRoot:this.options.runtimeRoot,renderer};
       const fingerprint=await validateVideoRenderInput(input);
       if(final&&snapshot.approval?.fingerprint!==fingerprint){await this.#change(projectId,id,d=>{if(d.revision===revision)delete d.approval;});return fail('短样确认后的素材或渲染资源已变化，请重新预览。',409);}
-      let boundary=0;const ends=snapshot.shots.map(s=>boundary+=s.seconds!);const previewSeconds=Math.min(60,ends.find(t=>t>=20)??boundary);
+      let boundary=0;const ends=snapshot.shots.map(s=>boundary+=s.seconds!);const previewSeconds=ends.find(t=>t>=20&&t<=60)??ends.filter(t=>t<=60).at(-1)??ends[0]!;
       const result=await(this.options.render??renderVideo)({...input,runId:job.id,expectedInputFingerprint:fingerprint,...(!final&&boundary>previewSeconds?{previewSeconds}:{})},signal);
       if(fingerprint!==await validateVideoRenderInput(input))return fail('合成期间素材发生变化，请重新预览。',409);
       return current=>{if(current.approval?.fingerprint!==fingerprint)delete current.approval;current.outputs.push({kind:final?'final':'preview',revision,video:path.relative(dir,result.videoPath),cover:path.relative(dir,result.coverPath),subtitles:path.relative(dir,result.subtitlePath),report:path.relative(dir,result.reportPath),fingerprint,createdAt:new Date().toISOString()});current.status=final?'complete':'preview_ready';};

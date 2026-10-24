@@ -34,7 +34,7 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
   const manifest = await fs.realpath(input.manifestPath);
   if (!inside(root, manifest)) throw new Error('视频清单必须位于本视频项目内');
   if (input.runId && !/^[a-zA-Z0-9_-]{1,80}$/.test(input.runId)) throw new Error('无效渲染批次');
-  if (input.previewSeconds !== undefined && (!Number.isFinite(input.previewSeconds) || input.previewSeconds <= 0 || input.previewSeconds > 60)) throw new Error('预览时长必须在 0 到 60 秒之间');
+  if (input.previewSeconds !== undefined && (!Number.isFinite(input.previewSeconds) || input.previewSeconds <= 0 || input.previewSeconds > 600)) throw new Error('预览时长必须在 0 到 600 秒之间');
   const data = JSON.parse(await fs.readFile(manifest, 'utf8'));
   const resource = input.runtimeRoot ?? repository;
   const style = { autopilot: 'B1', handdraw: 'HANDDRAW', anatomy: 'ANATOMY' }[input.renderer ?? 'autopilot'];

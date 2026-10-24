@@ -77,9 +77,16 @@ export class ConversationOutcomeService {
     return this.#serial(async () => {
       eligible(task); collaborationFields(value, ["operationId", "notes"]); collaborationId(value.operationId); collaborationFields(value.notes, [...notesKeys]);
       if (notesKeys.some(key => typeof value.notes[key] !== "string" || value.notes[key].length > 12000) || !value.notes.summary.trim() && !task.result?.trim()) throw new CollaborationError("请填写成果说明，各项最多 12000 字符", 400);
-      const observed = await evidence(task), inputHash = collaborationHash({ task, notes: value.notes, evidence: observed }), records = await this.#read();
+      const records = await this.#read();
+      const unresolved = records.find(item => item.outcome.taskId === task.taskId && item.outcome.generation === task.generation && item.outcome.status === "unknown");
+      if (unresolved) { sameSource(unresolved.outcome, task); return unresolved; }
+      const observed = await evidence(task), inputHash = collaborationHash({ task, notes: value.notes, evidence: observed });
       const old = records.find(item => item.operationId === value.operationId || item.operationIds?.includes(value.operationId));
-      if (old) { if (old.inputHash !== inputHash) throw new CollaborationError("同一操作已绑定其他成果"); return old; }
+      if (old) {
+        if (old.inputHash !== inputHash) throw new CollaborationError("同一操作已绑定其他成果");
+        if (old.outcome.status === "prepared" && old.expiresAt <= this.now()) { old.expiresAt = this.now() + 600000; await this.#write(records); }
+        return old;
+      }
       const same = records.find(item => item.inputHash === inputHash && (item.outcome.status === "saved" || item.expiresAt > this.now()));
       if (same) { same.operationIds = [...(same.operationIds ?? []), value.operationId]; await this.#write(records); return same; }
       const reviewedAt = (task as CollaborationTask & { reviewedAt?: string }).reviewedAt;
@@ -103,9 +110,9 @@ export class ConversationOutcomeService {
         if (collaborationHash(saved.text) !== record.contentSha256) throw new CollaborationError("项目文稿已变化，不会重新覆盖");
         return record;
       }
-      if (stored.expiresAt <= this.now()) throw new CollaborationError("成果预览已过期，请重新生成");
-      if (JSON.stringify(record.evidence) !== JSON.stringify(await evidence(task))) throw new CollaborationError("成果文件已变化，请重新核对后生成预览");
       const recovering = record.status === "unknown";
+      if (!recovering && stored.expiresAt <= this.now()) throw new CollaborationError("成果预览已过期，请重新生成");
+      if (!recovering && JSON.stringify(record.evidence) !== JSON.stringify(await evidence(task))) throw new CollaborationError("成果文件已变化，请重新核对后生成预览");
       record.status = "unknown"; await this.#write(records);
       try {
         const item = await saveProjectIntakeDraft(task.cwd, { id: record.contentId, title: record.title, text: record.markdown, expectedSha256: record.contentSha256,

@@ -13,3 +13,9 @@ test("知识维护API只发送业务对象与固定确认，partial和授权缺�
     failed = true; await assert.rejects(knowledgeMaintenanceApi.publicationConfirm({ previewId: "preview", expectedPreviewHash: "hash", confirmed: true }), error => { assert.ok(error instanceof KnowledgeMaintenanceApiError); assert.equal(error.result!.status, "partial"); assert.deepEqual(error.missingPaths, ["关于我"]); return true; }); assert.equal(calls.length, 4);
   } finally { globalThis.fetch = original; }
 });
+
+test("profile API透传明确选中的知识页相对路径", async () => {
+  const original = globalThis.fetch; let body: unknown;
+  globalThis.fetch = async (_url, options) => { body = JSON.parse(options!.body as string); return new Response("{}"); };
+  try { await knowledgeMaintenanceApi.profileInspect("Projects/Index.md"); assert.deepEqual(body, { path: "Projects/Index.md" }); } finally { globalThis.fetch = original; }
+});

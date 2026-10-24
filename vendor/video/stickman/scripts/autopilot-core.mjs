@@ -60,7 +60,7 @@ export function loadProject(file, {seconds} = {}) {
   const lead = p.voice.lead ?? 0, tail = p.voice.tail ?? 0;
   number(lead, 'lead', 0, 5); number(tail, 'tail', 0, 5);
   const duration = voiceDuration + lead + tail;
-  if (seconds !== undefined) number(seconds, 'preview length', 0.001, 60);
+  if (seconds !== undefined) number(seconds, 'preview length', 0.001, 600);
   const rangeEnd = Math.min(duration, seconds ?? duration);
   const scoped = seconds !== undefined;
   if (p.captionSize !== undefined) number(p.captionSize, 'caption size', 20, 64);
@@ -79,7 +79,7 @@ export function loadProject(file, {seconds} = {}) {
       if (!types.has(l.type)) throw new Error(`Unknown layer ${l.type}`);
       for (const k of ['x', 'y', 'w', 'h', 'size', 'angle', 'alpha', 'progress', 'lineWidth']) if (l[k] !== undefined) number(l[k], k, -10000, 10000);
       if (l.w !== undefined && l.w <= 0 || l.size !== undefined && l.size <= 0) throw new Error('Layer dimensions must be positive');
-      if (l.type === 'image') { const f = mediaPath(base, l.path); if (!/\.(png|jpe?g)$/i.test(f)) throw new Error('Only PNG/JPEG image layers'); assets.add(f); }
+      if (l.type === 'image') { const f = mediaPath(base, l.path); if (!/\.(png|jpe?g|webp)$/i.test(f)) throw new Error('Only PNG/JPEG/WebP image layers'); assets.add(f); }
       if (l.type === 'pose') { number(l.pose, 'pose', 0, 2); if (!Number.isInteger(l.pose)) throw new Error('Integer pose index required'); assets.add(mediaPath(base, '@b1/character-pose-sheet-v6.png')); }
       if (l.type === 'text' && (typeof l.text !== 'string' || !l.text.trim() || l.text.length > 400)) throw new Error('Text layer must be 1–400 characters');
       if (l.type === 'line' && (!Array.isArray(l.points) || l.points.length < 2 || l.points.some(pt => !Array.isArray(pt) || pt.length !== 2 || pt.some(n => !Number.isFinite(n))))) throw new Error('Line requires finite [x,y] points');
@@ -104,7 +104,8 @@ export function loadProject(file, {seconds} = {}) {
   const captions = scoped ? p.captions.filter(c => c.start < rangeEnd) : p.captions;
   if (!captions.length) throw new Error('Timed captions required in the preview range');
   for (const cue of captions) {
-    number(cue.start, 'caption start', cueEnd, duration); number(cue.end, 'caption end', cue.start + 0.01, duration);
+    // FFprobe rounds PCM duration to six decimals; preserve sample-based timing.
+    number(cue.start, 'caption start', cueEnd, duration + 1e-6); number(cue.end, 'caption end', cue.start + 0.01, duration + 1e-6);
     if (typeof cue.text !== 'string' || !cue.text.trim() || cue.text.length > 240) throw new Error('Invalid caption text');
     cueEnd = cue.end;
   }

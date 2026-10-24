@@ -83,3 +83,17 @@ test("profile 与其它知识写入口共享目标锁：consume后首await之前
   try { await assert.rejects(f.service.confirm(confirm(p)), /正在处理/); assert.equal(reads, 0); assert.equal(await fs.readFile(f.file(), "utf8"), overview); } finally { release(); }
   await assert.rejects(f.service.confirm(confirm(p)), /已消费/);
 });
+
+test("profile 可选授权现有Markdown且冻结准确目标，默认个人路径不成为依赖", async () => {
+  const f = await fixture(), target = "Projects/Index.md"; await fs.mkdir(path.join(f.root, "Projects")); await fs.writeFile(path.join(f.root, target), overview);
+  await f.library.register({ ...f.connection, allowedDirectories: ["Projects"] });
+  const inspection = await f.service.inspect({ path: target }); assert.equal(inspection.path, target);
+  const table = inspection.tables[0]!, row = table.rows[0]!;
+  const preview = await f.service.preview({ inspectId: inspection.inspectId, operation: "table_update", tableId: table.id, rowId: row.id, cellValues: [row.values[0], row.values[1], "通用库更新"] });
+  assert.equal(preview.changes[0]!.path, target); await f.service.confirm(confirm(preview));
+  assert.match(await fs.readFile(path.join(f.root, target), "utf8"), /通用库更新/); assert.equal(await fs.readFile(f.file(), "utf8"), overview);
+  let reads = 0; const original = f.library.snapshotAppendTarget.bind(f.library); f.library.snapshotAppendTarget = async (...args) => { reads++; return original(...args); };
+  for (const invalid of ["../outside.md", "/outside.md", "Projects/../outside.md", "C:/outside.md", "Projects/Index.txt", "Projects\\Index.md", "关于我/项目总览.md"]) await assert.rejects(f.service.inspect({ path: invalid }));
+  assert.equal(reads, 0, "越界及未授权路径在读取正文前拒绝");
+  const bound = await f.service.inspectBound({ ...f.connection, allowedDirectories: ["Projects"] }, target); assert.equal(bound.path, target);
+});

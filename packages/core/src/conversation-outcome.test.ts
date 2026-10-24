@@ -84,3 +84,27 @@ test("汇总按核对时间和唯一执行轮次统计，不把预览、交付�
   assert.match(outcomeReport(records, "2026-10-23", "2026-10-24", "social"), /使用前核对成品与证据/);
   assert.throws(() => outcomeReport(records, "invalid", "2026-10-24"), /起止时间/);
 });
+
+test("过期成果预览可重新生成，同一操作保留身份后恢复可保存", async () => {
+  const f = await fixture(), p = await f.service.prepare(f.task, { operationId: "expired-preview", notes });
+  const reopened = new ConversationOutcomeService(path.join(f.root, "app"), () => p.expiresAt + 1);
+  const refreshed = await reopened.prepare(f.task, { operationId: "expired-preview", notes });
+  assert.equal(refreshed.outcome.id, p.outcome.id); assert.ok(refreshed.expiresAt > p.expiresAt + 1);
+  const saved = await reopened.save(f.task, { outcomeId: refreshed.outcome.id, expectedHash: refreshed.outcome.contentSha256, confirmed: true });
+  assert.equal(saved.status, "saved"); assert.equal((await listProjectContents(f.cwd)).length, 1);
+});
+
+test("未知成果保存过期后只读核对既有稿件，不重写文件或要求原证据仍不变", async () => {
+  const f = await fixture(), p = await f.service.prepare(f.task, { operationId: "unknown-expired", notes });
+  const input = { outcomeId: p.outcome.id, expectedHash: p.outcome.contentSha256, confirmed: true as const };
+  const saved = await f.service.save(f.task, input), before = await fs.stat(saved.savedPath!);
+  const index = path.join(f.root, "app", "conversation-outcomes.json"), records = JSON.parse(await fs.readFile(index, "utf8"));
+  records[0].outcome.status = "unknown"; await fs.writeFile(index, JSON.stringify(records));
+  await fs.writeFile(f.file, "成果文件已在后续继续修改");
+  const reopened = new ConversationOutcomeService(path.join(f.root, "app"), () => p.expiresAt + 1);
+  const resumed = await reopened.prepare(f.task, { operationId: "reopened-new-click", notes: { ...notes, summary: "后续新填说明" } });
+  assert.equal(resumed.outcome.id, p.outcome.id); assert.equal(resumed.outcome.status, "unknown");
+  const recovered = await reopened.save(f.task, input);
+  assert.equal(recovered.status, "saved"); assert.equal((await fs.stat(saved.savedPath!)).mtimeMs, before.mtimeMs);
+  assert.equal((await listProjectContents(f.cwd)).length, 1);
+});

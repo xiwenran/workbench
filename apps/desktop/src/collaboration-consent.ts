@@ -2,6 +2,15 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import type { CollaborationConfirmInput, CollaborationPreview, CollaborationConfirmResult } from "../../../packages/core/src/conversation-types.js";
 import { collaborationConsentPayload, collaborationFields, collaborationId } from "../../../packages/core/src/conversation-collaboration-store.js";
 
+/** 缓存的提交异常仍保留已尝试投递的事实，供 IPC 区分结果未知。 */
+export class CollaborationSubmissionError extends Error {
+  readonly status?: number;
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    if (cause && typeof cause === "object" && "status" in cause && typeof cause.status === "number") this.status = cause.status;
+  }
+}
+
 /** 私钥仅驻留宿主进程；网页和模型只接触校验公钥。 */
 export class DesktopCollaborationConsent {
   readonly #keys = generateKeyPairSync("ed25519");
@@ -30,7 +39,8 @@ export class DesktopCollaborationConsent {
       const expiresAt = Math.min(preview.expiresAt, Date.now() + 120000);
       if (expiresAt <= Date.now()) throw new Error("确认卡已过期");
       const signature = sign(null, collaborationConsentPayload(threadId, input, expiresAt), this.#keys.privateKey).toString("base64");
-      return hooks.submit({ ...input, consent: { expiresAt, signature } });
+      try { return await hooks.submit({ ...input, consent: { expiresAt, signature } }); }
+      catch (error) { throw new CollaborationSubmissionError(error); }
     });
     this.#operations.set(input.operationId, { payload, result });
     return result;

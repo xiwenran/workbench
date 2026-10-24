@@ -623,3 +623,31 @@ test("成功响应后的多个同文新条目保持未知，准确轮次和唯�
   const restored = await f.service.readCollaboration("parent"); assert.equal(restored.messages[0]!.status, "delivered"); assert.equal(restored.tasks[0]!.executionState, "running");
   await f.service.dispose();
 });
+
+
+test("卡片未刷新且原生已经结束时，补充续做仍保存上一轮成果", async context => {
+  for (const timing of ["before-send", "during-send"] as const) await context.test(timing, async subtest => {
+    const f = await fixture(), t = await f.create();
+    if (timing === "before-send") f.finish(t.executorThreadId!);
+    else {
+      const original = f.client.request.bind(f.client); let reads = 0;
+      subtest.mock.method(f.client, "request", async (method: string, params: Record<string, unknown>) => {
+        if (method === "thread/turns/list" && params.threadId === t.executorThreadId && ++reads === 2) f.finish(t.executorThreadId!);
+        return original(method, params);
+      });
+    }
+    const sent = await f.service.sendCollaboration("parent", t.taskId, { operationId: "stale-card-resume", expectedRevision: t.revision, contractHash: t.contractHash, text: "同范围继续" });
+    assert.equal(sent.task.generation, 2);
+    assert.equal(sent.task.history?.[0]?.generation, 1);
+    assert.equal(sent.task.history?.[0]?.currentTurnId, t.currentTurnId);
+    assert.equal(sent.task.history?.[0]?.result, "实际结果");
+    assert.equal(sent.task.history?.[0]?.reviewState, "needs_review");
+    assert.equal(sent.task.result, undefined);
+    await f.service.dispose(); const reopened = f.make();
+    const snapshot = await reopened.readCollaboration("parent");
+    assert.equal(snapshot.tasks[0]!.history?.[0]?.result, "实际结果");
+    assert.equal(snapshot.messages.filter(m => m.source.actor === "agent" && m.generation === 1 && m.source.turnId === t.currentTurnId && m.body === "实际结果").length, 1);
+    assert.equal(f.calls.filter(call => call.method === "turn/start").length, 2);
+    await reopened.dispose();
+  });
+});

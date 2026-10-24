@@ -105,7 +105,7 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
   const journal = useRef<Journal>({});
   const journalError = useRef("");
   useEffect(() => { live.current = true; try { journal.current = readJournal(threadId); setOperationRevision(value => value + 1); } catch (cause) { journalError.current = errorText(cause); setOperationError(journalError.current); } return () => { live.current = false; }; }, [threadId]);
-  const pending = (key: string) => Boolean(journalError.current || busy.current.has(key) || Object.values(journal.current).some(entry => entry.state === "unknown") || ["done", "pending", "rejected"].includes(journal.current[key]?.state));
+  const pending = (key: string) => Boolean(journalError.current || busy.current.has(key) || Object.values(journal.current).some(entry => entry.state === "unknown") || (["done", "pending"].includes(journal.current[key]?.state) || journal.current[key]?.state === "rejected" && !key.startsWith("prepare:") && !key.startsWith("handoff-prepare:")));
   async function run<T,>(key: string, action: (operationId: string) => Promise<T>, complete?: (value: T) => void, stopTarget?: Operation["stopTarget"]) {
     if (pending(key)) return;
     busy.current.add(key);
@@ -142,7 +142,9 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
         task.stopOperation?.operationId === entry.operationId && task.stopOperation.generation === entry.stopTarget!.generation &&
         task.stopOperation.turnId === entry.stopTarget!.turnId && task.stopOperation.settled);
       const transferred = snapshot.handoffs?.some(value => key === `confirm:${value.previewId}` && value.transfer?.operationId === entry.operationId && value.transfer.state === "completed");
-      if (delivered || answered || created || stopped || transferred) { entry.state = "done"; entry.error = undefined; changed = true; }
+      const failedTransfer = snapshot.handoffs?.some(value => key === `confirm:${value.previewId}` && value.transfer?.operationId === entry.operationId && value.transfer.state === "failed");
+      if (failedTransfer) { entry.state = "rejected"; changed = true; }
+      else if (delivered || answered || created || stopped || transferred) { entry.state = "done"; entry.error = undefined; changed = true; }
     }
     if (changed) {
       try { saveJournal(threadId, journal.current); setOperationError(""); setOperationRevision(value => value + 1); }

@@ -65,6 +65,21 @@ async function prepared(f:Awaited<ReturnType<typeof fixture>>,template:'characte
   return f.service.update('p',d.id,{revision:d.revision,captions:[{start:0,end:.8,text:'测试'}],shots:[{id:randomUUID(),narration:'测试',imagePrompt:'简明示意',seconds:1,imageAssetId:d.assets.find(a=>a.kind==='image')!.id,drawingParts:[{id:'object',polygon:[[0,0],[1,0],[1,1],[0,1]]}],scienceParts:[{type:'box',x:0,y:0,z:0,w:80,d:40,h:10,label:'资料'}]}]});
 }
 
+test('短样保持完整镜头：超长首镜头保留，其他镜头维持六十秒目标',async()=>{
+  const f=await fixture(),previews:Array<number|undefined>=[],render=f.service.options.render!;
+  f.service.options.render=async input=>{previews.push(input.previewSeconds);return render(input);};
+  for(const seconds of [[90,10],[10,65,25],[12,12,76]]){
+    let d=await prepared(f,'science');
+    const voice=Buffer.alloc(44+16000*100);wav().copy(voice,0,0,44);voice.writeUInt32LE(voice.length-8,4);voice.writeUInt32LE(voice.length-44,40);
+    d=await f.service.addAsset('p',d.id,{revision:d.revision,kind:'audio',filename:'long.wav',bytes:voice});
+    const shot=d.shots[0]!;
+    d=await f.service.update('p',d.id,{revision:d.revision,captions:[{start:0,end:100,text:'测试'}],shots:seconds.map(value=>({...shot,id:randomUUID(),seconds:value}))});
+    await f.service.preview('p',d.id,d.revision);await f.service.idle();
+    assert.equal((await f.service.get('p',d.id)).status,'preview_ready');
+  }
+  assert.deepEqual(previews,[90,10,24]);await f.service.dispose();
+});
+
 test('三模板从同一业务服务生成各自原生清单，手绘保留持笔手与停留段',async()=>{
   const f=await fixture();
   for(const template of ['characters','handdraw','science'] as const){const d=await prepared(f,template);await f.service.preview('p',d.id,d.revision);await f.service.idle();assert.equal((await f.service.get('p',d.id)).status,'preview_ready');}

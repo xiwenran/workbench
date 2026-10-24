@@ -2381,3 +2381,16 @@ test("工作区连接工具在普通会话返回注册信息和needsAuthorizatio
   assert.match(JSON.stringify(f.fake.responses[0]?.result), /尚未登录/);
   assert.doesNotMatch(JSON.stringify(f.fake.responses[0]?.result), /PRIVATE_DIAGNOSTIC/);
 });
+
+
+test("画像维护动态工具将明确目标路径传入绑定服务且拒绝错误路径参数", async () => {
+  const f = await maintenanceCaptureFixture();
+  const inspect = f.profile.inspectBound.bind(f.profile); let selected: string | undefined;
+  f.profile.inspectBound = async (expected, targetPath) => { selected = targetPath; return inspect(expected); };
+  assert.equal((await f.call("get_knowledge_maintenance_context", { workflow: "profile", path: "自定义/画像.md" })).success, true);
+  assert.equal(selected, "自定义/画像.md");
+  for (const argumentsValue of [{ workflow: "profile", path: 42 }, { workflow: "profile", path: " " }, { workflow: "publication", path: "其他.md" }]) {
+    assert.equal((await f.call("get_knowledge_maintenance_context", argumentsValue)).success, false);
+  }
+  await f.service.dispose();
+});

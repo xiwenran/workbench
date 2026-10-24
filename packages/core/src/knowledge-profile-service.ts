@@ -6,7 +6,7 @@ export const PROFILE_PATHS = ["关于我/项目总览.md"] as const;
 export interface ProfileRow { id: string; values: string[] }
 export interface ProfileTable { id: string; headers: string[]; rows: ProfileRow[] }
 export interface ProfileTask { id: string; content: string; sectionId: string; checked: boolean }
-export interface ProfileInspection { inspectId: string; expiresAt: number; tables: ProfileTable[]; tasks: ProfileTask[]; sections: { id: string; title: string }[]; unavailable: string[] }
+export interface ProfileInspection { path?: string; inspectId: string; expiresAt: number; tables: ProfileTable[]; tasks: ProfileTask[]; sections: { id: string; title: string }[]; unavailable: string[] }
 export type ProfilePreviewInput = { inspectId: string; operation: "table_update" | "table_add"; tableId: string; rowId?: string; cellValues: string[] };
 interface Row extends ProfileRow { start: number; end: number; raw: string; segments: string[] }
 interface Table extends ProfileTable { rows: Row[]; end: number; ending: string; leading: boolean; trailing: boolean }
@@ -46,19 +46,20 @@ function parseOverview(original: KnowledgeAppendTarget): { tables: Table[]; unav
 export class KnowledgeProfileService {
   private inspections = new Map<string, Inspection>(); private previews = new Map<string, Binding>();
   constructor(private library: KnowledgeLibrary, private appDataDir: string, private version = maintenanceVersion, private now = Date.now) {}
-  async inspectBound(expected: KnowledgeConnection): Promise<ProfileInspection> { return this.inspect({}, expected); }
+  async inspectBound(expected: KnowledgeConnection, targetPath?: string): Promise<ProfileInspection> { return this.inspect(targetPath === undefined ? {} : { path: targetPath }, expected); }
   async inspect(value: unknown = {}, expected?: KnowledgeConnection): Promise<ProfileInspection> {
-    if (Object.keys(maintenanceFields(value, [])).length) return maintenanceFail("读取不接受自定义范围");
+    const body = maintenanceFields(value, ["path"]), targetPath = body.path === undefined ? PROFILE_PATHS[0] : body.path;
+    if (typeof targetPath !== "string" || targetPath.length > 1000 || !targetPath.toLowerCase().endsWith(".md") || /[\\\x00-\x1f\x7f]/.test(targetPath) || targetPath.split("/").some(part => !part || part === "." || part === "..") || /^[a-z]:/i.test(targetPath)) return maintenanceFail("请选择现有 Markdown 知识页的相对路径");
     if (expected) await this.library.assertConnection(expected);
-    const connection = await maintenanceConnection(this.library, PROFILE_PATHS); const version = await this.version();
+    const connection = await maintenanceConnection(this.library, [targetPath]); const version = await this.version();
     if (expected) await this.library.assertConnection(expected);
     const originals: KnowledgeAppendTarget[] = [];
-    for (const target of PROFILE_PATHS) originals.push(await this.library.snapshotAppendTarget(target, connection));
+    originals.push(await this.library.snapshotAppendTarget(targetPath, connection));
     const overview = parseOverview(originals[0]!);
     await maintenanceUnchanged(this.library, connection, originals);
     if (version !== await this.version()) return maintenanceFail("记录流程来源已变化", "MAINTENANCE_VERSION_CHANGED", 409);
     this.prune(); if (this.inspections.size >= 32) return maintenanceFail("待审阅结构过多，请稍后重试", "MAINTENANCE_CAPACITY", 409);
-    const publicValue: ProfileInspection = { inspectId: randomUUID(), expiresAt: this.now() + MAINTENANCE_TTL, tables: overview.tables.map(table => ({ id: table.id, headers: table.headers, rows: table.rows.map(row => ({ id: row.id, values: row.values })) })), tasks: [], sections: [], unavailable: overview.unavailable };
+    const publicValue: ProfileInspection = { path: targetPath, inspectId: randomUUID(), expiresAt: this.now() + MAINTENANCE_TTL, tables: overview.tables.map(table => ({ id: table.id, headers: table.headers, rows: table.rows.map(row => ({ id: row.id, values: row.values })) })), tasks: [], sections: [], unavailable: overview.unavailable };
     this.inspections.set(publicValue.inspectId, { public: publicValue, connection, originals, version, tables: overview.tables }); return publicValue;
   }
   private prune() { for (const [id, value] of this.inspections) if (value.public.expiresAt <= this.now()) this.inspections.delete(id); for (const [id, value] of this.previews) if (value.preview.expiresAt <= this.now()) this.previews.delete(id); }

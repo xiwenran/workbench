@@ -368,7 +368,7 @@ export class EchoTaskService {
     return turn;
   }
 
-  async sendIndependent(task: CollaborationTask, text: string): Promise<{ turnId: string; newTurn: boolean }> {
+  async sendIndependent(task: CollaborationTask, text: string): Promise<{ turnId: string; newTurn: false } | { turnId: string; newTurn: true; previousTurn: CodexTurn }> {
     const turn = await this.readIndependent(task), policy = await this.#independentPolicy(task);
     if (turn.status === "inProgress") {
       const response = await this.host.client.request<{ turnId: string }>("turn/steer", { threadId: task.executorThreadId, expectedTurnId: task.currentTurnId, input: [{ type: "text", text }] });
@@ -385,7 +385,7 @@ export class EchoTaskService {
     await this.#assertIndependentTools(task.executorThreadId!);
     const response = await this.host.client.request<{ turn: { id: string } }>("turn/start", { threadId: task.executorThreadId, model: execution.model, effort: execution.effort,
       approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, environments: policy.environments, input: [{ type: "text", text }] });
-    return { turnId: response.turn.id, newTurn: true };
+    return { turnId: response.turn.id, newTurn: true, previousTurn: turn };
   }
 
   async stopIndependent(task: CollaborationTask): Promise<CodexTurn> {

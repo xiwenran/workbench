@@ -161,3 +161,40 @@ test("执行接续与主控交接均先核对卡片，确认后才创建并跳�
     } finally { await ui.close(); prepare.mock.restore(); confirm.mock.restore(); }
   }
 });
+
+test("只读核对请求瞬时失败后可原操作重试，不要求修改合同", async context => {
+  const ui = await mount(); const ids: string[] = [];
+  context.mock.method(conversationApi, "prepareCollaboration", async (id: string, input: Parameters<typeof conversationApi.prepareCollaboration>[1]) => {
+    ids.push(input.operationId); if (ids.length === 1) throw Object.assign(new Error("服务暂不可用"), { status: 503 });
+    assert.ok("contract" in input);
+    return { previewId: "retry-preview", operationId: input.operationId, controllerThreadId: id, contract: input.contract, contractHash: "hash", cwd: "/work", expiresAt: Date.now() + 60000, source: { kind: "ui-confirmation" as const } };
+  });
+  try {
+    await ui.render(<ConversationCollaboration threadId="prepare-retry" snapshot={emptyCollaboration()} loading={false} error="" executor={false} canCreate onRefresh={() => {}} onOpen={() => {}} />);
+    await ui.click("新建独立协作任务");
+    const values = [contract.name, contract.goal, contract.references[0], "", contract.completionCriteria[0], contract.resultLocations[0]];
+    for (const [index, field] of [...document.querySelectorAll<HTMLTextAreaElement>('[role="dialog"] textarea')].entries()) await ui.fill(field, values[index]);
+    await ui.click("核对任务范围"); assert.match(document.body.textContent!, /服务暂不可用/);
+    await ui.click("核对任务范围"); assert.equal(ids.length, 2); assert.equal(ids[0], ids[1]); assert.match(document.body.textContent!, /确认创建并派发/);
+  } finally { await ui.close(); }
+});
+
+test("交接已知失败仅解除准确操作的未知锁，真正未知仍禁止再次发送", async context => {
+  const ui = await mount(), current = task("failed-handoff", { executionState: "ended" }); let operationId = "";
+  let snapshot: CollaborationSnapshot = { tasks: [current], questions: [], messages: [] };
+  context.mock.method(conversationApi, "prepareCollaboration", async (id: string, input: Parameters<typeof conversationApi.prepareCollaboration>[1]) => ({ previewId: "failed-transfer-preview", operationId: input.operationId, controllerThreadId: id, action: "executor-handoff" as const, taskId: current.taskId, contract, contractHash: "hash", cwd: "/work", expiresAt: Date.now() + 60000, source: { kind: "ui-confirmation" as const } }));
+  context.mock.method(conversationApi, "confirmCollaboration", async (_id: string, input: Parameters<typeof conversationApi.confirmCollaboration>[1]) => { operationId = input.operationId; throw new Error("执行权限无法核实"); });
+  const render = () => ui.render(<ConversationCollaboration threadId={current.controllerThreadId} snapshot={snapshot} loading={false} error="" executor={false} canCreate onRefresh={() => {}} onOpen={() => {}} />);
+  const disabled = () => [...ui.host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "发送补充")!.disabled;
+  try {
+    await render(); await ui.fill(ui.host.querySelector("textarea")!, "继续原范围"); await ui.click("交给新会话继续");
+    await ui.fill(document.querySelector<HTMLTextAreaElement>('[aria-label="当前进度与必要现场"]')!, "已完成部分");
+    await ui.fill(document.querySelector<HTMLTextAreaElement>('[aria-label="下一步"]')!, "继续核对");
+    await ui.click("核对接续范围"); await ui.click("确认创建并接续"); assert.equal(disabled(), true);
+    const preview = { previewId: "failed-transfer-preview", operationId: "prepare", controllerThreadId: current.controllerThreadId, action: "executor-handoff" as const, contract, contractHash: "hash", cwd: "/work", expiresAt: Date.now() + 60000, source: { kind: "ui-confirmation" as const } };
+    snapshot = { ...snapshot, handoffs: [{ ...preview, transfer: { operationId: "other", state: "failed" } }] }; await render(); assert.equal(disabled(), true);
+    snapshot = { ...snapshot, handoffs: [{ ...preview, transfer: { operationId, state: "unknown" } }] }; await render(); assert.equal(disabled(), true);
+    snapshot = { ...snapshot, handoffs: [{ ...preview, transfer: { operationId, state: "failed" } }] }; await render(); assert.equal(disabled(), false);
+    assert.doesNotMatch([...ui.saved.values()].join(), /unknown/);
+  } finally { await ui.close(); }
+});

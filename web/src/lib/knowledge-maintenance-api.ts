@@ -18,7 +18,7 @@ export const knowledgeMaintenanceApi = {
   publicationInspect: () => request<PublicationInspection>("publication", "inspect", {}),
   publicationPreview: (input: PublicationPreviewInput) => request<MaintenancePreview>("publication", "preview", input),
   publicationConfirm: (input: Confirmation) => request<MaintenanceResult>("publication", "confirm", input),
-  profileInspect: () => request<ProfileInspection>("profile", "inspect", {}),
+  profileInspect: (path?: string) => request<ProfileInspection>("profile", "inspect", path === undefined ? {} : { path }),
   profilePreview: (input: ProfilePreviewInput) => request<MaintenancePreview>("profile", "preview", input),
   profileConfirm: (input: Confirmation) => request<MaintenanceResult>("profile", "confirm", input)
 };
