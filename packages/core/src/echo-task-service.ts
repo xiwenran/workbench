@@ -327,7 +327,7 @@ export class EchoTaskService {
     return context;
   }
 
-  async continueController(link: ConversationLink, action: "start" | "steer" | "compact", text: string, expectedTurnId?: string) {
+  async continueController(link: ConversationLink, action: "start" | "steer" | "compact", text: string, expectedTurnId?: string, naturalContext?: string) {
     const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: link.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
     const last = page.data[0];
     if (!last || (action === "steer" ? last.id !== expectedTurnId || last.status !== "inProgress" : !["completed", "failed", "interrupted", "cancelled"].includes(last.status))) throw new Error("接续主控回合状态未核实");
@@ -340,7 +340,7 @@ export class EchoTaskService {
     await this.#assertIndependentTools(link.threadId);
     if (action === "compact") { await this.host.client.request("thread/compact/start", { threadId: link.threadId }); return { ok: true as const }; }
     const result = await this.host.client.request<{ turn: { id: string } }>("turn/start", { threadId: link.threadId, model: execution.model, effort: execution.effort, permissions: policy.permissions, environments: policy.environments,
-      approvalPolicy: "never", approvalsReviewer: "user", input: [{ type: "text", text }] });
+      approvalPolicy: "never", approvalsReviewer: "user", input: [{ type: "text", text }, ...(naturalContext ? [{type:"text", text:naturalContext}] : [])] });
     await this.assertControllerContinuation(link, result.turn.id, execution);
     return { turnId: result.turn.id };
   }

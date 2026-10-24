@@ -7,13 +7,13 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ConversationService, type ConversationServiceOptions } from "./conversation-service.js";
+import { naturalCollaborationAction, parseCollaborationSuggestion, ConversationService, type ConversationServiceOptions } from "./conversation-service.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import { SourceCodexSessionStore } from "./source-codex-session-store.js";
 import { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding } from "./echo-hook-package.js";
-import { KnowledgeLibrary } from "./knowledge-library.js";
+import { KnowledgeLibrary, type KnowledgeConnection } from "./knowledge-library.js";
 import { KnowledgeCapturePlan } from "./knowledge-capture-plan.js";
 import { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
 import { KnowledgeProfileService } from "./knowledge-profile-service.js";
@@ -27,6 +27,9 @@ import { GitHubRepositoryService } from "./github-repository-service.js";
 import { LarkConnectionService } from "./lark-connection-service.js";
 import { getProjectContent, listProjectContents } from "./project-content-store.js";
 import { createConversationsRouter } from "../../../server/src/routes/conversations.js";
+
+// 登记接口只接受授权输入；运行快照中的身份和nonce由服务生成。
+const connectionInput = (value: KnowledgeConnection) => ({ root: value.root, allowedDirectories: value.allowedDirectories, enabled: value.enabled, readonly: true as const });
 
 async function productConversationFixture(options: { configured?: boolean; managed?: boolean; fail?: boolean; unknownUpload?: boolean } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-product-conversation-")));
@@ -205,7 +208,7 @@ async function maintenanceCaptureFixture() {
   await fs.mkdir(path.join(echo, "config")); await fs.mkdir(path.join(echo, "docs"));
   const source = path.join(echo, "config/CLAUDE.md"); await fs.writeFile(source, "# 来源\n## 沟通原则\n精确来源章节\n## 其他\n历史不带入\n");
   await fs.writeFile(path.join(echo, "docs/obsidian-sync-map.yml"), "fixture-map\n");
-  await f.library.register({ ...f.input.preparation!.connection, allowedDirectories: ["allowed", "关于我", "分享", "规范"] });
+  await f.library.register({ ...connectionInput(f.input.preparation!.connection), allowedDirectories: ["allowed", "关于我", "分享", "规范"] });
   const connection = (await f.library.status()).connection!; f.input.preparation!.connection = connection;
   const capture = new KnowledgeCurrentCapture(f.appData, echo), reader = new KnowledgeCurrentReader(f.library, f.appData, echo);
   const workbench = { loadSettings: async () => ({}), listProjects: async () => [], getProject: async (id: string) => { if (id !== "target") throw new Error("未知项目"); return { id, path: f.cwd, status: "active" }; } } as unknown as WorkbenchService;
@@ -282,7 +285,7 @@ test("维护会话旧连接拓宽不读新增目标；publication双对象预览
   await f.finish(); const value = await f.service.readMaintenanceSuggestion("thread-1", f.identity); assert.equal(value.suggestion!.preview.changes.length, 2);
   assert.equal(await fs.readFile(path.join(f.vault, "分享/草稿/样本.md"), "utf8"), "# 合成文章\n完整全文\n");
   let reads = 0; const snapshot = f.library.snapshotAppendTarget.bind(f.library); f.library.snapshotAppendTarget = async (...args) => { reads++; return snapshot(...args); };
-  await f.library.register({ ...f.connection, allowedDirectories: ["."] });
+  await f.library.register({ ...connectionInput(f.connection), allowedDirectories: ["."] });
   await assert.rejects(f.profile.inspectBound(f.connection)); assert.equal(reads, 0);
   await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity)); assert.equal(reads, 0);
   await f.service.dispose();
@@ -1124,7 +1127,7 @@ test("只读准备绑定持久化、精确原生来源与完整规则；同ID并
   assert.doesNotMatch(JSON.stringify(saved), /BEGIN_RULE/);
 });
 
-test("只读准备冷续接重新施加配置与空环境；撤销授权、规则变化及技能停用明确拒绝", async () => {
+test("只读准备冷续接重新施加配置与空环境；撤销授权与重新登记不复活旧绑定", async () => {
   const f = await preparationFixture(); const first = await f.service.start(f.input);
   const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options);
   await cold.startTurn(first.thread.id, { text: "继续准备" });
@@ -1141,14 +1144,23 @@ test("只读准备冷续接重新施加配置与空环境；撤销授权、规�
   f.fake.policy.sandbox.networkAccess = false;
   f.fake.env = [];
   await assert.rejects(cold.startTurn(first.thread.id, { text: "换技能", skillPaths: [{ name: "other", path: f.skillPath }] }), /不能切换/);
-  await f.library.register({ ...f.input.preparation!.connection, enabled: false });
+  await f.library.register({ ...connectionInput(f.input.preparation!.connection), enabled: false });
   await assert.rejects(cold.runTool(first.thread.id, "knowledge_search", { query: "授权" }), /授权已撤销/);
-  await f.library.register(f.input.preparation!.connection);
-  await fs.appendFile(f.skillPath, "\nCHANGED");
-  await assert.rejects(cold.startTurn(first.thread.id, { text: "旧规则" }), /来源已变化/);
-  await fs.writeFile(f.skillPath, f.content);
-  f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [{ name: "obsidian-capture", path: f.skillPath, description: "fixture", enabled: false }], errors: [] }] };
-  await assert.rejects(cold.startTurn(first.thread.id, { text: "停用" }), /停用/);
+  await f.library.register(connectionInput(f.input.preparation!.connection));
+  await assert.rejects(cold.startTurn(first.thread.id, { text: "旧授权" }), /授权已撤销/);
+  await cold.dispose(); await f.service.dispose();
+});
+
+test("只读准备规则变化及技能停用分别在有效授权下拒绝", async () => {
+  for (const mode of ["source", "disabled"] as const) {
+    const f = await preparationFixture(); const created = await f.service.start(f.input);
+    const cold = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, undefined, f.options);
+    try {
+      if (mode === "source") await fs.appendFile(f.skillPath, "\nCHANGED");
+      else f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [{ name: "obsidian-capture", path: f.skillPath, description: "fixture", enabled: false }], errors: [] }] };
+      await assert.rejects(cold.startTurn(created.thread.id, { text: "验证拒绝" }), mode === "source" ? /来源已变化/ : /停用/);
+    } finally { await cold.dispose(); await f.service.dispose(); }
+  }
 });
 
 test("固定配套写作规范由服务端绑定完整来源，变化或旧绑定缺失时拒绝且不扩大知识目录", async () => {
@@ -2119,11 +2131,11 @@ test("知识库使用规则仅在本地连接启用且健康时注入新会话�
   await f.library.saveUsageRules({ source: "feishu", rules: "FEISHU_RULE_MARKER" });
   const instructions = () => f.fake.calls.filter((call) => call.method === "thread/start").at(-1)!.params.developerInstructions;
   await f.service.start({ cwd: f.root }); assert.equal(instructions(), undefined);
-  await f.library.register(f.connection);
+  await f.library.register(connectionInput(f.connection));
   await f.service.start({ cwd: f.root }); assert.match(String(instructions()), /LOCAL_RULE_MARKER/); assert.doesNotMatch(String(instructions()), /FEISHU_RULE_MARKER/);
-  await f.library.register({ ...f.connection, enabled: false });
+  await f.library.register({ ...connectionInput(f.connection), enabled: false });
   await f.service.start({ cwd: f.root }); assert.equal(instructions(), undefined);
-  await f.library.register(f.connection);
+  await f.library.register(connectionInput(f.connection));
   await fs.rename(path.join(f.libraryRoot, "notes"), path.join(f.libraryRoot, "unavailable"));
   await f.service.start({ cwd: f.root }); assert.equal(instructions(), undefined);
 });
@@ -2133,7 +2145,7 @@ test("普通工程新聊天按知识库真实状态注入三个严格工具，�
   const tools = () => f.fake.calls.filter((call) => call.method === "thread/start").at(-1)!.params.dynamicTools as
     Array<{ name: string; inputSchema: { additionalProperties: boolean; required: string[]; properties: Record<string, unknown> } }> | undefined;
   await f.service.start({ cwd: f.root }); assert.equal(tools(), undefined);
-  await f.library.register(f.connection);
+  await f.library.register(connectionInput(f.connection));
   await f.service.start({ cwd: f.root });
   assert.deepEqual(tools()!.map((tool) => tool.name), ["knowledge_list", "knowledge_search", "knowledge_read"]);
   for (const tool of tools()!) { assert.equal(tool.inputSchema.additionalProperties, false); assert.equal(tool.inputSchema.required.length, 1); }
@@ -2141,23 +2153,23 @@ test("普通工程新聊天按知识库真实状态注入三个严格工具，�
   await f.service.start({ cwd: f.root, projectId: "content" }); assert.equal(tools()!.length, 7);
   assert.deepEqual(tools()!.slice(0, 4).map((tool) => tool.name),
     ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image"]);
-  await f.library.register({ ...f.connection, enabled: false });
+  await f.library.register({ ...connectionInput(f.connection), enabled: false });
   await f.service.start({ cwd: f.root }); assert.equal(tools(), undefined);
   await f.service.start({ cwd: f.root, projectId: "content" }); assert.equal(tools()!.length, 4);
-  await f.library.register(f.connection);
+  await f.library.register(connectionInput(f.connection));
   await fs.rename(path.join(f.libraryRoot, "notes"), path.join(f.libraryRoot, "unavailable"));
   await f.service.start({ cwd: f.root }); assert.equal(tools(), undefined);
 });
 
 test("已存在会话续接不补动态工具，启用知识库仍只使用固定原生resume和turn协议", async () => {
-  const f = await knowledgeConversationFixture(); await f.library.register(f.connection);
+  const f = await knowledgeConversationFixture(); await f.library.register(connectionInput(f.connection));
   await f.service.startTurn("existing-thread", { text: "继续" });
   assert.deepEqual(f.fake.calls.map((call) => call.method), ["thread/read", "thread/turns/list", "thread/resume", "turn/start"]);
   for (const call of f.fake.calls) assert.equal(call.params.dynamicTools, undefined);
 });
 
 test("知识工具调用复用核心相对路径授权，无需内容项目；参数、范围和关闭均真实拒绝", async () => {
-  const f = await knowledgeConversationFixture(); await f.library.register(f.connection);
+  const f = await knowledgeConversationFixture(); await f.library.register(connectionInput(f.connection));
   await f.service.start({ cwd: f.root });
   const list = await f.service.runTool("thread-1", "knowledge_list", { directory: "notes" });
   assert.equal((list.entries as Array<{ path: string }>)[0]!.path, "notes/sample.md");
@@ -2185,7 +2197,7 @@ test("知识工具调用复用核心相对路径授权，无需内容项目；�
     await assert.rejects(f.service.runTool("thread-1", "knowledge_read", args));
   }
   for (const query of ["", " ", "x".repeat(201), 1]) await assert.rejects(f.service.runTool("thread-1", "knowledge_search", { query }));
-  await f.library.register({ ...f.connection, enabled: false });
+  await f.library.register({ ...connectionInput(f.connection), enabled: false });
   for (const [tool, args] of [["knowledge_list", { directory: "notes" }], ["knowledge_search", { query: "知识" }], ["knowledge_read", { path: "notes/sample.md" }]] as const) {
     await assert.rejects(f.service.runTool("thread-1", tool, args), /未启用/);
   }
@@ -2343,7 +2355,7 @@ test("工作区连接新会话注入四个严格只读工具，初始化零认�
   for (const tool of specs()) assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(specs()[0]!.inputSchema.properties, { page: { type: "integer", minimum: 1, maximum: 100, default: 1 } });
   assert.deepEqual(f.githubCalls, []); assert.deepEqual(f.larkCalls, []);
-  await f.library.register(f.connection);
+  await f.library.register(connectionInput(f.connection));
   await f.service.start({ cwd: f.root, projectId: "content" });
   assert.deepEqual(specs().map((tool) => tool.name), ["tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual", "tuyan_generate_image", "knowledge_list", "knowledge_search", "knowledge_read", ...names]);
   assert.deepEqual(f.githubCalls, []); assert.deepEqual(f.larkCalls, []);
@@ -2393,4 +2405,22 @@ test("画像维护动态工具将明确目标路径传入绑定服务且拒绝�
     assert.equal((await f.call("get_knowledge_maintenance_context", argumentsValue)).success, false);
   }
   await f.service.dispose();
+});
+
+test("自然语言发起仅识别明确动作，讨论引用和否定不发起",()=>{
+ for(const [raw,action] of [["请新建一个独立会话检查这些文件","create"],["帮我新开一个会话只读检查","create"],["移交主控给新会话","controller-handoff"],["把这个任务交给新会话继续","executor-handoff"]] as const) assert.equal(naturalCollaborationAction(raw),action,raw);
+ for(const raw of ["你好","请把这句话翻译成英文：新建一个会话","我昨天新建一个会话失败了","总结一下新建一个会话的好处","请写一段新建会话的示例","要不要新开一个会话？","不要新建独立会话","不能新建独立会话","别新建独立会话","禁止移交主控","文档说请新建一个会话","> 请新建一个会话","解释移交主控","他说：新建会话","请阅读这句话：\"新建会话\""]) assert.equal(naturalCollaborationAction(raw),null,raw);
+});
+test("整理协议必须唯一且属于host本轮intent和动作",()=>{
+ const text='<workbench-collaboration>'+JSON.stringify({intentId:'own',action:'create',contract:{}})+'</workbench-collaboration>';
+ assert.equal(parseCollaborationSuggestion(text,'own','create').intentId,'own');
+ assert.throws(()=>parseCollaborationSuggestion(text,'other','create'));
+ assert.throws(()=>parseCollaborationSuggestion(text,'own','controller-handoff'));
+ assert.throws(()=>parseCollaborationSuggestion(text+text,'own','create'));
+ assert.throws(()=>parseCollaborationSuggestion(text.replace('"contract":{}','"confirmed":true'),'own','create'));
+});
+test("Hy4适配器保留原生文字上下文，不依赖未穿透的additionalContext",async()=>{
+ const {responsesToChat}=await import('../../../tools/workbuddy2api/protocol.js');
+ const result=responsesToChat({model:'hy4-preview',input:[{role:'user',content:[{type:'input_text',text:'用户原文'},{type:'input_text',text:'host范围整理 intent-123'}]}],additionalContext:{marker:'unverified-only'}});
+ assert.equal(result.messages[0].content[1].text,'host范围整理 intent-123');assert.equal(JSON.stringify(result).includes('unverified-only'),false);
 });

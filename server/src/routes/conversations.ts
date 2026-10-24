@@ -199,6 +199,14 @@ export function createConversationsRouter(
       return action === "prepare" ? c.json(await service.prepareCollaborationOutcome(threadId, taskId, value as Parameters<ConversationService["prepareCollaborationOutcome"]>[2])) : c.json(await service.saveCollaborationOutcome(threadId, taskId, value as Parameters<ConversationService["saveCollaborationOutcome"]>[2]));
     } catch (error) { return c.json({ error: error instanceof Error ? error.message : "成果记录处理失败" }, collaborationErrorStatus(error)); }
   });
+  app.post("/conversations/:id/collaboration/claim-preview",async c=>{
+    try{return c.json(await service.claimCollaborationPreview(c.req.param("id"),await c.req.json()));}
+    catch(error){return c.json({error:error instanceof Error?error.message:"范围卡领取未核实"},collaborationErrorStatus(error));}
+  });
+  app.post("/conversations/:id/collaboration/cancel-preview", async c => {
+    try { return c.json(await service.cancelCollaborationPreview(c.req.param("id"), await c.req.json())); }
+    catch(error) { return c.json({error:error instanceof Error ? error.message : "取消范围卡失败"},collaborationErrorStatus(error)); }
+  });
   const collaborationRoutes = [
     ["prepare", "prepareCollaboration", ["action", "operationId", "contract", "sourceMessage", "taskId", "expectedRevision", "summary", "nextStep", "unresolvedOperations"]],
     ["confirm", "confirmCollaboration", ["operationId", "previewId", "expectedContractHash", "confirmed", "consent"]],

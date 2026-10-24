@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CollaborationContract, CollaborationPreview, CollaborationQuestion, CollaborationSnapshot, CollaborationTask } from "@core/conversation-types.js";
+import type { CollaborationQuestion, CollaborationSnapshot, CollaborationTask } from "@core/conversation-types.js";
 import { conversationApi } from "../lib/conversation-api.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
@@ -13,11 +13,10 @@ export function collaborationState(task: CollaborationTask): string {
   if (task.executionState === "ended") return task.reviewState === "accepted" ? "已核对完成" : task.reviewState === "rejected" ? "核对未通过" : "待核对";
   return ({ queued: "等待执行", starting: "正在创建", running: "执行中", waiting_confirmation: "等待回答", stopping: "正在停止", stopped: "已停止", blocked: "受阻", unknown: "结果待核实" })[task.executionState];
 }
-type Operation = { operationId: string; state: "pending" | "done" | "unknown" | "rejected"; error?: string; stopTarget?: { taskId: string; generation: number; turnId: string } };
+type Operation = { operationId: string; state: "pending" | "done" | "unknown" | "rejected"; error?: string; cancelPreviewId?: string; stopTarget?: { taskId: string; generation: number; turnId: string } };
 type Journal = Record<string, Operation>;
 const journals = new Map<string, Journal>();
 const drafts = new Map<string, string>();
-const preparedPreviews = new Map<string, CollaborationPreview>();
 const storageKey = (threadId: string) => `workbench.collaboration:${threadId}`;
 function readJournal(threadId: string): Journal {
   if (journals.has(threadId)) return journals.get(threadId)!;
@@ -36,14 +35,6 @@ function saveJournal(threadId: string, journal: Journal) {
 }
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const lines = (value: string) => value.split("\n").map(line => line.trim()).filter(Boolean);
-const blankContract = (): CollaborationContract => ({ name: "", goal: "", references: [], writableFiles: [], completionCriteria: [], resultLocations: [] });
-const submittedContract = (contract: CollaborationContract): CollaborationContract => ({ ...contract,
-  references: lines(contract.references.join("\n")), writableFiles: lines(contract.writableFiles.join("\n")),
-  completionCriteria: lines(contract.completionCriteria.join("\n")), resultLocations: lines(contract.resultLocations.join("\n")) });
-type HandoffDraft = { action: "executor-handoff" | "controller-handoff"; taskId?: string; expectedRevision?: number; summary: string; nextStep: string; unresolved: string };
-export function validCollaborationContract(contract: CollaborationContract) {
-  return Boolean(contract.name.trim() && contract.goal.trim() && contract.completionCriteria.some(value => value.trim()));
-}
 export function useCollaboration(threadId: string, enabled: boolean, revision: number) {
   const [state, setState] = useState<{ threadId: string; snapshot: CollaborationSnapshot; error: string; loading: boolean }>({ threadId: "", snapshot: emptyCollaboration(), error: "", loading: false });
   const [reload, setReload] = useState(0);
@@ -79,19 +70,10 @@ function SharedQuestion({ question, pending, onAnswer }: { question: Collaborati
   </section>;
 }
 
-export function ConversationCollaboration({ threadId, snapshot, loading, error, executor, canCreate, onRefresh, onOpen, onCaptureOutcome }: {
-  threadId: string; snapshot: CollaborationSnapshot; loading: boolean; error: string; executor: boolean; canCreate: boolean; onRefresh: () => void; onOpen: (threadId: string, cwd: string) => void;
+export function ConversationCollaboration({ active = true, threadId, snapshot, loading, error, executor, onRefresh, onOpen, onCaptureOutcome }: {
+  active?: boolean; threadId: string; snapshot: CollaborationSnapshot; loading: boolean; error: string; executor: boolean; onRefresh: () => void; onOpen: (threadId: string, cwd: string) => void;
   onCaptureOutcome?: (record: import("@core/conversation-outcome.js").ConversationOutcome) => void;
 }) {
-  const [contractOpen, setContractOpen] = useState(false);
-  const [handoff, setHandoff] = useState<HandoffDraft | null>(null);
-  const [handoffPreview, setHandoffPreview] = useState<CollaborationPreview | null>(null);
-  const [contract, setContract] = useState<CollaborationContract>(() => {
-    const saved = drafts.get(`${threadId}:contract`);
-    return saved ? JSON.parse(saved) : blankContract();
-  });
-  const [preview, setPreview] = useState<CollaborationPreview | null>(() => JSON.parse(drafts.get(`${threadId}:preview`) || "null"));
-  const [draftId, setDraftId] = useState(() => { const id = drafts.get(`${threadId}:draftId`) || crypto.randomUUID(); drafts.set(`${threadId}:draftId`, id); return id; });
   const [operationError, setOperationError] = useState("");
   const [operationRevision, setOperationRevision] = useState(0);
   const [outcomeRevision, setOutcomeRevision] = useState(0);
@@ -101,6 +83,8 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
   const [evidenceRead, setEvidenceRead] = useState(false);
   const [evidence, setEvidence] = useState("");
   const live = useRef(true);
+  const viewOwner = useRef({threadId,active});
+  if(viewOwner.current.threadId!==threadId || viewOwner.current.active!==active)viewOwner.current={threadId,active};
   const busy = useRef(new Set<string>());
   const journal = useRef<Journal>({});
   const journalError = useRef("");
@@ -108,27 +92,40 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
   const pending = (key: string) => Boolean(journalError.current || busy.current.has(key) || Object.values(journal.current).some(entry => entry.state === "unknown") || (["done", "pending"].includes(journal.current[key]?.state) || journal.current[key]?.state === "rejected" && !key.startsWith("prepare:") && !key.startsWith("handoff-prepare:")));
   async function run<T,>(key: string, action: (operationId: string) => Promise<T>, complete?: (value: T) => void, stopTarget?: Operation["stopTarget"]) {
     if (pending(key)) return;
+    const owner=viewOwner.current, operationJournal=journal.current;
+    const stillCurrent=()=>live.current&&viewOwner.current===owner;
     busy.current.add(key);
-    const entry = journal.current[key] ?? { operationId: crypto.randomUUID(), state: "pending" as const };
-    journal.current[key] = entry;
+    const entry = operationJournal[key] ?? { operationId: crypto.randomUUID(), state: "pending" as const };
+    operationJournal[key] = entry;
     if (stopTarget) entry.stopTarget = stopTarget;
-    try { entry.state = "pending"; saveJournal(threadId, journal.current); }
+    try { entry.state = "pending"; saveJournal(threadId, operationJournal); }
     catch (cause) { busy.current.delete(key); journalError.current = errorText(cause); setOperationError(`操作记录保存失败：${journalError.current}`); return; }
     setOperationRevision(value => value + 1); setOperationError("");
     try {
       const result = await action(entry.operationId);
       entry.state = "done"; entry.error = undefined;
-      saveJournal(threadId, journal.current);
-      if (live.current) { complete?.(result); onRefresh(); }
+      saveJournal(threadId, operationJournal);
+      if (stillCurrent()) { complete?.(result); onRefresh(); }
     } catch (cause) {
       const message = errorText(cause);
+      if (cause && typeof cause === "object" && "claimFailure" in cause) {
+        entry.state="rejected";entry.error=message;saveJournal(threadId,operationJournal);
+        if(stillCurrent()){setOperationError("范围卡领取未核实，本卡不会自动重领。可在聊天中重新发起。");onRefresh();}
+        return;
+      }
+      if (key.startsWith("confirm:") && message === "已取消本次创建与派发") {
+        try { await conversationApi.cancelCollaborationPreview(threadId, key.slice("confirm:".length)); }
+        catch (cancelError) { entry.state = "rejected"; entry.cancelPreviewId = key.slice("confirm:".length); entry.error = errorText(cancelError); saveJournal(threadId, operationJournal); if (stillCurrent()) {setOperationError("已取消创建，取消记录尚未同步，可刷新核对。");onRefresh();} return; }
+        entry.state = "rejected"; entry.error = undefined; saveJournal(threadId,operationJournal);
+        if (stillCurrent()) onRefresh(); return;
+      }
       // 来源、输入与版本拒绝有明确结果；服务不可用和断线仍须核对副作用。
       const status = cause && typeof cause === "object" && "status" in cause ? Number(cause.status) : undefined;
       entry.state = key.startsWith("prepare:") || key.startsWith("handoff-prepare:") || status && [400, 403, 409].includes(status) ? "rejected" : "unknown";
       entry.error = message;
-      try { saveJournal(threadId, journal.current); } catch (saveCause) { journalError.current = errorText(saveCause); }
-      if (live.current) { setOperationError(`${entry.state === "unknown" ? "结果未知，请刷新核对。" : "操作失败："}${message}`); onRefresh(); }
-    } finally { busy.current.delete(key); if (live.current) setOperationRevision(value => value + 1); }
+      try { saveJournal(threadId, operationJournal); } catch (saveCause) { journalError.current = errorText(saveCause); }
+      if (stillCurrent()) { setOperationError(`${entry.state === "unknown" ? "结果未知，请刷新核对。" : "操作失败："}${message}`); onRefresh(); }
+    } finally { busy.current.delete(key); if (stillCurrent()) setOperationRevision(value => value + 1); }
   }
   const unknown = Object.values(journal.current).filter(entry => entry.state === "unknown");
   useEffect(() => {
@@ -151,19 +148,49 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
       catch (cause) { journalError.current = errorText(cause); setOperationError(`操作记录保存失败：${journalError.current}`); }
     }
   }, [snapshot, threadId]);
-  const updateContract = (key: keyof CollaborationContract, value: string) => {
-    const next = { ...contract, [key]: key === "name" || key === "goal" ? value : value.split("\n") };
-    setContract(next); drafts.set(`${threadId}:contract`, JSON.stringify(next)); setPreview(null); drafts.set(`${threadId}:preview`, "null");
-  };
+  useEffect(() => {
+    for (const entry of Object.values(journal.current)) {
+      const previewId = entry.cancelPreviewId;
+      if (!previewId) continue;
+      const key = `cancel-record:${previewId}`;
+      if (busy.current.has(key)) continue;
+      busy.current.add(key);
+      void conversationApi.cancelCollaborationPreview(threadId, previewId).then(() => {
+        delete entry.cancelPreviewId; entry.error = undefined; saveJournal(threadId,journal.current);
+        if (live.current) {setOperationError("");onRefresh();}
+      }).catch(cause => {
+        entry.error = errorText(cause);saveJournal(threadId,journal.current);
+        if (live.current) setOperationError("已取消创建，取消记录尚未同步，可刷新核对。");
+      }).finally(() => busy.current.delete(key));
+    }
+  }, [snapshot,threadId]);
+  useEffect(() => {
+    if (!active || loading || error || executor) return;
+    const preview = snapshot.pendingPreviews?.find(value => value.controllerThreadId === threadId && value.intentId && journal.current[`confirm:${value.previewId}`]?.state !== "rejected" && !journal.current[`confirm:${value.previewId}`]?.cancelPreviewId && !value.cancelled && !value.consumedBy && value.expiresAt > Date.now());
+    if (!preview) return;
+    const key = `confirm:${preview.previewId}`, owner=viewOwner.current;
+    void run(key, async operationId => {
+      const ownsActiveView=()=>live.current&&viewOwner.current===owner&&viewOwner.current.active;
+      if(!ownsActiveView())throw Object.assign(new Error("模块已切换，本卡未自动确认"),{claimFailure:true});
+      try { await conversationApi.claimCollaborationPreview(threadId,{previewId:preview.previewId,operationId,expectedContractHash:preview.contractHash}); }
+      catch(cause){throw Object.assign(new Error(errorText(cause)),{claimFailure:true});}
+      // 用户已切页时不打开窗口；服务端领取仍保留，重开不会再次自动确认。
+      if(!ownsActiveView())throw Object.assign(new Error("范围卡已领取，请回到聊天中重新发起"),{claimFailure:true});
+      return conversationApi.confirmCollaboration(threadId,{operationId,previewId:preview.previewId,expectedContractHash:preview.contractHash,confirmed:true});
+    }, result => {
+      const id = result.kind === "controller-handoff" ? result.controllerThreadId : result.executorThreadId;
+      if (preview.action && preview.action !== "create" && id) onOpen(id,preview.cwd);
+    });
+  }, [snapshot.pendingPreviews, threadId, active, loading, error, executor]);
+  if (!loading && !error && !operationError && !snapshot.tasks.length && !snapshot.messages.length && !snapshot.questions.length && !snapshot.handoffs?.length && !snapshot.pendingPreviews?.length && !snapshot.claimedPreviews?.length && !snapshot.intents?.length) return null;
   const supplement = (taskId: string, value: string) => { const next = { ...supplements, [taskId]: value }; setSupplements(next); drafts.set(`${threadId}:supplements`, JSON.stringify(next)); };
-  const prepareKey = `prepare:${draftId}:${JSON.stringify(contract)}`;
   return <section className="conversation__collaboration" aria-label="独立协作" data-operation-revision={operationRevision}>
-    {canCreate && <button className="ghost-button" onClick={() => setContractOpen(true)}>新建独立协作任务</button>}
-    {canCreate && <button className="ghost-button" onClick={() => { setHandoff({ action: "controller-handoff", summary: "", nextStep: "", unresolved: "" }); setHandoffPreview(null); }}>移交主控</button>}
     {(loading || error) && <p role={error ? "alert" : "status"}>{error ? `协作记录读取失败：${error}` : "正在读取协作记录…"}</p>}
     {(error || operationError || unknown.length > 0) && <button onClick={onRefresh}>刷新核对状态</button>}
     {operationError && <p role="alert">{operationError}</p>}
     {unknown.map(entry => <p className="conversation__collaboration-unknown" key={entry.operationId}>操作结果待核实：{entry.operationId}{entry.error && ` · ${entry.error}`}</p>)}
+    {snapshot.claimedPreviews?.map(value=><p key={value.previewId} role="status">范围卡已领取，不会自动重复确认。需要继续时请在聊天中重新发起。</p>)}
+    {snapshot.intents?.filter(value => value.state !== "ready" || snapshot.pendingPreviews?.some(preview => preview.intentId === value.intentId)).map(value => <p key={value.intentId} role={value.state === "failed" ? "alert" : "status"}>{value.state === "failed" ? value.error : value.state === "preparing" ? "正在整理任务范围…" : "任务范围已整理，请核对原生确认窗口。"}</p>)}
     {snapshot.tasks.map(task => {
       const sendKey = `send:${task.taskId}:${task.revision}:${supplements[task.taskId] ?? ""}`;
       const stopKey = `stop:${task.taskId}:${task.revision}:${task.currentTurnId}`;
@@ -175,7 +202,6 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
           {otherThread && <button onClick={() => onOpen(otherThread, task.cwd)}>{executor ? "打开主会话" : "打开执行会话"}</button>}
           {task.currentTurnId && ["running", "waiting_confirmation"].includes(task.executionState) && <button disabled={pending(stopKey)} onClick={() => void run(stopKey, operationId => conversationApi.stopCollaboration(threadId, task.taskId, { operationId, expectedRevision: task.revision, expectedTurnId: task.currentTurnId! }), undefined, { taskId: task.taskId, generation: task.generation, turnId: task.currentTurnId! })}>停止任务</button>}
           {task.reviewState === "needs_review" && !executor && <button onClick={() => { setReviewTask(task.taskId); setEvidence(task.evidenceRefs.join("\n")); setEvidenceRead(false); }}>查看证据并核对</button>}
-          {!executor && ["ended", "stopped", "blocked"].includes(task.executionState) && <button onClick={() => { setHandoff({ action: "executor-handoff", taskId: task.taskId, expectedRevision: task.revision, summary: task.result ?? "", nextStep: "", unresolved: "" }); setHandoffPreview(null); }}>交给新会话继续</button>}
         </div>
         {task.error && <p role="alert">{task.error}</p>}
         <details><summary>任务范围与完成条件</summary><p>材料：{task.contract.references.join("、")}</p><p>可改文件：{task.contract.writableFiles.join("、") || "只读"}</p><p>完成条件：{task.contract.completionCriteria.join("；")}</p><p>结果位置：{task.contract.resultLocations.join("、")}</p></details>
@@ -191,22 +217,6 @@ export function ConversationCollaboration({ threadId, snapshot, loading, error, 
     {snapshot.questions.map(question => { const key = `answer:${question.questionId}:${question.revision}`; return <SharedQuestion key={`${question.questionId}:${question.revision}`} question={question} pending={pending(key)} onAnswer={answers => void run(key, operationId => conversationApi.answerCollaboration(threadId, question.questionId, { operationId, expectedRevision: question.revision, answers }))} />; })}
     {snapshot.handoffs?.filter(value => value.transfer).map(value => <section key={value.previewId} aria-label="会话交接状态"><p>{value.action === "controller-handoff" ? "主控交接" : "执行交接"}：{value.transfer!.state === "completed" ? "已接收" : value.transfer!.state === "failed" ? "未完成" : value.transfer!.state === "unknown" ? "结果待核实" : "正在接收"}</p>{value.transfer!.state === "completed" && value.transfer!.candidateThreadId && <button onClick={() => onOpen(value.transfer!.candidateThreadId!, value.cwd)}>打开接续会话</button>}</section>)}
     {!executor && <ConversationOutcomeHistory load={loadOutcomes} revision={outcomeRevision} onCapture={onCaptureOutcome} />}
-    {handoff && <WorkbenchModal label={handoff.action === "controller-handoff" ? "移交主控" : "交给新会话继续"} onClose={() => setHandoff(null)}><div className="conversation__collaboration">
-      <p>{handoff.action === "controller-handoff" ? "原主控须先结束当前回合。新主控接管现有任务，权限收窄到当前项目，网络和外部服务关闭。" : "原执行者须先结束或停止。接续会话保持同一任务和原文件范围，原结果继续保留。"}</p>
-      {([['summary', '当前进度与必要现场'], ['nextStep', '下一步'], ['unresolved', '结果未确定的操作（每行一项，可留空）']] as const).map(([key, label]) => <label key={key}>{label}<textarea aria-label={label} value={handoff[key]} disabled={Boolean(handoffPreview)} onChange={event => { setHandoff({ ...handoff, [key]: event.target.value }); setHandoffPreview(null); }} /></label>)}
-      {handoffPreview ? <><p>接续目录：{handoffPreview.cwd}。将重新核对材料指纹与原执行状态。</p>
-        <button onClick={() => setHandoffPreview(null)}>返回修改接续信息</button>
-        <button disabled={pending(`confirm:${handoffPreview.previewId}`) || Date.now() >= handoffPreview.expiresAt} onClick={() => void run(`confirm:${handoffPreview.previewId}`, operationId => conversationApi.confirmCollaboration(threadId, { operationId, previewId: handoffPreview.previewId, expectedContractHash: handoffPreview.contractHash, confirmed: true }), result => { setHandoff(null); const id = result.kind === "controller-handoff" ? result.controllerThreadId : result.executorThreadId; if (id) onOpen(id, handoffPreview.cwd); })}>确认创建并接续</button>
-      </> : <button disabled={!handoff.summary.trim() || !handoff.nextStep.trim() || pending(`handoff-prepare:${JSON.stringify(handoff)}`)} onClick={() => void run(`handoff-prepare:${JSON.stringify(handoff)}`, operationId => conversationApi.prepareCollaboration(threadId, { action: handoff.action, operationId, ...(handoff.taskId ? { taskId: handoff.taskId, expectedRevision: handoff.expectedRevision } : {}), summary: handoff.summary, nextStep: handoff.nextStep, unresolvedOperations: lines(handoff.unresolved) }), value => setHandoffPreview(value))}>核对接续范围</button>}
-      {operationError && <p role="alert">{operationError}</p>}
-    </div></WorkbenchModal>}
-    {contractOpen && <WorkbenchModal label="创建并派发独立协作任务" onClose={() => setContractOpen(false)}><div className="conversation__collaboration">
-      <p>确认后会在当前项目创建一个执行会话，并按以下范围派发任务。</p>
-      <p>可改文件留空表示只读任务。</p>
-      {([['name', '任务名称'], ['goal', '目标'], ['references', '材料（每行一项）'], ['writableFiles', '可改文件（每行一个）'], ['completionCriteria', '完成条件（每行一项）'], ['resultLocations', '结果位置（每行一个）']] as const).map(([key, label]) => <label key={key}>{label}<textarea aria-label={label} disabled={!!preview} value={Array.isArray(contract[key]) ? (contract[key] as string[]).join("\n") : contract[key] as string} onChange={event => updateContract(key, event.target.value)} /></label>)}
-      {preview ? <><p>将创建并派发：{preview.contract.name}。执行目录：{preview.cwd}。</p><button onClick={() => { setPreview(null); drafts.set(`${threadId}:preview`, "null"); const next = crypto.randomUUID(); setDraftId(next); drafts.set(`${threadId}:draftId`, next); }}>返回修改</button><button disabled={Date.now() >= preview.expiresAt || pending(`confirm:${preview.previewId}`)} onClick={() => void run(`confirm:${preview.previewId}`, operationId => conversationApi.confirmCollaboration(threadId, { operationId, previewId: preview.previewId, expectedContractHash: preview.contractHash, confirmed: true }), () => { setContractOpen(false); setPreview(null); setContract(blankContract()); drafts.set(`${threadId}:preview`, "null"); drafts.set(`${threadId}:contract`, JSON.stringify(blankContract())); const next = crypto.randomUUID(); setDraftId(next); drafts.set(`${threadId}:draftId`, next); })}>确认创建并派发</button></> : <button disabled={!validCollaborationContract(contract) || (pending(prepareKey) && !preparedPreviews.has(`${threadId}:${prepareKey}`))} onClick={() => { const cached = preparedPreviews.get(`${threadId}:${prepareKey}`); if (cached) { setPreview(cached); drafts.set(`${threadId}:preview`, JSON.stringify(cached)); return; } void run(prepareKey, operationId => conversationApi.prepareCollaboration(threadId, { operationId, contract: submittedContract(contract) }), value => { preparedPreviews.set(`${threadId}:${prepareKey}`, value); setPreview(value); drafts.set(`${threadId}:preview`, JSON.stringify(value)); }); }}>核对任务范围</button>}
-      {operationError && <p role="alert">{operationError}</p>}
-    </div></WorkbenchModal>}
     {reviewTask && <WorkbenchModal label="核对执行结果" onClose={() => setReviewTask(null)}><div className="conversation__collaboration">
       <p>{snapshot.tasks.find(task => task.taskId === reviewTask)?.result || "请打开执行会话，查看实际产物与证据后核对。"}</p>
       {snapshot.tasks.find(task => task.taskId === reviewTask)?.executorThreadId && <button onClick={() => { const task = snapshot.tasks.find(task => task.taskId === reviewTask)!; onOpen(task.executorThreadId!, task.cwd); }}>打开执行会话查看证据</button>}

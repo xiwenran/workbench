@@ -113,6 +113,18 @@ export function artifactPaths(item: Item): string[] {
 type DirectoryPage = { threads: CodexThread[]; nextCursor: string | null; loading: boolean; error: string };
 const emptyDirectoryPage = (): DirectoryPage => ({ threads: [], nextCursor: null, loading: false, error: "" });
 
+export type ComposerDraftSource = {text:string;mask:string};
+export function editComposerDraft(previous: ComposerDraftSource, text:string, user:boolean): ComposerDraftSource {
+  let start=0;while(start<previous.text.length&&start<text.length&&previous.text[start]===text[start])start++;
+  let suffix=0;while(suffix<previous.text.length-start&&suffix<text.length-start&&previous.text[previous.text.length-1-suffix]===text[text.length-1-suffix])suffix++;
+  return {text,mask:previous.mask.slice(0,start)+(user?"1":"0").repeat(text.length-start-suffix)+(suffix?previous.mask.slice(-suffix):"")};
+}
+export function composerSource(source:ComposerDraftSource): import("@core/conversation-types.js").ComposerSource {
+  const userRanges:Array<{start:number;end:number}>=[];
+  for(let n=0;n<source.text.length;){if(source.mask[n]!=="1"){n++;continue;}const start=n;while(source.mask[n]==="1")n++;userRanges.push({start,end:n});}
+  return {text:source.text,userRanges};
+}
+
 export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, productTemplate, onClearProductTemplate, showResearchApproval = false, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[] };
   bootstrap: BootstrapState | null;
@@ -213,7 +225,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [liveTimeline, setLiveTimeline] = useState(emptyLiveTimeline);
   const [liveTaskPlan, setLiveTaskPlan] = useState<ConversationEvent | null>(null);
   const taskTurnRef = useRef("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState("");
+  const draftSource = useRef<ComposerDraftSource>({text:"",mask:""});
+  const sourceCache = useRef(new Map<string,ComposerDraftSource>());
+  function setDraft(value: string | ((current:string)=>string)) {
+    setDraftState(current=>{
+      const text=typeof value==="function"?value(current):value;
+      const previous=draftSource.current.text===current?draftSource.current:{text:current,mask:"0".repeat(current.length)};
+      draftSource.current=typeof value==="function"?editComposerDraft(previous,text,false):{text,mask:"0".repeat(text.length)};
+      return text;
+    });
+  }
+  function restoreDraft(text:string,key:string) {
+    const cached=sourceCache.current.get(key);
+    draftSource.current=cached?.text===text?cached:{text,mask:"0".repeat(text.length)};
+    setDraftState(text);
+  }
   const [researchActionApproval, setResearchActionApproval] = useState(false);
   const composerTextarea = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (active && messageReference) composerTextarea.current?.focus(); }, [active, messageReference?.id]);
@@ -464,6 +491,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => {
     if (!clientStateLoaded || draftOwner !== draftKey) return;
     const value = { draft, controls, attachments };
+    if(draftSource.current.text===draft)sourceCache.current.set(draftKey,draftSource.current);
     draftCache.current[draftKey] = value;
     const timer = setTimeout(() => { void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`)); }, 400);
     return () => clearTimeout(timer);
@@ -472,7 +500,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!clientStateLoaded || draftOwner === draftKey) return;
     const previous = draftCache.current[draftOwner];
     if (previous) void conversationApi.saveClientState(draftOwner, previous).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
-    setDraft(draftCache.current[draftKey]?.draft ?? "");
+    restoreDraft(draftCache.current[draftKey]?.draft ?? "",draftKey);
     setAttachments(draftCache.current[draftKey]?.attachments ?? []);
     setSelectedSkills([]);
     setSelectedSource("");
@@ -645,7 +673,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   function updateDraft(value: string) {
-    setDraft(value);
+    const previous=draftSource.current.text===draft?draftSource.current:{text:draft,mask:"0".repeat(draft.length)};
+    draftSource.current=editComposerDraft(previous,value,true);
+    setDraftState(value);
     if (preparation||controlledWorkflow) return;
     const match = /(?:^|\s)\/([^\s/]*)$/.exec(value);
     if (!match) { setSkillMenuOpen(false); setSlashStart(null); return; }
@@ -842,7 +872,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         draftCache.current[draftOwner] = value;
         if(clientStateLoaded)void conversationApi.saveClientState(draftOwner, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
       }
-      setDraft(draftCache.current[targetKey]?.draft ?? ""); setAttachments(draftCache.current[targetKey]?.attachments ?? []);
+      restoreDraft(draftCache.current[targetKey]?.draft ?? "",targetKey); setAttachments(draftCache.current[targetKey]?.attachments ?? []);
       setDraftOwner(targetKey);
       if(!id)setCwd(targetCwd);
       setSelectedSkills([]);setSelectedSource('');setResearchActionApproval(false);setSkillMenuOpen(false);setSlashStart(null);setSkillSelectionNotice('');setPreviewOpen(false);
@@ -927,12 +957,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...controls,
         ...workflowInput(text + sourceHint),
         ...override,
+        ...(!override && draft.trim() && !preparation && !controlledWorkflow ? {composerSource: composerSource(editComposerDraft(draftSource.current,text,false))} : {}),
         ...(productTemplate ? { productTemplateId: productTemplate.id } : {}),
         ...(researchActionApproval ? { researchActionApproval: true as const } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       };
       input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
-      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation ? { text: input.text } : input);
+      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
       if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
       session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
@@ -982,7 +1013,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     const snapshot = draft, epoch = threadEpoch.current, referenceSnapshot = messageReference;
-    const input: ConversationTurnInput = { ...controls, ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), ...(researchActionApproval ? { researchActionApproval: true } : {}), skillPaths: effectiveSkills };
+    const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), ...(researchActionApproval ? { researchActionApproval: true } : {}), skillPaths: effectiveSkills };
     const action = (productTemplate || researchActionApproval) && inputAction === "steer" ? "queue" : inputAction;
     setWorking(true); setError("");
     try {
@@ -991,9 +1022,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         await onValidateReference(referenceSnapshot);
         input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
       }
-      if (action === "steer") await conversationApi.steer(id, controllerContinuation ? { expectedTurnId: turnId, text: input.text } : { expectedTurnId: turnId, text: input.text, skillPaths: input.skillPaths, attachments: input.attachments });
+      if (action === "steer") await conversationApi.steer(id, controllerContinuation ? { expectedTurnId: turnId, text: input.text, composerSource:input.composerSource } : { expectedTurnId: turnId, text: input.text, composerSource:input.composerSource, skillPaths: input.skillPaths, attachments: input.attachments });
       else {
-        await conversationApi.queue(id, turnId, controllerContinuation ? { text: input.text } : input);
+        await conversationApi.queue(id, turnId, controllerContinuation ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
         if (epoch === threadEpoch.current) setQueuedMessage(input);
         if (action === "switch") {
           try { await conversationApi.interrupt(id, turnId); }
@@ -1118,7 +1149,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
 
-  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(eventAfterRef.current.split(":").at(-1) ?? -1));
+  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(eventAfterRef.current.split(":").at(-1) ?? -1)).map(entry => {
+    const intent = (collaboration.snapshot.display ?? collaboration.snapshot.intents)?.find(value => value.turnId === entry.turnId);
+    if (!intent) return entry;
+    if (entry.item.type === "userMessage") return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,content:[{type:"text",text:intent.userText}]}};
+    if (entry.item.type === "agentMessage" && typeof entry.item.text === "string") {
+      const start = entry.item.text.indexOf("<workbench-collaboration>");
+      if (start >= 0) return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,text:entry.item.text.slice(0,start).trim() || "正在整理任务范围…"}};
+    }
+    return entry;
+  });
   const taskTurnId = currentTaskTurnId(activeTurn, lastTurn?.id ?? "");
   taskTurnRef.current = taskTurnId;
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
@@ -1310,7 +1350,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {approvals.filter(approval => !((independentExecutor || collaboration.snapshot.questions.some(question => question.origin.requestId === approval.requestId && question.origin.connectionNonce === approval.connectionNonce)) && approval.method === "item/tool/requestUserInput")).map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
-        {threadId && !preparation && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} canCreate={!independentExecutor && !threadLoading && !collaboration.loading && !collaboration.error} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
+        {threadId && !preparation && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
         {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}</div>}
       </div>
       </div>

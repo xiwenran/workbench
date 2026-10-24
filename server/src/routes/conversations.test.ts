@@ -395,3 +395,22 @@ test("并发协作补充原样传递操作身份与版本，核心冲突不被�
   assert.deepEqual(seen, [["thread", "task", input], ["thread", "task", input]]);
   assert.deepEqual(await responses.find((response) => response.status === 409)!.json(), { error: "版本冲突" });
 });
+
+test("自然语言范围卡取消仍走同源令牌门禁并绑定当前聊天",async()=>{
+ const seen:unknown[]=[];
+ const service={cancelCollaborationPreview:async(id:string,input:unknown)=>{seen.push([id,input]);return {cancelled:true};}} as unknown as ConversationService;
+ const app=withLocalHttp(createConversationsRouter(service,{} as WorkbenchService,{port:3722,sessionToken:"fixture-token"}),3722);
+ const url="http://localhost:3722/conversations/thread/collaboration/cancel-preview",headers={"X-Tuyan-Session":"fixture-token","Content-Type":"application/json"};
+ assert.equal((await app.request(url,{method:"POST",body:"{}"})).status,401);
+ assert.equal((await app.request(url,{method:"POST",headers:{...headers,Origin:"https://outside.example"},body:"{}"})).status,403);
+ assert.equal(seen.length,0);
+ assert.equal((await app.request(url,{method:"POST",headers,body:JSON.stringify({previewId:"own-preview"})})).status,200);
+ assert.deepEqual(seen,[["thread",{previewId:"own-preview"}]]);
+});
+
+test("自然范围卡领取受同源令牌保护且保留操作与范围身份",async()=>{
+ const seen:unknown[]=[];const service={claimCollaborationPreview:async(id:string,input:unknown)=>{seen.push([id,input]);return {claimed:true};}} as unknown as ConversationService;
+ const app=withLocalHttp(createConversationsRouter(service,{} as WorkbenchService,{port:3722,sessionToken:"fixture-token"}),3722),url="http://localhost:3722/conversations/thread/collaboration/claim-preview",headers={"X-Tuyan-Session":"fixture-token","Content-Type":"application/json"};
+ assert.equal((await app.request(url,{method:"POST",body:"{}"})).status,401);assert.equal((await app.request(url,{method:"POST",headers:{...headers,Origin:"https://outside.example"},body:"{}"})).status,403);assert.equal(seen.length,0);
+ const input={previewId:"preview",operationId:"operation",expectedContractHash:"hash"};assert.equal((await app.request(url,{method:"POST",headers,body:JSON.stringify(input)})).status,200);assert.deepEqual(seen,[["thread",input]]);
+});

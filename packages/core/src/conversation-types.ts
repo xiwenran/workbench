@@ -1,5 +1,7 @@
 /** 工作台只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  collaborationIntents?: CollaborationIntentRecord[];
+  collaborationDisplay?: Array<{turnId:string;userText:string}>;
   provider?: import('./ai-provider-types.js').AiProviderId;
   maintenanceSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; workflow: "publication" | "profile"; previewId: string; previewHash: string };
   syncContext?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string };
@@ -216,8 +218,12 @@ export interface CaptureRecordSuggestion {
   recordType: string; title: string; planCategory?: string;
   concepts: { name: string; reason: string }[];
 }
+export interface ComposerSource { text:string; userRanges:Array<{start:number;end:number}> }
 export interface ConversationTurnInput {
+  composerSource?: ComposerSource;
   text: string;
+  /** 仅直接发送的输入框原文，参考与自动提示不填。 */
+  composerText?: string;
   productTemplateId?: string;
   researchActionApproval?: true;
   skillPaths?: Array<{ name: string; path: string }>;
@@ -237,6 +243,8 @@ export interface ConversationTurnResult {
 }
 
 export interface ConversationSteerInput {
+  composerSource?: ComposerSource;
+  composerText?: string;
   expectedTurnId: string;
   text: string;
   skillPaths?: Array<{ name: string; path: string }>;
@@ -264,7 +272,11 @@ export interface CollaborationContract {
   completionCriteria: string[]; resultLocations: string[];
 }
 export interface CollaborationSourceMessage { turnId: string; itemId: string; textSha256: string }
+export interface CollaborationIntentRecord { intentId: string; turnId: string; userText: string; state: "preparing" | "ready" | "failed"; error?: string }
 export interface CollaborationPreview {
+  claim?: {operationId:string;claimedAt:string};
+  intentId?: string;
+  cancelled?: boolean;
   action?: "create" | "executor-handoff" | "controller-handoff";
   handoff?: CollaborationHandoffSnapshot;
   transfer?: { operationId: string; state: "starting" | "unknown" | "completed" | "failed"; candidateThreadId?: string; candidateTurnId?: string; writable?: boolean; transferredTaskIds?: string[] };
@@ -301,7 +313,7 @@ export interface CollaborationQuestion {
   state: "open" | "answer_recorded" | "sending" | "answered" | "stale" | "unknown";
   answers?: Record<string, { answers: string[] }>; answerOperationId?: string;
 }
-export interface CollaborationSnapshot { tasks: CollaborationTask[]; messages: CollaborationMessage[]; questions: CollaborationQuestion[]; handoffs?: CollaborationPreview[] }
+export interface CollaborationSnapshot { tasks: CollaborationTask[]; messages: CollaborationMessage[]; questions: CollaborationQuestion[]; pendingPreviews?: CollaborationPreview[]; claimedPreviews?: CollaborationPreview[]; display?: Array<{turnId:string;userText:string}>; intents?: CollaborationIntentRecord[]; handoffs?: CollaborationPreview[] }
 export interface CollaborationHandoffSnapshot {
   contextPath?: string; contextSha256?: string;
   taskId?: string; expectedRevision?: number; sourceThreadId: string; sourceTurnId: string; generation?: number;

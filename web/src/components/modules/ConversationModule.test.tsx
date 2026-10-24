@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
-import { artifactPaths, conversationError, toolResult, threadTitle } from "./ConversationModule.js";
+import { editComposerDraft, composerSource, artifactPaths, conversationError, toolResult, threadTitle } from "./ConversationModule.js";
 import { ConversationModule } from "./ConversationModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { projectContentApi } from "../../lib/project-content-api.js";
@@ -66,7 +66,7 @@ test("接续主控只提交文字并锁定既定权限，退休主控隐藏输�
     const input=host.querySelector<HTMLTextAreaElement>(".conversation__composer textarea")!;assert.ok(input);
     await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value")!.set!.call(input,"继续核对当前任务");input.dispatchEvent(new window.Event("input",{bubbles:true}));});
     await act(async()=>host.querySelector<HTMLButtonElement>(".conversation__send")!.click());
-    assert.deepEqual(sent,[{text:"继续核对当前任务"}]);
+    assert.deepEqual(sent,[{text:"继续核对当前任务",composerSource:{text:"继续核对当前任务",userRanges:[{start:0,end:"继续核对当前任务".length}]}}]);
     state="retired";await act(async()=>root.render(<ConversationModule key="retired" bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());
     assert.equal(host.querySelector(".conversation__composer"),null);
@@ -970,4 +970,110 @@ test('拖入文件夹和图片与粘贴共用附件通道，保留草稿且不�
     await act(async()=>transfer('drop',Array.from({length:17},(_,i)=>new File(['image'],`regular-${i}.png`,{type:'image/png'}))));
     assert.match(host.textContent!,/最多可附加 16/);assert.equal(host.querySelectorAll('.conversation__skill-chip').length,0);
   }finally{await act(async()=>root.unmount());}
+});
+
+test("所属intent聊天只显示本人原文和正常回复，内部整理合同与协议块隐藏",async()=>{
+ const original={...conversationApi};
+ conversationApi.preferences=async()=>({pinnedThreads:[],collapsedCwds:[]});conversationApi.savePreferences=async value=>value;
+ conversationApi.clientState=async()=>({});conversationApi.saveClientState=async()=>({});conversationApi.skills=async cwd=>({cwd,skills:[],errors:[]});
+ conversationApi.list=async()=>({threads:[{id:"natural-display",cwd:"/work",name:"自然语言聊天"}],nextCursor:null});
+ conversationApi.readPage=async id=>({thread:{id,cwd:"/work",name:"自然语言聊天"},link:{threadId:id,cwd:"/work",createdAt:"now"},turns:[{id:"natural-turn",status:"completed",items:[{id:"u",type:"userMessage",content:[{type:"text",text:"请新建独立会话\n工作台本轮范围整理 INTERNAL_HOST_ONLY"}]},{id:"a",type:"agentMessage",phase:"final_answer",text:'已整理只读范围\n<workbench-collaboration>{"intentId":"PRIVATE_INTENT_ID"}</workbench-collaboration>'}]}],nextCursor:null,eventCursor:0,eventEpoch:"test",historyMode:"native"});
+ conversationApi.readCollaboration=async()=>({tasks:[],messages:[],questions:[],intents:[],display:[{turnId:"natural-turn",userText:"请新建独立会话"}]});conversationApi.listCollaborationOutcomes=async()=>[];conversationApi.events=()=>()=>{};
+ const {window}=parseHTML("<html><body></body></html>");window.document.oninput=null;
+ Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
+ Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
+ const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
+ try {await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent?.includes("自然语言聊天"))!.click());
+ assert.match(host.textContent!,/请新建独立会话/);assert.match(host.textContent!,/已整理只读范围/);assert.doesNotMatch(host.textContent!,/INTERNAL_HOST_ONLY|PRIVATE_INTENT_ID|workbench-collaboration/);
+ }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});
+
+test("草稿来源保留程序片段，手动追加无需清空引用即可发起",()=>{
+ const inserted="请新建一个独立会话检查材料";
+ const initial={text:inserted,mask:"0".repeat(inserted.length)};
+ assert.deepEqual(composerSource(initial).userRanges,[]);
+ const manual="\n请新建一个独立会话只读核对",edited=editComposerDraft(initial,inserted+manual,true);
+ const source=composerSource(edited);assert.equal(source.userRanges.length,1);assert.equal(source.text.slice(source.userRanges[0]!.start,source.userRanges[0]!.end),manual);
+ const appended=editComposerDraft(edited,edited.text+"\n程序材料",false);assert.deepEqual(composerSource(appended).userRanges,source.userRanges);
+});
+test("程序插入没有输入事件时只作为参考发送，手动追加仍保留来源", async context => {
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  let receive:Parameters<typeof conversationApi.events>[1]|undefined;
+  const original = { ...conversationApi }; const sent: unknown[] = []; let state: "active" | "retired" = "active";
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async value => value;
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] }); conversationApi.clientState = async () => ({ "next-controller": { draft: "", controls: { provider: "openai", model: "gpt-6.1-sol", effort: "medium", permissions: ":danger-full-access" } } }); conversationApi.saveClientState = async () => ({});
+  conversationApi.list = async () => ({ threads: [{ id: "next-controller", name: "接续主控", cwd: "/work" }], nextCursor: null });
+  conversationApi.readPage = async id => ({ thread: { id, cwd: "/work", name: "接续主控" }, link: { threadId: id, cwd: "/work", createdAt: "now", controllerContinuation: { previewId: "handoff", state, writable: false } }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  conversationApi.readCollaboration = async () => ({ tasks: [], messages: [], questions: [] }); conversationApi.listCollaborationOutcomes = async () => [];
+  conversationApi.events = (_id,callback) => {receive=callback;return ()=>{};}; conversationApi.send = async (_id, input) => { sent.push(input); return { turnId: "next-turn" }; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
+  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
+  const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
+  try {
+    await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());
+    await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId="" insertTextRequest={{requestId:"from-material",text:"请新建一个独立会话检查材料"}}/>));
+    await act(async()=>host.querySelector<HTMLButtonElement>(".conversation__send")!.click());
+    assert.deepEqual(sent,[{text:"请新建一个独立会话检查材料",composerSource:{text:"请新建一个独立会话检查材料",userRanges:[]}}]);
+    await act(async()=>root.render(null));
+    await act(async()=>root.render(<ConversationModule key="manual-source" bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());
+    await act(async()=>root.render(<ConversationModule key="manual-source" bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId="" insertTextRequest={{requestId:"from-material-2",text:"参考材料保持"}}/>));
+    const textarea=host.querySelector<HTMLTextAreaElement>(".conversation__composer textarea")!;
+    const full=textarea.value+"\n请新建一个独立会话只读核对";
+    await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value")!.set!.call(textarea,full);textarea.dispatchEvent(new window.Event("input",{bubbles:true}));});
+    await act(async()=>host.querySelector<HTMLButtonElement>(".conversation__send")!.click());
+    const second=(sent[1] as {text:string;composerSource:{text:string;userRanges:Array<{start:number;end:number}>}});assert.equal(second.text,full);assert.equal(second.composerSource.userRanges.length,1);assert.equal(second.composerSource.text.slice(second.composerSource.userRanges[0]!.start,second.composerSource.userRanges[0]!.end),"\n请新建一个独立会话只读核对");
+  } finally {await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});
+test("draftHandoff预填点击发送不会升格成本人发起", async context => {
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  const original = { ...conversationApi }; const sent: unknown[] = []; let state: "active" | "retired" = "active";
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async value => value;
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] }); conversationApi.clientState = async () => ({ "next-controller": { draft: "", controls: { provider: "openai", model: "gpt-6.1-sol", effort: "medium", permissions: ":danger-full-access" } } }); conversationApi.saveClientState = async () => ({});
+  conversationApi.list = async () => ({ threads: [{ id: "next-controller", name: "接续主控", cwd: "/work" }], nextCursor: null });
+  conversationApi.readPage = async id => ({ thread: { id, cwd: "/work", name: "接续主控" }, link: { threadId: id, cwd: "/work", createdAt: "now", controllerContinuation: { previewId: "handoff", state, writable: false } }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  conversationApi.readCollaboration = async () => ({ tasks: [], messages: [], questions: [] }); conversationApi.listCollaborationOutcomes = async () => [];
+  conversationApi.start=async()=>({thread:{id:"new-handoff",cwd:"/work",name:"新聊天"},link:{threadId:"new-handoff",cwd:"/work",createdAt:"now"}});
+  conversationApi.events = () => () => {}; conversationApi.send = async (_id, input) => { sent.push(input); return { turnId: "next-turn" }; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
+  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
+  const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
+  try {
+    await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());
+    await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId="" draftHandoff={{requestId:"from-material",cwd:"/work",text:"请新建一个独立会话检查材料",attachments:[]}}/>));
+    await act(async()=>host.querySelector<HTMLButtonElement>(".conversation__send")!.click());
+    assert.equal(sent.length,1);const input=sent[0] as {text:string;composerText?:string;composerSource:{text:string;userRanges:unknown[]}};assert.equal(input.text,"请新建一个独立会话检查材料");assert.equal(input.composerText,undefined);assert.deepEqual(input.composerSource,{text:input.text,userRanges:[]});
+  } finally {await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});
+test("切到其它模块active=false后旧领取不打开确认，重新显示仍不重弹", async context => {
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  const original = { ...conversationApi }; const sent: unknown[] = []; let state: "active" | "retired" = "active";
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] }); conversationApi.savePreferences = async value => value;
+  conversationApi.skills = async cwd => ({ cwd, skills: [], errors: [] }); conversationApi.clientState = async () => ({ "next-controller": { draft: "", controls: { provider: "openai", model: "gpt-6.1-sol", effort: "medium", permissions: ":danger-full-access" } } }); conversationApi.saveClientState = async () => ({});
+  conversationApi.list = async () => ({ threads: [{ id: "next-controller", name: "接续主控", cwd: "/work" }], nextCursor: null });
+  conversationApi.readPage = async id => ({ thread: { id, cwd: "/work", name: "接续主控" }, link: { threadId: id, cwd: "/work", createdAt: "now", controllerContinuation: { previewId: "handoff", state, writable: false } }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" });
+  conversationApi.readCollaboration = async () => ({ tasks: [], messages: [], questions: [] }); conversationApi.listCollaborationOutcomes = async () => [];
+  conversationApi.events = () => () => {}; conversationApi.send = async (_id, input) => { sent.push(input); return { turnId: "next-turn" }; };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
+  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
+  const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
+  const storage=new Map<string,string>();Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>storage.set(key,value)}});
+  let release!:(v:{claimed:true})=>void,claims=0,confirms=0;
+  conversationApi.readCollaboration=async()=>({tasks:[],messages:[],questions:[],pendingPreviews:[{previewId:"active-hidden-preview",operationId:"active-hidden-prepare",controllerThreadId:"next-controller",intentId:"active-hidden-intent",contract:{name:"测试",goal:"只读",references:[],writableFiles:[],completionCriteria:["报告"],resultLocations:[]},contractHash:"hash",cwd:"/work",expiresAt:Date.now()+60000,source:{kind:"ui-confirmation" as const}}]});
+  conversationApi.claimCollaborationPreview=async()=>{claims++;return new Promise(resolve=>{release=resolve;});};
+  conversationApi.confirmCollaboration=async()=>{confirms++;throw Object.assign(new Error("已取消本次创建与派发"),{status:403});};
+  conversationApi.cancelCollaborationPreview=async()=>({cancelled:true});
+  try{
+   await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId="" active={true}/>));
+   await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent==="接续主控")!.click());assert.equal(claims,1);
+   await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId="" active={false}/>));
+   await act(async()=>release({claimed:true}));assert.equal(confirms,0);assert.doesNotMatch([...storage.values()].join(),/"state":"unknown"/);
+   await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId="" active={true}/>));
+   assert.equal(claims,1);assert.equal(confirms,0);console.log("HIDDEN_MODULE_GUARD="+JSON.stringify({active:false,claims,confirms,unmounted:false,shownAgainNoRepeat:true}));
+  }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
 });

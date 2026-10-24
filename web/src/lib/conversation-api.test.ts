@@ -183,3 +183,15 @@ test("协作失败保留服务端可读错误，未知响应不伪报成功且�
     await assert.rejects(conversationApi.sendCollaboration("t", "task", { operationId: "c", expectedRevision: 1, contractHash: "h", text: "同范围补充" }), /结果未知/);
   } finally { globalThis.fetch = original; }
 });
+
+test("自然语言范围卡取消只发送当前聊天和预览身份",async()=>{
+ const original=globalThis.fetch;const calls:{url:string;init?:RequestInit}[]=[];
+ globalThis.fetch=(async(url:string|URL|Request,init?:RequestInit)=>{calls.push({url:String(url),init});return new Response(JSON.stringify({cancelled:true}));}) as typeof fetch;
+ try{await conversationApi.cancelCollaborationPreview("thread/one","preview-one");assert.equal(calls[0]?.url,"/api/conversations/thread%2Fone/collaboration/cancel-preview");assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)),{previewId:"preview-one"});}finally{globalThis.fetch=original;}
+});
+
+test("自然范围卡领取绑定聊天、预览、操作及范围哈希",async()=>{
+ const previous=globalThis.fetch;const calls:{url:string;init?:RequestInit}[]=[];
+ globalThis.fetch=(async(url:string|URL|Request,init?:RequestInit)=>{calls.push({url:String(url),init});return new Response(JSON.stringify({claimed:true}));}) as typeof fetch;
+ try{const input={previewId:"preview",operationId:"operation",expectedContractHash:"hash"};await conversationApi.claimCollaborationPreview("thread/one",input);assert.equal(calls[0]?.url,"/api/conversations/thread%2Fone/collaboration/claim-preview");assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)),input);}finally{globalThis.fetch=previous;}
+});

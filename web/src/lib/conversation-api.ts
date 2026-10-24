@@ -55,6 +55,12 @@ export const conversationApi = {
     if ("rejected" in task) throw Object.assign(new Error(task.error), { status: 403 });
     return task;
   },
+  claimCollaborationPreview(id:string,input:Parameters<ConversationService["claimCollaborationPreview"]>[1]) {
+    return request<{claimed:true}>(`${base}/${encodeURIComponent(id)}/collaboration/claim-preview`,"POST",input);
+  },
+  cancelCollaborationPreview(id: string, previewId: string) {
+    return request<{cancelled:true}>(`${base}/${encodeURIComponent(id)}/collaboration/cancel-preview`, "POST", {previewId});
+  },
   readCollaboration(id: string, signal?: AbortSignal) {
     return request<Awaited<ReturnType<ConversationService["readCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration`, "GET", undefined, signal);
   },

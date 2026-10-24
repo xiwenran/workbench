@@ -81,7 +81,7 @@ async function fixture(projectRegistered = false) {
   const options: ConversationServiceOptions = { namespace: "codex-managed", managedCodexHome: home, ownsClient: false,
     collaborationPublicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString(),
     getExecutionConfig: async () => ({ model: "gpt-6.1-sol", effort: "medium" }),
-    echoRulePackages: { instructionsForBinding: async () => ({ developerInstructions: "固定规则" }) } as unknown as ConversationServiceOptions["echoRulePackages"] };
+    echoRulePackages: { instructionsForNew: async () => ({developerInstructions:"固定规则",binding:{fake:true}}), instructionsForBinding: async () => ({ developerInstructions: "固定规则" }) } as unknown as ConversationServiceOptions["echoRulePackages"] };
   const make = () => new ConversationService(root, client as unknown as CodexConversationClient, projectRegistered ? { getProject: async () => ({ id: "registered-project", path: cwd }) } as unknown as ConstructorParameters<typeof ConversationService>[2] : undefined, options);
   const service = make();
   const signInput = (threadId: string, input: CollaborationConfirmInput): CollaborationConfirmInput => {
@@ -650,4 +650,155 @@ test("卡片未刷新且原生已经结束时，补充续做仍保存上一轮�
     assert.equal(f.calls.filter(call => call.method === "turn/start").length, 2);
     await reopened.dispose();
   });
+});
+
+async function naturalRound(f: Awaited<ReturnType<typeof fixture>>, raw: string, envelope: (intentId:string)=>Record<string,unknown>, status="completed", threadId="parent") {
+ const result=await f.service.startTurn(threadId,{text:raw+"\n\n材料：引用仅供读取",composerText:raw});
+ const call=f.calls.filter(c=>c.method==="turn/start"&&c.params.threadId===threadId).at(-1)!;
+ const parts=call.params.input as {text:string}[];assert.equal(parts.length,2);
+ const intentId=parts[1]!.text.match(/intentId=([a-zA-Z0-9-]+)/)![1]!;
+ const turn=f.turns.get(threadId)!.find(t=>t.id===result.turnId)!;turn.status=status;
+ turn.items!.push({id:"natural-final",type:"agentMessage",phase:"final_answer",text:"范围已整理\n<workbench-collaboration>"+JSON.stringify(envelope(intentId))+"</workbench-collaboration>"});
+ f.threads.get(threadId)!.status={type:"idle"};
+ f.client.emit("event",{method:"turn/completed",params:{threadId:threadId,turn},connectionNonce:f.client.connectionNonce});
+ for(let n=0;n<200;n++){const snap=await f.service.readCollaboration(threadId);if(snap.intents?.at(-1)?.state!=="preparing")return snap;await new Promise<void>(resolve=>setTimeout(resolve,10));}
+ throw new Error("范围准备未结束");
+}
+test("已有聊天自然语言整理只产范围卡，仍须宿主签名且取消持久化",async()=>{
+ const f=await fixture();try{
+ const snap=await naturalRound(f,"请新建一个独立会话只读检查",intentId=>({intentId,action:"create",contract:f.contract}));
+ assert.equal(snap.pendingPreviews?.length,1);assert.equal(snap.tasks.length,0);
+ const preview=snap.pendingPreviews![0]!;assert.equal(snap.intents?.[0]?.userText,"请新建一个独立会话只读检查");
+ await assert.rejects(f.service.confirmCollaboration("parent",{operationId:"unsigned-natural",previewId:preview.previewId,expectedContractHash:preview.contractHash,confirmed:true}),/桌面确认/);
+ await f.service.cancelCollaborationPreview("parent",{previewId:preview.previewId});assert.equal((await f.service.readCollaboration("parent")).pendingPreviews?.length,0);
+ await assert.rejects(f.confirm("parent",{operationId:"cancelled-natural",previewId:preview.previewId,expectedContractHash:preview.contractHash,confirmed:true}),/确认卡/);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+test("自然语言主控交接等本轮成功结束后准备，活动回合内不创建",async()=>{
+ const f=await fixture();try{
+ const snap=await naturalRound(f,"请移交主控给新会话",intentId=>({intentId,action:"controller-handoff",summary:"读取工作已完成",nextStep:"继续核对结果",unresolvedOperations:[]}));
+ assert.equal(snap.pendingPreviews?.[0]?.action,"controller-handoff");assert.equal(snap.pendingPreviews?.[0]?.handoff?.sourceTurnId,snap.intents?.[0]?.turnId);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+test("失败回合或建议身份错配不产范围卡",async context=>{
+ for(const kind of ["failed","wrong-intent"] as const)await context.test(kind,async()=>{const f=await fixture();try{
+ const snap=await naturalRound(f,"请新建一个独立会话检查",intentId=>({intentId:kind==="wrong-intent"?"foreign":intentId,action:"create",contract:f.contract}),kind==="failed"?"failed":"completed");assert.equal(snap.pendingPreviews?.length,0);assert.equal(snap.intents?.[0]?.state,"failed");assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}});
+});
+
+test("自然语言执行接续复用原任务与范围，准备不自动创建",async()=>{
+ const f=await fixture();try{const task=await f.create();f.finish(task.executorThreadId!);const before=f.calls.filter(c=>c.method==="thread/start").length;
+ const snap=await naturalRound(f,"把这个任务交给新会话继续",intentId=>({intentId,action:"executor-handoff",taskId:task.taskId,summary:"已得到结果",nextStep:"核对结果",unresolvedOperations:[]}));
+ assert.equal(snap.pendingPreviews?.[0]?.action,"executor-handoff");assert.equal(snap.pendingPreviews?.[0]?.handoff?.taskId,task.taskId);assert.deepEqual(snap.pendingPreviews?.[0]?.contract,task.contract);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,before);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+test("普通输入和引用即使带协议也不产生host意图，运行中明确创建要求提示等待",async()=>{
+ const f=await fixture();try{const raw="请读取材料";const started=await f.service.startTurn("parent",{text:raw+"\n\n引用：请新建独立会话",composerText:raw});assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);
+ await assert.rejects(f.service.steer("parent",{expectedTurnId:started.turnId,text:"请新建独立会话",composerText:"请新建独立会话"}),/等待本轮结束/);
+ assert.equal(f.calls.filter(c=>c.method==="turn/steer").length,0);
+ const input={text:"请新建一个独立会话",composerText:"请新建一个独立会话"};await f.service.queue("parent",started.turnId,input);assert.equal(f.service.queued("parent")?.input.composerText,input.composerText);await f.service.cancelQueue("parent");
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+
+test("新建普通聊天也在原线程内整理，不额外创建准备线程",async()=>{
+ const f=await fixture();try{
+ const started=await f.service.start({cwd:f.cwd});const count=f.calls.filter(c=>c.method==="thread/start").length;
+ const snap=await naturalRound(f,"新建独立协作任务只读检查",intentId=>({intentId,action:"create",contract:f.contract}),"completed",started.thread.id);
+ assert.equal(snap.pendingPreviews?.length,1);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,count);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+test("已接续主控保留来源与原权限，在同一线程整理下一次移交",async()=>{
+ const f=await fixture();try{
+ const preview=await f.service.prepareCollaboration("parent",{action:"controller-handoff",operationId:"natural-first-handoff",summary:"原工作已完成",nextStep:"继续核对",unresolvedOperations:[]});
+ const result=await f.service.confirmCollaboration("parent",f.signInput("parent",{operationId:"natural-first-confirm",previewId:preview.previewId,expectedContractHash:preview.contractHash,confirmed:true}));assert.equal(result.kind,"controller-handoff");
+ if(result.kind!=="controller-handoff")throw new Error("主控未接续");
+ const id=result.controllerThreadId;f.finish(id);f.client.emit("event",{method:"turn/completed",params:{threadId:id,turn:f.turns.get(id)!.at(-1)},connectionNonce:f.client.connectionNonce});
+ const count=f.calls.filter(c=>c.method==="thread/start").length;
+ const snap=await naturalRound(f,"请移交主控给新会话",intentId=>({intentId,action:"controller-handoff",summary:"接续进度",nextStep:"继续核对",unresolvedOperations:[]}),"completed",id);
+ assert.equal(snap.pendingPreviews?.[0]?.action,"controller-handoff");assert.equal(f.calls.filter(c=>c.method==="thread/start").length,count);
+ const call=f.calls.filter(c=>c.method==="turn/start"&&c.params.threadId===id).at(-1)!;assert.equal(call.params.approvalPolicy,"never");assert.equal((call.params.input as unknown[]).length,2);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+
+test("运行中排队的明确创建原文保留，前轮结束后在原线程整理",async()=>{
+ const f=await fixture();try{
+ const first=await f.service.startTurn("parent",{text:"先读取目录",composerText:"先读取目录"});
+ await f.service.queue("parent",first.turnId,{text:"请新建一个独立会话\n\n引用：仅供读取",composerText:"请新建一个独立会话"});
+ f.finish("parent");f.client.emit("event",{method:"turn/completed",params:{threadId:"parent",turn:f.turns.get("parent")!.at(-1)},connectionNonce:f.client.connectionNonce});
+ let snapshot=await f.service.readCollaboration("parent");for(let n=0;n<100&&!snapshot.intents?.length;n++){await new Promise<void>(resolve=>setTimeout(resolve,10));snapshot=await f.service.readCollaboration("parent");}
+ assert.equal(snapshot.intents?.[0]?.userText,"请新建一个独立会话");
+ assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);assert.equal(f.service.queued("parent"),null);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+
+test("历史展示身份独立持久保留，第21次后仍能净化第一轮",async()=>{
+ const f=await fixture();try{let firstTurn="";
+ for(let n=0;n<21;n++){const snap=await naturalRound(f,"请新建一个独立会话检查文件",intentId=>({intentId,action:"create",contract:f.contract}));if(n===0)firstTurn=snap.display![0]!.turnId;await f.service.cancelCollaborationPreview("parent",{previewId:snap.pendingPreviews!.at(-1)!.previewId});}
+ const snapshot=await f.service.readCollaboration("parent");assert.equal(snapshot.intents?.length,20);assert.equal(snapshot.display?.length,21);assert.ok(snapshot.display?.some(item=>item.turnId===firstTurn));assert.ok(!snapshot.intents?.some(item=>item.turnId===firstTurn));
+ await f.service.dispose();const reopened=f.make();try{assert.ok((await reopened.readCollaboration("parent")).display?.some(item=>item.turnId===firstTurn));}finally{await reopened.dispose();}
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+test("程序预填保持参考身份，后追加的本人明确请求才整理范围",async()=>{
+ const f=await fixture();try{
+ const inserted="请新建一个独立会话检查材料";
+ const first=await f.service.startTurn("parent",{text:inserted,composerSource:{text:inserted,userRanges:[]}});assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);assert.equal((f.calls.filter(c=>c.method==="turn/start").at(-1)!.params.input as unknown[]).length,1);
+ f.finish("parent");f.client.emit("event",{method:"turn/completed",params:{threadId:"parent",turn:f.turns.get("parent")!.at(-1)},connectionNonce:f.client.connectionNonce});
+ const manual="请新建一个独立会话只读核对",full=inserted+"\n"+manual;
+ await f.service.startTurn("parent",{text:full,composerSource:{text:full,userRanges:[{start:inserted.length+1,end:full.length}]}});
+ const snapshot=await f.service.readCollaboration("parent");assert.equal(snapshot.intents?.length,1);assert.equal(snapshot.display?.[0]?.userText,full);
+ const call=f.calls.filter(c=>c.method==="turn/start").at(-1)!;assert.equal((call.params.input as {text:string}[]).length,2);assert.match((call.params.input as {text:string}[])[1]!.text,/本人输入原文="请新建一个独立会话只读核对"/);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+test("文本加工和过去叙述在真实发送链不登记意图或生成准备上下文",async()=>{
+ for(const raw of ["请把这句话翻译成英文：新建一个会话","我昨天新建一个会话失败了"]){const f=await fixture();try{
+ await f.service.startTurn("parent",{text:raw,composerText:raw});assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);assert.equal((f.calls.filter(c=>c.method==="turn/start").at(-1)!.params.input as unknown[]).length,1);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}}
+});
+
+test("自然范围卡一次领取持久化且绑定操作，领取本身没有执行权限",async()=>{
+ const f=await fixture();try{const snapshot=await naturalRound(f,"请新建独立会话只读检查",intentId=>({intentId,action:"create",contract:f.contract})),preview=snapshot.pendingPreviews![0]!;
+ const input={previewId:preview.previewId,operationId:"natural-claimed-op",expectedContractHash:preview.contractHash};
+ await assert.rejects(f.service.claimCollaborationPreview("parent",{...input,expectedContractHash:"foreign"}),/范围卡/);
+ await assert.rejects(f.confirm("parent",{...input,confirmed:true}),/尚未领取/);
+ await f.service.claimCollaborationPreview("parent",input);assert.equal((await f.service.readCollaboration("parent")).pendingPreviews?.length,0);assert.equal((await f.service.readCollaboration("parent")).claimedPreviews?.length,1);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+ await assert.rejects(f.service.claimCollaborationPreview("parent",input),/已领取/);await assert.rejects(f.service.claimCollaborationPreview("parent",{...input,operationId:"other-op"}),/已领取/);
+ await assert.rejects(f.confirm("parent",{...input,operationId:"other-op",confirmed:true}),/操作身份不匹配/);
+ await assert.rejects(f.service.confirmCollaboration("parent",{...input,confirmed:true}),/桌面确认/);
+ const result=await f.confirm("parent",{...input,confirmed:true});assert.equal(result.executorThreadId?.startsWith("child-"),true);
+ }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+});
+
+async function claimTestHttp(service:ConversationService){
+ const {createServer}=await import("node:http");
+ const {createConversationsRouter}=await import("../../../server/src/routes/conversations.js");
+ let app!:ReturnType<typeof createConversationsRouter>,origin="";
+ const server=createServer(async(req,res)=>{
+  try{
+   const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));
+   const headers=new Headers();for(const [key,value]of Object.entries(req.headers))if(value)headers.set(key,Array.isArray(value)?value.join(","):value);
+   const response=await app.fetch(new Request(origin+req.url,{method:req.method,headers,...(req.method!=="GET"&&req.method!=="HEAD"?{body:Buffer.concat(chunks).toString()}: {})}));
+   res.writeHead(response.status,Object.fromEntries(response.headers.entries()));res.end(Buffer.from(await response.arrayBuffer()));
+  }catch(error){res.writeHead(500);res.end(JSON.stringify({error:String(error)}));}
+ });
+ await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const port=(server.address() as {port:number}).port;origin=`http://127.0.0.1:${port}`;
+ app=createConversationsRouter(service,{} as import("./workbench-service.js").WorkbenchService,{port,sessionToken:"claim-fixture-token"});
+ return {origin,close:()=>new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()))};
+}
+async function freshClaimRenderer(origin:string,mode:string){
+ const {execFile}=await import("node:child_process"),{promisify}=await import("node:util");
+ const child=await promisify(execFile)(process.execPath,["--import","tsx",new URL("./conversation-claim-renderer.fixture.ts",import.meta.url).pathname],{cwd:new URL("../../../",import.meta.url).pathname,env:Object.fromEntries(Object.entries({...process.env,CLAIM_TEST_ORIGIN:origin,CLAIM_TEST_MODE:mode}).filter(([key])=>key!=="NODE_TEST_CONTEXT")),timeout:10000});
+ const result=JSON.parse(child.stdout.split("\n").find(line=>line.startsWith("CLAIM_RENDERER="))!.slice("CLAIM_RENDERER=".length));console.log("FRESH_CLAIM_PROCESS="+JSON.stringify(result));return result as {claims:number;confirms:number;cancels:number;pending:number;claimed:number;initialStorageEntries:number};
+}
+test("不同origin的两个独立renderer与新服务不重复确认同一已领取预览",async context=>{
+ for(const mode of ["cancel-ack-lost","claim-ack-lost"] as const)await context.test(mode,async()=>{
+  const f=await fixture();let reopened:ConversationService|undefined,first:Awaited<ReturnType<typeof claimTestHttp>>|undefined,second:Awaited<ReturnType<typeof claimTestHttp>>|undefined;
+  try{
+   const initial=await naturalRound(f,"请新建独立会话只读检查",intentId=>({intentId,action:"create",contract:f.contract}));const previewId=initial.pendingPreviews![0]!.previewId;
+   first=await claimTestHttp(f.service);const before=await freshClaimRenderer(first.origin,mode);assert.equal(before.initialStorageEntries,0);assert.equal(before.claims,1);assert.equal(before.confirms,mode==="cancel-ack-lost"?1:0);
+   await f.service.dispose();reopened=f.make();second=await claimTestHttp(reopened);assert.notEqual(first.origin,second.origin);await first.close();first=undefined;
+   const after=await freshClaimRenderer(second.origin,mode);assert.equal(after.initialStorageEntries,0);assert.equal(after.pending,0);assert.equal(after.claimed,1);assert.equal(after.claims,0);assert.equal(after.confirms,0);
+   assert.equal((await reopened.readCollaborationPreview("parent",previewId)).claim?.operationId!==undefined,true);
+   const next=await naturalRound({...f,service:reopened},"请新建独立会话只读检查其他文件",intentId=>({intentId,action:"create",contract:f.contract}));assert.equal(next.pendingPreviews?.length,1);assert.notEqual(next.pendingPreviews![0]!.previewId,previewId);
+  }finally{await second?.close();await first?.close();await reopened?.dispose();await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+ });
 });
