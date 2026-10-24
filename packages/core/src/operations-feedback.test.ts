@@ -4,11 +4,20 @@ import { mkdtemp, symlink, rename, writeFile, readFile, readdir } from 'node:fs/
 import path from 'node:path';
 import os from 'node:os';
 import { OperationsFeedbackService } from './operations-feedback.js';
-import { parseFeedbackImport } from './operations-feedback-import.js';
+import { parseFeedbackImport, inspectFeedbackTable } from './operations-feedback-import.js';
 
 const input = (text: string, observedAt = '2026-10-23T12:00:00+08:00') => ({
   fileName: '反馈.csv', format: 'csv' as const, text, observedAt, basis: 'lifetime' as const,
   mapping: { postId: '作品编号', title: '标题', likes: '点赞', saves: '收藏' }
+});
+test('蚁小二真实字段路径可识别，含糊播放字段与无时区日期仍需确认', () => {
+  const text = JSON.stringify([{ 'contentData.id':'post-1', 'contentData.title':'测试作品', 'contentData.pageUrl':'https://www.xiaohongshu.com/explore/post-1', 'contentData.read':'95', 'contentData.great':'11', 'contentData.collect':'7', 'contentData.comment':'0', 'contentData.share':'1', 'contentData.date':'2026-10-23 14:23:00' }]);
+  const table=inspectFeedbackTable({text,format:'json'});
+  const parsed=parseFeedbackImport({fileName:'反馈.json',text,format:'json',mapping:table.suggestedMapping,observedAt:'2026-10-24T12:00:00+08:00',basis:'lifetime'});
+  assert.equal(parsed.rows[0]!.platformPostId,'post-1');assert.equal(parsed.rows[0]!.metrics.views.value,95);assert.equal(parsed.rows[0]!.metrics.likes.value,11);assert.equal(parsed.rows[0]!.metrics.comments.value,0);
+  assert.equal(table.suggestedMapping.publishedAt,undefined);
+  const ambiguous=inspectFeedbackTable({text:JSON.stringify([{'contentData.id':'post-2','contentData.read':'2','contentData.play':'3'}]),format:'json'});
+  assert.equal(ambiguous.suggestedMapping.views,undefined);
 });
 async function setup() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ops-feedback-'));

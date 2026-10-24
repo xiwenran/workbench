@@ -63,10 +63,10 @@ export function inspectFeedbackTable(input: { text: string; format: 'csv' | 'jso
   } else throw new Error('只支持 CSV 或 JSON 数据文件');
   if (!rows.length || rows.length > 1000 || columns.length > 100) throw new Error('每次导入需要 1～1000 篇作品，最多 100 列');
   const aliases: Record<string, string[]> = {
-    postId: ['作品编号', '笔记ID', '笔记id', '作品ID', 'post_id', 'Post id', 'Tweet id', 'id'], title: ['标题', 'title', 'Post text', 'Tweet text', 'text'],
-    url: ['作品链接', '笔记链接', '链接', 'url', 'Permalink', 'Tweet permalink'], publishedAt: ['发布时间', 'published_at'],
-    views: ['阅读量', '播放量', 'views'], impressions: ['曝光量', 'Impressions', 'impressions'], likes: ['点赞', '点赞量', 'Likes', 'likes'],
-    comments: ['评论', '评论量', 'Replies', 'comments'], shares: ['分享', '分享量', 'shares'], saves: ['收藏', '收藏量', 'Bookmarks', 'saves'],
+    postId: ['作品编号', '笔记ID', '笔记id', '作品ID', 'postId', 'post_id', 'Post id', 'Tweet id', 'id', 'contentData.id'], title: ['标题', 'title', 'Post text', 'Tweet text', 'text', 'contentData.title'],
+    url: ['作品链接', '笔记链接', '链接', 'url', 'Permalink', 'Tweet permalink', 'contentData.pageUrl'], publishedAt: ['发布时间', 'published_at'],
+    views: ['阅读量', '播放量', 'views', 'contentData.read', 'contentData.play'], impressions: ['曝光量', 'Impressions', 'impressions'], likes: ['点赞', '点赞量', 'Likes', 'likes', 'contentData.great'],
+    comments: ['评论', '评论量', 'Replies', 'comments', 'contentData.comment'], shares: ['分享', '分享量', 'shares', 'contentData.share'], saves: ['收藏', '收藏量', 'Bookmarks', 'saves', 'contentData.collect'],
     followersGained: ['涨粉', 'followers_gained'], profileClicks: ['主页点击', 'profile_clicks'], linkClicks: ['链接点击', 'link_clicks'], avgWatchSeconds: ['平均观看秒数', 'avg_watch_seconds']
   };
   const suggestedMapping: FeedbackMapping = {};
