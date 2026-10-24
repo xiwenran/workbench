@@ -146,7 +146,12 @@ def frame(t):
         for i, text in enumerate(lines):
             draw.text((width / 2, height - 24 - (len(lines) - i - 1) * width / 25), text, font=caption_font, fill='#20242b', stroke_width=2, stroke_fill='white', anchor='mb')
     return image.convert('RGB')
-frame(min(duration / 2, .8)).save(output / 'cover.png')
+# Use the completed first scene, after the pen has left the illustration.
+first_action = min((action for action, _, _ in prepared), key=lambda action: action['start'])
+first_scene_end = min(first_action.get('sceneEnd', duration), duration)
+scene_actions = [action for action, _, _ in prepared if action['start'] < first_scene_end]
+cover_time = min(max(action['end'] for action in scene_actions) + .1, first_scene_end - 1 / fps)
+frame(max(0, cover_time)).save(output / 'cover.png')
 command = [os.environ.get('FFMPEG', 'ffmpeg'), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0', '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-pix_fmt', 'yuv420p', str(output / 'picture.mp4')]
 encoder = subprocess.Popen(command, stdin=subprocess.PIPE)
 try:
