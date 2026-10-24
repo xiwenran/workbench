@@ -21,15 +21,6 @@ test('角色分层保存真实姿态、素材裁区和本幕动作；拒绝越�
   await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,characterLayers:[{...layer,crop:{x:.8,y:0,w:.4,h:1}}]}]}),/裁切范围/);
   await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,characterLayers:[{...layer,keys:[{t:0,code:'process.exit()'} as any]}]}]}),/动作参数/);
 });
-test('科普信息流保存真实旁白时点，拒绝不存在的构件和越过镜头的连线',async()=>{
-  const {service,d,shot}=await fixture();
-  const parts=[{type:'box' as const,x:-80,y:0,z:0,w:50,d:30,h:20},{type:'box' as const,x:80,y:0,z:0,w:50,d:30,h:20}];
-  const link={from:0,to:1,start:2.655,end:6.8,label:'资料汇入'};
-  const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,scienceParts:parts,scienceLinks:[link]}]});
-  assert.deepEqual(next.shots[0]?.scienceLinks,[link]);
-  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,scienceParts:parts,scienceLinks:[{...link,to:2}]}]}),/端点或时间/);
-  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,scienceParts:parts,scienceLinks:[{...link,end:9}]}]}),/端点或时间/);
-});
 test('手绘分区保存原图裁切，部件坐标属于裁后内容；拒绝负裁区',async()=>{
   const {service,d,shot}=await fixture();
   const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,drawingContextRect:{x:0,y:0,w:.5,h:.5},drawingSourceRect:{x:.25,y:0,w:.25,h:1},drawingParts:[{id:'资料',polygon:[[0,0],[1,0],[1,1],[0,1]]}]}]});
@@ -72,20 +63,23 @@ test('角色图层按实际新成图校准裁区，重试复用已登记且已�
   }finally{await service.dispose();}
 });
 
-test('科普具体结构与生命周期字段完整保存，拒绝不受控的几何和动作',async()=>{
-  const {service,d,shot}=await fixture();
-  const parts=[{type:'coil' as const,x:0,y:0,z:0,radius:6,h:12,turns:5,keys:[{t:0,h:12},{t:3,h:4}]},{type:'globe' as const,x:20,y:10,z:8,radius:7,glow:.7},{type:'extrude' as const,x:0,y:0,z:0,h:3,points:[[0,0],[10,0],[10,10],[0,10]]}];
-  const link={from:0,to:1,start:2,end:5,mode:'flow' as const,speed:.5,points:[[0,0,0],[20,0,0],[20,10,8]]};
-  const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,scienceParts:parts,scienceLinks:[link]}]});
-  assert.deepEqual(next.shots[0]!.scienceParts,parts);assert.deepEqual(next.shots[0]!.scienceLinks,[link]);
-  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,scienceParts:[{...parts[0],turns:25}]}]}),/圈数/);
-  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,scienceParts:[{...parts[0],keys:[{t:0,svg:'run'} as any]}]}]}),/不支持字段/);
-});
-
 test('角色手绘强调和原生低增益动作音效可保存，非法音量与线条被拒绝',async()=>{
   const {service,d,shot}=await fixture();const layer={type:'line' as const,x:20,y:40,w:200,lineWidth:3,points:[[0,0],[200,0]],keys:[{t:0,progress:0},{t:2,progress:1}]};
   const sfx=[{kind:'paper' as const,time:2,gain:.06}];const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,characterLayers:[layer]}],sfx});
   assert.deepEqual(next.shots[0]!.characterLayers,[layer]);assert.deepEqual(next.sfx,sfx);
   await assert.rejects(service.update('test',d.id,{revision:next.revision,sfx:[{...sfx[0]!,gain:.31}]}),/音效参数/);
   await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,characterLayers:[{...layer,points:[[0,0],[Infinity,1]]}]}]}),/点位/);
+});
+
+test('手绘保存逐幕实际画布布局，拒绝侵入字幕区域',async()=>{
+  const {service,d,shot}=await fixture();const drawingFrame={x:.07,y:.18,w:.86,h:.53};
+  const next=await service.update('test',d.id,{revision:d.revision,shots:[{...shot,drawingFrame}]});
+  assert.deepEqual(next.shots[0]!.drawingFrame,drawingFrame);
+  await assert.rejects(service.update('test',d.id,{revision:next.revision,shots:[{...shot,drawingFrame:{x:0,y:.5,w:1,h:.5}}]}),/字幕区/);
+});
+
+test('已移除的原理科普不能再新建或切换为制作模板',async()=>{
+  const {service,d}=await fixture();
+  await assert.rejects(service.create('test',{title:'已取消',template:'science' as any}),/模板/);
+  await assert.rejects(service.update('test',d.id,{revision:d.revision,template:'science' as any}),/模板/);
 });

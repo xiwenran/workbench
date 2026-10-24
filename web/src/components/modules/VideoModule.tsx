@@ -8,7 +8,7 @@ import type {BootstrapState,WorkspaceDirectory} from '../../shared/contracts.js'
 import {videoConversationEntries} from '../../lib/video-conversation-display.js';
 export interface VideoConversationContext {bootstrap:BootstrapState|null;workspaceDirectories:WorkspaceDirectory[];skillConfigurationRevision:number;onSelectProject:(id:string)=>void;onResearch?:()=>void}
 
-const statusLabels: Record<VideoStatus, string> = { draft: '草稿', planned: '分镜已准备', making_images: '正在制作画面',making_audio:'正在制作配音', ready: '素材已准备', rendering: '正在合成', preview_ready: '短样可预览', approved: '短样已确认', complete: '视频已完成', failed: '本次未完成', unknown: '状态待核实' };
+const statusLabels: Record<VideoStatus, string> = { draft: '草稿', planned: '分镜已准备', making_images: '正在制作画面',making_audio:'正在制作配音', ready: '素材已准备', rendering: '正在合成', preview_ready: '短样可预览', approved: '短样已确认', complete: '已导出，待核查', failed: '本次未完成', unknown: '状态待核实' };
 const running = (video?: VideoDocument | null) => video?.jobs.some(job => job.state === 'running') ?? false;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -192,7 +192,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
                   <label className="video-upload">导入画面<input aria-label={`导入第 ${index + 1} 段画面`} type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled || unsaved} onChange={event => { importShotImage(event.target.files?.[0], shot.id); event.target.value = ''; }} /></label></div>
                 {video.assets.some(asset => asset.kind === 'image') && <WorkbenchSelect label={`第 ${index + 1} 段选择已有画面`} displayLabel="选择已有画面" value={shot.imageAssetId ?? ''} disabled={disabled || unsaved} options={video.assets.filter(asset => asset.kind === 'image').map((asset, imageIndex) => ({ value: asset.id, label: `图片 ${imageIndex + 1}${video.referenceAssetIds.includes(asset.id) ? '（参考图）' : ''}` }))} onChange={assetId => void mutate(() => videoApi.update(projectId, video.id, { revision: video.revision, shots: video.shots.map(item => item.id === shot.id ? { ...item, imageAssetId: assetId } : item) }))} />}
               </fieldset>
-              {video.template!=='characters'&&<div className="video-muted"><strong>画面结构</strong><p>{video.template==='science'?shot.scienceParts?.map(part=>part.label||(part.type==='box'?'模块':'节点')).join(' · '):shot.drawingParts?.map(part=>part.id).join(' · ')}</p><p>在右侧主创会话中描述要调整的部件或动作，再点击「按会话更新分镜」。</p></div>}
+              {video.template==='handdraw'&&<div className="video-muted"><strong>画面结构</strong><p>{shot.drawingParts?.map(part=>part.id).join(' · ')}</p><p>在右侧主创会话中描述要调整的部件或动作，再点击「按会话更新分镜」。</p></div>}
             </article>)}</div><button disabled={disabled || !unsaved} onClick={save}>保存分镜修改</button>
           </section>
           <section className="video-card"><h2>参考图、配音与字幕</h2><fieldset disabled={disabled || unsaved}>
@@ -204,7 +204,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
             <p className="video-muted">{video.audioAssetId ? '配音已导入。' : '请导入配音文件。'}{video.captions.length ? `已导入 ${video.captions.length} 条字幕。` : '可导入 SRT 字幕；合成前请检查旁白与音频是否一致。'}</p>
           </fieldset></section>
           <section className="video-card"><h2>先看短样，再制作整片</h2>
-            <div className="video-actions"><button disabled={disabled || unsaved || !video.shots.length || video.template!=='science'&&video.shots.some(shot => !shot.imageAssetId) || !video.audioAssetId} onClick={() => action('preview')}>制作短样</button><button disabled={disabled || unsaved || previewIndex < 0 || approved} onClick={() => action('approve')}>{approved ? '已确认当前短样' : '确认短样'}</button><button className="video-primary" disabled={disabled || unsaved || !approved} onClick={() => action('render')}>制作整片</button></div>
+            <div className="video-actions"><button disabled={disabled || unsaved || !video.shots.length || video.shots.some(shot => !shot.imageAssetId && !(video.template==='characters'&&shot.characterLayers?.length)) || !video.audioAssetId} onClick={() => action('preview')}>制作短样</button><button disabled={disabled || unsaved || previewIndex < 0 || approved} onClick={() => action('approve')}>{approved ? '已确认当前短样' : '确认短样'}</button><button className="video-primary" disabled={disabled || unsaved || !approved} onClick={() => action('render')}>制作整片</button></div>
             <p className="video-muted">修改文稿、画面或配音后，需要重新制作并确认短样。</p>
             {video.outputs.map((output, index) => <article className="video-output" key={`${output.createdAt}-${index}`}><div className="video-section-heading"><h3>{output.kind === 'preview' ? '短样' : '整片'}{output.revision !== video.revision ? '（修改前版本）' : ''}</h3><time>{new Date(output.createdAt).toLocaleString('zh-CN')}</time></div><video controls preload="metadata" src={videoApi.outputUrl(projectId, video.id, index, 'video')} poster={videoApi.outputUrl(projectId, video.id, index, 'cover')} /><div className="video-actions"><a download href={videoApi.outputUrl(projectId, video.id, index, 'video')}>下载视频</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'cover')}>下载封面</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'subtitles')}>下载字幕</a></div></article>)}
           </section>

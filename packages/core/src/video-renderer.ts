@@ -12,7 +12,7 @@ export interface VideoRenderInput {
   previewSeconds?: number;
   /** Trusted packaged runtime root containing scripts/video and vendor/video. */
   runtimeRoot?: string;
-  renderer?: 'autopilot' | 'handdraw' | 'anatomy';
+  renderer?: 'autopilot' | 'handdraw';
   /** Input digest of the approved preview, independent of preview duration. */
   expectedInputFingerprint?: string;
 }
@@ -37,7 +37,7 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
   if (input.previewSeconds !== undefined && (!Number.isFinite(input.previewSeconds) || input.previewSeconds <= 0 || input.previewSeconds > 600)) throw new Error('预览时长必须在 0 到 600 秒之间');
   const data = JSON.parse(await fs.readFile(manifest, 'utf8'));
   const resource = input.runtimeRoot ?? repository;
-  const style = { autopilot: 'B1', handdraw: 'HANDDRAW', anatomy: 'ANATOMY' }[input.renderer ?? 'autopilot'];
+  const style = { autopilot: 'B1', handdraw: 'HANDDRAW' }[input.renderer ?? 'autopilot'];
   if (data.version !== 1 || data.style !== style) throw new Error(`当前渲染器需要 version 1 / ${style} 清单`);
   const files: string[] = [data.voice?.path, data.font, data.captionFont, data.music?.path].filter(Boolean);
   for (const shot of data.shots ?? []) for (const layer of shot.layers ?? []) if (layer.type === 'image') files.push(layer.path);

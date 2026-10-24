@@ -172,22 +172,6 @@
           "sha256": "9c11d4e6368433ce27212a41d05c1d4bd4121e1cc761a688c6d756de60f2934f"
         }
       ]
-    },
-    {
-      "name": "anatomy",
-      "repository": "https://github.com/wheresryan22/anatomy",
-      "commit": "1482e8469b0a9e0d8cc18ea2740a01423d29ae80",
-      "license": "MIT",
-      "files": [
-        {
-          "path": "LICENSE",
-          "sha256": "87c078ab9d90a3044f359e6b563d4e6afea7aa060897cf4f21618687b3856796"
-        },
-        {
-          "path": "kit/iso-kit.mjs",
-          "sha256": "6d3ecc725d30c3b0346da309cf61dfa5a65017c23620bbd4093009d4fb104018"
-        }
-      ]
     }
   ],
   "runtime": {

@@ -114,7 +114,8 @@ for index, action in enumerate(actions):
         raise ValueError('Illustration cannot be compressed to fit the narration window')
     action = dict(action, start=start, end=start + metadata['seconds'], x=action['x'] + (action['w'] - metadata['width']) / 2,
                   y=action['y'] + (action['h'] - metadata['height']) / 2)
-    prepared.append((action, metadata, illustration_layers.load(assets, name)))
+    original = stroke_assets.prepare_artwork(source_path, int(action['w']), int(action['h']))['pixels']
+    prepared.append((action, metadata, illustration_layers.load(assets, name), Image.fromarray(original)))
 if not prepared:
     raise ValueError('No drawing actions in preview')
 paper = '#fdfcf7'
@@ -141,11 +142,14 @@ def frame(t):
     for action, context, x, y in contexts:
         if action['start'] <= t < action.get('sceneEnd',duration):
             image.alpha_composite(context,(x,y))
-    for action, metadata, layers in prepared:
+    for action, metadata, layers, original in prepared:
         if t < action['start'] or t >= action.get('sceneEnd', duration):
             continue
         progress = min(1., max(0., (t - action['start']) / (action['end'] - action['start'])))
-        image.alpha_composite(Image.fromarray(illustration_layers.compose(layers, progress)), (round(action['x']), round(action['y'])))
+        # Once all strokes and fills are complete, retain the original artwork's
+        # exact edges/colors instead of reconstruction noise in the layer cache.
+        artwork = original if progress >= 1 else Image.fromarray(illustration_layers.compose(layers, progress))
+        image.alpha_composite(artwork, (round(action['x']), round(action['y'])))
         if hand is not None and progress < 1:
             tip, lift = asset_tip(metadata, progress)
             tool = Image.new('RGBA', (width, height))
@@ -171,13 +175,24 @@ def frame(t):
             lines.append(line)
         if len(lines) > 2:
             raise ValueError('Caption exceeds two lines')
+        if len(lines) == 2:
+            text = cue['text']
+            candidates = []
+            for split in range(1, len(text)):
+                left, right = text[:split], text[split:]
+                widths = [draw.textlength(value, font=caption_font) for value in (left, right)]
+                if max(widths) <= width * .9 and right[0] not in '，。！？；：、）》」』】':
+                    cost = abs(widths[0] - widths[1]) + (0 if left[-1] in '，。！？；：、' else width * .35)
+                    candidates.append((cost, [left, right]))
+            if candidates:
+                lines = min(candidates, key=lambda item: item[0])[1]
         for i, text in enumerate(lines):
             draw.text((width / 2, height - 24 - (len(lines) - i - 1) * width / 25), text, font=caption_font, fill='#20242b', stroke_width=2, stroke_fill='white', anchor='mb')
     return image.convert('RGB')
 # Use the completed first scene, after the pen has left the illustration.
-first_action = min((action for action, _, _ in prepared), key=lambda action: action['start'])
+first_action = min((action for action, _, _, _ in prepared), key=lambda action: action['start'])
 first_scene_end = min(first_action.get('sceneEnd', duration), duration)
-scene_actions = [action for action, _, _ in prepared if action['start'] < first_scene_end]
+scene_actions = [action for action, _, _, _ in prepared if action['start'] < first_scene_end]
 cover_time = min(max(action['end'] for action in scene_actions) + .1, first_scene_end - 1 / fps)
 frame(max(0, cover_time)).save(output / 'cover.png')
 command = [os.environ.get('FFMPEG', 'ffmpeg'), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0', '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-pix_fmt', 'yuv420p', str(output / 'picture.mp4')]
@@ -192,4 +207,4 @@ except BaseException:
     encoder.terminate()
     encoder.wait()
     raise
-(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'timeCompression': m.get('time_compression', 1)} for a, m, _ in prepared]}, indent=2))
+(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'timeCompression': m.get('time_compression', 1)} for a, m, _, _ in prepared]}, indent=2))
