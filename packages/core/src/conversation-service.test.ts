@@ -2424,3 +2424,10 @@ test("Hy4适配器保留原生文字上下文，不依赖未穿透的additionalC
  const result=responsesToChat({model:'hy4-preview',input:[{role:'user',content:[{type:'input_text',text:'用户原文'},{type:'input_text',text:'host范围整理 intent-123'}]}],additionalContext:{marker:'unverified-only'}});
  assert.equal(result.messages[0].content[1].text,'host范围整理 intent-123');assert.equal(JSON.stringify(result).includes('unverified-only'),false);
 });
+
+test("明确创建请求的目标示例、引号名称和只读限制不抵消发起意图",()=>{
+ for(const raw of ["请新建一个会话，整理三个标题示例","请新建一个独立会话，名称为“入口验收”，只读检查","你帮我新开一个会话，不需要修改文件","请新建一个会话整理三个标题示例","请新建一个会话，汇总修改建议，不用写文件","请新建一个会话，只读分析引用内容","请新建一个会话，解释昨天失败的示例"]){assert.equal(naturalCollaborationAction(raw),"create",raw);}
+});
+test("否定或讨论发起动作、翻译历史与引用内容仍不建立意图",()=>{
+ for(const raw of ["请不要新建一个会话，整理三个标题示例","你帮我不要新开一个会话","你帮我不需要新建一个会话","请把这句话翻译成英文：新建一个会话","我昨天新建一个会话失败了","总结一下新建一个会话的好处","请写一段新建会话的示例","> 请新建一个会话","“请新建一个会话”","请解释移交主控","请考虑新建一个会话","要不要新开一个会话？","新建一个会话是否合适？","新建一个会话失败了","新建一个会话的方法","把主控不要交给新会话"]){assert.equal(naturalCollaborationAction(raw),null,raw);}
+});

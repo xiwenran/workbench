@@ -49,14 +49,22 @@ import type {
 export type NaturalCollaborationAction = "create" | "controller-handoff" | "executor-handoff";
 /** 保守识别本人直接请求；材料、讨论和否定没有发起身份。 */
 export function naturalCollaborationAction(raw: string): NaturalCollaborationAction | null {
-  if (!raw || raw.length > 24000 || /```|^\s*>|[「『“"]/.test(raw) || /不要|不能|不许|不得|禁止|别(?:再|去|新|开|建|移交)|不需要|不用|取消|是否|要不要|应不应该|考虑|讨论|建议|例如|示例|引用|原话|他说|她说|文档(?:写|说)|解释|介绍|如何|假设|假如|如果|以后|发生什么|什么意思/.test(raw)) return null;
-  // 先确认句首正在发起动作，再识别动作对象。文本加工和过去叙述不是当前请求。
-  const request = raw.trim().replace(/^(?:(?:请(?:你|帮我)?|麻烦(?:你)?|帮我|现在|直接|再|另|我想(?:请你)?|我要(?:你)?|可以(?:请你|帮我)?|能否(?:请你|帮我)?)[，,\s]*)*/, "");
-  const actions: NaturalCollaborationAction[] = [];
-  if (/^(?:(?:移交|交出|交接|转交|接管).{0,10}主控|(?:把)?(?:当前|这个)?(?:主控|主会话).{0,16}(?:交给|交到|移交).{0,10}(?:新会话|新聊天))/.test(request)) actions.push("controller-handoff");
-  if (/^(?:(?:把)?(?:这个|当前|本)?(?:执行任务|执行会话|任务|执行者).{0,20}(?:交给|交到|换到|接续).{0,10}(?:新会话|新聊天)|(?:交给|交到)新会话继续)/.test(request)) actions.push("executor-handoff");
-  if (/^(?:新建|新开|创建|另开|开一个|开个).{0,12}(?:独立(?:协作)?任务|会话|聊天)/.test(request)) actions.push("create");
-  return actions.length === 1 ? actions[0]! : null;
+  if (!raw || raw.length > 24000) return null;
+  // 只从句首的当下请求识别动作，后面的目标、名称和文件限制不参与否定判断。
+  const request = raw.trim().replace(/^(?:(?:请(?:你|帮我)?|麻烦(?:你)?|你帮我|帮我|现在|直接|再|另|我想(?:请你)?|我要(?:你)?|可以(?:请你|帮我)?|能否(?:请你|帮我)?)[，,\s]*)*/, "");
+  const matches: Array<[NaturalCollaborationAction, RegExpExecArray | null]> = [
+    ["controller-handoff", /^(?:(?:移交|交出|交接|转交|接管)[^，,。；;\n]{0,10}?主控|(?:把)?(?:当前|这个)?(?:主控|主会话)[^，,。；;\n]{0,16}?(?:交给|交到|移交)[^，,。；;\n]{0,10}?(?:新会话|新聊天))/.exec(request)],
+    ["executor-handoff", /^(?:(?:把)?(?:这个|当前|本)?(?:执行任务|执行会话|任务|执行者)[^，,。；;\n]{0,20}?(?:交给|交到|换到|接续)[^，,。；;\n]{0,10}?(?:新会话|新聊天)|(?:交给|交到)新会话继续)/.exec(request)],
+    ["create", /^(?:新建|新开|创建|另开|开一个|开个)[^，,。；;\n]{0,12}?(?:独立(?:协作)?任务|会话|聊天)/.exec(request)]
+  ];
+  const hits = matches.filter((entry): entry is [NaturalCollaborationAction, RegExpExecArray] => entry[1] !== null);
+  if (hits.length !== 1) return null;
+  const [action, match] = hits[0]!;
+  const actionClause = match[0].replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/g, "");
+  if (/(?:不要|不能|不许|不得|禁止|别|不需要|不用|取消)(?:再|去|继续)?(?:新建|新开|创建|移交|交给|交出|接续)/.test(actionClause)) return null;
+  const tail = request.slice(match[0].length).split(/[，,。；;\n]/, 1)[0]!.trim();
+  if (/^(?:是否|要不要|应不应该|如何|有什么|会发生什么|什么意思|有必要吗|合适吗|失败了|成功了|的(?:示例|建议|原理|方法|解释|含义))/.test(tail)) return null;
+  return action;
 }
 export function parseCollaborationSuggestion(text: string, intentId: string, action: NaturalCollaborationAction): Record<string, unknown> {
   const blocks = [...text.matchAll(/<workbench-collaboration>([\s\S]*?)<\/workbench-collaboration>/g)];
