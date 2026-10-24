@@ -259,6 +259,42 @@ test('工作台普通会话按真实身份执行，伪造身份不改变提醒�
   await save([{...link,preparation:{mode:'knowledgePreparation'}}]); assert.match((await run('计算')).stderr,/分工提醒/);
   await save([link]); const outside=await run('请计算合成输入。','','cross-project','*** Begin Patch\n*** Add File: /outside-tuyan-scope-proof.txt\n+synthetic\n*** End Patch','apply_patch'); assert.match(outside.stdout+outside.stderr,/跨项目[\s\S]*outside-tuyan-scope-proof/);
 });
+test("随包固定来源与显式解释器为新隔离用户登记完整20源和11检查", frozen, async () => {
+  const f = await fixture(), explicitPython = '/usr/bin/python3';
+  const manager = new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot,pythonPath:explicitPython,getClient:()=>f.client});
+  const selected = await manager.ensureDefault();
+  assert.equal(selected.enabled,true); assert.equal(selected.registeredChecks,11);
+  const directory=path.join(f.appData,'echo-hook-packages',selected.selectedSha256!);
+  const manifest=JSON.parse(await fs.readFile(path.join(directory,'manifest.json'),'utf8'));
+  const actualPython=await promisify(execFile)(explicitPython,['-I','-S','-B','-c','import sys;print(sys.executable)']);
+  assert.equal(manifest.pythonPath,await fs.realpath(actualPython.stdout.trim()));
+  assert.equal(manifest.engineVersion,'0.163.0');
+  assert.deepEqual(manifest.sources,ECHO_WORKFLOW_HOOK_SOURCES);
+  assert.equal(Object.keys(manifest.sources).length,20); assert.equal(Object.keys(manifest.files).length,42);
+  for(const[relative,expected]of Object.entries(ECHO_WORKFLOW_HOOK_SOURCES)) assert.equal(createHash('sha256').update(await fs.readFile(path.join(directory,'source',relative))).digest('hex'),expected);
+  const tree=JSON.parse(await fs.readFile(f.target,'utf8'));
+  assert.deepEqual(tree.extra,{keep:true}); assert.deepEqual(tree.hooks.PreToolUse[0],f.untouched);
+  assert.equal((await manager.configForNew(f.cwd)).binding!.sha256,selected.selectedSha256);
+});
+
+test("随包解释器缺失不回退系统Python，错误来源仍不能登记", frozen, async () => {
+  for(const pythonPath of [null,path.join(os.tmpdir(),'missing-echo-package-python')]){
+    const f=await fixture(),before=await fs.readFile(f.target,'utf8');
+    const manager=new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot,pythonPath,getClient:()=>f.client});
+    await assert.rejects(manager.ensureDefault(),/Python/);
+    await assert.rejects(manager.configForNew(f.cwd),/Python/);
+    assert.equal(await fs.readFile(f.target,'utf8'),before);
+    await assert.rejects(fs.stat(manager.settingsPath),{code:'ENOENT'});
+  }
+  const f=await fixture(),altered=path.join(f.root,'altered-source');
+  await fs.cp(sourceRoot!,altered,{recursive:true});
+  const target=path.join(altered,'scripts/shared/pretool-cross-project-check.sh');
+  await fs.chmod(target,0o600);await fs.appendFile(target,'\n# changed fixture\n');
+  const manager=new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot:altered,pythonPath:'/usr/bin/python3',getClient:()=>f.client});
+  await assert.rejects(manager.ensureDefault(),/固定来源版本变化/);
+  await assert.rejects(fs.stat(manager.settingsPath),{code:'ENOENT'});
+});
+
 test("默认准备完整工作流程检查，并发幂等及既有关闭状态保持", frozen, async () => {
   const f = await fixture();
   const results = await Promise.all([f.manager.ensureDefault(), f.manager.ensureDefault()]);

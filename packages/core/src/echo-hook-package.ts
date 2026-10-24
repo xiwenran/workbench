@@ -14,6 +14,8 @@ export interface EchoHookPackageClient {
 }
 export interface EchoHookPackageOptions {
   appDataDir: string; adapterSourcePath: string; sourceRoot?: string;
+  /** Trusted packaged interpreter; null explicitly marks unavailable resources. */
+  pythonPath?: string | null;
   platform?: NodeJS.Platform;
   getClient?: () => EchoHookPackageClient | Promise<EchoHookPackageClient>;
 }
@@ -254,7 +256,7 @@ export class EchoHookPackageManager {
   #initializationError: Error | null = null;
   #providerAdapter?: { selected: string; binding: EchoHookBinding };
   constructor(private options: EchoHookPackageOptions) {
-    for (const target of [options.appDataDir, options.adapterSourcePath, ...(options.sourceRoot ? [options.sourceRoot] : [])]) {
+    for (const target of [options.appDataDir, options.adapterSourcePath, ...(options.sourceRoot ? [options.sourceRoot] : []), ...(options.pythonPath ? [options.pythonPath] : [])]) {
       if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes("\0")) throw new EchoHookPackageError("必须使用规范绝对路径");
     }
     this.root = path.join(options.appDataDir, "echo-hook-packages");
@@ -337,7 +339,9 @@ export class EchoHookPackageManager {
   }
   async #dependencies(): Promise<string | undefined> {
     if ((this.options.platform ?? process.platform) !== "darwin") return "此平台的执行检查尚未验证，本期仅开放 macOS";
-    try { await promisify(execFile)("bash", ["--version"], { timeout: 3000 }); await promisify(execFile)("python3", ["--version"], { timeout: 3000 }); }
+    const python = this.options.pythonPath === undefined ? "python3" : this.options.pythonPath;
+    if (!python) return "随包 Python 运行资源不可用，请更新工作台";
+    try { await promisify(execFile)("bash", ["--version"], { timeout: 3000 }); await promisify(execFile)(python, ["-I", "-S", "-B", "--version"], { timeout: 3000 }); }
     catch { return "Bash 或 Python 不可用；不会安装全局依赖"; }
     return undefined;
   }
@@ -348,7 +352,9 @@ export class EchoHookPackageManager {
     await this.#client();
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
     const sourceRoot = this.options.sourceRoot ?? path.join(os.homedir(), "Echo");
-    const interpreter = await promisify(execFile)("python3", ["-I", "-S", "-B", "-c", "import sys;print(sys.executable)"], { timeout: 3000 });
+    const executable = this.options.pythonPath === undefined ? "python3" : this.options.pythonPath;
+    if (!executable) throw new EchoHookPackageError("随包 Python 运行资源不可用，请更新工作台");
+    const interpreter = await promisify(execFile)(executable, ["-I", "-S", "-B", "-c", "import sys;print(sys.executable)"], { timeout: 3000 });
     const pythonPath = await fs.realpath(interpreter.stdout.trim());
     await read(pythonPath);
     const bytes: Record<string, Buffer> = {

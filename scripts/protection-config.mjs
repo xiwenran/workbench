@@ -61,6 +61,43 @@ export function allowedVendorEntry(name) {
     && !name.endsWith(".d.ts") && !/^\.(?:env|echo|codex|agents)/.test(name);
 }
 
+/** Copy only the exact source identities already pinned by the core contract. */
+export async function copyEchoHookSources(sourceRoot, destination, expectedSources) {
+  if (!sourceRoot || !path.isAbsolute(sourceRoot) || path.resolve(sourceRoot) !== sourceRoot || await fs.realpath(sourceRoot) !== sourceRoot) throw new Error('Echo Hook 来源目录无效或含链接');
+  const expected = Object.keys(expectedSources).sort();
+  if (expected.length !== 20 || expected.some(name => path.posix.isAbsolute(name) || name.includes('\\') || name.includes('\0') || name.split('/').some(part => !part || part === '.' || part === '..') || !/^[a-f0-9]{64}$/.test(expectedSources[name]))) throw new Error('Echo Hook 固定来源清单无效');
+  const actual = [];
+  async function walk(directory, prefix = '') {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const relative = path.posix.join(prefix, entry.name), file = path.join(directory, entry.name);
+      if (entry.isSymbolicLink()) throw new Error('Echo Hook 来源拒绝符号链接');
+      if (entry.isDirectory()) await walk(file, relative);
+      else if (entry.isFile()) actual.push(relative);
+      else throw new Error('Echo Hook 来源须为普通文件');
+    }
+  }
+  await walk(sourceRoot);
+  if (JSON.stringify(actual.sort()) !== JSON.stringify(expected)) throw new Error('Echo Hook 来源必须为固定20文件，存在缺项或额外文件');
+  const bytes = new Map();
+  for (const relative of expected) {
+    const handle = await fs.open(path.join(sourceRoot, relative), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error('Echo Hook 来源须为普通文件');
+      const content = await handle.readFile();
+      if (createHash('sha256').update(content).digest('hex') !== expectedSources[relative]) throw new Error(`Echo Hook 固定来源摘要不匹配：${relative}`);
+      bytes.set(relative, content);
+    } finally { await handle.close(); }
+  }
+  if (!path.isAbsolute(destination) || path.resolve(destination) !== destination || await fs.realpath(path.dirname(destination)) !== path.dirname(destination)) throw new Error('Echo Hook 输出目录无效或含链接');
+  await fs.mkdir(destination, { mode: 0o700 });
+  for (const [relative, content] of bytes) {
+    const target = path.join(destination, relative);
+    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    await fs.writeFile(target, content, { flag: 'wx', mode: 0o400 });
+    if (createHash('sha256').update(await fs.readFile(target)).digest('hex') !== expectedSources[relative]) throw new Error('Echo Hook 来源复制后核对失败');
+  }
+}
+
 // 校验 Git 冻结输入，编译不读取当前工作树的业务源码。
 export async function verifyFrozenSource(repositoryRoot, mode) {
   if (!mode.sourceRoot || !mode.sourceCommit) throw new Error("保护构建须提供 --source-root 与 --source-commit 的 Git 冻结输入");

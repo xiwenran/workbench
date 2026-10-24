@@ -10,12 +10,13 @@ import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry, copyEchoHookSources } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = desktopBuildMode(repositoryRoot);
 const frozenSource = mode.protectedMode ? await verifyFrozenSource(repositoryRoot, mode) : null;
 const root = mode.protectedMode ? mode.sourceRoot : repositoryRoot;
+const { ECHO_WORKFLOW_HOOK_SOURCES } = await tsImport(path.join(root, 'packages/core/src/echo-hook-package.ts'), import.meta.url);
 const zhifaIntegration = await verifyZhifaIntegration(root);
 const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(root, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
 const codexPlatform = mode.platform;
@@ -89,6 +90,7 @@ const echoResourceRoot = path.join(resourceRoot, "echo");
 await fs.mkdir(echoResourceRoot, { recursive: true });
 await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
 if (codexPlatform === 'darwin') {
+  await copyEchoHookSources(path.join(root, 'resources/echo-hook-sources'), path.join(echoResourceRoot, 'hook-sources'), ECHO_WORKFLOW_HOOK_SOURCES);
   if (mode.protectedMode && !mode.echoRuntimeRoot) throw new Error('保护构建须提供 --echo-runtime-root 冻结 Echo 运行资源');
   const target = `${codexPlatform}-${codexArch}`;
   const source = mode.echoRuntimeRoot ?? path.join(repositoryRoot, '.tmp/echo-runtime-build/echo/runtime', target);

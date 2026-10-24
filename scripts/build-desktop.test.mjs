@@ -95,7 +95,7 @@ test("桌面静态Echo适配器仍与源码字节一致，平台运行包由独�
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
   const start = source.indexOf('const resourceRoot = mode.protectedMode ? mode.external');
-  const end = source.indexOf('await copyRuntimeDirectory(mode.protectedMode', start);
+  const end = source.indexOf('await prepareVideoRuntime(', start);
   assert.ok(start >= 0 && end > start);
   // 执行实际构建脚本的纯资源步骤，避免启动引擎准备、打包或下载。
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-build-"));
@@ -107,7 +107,7 @@ test("桌面静态Echo适配器仍与源码字节一致，平台运行包由独�
 });
 
 
-import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerInventory, workerCv2PythonSources, workerFrameworkPython, workerCodeResources, verifyZhifaIntegration, zhifaIntegrationPlugin } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, externalRuntimeRoots, allowedVendorEntry, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, workerInventory, workerCv2PythonSources, workerFrameworkPython, workerCodeResources, verifyZhifaIntegration, zhifaIntegrationPlugin, copyEchoHookSources } from "./protection-config.mjs";
 import JavaScriptObfuscator from "javascript-obfuscator";
 
 test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
@@ -312,6 +312,35 @@ test("OpenCV 固定数据拒绝额外业务源码、篡改及假发行版归属"
   manifest.toolchain.distributions["opencv-python-headless"].version = "0.0.0";
   await fs.writeFile(manifestPath, JSON.stringify(manifest));
   await assert.rejects(workerInventory(root), /来源发行版/);
+});
+
+test("Echo Hook 固定20文件实际复制，拒绝摘要变化和符号链接", async context => {
+  const source=process.env.ECHO_HOOK_TEST_SOURCE_ROOT;
+  if(!source){context.skip('需要显式注入已审只读源快照');return;}
+  const {tsImport}=await import('tsx/esm/api');
+  const {ECHO_WORKFLOW_HOOK_SOURCES}=await tsImport('../packages/core/src/echo-hook-package.ts',import.meta.url);
+  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'echo-hook-copy-'))),destination=path.join(root,'hook-sources');
+  const frozenRoot=path.join(root,'frozen-source');await fs.mkdir(path.join(frozenRoot,'resources'),{recursive:true});
+  await fs.cp(source,path.join(frozenRoot,'resources/echo-hook-sources'),{recursive:true});
+  const buildSource=await fs.readFile(new URL('./build-desktop.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(buildSource,/--echo-hook-source-root/);
+  const copyLine=buildSource.split('\n').find(line=>line.includes("await copyEchoHookSources(path.join(root, 'resources/echo-hook-sources')"));
+  assert.ok(copyLine);
+  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+  await new AsyncFunction('copyEchoHookSources','path','root','echoResourceRoot','ECHO_WORKFLOW_HOOK_SOURCES',copyLine)(copyEchoHookSources,path,frozenRoot,root,ECHO_WORKFLOW_HOOK_SOURCES);
+  for(const[relative,expected]of Object.entries(ECHO_WORKFLOW_HOOK_SOURCES))assert.equal(createHash('sha256').update(await fs.readFile(path.join(destination,relative))).digest('hex'),expected);
+  const changed=path.join(root,'changed');await fs.cp(source,changed,{recursive:true});
+  const changedFile=path.join(changed,'scripts/shared/pretool-cross-project-check.sh');
+  await fs.chmod(changedFile,0o600);await fs.appendFile(changedFile,'\n# changed\n');
+  await assert.rejects(copyEchoHookSources(changed,path.join(root,'bad-hash'),ECHO_WORKFLOW_HOOK_SOURCES),/摘要/);
+  const linked=path.join(root,'linked');await fs.symlink(source,linked);
+  await assert.rejects(copyEchoHookSources(linked,path.join(root,'bad-link'),ECHO_WORKFLOW_HOOK_SOURCES),/链接/);
+  const fileLink=path.join(root,'file-link');await fs.cp(source,fileLink,{recursive:true});
+  const relative='scripts/shared/pretool-cross-project-check.sh',saved=path.join(root,'saved.sh');
+  await fs.rename(path.join(fileLink,relative),saved);await fs.symlink(saved,path.join(fileLink,relative));
+  await assert.rejects(copyEchoHookSources(fileLink,path.join(root,'bad-file-link'),ECHO_WORKFLOW_HOOK_SOURCES),/链接/);
+  const extra=path.join(root,'extra');await fs.cp(source,extra,{recursive:true});await fs.writeFile(path.join(extra,'extra.sh'),'unknown');
+  await assert.rejects(copyEchoHookSources(extra,path.join(root,'bad-extra'),ECHO_WORKFLOW_HOOK_SOURCES),/20文件/);
 });
 
 test("保护融景构建保持唯一隔离根，拒绝相对冻结入口", () => {

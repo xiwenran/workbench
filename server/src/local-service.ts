@@ -114,20 +114,22 @@ export async function startLocalService(options: LocalServiceOptions) {
   let knowledgeIntake!: KnowledgeIntakeService;
   let runtimeAvailable = false;
   const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
-  const echoHooks = options.managedCodex ? new EchoHookPackageManager({
-    appDataDir: options.appDataDir,
-    adapterSourcePath: echoAdapterSourcePath(options.managedCodex.resourceRoot),
-    getClient: () => {
-      if (!runtimeAvailable || !client) throw new Error("内置 Codex 引擎不可用");
-      return client;
-    }
-  }) : undefined;
   let bundledEcho: EchoRuntimeBundle | undefined;
   let bundledEchoError: string | undefined;
   if (options.managedCodex) {
     try { bundledEcho = await resolveEchoRuntimeBundle(options.managedCodex.resourceRoot); }
     catch (cause) { bundledEchoError = cause instanceof Error ? cause.message : 'Echo 随包运行资源不可用'; }
   }
+  const echoHooks = options.managedCodex ? new EchoHookPackageManager({
+    appDataDir: options.appDataDir,
+    adapterSourcePath: echoAdapterSourcePath(options.managedCodex.resourceRoot),
+    sourceRoot: path.join(options.managedCodex.resourceRoot, "echo/hook-sources"),
+    pythonPath: bundledEcho?.pythonCandidates[0] ?? null,
+    getClient: () => {
+      if (!runtimeAvailable || !client) throw new Error("内置 Codex 引擎不可用");
+      return client;
+    }
+  }) : undefined;
   // 安装版缺少资源时保持对应能力不可用，不能悄悄借用本机个人 Echo 或 Python。
   const knowledgeSource = bundledEcho?.sourceRoot ?? (options.managedCodex ? path.join(options.appDataDir, 'unavailable-echo-runtime') : undefined);
   const knowledgePython = bundledEcho?.pythonCandidates ?? (options.managedCodex ? [] : undefined);
