@@ -6,6 +6,8 @@ import { projectContentApi, type ProjectContentItem } from "../lib/project-conte
 export interface KnowledgeSaveHandoff { requestId: string; projectId: string; contentId: string; createdAt: number; suggestedDirectory?: string; suggestedName?: string; directorySuggestion?: string; hostSyncRouteId?: string }
 export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { projectId: string; handoff?: KnowledgeSaveHandoff | null; onHandoffConsumed?: (requestId: string) => void }) {
   const [contents, setContents] = useState<ProjectContentItem[]>([]);
+  const [pipelineConstraint, setPipelineConstraint] = useState<{ targetPath: string; layer: string } | null>(null);
+  const [pipelineChecking, setPipelineChecking] = useState(false);
   const [contentId, setContentId] = useState("");
   const [directories, setDirectories] = useState<string[]>([]);
   const [directory, setDirectory] = useState("");
@@ -114,6 +116,17 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     }
     return () => { mounted.current = false; ++revision.current; };
   }, [projectId, handoff?.requestId ?? lastHandoffId.current]);
+  useEffect(() => {
+    let cancelled = false; setPipelineConstraint(null);
+    if (!projectId || !contentId) { setPipelineChecking(false); return; }
+    setPipelineChecking(true); setPreview(null); setSyncPreview(null);
+    void knowledgeApi.pipelineConstraint(projectId, contentId).then(value => {
+      if (cancelled) return;
+      setPipelineConstraint(value);
+      if (value) { setOperation('create_only'); const split = value.targetPath.lastIndexOf('/'); setDirectory(split < 0 ? '.' : value.targetPath.slice(0, split)); setName(value.targetPath.slice(split + 1)); setChildren([]); }
+    }).catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); }).finally(() => { if (!cancelled) setPipelineChecking(false); });
+    return () => { cancelled = true; };
+  }, [projectId, contentId]);
   const targetPath = operation !== "create_only" ? existingPath : directory === "." ? name : `${directory}/${name}`;
   const authorizedRoot = directories.filter((allowed) => allowed === "." || directory === allowed || directory.startsWith(allowed + "/"))
     .sort((a, b) => b.length - a.length)[0] ?? "";
@@ -123,10 +136,11 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     <h4>把项目草稿存为知识页</h4>
     <p>先在创作会话手动保存草稿，再选择保存位置，预览完整正文后确认这一篇。</p>
     <p className="muted">{operation === "sync" ? "本次只写入固定映射所指定的知识区，区外内容保持。来源规则、映射、稿件或知识页变化后需要重新预览。" : sectionMode ? "本次在已有知识页的选定章节末尾补充。原记录流程可能统一行尾格式，请核对完整原文、新增内容、最终正文与差异；原文变化后需要重新预览。" : operation === "replace_zone" ? "本次只更新选中页面已有的当前状态区，区外内容保持。原文变化后需要重新预览；页面缺少当前状态区时无法更新。" : operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。</p>
+    {pipelineConstraint && <p role="status">此管线稿件用于新建记录，允许目标：{pipelineConstraint.targetPath}。</p>}
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个工作台项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
-      <label className="field-label">保存方式<WorkbenchSelect label="知识页保存方式" value={operation} disabled={busy} onChange={(value) => { clear(); setOperation(value as typeof operation); setExistingPath(""); setAnchors([]); setAnchor(""); setRouteId(""); setSyncRoutes(null); if (value === "sync") void run(async id => { const routes = await knowledgeApi.syncRoutes(); if (current(id)) setSyncRoutes(routes); }); if (value === "standard") { setExistingPath("规范/内容系统总规范.md"); void run(id => readSections("规范/内容系统总规范.md", "standard", id)); } }} options={[{ value: "create_only", label: "新建一篇知识页" }, { value: "append", label: "追加到已有知识页" }, { value: "replace_zone", label: "更新当前状态区" }, { value: "pitfall", label: "记录项目踩坑" }, { value: "standard", label: "补充内容规范" }, { value: "sync", label: "同步规则对应的知识区" }]} /></label>
+      <label className="field-label">保存方式<WorkbenchSelect label="知识页保存方式" value={operation} disabled={busy || pipelineChecking || !!pipelineConstraint} onChange={(value) => { clear(); setOperation(value as typeof operation); setExistingPath(""); setAnchors([]); setAnchor(""); setRouteId(""); setSyncRoutes(null); if (value === "sync") void run(async id => { const routes = await knowledgeApi.syncRoutes(); if (current(id)) setSyncRoutes(routes); }); if (value === "standard") { setExistingPath("规范/内容系统总规范.md"); void run(id => readSections("规范/内容系统总规范.md", "standard", id)); } }} options={[{ value: "create_only", label: "新建一篇知识页" }, { value: "append", label: "追加到已有知识页" }, { value: "replace_zone", label: "更新当前状态区" }, { value: "pitfall", label: "记录项目踩坑" }, { value: "standard", label: "补充内容规范" }, { value: "sync", label: "同步规则对应的知识区" }]} /></label>
       <label className="field-label">项目草稿<WorkbenchSelect label="入库项目草稿" value={contentId} disabled={busy} onChange={(value) => { clear(); setContentId(value); }} options={[{ value: "", label: "选择已保存的文字草稿" }, ...contents.map(item => ({ value: item.id, label: item.title }))]} /></label>
       {!busy && !connectionNotice && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
       {operation === "sync" ? <>
@@ -139,14 +153,14 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
           if (current(id)) { setSyncPreview(value); setPreview(value); }
         })}>预览固定同步区</button>
       </> : <>
-      <label className="field-label">授权目录<WorkbenchSelect label="新页授权目录" value={authorizedRoot} disabled={busy} onChange={(value) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(value, id)); }} options={[{ value: "", label: "选择授权目录", disabled: true }, ...directories.map(entry => ({ value: entry, label: entry === "." ? "知识库根目录" : entry }))]} /></label>
+      <label className="field-label">授权目录<WorkbenchSelect label="新页授权目录" value={authorizedRoot} disabled={busy || pipelineChecking || !!pipelineConstraint} onChange={(value) => { clear(); setDirectory(""); setChildren([]); void run((id) => folder(value, id)); }} options={[{ value: "", label: "选择授权目录", disabled: true }, ...directories.map(entry => ({ value: entry, label: entry === "." ? "知识库根目录" : entry }))]} /></label>
       {directory && <div aria-label="新页现存父目录"><p>现存父目录：{directory === "." ? "知识库根目录" : directory}</p>
-        {canGoUp && <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run((id) => folder(parent, id)); }}>返回上级目录</button>}
-        {children.map((child) => <button className="ghost-button" key={child} disabled={busy} onClick={() => { clear(); void run((id) => folder(child, id)); }}>进入目录 {child.split("/").at(-1)}</button>)}
+        {canGoUp && !pipelineConstraint && <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run((id) => folder(parent, id)); }}>返回上级目录</button>}
+        {!pipelineConstraint && children.map((child) => <button className="ghost-button" key={child} disabled={busy} onClick={() => { clear(); void run((id) => folder(child, id)); }}>进入目录 {child.split("/").at(-1)}</button>)}
       </div>}
-      {operation === "standard" ? <p>固定目标：规范/内容系统总规范.md</p> : operation !== "create_only" ? <label className="field-label">已有知识页<WorkbenchSelect label="已有知识页" value={existingPath} disabled={busy} onChange={(value) => { clear(); setExistingPath(value); setAnchors([]); setAnchor(""); if (operation === "pitfall" && value) void run(id => readSections(value, "pitfall", id)); }} options={[{ value: "", label: "选择当前目录中的知识页" }, ...files.filter(entry => operation !== "pitfall" || /^项目\/[^/\\]+\/踩坑记录\.md$/.test(entry)).map(entry => ({ value: entry, label: entry.split("/").at(-1) ?? entry }))]} /></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
+      {operation === "standard" ? <p>固定目标：规范/内容系统总规范.md</p> : operation !== "create_only" ? <label className="field-label">已有知识页<WorkbenchSelect label="已有知识页" value={existingPath} disabled={busy} onChange={(value) => { clear(); setExistingPath(value); setAnchors([]); setAnchor(""); if (operation === "pitfall" && value) void run(id => readSections(value, "pitfall", id)); }} options={[{ value: "", label: "选择当前目录中的知识页" }, ...files.filter(entry => operation !== "pitfall" || /^项目\/[^/\\]+\/踩坑记录\.md$/.test(entry)).map(entry => ({ value: entry, label: entry.split("/").at(-1) ?? entry }))]} /></label> : <label className="field-label">新知识页文件名<input aria-label="新知识页文件名" value={name} disabled={busy || pipelineChecking || !!pipelineConstraint} placeholder="例如：整理后的知识.md" onChange={(event) => { clear(); setName(event.target.value); }} /></label>}
       {sectionMode && <label className="field-label">目标章节<WorkbenchSelect label="目标章节" value={anchor} disabled={busy} onChange={value => { clear(); setAnchor(value); }} options={[{ value: "", label: "选择目标页已有的唯一章节" }, ...anchors.map(value => ({ value, label: value }))]} /></label>}
-      <button className="ghost-button" disabled={busy || !contentId || !directory || (sectionMode && !anchor) || (operation !== "create_only" ? !existingPath : !name.endsWith(".md") || /[/\\]/.test(name))} onClick={() => void run(async (id) => {
+      <button className="ghost-button" disabled={busy || pipelineChecking || !contentId || !directory || (sectionMode && !anchor) || (operation !== "create_only" ? !existingPath : !name.endsWith(".md") || /[/\\]/.test(name))} onClick={() => void run(async (id) => {
         clearMoc();
         setPreview(null); setResult(null);
         const value = await knowledgeApi.previewSave(sectionMode ? { projectId, contentId, targetPath, operation: "section_append", captureType: operation as "pitfall" | "standard", anchor } : { projectId, contentId, targetPath, operation: operation as "create_only" | "append" | "replace_zone" });

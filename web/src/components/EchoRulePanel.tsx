@@ -3,6 +3,7 @@ import { echoApi } from "../lib/echo-api.js";
 
 /** 只显示需要处理的异常；规则绑定和操作检查仍由现有后台管理。 */
 export function EchoRulePanel() {
+  const [sourceLabel, setSourceLabel] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -16,6 +17,7 @@ export function EchoRulePanel() {
     let active = true;
     void Promise.all([echoApi.status(), echoApi.hookStatus(), echoApi.checkSource().catch(() => null), echoApi.checkHookSource().catch(() => null)]).then(([rules, hooks, source, hookSource]) => {
       if (!active) return;
+      setSourceLabel(source ? source.sourcePath.startsWith("echo-workflow:") ? "随包默认规则" : "已连接来源" : "");
       setUpdateAvailable(source?.changed ?? false);
       setHookUpdateAvailable(hookSource?.changed ?? false);
       setSourceCheckError(source === null);
@@ -26,6 +28,7 @@ export function EchoRulePanel() {
     return () => { active = false; };
   }, []);
   return <section className="settings-service-card" aria-label="任务规则状态"><h4>任务规则</h4><p>创作约定与操作检查由工作台加载。规则更新只用于之后新建的会话。</p>{loading ? <p role="status">正在检查…</p> : <>
+    {sourceLabel && <p>更新来源：{sourceLabel}。</p>}
     {message && <p role="alert">{message}</p>}
     {sourceCheckError && <p role="alert">暂无法检查 Echo 规则更新，已保存版本仍可供新会话使用。</p>}
     {hookSourceCheckError && <p role="alert">暂无法检查操作检查更新，已保存版本保持不变。</p>}

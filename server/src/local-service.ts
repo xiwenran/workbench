@@ -1,3 +1,8 @@
+import { KnowledgeRadarService } from "../../packages/core/src/knowledge-radar-service.js";
+import { KnowledgeRelationsService } from "../../packages/core/src/knowledge-relations-service.js";
+import { EchoPipelineReviewService } from "../../packages/core/src/echo-pipeline-review.js";
+import { AuxWorkerService } from "../../packages/core/src/aux-worker-service.js";
+import { KnowledgeAttachmentService } from '../../packages/core/src/knowledge-attachments.js';
 import { WorkBuddyService } from "../../packages/core/src/workbuddy-service.js";
 import { bodyLimit } from "hono/body-limit";
 import { XiaohongshuProductWorkspaceService, ProductWorkspaceError } from "../../packages/core/src/xiaohongshu-product-workspace.js";
@@ -21,6 +26,7 @@ import { createClaudeCliProvider } from "../../packages/core/src/claude-cli-prov
 import { createCodexCliProvider } from "../../packages/core/src/codex-cli-provider.js";
 import { decryptApiKey } from "./secret-store.js";
 import { createBootstrapRouter } from "./routes/bootstrap.js";
+import { ProjectInitializer } from "../../packages/core/src/project-initializer.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createSkillsRouter } from "./routes/skills.js";
 import { createSystemRouter } from "./routes/system.js";
@@ -33,6 +39,10 @@ import { resolveBundledCodexRuntime } from "../../packages/core/src/codex-runtim
 import { CodexNativeWorkflow } from "../../packages/core/src/codex-native-workflow.js";
 import { createCodexAccountRouter } from "./routes/codex-account.js";
 import { localBrowserEntry, localSessionGuard } from "./local-session.js";
+import { EchoContentPipeline } from "../../packages/core/src/echo-content-pipeline.js";
+import { EchoWorkflowResources } from "../../packages/core/src/echo-workflow-resources.js";
+import { EchoTaskRuleDiscovery } from "../../packages/core/src/echo-task-rule-discovery.js";
+import { KnowledgeInitializer } from "../../packages/core/src/knowledge-initializer.js";
 import { EchoRulePackageManager } from "../../packages/core/src/echo-rule-package.js";
 import { EchoHookPackageManager } from "../../packages/core/src/echo-hook-package.js";
 import { createEchoRouter } from "./routes/echo.js";
@@ -41,6 +51,7 @@ import { resolveEchoRuntimeBundle, type EchoRuntimeBundle } from "../../packages
 import { KnowledgeLintService, runLintPython } from "../../packages/core/src/knowledge-lint-service.js";
 import { KnowledgeReaderStore } from '../../packages/core/src/knowledge-reader-store.js';
 import { KnowledgeCompositeSaveService } from '../../packages/core/src/knowledge-composite-save.js';
+import { SkillOwnershipAuditor } from '../../packages/core/src/skill-ownership-audit.js';
 import { EchoMaintenanceSource } from '../../packages/core/src/echo-maintenance-source.js';
 import { KnowledgePageEditor } from '../../packages/core/src/knowledge-page-editor.js';
 import { EchoSyncAuditService } from "../../packages/core/src/echo-sync-audit.js";
@@ -57,8 +68,10 @@ import { KnowledgeIngestService, KnowledgeIngestError } from "../../packages/cor
 import { KnowledgeIntakeService, KnowledgeIntakeError } from "../../packages/core/src/knowledge-intake-service.js";
 import { KnowledgeWorkflowRules } from "../../packages/core/src/knowledge-workflow-rules.js";
 import { createKnowledgeRouter } from "./routes/knowledge.js";
+import { ProjectBackupService } from "../../packages/core/src/project-backup-service.js";
 import { GitHubRepositoryService } from "../../packages/core/src/github-repository-service.js";
 import { createGitHubRouter } from "./routes/github.js";
+import { LarkDocumentService } from "../../packages/core/src/lark-document-service.js";
 import { LarkConnectionService } from "../../packages/core/src/lark-connection-service.js";
 import { createLarkRouter } from "./routes/lark.js";
 import { WechatService } from "../../packages/core/src/wechat-service.js";
@@ -103,6 +116,7 @@ export function echoAdapterSourcePath(resourceRoot?: string): string {
 /** 创建独立本地服务；导入本模块不会启动监听或打开浏览器。 */
 export async function startLocalService(options: LocalServiceOptions) {
   const authorization = { port: options.port ?? 3722, sessionToken: options.sessionToken ?? randomBytes(32).toString("hex") };
+  const auxWorkers = new AuxWorkerService(options.appDataDir);
   const integrationStore = new SettingsStore({ appDataDir: options.appDataDir });
   const credentials = createIntegrationRuntimeCredentials(integrationStore, options.integrationVault);
   let client: CodexConversationClient | undefined;
@@ -115,7 +129,9 @@ export async function startLocalService(options: LocalServiceOptions) {
   let knowledgeIngest!: KnowledgeIngestService;
   let knowledgeIntake!: KnowledgeIntakeService;
   let runtimeAvailable = false;
-  const echoRulePackages = new EchoRulePackageManager(options.appDataDir);
+  // 安装模式仅消费发行镜像；显式开发模式才沿用本机来源。
+  const workflowResources = options.managedCodex ? new EchoWorkflowResources(path.join(options.managedCodex.resourceRoot, "echo/workflow-sources")) : undefined;
+  const knowledgeInitializer = new KnowledgeInitializer(undefined, workflowResources);
   let bundledEcho: EchoRuntimeBundle | undefined;
   let bundledEchoError: string | undefined;
   if (options.managedCodex) {
@@ -136,19 +152,27 @@ export async function startLocalService(options: LocalServiceOptions) {
   const knowledgeSource = bundledEcho?.sourceRoot ?? (options.managedCodex ? path.join(options.appDataDir, 'unavailable-echo-runtime') : undefined);
   const knowledgePython = bundledEcho?.pythonCandidates ?? (options.managedCodex ? [] : undefined);
   const assertKnowledgeResources = async () => { if (options.managedCodex && !bundledEcho) throw new KnowledgeLibraryError('知识库运行资源不可用，请更新工作台', 'ECHO_RUNTIME_UNAVAILABLE', 500); };
+  const echoTaskRuleDiscovery = workflowResources ? new EchoTaskRuleDiscovery(workflowResources, bundledEcho?.pythonCandidates[0] ?? null, assertKnowledgeResources) : undefined;
   const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
+  const echoContentPipeline = options.managedCodex ? new EchoContentPipeline(path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), bundledEcho?.pythonCandidates[0] ?? null, knowledgeLibrary, assertKnowledgeResources, path.join(options.appDataDir, "knowledge-library.json")) : undefined;
   const knowledgeReaderState = new KnowledgeReaderStore(knowledgeLibrary, options.appDataDir);
+  const knowledgeRelations = options.managedCodex && bundledEcho ? new KnowledgeRelationsService(knowledgeLibrary, knowledgeReaderState, options.appDataDir, path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), bundledEcho.pythonCandidates[0] ?? null, assertKnowledgeResources) : undefined;
   const knowledgePageEditor = bundledEcho ? new KnowledgePageEditor(knowledgeLibrary, knowledgeReaderState, options.appDataDir, bundledEcho.pythonCandidates[0], assertKnowledgeResources) : undefined;
-  const knowledgeMaintenance = new EchoMaintenanceSource(options.appDataDir);
+  const knowledgeMaintenance = new EchoMaintenanceSource(options.appDataDir, undefined, { python: bundledEcho?.pythonCandidates[0] ?? null, assertRuntime: assertKnowledgeResources, runtimeSourceRoot: bundledEcho?.sourceRoot });
+  const echoRulePackages = new EchoRulePackageManager(options.appDataDir, undefined, workflowResources, () => knowledgeMaintenance.configuredRoot());
+  const skillOwnershipAuditor = new SkillOwnershipAuditor(() => knowledgeMaintenance.root(), bundledEcho?.pythonCandidates[0] ?? null, assertKnowledgeResources);
   const knowledgeComposite = knowledgePageEditor ? new KnowledgeCompositeSaveService(knowledgeLibrary, knowledgeReaderState, knowledgePageEditor, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), options.appDataDir) : undefined;
+  const knowledgeAttachments = knowledgePageEditor ? new KnowledgeAttachmentService(knowledgeLibrary, knowledgeReaderState, knowledgePageEditor, id => svc.getProject(id), bundledEcho!.pythonCandidates[0]!, options.appDataDir) : undefined;
   const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir, knowledgeSource, knowledgePython, assertKnowledgeResources, () => knowledgeMaintenance.root());
-  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), assertKnowledgeResources);
+  const pipelineReview = new EchoPipelineReviewService(options.appDataDir, knowledgeLibrary, knowledgeReaderState, source => { if (!conversations) throw new Error("会话服务不可用"); return conversations.resolvePipelineReview(source); });
+  const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), assertKnowledgeResources, input => pipelineReview.assertSaveTarget(input.projectId, input.contentId, input.targetPath, input.operation));
   const knowledgeLint = options.managedCodex ? new KnowledgeLintService(knowledgeLibrary, { sourceDirectory: path.join(knowledgeSource!, 'scripts/obsidian_lint'), runner: payload => runLintPython(payload, knowledgePython), assertResources: assertKnowledgeResources }) : undefined;
   const knowledgeSync = new EchoSyncWriteService(knowledgeLibrary, knowledgeSaver, knowledgeCurrentReader, knowledgeSource, undefined, knowledgeMaintenance);
   const knowledgePublication = new KnowledgePublicationService(knowledgeLibrary, options.appDataDir);
   const knowledgeProfile = new KnowledgeProfileService(knowledgeLibrary, options.appDataDir);
-  const knowledgeWorkflowRules = new KnowledgeWorkflowRules();
+  const knowledgeWorkflowRules = new KnowledgeWorkflowRules(undefined, undefined, workflowResources);
   const larkConnection = new LarkConnectionService(options.appDataDir);
+  const larkDocuments = new LarkDocumentService(options.appDataDir, larkConnection, {python:bundledEcho?.pythonCandidates[0]??null});
   if (options.managedCodex) {
     try {
       if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
@@ -265,9 +289,15 @@ export async function startLocalService(options: LocalServiceOptions) {
     const [projects, directories] = await Promise.all([svc.listProjects(), conversations.listDirectories()]);
     return [
       ...projects.map((project) => ({ id: `content:${project.id}`, name: project.name, path: project.path, kind: "content" as const })),
-      ...directories.filter((directory) => directory.status === "available").map((directory) => ({ id: `directory:${directory.cwd}`, name: directory.name, path: directory.cwd, kind: "directory" as const }))
+      ...directories.map((directory) => ({ id: `directory:${directory.cwd}`, name: directory.name, path: directory.cwd, kind: "directory" as const }))
     ];
   } });
+  const projectBackups = new ProjectBackupService(options.appDataDir, {
+    repositories: githubRepositories,
+    restoreRoot: async () => (await svc.loadSettings()).projectRoot || options.projectsRoot,
+    protectedRoots: async () => (await knowledgeLibrary.libraries()).libraries.map(library => library.root),
+    registerRestored: directory => conversations.registerDirectory(directory)
+  });
   conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
     researchWorkspace: { execute: async (cwd, operation, args) => {
       const canonical = await fs.realpath(cwd);
@@ -294,14 +324,16 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (!projectId) throw new ProductWorkspaceError("请先将当前会话目录加入工作台项目。");
       return productWorkspace.execute(projectId, operation, args);
     } },
-    syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks,
+    auxWorkerInput: (threadId, turnId, text) => auxWorkers.recordUserInput(threadId, turnId, text),
+    skillOwnershipAudit: skills => skillOwnershipAuditor.audit(skills),
+    pipelineReviewExecutor: echoContentPipeline, echoContentPipeline, echoTaskRuleDiscovery, syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, larkDocuments, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks,
     getDefaultProvider: () => aiProviders?.defaultProvider() ?? Promise.resolve('openai'),
     providerConfig: provider => aiProviders?.config(provider) ?? Promise.resolve({}),
     getExecutionConfig: async (override, provider = 'openai') => {
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return aiProviders ? aiProviders.execution(override, provider) : account.getExecutionConfig(override);
     }
-  } : { echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection });
+  } : { auxWorkerInput: (threadId, turnId, text) => auxWorkers.recordUserInput(threadId, turnId, text), echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, larkDocuments });
   if (options.managedCodex && runtimeAvailable) {
     const defaults = await Promise.allSettled([echoRulePackages.ensureDefault(), echoHooks!.ensureDefault()]);
     for (const result of defaults) if (result.status === "rejected") console.error("工作台默认任务规则准备失败：", result.reason instanceof Error ? result.reason.message : String(result.reason));
@@ -337,8 +369,10 @@ export async function startLocalService(options: LocalServiceOptions) {
       } });
     },
     readFinalMessage: (input) => conversations.readIntakeFinalMessage(input)
-  });
+  }, Date.now, undefined, url => larkDocuments.read(url));
 
+
+  const knowledgeRadar = new KnowledgeRadarService(knowledgeLibrary, options.appDataDir, knowledgeIntake);
 
   // ── Hono App ──────────────────────────────────────────────────────────
   const videoResources = options.managedCodex?.resourceRoot ?? options.applicationRoot;
@@ -397,7 +431,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createIntegrationSettingsRouter(integrationSettings, authorization));
   api.use("/rongjing/*", localSessionGuard(authorization));
   api.use("/projects/:projectId/rongjing/*", localSessionGuard(authorization));
-  api.route("/", createProjectsRouter(svc));
+  api.route("/", createProjectsRouter(svc, new ProjectInitializer({ getProject: id => svc.getProject(id), appDataDir: options.appDataDir })));
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
@@ -415,12 +449,12 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route('/', createVideosRouter(videos, authorization));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
-  api.route("/", createConversationsRouter(conversations, svc, authorization));
+  api.route("/", createConversationsRouter(conversations, svc, { ...authorization, auxWorkers }));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { available: !!bundledEcho, version: bundledEcho?.version ?? null, capabilities: bundledEcho?.capabilities ?? [], ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, undefined, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, knowledgeInitializer, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance, knowledgeAttachments, pipelineReview, knowledgeRelations, knowledgeRadar));
   api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));
-  api.route("/", createGitHubRouter(githubRepositories, authorization));
-  api.route("/", createLarkRouter(larkConnection, authorization));
+  api.route("/", createGitHubRouter(githubRepositories, authorization, projectBackups));
+  api.route("/", createLarkRouter(larkConnection, authorization, larkDocuments));
   api.route("/", createWechatRouter(wechat, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
   api.route('/', createAiProvidersRouter(aiProviders, authorization));
@@ -484,10 +518,13 @@ export async function startLocalService(options: LocalServiceOptions) {
       server.once("error", reject);
     });
   } catch (error) {
+    auxWorkers.dispose();
+    knowledgeRadar.dispose();
     operationsFeedback.dispose();
     research.dispose(); researchEnvironment.dispose();
     wechat.dispose();
     await zhifaIntegration.dispose();
+    await projectBackups.dispose();
     await githubRepositories.dispose();
     await larkConnection.dispose();
     await videos.dispose();
@@ -516,7 +553,9 @@ export async function startLocalService(options: LocalServiceOptions) {
     stop(): Promise<void> {
       return stopping ??= (async () => {
         accepting = false;
-        operationsFeedback.dispose();
+        auxWorkers.dispose();
+        knowledgeRadar.dispose();
+    operationsFeedback.dispose();
         research.dispose(); researchEnvironment.dispose();
         wechat.dispose();
         await zhifaIntegration.dispose();
@@ -526,6 +565,7 @@ export async function startLocalService(options: LocalServiceOptions) {
         });
         await videos.dispose();
         await nativeWorkflow?.dispose();
+        await projectBackups.dispose();
         await githubRepositories.dispose();
         await larkConnection.dispose();
         account?.dispose();

@@ -29,6 +29,21 @@ export function EchoMaintenanceSourcePanel({ api, onProjectHandoff }: {
     <div className="settings-service-actions"><button className="ghost-button" disabled={busy || !root.trim()} onClick={() => void run(async () => { const value = await api.setRoot({ root: root.trim() }); clear(); setStatus(value); })}>连接来源项目</button>
       {status?.configured && <button className="ghost-button" disabled={busy} onClick={() => void run(async () => { setStatus(await api.disconnect()); clear(); setRoot(''); })}>断开来源</button>}</div>
     {status && <p role="status">{status.root && <>已连接：{status.root}。 </>}{status.reason}</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    <div aria-label="知识记录类型核对"><h4>知识记录类型核对</h4>
+      <button className="ghost-button" disabled={busy} onClick={() => void run(async () => { setStatus(await api.status()); })}>核对知识记录类型</button>
+      <p role="status">{status?.captureTypes?.reason ?? '尚未读取类型核对结果。'}</p>
+      {status?.captureTypes && <><ul>{status.captureTypes.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+        {status.captureTypes.runtimeDifferences.length > 0 && <p>当前运行版本与来源不同：{status.captureTypes.runtimeDifferences.join('、')}</p>}
+        <details><summary>来源版本与修正文稿</summary><pre>{JSON.stringify(status.captureTypes.sourceSha256, null, 2)}</pre>
+          {status.captureTypes.documentationCandidate && <pre>{JSON.stringify(status.captureTypes.documentationCandidate.patch, null, 2)}</pre>}</details>
+        {status.captureTypes.handoffPrompt && status.captureTypes.root && <button className="ghost-button" disabled={busy || root.trim() !== status.root} onClick={() => void run(async () => {
+          const fresh = await api.status(); setStatus(fresh);
+          if (!fresh.captureTypes?.handoffPrompt || !fresh.captureTypes.root) throw new Error('来源已变化，请重新核对类型');
+          await onProjectHandoff({ root: fresh.captureTypes.root, prompt: fresh.captureTypes.handoffPrompt, planId: 'capture-types-' + Object.values(fresh.captureTypes.sourceSha256).join('-') });
+          setNotice('类型维护建议已放入已有来源项目会话，请审阅后发送。');
+        })}>在已有来源项目会话中审阅类型差异</button>}
+      </>}
+    </div>
     {status?.configured && <>
       <WorkbenchSelect label="规则来源文件" value={file} disabled={busy} options={[{ value: 'config/AGENTS.md', label: 'Codex 规则' }, { value: 'config/CLAUDE.md', label: 'Claude 规则' }]} onChange={value => { clear(); setFile(value as MaintenanceSourceFile); }} />
       <button className="ghost-button" disabled={busy || root.trim() !== status.root} onClick={() => void run(async () => { const value = await api.context({ sourceFile: file }); clear(); setContext(value); setContent(value.content); })}>读取来源当前版本</button>

@@ -80,6 +80,20 @@ export class KnowledgeReaderStore {
       return { document: { path: c.snapshot.path, name: path.basename(c.snapshot.path), content: c.snapshot.content, sha256: c.sha256 }, state: c.state, libraryRoot: c.connection.root, connectionId: c.connection.id, authorizationRevision: c.connection.authorizationRevision, scopeKey: knowledgeConnectionScope(c.connection) };
     });
   }
+  /** 宿主只写应用草稿，原文保存仍由页面预览、本人确认和 PageEditor 负责。 */
+  stagePipelineDraft(document: string, expectedSourceSha256: string, content: string, scope: { id?: string; authorizationRevision?: string; activationNonce?: string }) {
+    return this.exclusive(async () => {
+      const c = await this.context(document);
+      if (c.connection.id !== scope.id || c.connection.authorizationRevision !== scope.authorizationRevision || c.connection.activationNonce !== scope.activationNonce) return fail('原管线知识库已切换，请重新预览', 'READER_CONTEXT_CHANGED');
+      if (c.sha256 !== expectedSourceSha256 || !content.trim() || Buffer.byteLength(content) > 1024 * 1024) return fail('选题原文已变化或草稿无效', 'READER_REVISION_CHANGED');
+      if (c.state.draft) return fail('此页已有工作台草稿，请先处理现有草稿', 'READER_DRAFT_EXISTS');
+      c.state.draft = { content, baseSha256: c.sha256, updatedAt: new Date().toISOString(), version: randomUUID() };
+      c.state.revision++;
+      await this.library.assertConnection(c.connection);
+      await this.writeJson(`${c.state.documentId}.json`, c.state);
+      return c.state;
+    });
+  }
   clearSavedDraft(document: string, documentId: string, libraryId: string, expectedDraftFingerprint: string, savedSha256: string) {
     return this.exclusive(async () => {
       const c = await this.context(document);

@@ -15,6 +15,7 @@
  *   SSE 留作 P2 可选升级路径，个人自用轮询足够。
  */
 
+import type { ProjectInitializationPreview, ProjectInitializationReceipt } from "@core/project-initializer.js";
 import type { AppSettings, ProjectRecord } from "@core/types.js";
 import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
 import type { ZhifaBackup, ZhifaBackupPreview } from "@core/zhifa-backup.js";
@@ -90,6 +91,10 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  previewProjectInitialization: (projectId: string) => api<ProjectInitializationPreview>("POST", `/api/projects/${encodeURIComponent(projectId)}/initialization/preview`),
+  confirmProjectInitialization: (projectId: string, previewId: string) => api<ProjectInitializationReceipt>("POST", `/api/projects/${encodeURIComponent(projectId)}/initialization/confirm`, { previewId, confirm: true }),
+  getProjectInitializationReceipt: (projectId: string) => api<ProjectInitializationReceipt | null>("GET", `/api/projects/${encodeURIComponent(projectId)}/initialization/receipt`),
+
   exportZhifaBackup: (projectId: string) => api<ZhifaBackup>("POST", "/api/zhifa/backups/export", { projectId }),
   previewZhifaBackup: (projectId: string, backup: unknown) => api<ZhifaBackupPreview>("POST", "/api/zhifa/backups/preview", { projectId, backup }),
   restoreZhifaBackup: (projectId: string, previewId: string) => api<{ restored: boolean; recoveryPath: string; requiresAuthorization: boolean }>("POST", "/api/zhifa/backups/restore", { projectId, previewId, confirm: true, otherInstancesClosed: true }),

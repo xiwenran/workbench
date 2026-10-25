@@ -1,5 +1,7 @@
 /** 工作台只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  /** 副作用执行前落盘；仅在拿到已知结果并保存后解除。 */
+  researchUnresolvedOperations?: import("./research-chat-authorization.js").ResearchUnresolvedOperation[];
   collaborationIntents?: CollaborationIntentRecord[];
   collaborationDisplay?: Array<{turnId:string;userText:string}>;
   provider?: import('./ai-provider-types.js').AiProviderId;
@@ -150,7 +152,24 @@ export interface NativeSkill {
   }> };
 }
 
+export interface SkillOwnershipAudit {
+  currentEnd: "codex";
+  sourceFile: string;
+  state: "checked" | "not_connected" | "missing" | "unavailable";
+  reason: string;
+  sha256?: string;
+  fileIdentity?: string;
+  candidates: Array<{
+    name: string;
+    state: "supported" | "other_end" | "undeclared" | "not_discovered" | "source_conflict" | "duplicate_source" | "unverified";
+    declaredEnds?: string[];
+    sources: Array<{ path: string; enabled?: boolean; identity: "checked" | "unchecked" }>;
+    reason: string;
+  }>;
+}
+
 export interface NativeSkillsResult {
+  ownershipAudit?: SkillOwnershipAudit;
   cwd: string;
   configWritable?: boolean;
   skills: NativeSkill[];
@@ -225,7 +244,6 @@ export interface ConversationTurnInput {
   /** 仅直接发送的输入框原文，参考与自动提示不填。 */
   composerText?: string;
   productTemplateId?: string;
-  researchActionApproval?: true;
   skillPaths?: Array<{ name: string; path: string }>;
   model?: string;
   effort?: string;
@@ -285,7 +303,8 @@ export interface CollaborationPreview {
   source: { kind: "ui-confirmation"; message?: CollaborationSourceMessage }; consumedBy?: string;
 }
 export interface CollaborationTask {
-  history?: Array<{ generation: number; executorThreadId?: string; currentTurnId?: string; result?: string; evidenceRefs: string[]; reviewState: CollaborationTask["reviewState"]; reviewedAt?: string }>;
+  evidenceAudit?: import("./execution-evidence-audit.js").ExecutionEvidenceAudit;
+  history?: Array<{ evidenceAudit?: import("./execution-evidence-audit.js").ExecutionEvidenceAudit; generation: number; executorThreadId?: string; currentTurnId?: string; result?: string; evidenceRefs: string[]; reviewState: CollaborationTask["reviewState"]; reviewedAt?: string }>;
   handoff?: { previewId: string; operationId: string; state: "starting" | "unknown" | "completed" | "failed"; candidateThreadId?: string; candidateTurnId?: string; execution?: CollaborationTask["execution"] };
   kind: "independent"; taskId: string; revision: number; controllerThreadId: string; executorThreadId?: string;
   creationOperationId?: string;

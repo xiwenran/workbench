@@ -22,3 +22,7 @@ test('相对引用保留库内层级，拒绝越界、绝对路径及外部schem
   assert.equal(knowledgeRelativePath('项目/a.md', '../assets/a.png'), 'assets/a.png');
   for (const p of ['../../secret.png', 'file:///a.png', 'javascript:alert(1)', '/etc/passwd', 'a\\b']) assert.equal(knowledgeRelativePath('项目/a.md', p), null);
 });
+test('普通文档使用原库范围下载URL，Markdown、图片和外链沿原路径',()=>{
+ const result=renderKnowledgeMarkdown('[PDF](assets/报告.pdf) [Word](assets/说明.docx) [表格](assets/表格.xlsx) [演示](assets/演示.pptx) [文字](assets/说明.txt) [页面](其他.md) ![图](assets/图.png) [外部](https://example.com/a.pdf) [脚本](assets/a.sh)','notes/页.md','original-library-scope');
+ assert.equal((result.html.match(/attachments\/download\?path=/g)??[]).length,5);assert.match(result.html,/scope=original-library-scope/);assert.match(result.html,/download=""/);assert.match(result.html,/data-knowledge-path="notes\/其他.md"/);assert.match(result.html,/\/knowledge\/asset\?path=/);assert.match(result.html,/href="https:\/\/example.com\/a.pdf" target="_blank"/);assert.doesNotMatch(result.html,/attachments\/download[^"\s]*a.sh/);
+});

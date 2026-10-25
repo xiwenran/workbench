@@ -48,3 +48,24 @@ test("发布文字产物读取拒绝 text-tools 内指向项目外的符号链�
   );
   assert.notEqual(response.status, 200);
 });
+
+
+test("项目初始化路由预览只读，确认写入双规范并可读取回执", async () => {
+  const { ProjectInitializer } = await import("../../../packages/core/src/project-initializer.js");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cw-init-route-"));
+  const project = { id: "init-route", name: "通用项目", path: path.join(root, "project"), primaryLanguage: "zh-CN" };
+  await fs.mkdir(project.path);
+  const initializer = new ProjectInitializer({ getProject: async () => project, appDataDir: path.join(root, "app") });
+  const app = createProjectsRouter({} as WorkbenchService, initializer);
+  const previewResponse = await app.request(`/projects/${project.id}/initialization/preview`, { method: "POST" });
+  assert.equal(previewResponse.status, 200);
+  const preview = await previewResponse.json();
+  assert.deepEqual(await fs.readdir(project.path), []);
+  const rejected = await app.request(`/projects/${project.id}/initialization/confirm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ previewId: preview.id }) });
+  assert.equal(rejected.status, 409);
+  const confirmed = await app.request(`/projects/${project.id}/initialization/confirm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ previewId: preview.id, confirm: true }) });
+  assert.equal(confirmed.status, 200);
+  assert.equal((await confirmed.json()).created.length, 2);
+  const receipt = await app.request(`/projects/${project.id}/initialization/receipt`);
+  assert.equal((await receipt.json()).verified, true);
+});

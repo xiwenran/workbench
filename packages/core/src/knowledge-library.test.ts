@@ -198,3 +198,35 @@ test('根目录替换与权限变更失效旧身份，重新登记建立新根�
   await f.library.register(f.connection); const replacement = (await f.library.status()).connection!;
   assert.notEqual(replacement.id, a.id);
 });
+
+
+test('目录完整排序分页覆盖名称尾最新文件，分页不重不漏并拒绝旧快照和旧连接', async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  const directory = path.join(f.root, '方案');
+  for (let i = 0; i < 205; i++) {
+    const target = path.join(directory, `a-${i}.md`); await fs.writeFile(target, 'fixture');
+    await fs.utimes(target, new Date('2020-01-01'), new Date('2020-01-01'));
+  }
+  const latest = path.join(directory, 'zzz-latest.md'); await fs.writeFile(latest, 'latest'); await fs.utimes(latest, new Date('2030-01-01'), new Date('2030-01-01'));
+  const connection = (await f.library.status()).connection!;
+  let page = await f.library.listPage('方案', { order: 'modified', activationNonce: connection.activationNonce });
+  assert.equal(page.entries[0].type, 'directory'); assert.equal(page.entries[1].name, 'zzz-latest.md'); assert.equal(page.total, 208);
+  const firstCursor = page.nextCursor!; const paths = page.entries.map(item => item.path);
+  while (page.nextCursor) { page = await f.library.listPage('方案', { order: 'modified', cursor: page.nextCursor }); paths.push(...page.entries.map(item => item.path)); }
+  assert.equal(paths.length, 208); assert.equal(new Set(paths).size, 208);
+  assert.equal((await f.library.list('方案')).entries.length, 100); assert.equal((await f.library.list('方案')).truncated, true);
+  await assert.rejects(f.library.listPage('方案', { order: 'name', cursor: firstCursor }), code('DIRECTORY_CHANGED'));
+  await fs.writeFile(path.join(directory, 'new.md'), 'new');
+  await assert.rejects(f.library.listPage('方案', { order: 'modified', cursor: firstCursor }), code('DIRECTORY_CHANGED'));
+  await f.library.register(f.connection);
+  await assert.rejects(f.library.listPage('方案', { order: 'modified', activationNonce: connection.activationNonce }), code('CONNECTION_CHANGED'));
+  await assert.rejects(f.library.listPage('其他', { order: 'name' }), code('PATH_FORBIDDEN'));
+});
+
+test('目录完整排序超过扫描上限明确失败，原有有界 list 保留 truncated 合同', async () => {
+  const f = await fixture(); await f.library.register(f.connection);
+  await fs.mkdir(path.join(f.root, '方案', 'large'));
+  for (let i = 0; i <= KNOWLEDGE_LIMITS.scanned; i++) await fs.writeFile(path.join(f.root, '方案', 'large', `${i}.txt`), '');
+  await assert.rejects(f.library.listPage('方案/large', { order: 'modified' }), code('DIRECTORY_SCAN_LIMIT'));
+  assert.equal((await f.library.list('方案/large')).truncated, true);
+});

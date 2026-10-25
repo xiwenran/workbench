@@ -1,3 +1,4 @@
+import type { KnowledgeRadarConfig, KnowledgeRadarRun } from "@core/knowledge-radar-types.js";
 import { beforeKnowledgeConnectionChange } from "./knowledge-connection-guard.js";
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
 import type { KnowledgeReaderState } from '@core/knowledge-reader-store.js';
@@ -59,6 +60,23 @@ async function request<T>(method: string, action: string, body?: unknown, signal
   }
 }
 export const knowledgeApi = {
+  radarStatus: () => request<{scope: string; configSha256: string; config: KnowledgeRadarConfig; configured: boolean}>('GET', 'radar/status'),
+  radarSave: (input: {expectedScope: string; config: KnowledgeRadarConfig}) => request<Awaited<ReturnType<typeof knowledgeApi.radarStatus>>>('PUT', 'radar/config', input),
+  radarScan: (input: {expectedScope: string; expectedConfigSha256: string}) => request<KnowledgeRadarRun>('POST', 'radar/scan', input),
+  radarHandoff: (input: {projectId: string; runId: string; itemId: string}) => request<KnowledgeIntakeRun>('POST', 'radar/handoff', input),
+
+  relationsPrepare: (input: import('@core/knowledge-relations-service.js').KnowledgeRelationsInput) => request<import('@core/knowledge-relations-service.js').KnowledgeRelationsReview>('POST', 'relations/prepare', input),
+  relationsStatus: (input: {reviewId:string}) => request<import('@core/knowledge-relations-service.js').KnowledgeRelationsReview>('POST', 'relations/status', input),
+  relationsStage: (input: {reviewId:string;suggestionId:string}) => request<{path:string;status:'staged'|'saved'}>('POST', 'relations/stage', input),
+  pipelinePreview: (source: import('@core/echo-pipeline-review.js').PipelineSource) => request<import('@core/echo-pipeline-review.js').PipelineReview>('POST', 'pipeline/preview', source),
+  pipelineDraft: (reviewId: string) => request<import('@core/echo-pipeline-review.js').PipelineReviewHandoff>('POST', 'pipeline/draft', { reviewId }),
+  pipelineConstraint: (projectId: string, contentId: string) => request<{ targetPath: string; layer: string; operation: 'create_only' } | null>('GET', `pipeline/constraint?projectId=${encodeURIComponent(projectId)}&contentId=${encodeURIComponent(contentId)}`),
+
+  attachmentDownloadUrl: (path: string, scope: string) => `/api/knowledge/attachments/download?path=${encodeURIComponent(path)}&scope=${encodeURIComponent(scope)}`,
+  attachmentBrowse: (input: {projectId:string; sourceDirectory:string; directory:string}) => request<{entries:{name:string;path:string;type:'file'|'directory'}[];directories:{name:string;path:string;type:string}[];allowedDirectories:string[];directory:string;sourceDirectory:string}>('POST','attachments/browse',input),
+  attachmentPreview: (input: import('@core/knowledge-attachments.js').KnowledgeAttachmentInput) => request<import('@core/knowledge-attachments.js').KnowledgeAttachmentPreview>('POST','attachments/preview',input),
+  attachmentConfirm: (input: {previewId:string;expectedPreviewHash:string;confirmed:true}) => request<import('@core/knowledge-attachments.js').KnowledgeAttachmentReceipt>('POST','attachments/confirm',input),
+  attachmentReconcile: (input: {previewId:string}) => request<import('@core/knowledge-attachments.js').KnowledgeAttachmentReceipt>('POST','attachments/reconcile',input),
   maintenanceSource: {
     status: () => request<import('@core/echo-maintenance-source.js').MaintenanceStatus>('GET', 'maintenance-source/status'),
     setRoot: (input: { root: string }) => request<import('@core/echo-maintenance-source.js').MaintenanceStatus>('POST', 'maintenance-source/setRoot', input),
@@ -79,6 +97,8 @@ export const knowledgeApi = {
   syncRoutes: () => request<EchoSyncRoutes>("GET", "sync/routes"),
   syncPreview: (input: { projectId: string; contentId: string; routeId: string }) => request<EchoSyncPreview>("POST", "sync/preview", input),
   syncConfirm: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "sync/confirm", input),
+  sortPreference: () => request<{ order: 'name' | 'modified' }>('GET', 'sort-preference'),
+  saveSortPreference: (order: 'name' | 'modified') => request<{ order: 'name' | 'modified' }>('PUT', 'sort-preference', { order }),
   usageRules: (source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("GET", `usage-rules?source=${source}`),
   saveUsageRules: (rules: string, source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("PUT", "usage-rules", { rules, source }),
   intakeSnapshot: (input: KnowledgeIntakeSnapshotInput) => request<KnowledgeIntakeRun>("POST", "intake/snapshot", input),
@@ -117,6 +137,12 @@ export const knowledgeApi = {
   status: (signal?: AbortSignal) => request<KnowledgeStatus>("GET", "status", undefined, signal),
   register: async (connection: KnowledgeConnection) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("PUT", "register", connection); },
   remove: async () => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("DELETE", "remove"); },
+  listPage: (directory: string, order: import('@core/knowledge-sort.js').KnowledgeSort, cursor?: string, activationNonce?: string, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ directory, order });
+    if (cursor !== undefined) query.set('cursor', cursor);
+    if (activationNonce !== undefined) query.set('activationNonce', activationNonce);
+    return request<Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['listPage']>>>('GET', `directory?${query}`, undefined, signal);
+  },
   list: (directory: string) => request<KnowledgeList>("GET", `list?directory=${encodeURIComponent(directory)}`),
   search: (query: string) => request<KnowledgeSearch>("GET", `search?q=${encodeURIComponent(query)}`),
   read: (path: string) => request<KnowledgeDocument>("GET", `read?path=${encodeURIComponent(path)}`)

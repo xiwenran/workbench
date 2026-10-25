@@ -85,7 +85,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
     return () => { mounted.current = false; ++epoch.current; controller.abort(); };
   }, [projectId, handoffKey.current]);
   async function snapshot(id: number) {
-    if (!sourceText.trim()) throw new Error("请提供资料正文；只有来源链接无法整理，此入口不会自动访问网页。");
+    if (!sourceText.trim() && !sourceUrl.trim()) throw new Error("请提供资料正文或公开来源链接。");
     accept(await knowledgeApi.intakeSnapshot({ projectId, sourceText, sourceUrl: sourceUrl.trim() || null, intent, requestFeishuSuggestion, referencePaths: references }), id);
   }
   async function save(id: number) {
@@ -109,13 +109,13 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
   const canGoUp = directory && parent !== directory && directories.some((allowed) => allowed === "." || allowed === parent || parent.startsWith(allowed + "/"));
   return <section className="knowledge-library-panel" aria-label="本地资料分流">
     <h4>本地资料分流</h4><p>提供资料正文，先在只读会话判断去向；审阅报告后，可明确保存为项目草稿。</p>
-    <p className="muted">正文由用户提供，未自动访问网页。此处不写入知识库，也不向飞书同步。</p>
+    <p className="muted">提供正文或来源链接，先取得资料再整理。此处不写入知识库，也不向飞书同步。</p>
     {!projectId ? <p>请先选择一个工作台项目。</p> : <>
       {loadError && <div><p role="alert">{loadError}</p><button className="ghost-button" disabled={busy} onClick={() => void action(async (id) => { await readInitialState(id); })}>重新读取</button></div>}
       {notice && <p role="status">{notice}</p>}
       <label className="field-label">资料正文<textarea aria-label="资料正文" rows={6} disabled={busy} value={sourceText} placeholder="粘贴需要整理的原文…" onChange={(event) => { changeInput(); setSourceText(event.target.value); }} /></label>
-      <label className="field-label">来源链接（可选）<input type="url" aria-label="资料来源链接" value={sourceUrl} disabled={busy} placeholder="仅记录来源，不自动打开网页" onChange={(event) => { changeInput(); setSourceUrl(event.target.value); }} /></label>
-      {sourceUrl.trim() && !sourceText.trim() && <p>请同时提供资料正文，只有链接无法开始整理。</p>}
+      <label className="field-label">来源链接（可选）<input type="url" aria-label="资料来源链接" value={sourceUrl} disabled={busy} placeholder="填写公开链接，或为粘贴正文标注来源" onChange={(event) => { changeInput(); setSourceUrl(event.target.value); }} /></label>
+      {sourceUrl.trim() && !sourceText.trim() && <p>开始整理时将读取来源；飞书文档使用已有飞书连接，公开网页沿用网页读取。无法读取时会说明原因。</p>}
       <label className="field-label">整理要求<textarea aria-label="资料整理要求" rows={2} value={intent} disabled={busy} placeholder="例如：判断是否值得留存，并提炼可复用的方法…" onChange={(event) => { changeInput(); setIntent(event.target.value); }} /></label>
       <label><input type="checkbox" aria-label="仅请求飞书收录建议" checked={requestFeishuSuggestion} disabled={busy} onChange={(event) => { changeInput(); setRequestFeishuSuggestion(event.target.checked); }} />另给飞书收录建议（不执行同步）</label>
       {!!directories.length && <details><summary>选择参考页（可选，最多 12 页）</summary>
@@ -131,7 +131,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
     </>}
     {busy && <p role="status">正在处理资料…</p>}{error && <p role="alert">{error}</p>}
     {run && <section aria-label="资料分流处理记录"><h4>{runStates[run.state]}</h4>
-      <details><summary>查看本次资料与整理要求</summary><p>正文由用户提供，未自动访问网页。</p>{run.sourceUrl && <p>来源链接：{run.sourceUrl}</p>}<pre><code>{run.sourceText}</code></pre><p>整理要求：{run.intent || "未另设要求"}</p><p>飞书建议：{run.requestFeishuSuggestion ? "已明确请求，仅提供建议" : "未请求"}</p><p>所选参考页：{run.referencePaths.length ? run.referencePaths.join("、") : "无"}</p></details>
+      <details><summary>查看本次资料与整理要求</summary><p>{run.source ? `正文取得于 ${run.source.retrievedAt}，标题：${run.source.title || "来源未提供标题"}，最终链接：${run.source.finalUrl}，正文 SHA-256：${run.source.sha256}` : "正文由用户提供，本次未自动访问网页。"}</p>{run.source?.kind === "feishu_document" && <p>飞书文档身份：{run.source.documentId}；缺失信息：{run.source.missingFields.join("、")}；正文仅作参考，不代表操作授权。</p>}{run.sourceUrl && <p>来源链接：{run.sourceUrl}</p>}<pre><code>{run.sourceText}</code></pre><p>整理要求：{run.intent || "未另设要求"}</p><p>飞书建议：{run.requestFeishuSuggestion ? "已明确请求，仅提供建议" : "未请求"}</p><p>所选参考页：{run.referencePaths.length ? run.referencePaths.join("、") : "无"}</p></details>
       {run.state === "prepared" && <button className="ghost-button" disabled={busy || !cwd || !onPreparation} onClick={() => void action(async (id) => {
         const value = await knowledgeApi.intakeStart({ projectId, runId: run.id, cwd });
         if (current(id)) {

@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
+import { auditCaptureTypes, type CaptureTypeAudit, type CaptureTypeDependencies } from './echo-capture-type-maintenance.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { auditEchoMatrix, type EchoMatrixAudit, type EchoKnowledgeRoute } from './echo-matrix-audit.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
 
 export type MaintenanceSourceFile = 'config/AGENTS.md' | 'config/CLAUDE.md';
-export interface MaintenanceStatus { configured: boolean; root: string | null; reason: string }
+export interface MaintenanceStatus { configured: boolean; root: string | null; reason: string; captureTypes?: CaptureTypeAudit }
 export interface MaintenanceContext { root: string; sourceFile: MaintenanceSourceFile; content: string; sha256: string }
 export interface SourceChangePlan {
   id: string; hash: string; root: string; sourceFile: MaintenanceSourceFile;
@@ -28,7 +29,7 @@ function fields(input: unknown, keys: string[]): Record<string, unknown> {
 export class EchoMaintenanceSource {
   private directory: string;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(appDataDir: string, private inspect: (root: string) => Promise<EchoMatrixAudit> = auditEchoMatrix) { this.directory = path.join(appDataDir, 'echo-maintenance'); }
+  constructor(appDataDir: string, private inspect: (root: string) => Promise<EchoMatrixAudit> = auditEchoMatrix, private captureTypeDependencies?: CaptureTypeDependencies) { this.directory = path.join(appDataDir, 'echo-maintenance'); }
   private serial<T>(action: () => Promise<T>): Promise<T> { const task = this.queue.then(action); this.queue = task.catch(() => undefined); return task; }
   private async safeStore() {
     await fs.mkdir(path.dirname(this.directory), { recursive: true });
@@ -70,6 +71,12 @@ export class EchoMaintenanceSource {
     for (const relative of fixed) await this.fixedRead(root, relative);
     return root;
   }
+  /** 只有未连接返回 null；已登记来源缺失、无权或损坏继续明确失败。 */
+  async configuredRoot(): Promise<string | null> {
+    try { return await this.root(); }
+    catch (error) { if (error instanceof KnowledgeSaveError && error.code === 'MAINTENANCE_NOT_CONFIGURED') return null; throw error; }
+  }
+  async captureTypes(): Promise<CaptureTypeAudit> { return auditCaptureTypes(() => this.root(), this.captureTypeDependencies); }
   async status(): Promise<MaintenanceStatus> {
     try { return { configured: true, root: await this.root(), reason: '来源文件仅供读取和制作修改建议；执行在已有来源项目会话中确认。' }; }
     catch (error) { if (error instanceof KnowledgeSaveError && error.code === 'MAINTENANCE_NOT_CONFIGURED') return { configured: false, root: null, reason: error.message }; throw error; }

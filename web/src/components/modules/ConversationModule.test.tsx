@@ -1077,3 +1077,25 @@ test("切到其它模块active=false后旧领取不打开确认，重新显示�
    assert.equal(claims,1);assert.equal(confirms,0);console.log("HIDDEN_MODULE_GUARD="+JSON.stringify({active:false,claims,confirms,unmounted:false,shownAgainNoRepeat:true}));
   }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
 });
+
+test("雷达只在消息区显示具体确认，不提供输入框或菜单整轮授权",async()=>{
+ const original={...conversationApi}; let receive: Parameters<typeof conversationApi.events>[1] | undefined;
+ conversationApi.preferences=async()=>({pinnedThreads:[],collapsedCwds:[]});conversationApi.savePreferences=async value=>value;
+ conversationApi.clientState=async()=>({});conversationApi.saveClientState=async()=>({});conversationApi.skills=async cwd=>({cwd,skills:[],errors:[]});
+ conversationApi.list=async()=>({threads:[{id:"natural-display",cwd:"/work",name:"自然语言聊天"}],nextCursor:null});
+ conversationApi.readPage=async id=>({thread:{id,cwd:"/work",name:"自然语言聊天"},link:{threadId:id,cwd:"/work",createdAt:"now"},turns:[{id:"natural-turn",status:"completed",items:[{id:"u",type:"userMessage",content:[{type:"text",text:"请新建独立会话\n工作台本轮范围整理 INTERNAL_HOST_ONLY"}]},{id:"a",type:"agentMessage",phase:"final_answer",text:'已整理只读范围\n<workbench-collaboration>{"intentId":"PRIVATE_INTENT_ID"}</workbench-collaboration>'}]}],nextCursor:null,eventCursor:0,eventEpoch:"test",historyMode:"native"});
+ conversationApi.readCollaboration=async()=>({tasks:[],messages:[],questions:[],intents:[],display:[{turnId:"natural-turn",userText:"请新建独立会话"}]});conversationApi.listCollaborationOutcomes=async()=>[];conversationApi.events=(_id,callback)=>{receive=callback;return ()=>{};};
+ const {window}=parseHTML("<html><body></body></html>");window.document.oninput=null;
+ Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
+ Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
+ const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
+ try {await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent?.includes("自然语言聊天"))!.click());
+ assert.equal(host.querySelector('.conversation__research-approval'),null);
+ assert.equal(host.querySelector('[aria-label="允许本轮内容雷达操作"]'),null);
+ assert.doesNotMatch(host.textContent!,/允许本轮登记账号|本轮允许登记/);
+ await act(async()=>receive?.({method:"conversation/researchAuthorization",params:{threadId:"natural-display",pending:true,message:"需要确认本次采集 https://example.com，影响：生成项目采集文件。请回复同意或取消。"}}));
+ const messages=host.querySelector('.conversation__messages');
+ assert.match(messages?.textContent ?? "",/需要确认本次采集 https:\/\/example.com/);
+ assert.match(messages?.textContent ?? "",/同意或取消/);
+ }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});

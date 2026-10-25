@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { KnowledgeLibrary, type KnowledgeAppendTarget } from "./knowledge-library.js";
+import { KnowledgeLibrary, type KnowledgeAppendTarget, type KnowledgeConnection } from "./knowledge-library.js";
 import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import { saveProjectTextContent, readProjectKnowledgeIntake, writeProjectKnowledgeIntake, listProjectKnowledgeIntake, saveProjectIntakeDraft } from "./project-content-store.js";
 import { KNOWLEDGE_INTAKE_LIMITS, INTAKE_SOURCE_TYPES, INTAKE_INTENTS, INTAKE_DESTINATIONS, INTAKE_LAYERS, INTAKE_RAW_LEVELS, INTAKE_FEISHU_ACTIONS, type KnowledgeIntakeBinding, type KnowledgeIntakeContext, type KnowledgeIntakeFileIdentity, type KnowledgeIntakeProvider, type KnowledgeIntakeResult, type KnowledgeIntakeRules, type KnowledgeIntakeRun, type KnowledgeIntakeSaveResult, type KnowledgeIntakeStoredRun } from "./knowledge-intake-types.js";
+
+import { publicUrl } from "./social-research/http.js";
+import type { KnowledgeUrlSource } from "./knowledge-intake-types.js";
+import { readKnowledgeUrlSource } from "./knowledge-url-source.js";
 
 export class KnowledgeIntakeError extends Error {
   constructor(message: string, readonly code: string, readonly status: 400 | 403 | 409 | 413 | 500 = 400) { super(message); }
@@ -25,13 +29,13 @@ const identity = (file: KnowledgeAppendTarget): KnowledgeIntakeFileIdentity => (
 const sameFile = (a: KnowledgeIntakeFileIdentity, b: KnowledgeIntakeFileIdentity) => same(a,b) && same(a.parent,b.parent) && same(a.root,b.root);
 /** Hash the fixed-order host snapshot, never a client-supplied hash or model result. */
 export function knowledgeIntakeInputHash(context: Omit<KnowledgeIntakeContext, "inputSha256">): string {
-  return hash(JSON.stringify({ projectId: context.binding.projectId, runId: context.binding.runId, sourceText: context.sourceText, sourceUrl: context.sourceUrl, intent: context.intent, requestFeishuSuggestion: context.requestFeishuSuggestion, connection: context.connection, references: context.references, rules: context.rules }));
+  return hash(JSON.stringify({ projectId: context.binding.projectId, runId: context.binding.runId, sourceText: context.sourceText, sourceUrl: context.sourceUrl, ...(context.source ? { source: context.source } : {}), intent: context.intent, requestFeishuSuggestion: context.requestFeishuSuggestion, connection: context.connection, references: context.references, rules: context.rules }));
 }
 
 /** 单资料只读分流；只有独立明确确认才能保存项目草稿，永不写知识库。 */
 export class KnowledgeIntakeService {
   private locks = new Set<string>();
-  constructor(private library: KnowledgeLibrary, private rules: KnowledgeWorkflowRules, private project: (id: string) => Promise<{ path: string; status?: string }>, private provider: KnowledgeIntakeProvider, private now = Date.now) {}
+  constructor(private library: KnowledgeLibrary, private rules: KnowledgeWorkflowRules, private project: (id: string) => Promise<{ path: string; status?: string }>, private provider: KnowledgeIntakeProvider, private now = Date.now, private readUrlSource = readKnowledgeUrlSource, private readFeishuSource?: (url:string)=>Promise<import("./lark-document-types.js").LarkCloudSource>) {}
   private async projectPath(projectId: string) {
     const project = await this.project(projectId);
     if (project.status === "missing" || !path.isAbsolute(project.path) || await fs.realpath(project.path) !== project.path) return fail("资料项目不存在或包含符号链接", "PROJECT_UNAVAILABLE", 403);
@@ -47,7 +51,7 @@ export class KnowledgeIntakeService {
     return { judgmentPrompt: auxiliary.judgmentPrompt, sources: [...auxiliary.sources, { path: main.sourcePath, sha256: main.sha256, bytes: main.bytes }, { path: companion.sourcePath, sha256: companion.sha256, bytes: companion.bytes }] };
   }
   private validateRecord(record: KnowledgeIntakeStoredRun, input: KnowledgeIntakeBinding) {
-    if (!record || record.run?.version !== 1 || record.run.id !== input.runId || record.run.projectId !== input.projectId || record.context?.binding?.runId !== input.runId || record.context.binding.projectId !== input.projectId || !record.projectIdentity || !record.referenceIdentities || !Array.isArray(record.context.references) || !record.context.rules || record.run.inputSha256 !== record.context.inputSha256 || knowledgeIntakeInputHash(record.context) !== record.context.inputSha256 || record.run.sourceText !== record.context.sourceText || record.run.sourceUrl !== record.context.sourceUrl || record.run.intent !== record.context.intent || record.run.requestFeishuSuggestion !== record.context.requestFeishuSuggestion || JSON.stringify(record.run.referencePaths) !== JSON.stringify(record.context.references.map(r => r.path))) return fail("分流记录损坏或归属不匹配", "INTAKE_RECORD_INVALID", 500);
+    if (!record || record.run?.version !== 1 || record.run.id !== input.runId || record.run.projectId !== input.projectId || record.context?.binding?.runId !== input.runId || record.context.binding.projectId !== input.projectId || !record.projectIdentity || !record.referenceIdentities || !Array.isArray(record.context.references) || !record.context.rules || record.run.inputSha256 !== record.context.inputSha256 || knowledgeIntakeInputHash(record.context) !== record.context.inputSha256 || record.run.sourceText !== record.context.sourceText || record.run.sourceUrl !== record.context.sourceUrl || JSON.stringify(record.run.source) !== JSON.stringify(record.context.source) || record.context.source && (record.context.source.body !== record.context.sourceText || record.context.source.sha256 !== hash(record.context.sourceText) || record.context.source.originalUrl !== record.context.sourceUrl) || record.run.intent !== record.context.intent || record.run.requestFeishuSuggestion !== record.context.requestFeishuSuggestion || JSON.stringify(record.run.referencePaths) !== JSON.stringify(record.context.references.map(r => r.path))) return fail("分流记录损坏或归属不匹配", "INTAKE_RECORD_INVALID", 500);
     if (record.run.result && (record.run.reviewHash !== hash(JSON.stringify(record.run.result)) || !record.run.message)) return fail("分流结果摘要或来源不匹配", "INTAKE_RECORD_INVALID", 500);
     if (record.run.savedDraft && (!uuid.test(record.run.savedDraft.id) || !record.run.result || record.run.savedDraft.expectedSha256 !== hash(record.run.result.draftMarkdown) || !["saving", "saved", "unverified"].includes(record.run.savedDraft.status) || record.run.savedDraft.item && record.run.savedDraft.item.id !== record.run.savedDraft.id)) return fail("分流草稿预留身份或摘要无效", "INTAKE_RECORD_INVALID", 500);
   }
@@ -70,9 +74,17 @@ export class KnowledgeIntakeService {
     if (current.run.threadId !== record.run.threadId || current.run.message?.sha256 !== record.run.message?.sha256) return fail("资料运行记录已变化", "INTAKE_RECORD_CHANGED", 409);
   }
   async context(input: KnowledgeIntakeBinding): Promise<KnowledgeIntakeContext> { const record = await this.load(input); await this.frozen(record); return structuredClone(record.context); }
-  async snapshot(value: unknown): Promise<KnowledgeIntakeRun> {
+  /** 仅供宿主雷达传入已取得的冻结正文；HTTP 普通收件不暴露来源对象参数。 */
+  async snapshotSource(projectId: string, source: KnowledgeUrlSource, intent: string, expectedConnection: KnowledgeConnection): Promise<KnowledgeIntakeRun> {
+    if (source.kind !== "public_url" || hash(source.body) !== source.sha256 || !/^[a-f0-9]{64}$/.test(source.responseSha256) || !Number.isFinite(Date.parse(source.retrievedAt))) return fail("雷达来源校验失败", "INVALID_RADAR_SOURCE");
+    publicUrl(source.originalUrl); publicUrl(source.finalUrl);
+    return this.snapshotValue({ projectId, sourceText: source.body, sourceUrl: source.originalUrl, intent, requestFeishuSuggestion: false, referencePaths: [] }, structuredClone(source), expectedConnection);
+  }
+  async snapshot(value: unknown): Promise<KnowledgeIntakeRun> { return this.snapshotValue(value); }
+  private async snapshotValue(value: unknown, frozenSource?: KnowledgeUrlSource, expectedConnection?: KnowledgeConnection): Promise<KnowledgeIntakeRun> {
     const body = fields(value, ["projectId", "sourceText", "sourceUrl", "intent", "requestFeishuSuggestion", "referencePaths"]);
-    if (typeof body.sourceText !== "string" || !body.sourceText.trim()) return fail("请粘贴资料正文；链接仅记录来源，本阶段不会访问网页", "SOURCE_BODY_REQUIRED");
+    if (typeof body.sourceText !== "string") return fail("资料正文格式无效", "INVALID_INTAKE_REQUEST");
+    if (!body.sourceText.trim() && !body.sourceUrl) return fail("请提供资料正文或公开来源链接", "SOURCE_BODY_REQUIRED");
     if (typeof body.projectId !== "string" || !body.projectId || body.projectId.length > 200 || typeof body.intent !== "string" || body.intent.length > 4000 || typeof body.requestFeishuSuggestion !== "boolean" || !Array.isArray(body.referencePaths) || body.referencePaths.length > KNOWLEDGE_INTAKE_LIMITS.references || body.referencePaths.some(p => typeof p !== "string") || new Set(body.referencePaths).size !== body.referencePaths.length) return fail("资料收件参数无效", "INVALID_INTAKE_REQUEST");
     if (body.sourceUrl !== null) {
       if (typeof body.sourceUrl !== "string" || !body.sourceUrl || body.sourceUrl.length > 4000 || /\s|[\x00-\x1f\x7f]/.test(body.sourceUrl)) return fail("来源链接需要 HTTP(S) 地址", "INVALID_SOURCE_URL");
@@ -82,18 +94,38 @@ export class KnowledgeIntakeService {
     if (Buffer.byteLength(body.sourceText) > KNOWLEDGE_INTAKE_LIMITS.contextBytes) return fail("资料正文超过 128 KiB", "INTAKE_TOO_LARGE", 413);
     const projectPath = await this.projectPath(body.projectId); const status = await this.library.status();
     if (!status.connection?.enabled || !status.health.ok || status.connection.readonly !== true) return fail("需要有效的只读知识连接", "KNOWLEDGE_UNAVAILABLE", 403);
+    if (expectedConnection) {
+      await this.library.assertConnection(expectedConnection);
+      if (JSON.stringify(status.connection) !== JSON.stringify(expectedConnection)) return fail("雷达资料的知识库授权已变化", "RADAR_CONNECTION_CHANGED", 409);
+    }
+    let source: KnowledgeIntakeContext["source"] = frozenSource;
+    if (!body.sourceText.trim()) {
+      try {
+        const url = new URL(body.sourceUrl as string);
+        const feishu = /(?:^|\.)(?:feishu\.cn|larksuite\.com)$/.test(url.hostname);
+        if (feishu) {
+          if (!this.readFeishuSource) throw new Error("飞书文档连接不可用，请先配置已有飞书连接");
+          source = await this.readFeishuSource(body.sourceUrl as string);
+          if (source.body === undefined || source.sha256 !== hash(source.body) || Buffer.byteLength(source.body) > KNOWLEDGE_INTAKE_LIMITS.contextBytes) throw new Error("飞书资料正文不完整或超过收件限制");
+          // 保留本人原 URL；规范 URL 和解析后的文档身份保存在来源对象。
+          source = {...source,originalUrl:body.sourceUrl as string};
+        } else source = await this.readUrlSource(body.sourceUrl as string, undefined, this.now);
+      }
+      catch (error) { return fail(`资料读取失败：${error instanceof Error ? error.message : String(error)}`, "SOURCE_FETCH_FAILED"); }
+    }
+    const sourceText = source?.body ?? body.sourceText;
     const references: KnowledgeIntakeContext["references"] = []; const referenceIdentities: KnowledgeIntakeStoredRun["referenceIdentities"] = {}; const files: KnowledgeIntakeFileIdentity[] = [];
     for (const referencePath of body.referencePaths as string[]) {
       const ref = await this.library.snapshotAppendTarget(referencePath, status.connection); const file = identity(ref);
       if (files.some(other => same(file, other))) return fail("参考页不能指向同一文件", "REFERENCE_DUPLICATE");
       files.push(file); references.push({ path: ref.path, content: ref.content, sha256: hash(ref.bytes) }); referenceIdentities[ref.path] = file;
     }
-    if (Buffer.byteLength(JSON.stringify({ sourceText: body.sourceText, sourceUrl: body.sourceUrl, intent: body.intent, references })) > KNOWLEDGE_INTAKE_LIMITS.contextBytes) return fail("资料与参考合计超过 128 KiB，请缩小范围", "INTAKE_TOO_LARGE", 413);
+    if (Buffer.byteLength(JSON.stringify({ sourceText, sourceUrl: body.sourceUrl, source, intent: body.intent, references })) > KNOWLEDGE_INTAKE_LIMITS.contextBytes) return fail("资料与参考合计超过 128 KiB，请缩小范围", "INTAKE_TOO_LARGE", 413);
     const rules = await this.allRules();
     const item = await saveProjectTextContent(projectPath, { title: "资料收件记录", text: "# 资料收件记录\n\n本记录仅保存分流建议；知识库未写入。\n" });
-    const context: KnowledgeIntakeContext = { binding: { projectId: body.projectId, runId: item.id }, inputSha256: "", sourceText: body.sourceText, sourceUrl: body.sourceUrl as string | null, intent: body.intent, requestFeishuSuggestion: body.requestFeishuSuggestion, connection: status.connection, references, rules };
+    const context: KnowledgeIntakeContext = { binding: { projectId: body.projectId, runId: item.id }, inputSha256: "", ...(source ? { source } : {}), sourceText, sourceUrl: body.sourceUrl as string | null, intent: body.intent, requestFeishuSuggestion: body.requestFeishuSuggestion, connection: status.connection, references, rules };
     context.inputSha256 = knowledgeIntakeInputHash(context);
-    const run: KnowledgeIntakeRun = { version: 1, id: item.id, projectId: body.projectId, createdAt: new Date(this.now()).toISOString(), state: "prepared", inputSha256: context.inputSha256, sourceText: context.sourceText, sourceUrl: context.sourceUrl, intent: context.intent, requestFeishuSuggestion: context.requestFeishuSuggestion, referencePaths: references.map(r => r.path) };
+    const run: KnowledgeIntakeRun = { ...(source ? { source } : {}), version: 1, id: item.id, projectId: body.projectId, createdAt: new Date(this.now()).toISOString(), state: "prepared", inputSha256: context.inputSha256, sourceText: context.sourceText, sourceUrl: context.sourceUrl, intent: context.intent, requestFeishuSuggestion: context.requestFeishuSuggestion, referencePaths: references.map(r => r.path) };
     const stat = await fs.stat(projectPath); const record: KnowledgeIntakeStoredRun = { run, context, projectIdentity: { dev: stat.dev, ino: stat.ino }, referenceIdentities };
     await this.persist(record); await this.frozen(record); return structuredClone(run);
   }

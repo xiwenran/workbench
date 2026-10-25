@@ -1,3 +1,4 @@
+import { AuxWorkerConnectionPanel } from "../AuxWorkerConnectionPanel.js";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
@@ -233,7 +234,7 @@ export function SettingsModule(props: {
           ) : navSection === "data" ? (
             <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
           ) : navSection === "connections" ? (
-            <div className="settings-page-stack"><GitHubRepositoryPanel /><LarkConnectionPanel /></div>
+            <div className="settings-page-stack"><GitHubRepositoryPanel /><LarkConnectionPanel /><AuxWorkerConnectionPanel /></div>
           ) : navSection === "github" ? (
             <GitHubRepositoryPanel />
           ) : navSection === "lark" ? (

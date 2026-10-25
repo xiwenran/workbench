@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "adapter": "portable-v1",
+  "entries": [
+    {
+      "path": "config/AGENTS.md",
+      "sha256": "91184247329e68120bee9d9caebf33b1c5f12abe651a39c24a357a952bb86740",
+      "bytes": 36300,
+      "source": {
+        "path": "Echo/config/AGENTS.md",
+        "sha256": "4b91d52dcfdb61ab8ad7fe922c85eea9af14487bf96f69a12efb7d0384bb31f2",
+        "bytes": 36666
+      },
+      "transformation": "portable-v1: replace author profile; map author home examples to explicitly selected sources"
+    },
+    {
+      "path": "config/CLAUDE.md",
+      "sha256": "da99cadaa8655bc14f8a99c014ab207df4a840a01e17677642000d5db507ab0e",
+      "bytes": 35837,
+      "source": {
+        "path": "Echo/config/CLAUDE.md",
+        "sha256": "39153c960d8e8eb8a4661917c9fd007cb522f5609fab4fa18473600c8dae7047",
+        "bytes": 36230
+      },
+      "transformation": "portable-v1: replace author profile; map author home examples to explicitly selected sources"
+    },
+    {
+      "path": "skills/obsidian-capture/SKILL.md",
+      "sha256": "4f0704f2bf9f4e8f12eef3b2e6464d5ac4ece9ce9d03d5ebced22abf4ca46ad7",
+      "bytes": 4394,
+      "source": {
+        "path": "Echo/.agents/skills/obsidian-capture/SKILL.md",
+        "sha256": "c825edcc76111bc0d38ca38922ca560888631793f36bad6ff4cd97d9661f98a2",
+        "bytes": 52171
+      },
+      "transformation": "portable-v1: selected generic obsidian-capture sections; omit local CLI, private identities, historical setup and project examples; map paths"
+    },
+    {
+      "path": "skills/obsidian-intake/SKILL.md",
+      "sha256": "b8b413954f037099b6cc3716d5ca9717a53bb5b0d6bdd300c7d2e036624fe0e4",
+      "bytes": 2036,
+      "source": {
+        "path": "Echo/.agents/skills/obsidian-intake/SKILL.md",
+        "sha256": "f958982b0bc8e9ccee1bde56e48ab3b791f0271a8e2333c60f3de59de40db0e5",
+        "bytes": 10116
+      },
+      "transformation": "portable-v1: selected generic obsidian-intake sections; omit local CLI, private identities, historical setup and project examples; map paths"
+    },
+    {
+      "path": "skills/obsidian-wiki/SKILL.md",
+      "sha256": "1713708790a7e47d29ff7881669389b9ab8d12df8b538de6c2e0e38277a0b0d7",
+      "bytes": 3138,
+      "source": {
+        "path": "supplemental-skills/obsidian-wiki/SKILL.md",
+        "sha256": "592fe71c911cca69e6b24ac9756590496fa16e55ac1bc579f5abe80bb7c85b58",
+        "bytes": 6873
+      },
+      "transformation": "portable-v1: selected generic obsidian-wiki sections; omit local CLI, private identities, historical setup and project examples; map paths"
+    },
+    {
+      "path": "skills/obsidian-lint/SKILL.md",
+      "sha256": "21930395d7f10192f9e06b4a1e04759ffcd8b2847707aa9de0f0d348a1274148",
+      "bytes": 1445,
+      "source": {
+        "path": "Echo/.agents/skills/obsidian-lint/SKILL.md",
+        "sha256": "b374f0b638edf147cb4e61c856ae4496f5ce40d736816c4eb6deb95613c15d2a",
+        "bytes": 1734
+      },
+      "transformation": "portable-v1: selected generic obsidian-lint sections; omit local CLI, private identities, historical setup and project examples; map paths"
+    },
+    {
+      "path": "skills/obsidian-radar/SKILL.md",
+      "sha256": "644042c126fa987c38f1330f2714d5aad26572a30913ef41db4ed2141e7e81ff",
+      "bytes": 4188,
+      "source": {
+        "path": "supplemental-skills/obsidian-radar/SKILL.md",
+        "sha256": "54774101a6739abb21d540dac6cb464bbb8d7eef2fddacbde90dcbf180e564a0",
+        "bytes": 10083
+      },
+      "transformation": "portable-v1: selected generic obsidian-radar sections; omit local CLI, private identities, historical setup and project examples; map paths"
+    },
+    {
+      "path": "router/intake_judge.py",
+      "sha256": "48363975ad8f8116032d5d1296e0c01db299c9fc4f8644ba46464436d062ad6c",
+      "bytes": 26826,
+      "source": {
+        "path": "Echo/scripts/obsidian_router/intake_judge.py",
+        "sha256": "48363975ad8f8116032d5d1296e0c01db299c9fc4f8644ba46464436d062ad6c",
+        "bytes": 26826
+      },
+      "transformation": "verbatim read-only contract; never executed"
+    },
+    {
+      "path": "router/normalize.py",
+      "sha256": "1a2f26946a69f0a498a8df665ee1a575b7d32e107521d26c4a2a0ff449db583a",
+      "bytes": 7194,
+      "source": {
+        "path": "Echo/scripts/obsidian_router/normalize.py",
+        "sha256": "1a2f26946a69f0a498a8df665ee1a575b7d32e107521d26c4a2a0ff449db583a",
+        "bytes": 7194
+      },
+      "transformation": "verbatim read-only contract; never executed"
+    },
+    {
+      "path": "router/schema.py",
+      "sha256": "0827965d9554ab21298823f4e4d9c6cc9423227d837d70f11cc63d720f61a44d",
+      "bytes": 8141,
+      "source": {
+        "path": "Echo/scripts/obsidian_router/schema.py",
+        "sha256": "0827965d9554ab21298823f4e4d9c6cc9423227d837d70f11cc63d720f61a44d",
+        "bytes": 8141
+      },
+      "transformation": "verbatim read-only contract; never executed"
+    },
+    {
+      "path": "router/validate.py",
+      "sha256": "ff5bd5a2a50c4309a96660c20757733680cd612d6de43199f2b758cde5ab5ba4",
+      "bytes": 4198,
+      "source": {
+        "path": "Echo/scripts/obsidian_router/validate.py",
+        "sha256": "ff5bd5a2a50c4309a96660c20757733680cd612d6de43199f2b758cde5ab5ba4",
+        "bytes": 4198
+      },
+      "transformation": "verbatim read-only contract; never executed"
+    },
+    {
+      "path": "writing-guidance.md",
+      "sha256": "e3b62f8766425ca16b53fba45a59e0f9784d0c18f78cccb0f55b34efed5a9c44",
+      "bytes": 272,
+      "source": {
+        "path": "workbench/portable-writing-guidance-v1",
+        "kind": "authored"
+      },
+      "transformation": "portable-v1: generic application guidance; no personal vault source"
+    },
+    {
+      "path": "rule-discovery/query_rules.py",
+      "sha256": "902c8bb160ab7c41a65086e5514c1bfab2f4afa97c5607a3e5a109accb09116e",
+      "bytes": 8325,
+      "source": {
+        "path": "Echo/scripts/rule-discovery/query_rules.py",
+        "sha256": "902c8bb160ab7c41a65086e5514c1bfab2f4afa97c5607a3e5a109accb09116e",
+        "bytes": 8325
+      },
+      "transformation": "verbatim authoritative read-only contract"
+    },
+    {
+      "path": "rule-discovery/rule-sync-matrix.yml",
+      "sha256": "72af28b896f1d5bf85ab26a76bb9422003c2178925e981534f1fb3e540b3565b",
+      "bytes": 187218,
+      "source": {
+        "path": "Echo/config/rule-sync-matrix.yml",
+        "sha256": "72af28b896f1d5bf85ab26a76bb9422003c2178925e981534f1fb3e540b3565b",
+        "bytes": 187218
+      },
+      "transformation": "verbatim authoritative read-only contract"
+    },
+    {
+      "path": "rule-discovery/bridge.py",
+      "sha256": "b4c40dd11ab24905221bdbd16160bdc303dd20e1d249b682ace477d32cb7443b",
+      "bytes": 5123,
+      "source": {
+        "path": "workbench/rule-discovery-bridge-v1",
+        "sha256": "b4c40dd11ab24905221bdbd16160bdc303dd20e1d249b682ace477d32cb7443b",
+        "bytes": 5123
+      },
+      "transformation": "authored portable read-only adapter"
+    }
+  ]
+}

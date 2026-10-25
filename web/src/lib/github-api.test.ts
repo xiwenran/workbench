@@ -35,3 +35,14 @@ test("本地连接失效、GitHub 未登录与网络失败分别提示", async (
     await assert.rejects(githubApi.status(), /无法连接本地服务/);
   } finally { globalThis.fetch = original; }
 });
+
+
+test("备份预览与本人确认分开，不接受路径或 confirmed 布尔字段",async()=>{
+  const {projectBackupApi}=await import("./github-api.js");const original=globalThis.fetch;const calls:RequestInit[]=[];
+  globalThis.fetch=async(_input,init)=>{calls.push(init!);return new Response("{}");};
+  try{await projectBackupApi.preview("fixture");await projectBackupApi.confirm({id:"p",repository:"owner/repo",digest:"hash"} as import("./github-api.js").ProjectBackupPreview);
+    assert.equal((calls[0]?.headers as Record<string,string>)["x-workbench-user-action"],undefined);
+    assert.equal((calls[1]?.headers as Record<string,string>)["x-workbench-user-action"],"project-backup");
+    assert.deepEqual(JSON.parse(String(calls[1]?.body)),{id:"p",confirmation:"owner/repo:hash"});
+  }finally{globalThis.fetch=original;}
+});

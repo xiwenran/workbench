@@ -39,6 +39,7 @@ test("任务规则显示新版入口，明确更新后供新会话使用，读�
     assert.deepEqual(calls, ["status", "check", "hookCheck"]);
     assert.match(host.textContent!, /状态需要核对/);
     assert.match(host.textContent!, /新会话/);
+    assert.match(host.textContent!, /更新来源：已连接来源/);
     noInternals();
     status = { ...status, enabled: true, snapshot: pack }; hooks = { ...hooks, available: true, enabled: true }; hookChanged = true;
     await act(async () => root.render(<EchoRulePanel key="ready" />));
@@ -52,6 +53,9 @@ test("任务规则显示新版入口，明确更新后供新会话使用，读�
     await act(async () => hookUpdate.click());
     assert.match(host.textContent!, /请重开工作台后新建会话/);
     assert.deepEqual(calls, ["status", "check", "hookCheck", "status", "check", "hookCheck", "read", "import"], "只有明确点击才更新所选版本");
+    echoApi.checkSource = async () => ({ sourcePath: "echo-workflow:portable-v1/config/AGENTS.md", sha256: hash, bytes: 100, changed: false, snapshotSha256: hash });
+    await act(async () => root.render(<EchoRulePanel key="bundled" />));
+    assert.match(host.textContent!, /更新来源：随包默认规则/);
     echoApi.status = async () => { throw new Error("private-source"); };
     await act(async () => root.render(<EchoRulePanel key="failed" />));
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /无法确认/);

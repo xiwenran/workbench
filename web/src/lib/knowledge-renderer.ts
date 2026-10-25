@@ -1,3 +1,4 @@
+import { knowledgeApi } from './knowledge-api.js';
 import MarkdownIt from 'markdown-it';
 
 const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -50,7 +51,10 @@ export function renderKnowledgeMarkdown(content: string, document: string, scope
     const token = items[i], href = token.attrGet('href') ?? '';
     if (!href.startsWith('#')) {
       const relative = knowledgeRelativePath(document, href);
-      if (relative) { token.attrSet('data-knowledge-path', relative); const fragment = href.split('#').slice(1).join('#'); if (fragment) token.attrSet('data-knowledge-fragment', fragment); token.attrSet('href', '#'); }
+      if (relative && /\.(?:pdf|docx|pptx|xlsx|txt)$/i.test(relative) && scopeKey) {
+        token.attrSet('href', knowledgeApi.attachmentDownloadUrl(relative, scopeKey)); token.attrSet('download', '');
+      }
+      else if (relative) { token.attrSet('data-knowledge-path', relative); const fragment = href.split('#').slice(1).join('#'); if (fragment) token.attrSet('data-knowledge-fragment', fragment); token.attrSet('href', '#'); }
       else { token.attrSet('target', '_blank'); token.attrSet('rel', 'noopener noreferrer'); }
     }
     return openLink(items, i, options, env, renderer);

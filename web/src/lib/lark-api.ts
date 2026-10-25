@@ -1,3 +1,4 @@
+import type { LarkDocumentMessage } from "@core/lark-document-types.js";
 export interface LarkStatus {
   toolAvailable: boolean;
   version: string | null;
@@ -31,7 +32,7 @@ async function request(method: string, action: string, body?: unknown): Promise<
     const code = typeof result === "object" && result !== null && "code" in result && typeof result.code === "string" ? result.code : undefined;
     throw new LarkApiError(response.status === 401 && code !== "AUTH_REQUIRED"
       ? "本地工作台连接已失效，请重新打开工作台后重试。"
-      : (code && errorMessages[code]) || "飞书连接操作失败，请刷新重试。", code);
+      : (code === "LARK_DOCUMENT_FAILED" && result && typeof result === "object" && "error" in result && typeof result.error === "string" ? result.error : (code && errorMessages[code]) || "飞书连接操作失败，请刷新重试。"), code);
   }
   return result;
 }
@@ -43,7 +44,16 @@ function targetsResult(value: unknown): LarkTargets {
     "updatedAt" in entry && typeof entry.updatedAt === "string")) throw invalidResponse();
   return value as LarkTargets;
 }
+function documentMessage(value:unknown):LarkDocumentMessage {
+  if (!value || typeof value !== "object" || !("kind" in value) || !["source","preview","result"].includes(String(value.kind)) || !("message" in value) || typeof value.message !== "string") throw invalidResponse();
+  return value as LarkDocumentMessage;
+}
 export const larkApi = {
+  documentMessages: async (threadId:string):Promise<LarkDocumentMessage[]> => {
+    const value=await request("GET",`documents/${encodeURIComponent(threadId)}`);
+    if (!Array.isArray(value)) throw invalidResponse(); return value.map(documentMessage);
+  },
+  respondDocument: async (threadId:string,requestId:string,action:"confirm"|"readback") => documentMessage(await request("POST",`documents/${encodeURIComponent(threadId)}/${encodeURIComponent(requestId)}/${action}`,{})),
   status: async (): Promise<LarkStatus> => {
     const value = await request("GET", "status");
     if (typeof value !== "object" || value === null || !("toolAvailable" in value) || typeof value.toolAvailable !== "boolean" ||

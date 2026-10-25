@@ -21,7 +21,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
   conversationApi.skills = async (cwd, forceReload) => {
     reads.push([cwd, forceReload]);
     if (fail) throw new Error("连接中断");
-    return { cwd, configWritable: writable, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
+    return { cwd, configWritable: writable, ownershipAudit: { currentEnd: "codex", sourceFile: "config/skill-end-registry.yml", state: "checked", sha256: "a".repeat(64), fileIdentity: "1:2", reason: "已读取声明", candidates: [{name: "同名", state: "other_end", declaredEnds: ["claude"], reason: "声明未支持当前端", sources: [{path: "/skills/user/SKILL.md", enabled: true, identity: "checked"}]}] }, errors: [{ path: "/skills/broken/SKILL.md", message: "解析失败" }], skills: [
       { name: "同名", description: "一个技能", path: "/skills/user/SKILL.md", scope: "user", enabled, identity: { status: "checked", sourceKey: "user", contentHash: "same" } },
       { name: "同名", description: "一个技能", path: "/skills/alias/SKILL.md", scope: "user", enabled: true, identity: { status: "checked", sourceKey: "alias", contentHash: "same" } },
       { name: "同名", description: longDescription, path: "/skills/repo/SKILL.md", scope: "repo", pluginId: "plugin-example", identity: { status: "checked", sourceKey: "repo", contentHash: "different" }, dependencies: { tools: [{ type: "mcp", value: "draw", description: "画图服务", transport: "stdio", command: "draw-server" }] }, dependencyChecks: dependencyStatus ? [{ status: dependencyStatus, evidence: dependencyStatus === "program_found" ? "local_executable" : "none", reason: dependencyStatus === "program_found" ? "本机程序已找到；尚未验证连接。" : "前置程序缺失：未找到 draw-server；尚未验证连接。" }] : undefined }
@@ -63,8 +63,16 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     const metadata = host.querySelector('[aria-label="用户登记技能"]')!;
     assert.equal(host.querySelector(".native-skills-panel")?.firstElementChild, native);
     assert.deepEqual(reads, [["/project", false]]);
-    assert.equal(native.querySelectorAll("article").length, 2);
-    const cards = [...native.querySelectorAll("article")];
+    assert.match(host.textContent!, /技能端归属核对/);
+    assert.match(host.textContent!, /声明未支持当前端/);
+    assert.match(host.textContent!, /端归属声明：claude/);
+    assert.match(host.textContent!, /实际启停见技能状态/);
+    const candidate = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "填写登记候选")!;
+    await act(async () => candidate.click());
+    assert.equal((host.querySelector('[aria-label="登记技能路径"]') as HTMLInputElement).value, "/skills/user/SKILL.md");
+    assert.equal(registered.length, 0); assert.equal(writes.length, 0);
+    assert.equal(native.querySelectorAll(".native-skills-panel__list article").length, 2);
+    const cards = [...native.querySelectorAll(".native-skills-panel__list article")];
     assert.equal(cards[0].querySelectorAll("strong").length, 3);
     assert.equal(cards[1].querySelectorAll("strong").length, 1);
     assert.match(native.textContent ?? "", /说明相同，多个来源/);
@@ -89,14 +97,14 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     const searchSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     const searchFor = async (query: string) => act(async () => { searchSetter.call(search, query); search.dispatchEvent(new window.Event("input", { bubbles: true })); });
     await searchFor("repo");
-    assert.equal(native.querySelectorAll("article").length, 1);
+    assert.equal(native.querySelectorAll(".native-skills-panel__list article").length, 1);
     assert.match(native.textContent ?? "", /同名来源冲突：同名/);
     assert.match(native.textContent ?? "", /共 3 个技能，显示 1 组/);
     assert.match(native.textContent ?? "", /解析失败/);
     await searchFor("同名");
-    assert.equal(native.querySelectorAll("article").length, 2);
+    assert.equal(native.querySelectorAll(".native-skills-panel__list article").length, 2);
     await searchFor("无匹配");
-    assert.equal(native.querySelectorAll("article").length, 0);
+    assert.equal(native.querySelectorAll(".native-skills-panel__list article").length, 0);
     assert.match(native.textContent ?? "", /共 3 个技能，显示 0 组/);
     await searchFor("");
     assert.equal(reads.length, 1);
@@ -134,7 +142,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await act(async () => refresh.click());
     assert.deepEqual(reads.at(-1), ["/project", true]);
     assert.match(native.textContent ?? "", /连接中断.*上次读取结果/);
-    assert.equal(native.querySelectorAll("article").length, 2);
+    assert.equal(native.querySelectorAll(".native-skills-panel__list article").length, 2);
     assert.doesNotMatch(native.textContent ?? "", /当前项目未发现技能/);
     await act(async () => (metadata.querySelector('[aria-label="移出技能登记仅登记"]') as HTMLButtonElement).click());
     assert.deepEqual(removed, ["/skills/not-found/SKILL.md"]);

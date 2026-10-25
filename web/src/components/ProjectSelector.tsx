@@ -1,3 +1,4 @@
+import { ProjectInitializationPanel } from "./ProjectInitializationPanel.js";
 import { useState } from "react";
 import type { BootstrapState, WorkspaceDirectory } from "../shared/contracts.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
@@ -27,6 +28,7 @@ interface ProjectSelectorProps {
 }
 
 export function ProjectSelector(props: ProjectSelectorProps) {
+  const [initializingProjectId, setInitializingProjectId] = useState<string | null>(null);
   const isFlat = props.variant === "flat";
   const [expanded, setExpanded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -104,6 +106,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
                   {isCurrent && <span className="project-selector__item-badge">当前</span>}
                 </button>
                 <div className="project-selector__item-actions">
+                  {project && !isMissing && <button type="button" className="project-selector__action-btn" onClick={() => setInitializingProjectId(project.id)}>初始化项目规范</button>}
                   {!isMissing && (project ? props.onManageProject : props.onManageWorkspaceDirectory) && <button type="button" className="project-selector__action-btn"
                     onClick={() => project ? props.onManageProject?.(project.id) : props.onManageWorkspaceDirectory?.(path)}>打开文件夹</button>}
                   {(project ? props.onRemoveProject : props.onRemoveWorkspaceDirectory) && <button type="button" className="project-selector__action-btn"
@@ -117,6 +120,8 @@ export function ProjectSelector(props: ProjectSelectorProps) {
           </div> : <p className="project-selector__empty">还没有项目，点上方新建或添加已有文件夹。</p>}
           {props.directoryError && <p role="alert">目录读取失败：{props.directoryError}</p>}
         </div>
+
+        {initializingProjectId && <ProjectInitializationPanel key={initializingProjectId} projectId={initializingProjectId} onClose={() => setInitializingProjectId(null)} />}
 
         <ConfirmDialog
           open={pendingRemoveProject !== null}

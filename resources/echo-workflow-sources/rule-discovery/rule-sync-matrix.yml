@@ -1,0 +1,3353 @@
+# 校验能力边界（诚实声明，2026-07-08 两桶重构改造后更新）：
+# `scripts/codex/check-rule-sync.sh` 对本矩阵和 CLAUDE.md/AGENTS.md 的校验分三类：
+# 1) 通用核（第一桶）双端逐字一致：直接 diff「# 一、通用核」到「# 二、」区间，不逐条 grep。
+# 2) 机制层（第二桶）承接检查：验证 CLAUDE.md/AGENTS.md 正文有指向对应 Skill 的小节 +
+#    该 Skill 文件确实含相应语义关键词，不再直接对着两桶压缩后的正文做旧版详细措辞匹配。
+# 3) 仍然有效的既有检查（hook 可执行性、合成 stdin 防回归、matrix file_patterns 自检、
+#    project-registry/codex-only skill 一致性等）保持不变。
+# 这些能发现规则整条缺失、机制层指向缺失、Skill 语义脱节、矩阵数据与正文脱节，但**不能**
+# 发现「AGENTS.md 保留了关键词但语义被削弱成简化版」这类问题——语义是否等价仍需人工比对。
+#
+# 2026-07-08 两桶重构审计发现的两处内容缺口已在同日补齐：
+# - AGENTS.md 第二桶已补「圆桌与方向性问题」「会话状态与权限」「同步与知识库」三个小节，
+#   以及「Codex 子代理派发」小节内的「动作必要性闸门」压缩表述，与 CLAUDE.md 对等。
+# - ECHO-DELEGATE-VERIFY-001（子代理执行闭环与验证责任）的详细措辞已下沉到
+#   subagent-dispatch Skill「9.6 执行闭环与验证责任」节，CLAUDE.md/AGENTS.md 对应派发
+#   小节各加一行指引指向该节。
+version: 1
+last_updated: "2026-08-27"
+rule_discovery_schema:
+  schema_version: 1
+  applies_to: "rules[]"
+  required_fields:
+    - "rules[].trigger.task_types"
+    - "rules[].trigger.risk_signals"
+    - "rules[].trigger.file_patterns"
+    - "rules[].contract"
+    - "rules[].knowledge_route"
+    - "rules[].supervision.level"
+    - "rules[].supervision.reason"
+    - "rules[].maintenance.mode"
+    - "rules[].maintenance.evidence_required"
+    - "rules[].maintenance.evidence_sources"
+  optional_fields:
+    - "rules[].eval_cases"
+    - "rules[].validation"
+  enums:
+    task_types:
+      - code
+      - text
+      - rule
+      - obsidian
+      - git
+      - project_management
+      - direction
+      - knowledge_capture
+      - obsidian_write
+    risk_signals:
+      - cross_project_write
+      - rule_file_changed
+      - git_push
+      - high_risk_state_change
+      - obsidian_write
+      - batch_task
+      - skill_gap
+      - context_overload
+      - token_pressure
+      - personalwiki_write
+    supervision.level:
+      - block
+      - remind
+      - record
+      - block_with_channel
+    maintenance.mode:
+      - auto
+      - ai_judge_auto
+      - ai_draft_confirm
+      - report_only
+  matching_semantics:
+    task_type: "exact enum match against rules[].trigger.task_types; no match when omitted by query"
+    risk_signal: "exact enum match against rules[].trigger.risk_signals; no match when omitted by query"
+    file_patterns: "repo-relative glob patterns matched against rules[].trigger.file_patterns with fnmatch; absolute paths are normalized to repo-relative paths when they are under the Echo root"
+    multi_signal: "a rule matches when any supplied query dimension matches; supplying multiple dimensions returns the union sorted by supervision.level"
+  sort_order:
+    supervision_level: "block > remind > record"
+    tie_breaker: "stable order by rule id ascending"
+  conflict_handling:
+    - "highest_supervision_level_first"
+    - "when supervision levels tie, return rules in stable rule id order"
+  unknown_fields: "ignore unknown rule fields during query; schema validation reports unknown enum values only"
+  defaults:
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns: []
+    contract: null
+    knowledge_route: null
+    supervision:
+      level: record
+      reason: ""
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+    eval_cases: []
+# 章节指向字段（claude.section / codex.agents_section）填写约定（2026-07-04 起）：
+# - 必须填目标文件中可整串 grep 到的原文：markdown 标题原文（去掉 # 号）或加粗段落开头原文
+# - 不允许描述性改写、简称或「父节 / 子节」组合路径
+# - 该侧无文档表达时显式留空 "" 并把 sync_policy 设为对应 primary，禁止填不存在的章节名
+# - 存量不合规条目暂不批量改，改到哪条顺手规范哪条
+rules:
+  - id: ECHO-SYNC-001
+    title: "CLAUDE.md ↔ AGENTS.md 双向同步"
+    category: "process"
+    canonical_summary: "任一边修改规则语义后，必须查矩阵确认另一边是否同步；若规则属于 living-doc 级内容且缺映射或缺 sync zone，AI 必须先基于 docs/obsidian-sync-map.yml 的 approved_living_docs 生成候选补丁包，由用户确认归宿文章、区块位置和补丁本身，再在同一回合补齐映射、sync zone 与正文。AI 会话内同步是新建映射和 sync zone 的唯一权威路径；hook 只兜底刷新已存在路由。缺少 ~/.config/anthropic-key 只代表 post-commit 兜底未运行，不能作为会话内 Obsidian 主路径未写入的理由。改过规则文件的会话最终回复必须明确写出 Obsidian 同步状态和 GitHub commit/push 状态。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "同步与知识库（细则见 obsidian-capture Skill）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "同步与知识库（细则见 obsidian-capture Skill）"
+      agents_section_note: "双端均保留同步入口；Claude 端另有双端语义巡检入口，操作细则由 skill-manager Skill「双端语义巡检」共享承接，Codex 端不新增无关机制条文。"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/codex/check-rule-sync.sh"
+        - "scripts/shared/stop-rule-sync-check.sh"
+        - "scripts/codex/stop-rule-sync-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - rule
+      risk_signals:
+        - rule_file_changed
+      file_patterns:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "config/rule-sync-matrix.yml"
+        - ".codex/agent-prompts/*.md"
+        - ".codex/agents/*.toml"
+        - ".codex/hooks.json"
+        - "scripts/codex/*"
+    contract: "规则文件改动后必须同步另一端规则表达、矩阵和 Obsidian living-doc 状态。"
+    knowledge_route: "项目/echo/版本演化日志.md"
+    supervision:
+      level: block
+      reason: "规则文件变更收尾前必须完成矩阵与 Obsidian 状态核验。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/rule-sync-matrix.yml"
+        - "docs/obsidian-sync-map.yml"
+        - "git diff -- config/CLAUDE.md config/AGENTS.md config/rule-sync-matrix.yml"
+    eval_cases:
+      - query:
+          task_type: rule
+        expect:
+          - ECHO-SYNC-001
+
+  - id: ECHO-RULE-LAYER-001
+    title: "规则分层精简与用户视角验收"
+    category: "process"
+    canonical_summary: "规则精简不是削弱保护力，而是把规则放到正确位置。常驻规则只保留硬边界、触发条件、必须动作和禁止项；Hook 承接能机械检查的路径、敏感文件、脱敏、同步和收尾证据，且 Hook 是保险，不替代主动判断；Skill / 说明书承接长流程、模板、模型细则、派单格式、失败链细节和案例；历史背景、事故故事、重复解释、没有保护力的表演性声明，抽出判别标准后归档或删除。规则治理按项目开发处理：产品思维回答做什么，架构思维回答东西怎么走；产品方案、技术实施方案和 roadmap 必须一致；验收以用户体验完整、稳定、可用为准，不以文档变短、代码写完、测试通过单独判完成。处理任一最小单元时必须说明旧规则去向：保留、Hook 承接、下沉到 Skill / 说明书、归档或删除；说不清去向就暂停。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则分层与用户视角验收"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "规则分层与用户视角验收"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - rule
+        - project_management
+      risk_signals:
+        - rule_file_changed
+      file_patterns:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "config/rule-sync-matrix.yml"
+        - "docs/roadmap.md"
+    contract: "规则精简前必须判断保护目标和去向；产品思维、架构思维、技术实施方案和 roadmap 保持一致；最终验收以用户体验完整稳定可用为准。"
+    knowledge_route: "方案/工程项目/Echo规则体系精简实施方案.md"
+    supervision:
+      level: block
+      reason: "说不清规则去向会削弱保护力，必须暂停而不是继续删改。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "config/rule-sync-matrix.yml"
+        - "docs/roadmap.md"
+    eval_cases:
+      - query:
+          task_type: rule
+        expect:
+          - ECHO-RULE-LAYER-001
+
+  - id: ECHO-GIT-001
+    title: "git push 前脱敏扫描"
+    category: "safety"
+    canonical_summary: "任何代码项目 git push 前必须扫描本轮将推送内容，发现本地用户名绝对路径、sk-、Bearer、cli_、wx_、含密码数据库连接串等敏感内容时立即停下，修正后再推。pretool-git-push-sanitize.sh / pre-push-sanitize.sh 承接机械扫描。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Git 与安全规则"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Git 与安全规则"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse:Bash"
+      scripts:
+        - "scripts/pre-push-sanitize.sh"
+        - "scripts/codex/pretool-git-push-sanitize.sh"
+    obsidian:
+      target: "~/Obsidian/PersonalWiki/项目/echo/版本演化日志.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+
+  - id: ECHO-GIT-002
+    title: "代码项目默认 push 收尾"
+    category: "process"
+    canonical_summary: "代码项目本轮产生 commit 后，必须先脱敏扫描再自动 push 到当前分支 upstream；报告完成前若 HEAD 领先 upstream，必须 push 或明确未 push 原因。没有 upstream 时不能用 origin/main 代替。push 前检查 upstream..HEAD，若包含非本轮 commit，必须列出会被连带 push 的 commit 并说明归属。混合工作区只报告未纳入本次提交且未扫描的改动，不把不明来源改动一起提交，也不能因此跳过已提交 commit 的 push。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Git 与安全规则"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Git 与安全规则"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+    obsidian:
+      target: "~/Obsidian/PersonalWiki/项目/echo/版本演化日志.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - git
+      risk_signals:
+        - git_push
+      file_patterns:
+        - "scripts/shared/stop-closeout-check.sh"
+    contract: "代码项目本轮产生 commit 后必须 push 或说明未 push 原因；Stop hook 对 git commit/push 后缺 GitHub 状态的最终回复做提醒。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "commit 和 push 状态容易混淆，必须在最终报告拆开说明。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/stop-closeout-check.sh"
+        - "git status --branch --short"
+
+  - id: ECHO-GIT-004
+    title: "Git 远程历史保护"
+    category: "safety"
+    canonical_summary: "禁止默认建议或执行 git push --force、空仓库强推到已有历史远程、git reset --hard 后推已发布 commit。唯一例外是用户明确要求覆盖历史，AI 先说明旧 commit 会消失且可能不可恢复，再等用户二次确认。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Git 与安全规则"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Git 与安全规则"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - git
+      risk_signals:
+        - git_push
+      file_patterns: []
+    contract: "远程历史覆盖默认禁止；用户明确要求时必须先披露不可恢复风险，再等二次确认。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "远程历史覆盖可能导致已发布 commit 消失，必须阻断默认执行路径。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "用户二次确认原文"
+
+  - id: ECHO-GIT-003
+    title: "多会话改动保护"
+    category: "process"
+    canonical_summary: "看到未提交改动时，默认先当作用户或其他会话改动，不得擅自撤回、覆盖、格式化或纳入本轮提交；只有明确确认属于本轮误改，且保留可恢复证据，才可清理。多会话同时施工时，只 stage 明确属于本轮的文件；提交前必须用 git diff --cached --name-only 确认暂存清单，不得混入其他会话改动。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Git 规则"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Git 规则"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - git
+      risk_signals:
+        - git_push
+      file_patterns:
+        - "git diff --cached --name-only"
+    contract: "工作区出现未提交改动时，默认按用户或其他会话改动处理；只 stage 本轮明确文件，提交前用 git diff --cached --name-only 核对清单。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "混入其他会话改动会造成覆盖或误提交，必须先确认暂存边界。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "git diff --cached --name-only"
+
+  - id: ECHO-CONTEXT-ANCHOR-001
+    title: "上下文健康锚点"
+    category: "communication"
+    canonical_summary: "面向用户的正式回复第一行固定写「执笔人，已接续。」作为低频规则记忆心跳；它不是问候语，也不是会话内自动压缩机制。锚点只出现在正式回复第一行，中间进度更新、工具前说明、等待 worker 返回、短状态更新等不重复写，避免健康信号噪音化。写出锚点只说明 Echo 规则仍有被读取的迹象，不能证明完整读取或所有规则都已遵守；不要通过增加开头、结尾或多处锚点来证明完整读取，可靠性不能靠口号、整文件 hash 或重复锚点证明。连续正式回复漏写，或同时出现需求误读、重复纠错、忘记收尾状态时，判断为上下文健康异常；处理动作是生成接续摘要。规则可靠性优先由接续摘要和关键场景校验承担，关键场景包括收尾、接续、跨项目授权等高损失节点。锚点不写入工具输出、代码块、commit message、文件正文、prompt 模板、引用原文或需要用户复制的完整 Markdown 块内部。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "语言锁定（防漂移）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "语言与沟通"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "正式用户回复第一行使用单一固定锚点；中间进度、工具前说明、等待子代理和短状态更新不重复写。锚点只做低频心跳，不能证明完整读取或规则遵守；可靠性由接续摘要和收尾、接续、跨项目授权等关键场景校验承担。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "该规则用于提前暴露上下文过载或规则遗忘，不作为阻断项。"
+    maintenance:
+      mode: auto
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "docs/obsidian-sync-map.yml"
+
+  - id: ECHO-CONTEXT-STATE-001
+    title: "上下文状态外置与选择性接续"
+    category: "communication"
+    canonical_summary: "状态外置按恢复能力回答三问：接什么（目标、有效决定、授权来源和适用范围），接哪里（当前有效材料、最近已核验完成位置、未收口或结果未知动作），怎么接（下一动作、完成判据、真阻塞解除条件）。状态文件保存实际下一动作正文或执行端可靠可读的引用，证据和长材料用路径及必要定位。接续结合当前请求核对旧授权，仍有效授权不反复询问；按影响下一动作的信息核对材料版本，不要求全量哈希；后台或外部动作未知先查真实状态再重试。保存断点本身不停止任务或要求换会话。脚本只检查基本结构和空占位，语义正确由验收判断；接受有内容的旧摘要，--full 保留兼容但不再选择固定栏目。新会话仍仅在用户明确要求接续时读取索引中的未过期 active 状态；有效期、索引和归档生命周期不变。roadmap 记项目进度，session-state 只记会话断点，有 roadmap 开发默认只更新 roadmap，状态外置仍只用于无 roadmap 一次性任务或上下文压力中途未收口。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "会话状态与权限"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: ""
+      agents_section_note: "已知缺口：AGENTS.md 第二桶目前没有对等的「会话状态与权限」小节，2026-07-08 两桶重构审计发现，见发现清单，待后续任务补节"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/session_state.py"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals:
+        - context_overload
+      file_patterns:
+        - ".echo/session-index.yml"
+        - ".echo/session-states/*.md"
+        - ".echo/archive/**"
+        - "scripts/session_state.py"
+        - "docs/governance-lock.md"
+        - "docs/roadmap.md"
+    contract: "使用 scripts/session_state.py 保存能回答接什么、接哪里、怎么接的实际内容；下一动作正文或执行端可靠可读的引用写入状态文件。脚本基础检查不保证语义正确；旧摘要有实际内容可接受，--full 仅兼容。接续按当前请求核对授权与必要材料版本，结果未知动作先查再重试，保存断点不停止任务。保持现有索引、有效期、读取触发及归档生命周期。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "上下文状态外置用于防止长会话漏规则，也要避免旧状态污染新任务。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/session_state.py"
+        - "tests/test_session_state.py"
+        - ".echo/session-index.yml"
+
+  - id: ECHO-TOKEN-HYGIENE-001
+    title: "Token 节制与短输出"
+    category: "communication"
+    canonical_summary: "会话内默认短答，优先输出结论、风险和下一步；不复述完整工具输出、长 diff、长文件内容。读文件先定位再读片段，长材料先抽摘要和关键段，探索/扫描/批量机械检查优先用子代理或脚本隔离上下文并返回短摘要。用户要求完整方案、审查报告、可复制 Markdown 或最终收尾状态时必须完整；其他场景默认克制。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "沟通原则"
+      agents_section_note: "2026-07-08 两桶重构后无独立标题，内容压缩折叠进通用核「沟通原则」小节，随通用核逐字双端同步"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "沟通原则"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals:
+        - token_pressure
+      file_patterns: []
+    contract: "默认短答、精准读取、摘要化回传；只有用户要求完整交付或收尾状态时展开。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "Token 节制是默认沟通和上下文卫生提醒，不应阻断任务执行。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+    eval_cases:
+      - query:
+          risk_signal: token_pressure
+        expect:
+          - ECHO-TOKEN-HYGIENE-001
+
+  - id: ECHO-PAYLOAD-RESIDENCY-001
+    title: "大 payload 驻留治理"
+    category: "workflow"
+    canonical_summary: "大体积内容不得无必要地重复驻留在长生命周期会话中；优先使用当前执行环境可访问、可校验、可保留到验收结束的引用方式。多代理共享大输入，或读取长会话／多文件后将形成正式事实、审查结论或供父会话决策时，指定唯一完整读取 owner：同一冻结输入与任务合同只完整读取一次并形成可回溯交接，后续按证据定位定点或增量回读；输入、目标、验收或用户纠偏变化时交接失效。短输入、简单问答与单文件轻任务豁免。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "工程纪律"
+      agents_section_note: "机制层入口位于「子代理派发（细则见 subagent-dispatch Skill）」；唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「大 payload 驻留治理（规则 E 唯一规范正文）」"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "工程纪律"
+      agents_section_note: "机制层入口位于「Codex 子代理派发（细则见 subagent-dispatch Skill）」；唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「大 payload 驻留治理（规则 E 唯一规范正文）」"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+    contract: "唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「大 payload 驻留治理（规则 E 唯一规范正文）」；按当前执行环境判断原生引用、路径或共享存储、稳定缓存或压缩、发送前字节预检与外置后验证能力，依序选择原生附件、可访问共享存储、有界摘录或分页或受控缩略图；无可靠读取通道或引用失效时停止并报告。外置合同必须覆盖可访问性、不可变性、完整性（哈希+字节数）、保留期、清理责任、失效处理、验收重读与图像例外，并遵守不扩大信任范围、未知敏感级不外置、不得擅自上传外部存储、跨项目或外部写仍单独授权、删除仍单独授权。完整读取交接由同节单点维护：指定唯一 owner，记录 source／snapshot／cutoff、coverage、findings 与 locator、open_items、reuse 与 invalidations；主会话未收到合格交接不得声称完整读取或据此开工。阈值只在 Skill 参数层维护。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: block
+      reason: "引用不可访问或失效时必须停止并报告，不能仅提醒后继续；本规则与保持 remind 级的 ECHO-TOKEN-HYGIENE-001 分离。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+
+  - id: ECHO-ENV-ISOLATION-001
+    title: "任务通道与真实执行环境隔离"
+    category: "workflow"
+    canonical_summary: "分派前须区分「任务通道」与「真实执行环境」，按副作用与共享状态判断执行位置；写共享状态/全局配置的动作须本机受控并单独授权。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "工程纪律"
+      agents_section_note: "机制层入口位于「子代理派发（细则见 subagent-dispatch Skill）」；唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「端-环境隔离（规则 A 唯一规范正文）」"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "工程纪律"
+      agents_section_note: "机制层入口位于「Codex 子代理派发（细则见 subagent-dispatch Skill）」；唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「端-环境隔离（规则 A 唯一规范正文）」"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+    contract: "唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「端-环境隔离（规则 A 唯一规范正文）」；分派前核查工作目录、worktree、Git index、HOME、输出目录、全局配置、网络与凭证是否共享，按副作用和共享状态确定路由。只读无持久副作用可走任一合规通道；项目写入只由指定文件所有者执行；共享或全局写入须本机受控并单独授权；无隔离的并发写停止或串行；真实桌面或 Hook 运行时、本机凭证、真实会话续发须本机完成；环境证据未知不得假定隔离。并发所有权以真实 thread/agent 状态和派单白名单为权威。A 只验路由判据，D1 完成隔离验证前保持 🚧。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: block
+      reason: "共享状态或全局配置写入、白名单重叠并发写、环境证据未知时必须停止或取得单独授权，不能仅提醒后继续。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+
+  - id: ECHO-MILESTONE-ACCEPTANCE-001
+    title: "里程碑终态验收与证据分层"
+    category: "workflow"
+    canonical_summary: "验收对象是可观测的里程碑终态行为，不是「测试返回 0」。高风险改动分别记录 RED/GREEN、静态检查、独立审查与真机证据；未命中的改动给一条能直接指认的终态证据即可收口。普通 PPT 检查代表样张与关键改动即可，不默认逐页、真机或独立审查；明确功能风险、具体异常或用户明确要求时才按对应范围补查。只有高风险、明确具体缺陷信号或用户明确要求时独立审查，同一批只审一次，返修只窄复核原阻断问题。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "工程纪律"
+      agents_section_note: "机制层入口位于「子代理派发（细则见 subagent-dispatch Skill）」；唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「里程碑终态验收（规则 B 唯一规范正文）」"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "工程纪律"
+      agents_section_note: "机制层入口位于「Codex 子代理派发（细则见 subagent-dispatch Skill）」；唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「里程碑终态验收（规则 B 唯一规范正文）」"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#0.5 里程碑终态验收（规则 B 唯一规范正文）"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+    contract: "唯一规范正文为 .agents/skills/subagent-dispatch/SKILL.md「里程碑终态验收（规则 B 唯一规范正文）」；验收以真实触发路径上的可观测里程碑终态行为为对象。RED/GREEN 不逐 commit 上报，但每个关键失败模式须保留一次针对性 RED 与修复后一次 GREEN，每个里程碑须取得一次真实终态证据；高风险档下各层证据分别记录，低风险档给一条可直接指认的终态证据即可收口。施工前记录基线，只修相关失败；无关既有失败单独登记隔离，并证明无新增回退。普通里程碑由执行端完成必要自检，主会话回读关键结果；只有高风险、明确具体缺陷信号或用户明确要求时独立审查，同一批只审一次。每批最多集中返修一次、只对原阻断问题窄复核一次并强制收口；非阻断问题不自动进入 Roadmap。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "本规则定义验收口径与证据分层，需在里程碑收口时主动提醒执行；它不新增机械阻断条件，也不应因某类证据暂缺而脱离任务既定验收范围自动阻断。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+
+  - id: ECHO-CODEX-OUTPUT-COMPRESSION-001
+    title: "Codex 回复压缩口径"
+    category: "communication"
+    canonical_summary: "Codex 端执行中进度更新默认一行，最多说明当前阶段和下一步，不展开完整推理链；同一背景、风险、判断依据只首次说明，后续只报告新变化；工具前后不逐条复述我准备/我已经，除非出现阻塞、风险、等待超 30 秒或需要用户决策；过程回复优先用事实短句，只输出必要状态、阻塞、风险和用户决策点，禁止非必要解释性内容；设计、验证和解释均以完成当前任务所需为限，一次问题只修对应根因，不额外叠加缺少风险证据的流程、规则或防线；最终回复默认只保留结果、验证、剩余风险，无剩余风险时一段话收束；收尾状态只输出有信息量的差异，无文件改动、无同步对象、无未推送提交、无剩余风险时不单独输出空状态。"
+    claude:
+      file: ""
+      section: ""
+      section_note: "Codex 端专属收紧规则，ClaudeCode 暂不需要同步。"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 回复压缩口径"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "codex_primary"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals:
+        - token_pressure
+      file_patterns:
+        - "config/AGENTS.md"
+    contract: "Codex 端过程更新只给当前阶段、下一步或新变化；设计、验证和解释以完成当前任务所需为限，一次问题只修对应根因，不额外叠加缺少风险证据的流程、规则或防线；禁止非必要解释；最终回复只保留结果、验证、剩余风险；无信息量差异时不输出空状态。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "行为硬规则，无独立 hook 机械阻断，靠 AGENTS.md 常驻约束执行。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/AGENTS.md"
+        - "config/rule-sync-matrix.yml"
+    eval_cases:
+      - query:
+          task_type: text
+        expect:
+          - ECHO-CODEX-OUTPUT-COMPRESSION-001
+
+  - id: ECHO-WRITING-POLISH-001
+    title: "写作打磨与防跳结论"
+    category: "communication"
+    canonical_summary: "回复和成文都追求顺滑：每段接住上一段读者会冒出的疑问，不把初稿当成品。成文类正文（知识库词条、IP 内容、复盘文档、对外文章）落笔前必须先读 ~/Obsidian/PersonalWiki/规范/写作方法论.md 并按其骨架打磨（事件开场、防跳结论、证据带局限、数字具体化）后输出；文件缺失时停下告知，不凭记忆凑一版风格。方法论笔记是唯一真相源，规则文件只留触发条件+路径指针。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "沟通原则"
+      agents_section_note: "通用核条目，随通用核逐字双端同步；细则在 Obsidian 写作方法论笔记，另有 obsidian-capture SKILL.md 2b 节与 scheduled-tasks/monthly-review.md Step 2 引用同一笔记"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "沟通原则"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "成文类正文先读写作方法论笔记再落笔；日常回复保持段落间承接顺滑。"
+    knowledge_route: "规范/写作方法论.md"
+    supervision:
+      level: remind
+      reason: "写作风格是质量提醒，不应阻断任务执行。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "docs/obsidian-sync-map.yml"
+
+  - id: ECHO-TOKEN-OBSERVER-001
+    title: "Token 全局观测层"
+    category: "workflow"
+    canonical_summary: "Token Tracker CLI 已退役：tt 拒绝所有执行，旧管理器拒绝恢复接入，旧 Stop 入口不运行第三方程序。Claude Echo 状态栏与上下文缓存保留，停止写入 Tracker 缓存；Codex 保留官方额度显示。普通会话查找与启动仍由 huihua 提供。保留安装包和历史数据，未执行卸载。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "红线清单（疑似命中就停下来问，即使处于auto 模式）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "红线清单（疑似命中就停下来问，即使处于auto 模式）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/token_observer/statusline.py"
+        - "scripts/token_observer/manage_token_tracker.py"
+        - "tools/tt-wrapper/tt"
+        - "scripts/install.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+      risk_signals:
+        - token_pressure
+      file_patterns:
+        - "scripts/token_observer/**"
+        - "scripts/install.sh"
+        - "~/.codex/config.toml"
+        - "~/.claude/settings.json"
+    contract: "保留 Echo 上下文状态栏，第三方 Token CLI 停用；状态栏与全局配置的变更仍须受控处理。"
+    knowledge_route: "项目/echo/版本演化日志.md"
+    supervision:
+      level: remind
+      reason: "Token 观测层用于上下文和额度可见性，配置写入有全局影响，必须提示风险但不默认阻断。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/token_observer/manage_token_tracker.py audit"
+        - "tests/test_token_tracker_echo_integration.py"
+    eval_cases:
+      - query:
+          risk_signal: token_pressure
+        expect:
+          - ECHO-TOKEN-OBSERVER-001
+
+  - id: ECHO-MODEL-001
+    title: "Codex 子代理模型策略"
+    category: "workflow"
+    codex_current_policy: "Astra 负责实质业务规划与设计，覆盖 PPT 批次与逐份大纲、内容卡、视觉方案、内容页设计、教案的目标、活动与评价，以及开发架构、接口与数据含义；长期任务只确定整体方向与当前阶段。Sol 负责已定方案内的明确执行，并自主处理技术细节和局部修复；普通当前任务的短步骤使用任务内 Sol／medium；仅当用户明确要求创建新任务或独立执行，且长任务、批量任务适合独立生命周期时，使用独立 Sol／medium。现有打杂端继续处理机械工作，Terra 可选作独立审查，简单任务不强行跨模型流转。Sol 仅在未决、阻断、完成三态向指定父任务主动回报，Astra 裁决后，按 Skill 0.1.2.2 的原授权、范围、资源 owner、模型、通道与证据重核条件决定同一 Sol 任务续做；消息只作执行报告，不授权指挥其他任务。独立任务按实际业务项目选择 projectId，项目归属与 worktree／local 执行环境分开，侧边栏分组不是项目，只有真正无项目的临时事项使用 projectless。任务包沿用既有拓扑与验证字段，不另叠第二套合同。静态检查不等于运行时强制。"
+    canonical_summary: "Codex 由 GPT-6（Astra）负责需求、方案、复杂判断和验收，Sol／medium 负责已定方案施工与任务内验证；风险不自动抬高执行模型。任务内子代理是默认施工通道，独立桌面任务只在用户明确要求时创建。参数、档位准入、真实模型证据、复用与守候细则由 subagent-dispatch Skill 单点维护；参数被拒绝时阻断本次派发，不静默换模型，真实档位无法回读时如实标注并核验产物。执行末端不得再派；写入任务回读实际改动并逐项对账派单白名单，运行时工具权限或审批不等于业务授权。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates:
+        - ".codex/agent-prompts/echo-worker.md"
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/codex/check-rule-sync.sh"
+        - "scripts/project-adapter/project-template.agents.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+
+  - id: ECHO-DELEGATE-001
+    title: "子代理派发规则（五步流水线）"
+    category: "workflow"
+    canonical_summary: "新任务进来或当前任务完成后有未完成子项时，走五步流水线：读 roadmap.md、识别未完成子项做文件冲突+上游依赖两问、两问都否则并行派、任一失败进失败链、全部验收通过后统一回报并更新 roadmap 状态。无 roadmap 不启动流水线；用户要求串行则退化串行派发。失败链按端分流：Claude Task / Agent 专属链为 Sonnet → Sonnet 重试 → Opus 子代理 → Opus 主会话；这组模型名只属于 Claude。Codex 执行端同路径第二次失败后停止，只回传失败对象、失败信号和尝试；主会话决定拆分、补材料、补权限、升 effort 或跨模型。遇到 quota / rate limit 时如实报告，不登记状态、不静默换模型、不重复创建同内容任务。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "默认派发工作流"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates:
+        - ".codex/agent-prompts/echo-worker.md"
+      cli_agents:
+        - ".codex/agents/echo_worker.toml"
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "多子项任务必须走五步流水线；无物理化 roadmap 不得启动流水线。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "派发规则影响所有执行质量，但不需要硬阻断；未走流水线时提醒。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+
+  # 2026-07-08 补齐：本条详细措辞下沉到 subagent-dispatch Skill「9.6 执行闭环与验证责任」节；
+  # CLAUDE.md「子代理派发」小节 + AGENTS.md「Codex 子代理派发」小节各加一行指引指向该节。
+  - id: ECHO-DELEGATE-VERIFY-001
+    title: "子代理执行闭环与验证责任"
+    category: "workflow"
+    canonical_summary: "主会话在既有业务授权内保留完整执行能力，按必要性、成本和专业分工选择是否派发。角色、行数或混合代码与文本仅提醒，删除、跨项目、敏感文件、发布和沙箱等安全门禁保持；派发、模型和独立审查事实仍核对真实证据，执行末端禁套娃与范围锁保持。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#9.6 执行闭环与验证责任"
+      prompt_templates:
+        - ".codex/agent-prompts/echo-worker.md"
+      cli_agents:
+        - ".codex/agents/echo_worker.toml"
+      hooks: []
+      scripts:
+        - "scripts/codex/check-rule-sync.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "分工检查只作一行stderr提醒，不输出allow覆盖其他Hook。清理授权、撤销和缩范围由主会话结合真实用户上下文判断，用户无需固定口令或候选编号；子代理只交清单。脚本保留真实根线程、候选范围、快照和一次消费检查，不解析用户语义；细则以subagent-dispatch Skill「9.6 执行闭环与验证责任」为准。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "派发是必要性与成本选择，主会话能力不能被角色检查误拦；安全门禁保持。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/AGENTS.md"
+        - "config/CLAUDE.md"
+        - "最终回复中的执行证据"
+
+  - id: ECHO-ACTION-NECESSITY-001
+    title: "动作必要性与验证合同闸门"
+    category: "workflow"
+    canonical_summary: "普通可逆任务有必要时做一次直接相关检查；同一任务、输入与产物未变且已有有效结果时直接收尾。简单问答、普通文案、不确定、阶段完成、普通批量或换执行者不自动增加检查层数。只有真实涉及不可逆数据损失、权限／安全边界、生产外部写入或共享可变状态时才签完整验证合同；安全授权、数据保护和规则同步不因精简取消。完整合同继续保留在 subagent-dispatch Skill 第 10 节。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#动作必要性闸门完整版（双端共用验证合同）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: ""
+      agents_section_note: "已知缺口：AGENTS.md「Codex 子代理派发」小节暂无「成本型动作」压缩表述，2026-07-08 两桶重构审计发现，见发现清单"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+        - "scripts/codex/check-rule-sync.sh"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#动作必要性闸门完整版（双端共用验证合同）"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - project_management
+      risk_signals:
+        - high_risk_state_change
+        - batch_task
+      file_patterns:
+        - "scripts/shared/precheck-self-claim.sh"
+        - "config/AGENTS.md"
+        - "config/CLAUDE.md"
+    contract: "普通任务按一次必要检查或已有有效结果收口；普通批量本身不自动升档。具体高风险任务仍由主会话签 V0—V3 合同，执行端只采集事实，信号只停止上报、不自动升降档或放行。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "完整打包、全量测试和批量处理容易被流程惯性触发，提醒模型先判断必要性，避免过度验证。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "config/AGENTS.md"
+        - "config/CLAUDE.md"
+        - "scripts/shared/precheck-self-claim.sh"
+        - "scripts/validation_governance/validate_contract.py"
+        - "tests/test_validation_governance_contract.py"
+        - "最终回复中的轻量证据与剩余风险说明"
+    eval_cases:
+      - query:
+          risk_signal: batch_task
+        expect:
+          - ECHO-ACTION-NECESSITY-001
+
+  - id: ECHO-REVIEW-001
+    title: "冷眼审查"
+    category: "quality"
+    canonical_summary: "独立审查仅在用户明确要求，或真实涉及不可逆数据损失、权限／安全边界、生产外部写入时执行；普通规则文案、可逆配置、PPT、批量、不确定、阶段完成或换执行者不自动触发。审查输入只含目标、范围、必要原文或 diff 引用和验收要点；同一批只审查一次，阻断问题集中返修后只窄复核原问题。改变实际权限、安全拦截、删除保护或生产写入行为的规则与代码仍按具体风险审查。Codex 独立审查证据默认 Terra/high；模型元信息能回读时记录，缺少可选元信息不阻断已达到要求的产物。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "收尾自检"
+      mechanism_note: "2026-07-08 两桶重构后，本规则原文逐字活在通用核（第一桶）「收尾自检」小节，双端相同；冷眼审查与对抗性审查均用 Agent(general-purpose) 派子代理，显式 model: opus（v6.0 起 Claude 端无 Codex 插件，/codex:adversarial-review 通道已移除）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾自检"
+      mechanism_note: "Codex 桌面端 Level 3 优先用普通任务内 spawn_agent 显式选择 gpt-5.6-terra / high；运行时拒绝、固定模型角色或需要独立环境时，在当前项目常驻授权下创建独立 Terra/high 桌面任务。复杂最终收口可用 Terra/xhigh；Sol/high 及以上是主会话人工合同门禁，Hook 不能从派单正文证明授权。两种通道都必须回读真实 turn_context.model/effort；两类执行端均禁止再次派发或创建任务。"
+      prompt_templates:
+        - ".codex/agent-prompts/echo-reviewer.md"
+        - ".codex/agent-prompts/echo-adversarial.md"
+      # legacy: .codex/agents/*.toml 仅为旧 v1/CLI 兼容配置，不是桌面 v2 派发入口、模型证据或 Level 3 完成证据
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals:
+        - high_risk_state_change
+      file_patterns:
+        - ".codex/agent-prompts/echo-reviewer.md"
+        - ".codex/agent-prompts/echo-adversarial.md"
+        - "scripts/shared/stop-closeout-check.sh"
+    contract: "用户明确要求或真实涉及不可逆数据损失、权限／安全边界、生产外部写入时独立审查；普通规则文案、PPT、批量和阶段完成不自动触发。同一批只审查一次，集中返修后只窄复核原问题。"
+    knowledge_route: null
+    supervision:
+      level: block
+      reason: "发布逻辑、写入核心状态或防误操作逻辑出错会造成高影响结果。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "git diff"
+        - "Claude reviewer/adversarial 子代理返回结论"
+        - "Codex Sol/high 子线程或独立任务的 threadId、turn_context.model/effort 与最终回复"
+        - "scripts/shared/stop-closeout-check.sh"
+    eval_cases:
+      - query:
+          risk_signal: high_risk_state_change
+        expect:
+          - ECHO-REVIEW-001
+
+  - id: ECHO-ROUNDTABLE-001
+    title: "方向性问题主动建议圆桌讨论"
+    category: "workflow"
+    canonical_summary: "用户明确要求圆桌时执行；否则，仅在重要方向存在分歧、需要多角度判断时建议圆桌。已明确授权的清单直接执行，必要澄清按「动手前确认」处理；完整 roundtable 必须实际派子代理并区分 agent 原始结论与主会话汇总。Codex 普通角色优先用任务内 spawn_agent 显式指定 Terra / Sol、reasoning_effort 与 fork_turns=none；Luna、固定模型角色、运行时拒绝或独立环境需求使用独立桌面任务，create_thread 显式 model + thinking 且 fail-closed。两类任务都是执行末端，必须回读真实 turn_context.model 与 effort。完整报告与短圆桌结构仍按 roundtable Skill。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "圆桌与方向性问题（细则见 roundtable Skill）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "圆桌与方向性问题（细则见 roundtable Skill）"
+      agents_section_note: "双端入口同口径；完整执行细则见 roundtable Skill。"
+      prompt_templates:
+        - ".codex/agent-prompts/echo-strategist.md"
+        - ".codex/agent-prompts/echo-challenger.md"
+        - ".codex/agent-prompts/echo-synthesizer.md"
+        - ".codex/agent-prompts/echo-censor.md"
+      cli_agents: []
+      skills:
+        - ".agents/skills/roundtable/SKILL.md"
+      hooks: []
+      scripts:
+        - "scripts/codex/check-rule-sync.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - direction
+      risk_signals: []
+      file_patterns: []
+    contract: "重要方向存在分歧、需要多角度判断时建议圆桌；用户明确要求或确认后执行。已明确授权的清单直接执行。默认完整圆桌输出完整议事报告；短圆桌输出方向、风险、备选、收益，不限制字数但必须保持决策密度。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "重要方向分歧需要多角度判断时建议圆桌，用户决定是否执行。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - ".codex/agent-prompts/echo-strategist.md"
+
+  - id: ECHO-CROSS-001
+    title: "跨项目写授权"
+    category: "safety"
+    canonical_summary: "会话只对当前项目有修改权，其他项目默认只读。Echo 会话可作为基础设施层跨项目写，但必须满足授权三要件：将动文件的绝对路径清单、每个文件的语义改动说明、用户明确授权词。绝对禁区授权也不执行；含糊肯定、疑问句、plan 批准、ExitPlanMode、auto mode、上一轮做过、为了纠错想回滚都不算授权。授权只对本次清单有效，清单执行完即失效；发现清单外问题只写发现清单。Bash 窄口诚实边界、Codex apply_patch coverage gap 完整说明，以及白名单扩列机制（子代理发现需要改白名单外文件时，不直接判失败，返回扩列申请，由主会话判断同意/拒绝/拆任务）下沉到 subagent-dispatch Skill「白名单扩列机制 + 跨项目操作边界细则」节（V2 B1-batch-3 阶段；B1-batch-4 合并白名单扩列覆盖）；CLAUDE.md / AGENTS.md 常驻保留机制诚实边界关键句与 Codex coverage gap 关键提示。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "跨项目操作边界"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-cross-project-check.sh"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#白名单扩列机制-跨项目操作边界细则"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "跨项目写授权"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-cross-project-check.sh"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#白名单扩列机制-跨项目操作边界细则"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+      risk_signals:
+        - cross_project_write
+      file_patterns:
+        - "~/**"
+        - "scripts/shared/pretool-cross-project-check.sh"
+    contract: "跨项目写必须先满足清单、改动说明和用户明确授权词；绝对禁区不执行，授权不延伸到清单外语义单元。"
+    knowledge_route: null
+    supervision:
+      level: block
+      reason: "跨项目写会越过当前会话项目边界，必须由用户确认具体文件和语义改动。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "用户授权原文"
+        - "拟修改文件绝对路径清单"
+        - "git diff --name-only"
+        - "scripts/shared/pretool-cross-project-check.sh"
+    eval_cases:
+      - query:
+          risk_signal: cross_project_write
+        expect:
+          - ECHO-CROSS-001
+
+  - id: ECHO-CROSS-002
+    title: "PersonalWiki 受控捕获通道"
+    category: "safety"
+    canonical_summary: "任何项目会话可在用户明确要求写入 Obsidian / PersonalWiki 时，把项目日志、复盘、经验、方案等追加到指定 Markdown 路由，或通过 capture.py write 的 replace_zone 协议更新已授权 Obsidian current 区；不做全白名单。仓库 Roadmap 继续按项目 Git 编辑。演化日志和 Changelog 保持追加，历史授权不转成本轮授权。Obsidian current 区更新须有明确 selector、源哈希、预览与确认；同一轮同范围授权持续有效，跨区修改或删除另行授权。正文必须在白名单目录下，禁止 .obsidian/ .git/ _templates/ 和密钥类文件，PersonalWiki 的 GitHub 同步由用户手动 sync.sh。capture.py write 的规范 Python 单命令有受控 Bash 窄口；Codex 端 apply_patch 路径解析和其他复杂 Bash 窄口仍不可靠，不得把受控通道扩大表述为全部写入工具均有机械保护。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "跨项目操作边界 → PersonalWiki 受控捕获通道"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-cross-project-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "跨项目写授权 → PersonalWiki 受控捕获通道"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-cross-project-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    coverage_gaps:
+      codex_apply_patch: |
+        Codex 端 apply_patch 的 PreToolUse 路径解析不可靠，受控捕获通道在 Codex 端
+        主要依赖文字规则 + 收尾检查，不得把 apply_patch 说成已有可靠机械保护。
+    trigger:
+      task_types:
+        - knowledge_capture
+        - obsidian_write
+      risk_signals:
+        - personalwiki_write
+        - cross_project_write
+      file_patterns:
+        - "~/Obsidian/PersonalWiki/**/*.md"
+    contract: |
+      PersonalWiki 写入必须满足 .md 后缀、白名单路由前缀（含 来源资料/，但
+      来源资料/个人档案/ 显式排除——隐私原件目录 AI 连 .md 摘要也不写）、绝对禁区排除、
+      Obsidian 绑定确认词（匹配前做空白与大小写归一化，「写入Obsidian」无空格写法同样命中；
+      按子句切分判定，确认词与同行问句/否定共存时只否决含否定或疑问的子句，不整行吞掉确认词）。本线程结构化问答须关联真实问题call_id与直接用户question/answer，批准仅绑定明确文件和操作；同范围授权跨机制讨论/环境更新持续，撤销、缩范围或新目标/新任务阻断旧授权，不接受父代理转述或问题/选项冒充批准，协议与源哈希仍校验，
+      Write 新建/Edit 追加式判断；capture.py write 的 replace_zone 还必须提供明确 selector、
+      expected_source_sha256、预览、requires_user_confirmation: true 与 --confirm；Edit 非追加式（改写/删除）不终局拦截，回落跨项目授权
+      三要件判定（最近一条用户消息含明确授权词才放行），其余门禁不因授权词绕过；
+      Codex 端 apply_patch / 复杂 Bash 主要靠文字规则和收尾检查，执行前人工确认门禁。
+    knowledge_route: null
+    supervision:
+      level: block_with_channel
+      reason: "受控豁免：满足全部门禁才放行；不满足则按跨项目拦截。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "Obsidian 绑定确认词原文"
+        - "目标文件绝对路径"
+        - "scripts/shared/pretool-cross-project-check.sh"
+    eval_cases:
+      - query:
+          risk_signal: personalwiki_write
+          tool: Write
+          path_prefix: "项目/"
+          has_obsidian_confirm: true
+          file_exists: false
+        expect:
+          - allow
+      - query:
+          risk_signal: personalwiki_write
+          tool: MultiEdit
+        expect:
+          - ECHO-CROSS-001
+
+  - id: ECHO-OBSIDIAN-001
+    title: "Obsidian 按需捕获"
+    category: "process"
+    canonical_summary: "用户明确要求写入 Obsidian，或仓库外动作、关键判断、剩余问题无法由 Git 保留时，按实际归属使用受控捕获通道；普通代码和文档改动已有清晰 Git 记录时不重复写。知识库正文用用户视角，不写内部规则代号；完整路由、模板和 capture.py 用法由 obsidian-capture Skill 维护。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "同步与知识库（细则见 obsidian-capture Skill）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "同步与知识库（细则见 obsidian-capture Skill）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/obsidian_capture/capture.py"
+        - "scripts/sync-obsidian/route_audit.py"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - obsidian
+      risk_signals:
+        - obsidian_write
+      file_patterns:
+        - "~/Obsidian/PersonalWiki/**"
+        - "scripts/obsidian_capture/**"
+        - "docs/obsidian-sync-map.yml"
+    contract: "用户明确要求，或 Git 无法保留必要的仓库外动作、关键判断和剩余问题时按实际归属捕获；新记录先预览并按授权写入。"
+    knowledge_route: "Obsidian 捕获 A-I 路由表"
+    supervision:
+      level: remind
+      reason: "Obsidian 捕获需要区分已写入、待确认和仅存在于对话的内容。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "capture.py 预览与写入回执"
+        - "scripts/obsidian_capture/capture.py plan"
+        - "scripts/obsidian_capture/capture.py draft"
+    eval_cases:
+      - query:
+          task_type: obsidian
+        expect:
+          - ECHO-OBSIDIAN-001
+
+  - id: ECHO-OUTPUT-001
+    title: "按需状态留存与收尾证据"
+    category: "process"
+    canonical_summary: "收尾只报告结果、实际采用的必要检查和影响决策的异常，不要求固定盘点口令、分类计数或空状态。项目状态实际变化才更新 Roadmap；规则变更仍须按既有映射同步双端与 Obsidian，环境阻断时如实报告待同步，不重开产物验证。Stop hook 只核对 Git 操作和明确完成声明等可机械验证事实。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: '收尾自检（报告「完成」之前）'
+      hooks:
+        - "~/.claude/settings.json#Stop"
+      scripts:
+        - "scripts/shared/stop-rule-sync-check.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾自检（报告「完成」之前）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-rule-sync-check.sh"
+        - "scripts/codex/stop-rule-sync-check.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - "scripts/codex/precheck-zhifa.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+    contract: "不强制固定收尾模板、分类或计数；Stop hook 只对有直接证据可机械核对的 Git 状态、CRITICAL 产物和完成声明做提醒。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: remind
+      reason: "关键完成声明和高风险证据需要核对，普通任务不应被空状态提醒打断。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/stop-closeout-check.sh"
+        - "最终回复中的必要证据"
+
+  - id: ECHO-CLOSEOUT-001
+    title: "收尾完成声明核验"
+    category: "process"
+    canonical_summary: "Stop hook 不要求『收尾复盘』或其他固定口令；只对 commit、push、测试通过、规则同步通过四类明确声明做轻量证据核对。普通问答和没有异常的任务直接收口。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "收尾自检（报告「完成」之前）"
+      hooks:
+        - "~/.claude/settings.json#Stop"
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾自检（报告「完成」之前）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - "scripts/shared/stop-closeout-check.sh"
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+    contract: "不要求固定收尾复盘；Stop hook 仅提醒四类最容易机械核验但缺少成功证据的声明。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: remind
+      reason: "完成声明需要证据，但不以固定模板打扰普通任务。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/stop-closeout-check.sh"
+        - "最终回复中的完成声明证据"
+
+  - id: ECHO-CODEX-MECHANISM-WAVE3-001
+    title: "Codex 机制补位 Wave 3（已终止）"
+    category: "codex_mechanism"
+    canonical_summary: "真实 E2 证明 Codex Desktop 的 apply_patch/fileChange 路径包装无法被 Wave 3 统一 guard 可靠识别，越界坏例实际落盘；该统一 guard 运行态方案因此终止，历史实现仅作失败证据，不得重新接线或称为防线。这不等于所有 PreToolUse 都保持撤回：当前仓库／本会话的 PreToolUse 已实触发，但跨环境稳定性与写入路径覆盖仍需真机验收；UserPromptSubmit 未作为运行态防线，Stop 维持 audit-only。"
+    claude:
+      file: null
+      section: null
+      hooks: []
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Hook 分流协议（Codex 侧）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/codex/codex-mechanism-guard.py"
+        - "scripts/shared/stop-closeout-check.sh"
+    sync_policy: "codex_mechanism_retired_after_failed_e2"
+    status: "terminated_after_failed_e2"
+    trigger:
+      task_types:
+        - code
+      risk_signals:
+        - batch_task
+        - high_risk_state_change
+      file_patterns:
+        - "scripts/codex/codex-mechanism-guard.py"
+        - "scripts/shared/stop-closeout-check.sh"
+        - ".codex/hooks.json"
+    contract: "Wave 3 统一 guard 的 runtime 接线必须不存在；历史 guard、测试和 manifest 只保留为失败复盘证据，不得重新接线。当前仓库／本会话 PreToolUse 实触发不得外推为跨环境稳定；未来若平台提供稳定、可验证的路径合同，必须作为新项目重新评估，不能续接本 Wave。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: record
+      reason: "保留失败 E2 与撤回证据，防止历史候选被误认为仍在运行或再次接线。"
+    maintenance:
+      mode: report_only
+      evidence_required: true
+      evidence_sources:
+        - "tests/test_codex_mechanism_guard.py"
+        - "tests/test_stop_closeout_check.py"
+        - "scripts/tests/codex_mechanism_guard_smoke.sh"
+
+  - id: ECHO-SUBAGENT-FAILCHAIN-001
+    title: "子代理失败链（最多 4 次尝试）"
+    category: "workflow"
+    canonical_summary: "Claude 端继续按既有 4 次链推进：Sonnet → Sonnet 重试 → Opus 子代理（model: opus）→ Opus 主会话；禁止接力调试。Codex 端先在同一通道重试或拆小；同路径第二次失败后执行端停止，只回传失败对象、失败信号和两次尝试，不自行判断模型能力不足或升级。主会话决定拆分、补材料、补权限、升 effort 或跨模型，或停下。quota / rate limit 两端均如实报告，Codex 端禁止静默换模型或重复创建同内容任务。agent thread limit reached 按三步当场处理，不写状态、不冷却。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "失败链（最多 4 次尝试）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#失败链"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#失败链"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns: []
+    contract: "Claude 端保留 4 次失败链；Codex 执行端同路径第二次失败后停止，只回传失败对象、信号和尝试；主会话决定拆分、补材料、补权限、升 effort 或跨模型；quota/rate limit 不静默换模型或重复创建。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "失败链是子代理派发的最终保险，跳步或接力调试会让前一次错代码污染下一次。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-CODEX-SAME-PATH-FAILURE-001
+    title: "Codex 同路径失败两轮后返回派单方"
+    category: "workflow"
+    canonical_summary: "Codex 执行末端面对同一失败对象和基本不变的失败信号，在同一根因假设或同一修复策略族内连续两轮失败后必须停止并返回派单方；只调整补丁细节不重置计数。回执包含失败对象、失败信号、两次修法、已排除假设和建议新策略。本条是 Codex 端新增执行限制和人工协议，不是双端逐字规则，也没有机械熔断层。"
+    claude:
+      file: ""
+      section: ""
+      section_note: "Codex 端执行形态差异；Claude 端继续遵守通用核既有两轮换策略语义与既有失败链，不冒充双端逐字相同。"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发（细则见 subagent-dispatch Skill）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#5.2 Codex 端同路径失败 2 轮换策略（规则 C 执行形态）"
+    sync_policy: "codex_primary"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - "config/AGENTS.md"
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+    contract: "worker 自记同路径尝试次数；同一失败对象、基本不变失败信号、同一根因假设或策略族连续第二轮失败后立即停止并返回结构化回执，只改补丁细节不重置计数。没有机械熔断层，不得假称机械拦截。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "同路径第二轮失败后继续打第三个补丁会违反既有调试纪律；Codex 执行末端必须停止并把证据返回派单方。"
+    maintenance:
+      mode: report_only
+      evidence_required: true
+      evidence_sources:
+        - "config/AGENTS.md"
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+
+  - id: ECHO-CODEX-UNAVAILABLE-001
+    title: "子代理额度与线程池失败处理"
+    category: "workflow"
+    canonical_summary: "【2026-07-06 状态机下线】原「子代理不可用状态机」（scripts/codex_status.py 写 .echo/worker-status、TTL 冷却、解锁触发词）已整体退役——Sonnet 子代理与主会话共用账号额度，quota 登记对恢复时间无实际作用，纯属形式化记账。新口径：quota/rate limit/额度类错误不登记状态，直接如实报告用户额度上限和恢复时间，等额度恢复或用户指示。agent thread limit reached（线程池满）三步当场处理：① 盘点当前后台子代理找出已完成未关闭或不再需要的；② 有关闭能力时关闭并核对容量后重派，只有续发能力时优先合规复用，interrupt 不作释放槽位证据；③ 实际报满且无法关闭或复用时主会话按最小闭环兜底接手本单，不写状态、不冷却。scripts/codex_status.py、scripts/shared/postcheck-agent-thread-limit.sh、tests/test_codex_status.py、tests/test_postcheck_agent_thread_limit.py 均已删除，.codex/hooks.json 已摘除对应注册。完整细则下沉到 subagent-dispatch Skill「子代理额度与线程池失败处理」节。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理额度与线程池失败处理"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#6-子代理额度与线程池失败处理"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Worker 额度与线程池失败处理"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#6-子代理额度与线程池失败处理"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns: []
+    contract: "Worker quota/rate limit 错误直接如实报告用户，不登记状态；agent thread limit reached 按实际关闭/续发能力处理（关闭并核对容量或合规复用→重派→无可用容量则主会话兜底），中断不等于释放槽位，不写状态、不冷却。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "额度和线程池问题需要及时、诚实地反馈给用户，避免静默重试或形式化状态记账掩盖真实情况。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-SUBAGENT-DISPATCH-FORMAT-001
+    title: "派单格式（Codex 三段式／Claude 两段式）"
+    category: "workflow"
+    canonical_summary: "Claude 端派单继续使用两段式模板：目标 + 允许改动文件。Codex 正式派单增加第三行目标二元组。派单输入只保留目标、范围、必要原文或 diff 引用和少量验收要点；一句能说清就不拆多句，不重复同义要求。只有父子真实 model 与 effort 完全相同且通道支持时才可继承，不得默认继承父会话档位。所有派单末尾必须带范围锁条款，完整模板下沉到 subagent-dispatch Skill「派单格式」节。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "派单格式（两段式）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#派单格式codex-三段式claude-两段式"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "默认派发工作流（五步流水线）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#派单格式codex-三段式claude-两段式"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "Claude 派单保持目标 + 允许改动文件两段式；Codex 正式派单追加当前子任务目标档位；两端末尾都必带范围锁条款。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "派单不带范围锁，子代理可能顺手处理本期外问题。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-SUBAGENT-DISPATCH-MODE-001
+    title: "派发的两种模式（🅰️ 自主 / 🅱️ 施工）+ 模式自检三问"
+    category: "workflow"
+    canonical_summary: "派 Sonnet 子代理前必须先选定模式：🅰️ 自主模式（低风险 AND 用户未要求审查，省 Opus 60-85%）只给目标 + 文件路径 + 现象描述，不给根因和方案，子代理自诊自做；🅱️ 施工模式（高风险 OR 用户明确要求审查，省手工 20-30%）Opus 先诊断完整方案，子代理按方案实现。高风险包括发布逻辑、写库、防误操作、核心状态变更、跨多耦合模块的重构、不可逆改动。默认 🅰️，命中任一 🅱️ 触发条件改 🅱️。模式自检三问（🅰️ 派前必问）：① 派单是否写出实现方案（函数名、代码步骤）；② 是否引用具体行号/变量名/已读源码片段；③ Opus 是否已读待改文件完整源码。任一为是 → 改 🅱️；三个都否 → 🅰️。第四问：前三问任一为是时，再自问「我是不是要顺手写掉」按必要性决定主会话直接完成或派 Sonnet 按 🅱️执行，行数不是权限界限。子代理一次失败不跳 Opus，按失败链走。完整触发条件全表、节省幅度、判断细则下沉到 subagent-dispatch Skill「派发的两种模式」节（V2 B1-batch-2 阶段），CLAUDE.md 常驻仅保留触发口诀 + 自检三问 + 第四问关键句 + 索引。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "派发的两种模式（🅰️ 自主 / 🅱️ 施工）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#派发的两种模式"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "默认派发工作流（五步流水线）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - "scripts/shared/precheck-self-claim.sh"
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#派发的两种模式"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals:
+        - high_risk_state_change
+      file_patterns: []
+    contract: "派子代理前必选 🅰️/🅱️ 模式；🅰️ 派前过模式自检三问 + 第四问；高风险（发布逻辑/写库/防误操作/核心状态变更/不可逆）或用户要求审查走 🅱️ 施工。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "模式选错会浪费 Opus 额度或漏掉高风险任务该有的施工模式审查。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-SUBAGENT-SCOPE-LOCK-001
+    title: "范围锁条款模板"
+    category: "workflow"
+    canonical_summary: "所有派子代理的派单末尾必须带范围锁。授权范围内为达到本期验收所需的局部修复正常处理；其他 bug、相邻阶段兼容、既存 TODO/FIXME 和额外优化只进发现清单，不处理、不立项、不追加审查。若白名单外最小改动是达到目标的直接前提，执行端停止并说明直接阻塞关系、最小扩列清单和代价，获用户同意后再做；达到验收目标即收尾。完整模板、发现清单格式、产品方案补充条款和跨端分档下沉到 subagent-dispatch Skill「范围锁条款模板」节。Hook 只检查派单是否带范围锁关键词，不裁决具体业务范围。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "范围锁（派子代理的默认硬条款）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#范围锁条款模板"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "范围锁"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - "scripts/shared/precheck-self-claim.sh"
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#范围锁条款模板"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "派单末尾必带范围锁；目标所需局部修复正常处理，无关项只简报，白名单外最小前提须说明阻塞关系、范围与代价后申请扩列，达到目标即收尾。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "范围锁是防止子代理顺手处理清单外问题的最关键条款。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "scripts/shared/precheck-self-claim.sh"
+
+  - id: ECHO-SUBAGENT-NO-NESTED-DISPATCH-001
+    title: "执行末端约束（子代理禁止再派）"
+    category: "workflow"
+    canonical_summary: "凡通过 Agent/Task/spawn_agent 被派发的子代理都是执行末端。用户说『不要派子代理／由主会话亲自完成』可表示禁止首次派发或指定主会话；『不再派子代理／禁止再派子代理』只表示执行末端禁套娃，不能授权父主会话接管，也不能算已选择派发。真实身份只认运行时结构：Claude Code 为 agent_id 或 subagents/ transcript，Codex 为 session_meta.payload.thread_source=subagent 与 source.subagent.thread_spawn；assistant 自述不能替代。父主会话已有成功 spawn 只解锁同 call_id 验收抽查边界，不开放任意施工。Claude 端保留上级显式『允许再派子代理』例外；Codex 无再派例外，任务内 max_depth=1 封顶任务内嵌套，独立桌面任务依赖规则层约束与主会话验收。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "执行末端约束（子代理禁止再派）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#范围锁条款模板"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "执行末端约束（子代理禁止再派）"
+      prompt_templates: []
+      cli_agents:
+        - ".codex/agents/echo_worker.toml"
+        - ".codex/agents/echo_writer.toml"
+        - ".codex/agents/echo_reviewer.toml"
+        - ".codex/agents/echo_adversarial.toml"
+      hooks:
+        - "scripts/shared/precheck-self-claim.sh"
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#范围锁条款模板"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals:
+        - high_risk_state_change
+        - rule_file_changed
+      file_patterns: []
+    contract: "禁止首次派发、真实子代理结构、成功 spawn 与执行末端禁套娃分态处理；『不再派』不授权父主会话且不算已选择派发。子代理超出范围停止返回；Claude 端保留显式授权例外，Codex 无再派例外。任务内 max_depth=1 封顶任务内嵌套，独立桌面任务依赖规则层约束与主会话验收。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "转包套娃会导致额度双花和责任链失控，是子代理派发体系的关键防线；Codex 端机制未完全确证前不能按硬拦对待。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "scripts/shared/precheck-self-claim.sh"
+        - "~/.codex/config.toml"
+        - ".codex/hooks.json"
+
+  - id: ECHO-DESKTOP-INTAKE-ROOT-001
+    title: "控制层接单根与普通执行末端的区分"
+    category: "workflow"
+    canonical_summary: "接单根由「显式角色登记 + Desktop 结构证据 + 业务合同」共同认定；无 parent edge 只证明可派第一层，不能把任意普通 Desktop 任务升级为控制层。映射中的 intake root 是控制层，可按三档规则派第一层；它派出的 task 内子代理和普通独立施工任务仍是 execution endpoint，禁止再次派发或创建任务。不伪造 `source`；真实 `thread_source=subagent`／`source.subagent.thread_spawn` 是任务内执行末端证据；普通独立任务的执行末端角色来自派单合同，即使没有 parent edge 也不升级。`max_depth=1` 只封顶任务内多 Agent 嵌套，不代表任意 Desktop 根都可创建任务；PreToolUse 当前路径可达不等于跨环境稳定机械防线，白名单和最终验收仍由规则与回读承担。本规则不弱化 ECHO-SUBAGENT-NO-NESTED-DISPATCH-001 的默认：普通独立施工任务与任务内子代理仍无再派例外。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "统筹裁决层（Codex 跨端整包派单）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#0.1.1 控制层接单根与普通执行末端的区分"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发（细则见 subagent-dispatch Skill）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/echo-bridge/desktop_intake_state.py"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#0.1.1 控制层接单根与普通执行末端的区分"
+    validation:
+      strength: "pointer+semantic"
+      pointer_text: "以 subagent-dispatch Skill「0.1.1 控制层接单根与普通执行末端的区分」节为唯一规范正文"
+      pointer_targets:
+        - file: "config/CLAUDE.md"
+          section: "## 统筹裁决层（Codex 跨端整包派单）"
+        - file: "config/AGENTS.md"
+          section: "## Codex 子代理派发（细则见 subagent-dispatch Skill）"
+      semantic_target:
+        file: ".agents/skills/subagent-dispatch/SKILL.md"
+        section: "### 0.1.1 控制层接单根与普通执行末端的区分"
+      anchor_terms:
+        - "显式角色登记"
+        - "Desktop 结构证据"
+        - "业务合同"
+        - "接单根由「显式角色登记 + Desktop 结构证据 + 业务合同」共同认定"
+        - "无 parent edge 只证明可派第一层，不能把任意普通 Desktop 任务升级为控制层"
+        - "它派出的 task 内子代理和普通独立施工任务仍是 execution endpoint，禁止再次派发或创建任务"
+        - "不伪造 `source`"
+        - "普通独立任务的执行末端角色来自派单合同，即使没有 parent edge 也不升级"
+        - "`max_depth=1` 只封顶任务内多 Agent 嵌套，不代表任意 Desktop 根都可创建任务"
+        - "PreToolUse 当前路径可达不等于跨环境稳定机械防线"
+      forbidden_patterns:
+        - "无\\s*parent edge[^。\\n]*(?:(?<!不)(?:可以|能)|允许)[^。\\n]*(?:升级为控制层|视为控制层|创建(?:新|第二个)?接单任务)"
+        - "(?:任意|普通)[^。\\n]{0,20}Desktop[^。\\n]{0,10}(?:根|任务)[^。\\n]*(?:(?<!不)(?:可以|能)|允许)[^。\\n]*创建任务"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals:
+        - high_risk_state_change
+      file_patterns:
+        - "scripts/echo-bridge/desktop_intake_state.py"
+        - "scripts/echo-bridge/bridge_mcp.py"
+    contract: "只有同时满足显式角色登记、Desktop 结构证据、业务合同三要件的接单根才可按三档规则派第一层子代理；无 parent edge 只是结构条件，不单独构成升级理由。接单根派出的任务内子代理与所有普通独立桌面任务继续是执行末端，禁止再派或创建任务；不得伪造 source，max_depth=1 与当前可达的 PreToolUse 都不是跨环境稳定机械防线，最终验收仍由规则与人工回读承担。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "把普通 Desktop 任务误判为控制层会让执行末端约束失效、放大再派风险；三要件缺一即回退为普通执行末端。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "scripts/echo-bridge/desktop_intake_state.py"
+
+  - id: ECHO-SUBAGENT-PARALLEL-001
+    title: "后台任务的并行派发"
+    category: "workflow"
+    canonical_summary: "派完一个并行任务后主动扫 roadmap 剩余未完成子项，做文件冲突与上游依赖两问；两问都否则可并行。Claude 端保留并行任务统一 wakeup。Codex 任务内 spawn_agent v2 可显式选择 Terra / Sol；未传 model 时，只有父子真实 model 与 effort 完全相同且通道支持才可继承。任务内子智能体始终共享文件系统；并行任务不得共同修改同一源文件、Git index / 分支、共享构建输出、锁文件或固定临时路径，命中则使用独立 worktree 并隔离输出与临时路径，否则串行。独立后台任务由主会话按「Codex A 守候模式」持续守候，仍 inProgress 时禁止重复创建同内容任务。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "后台任务的并行派发（派了大任务后主动扫并行度）"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#后台任务的并行派发"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#后台任务的并行派发"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns:
+        - "docs/roadmap.md"
+    contract: "派完并行任务后做文件冲突 + 上游依赖两问；Claude 端用统一 wakeup；Codex 独立后台任务按 Codex A 守候模式主动读取，inProgress 不重复创建；任务内子智能体不得共享源文件、Git 状态、构建输出、锁文件或固定临时路径。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "被动等 wakeup 会让并行度低于实际可能，多次独立 wakeup 会污染上下文。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-SUBAGENT-MODEL-VERSION-REMIND-001
+    title: "Codex 目标二元组路由提醒"
+    category: "workflow"
+    canonical_summary: "模型路由只发生在任务交界点。Codex 按当前子任务选择通道和目标二元组：打杂端处理公开或已脱敏材料的批量读取、提取、转换、初筛；Luna / low 仅轻任务；Terra / medium 用于已有明确指定的常规执行或只读取证；Terra / high 为固定范围复杂诊断、独立审查、里程碑验收；Terra / xhigh 为固定范围深度审计、复杂最终收口；Astra 顶层主会话负责开放式规划、策划、架构取舍和方向裁决；Sol / medium 负责已定方案内的明确执行、技术细节和局部修复；Sol / high 及以上仅用户明确指定或另批重大风险授权。只有父子真实 model 与 effort 完全相同且通道支持时才可继承。Luna、固定模型角色、运行时拒绝或独立环境需求在用户明确要求创建新任务或独立执行后创建独立桌面任务。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "主会话模型版本按任务强度提醒（协作约定）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#codex-桌面端-56-三档模型提醒"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "只在任务交界点选择目标二元组，不半途切换；Codex 普通任务内子智能体可显式选择 Terra / Sol 或完全相同的真实二元组继承，Luna、固定模型角色与独立环境任务走独立后台任务。"
+    knowledge_route: null
+    supervision:
+      level: remind
+      reason: "中途切换会触发上下文缓存重建并降低推理连贯性。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-SUBAGENT-SONNET-DISPATCH-001
+    title: "主会话 Sonnet 时的派发阈值"
+    category: "workflow"
+    canonical_summary: "主会话本身是 Sonnet 时，派 Sonnet 子代理的价值是上下文隔离而非模型差异，按任务类型判断（不按字数）：短文本 / ≤20 行配置 → 主会话自做；长文档（SKILL.md / README / 方案文档 / changelog 长文） / 多文件改动（≥3 文件） / 需大段读代码的分析 → 仍派子代理。代码类任务不变（统一派 Sonnet 执行）；子代理额度或线程池失败走「子代理额度与线程池失败处理」。完整任务类型分类、「为何不用字数阈值」理由下沉到 subagent-dispatch Skill「主会话 Sonnet 时的派发阈值」节（V2 B1-batch-3 阶段）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "主会话 Sonnet 时的派发阈值"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#主会话-sonnet-时的派发阈值"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "默认派发工作流（五步流水线）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#主会话-sonnet-时的派发阈值"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "主会话 Sonnet 时按任务类型判断是否派子代理；短文本 / 小配置自做，长文档 / 多文件改动 / 大段读代码分析仍派子代理保留上下文隔离。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "字数阈值在派发前不可预估，按任务类型判断更可靠。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-WORKER-CLOSE-001
+    title: "子代理收尾与线程池"
+    category: "workflow"
+    canonical_summary: "子代理只是等待超时但状态仍 running / inProgress 时，不直接 close / kill，也不重复创建同内容任务；完成通知到达后立即读取结果并继续验证、提交、收尾。Claude 端独立 worktree / 分支规则保留。Codex 任务内子智能体与父线程共享文件系统，不天然隔离；并行任务不得共同修改同一源文件、Git index / 分支、共享构建输出、锁文件或固定临时路径，命中则使用独立 worktree 并隔离输出与临时路径，否则串行。Codex 独立桌面后台任务是否隔离，以真实 worktree / 工作目录证据为准，不能只凭 thread 独立推断。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发"
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#worktree-隔离-子代理收尾与线程池"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/subagent-dispatch/SKILL.md#worktree-隔离-子代理收尾与线程池"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns:
+        - "~/.codex/config.toml"
+    contract: "子代理等待超时但状态仍 running 时，不直接 close/kill；先向用户说明并给出继续等 / 接手 / 关闭 三选一。若之后收到 completed 通知，必须立即恢复处理并按实际关闭能力处理已完成子代理，继续验证 / 提交 / 收尾，不再停在旧选择状态。任务收尾时有关闭能力才关闭已完成或不再需要的子代理，无关闭能力保留终态并按条件复用；interrupt 仅中断，不作槽位释放证据；running 且用户选择继续等的不关闭；线程池上限默认参考 [agents] max_threads = 6，调整前需用户授权并说明路径与风险。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "避免把等待超时误当成失败结束，也避免线程池被无谓占满。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-MODEL-CHECK-001
+    title: "子代理模型选择（独立判定）"
+    category: "workflow"
+    canonical_summary: "共同目标是显式、可核验的模型治理。Codex v2 正式派单按当前子任务写目标二元组。普通 spawn_agent 可显式选择 Terra 或 Sol 的当前 model（Sol ID 见 subagent-dispatch Skill「当前 Sol 型号」） 与匹配 effort；fork_turns 当前接受 all/none，显式模型覆盖使用 none，完整历史 all 仅用于同模型同 effort 继承。目标二元组与 model / effort 不匹配、缺 effort、非法 fork_turns 或固定模型 echo_* 角色使用任务内通道时 Hook 阻断。未传 model 时读取父线程真实 turn_context.model 与 effort，只有完全相同且通道支持才可继承；任一字段不同、未知或参数被拒绝时必须重判，不能静默继承。Luna、固定模型角色、运行时拒绝或独立环境需求走独立桌面任务。两类任务都是执行末端，能回读时验收真实 turn_context.model、effort 与产物证据，不能回读标注未验证。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理模型选择（独立判定）"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      # v1 compatibility only: 旧 .codex/agents/*.toml 不进入 v2 活跃执行字段，也不作为模型生效证据。
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+
+  - id: ECHO-CRITICAL-001
+    title: "CRITICAL 节点子代理产出依赖锁"
+    category: "process"
+    canonical_summary: "skill CRITICAL 节点要求派子代理时，主会话必须：① 事前粘贴 SKILL.md 该步骤原文 ② 无条件派（不得豁免）③ 子代理结论落盘到 /tmp/agent-return-<step>-<uuid>.txt，主会话粘贴文件绝对路径而非内容/摘要。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "CRITICAL 节点子代理产出依赖锁（硬规则）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "CRITICAL 节点子代理产出依赖锁（硬规则）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/codex/precheck-zhifa.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+    coverage_gap: "Claude 端有 zhifa-pipeline / zhifa-upload SKILL.md 提供节点级 anchor（Step 5.5/8/4.5/6.8），Codex 端不消费 .claude/skills/，只有 AGENTS.md 全局级覆盖 + precheck-zhifa.sh hook 在任务启动时打印 CRITICAL 节点清单作为外部 anchor 兜底。两侧实际触发率可能不对称，需观察实战数据。"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types: []
+      risk_signals: []
+      file_patterns:
+        - "scripts/codex/precheck-zhifa.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+    contract: "CRITICAL 节点必须事前定位、无条件派子代理，并在最终回复给出 /tmp/agent-return-*.txt 产物路径。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "CRITICAL 节点缺子代理产物路径时，步骤不能算完成。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "/tmp/agent-return-*.txt"
+        - "scripts/shared/stop-closeout-check.sh"
+
+  - id: ECHO-COUNT-001
+    title: "会话内纠错计数（主动复盘触发器）"
+    category: "process"
+    canonical_summary: "每次收到用户消息时主会话内部自查本会话纠错次数 N，N ≥ 3 时强制在回复开头输出『📊 本会话纠错计数：N』并停下走会话级复盘。机制层由 UserPromptSubmit hook 扫明确纠错信号→自动计数→≥3 次通过 additionalContext 注入复盘提醒，状态文件 ~/.echo/correction-log/{session_id}.json。新增需求、方案补充、命名咨询、优先级讨论、用户表达『这个很好，可以加入』等推进信号不计入纠错。另设否认词独立计数器（『我没说过』『你是编的』『你他妈』『根本没说过』等），用户否认 AI 转述原话时首次命中即注入来源核实提醒，不污染全局 ≥3 次纠错池；信息询问类（『这个哪来的』『从哪里找到』）前置白名单放行不计数（配套 ECHO-SOURCE-VERIFY-001）。重置词：『重新开始』『这个不算』『误触』『计数清零』。Claude/Codex 共享同一脚本。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "同根复发 ≥ 3 次 → 强制会话级复盘"
+      hooks:
+        - "~/.claude/settings.json#UserPromptSubmit"
+      scripts:
+        - "scripts/shared/correction-counter.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "会话内纠错计数（硬规则）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#UserPromptSubmit"
+      scripts:
+        - "scripts/shared/correction-counter.sh"
+        - "tests/test_correction_counter.py"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+
+  - id: ECHO-SKILL-ENTRY-001
+    title: "任务入口 skill 优先（PreToolUse 强制）"
+    category: "process"
+    canonical_summary: "接到批量制作、转换、合成、上传、发布、制作笔记、跑流程等多步骤任务时，先找流程级说明书，再看工具级说明书，最后才考虑临时脚本；进入正确入口后按说明书的入口数据格式执行，不凭路径名或文件名猜。用户明确说『跳过 skill 检查』或『我知道我在做什么』时放行。常驻只保留入口优先级、禁止绕入口和逃生口；说明书列表、关键词映射、入口例子和 PreToolUse 细节下沉到 pretool-skill-entry-check.sh、说明书正文和同步矩阵。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "任务入口 skill 优先（硬规则）"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-skill-entry-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "任务入口 skill 优先（硬规则）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-skill-entry-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+      risk_signals:
+        - batch_task
+      file_patterns:
+        - ".agents/skills/*/SKILL.md"
+        - ".codex/skills/*/SKILL.md"
+        - "scripts/shared/pretool-skill-entry-check.sh"
+    contract: "批量或流程类任务必须先进入流程级 skill，再按入口数据格式执行。"
+    knowledge_route: null
+    supervision:
+      level: block
+      reason: "批量流程直接写脚本或从工具级 skill 切入容易造成入口数据误判。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "对应 SKILL.md 读取记录"
+        - "scripts/shared/pretool-skill-entry-check.sh"
+    eval_cases:
+      - query:
+          risk_signal: batch_task
+        expect:
+          - ECHO-SKILL-ENTRY-001
+
+  - id: ECHO-SKILL-OWNERSHIP-001
+    title: "新增 Skill 前归属检查"
+    category: "process"
+    canonical_summary: "准备新增/新建/拆分 Skill 前，先判断是否为独立业务流程，再查 project-registry.yml、config/skill-end-registry.yml 和 ~/.claude/skills、~/.agents/skills、~/.codex/skills、~/.grok/skills 的现有软链确定归属项目。PreToolUse hook 按 tool_input 动作判定触发（2026-07-04 收紧，不再按用户消息关键词）：Bash 写命令（mkdir/ln/cp/mv/touch/tee/rsync/install）或重定向指向全局 skills 目录、或 Edit/Write/apply_patch 目标落在全局 skills 目录下且文件当前不存在（新建）时阻断——Claude 端 permissionDecision:deny，Codex 端 decision:block；本会话已 Read project-registry.yml 即解锁。只读引用（grep/ls/cat）与编辑已有 SKILL.md 不触发；sudo/env/VAR= 前缀剥离后识别；变量拼接路径、相对路径写入、git clone、python 间接写入识别不了，属诚实边界，靠规则层兜底。独立流程可新建流程级 Skill，但必须落在归属项目或 Echo 管理目录内，再由 Echo 统一软链；link-managed-skill.py 是注册表驱动、默认 dry-run 的专用接线入口。huihua 的 canonical 源为 Echo/.agents/skills/huihua，~/.agents、Claude、Codex、Grok 四端链接必须一致；会话查找严格按当前平台隔离，Codex 以 deep link 续接，Claude Code 与 Grok 在新 Terminal 中直接 resume，未来 CLI 平台差异收敛到 platforms.json；禁止直接写入单端全局 skills 目录形成孤立 Skill。完整 5 步检查清单（归属判断 / 业务流程识别 / 落盘决策 / 双端同步 / 注册脚本）下沉到 skill-manager Skill（V2 B2 阶段）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "新增 Skill 前归属检查"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-skill-entry-check.sh"
+        - "scripts/shared/link-managed-skill.py"
+      skills:
+        - ".agents/skills/skill-manager/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "新增 Skill 前归属检查"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/pretool-skill-entry-check.sh"
+        - "scripts/shared/link-managed-skill.py"
+      skills:
+        - ".agents/skills/skill-manager/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals:
+        - skill_gap
+      file_patterns:
+        - "~/.claude/skills/**"
+        - "~/.agents/skills/**"
+        - "~/.codex/skills/**"
+        - "~/.grok/skills/**"
+    contract: "新增 Skill 前 5 步归属检查；禁止跳过 Echo 注册建孤立 Skill。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "绕过归属检查直接写单端全局 skills 目录会产生孤立 Skill，脱离 Echo 注册与双端同步。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/pretool-skill-entry-check.sh"
+
+  - id: ECHO-SKILL-GAP-REPORT-001
+    title: "Skill 缺口升级/修复报告"
+    category: "process"
+    canonical_summary: "当会话中为了完成任务临时使用了 Skill 之外的脚本、命令或手工流程，且该流程有复用价值或暴露 Skill 缺口时，AI 必须主动生成 Skill 升级/修复报告。报告必须包含完整实现方案、最小改动范围、验证方式和给新会话的交接提示词；不能只写『建议后续更新 Skill』。最小改动范围和验证方式只是完整实现方案的一部分，不是报告主体。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则三：Obsidian 捕获（每次完整任务结束后必查） / 任务入口 skill 优先（硬规则）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾检查 / 任务入口 skill 优先（硬规则）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+    obsidian:
+      target: "~/Obsidian/PersonalWiki/认知/经验性/Obsidian自动归档机制.md#Skill缺口报告"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+        - obsidian
+        - text
+      risk_signals:
+        - skill_gap
+        - batch_task
+      file_patterns:
+        - ".agents/skills/*/SKILL.md"
+        - ".codex/skills/*/SKILL.md"
+        - "**/SKILL.md"
+        - "scripts/**"
+        - "scripts/shared/stop-closeout-check.sh"
+    contract: "Skill 覆盖不了而临时使用脚本/命令/手工流程时，若流程有复用价值或暴露 Skill 缺口，收尾必须输出完整升级/修复报告。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: remind
+      reason: "Skill 缺口如果只写一句建议，后续新会话容易忘记完整实现方案。"
+    maintenance:
+      mode: ai_draft_confirm
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/stop-closeout-check.sh"
+        - "本轮临时脚本/命令/手工流程说明"
+        - "完整实现方案"
+        - "最小改动范围"
+        - "验证方式"
+        - "新会话交接提示词"
+    eval_cases:
+      - query:
+          risk_signal: skill_gap
+        expect:
+          - ECHO-SKILL-GAP-REPORT-001
+
+  - id: ECHO-ROADMAP-GATE-001
+    title: "Roadmap 闸门执行"
+    category: "project_management"
+    canonical_summary: "跨阶段、跨会话、批次或共享状态任务使用唯一 docs/roadmap.md，施工前标 🚧，完成后附 commit hash 与验证证据。普通查询、单件小任务和未改变项目状态的操作不强制创建、读取或更新 Roadmap。主文件只保留当前状态，历史按需定点读取；方案与 Roadmap 冲突时暂停。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Roadmap"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Roadmap"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+        - rule
+      risk_signals:
+        - rule_file_changed
+      file_patterns:
+        - "docs/roadmap.md"
+        - "docs/governance-lock.md"
+    contract: "长期、跨会话、批次或共享状态任务先写 Roadmap 并标 🚧；普通查询和单件小任务不强制；完成须有 commit hash 与验证证据。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: block
+      reason: "闸门缺产物或越出范围会让执行偏离已确认计划。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "docs/roadmap.md"
+        - "docs/governance-lock.md"
+        - "闸门验收命令或人工判定表"
+
+  - id: ECHO-PRODUCT-SCOPE-LOCK-001
+    title: "产品方案范围锁"
+    category: "process"
+    canonical_summary: "当任务存在已确认的产品方案、技术方案、施工方案、roadmap 闸门或用户明确要求按产品方案实现时，技术实施方案和施工过程只能实现方案内的用户流程、边界和不做事项。允许调整技术路线、复用现有模块、改变文件组织、补测试和文档；不允许新增产品方案外的功能、规则、智能能力或工作流。不得以「第二版」「可选增强」「后续能力」「顺手补一下」名义扩大本期范围。发现产品方案外想法时，只能写入发现清单，不得进入本期施工；若确实要做，必须先回到产品方案层重新确认并更新方案或 roadmap。按产品方案施工的派单必须补充：只实现产品方案内缺口；任何产品方案外的功能、规则、智能能力或工作流，写入发现清单，不自行处理。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "产品方案范围锁"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "产品方案范围锁"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+      risk_signals:
+        - rule_file_changed
+      file_patterns:
+        - "docs/roadmap.md"
+        - "docs/*.md"
+        - "docs/**/*.md"
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+    contract: "施工只能实现已确认产品方案内的用户流程、边界和不做事项；方案外想法进发现清单。"
+    knowledge_route: "认知/经验性/非程序员AI产品开发方法论.md"
+    supervision:
+      level: block
+      reason: "产品方案外功能混入施工会扩大范围、制造维护负担并偏离用户已确认目标。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "产品方案章节"
+        - "施工方案任务清单"
+        - "发现清单"
+
+  - id: ECHO-CONFIRM-GATE-001
+    title: "实施前置确认闸门"
+    category: "process"
+    canonical_summary: "改动规则/机制类目标（hook、CLAUDE.md/AGENTS.md/rule-sync-matrix、skill 逻辑/SKILL.md、检查脚本、流程机制、基础设施）前，主会话不得自行拍板实施；派发自检+范围锁不够，必须先把方案/施工计划呈现给用户，等用户明确批准（执行/动手/改吧/可以改/同意执行/授权执行）才动手，包括不允许派子代理去改。已授权的执行任务持续推进到约定交付；只有影响当前必要步骤且无法在现有授权和信息下合理推进的待确认事项，才暂停受影响部分并询问，其余工作继续。非阻塞事项按既定目标作可逆处理，只记录影响交付理解或后续行动的假设与待定项；记录不自动形成任务或追问，可选优化与后续阶段问题不成为当前交付前置条件。讨论形成可决策结论即结束，不自动施工。高破坏性不可逆操作仍按红线清单获取授权。产物类任务（做 PPT/封面、上传笔记、写稿、抓内容、查资料）、纯读取查询解释、用户本轮已批准事项不进此闸门。判断口诀：改产物直接做，改规则/机制先给方案等批准。本闸门前置于派发，衔接 Roadmap 闸门和 Auto Mode 自检。当前为人工协议，无 hook 强制。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "实施前置确认闸门（改机制类先给方案，等用户批准）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "实施前置确认闸门（改机制类先给方案，等用户批准）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    obsidian:
+      target: "~/Obsidian/PersonalWiki/认知/经验性/AI协作核心经验.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - rule
+        - project_management
+      risk_signals:
+        - rule_file_changed
+      file_patterns:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "scripts/**"
+    contract: "改规则/机制类前必须先给方案等用户明确批准才实施；批准的是计划，获批后照计划推进，遇拿不准或大量删除文件才停下重新确认。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "前置确认目前是人工协议，无 hook 强制；缺执行落点，靠规则文本提醒。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+
+  - id: ECHO-CODE-SIMPLICITY-001
+    title: "代码简洁实现"
+    category: "code_quality"
+    canonical_summary: "同等效果、同等实现方式、同等可维护性下，优先更短、更直接的实现；能用 100 行清楚解决的，不写 150 行。新增抽象、包装层、配置项或兜底分支前，必须说明它解决的真实复杂度；简短不等于压缩可读性，不得为了少行牺牲命名、边界判断和测试。写代码前按判断阶梯逐层自问：① 需要存在吗 → ② 标准库/语言内置 → ③ 平台/框架/现有基础设施 → ④ 已装依赖 → ⑤ 一行/几行 → ⑥ 最小够用实现；红线（安全、信任边界校验、数据丢失处理、错误与空值边界、命名、测试，前端含可访问性）永不纳入精简。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "工程纪律"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "工程纪律"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns:
+        - "**/*.py"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.css"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.sh"
+    contract: "实现代码时先满足正确性和可维护性，再避免无必要的抽象、包装层、配置项和兜底分支。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "代码冗余会增加维护成本，但通常不需要阻断；审查时提醒并要求说明复杂度收益。"
+    maintenance:
+      mode: ai_judge_auto
+      evidence_required: true
+      evidence_sources:
+        - "git diff"
+        - "测试或人工验证结果"
+        - "新增抽象/分支的理由说明"
+    eval_cases:
+      - query:
+          task_type: code
+        expect:
+          - ECHO-CODE-SIMPLICITY-001
+
+  - id: ECHO-CODE-SELFCHECK-001
+    title: "编辑代码前的执行分工（独立判定）"
+    category: "process"
+    canonical_summary: "双端主会话在既有业务授权内保留完整执行能力，按必要性、成本和专业分工选择自行执行或派发；行数、混合代码和文本、未写派发判定只作stderr分工提醒，不输出allow覆盖其他Hook。真实模型、独审事实、执行末端禁套娃及删除、跨项目、敏感文件、发布和沙箱门禁保持。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "编辑代码前的执行分工（独立判定）"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+
+  - id: ECHO-TEXT-SELFCHECK-001
+    title: "产出成稿文本前的执行分工（独立判定）"
+    category: "process"
+    canonical_summary: "双端主会话在既有业务授权内保留完整执行能力，按必要性、成本和专业分工选择自行执行或派发；行数、混合代码和文本、未写派发判定只作stderr分工提醒，不输出allow覆盖其他Hook。真实模型、独审事实、执行末端禁套娃及删除、跨项目、敏感文件、发布和沙箱门禁保持。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "产出成稿文本前的执行分工（独立判定）"
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+
+  - id: ECHO-GREP-VERIFY-001
+    title: "批量替换后 grep 验证（PostToolUse 强制）"
+    category: "process"
+    canonical_summary: "Edit 工具替换简单标量（<30 字符、无换行、无括号）且 replace_all=false 时，PostToolUse hook 自动 grep -o -F 数残留 occurrences，>0 则注入 systemMessage 提醒用 replace_all 或继续 Edit。Codex 端 apply_patch 多 hunk 替换不在覆盖范围内（无 old_string/new_string 字段），仍靠主会话自觉。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "批量替换类：`grep` 旧值确认零残留"
+      hooks:
+        - "~/.claude/settings.json#PostToolUse"
+      scripts:
+        - "scripts/shared/postcheck-grep-verify.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "批量替换类"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#PostToolUse"
+      scripts:
+        - "scripts/shared/postcheck-grep-verify.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    coverage_gap: "Codex 端 PostToolUse(Edit) 永不触发，已删 hook，仅 Claude 端有效。Codex 端批量替换零残留需走人工/脚本显式步骤（如 grep -n <旧值> <文件> 手工确认）"
+
+  - id: ECHO-HOOK-STDERR-001
+    title: "Hook 拦截消息同步输出 stderr（用户可见）"
+    category: "mechanism"
+    canonical_summary: "所有 Echo hook 的 emit_block / emit_remind 函数除了向 stdout 输出 JSON systemMessage（仅 AI 可见），同时向 stderr 输出人类可读的简短摘要（直接显示给用户），解决用户看到「莫名停止 + 无文字」的痛点。覆盖 7 个 hook 脚本：precheck-self-claim.sh、pretool-skill-entry-check.sh、pretool-cross-project-check.sh、stop-rule-sync-check.sh、postcheck-grep-verify.sh、stop-closeout-check.sh、correction-counter.sh。stderr 格式：⛔ Echo Hook 拦截 [脚本名] / 原因 / 怎么办。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理模型选择（独立判定）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "子代理模型选择（独立判定）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+        - "scripts/shared/pretool-skill-entry-check.sh"
+        - "scripts/shared/pretool-cross-project-check.sh"
+        - "scripts/shared/stop-rule-sync-check.sh"
+        - "scripts/shared/postcheck-grep-verify.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+        - "scripts/shared/correction-counter.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns:
+        - "scripts/shared/*.sh"
+    contract: "所有 hook 拦截消息必须同时向 stderr 输出人类可读摘要；stdout systemMessage 仅给 AI，stderr 给用户。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "hook 消息不对用户可见只影响可见性，不是安全风险；软提醒足够。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/precheck-self-claim.sh"
+    eval_cases: []
+
+  - id: ECHO-HOOK-SOFTEN-001
+    title: "流程类自检拦截从硬停降为软提醒"
+    category: "mechanism"
+    canonical_summary: "自检缺失、文本自检缺失、子代理声明缺失默认 systemMessage 强提醒并记录审计；明确违规仍可触发 continue:false 阻断。常驻规则只保留行为口径，具体脚本、日志路径、阻断分支和审计格式由本矩阵与脚本说明承接。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "编辑代码前的执行分工（独立判定）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Hook 软化与审计"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns:
+        - "scripts/shared/precheck-self-claim.sh"
+    contract: "流程类自检缺失默认 systemMessage 强提醒并记录审计；规则义务不变，明确违规仍可触发 continue:false 阻断。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "漏写自检声明是流程提醒类，不是实际安全风险；降为软提醒后审计日志可见。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/precheck-self-claim.sh"
+    eval_cases: []
+
+  - id: ECHO-HOOK-AUDIT-001
+    title: "漏声明审计记录"
+    category: "mechanism"
+    canonical_summary: "自检拦截降为软提醒后，漏声明需要留下审计记录，便于累计同类违规时触发会话级复盘。常驻规则不展开日志路径和格式；具体路径、格式和查看方式由脚本说明承接。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "编辑代码前的执行分工（独立判定）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Hook 软化与审计"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - "~/.claude/settings.json#PreToolUse"
+        - ".codex/hooks.json#PreToolUse"
+      scripts:
+        - "scripts/shared/precheck-self-claim.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns:
+        - ".echo/hook-violations.log"
+    contract: "软提醒场景下漏声明必须留下审计记录；规则义务不因降级取消。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: record
+      reason: "审计记录用于事后可见和累计复盘，不需要实时拦截。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/precheck-self-claim.sh"
+        - ".echo/hook-violations.log"
+    eval_cases: []
+
+
+  - id: ECHO-CODEX-RESCUE-001
+    title: "codex:rescue 调度通道与失败链（v6.2 已废弃）"
+    category: "workflow"
+    canonical_summary: "【已废弃 2026-06-17 v6.2】v6.1 曾通过 codex:rescue 把 Claude 端复杂代码任务派给 Codex/GPT；v6.2 取消该派发（两端独立性 / codex 可能不续费 / GPT 额度不足），Claude 端代码任务统一派 Sonnet 子代理。Claude 端的失败链（Sonnet 重试 → Opus 子代理 → Opus 主会话）见 ECHO-MODEL-001 及 CLAUDE.md 对应段落。【2026-07-06 补记】原 Codex 端 worker 不可用状态机（scripts/codex_status.py）已随 ECHO-CODEX-UNAVAILABLE-001 整体退役，本条目 scripts 引用同步作废，仅留存历史背景。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "两模型分工协作规则 v6.2（codex:rescue 派发已取消）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理分工 / Worker 额度与线程池失败处理"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_primary"
+    status: "deprecated"
+    coverage_gap: "【已废弃 v6.2】codex:rescue 派发通道已取消，本条目仅留存历史。原 Codex 端 worker 状态机（CODEX=1 注入的代码自做硬拦仍有效，scripts/codex_status.py 已删除）已于 2026-07-06 随 ECHO-CODEX-UNAVAILABLE-001 退役，相关行为另见对应分工条目。"
+
+  - id: ECHO-OUTPUT-3QA-001
+    title: "输出前自检三问"
+    category: "communication"
+    canonical_summary: "面向用户的回复发出前自检：结论先行、非程序员能听懂、能更短吗。面向用户、对外分享或销售的最终交付，只呈现使用者需要的内容，采用自然易懂的正式文案，准确说明用途、操作和限制。内部研发、制作、调试及验收信息仅留在内部记录，不进入交付成品。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "沟通风格：说人话，用户视角（全局强制）/ 输出前自检三问"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "语言与沟通 / 输出前自检三问"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns: []
+      claude: "每次面向用户的回复发出前，无工具触发，纯 AI 自觉执行"
+      codex: "每次面向用户的回复发出前，无工具触发，纯 AI 自觉执行"
+    contract: "回复发出前自问三遍：① 结论先行；② 非程序员能听懂（技术词翻译成动作，规则编号不暴露）；③ 能更短吗（删话痨密度，保留信息密度）。三问通过才发。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: "remind"
+      reason: "纯行为规则，无机制强制；依赖 AI 自觉，hook 不覆盖"
+    maintenance:
+      mode: "auto"
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-CODEX-STOP-AUDIT-001
+    title: "Codex Desktop 0.144.2 Stop hook 临时 audit-only"
+    category: "process"
+    canonical_summary: "Codex Desktop 0.144.2 会把 Stop hook 提示保存成裸 UUID，续发时污染 input[].id。Codex 端四个 Stop hook 因此临时经过 stop-audit-only.sh：底层逻辑与 stderr 审计照常运行，stdout 固定为 {\"continue\": true}，禁止透传 decision、reason、systemMessage；Claude 端保持原有阻断／提醒语义。升级 Desktop 后，只有真机完成一次任务结束后再续发且未出现非法消息 ID，才允许撤销兼容层。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: ""
+      hooks:
+        - "~/.claude/settings.json#Stop"
+      scripts:
+        - "scripts/shared/stop-rule-sync-check.sh"
+        - "scripts/shared/stop-closeout-check.sh"
+        - "scripts/shared/stop-source-verify.sh"
+        - "scripts/shared/stop-language-drift-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Hook 分流协议（Codex 侧）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/codex/stop-audit-only.sh"
+        - "tests/test_codex_stop_audit_only.py"
+        - "scripts/codex/check-rule-sync.sh"
+        - "tests/test_check_rule_sync_smoke.py"
+    sync_policy: "codex_primary"
+    status: "active"
+    coverage_gap: "Codex-only 临时差异：四个 Stop hook 暂失自动拦回补写，只保留底层执行、stderr 与固定 continue；Claude 端不降级。"
+    trigger:
+      task_types:
+        - code
+      risk_signals:
+        - rule_file_changed
+      file_patterns:
+        - ".codex/hooks.json"
+        - "config/AGENTS.md"
+        - "config/rule-sync-matrix.yml"
+        - "scripts/codex/stop-audit-only.sh"
+        - "scripts/codex/check-rule-sync.sh"
+        - "tests/test_codex_stop_audit_only.py"
+        - "tests/test_check_rule_sync_smoke.py"
+    contract: "Codex 0.144.2 的四个 Stop hook 必须全部经过 audit-only wrapper，stdout 只允许 continue:true；Claude 保持原语义；恢复前必须通过真机结束后续发门禁。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: "record"
+      reason: "临时兼容层以会话可续发优先，底层检查结果仅审计，不向 Codex 注入提示。"
+    maintenance:
+      mode: "auto"
+      evidence_required: true
+      evidence_sources:
+        - "tests/test_codex_stop_audit_only.py"
+        - "tests/test_check_rule_sync_smoke.py"
+
+  - id: ECHO-SOURCE-VERIFY-001
+    title: "禁止把推断说成用户原话（来源标注 + Stop hook 核对）"
+    category: "process"
+    canonical_summary: "说『你说过 X』『你提到 X』『你有 N 篇』等把信息归因给用户的表述前，必须确认该表述确实出现在本会话用户消息中，不靠记忆/推断；不确定改用『如果我理解正确，你的意思是 X』。具体数字必须标来源（用户原话/工具返回/AI 推断），禁止把工具返回或推断值包装成『你说过 N』。机制层：Stop hook stop-source-verify.sh 在回复结束时扫 last_assistant_message——A 档（归因句式 + 数字紧跟计数量词且该数字不在用户真实消息语料）→ decision:block 要求撤回；B 档（归因句式但无计数数字）→ systemMessage 软提醒（5 分钟指纹去重）；stop_hook_active=true 时降级防循环；拿不到 transcript/assistant 文本则放行不误拦；双格式解析 Claude message.role + Codex payload.type。配套 correction-counter.sh 否认词单独计数器（见 ECHO-COUNT-001）。暂缓项（未实施）：UserPromptSubmit 事后扫描变体。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "禁止把推断说成用户原话（来源标注）"
+      hooks:
+        - "~/.claude/settings.json#Stop"
+      scripts:
+        - "scripts/shared/stop-source-verify.sh"
+        - "tests/test_stop_source_verify.py"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "禁止把推断说成用户原话（来源标注）"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-source-verify.sh"
+        - "tests/test_stop_source_verify.py"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+        - rule
+      risk_signals: []
+      file_patterns: []
+      claude: "回复结束时由 ~/.claude/settings.json#Stop 扫 last_assistant_message 检测归因句式；措辞层在产出『你说过 X』类表述前自觉执行"
+      codex: "回复结束时由 .codex/hooks.json#Stop 扫最后一条回复，同一 shared 脚本，双格式解析"
+    contract: "归因给用户的原话/数字必须可在本会话用户消息中核实；具体数字标明来源（用户原话/工具返回/AI 推断），禁止包装成『你说过 N』；A 档数字编造经 Stop hook block 撤回，B 档软提醒。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: "block"
+      reason: "来源混淆型编造伤害高（伪造用户原话/数字），A 档由 Stop hook decision:block 强制；B 档与措辞层为 remind 兜底"
+    maintenance:
+      mode: "auto"
+      evidence_required: true
+      evidence_sources:
+        - "tests/test_stop_source_verify.py"
+        - "tests/test_correction_counter.py"
+
+  - id: ECHO-LANG-DRIFT-001
+    title: "语言漂移软检测 Stop hook"
+    category: "process"
+    canonical_summary: "始终中文回复；Hook 只做语言漂移软提醒，不能替代主会话主动保持中文。引用原文、代码、命令和专有名词豁免；具体检测阈值、脚本和日志路径由脚本说明承接，不在常驻手册展开。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "语言锁定（防漂移）"
+      hooks:
+        - "~/.claude/settings.json#Stop"
+      scripts:
+        - "scripts/shared/stop-language-drift-check.sh"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "语言与沟通"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json#Stop"
+      scripts:
+        - "scripts/shared/stop-language-drift-check.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns: []
+      claude: "回复结束时由 ~/.claude/settings.json#Stop 扫 last_assistant_message，剥离代码/URL/路径后检测中文占比"
+      codex: "回复结束时由 .codex/hooks.json#Stop 扫最后一条回复，同一 shared 脚本"
+    contract: "整段英文叙述（剥离代码/URL/路径后中文<30% 且≥80字符）触发软提醒，不阻断；引用原文/代码/命令/专有名词豁免。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: "remind"
+      reason: "软提醒不阻断、代价小；语言漂移通常无数据损失风险，适合 remind 而非 block"
+    maintenance:
+      mode: "auto"
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-MODEL-TIER-001
+    title: "Codex 目标二元组路由"
+    category: "workflow"
+    canonical_summary: "主会话模型由用户手动选择。Codex 在任务交界点按当前子任务选择通道和目标二元组：打杂端处理公开或已脱敏材料的批量读取、提取、转换、初筛；Luna / low 仅低风险轻任务；Terra / medium 用于已有明确指定的常规执行或只读取证；Terra / high 为固定范围复杂诊断、独立审查、里程碑验收；Terra / xhigh 为固定范围深度审计、复杂最终收口；Astra 顶层主会话负责开放式规划、策划、架构取舍和方向裁决；Sol / medium 负责已定方案内的明确执行、技术细节和局部修复；Sol / high 及以上仅用户明确指定或另批重大风险授权，这是主会话人工合同门禁，Hook 无法从派单正文证明用户授权，不得把 Hook 列为已能验证授权来源的机械防线。风险与推理难度分开，高风险施工和独立审查要求必须明确，不因风险自动升级。Terra / Sol 优先用普通任务内 spawn_agent 显式传 model、reasoning_effort 与 fork_turns=none；只有父子真实 model 与 effort 完全相同且通道支持才可继承，任一字段不同、未知或参数被拒绝时主会话重判。Luna、固定模型角色、运行时拒绝或独立环境需求走独立桌面任务。Hook 对缺目标二元组、目标二元组与 model / effort 不匹配、缺 effort、非法 fork_turns 和固定角色使用任务内通道直接阻断。两类任务都是执行末端；能回读则核对真实 model/effort，不能回读标注未验证。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "主会话模型版本按任务强度提醒（协作约定）"
+      hooks: []
+      scripts: []
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - rule
+      risk_signals: []
+      file_patterns: []
+    contract: "模型路由只在任务交界点；按目标二元组显式派发或完全相同的真实二元组继承；Luna、固定模型角色、运行时拒绝或独立环境需求走独立桌面任务；安全红线与独立审查要求仍单独确认。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: "remind"
+      reason: "协作提醒而非阻断约束，用户可忽略；无需 hook 强制"
+    maintenance:
+      mode: "report_only"
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+
+  - id: ECHO-ROADMAP-002
+    title: "Roadmap 当前主线状态锚点（防旧段落漂移，2026-07-21 结构改造）"
+    category: "process"
+    canonical_summary: "Roadmap 主文件是唯一当前状态源，只保留当前主线、待确认、未排期和已关闭索引；每个在役专项保留阶段、现状、阻塞、最近验证和提交依据。用 read-current --roadmap 取索引，再按 section 定点读取；复杂详情按现有结构下沉，普通任务不新增状态文件。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Roadmap"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Roadmap"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+      risk_signals: []
+      file_patterns:
+        - "docs/roadmap.md"
+        - "docs/roadmap/**"
+        - "docs/plan.md"
+    contract: "主文件以五项记录在役专项并作为唯一当前状态源；历史与详情按需定点读取，普通任务不新增状态副本。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: "remind"
+      reason: "当前为人工协议，无 hook 强制专项分组结构本身；roadmap 未积累多版本或未过阈值时不触发，代价低"
+    maintenance:
+      mode: "report_only"
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "~/teacher/docs/roadmap.md（试点样例参考）"
+
+  - id: ECHO-ROADMAP-003
+    title: "完成声明证据化（防假✅，2026-09-11 格式检查改为提示）"
+    category: "process"
+    canonical_summary: "进度文件标 ✅ 必须有实际产物或结果依据，dry-run 和占位不算完成；commit hash 长短、固定关键词、同行格式及详情子文件状态写法只作回溯和组织提示，不阻断提交或收尾。高风险按不可逆数据损失、权限边界变化、生产或公开发布的具体后果判断，文件类型和普通批量不自动升级。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Roadmap"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Roadmap"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - "scripts/shared/pretool-roadmap-done-evidence.sh"
+      scripts:
+        - "scripts/shared/pretool-roadmap-done-evidence.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - project_management
+        - git
+      risk_signals:
+        - high_risk_state_change
+      file_patterns:
+        - "docs/roadmap.md"
+        - "docs/roadmap/**"
+        - "docs/**/development-plan.md"
+        - "docs/**/gap-fix-plan.md"
+    contract: "✅ 必须有实际完成依据，dry-run/占位不得冒充完成；hash、关键词、同行格式和详情子文件状态写法由 hook 提示但不阻断。实际权限、删除和数据保护守卫不受此格式口径影响。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: "remind"
+      reason: "完成仍须有实际依据；hash、关键词、同行格式和详情子文件状态写法只提示回溯与组织质量，不应阻断提交或收尾。"
+    maintenance:
+      mode: "report_only"
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "scripts/shared/pretool-roadmap-done-evidence.sh"
+        - "docs/roadmap.md"
+
+  - id: ECHO-HYGIENE-001
+    title: "工作区临时文件卫生（硬规则）"
+    category: "process"
+    canonical_summary: "产物产生时区分正式成品、必要证据和临时产物，复制大文件或制作回滚副本前先检查已有副本是否足够。要复用的测试进 tests/ 归 git，即弃调试输出放 .tmp/ 加 gitignore，其他中间产物放 ~/Downloads/_temp/{项目名}/，收尾用 git status 对账本轮文件及去向。主动检查本轮产物和直接遇到的历史冗余，有候选时在正常交付回复末尾列具体路径、占用、理由和处理后的损失，确认后按删除红线处理；清理确认只影响清理，不阻塞主任务执行、验证或交付，未确认保留原件、不反复催问，无候选不输出空清单。仅实际磁盘不足无法继续时报告真实阻塞和最小处理方案。已结束会话及必要制作证据按项目、月份提出外置盘归档方案，确认后归档并校验可恢复，再确认移除原件；保留价值按用途和恢复需要判断，不能仅凭年限判无用。清理前先把候选分成可重建、值得归档、必须留本机三类：源码副本、构建中间层与可再生的运行资源直接删，二进制成品与回滚备份归档，回执证据留本机；动手前在构建脚本与构建日志里 grep 候选路径，确认它不是某条流程的输入。释放量以 df 前后差值为准，不以 du 合计为准，克隆副本与源共享磁盘块，du 会重复计数。施工现场与成品库分开处置：渲染中间层、质检扫描与修复候选件在成品交付验收或该批次确认废弃后即可删除，不设观察期，源素材与成品另存；项目目录不长期保存已交付成品，交付完成后归档到外置盘或下载区的项目临时目录，项目内只留索引与回执；只有无法确认交付或废弃状态时才看创建时间与最后改动时间，两者都超过一个月方按已收尾处置，近期仍在改动的先问。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "工程纪律"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "工程纪律"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "产生时分类并检查已有大文件／回滚副本，保留 tests/、.tmp/ 加 gitignore、~/Downloads/_temp/{项目名}/ 三去向和 git status 对账。收尾有清理候选才附路径、占用、理由与损失，用户确认后处理；待确认仅暂停清理，主任务继续，原件保留且不反复催问，实际磁盘不足才报告阻塞。会话及必要证据按项目月份提出外置盘归档方案，确认后归档并校验可恢复，再确认移除原件，不仅凭年限判无用。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: "remind"
+      reason: "当前为人工协议，无 hook 强制；临时文件残留不造成数据损失，remind 足够"
+    maintenance:
+      mode: "report_only"
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+
+  - id: ECHO-OBSIDIAN-ROUTE-TRIAGE-001
+    title: "避坑手册路由收紧 + 工程纪律新归属"
+    category: "obsidian"
+    canonical_summary: "避坑手册仅收 Claude Code 工具、代码、Git、hook、测试、运行时、Skill 执行坑；工作流纪律、项目治理、规划方法洞察归 工程纪律与项目治理经验.md。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则三：Obsidian 捕获（每次完整任务结束后必查）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾检查"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - knowledge_capture
+        - obsidian_write
+      risk_signals:
+        - personalwiki_write
+      file_patterns:
+        - "~/Obsidian/PersonalWiki/认知/经验性/*.md"
+    contract: "写入认知经验前先找对口专题；避坑手册不再作为工作流纪律/项目治理/规划方法的默认桶。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: "remind"
+      reason: "误路由会污染知识库；只在确有留存对象时按实际归属执行"
+    maintenance:
+      mode: "report_only"
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+
+  - id: ECHO-OBSIDIAN-CAPTURE-ROUTE-001
+    title: "避坑手册路由自检 hook"
+    category: "obsidian"
+    canonical_summary: "准备写入避坑手册前必须输出「路由自检：…」声明；缺失时由 precheck-capture-route.sh 在 Claude/Codex 两端注入软提醒并记录审计。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则三：Obsidian 捕获（每次完整任务结束后必查）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾检查"
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json"
+      scripts:
+        - "scripts/shared/precheck-capture-route.sh"
+        - "tests/test_precheck_capture_route.py"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - obsidian_write
+      risk_signals:
+        - personalwiki_write
+      file_patterns:
+        - "*避坑手册*.md"
+    contract: "写入避坑手册前必须先输出路由自检；缺声明时 hook 只软提醒，不硬阻断。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: "remind"
+      reason: "与现有自检 hook 同款软提醒；目标是降低误归档而非阻断写入"
+    maintenance:
+      mode: "auto"
+      evidence_required: true
+      evidence_sources:
+        - "scripts/shared/precheck-capture-route.sh"
+        - "tests/test_precheck_capture_route.py"
+        - ".codex/hooks.json"
+
+  - id: ECHO-CLAUDE-PERMISSION-STREAM-001
+    title: "Claude 权限流断开状态机与 PreToolUse 阻断协议分流"
+    category: "safety"
+    canonical_summary: "Claude 端同一任务遇到 permission stream closed 时，读操作最多同一意图重试 1 次；写文件、改配置、git、子代理落盘和报告写入等有副作用动作一旦断流必须停下报告，不得绕路、扩大权限或使用 dangerously-skip-permissions。涉及 Claude 权限、hook 阻断协议或 allowlist 的改动，合并前必须用 Claude debug 日志复现最小失败，确认具体 hook 或权限请求断流点。共享 PreToolUse hook 按端分流：Claude 端输出 hookSpecificOutput.permissionDecision=deny，Codex 端保留 decision:block。Claude allowlist 只放行明确只读 git、指定临时目录读取和指定项目目录读取，禁止放行 git add/commit/push、泛 Bash(git *) 和泛 Write/Edit。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "Claude 权限流断开状态机"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: ""
+      prompt_templates: []
+      cli_agents: []
+      hooks:
+        - ".codex/hooks.json"
+      scripts:
+        - "scripts/shared/pretool-git-push-sanitize.sh"
+        - "scripts/shared/pretool-cross-project-check.sh"
+        - "scripts/shared/pretool-skill-entry-check.sh"
+        - "scripts/shared/precheck-self-claim.sh"
+    sync_policy: "claude_primary"
+    status: "active"
+    coverage_gap: "无对应 AGENTS.md 章节，原因：本条目的触发前提（Claude 端 permission stream closed 报错、Claude allowlist 机制）在 Codex 环境不存在，Codex 没有等价的权限流断开状态。共享 PreToolUse hook 的按端分流协议（Claude 端 permissionDecision=deny / Codex 端 decision:block）由 hook 脚本本身实现，非 AGENTS.md 规则文本承接；此前 agents_section 误标『Hook 软化与审计』，该章节讨论的是另一主题，与本条目语义不符，2026-07-04 起改为诚实标注不适用。"
+    trigger:
+      task_types:
+        - git
+      risk_signals:
+        - rule_file_changed
+        - git_push
+      file_patterns:
+        - "config/CLAUDE.md"
+        - "scripts/shared/pretool-*.sh"
+        - "scripts/shared/precheck-self-claim.sh"
+        - "~/.claude/settings.json"
+    contract: "Claude 权限流断开后按状态机停损；PreToolUse 阻断协议按端分流；Claude allowlist 只保留最小只读项。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "权限流断开时继续绕路或放大 allowlist 会把安全边界变成不可见失败。"
+    maintenance:
+      mode: auto
+      evidence_required: true
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "~/.claude/settings.json"
+        - "scripts/shared/pretool-*.sh"
+        - "scripts/shared/precheck-self-claim.sh"
+        - "tests/test_pretool_*"
+
+  - id: ECHO-SESSION-STATE-SUMMARY-001
+    title: "上下文状态外置的恢复三问"
+    category: "workflow"
+    canonical_summary: "状态外置按恢复能力回答三问：接什么（目标、有效决定、授权来源和适用范围），接哪里（当前有效材料、最近已核验完成位置、未收口或结果未知动作），怎么接（下一动作、完成判据、真阻塞解除条件）。状态文件保存实际下一动作正文或执行端可靠可读的引用，证据和长材料用路径及必要定位。接续结合当前请求核对旧授权，仍有效授权不反复询问；按影响下一动作的信息核对材料版本，不要求全量哈希；后台或外部动作未知先查真实状态再重试。保存断点本身不停止任务或要求换会话。脚本只检查基本结构和空占位，语义正确由验收判断；接受有内容的旧摘要，--full 保留兼容但不再选择固定栏目。新会话仍仅在用户明确要求接续时读取索引中的未过期 active 状态；有效期、索引和归档生命周期不变。roadmap 记项目进度，session-state 只记会话断点，有 roadmap 开发默认只更新 roadmap，状态外置仍只用于无 roadmap 一次性任务或上下文压力中途未收口。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "上下文状态外置与选择性接续"
+      skills:
+        - ".agents/skills/session-state/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "状态外置与接续"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/session_state.py"
+      skills:
+        - ".agents/skills/session-state/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns:
+        - ".echo/session-states/*.md"
+        - ".echo/session-index.yml"
+    contract: "使用 scripts/session_state.py 保存能回答接什么、接哪里、怎么接的实际内容；下一动作正文或执行端可靠可读的引用写入状态文件。脚本基础检查不保证语义正确；旧摘要有实际内容可接受，--full 仅兼容。接续按当前请求核对授权与必要材料版本，结果未知动作先查再重试，保存断点不停止任务。保持现有索引、有效期、读取触发及归档生命周期。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "状态外置是跨会话接续的唯一物理凭证，分级和触发条件错位会让接续摘要失真。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-SESSION-STATE-TTL-001
+    title: "状态外置任务类型有效期"
+    category: "workflow"
+    canonical_summary: "状态外置文件按任务类型设有效期：repeat_run 1 天 / one_off 3 天 / project_dev 14 天 / governance 30 天。默认不自动读：只有用户明确说『继续上次』『继续 X』时，AI 才按索引找未过期 + active 的 state_file 读取；completed / abandoned / 过期 / repeat_run 默认忽略。上下文压力 85% 自动生成轻量摘要不中断，95% 强制摘要不主动建议换会话。机制化门槛：同一类问题多次出现『规则层可用、机制层不可靠』时，必须进入机制化施工（脚本/hook/测试/eval case/失败提示）；仅人工协议时必须明说『仍是人工协议，不是机制保证』。完整有效期细则、清理规则、上下文压力代理信号下沉到 session-state Skill（V2 B2 阶段）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "上下文状态外置与选择性接续"
+      skills:
+        - ".agents/skills/session-state/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "状态外置与接续"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/session_state.py"
+      skills:
+        - ".agents/skills/session-state/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns:
+        - ".echo/session-states/*.md"
+    contract: "任务类型对应有效期；默认不自动读 state；上下文压力 85%/95% 分级触发。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "有效期和自动读触发条件错位会让接续摘要漂移或重复占用上下文。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-OBSIDIAN-CAPTURE-PANDIAN-001
+    title: "Obsidian 状态按需留存"
+    category: "obsidian"
+    canonical_summary: "项目状态变化由 Roadmap 记录；仓库外动作、关键判断或剩余问题无法由 Git 保留时，按实际归属写入 Changelog。普通代码和文档改动已有清晰 Git 记录时不重复归档，也不要求输出固定盘点表。规则变更继续检查矩阵并按既有映射同步 Obsidian；详细路由由 obsidian-capture Skill 维护。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "收尾自检（报告「完成」之前）"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾自检（报告「完成」之前）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/shared/stop-closeout-check.sh"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals:
+        - rule_file_changed
+        - obsidian_write
+      file_patterns:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+    contract: "只在 Git 无法保留必要状态时写入实际归属知识库；规则文件变化仍检查矩阵和既有 Obsidian 映射。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: remind
+      reason: "关键仓外状态需要留存，普通 Git 改动不重复记录。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-OBSIDIAN-CAPTURE-ROUTE-A2I-001
+    title: "Obsidian 捕获触发点 A-I 路由"
+    category: "obsidian"
+    canonical_summary: "Obsidian 捕获按触发点 A-I 路由：A 项目更新 → 项目/{项目名}/changelog/；B 收尾 / 踩坑 → 项目 changelog 或踩坑记录；C 跨项目方法论 → 认知/经验性/ 对口专题；D 工具 / 方案评估 → 决策/；E 平台 / 行业动态 → 决策/平台讯息/ 或 决策/行业动态/；F 思维框架 → 认知/哲科性/；G 内容规范 → 规范/；H 文章发布 → 分享/已发布/ + 个人简介；I 方案确定 → 方案/{中文分类}/{项目名}.md。触发点 C 路由收紧：写入认知/经验性/ 前先找对口专题，不把工作流纪律 / 项目治理 / 规划方法默认塞进避坑手册。Claude-Code 开发通用经验-避坑手册.md 只收 Claude Code 工具、代码、Git、hook、测试、运行时、Skill 执行坑；工程纪律进工程纪律与项目治理经验.md。方案文档保护：方案/ 是档案性文档，只追加、补充或改状态；删除、清空、搬移已有章节必须先说明影响并获得确认；同一项目 / 内容产品 / 内容档案只保留一个方案文档。完整 A-I 路由表、路由自检命令、precheck-capture-route.sh 软提醒兜底下沉到 obsidian-capture Skill（V2 B2 阶段）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则三：Obsidian 捕获（每次完整任务结束后必查）"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾检查"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/shared/precheck-capture-route.sh"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals:
+        - obsidian_write
+      file_patterns:
+        - "~/Obsidian/PersonalWiki/**"
+    contract: "触发点 A-I 严格路由；C 类先找对口专题不默认进避坑手册；方案文档只追加。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: remind
+      reason: "路由错位会让方法论沉到错位置或方案档案被结构性破坏。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-OBSIDIAN-SYNC-LINE-001
+    title: "Obsidian 同步线 A/B 双线并行"
+    category: "obsidian"
+    canonical_summary: "改动 config/CLAUDE.md、config/AGENTS.md、规则矩阵、Codex prompt 或 hooks 后，按 docs/obsidian-sync-map.yml 更新现有 sync zone，并同步双端规则与矩阵；新映射或新 zone 仍需用户确认。规则实质修订追加 Echo 演化日志，最终只报告实际同步和 Git 状态。会话内 AI 驱动是新建映射或 zone 的权威路径，hook 只做幂等刷新。完整步骤由 obsidian-capture Skill 维护。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "CLAUDE.md → Obsidian 自动同步（AI 驱动）"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾检查"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "docs/obsidian-sync-map.yml"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals:
+        - rule_file_changed
+        - obsidian_write
+      file_patterns:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "config/rule-sync-matrix.yml"
+        - "docs/obsidian-sync-map.yml"
+    contract: "改规则文件 → 必须主动执行两条同步线（Obsidian sync zone + 矩阵同步），两条都完成才算完工。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: remind
+      reason: "同步线缺一条会让规则在另一端漂移或 Obsidian 知识库滞后。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-ROUNDTABLE-FULL-RULES-001
+    title: "圆桌触发完整规则与方向性问题识别"
+    category: "workflow"
+    canonical_summary: "用户明确要求圆桌时执行；否则，仅在重要方向存在分歧、需要多角度判断时建议圆桌。已明确授权的清单直接执行，必要澄清按「动手前确认」处理。判断细则由 roundtable Skill「圆桌触发完整规则（来自 CLAUDE.md B2 下沉）」承接。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "圆桌与方向性问题（细则见 roundtable Skill）"
+      skills:
+        - ".agents/skills/roundtable/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "圆桌与方向性问题（细则见 roundtable Skill）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/roundtable/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "按重要方向分歧与多角度判断需求建议圆桌，用户明确要求或确认后执行；已授权清单直接执行。"
+    knowledge_route: "认知/经验性/模型分工协作模式-Claude两模型+Codex独立端.md"
+    supervision:
+      level: remind
+      reason: "避免把一般比较、不确定表达或已授权清单自动变成圆桌与二次确认。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-ROUNDTABLE-REPAIR-ORDER-001
+    title: "圆桌修复方案生成顺序"
+    category: "workflow"
+    canonical_summary: "圆桌讨论或方案修复时必须按『先抽约束 → 铺开方案 → 逐项评估 → 最后归类』顺序，禁止先分桶再凑方案。先抽约束：把用户的硬约束、价值排序、不做事项、可接受代价整理清楚；铺开方案：在约束内列出尽量多的候选方案，不预先分类；逐项评估：对每个候选按已抽约束逐条打分或说明取舍；最后归类：评估完才能按方向、风险、成本分类聚合。先分桶再凑方案会让方案被分类框架反向限制，落入『为了凑齐 A/B/C 三类而生成 A 类方案』的陷阱。完整顺序细则、反例和与圆桌触发的关系下沉到 roundtable Skill（V2 B2 阶段）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则二：方向性问题 → 主动建议圆桌讨论"
+      skills:
+        - ".agents/skills/roundtable/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "方向性问题出现？→ 主动建议圆桌讨论"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/roundtable/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "圆桌或方案修复必须先抽约束 → 铺开方案 → 逐项评估 → 最后归类，禁先分桶再凑。"
+    knowledge_route: "认知/经验性/模型分工协作模式-Claude两模型+Codex独立端.md"
+    supervision:
+      level: remind
+      reason: "分类先行会让方案被分类框架限制，错过更优解。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-REVIEW-COLD-EYE-001
+    title: "高风险改动冷眼审查细则"
+    category: "review"
+    canonical_summary: "用户明确要求，或改动真实涉及不可逆数据损失、权限边界变化、生产或公开发布时，按具体后果执行一次有界独立冷眼审查；普通规则／Hook 文件、可逆配置、PPT、批量、不确定、阶段完成或换执行者不自动触发。改变实际权限、安全拦截、删除保护或生产发布行为的规则与代码仍按具体风险审查。Codex 按现役模型路由；能回读时记录真实 model/effort，不能回读时如实标注，模型本身不是验收项时不阻断已达到要求的产物。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则一：高风险改动 → 冷眼审查（不可跳过）"
+      skills:
+        - ".agents/skills/review/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/review/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals:
+        - high_risk_state_change
+        - cross_project_write
+      file_patterns: []
+    contract: "符合实际风险条件的改动同一批只独立审查一次；阻断项集中返修后只窄复核原问题。不可用时诚实说明，禁止主会话自审冒充。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: block
+      reason: "假冷眼审查会让高风险改动直接落地，比没审还危险。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-REVIEW-CODE-SIMPLICITY-001
+    title: "代码简洁性判断阶梯"
+    category: "review"
+    canonical_summary: "同等效果、同等实现方式、同等可维护性下，优先更短、更直接的实现。新增抽象、包装层、配置项或兜底分支前确认它解决真实复杂度；安全、信任边界校验、数据丢失处理、错误与空值边界、清晰命名和必要测试不因精简牺牲。状态对账与大请求 timeout 的具体边界下沉到 review Skill；普通多步任务不因步数强制新增 Todo 或验证流程。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "输出自检规则"
+      skills:
+        - ".agents/skills/review/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "代码简洁性"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/review/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+      risk_signals: []
+      file_patterns: []
+    contract: "写代码前走 6 级判断阶梯；红线（安全/边界/命名/测试）永不纳入精简。"
+    knowledge_route: "认知/经验性/Claude-Code开发通用经验-避坑手册.md"
+    supervision:
+      level: remind
+      reason: "过度抽象和不必要新代码是技术债主要来源。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-OBSIDIAN-SKILL-GAP-001
+    title: "Skill 缺口报告 8 字段"
+    category: "obsidian"
+    canonical_summary: "本轮使用 Skill 之外的可复用脚本、命令或手工流程，或暴露 Skill 缺口时，必须生成 Skill 升级 / 修复报告。8 个字段：背景（为什么触发）、缺口（现有 Skill 缺什么）、临时方案（本轮用什么绕过）、实现方案（应该如何补到 Skill）、范围（影响哪些 Skill / 文件）、验证（如何验证补齐有效）、风险边界（不在本期处理的部分）、交接提示词（下次接手的最小提示）。报告写入 Obsidian 想法库或对口 Skill 的设计笔记。完整 8 字段模板、范例、与 skill-manager Skill 的衔接下沉到 obsidian-capture Skill（V2 B2 阶段）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "规则三：Obsidian 捕获（每次完整任务结束后必查）"
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+        - ".agents/skills/skill-manager/SKILL.md"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "收尾检查"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+      skills:
+        - ".agents/skills/obsidian-capture/SKILL.md"
+        - ".agents/skills/skill-manager/SKILL.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+      risk_signals:
+        - skill_gap
+      file_patterns: []
+    contract: "使用 Skill 外脚本或暴露缺口必须出 8 字段报告，含交接提示词。"
+    knowledge_route: "认知/经验性/Obsidian自动归档机制.md"
+    supervision:
+      level: remind
+      reason: "Skill 缺口无报告会让临时方案沉淀为暗债。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources: []
+
+  - id: ECHO-PROJECT-CLAUDE-STRUCTURE-001
+    title: "项目 CLAUDE.md 结构规范（项目坐标节）"
+    category: "workflow"
+    canonical_summary: "新建项目 CLAUDE.md 或改造存量项目 CLAUDE.md 时，必须包含『项目坐标』节，作为固定路径索引；坐标卡保留 Roadmap、Obsidian 项目主页、Changelog 与踩坑记录的路径，但路径存在不表示新任务默认读取其历史正文。常规新任务先读现行规则与目标 Skill，再用 read-current --roadmap 取得 Roadmap 当前事项索引；明确本轮任务后用 --section 定点读取对应在役事项。Changelog、踩坑记录仅在明确查历史、复盘或续接时读取。禁止在项目 CLAUDE.md 里手抄全局检查清单，项目文件只写项目专属护栏。项目坐标节必填 3 项（Obsidian 项目主页 README、Obsidian changelog 目录、项目一句话定位 + 本地路径 ↔ GitHub 仓库映射），按需 4 项（roadmap、业务约束、已知风险、踩坑记录）。禁止写进度快照、一次性带日期文档和代码目录结构。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "项目 CLAUDE.md 结构规范（所有项目通用）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "项目 CLAUDE.md 结构规范（所有项目通用，for Codex agents）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/project-adapter/init-project.sh"
+        - "scripts/project-adapter/project-template.claude.md"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - text
+        - project_management
+      risk_signals: []
+      file_patterns:
+        - "**/CLAUDE.md"
+        - "**/AGENTS.md"
+        - "scripts/project-adapter/project-template.claude.md"
+    contract: "项目 CLAUDE.md 必须含项目坐标节；常规新任务用 --roadmap 定位当前事项、用 --section 读取明确事项，历史按明确请求读取；禁止手抄全局四件套检查清单。"
+    knowledge_route: "项目/echo/版本演化日志.md"
+    supervision:
+      level: remind
+      reason: "坐标节缺失或手抄全局清单会让项目文件失去常青索引价值，长期漂移。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "scripts/project-adapter/project-template.claude.md"
+
+  - id: ECHO-DISPATCH-SEMANTIC-PIN-001
+    title: "派单钉死需求关键语义，执行端禁止自行降级需求"
+    category: "workflow"
+    source_of_truth: ".agents/skills/subagent-dispatch/SKILL.md「1. 派单格式（Codex 三段式／Claude 两段式）」"
+    canonical_summary: "派子代理/worker 的派单必须把需求关键语义钉死（例：「删除=文件夹进废纸篓，不是移出列表」），留有解释空间的词就是会被降级的词；执行端遇需求与现状冲突、或不同理解实现成本差异大的歧义，按通用核暂停受影响步骤并回报，继续其余已授权工作，禁止拿「安全/保守」为由自行降级需求落地。多轮迭代收尾验收时，用用户最初的完整需求描述逐条回对最终形态，不只对照本轮反馈。源：2026-07-10 xhsbj Codex 施工偏离复盘（删除被降级成移出列表、布局三轮渐进走样）。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发（细则见 subagent-dispatch Skill）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发（细则见 subagent-dispatch Skill）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "派单钉死关键语义；执行端歧义必回问，禁止自行降级需求；迭代收尾回对原始需求。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "执行端静默降级需求会让用户拿到每步有交代但整体不符的产物，且多轮迭代中原始需求会走丢。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+
+  - id: ECHO-CROSS-END-ADJUDICATOR-001
+    title: "统筹裁决层：Claude 跨端整包派单与 Codex 接单主会话（机制层对偶条款）"
+    category: "workflow"
+    canonical_summary: "在双端既有派发机制之上新增统筹裁决层：Claude 主会话把已规划好、可稳定批量、纯施工的整包任务经 desktop_intake_* 派给 Codex Desktop 会话，一单一会话（desktop_intake_create 建、session_key=任务名+日期、后续用 send(session_key=...) 续发）；左栏置顶的常驻接单线程只留给微信 clawbot 等外部入口，Claude 端不往那儿派单。跨端派单不写目标档位、不指定收单方内部子代理模型，create 用桥默认 Sol／medium（具体 ID 见 subagent-dispatch Skill「当前 Sol 型号」），执行档位与内部派发由 Codex 端自行判断，唯生图批次会话必须显式传 gpt-5.6-terra；撞上 Selected model is at capacity 一律停下报告用户，禁止自动降级重试或静默换模型；跨端派单的范围锁第 5 条按跨端档写，不指定收单方执行结构、不写死其身份；派单与回执走 .echo/mailbox/ 信箱合同，验收只认证据包，任务回复不算证据；守候判活用 PID、会话文件 mtime、日志尾部，running 不作为存活证据。接单主会话回合开始先查 inbox 是规则层约定，不是 Hook 自动防线。门三只验证一次白名单锁定、可复算快照与证据包闭环的单次有界写入合同；常态化整包写入仍需单独授权，且不代表 Codex runtime 写入 Hook 已成为稳定机械防线。改 ~/.codex/config.toml 前备份并单独授权。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "统筹裁决层（Codex 跨端整包派单）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "统筹裁决层接单"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "scripts/echo-bridge/echo_bridge.py"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns:
+        - ".echo/mailbox/**"
+    contract: "整包派单一单一会话（create 建 + session_key 续发）+信箱合同，常驻线程只留 clawbot；派单不带档位、档位交收单方判断，生图会话显式 terra；验收只认证据包；判活三件套；接单端回合开始查 inbox；执行末端禁再派；门三只放行已验证的单次有界写入合同，常态化整包写入另取授权，runtime 写入 Hook 不作稳定保证。"
+    knowledge_route: "认知/经验性/双AI协作模式-Claude统筹裁决+Codex自治施工.md"
+    supervision:
+      level: remind
+      reason: "跨端派单若绕过信箱合同或用任务回复替代证据包，会复发「形式成功冒充完成」；僵尸 running 状态曾造成 18 分钟误等。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "docs/three-end-gate2-protocol-trial.md"
+
+  - id: ECHO-ARK-WORKER-GUIDANCE-001
+    title: "双端顶层主会话 ark-worker 引导"
+    category: "workflow"
+    canonical_summary: "Claude 和 Codex 顶层主会话均可调用 ~/Echo/tools/ark-worker/run.sh。批量扫描／提取／转换及流程内批量读取／提取／初筛默认优先走打杂端，回传结构化结果；验收抽查与放行判断仍由顶层主会话完成。调用默认带只读锁 --disallowedTools Write,Edit,NotebookEdit,Bash，产出写指定临时目录且仅作待审材料，不直接进入项目文件；未发布内容、学生／客户信息、账号数据和含密钥配置禁止输入。这是引导式默认路由，不是机械硬拦。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "双端 ark-worker 引导（规则层）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "双端 ark-worker 引导（规则层）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts:
+        - "tools/ark-worker/run.sh"
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals:
+        - batch_task
+      file_patterns: []
+    contract: "双端顶层均可调用；批量扫描提取初筛默认引导到 ark-worker；只读锁、临时产物和敏感边界不降级；非机械硬拦。"
+    knowledge_route: "认知/经验性/AI协作核心经验.md"
+    supervision:
+      level: remind
+      reason: "打杂端可节省双端额度，但输出未经顶层验收不得直接成为项目事实，敏感内容也不得进入。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - "tools/ark-worker/README.md"
+
+  - id: ECHO-DISPATCH-TOPOLOGY-001
+    title: "主会话动态决定复用、新建与并发拓扑"
+    category: "workflow"
+    canonical_summary: "正式执行先判断复用／新建、串并行、并发预算与资源 owner；主会话记录 task_weight、context_budget 与 reserved_control_slots，先从实时空闲槽位扣除控制层预留，再按正在运行/待派单元重量计算可用加权容量，以 parallelism=min(ready 独立单元数, 可用加权容量, 不冲突资源组数) 决定并发。批量本身不自动增加验证。输入、产物、工具、环境和覆盖对象未变时，可复用同一任务已有检查结果，不因换执行者或阶段变化重复同一检查；不同对象、新改动或新风险仍按当前范围验证。共享模板、manifest、Git index、固定输出保持独占资源，并行件使用独立 item owner 与唯一输出前缀。已有 verification_contract_ref 仅在本任务适用时原样传递，没有适用合同时不新建空合同。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发（细则见 subagent-dispatch Skill）"
+      mechanism: "仅当运行时可续发且可回读真实 agent_id 时复用；否则新建 Agent 并使用不可变快照。"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发（细则见 subagent-dispatch Skill）"
+      mechanism: "任务内 agent 在 followup 能力与真实 agent path 可用时复用并显式选择 Terra/Sol；Desktop thread 用 read/send 续发。Luna、固定角色或独立环境改走桌面任务。"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+    source_of_truth: ".agents/skills/subagent-dispatch/SKILL.md「主会话动态派发拓扑」"
+    scope: "只规定模型、派发、复用和并发拓扑；不改变授权、安全、数据保护或生产写入边界。已有 verification_contract_ref 仅在本任务适用时原样传递。"
+    sync_policy: "claude_and_codex_required"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals:
+        - batch_task
+        - high_risk_state_change
+      file_patterns:
+        - "**/*.pptx"
+        - "**/*.pdf"
+        - "**/*.{png,jpg,jpeg}"
+        - "**/*.md"
+    contract: "选择派发时作拓扑判定；主会话记录任务重量、上下文预算与控制层预留，按扣除预留后的可用加权容量决定并发，未知即保守降并发；复用只在同批次、快照、配置、模型、通道、范围和运行时续发证据齐全时成立；verification_contract_ref 仅不透明传递。"
+    knowledge_route: "项目/echo/版本演化日志.md"
+    supervision:
+      level: remind
+      reason: "固定新建会浪费可续上下文，错误复用或并发共享资源又会造成串线、覆盖和不可信的模型证据。"
+    dispatch_detail_owner: ".agents/skills/subagent-dispatch/SKILL.md"
+    endpoint_differences: "Codex 见 0.1；Claude 见 0.6；主会话保留授权内执行能力，派发按必要性选择；派发、模型和独审完成等事实仍以真实证据为准，执行末端禁套娃保持。任务内用collaboration回报，独立任务消息须用户直接授权。"
+    protection_evidence_boundary: "源码可识别分支与注册只说明检查意图；固定命令为列举匹配，跨项目路径解析与复杂命令有缺口，跨环境完整保护未验证；本轮不改 Hook 运行逻辑或权限。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"
+        - ".agents/skills/subagent-dispatch/SKILL.md"
+
+  - id: ECHO-DISPATCH-ZERO-JUDGMENT-001
+    title: "零判断确定性单命令主会话直跑，不派子代理/不进三档派发"
+    category: "workflow"
+    source_of_truth: ".agents/skills/subagent-dispatch/SKILL.md「9.6 执行闭环与验证责任」"
+    canonical_summary: "subagent-dispatch Skill「9.6 执行闭环与验证责任」维护主会话完整执行能力和成本建议。固定只读命令、有限行段与分片验收用于减少成本，不构成角色权限白名单；有实际授权即可自行执行，选择派发时再遵守相应模型和通道合同。静态规则与注册不证明跨环境运行态完整覆盖，真实安全门禁保持。"
+    claude:
+      file: "config/CLAUDE.md"
+      section: "子代理派发（细则见 subagent-dispatch Skill）"
+    codex:
+      agents_file: "config/AGENTS.md"
+      agents_section: "Codex 子代理派发（细则见 subagent-dispatch Skill）"
+      prompt_templates: []
+      cli_agents: []
+      hooks: []
+      scripts: []
+    sync_policy: "claude_and_codex_required"
+    status: "active"
+    trigger:
+      task_types:
+        - code
+        - text
+      risk_signals: []
+      file_patterns: []
+    contract: "Hook 自动证明单命令+参数固定+无 shell 组合+无共享状态写入+结果可直接回复+无后续分析承诺时直跑，不依赖口令；无法证明或附带正式分析时 fail-closed。"
+    knowledge_route: "认知/经验性/工程纪律与项目治理经验.md"
+    supervision:
+      level: remind
+      reason: "过度派发把零成本动作变成派单+回执的双倍开销；但例外口径若被扩大到判断密集动作，会复发主会话抢做执行的滑坡。"
+    maintenance:
+      mode: report_only
+      evidence_required: false
+      evidence_sources:
+        - "config/CLAUDE.md"
+        - "config/AGENTS.md"

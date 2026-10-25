@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { EchoWorkflowResources } from "./echo-workflow-resources.js";
 import type { FileHandle } from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
@@ -84,8 +85,14 @@ function derive(source: string) {
 
 /** 基础结构与空白模板初始化；只创建不存在的单个新库目录。 */
 export class KnowledgeInitializer {
-  constructor(private sourcePath = path.join(os.homedir(), ".codex", "skills", "obsidian-capture", "SKILL.md")) {}
+  constructor(private sourcePath = path.join(os.homedir(), ".codex", "skills", "obsidian-capture", "SKILL.md"), private readonly resources?: EchoWorkflowResources) {
+    if (resources) this.sourcePath = resources.sourcePath("skills/obsidian-capture/SKILL.md");
+  }
   private async readSource() {
+    if (this.resources) {
+      try { const bytes = await this.resources.read("skills/obsidian-capture/SKILL.md"); return { content: bytes.toString("utf8"), sourceHash: hash(bytes) }; }
+      catch (cause) { return fail(cause instanceof Error ? cause.message : "发行规则来源不可用", "SOURCE_UNAVAILABLE"); }
+    }
     if (!path.isAbsolute(this.sourcePath) || path.basename(this.sourcePath) !== "SKILL.md") return fail("规则来源必须是绝对路径的 SKILL.md", "SOURCE_INVALID");
     try {
       const before = await fs.lstat(this.sourcePath);

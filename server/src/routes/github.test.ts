@@ -52,3 +52,25 @@ test("GitHub API认证错误有code且不泄露命令输出", async () => {
   const body = await response.json(); assert.equal(body.code, "AUTH_REQUIRED"); assert.doesNotMatch(JSON.stringify(body), /secret stdout|private auth diagnostic/);
   await service.dispose();
 });
+
+
+test("备份确认拒绝模型布尔开关，恢复只走本人设置动作", async () => {
+  let mutations=0;
+  const backup = {
+    preview: async () => ({id:"p",files:[]}), confirm: async () => {mutations++;return {state:"uploading"};},
+    restore: async () => {mutations++;return {state:"restored"};}, receipts: async () => [], snapshots: async () => ({snapshots:[]}),reconcile:async()=>({state:"unknown"})
+  } as unknown as import("../../../packages/core/src/project-backup-service.js").ProjectBackupService;
+  const service = {} as GitHubRepositoryService;
+  const app = new Hono();app.route("/api",createGitHubRouter(service,{port:1234,sessionToken:"fixture-session"},backup));withLocalHttp(app,1234);
+  const headers={cookie:"tuyan_session_1234=fixture-session","content-type":"application/json"};
+  const req=(route:string,body:unknown,extra={})=>app.request(`http://localhost/api/github/backup/${route}`,{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)});
+  assert.equal((await req("preview",{projectId:"fixture"})).status,200);
+  assert.equal((await req("confirm",{id:"p",confirmed:true})).status,403);
+  assert.equal((await req("confirm",{id:"p",confirmation:"repo:digest"})).status,403);
+  const user={origin:"http://localhost:1234","sec-fetch-site":"same-origin","x-workbench-user-action":"project-backup"};
+  assert.equal((await req("confirm",{id:"p",confirmation:"repo:digest",confirmed:true},user)).status,400);
+  assert.equal((await req("confirm",{id:"p",confirmation:"repo:digest"},user)).status,202);
+  assert.equal((await req("restore",{projectId:"fixture",commit:"c",prefix:"s"})).status,403);
+  assert.equal((await req("restore",{projectId:"fixture",commit:"c",prefix:"s"},user)).status,202);
+  assert.equal(mutations,2);
+});

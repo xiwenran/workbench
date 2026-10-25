@@ -1,3 +1,7 @@
+import type { KnowledgeRadarService } from '../../../packages/core/src/knowledge-radar-service.js';
+import type { KnowledgeRelationsService } from '../../../packages/core/src/knowledge-relations-service.js';
+import type { EchoPipelineReviewService, PipelineSource } from '../../../packages/core/src/echo-pipeline-review.js';
+import type { KnowledgeAttachmentService } from '../../../packages/core/src/knowledge-attachments.js';
 import { createHash } from 'node:crypto';
 import type { KnowledgeCompositeSaveService } from '../../../packages/core/src/knowledge-composite-save.js';
 import type { EchoMaintenanceSource } from '../../../packages/core/src/echo-maintenance-source.js';
@@ -14,12 +18,12 @@ import type { EchoSyncWriteService } from "../../../packages/core/src/echo-sync-
 import type { KnowledgeReaderStore } from '../../../packages/core/src/knowledge-reader-store.js';
 import type { KnowledgePageEditor } from '../../../packages/core/src/knowledge-page-editor.js';
 
-export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService, runtimeResources?: { available: boolean; reason?: string }, reader?: KnowledgeReaderStore, editor?: KnowledgePageEditor, composite?: KnowledgeCompositeSaveService, maintenance?: EchoMaintenanceSource) {
+export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalSessionOptions, rules = new KnowledgeWorkflowRules(), initializer = new KnowledgeInitializer(), lint = new KnowledgeLintService(library), saver?: KnowledgeSaveService, ingest?: KnowledgeIngestService, intake?: KnowledgeIntakeService, sync?: EchoSyncWriteService, runtimeResources?: { available: boolean; reason?: string }, reader?: KnowledgeReaderStore, editor?: KnowledgePageEditor, composite?: KnowledgeCompositeSaveService, maintenance?: EchoMaintenanceSource, attachments?: KnowledgeAttachmentService, pipelineReview?: EchoPipelineReviewService, relations?: KnowledgeRelationsService, radar?: KnowledgeRadarService) {
   const app = new Hono();
   app.use("/knowledge/*", localSessionGuard(options));
   app.use('/knowledge/*', async (c, next) => {
     const action = c.req.path.split('/knowledge/')[1]?.split('/')[0] ?? '';
-    if (runtimeResources && !runtimeResources.available && !['status', 'register', 'remove', 'list', 'search', 'read', 'asset', 'reader', 'usage-rules', 'libraries', 'reference', 'maintenance-source'].includes(action)) {
+    if (runtimeResources && !runtimeResources.available && !['status', 'register', 'remove', 'list', 'directory', 'search', 'read', 'asset', 'reader', 'usage-rules', 'libraries', 'reference', 'maintenance-source', 'sort-preference'].includes(action)) {
       c.header('Cache-Control', 'no-store');
       return c.json({ error: runtimeResources.reason ?? '知识库运行资源不可用，请更新工作台', code: 'ECHO_RUNTIME_UNAVAILABLE' }, 503);
     }
@@ -48,9 +52,54 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
       return c.json({ error: "知识库操作失败，请检查本机存储权限", code: "KNOWLEDGE_IO_ERROR" }, 500);
     }
   };
+  for (const action of ['prepare', 'status', 'stage'] as const) app.post(`/knowledge/relations/${action}`, checked(async c => {
+    if (!relations) throw new KnowledgeLibraryError('关系审阅所需运行资源未就绪', 'RELATIONS_UNAVAILABLE', 503);
+    return c.json(await relations[action](await c.req.json()));
+  }));
+  app.post('/knowledge/pipeline/preview', checked(async c => {
+    if (!pipelineReview) throw new KnowledgeLibraryError('管线审阅服务不可用', 'PIPELINE_UNAVAILABLE', 500);
+    return c.json(await pipelineReview.prepare(await c.req.json() as PipelineSource));
+  }));
+  app.get('/knowledge/pipeline/constraint', checked(async c => {
+    if (!pipelineReview) throw new KnowledgeLibraryError('管线审阅服务不可用', 'PIPELINE_UNAVAILABLE', 500);
+    const projectId = c.req.query('projectId'), contentId = c.req.query('contentId');
+    if (!projectId || !contentId || Object.keys(c.req.query()).some(k => !['projectId', 'contentId'].includes(k))) throw new KnowledgeLibraryError('请选择项目稿件', 'PIPELINE_REQUEST_INVALID');
+    return c.json(await pipelineReview.constraint(projectId, contentId));
+  }));
+  app.post('/knowledge/pipeline/draft', checked(async c => {
+    if (!pipelineReview) throw new KnowledgeLibraryError('管线审阅服务不可用', 'PIPELINE_UNAVAILABLE', 500);
+    const body = await c.req.json();
+    if (!body || Object.keys(body).join(',') !== 'reviewId' || typeof body.reviewId !== 'string') throw new KnowledgeLibraryError('请选择待审阅的管线结果', 'PIPELINE_REQUEST_INVALID');
+    return c.json(await pipelineReview.materialize(body.reviewId));
+  }));
+  app.get('/knowledge/sort-preference', checked(async c => {
+    if (Object.keys(c.req.query()).length) throw new KnowledgeLibraryError('排序设置不接受额外参数', 'INVALID_SORT_PREFERENCE');
+    return c.json(await library.sortPreference());
+  }));
+  app.put('/knowledge/sort-preference', checked(async c => {
+    if (Object.keys(c.req.query()).length) throw new KnowledgeLibraryError('排序设置不接受额外参数', 'INVALID_SORT_PREFERENCE');
+    const body = await c.req.json().catch(() => { throw new KnowledgeLibraryError('排序设置必须为 JSON 对象', 'INVALID_SORT_PREFERENCE'); });
+    return c.json(await library.saveSortPreference(body));
+  }));
+  app.get('/knowledge/attachments/download', checked(async c => {
+    if (!attachments) throw new KnowledgeSaveError('附件读取资源不可用', 'ATTACHMENT_UNAVAILABLE', 503);
+    if (Object.keys(c.req.query()).sort().join(',') !== 'path,scope' || c.req.queries('path')?.length !== 1 || c.req.queries('scope')?.length !== 1) throw new KnowledgeSaveError('附件读取只接受准确路径与原库范围', 'ATTACHMENT_INVALID');
+    const file = await attachments.download({ path: c.req.query('path'), scope: c.req.query('scope') });
+    c.header('Content-Type', file.contentType);
+    c.header('Content-Disposition', `attachment; filename="document.${file.name.split('.').pop()}"; filename*=UTF-8''${encodeURIComponent(file.name).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16))}`);
+    c.header('X-Content-Type-Options', 'nosniff'); c.header('Content-Security-Policy', "sandbox; default-src 'none'");
+    c.header('ETag', `"${file.sha256}"`);
+    return c.body(new Uint8Array(file.data));
+  }));
+  for (const action of ['browse', 'preview', 'confirm', 'reconcile'] as const) app.post(`/knowledge/attachments/${action}`, checked(async c => {
+    if (!attachments) throw new KnowledgeSaveError('附件保存资源不可用', 'ATTACHMENT_UNAVAILABLE', 503);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError('附件请求不接受查询参数', 'ATTACHMENT_INVALID');
+    const input = await c.req.json().catch(() => { throw new KnowledgeSaveError('附件请求必须为 JSON', 'ATTACHMENT_INVALID'); });
+    return c.json(await attachments[action](input));
+  }));
   app.get('/knowledge/maintenance-source/status', checked(async c => {
     if (!maintenance) throw new KnowledgeSaveError('来源维护不可用', 'MAINTENANCE_UNAVAILABLE', 503);
-    return c.json(await maintenance.status());
+    return c.json({ ...await maintenance.status(), captureTypes: await maintenance.captureTypes() });
   }));
   for (const action of ['setRoot', 'disconnect', 'context', 'prepare', 'reconcile'] as const) app.post(`/knowledge/maintenance-source/${action}`, checked(async c => {
     if (!maintenance) throw new KnowledgeSaveError('来源维护不可用', 'MAINTENANCE_UNAVAILABLE', 503);
@@ -98,6 +147,20 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     if (Object.keys(c.req.query()).length) throw new KnowledgeSaveError("同步不接受额外参数", "SYNC_REQUEST_INVALID");
     const body = await c.req.json().catch(() => { throw new KnowledgeSaveError("同步请求必须为 JSON 对象", "SYNC_REQUEST_INVALID"); });
     return c.json(await sync[operation](body));
+  }));
+  app.get('/knowledge/radar/status', checked(async c => {
+    if (!radar) throw new KnowledgeIntakeError('知识雷达不可用', 'RADAR_UNAVAILABLE', 500);
+    return c.json(await radar.status());
+  }));
+  app.put('/knowledge/radar/config', checked(async c => {
+    if (!radar) throw new KnowledgeIntakeError('知识雷达不可用', 'RADAR_UNAVAILABLE', 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeIntakeError('雷达不接受附加查询参数', 'RADAR_INVALID');
+    return c.json(await radar.save(await c.req.json()));
+  }));
+  for (const operation of ['scan', 'handoff'] as const) app.post(`/knowledge/radar/${operation}`, checked(async c => {
+    if (!radar) throw new KnowledgeIntakeError('知识雷达不可用', 'RADAR_UNAVAILABLE', 500);
+    if (Object.keys(c.req.query()).length) throw new KnowledgeIntakeError('雷达不接受附加查询参数', 'RADAR_INVALID');
+    return c.json(await radar[operation](await c.req.json()));
   }));
   const intakeFields = {
     snapshot: ["projectId", "sourceText", "sourceUrl", "intent", "requestFeishuSuggestion", "referencePaths"],
@@ -205,6 +268,10 @@ export function createKnowledgeRouter(library: KnowledgeLibrary, options: LocalS
     return c.json(await library.register(body));
   }));
   app.delete("/knowledge/remove", checked(async (c) => c.json(await library.remove())));
+  app.get('/knowledge/directory', checked(async c => {
+    if (Object.keys(c.req.query()).some(key => !['directory', 'order', 'cursor', 'activationNonce'].includes(key)) || ['directory', 'order', 'cursor', 'activationNonce'].some(key => (c.req.queries(key)?.length ?? 0) > 1)) throw new KnowledgeLibraryError('目录分页参数无效', 'INVALID_DIRECTORY_PAGE');
+    return c.json(await library.listPage(c.req.query('directory'), { order: c.req.query('order') as 'name' | 'modified', cursor: c.req.query('cursor'), activationNonce: c.req.query('activationNonce') }));
+  }));
   app.get("/knowledge/list", checked(async (c) => c.json(await library.list(c.req.query("directory")))));
   app.get("/knowledge/search", checked(async (c) => c.json(await library.search(c.req.query("q")))));
   app.get("/knowledge/read", checked(async (c) => c.json(await library.read(c.req.query("path")))));

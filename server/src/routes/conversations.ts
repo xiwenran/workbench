@@ -1,3 +1,4 @@
+import type { AuxWorkerService } from "../../../packages/core/src/aux-worker-service.js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import path from "node:path";
@@ -12,13 +13,45 @@ import type { SourceCodexImportInput } from "../../../packages/core/src/conversa
 export function createConversationsRouter(
   service: ConversationService,
   workbench: WorkbenchService,
-  options: { port: number; sessionToken?: string }
+  options: { port: number; sessionToken?: string; auxWorkers?: AuxWorkerService }
 ) {
   const app = new Hono();
 
   app.use("/conversations", localSessionGuard(options));
   app.use("/conversations/*", localSessionGuard(options));
   app.use("/conversations/*", bodyLimit({ maxSize: 2 * 1024 * 1024 }));
+
+  const aux = () => { if (!options.auxWorkers) throw new Error("辅助执行器服务尚未连接"); return options.auxWorkers; };
+  app.get("/conversations/aux-workers/status", async c => {
+    try { return c.json(await aux().status()); } catch (error) { return c.json({ error: String(error) }, 400); }
+  });
+  app.put("/conversations/aux-workers/connection", async c => {
+    try { const input = await c.req.json(); return c.json(await aux().connect(input.worker, input.executorPath)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "连接未保存" }, 400); }
+  });
+  app.get("/conversations/:id/aux-workers", async c => {
+    try { await service.read(c.req.param("id")); return c.json({ jobs: await aux().list(c.req.param("id")), request: await aux().userRequest(c.req.param("id"), c.req.query("turnId") ?? "") }); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "回执不可读取" }, 400); }
+  });
+  app.post("/conversations/:id/aux-workers/prepare", async c => {
+    try {
+      const input = await c.req.json(); const current = await service.read(c.req.param("id"));
+      if (!current.link?.projectId) throw new Error("请在当前项目会话准备任务");
+      const project = await workbench.getProject(current.link.projectId);
+      if (path.resolve(project.path) !== path.resolve(current.thread.cwd ?? "") || path.resolve(current.link.cwd) !== path.resolve(project.path)) throw new Error("当前会话与项目目录不匹配");
+      const source = await aux().userRequest(c.req.param("id"), input.turnId);
+      if (!source) throw new Error("此回合没有已核对的本人辅助执行请求");
+      return c.json(await aux().prepare(c.req.param("id"), project.id, {...source, nonSensitive: true}, source.sourceKey, source.mode));
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "任务预览未生成" }, 400); }
+  });
+  for (const action of ["confirm", "stop", "collect"] as const) app.post(`/conversations/:id/aux-workers/:runId/${action}`, async c => {
+    try {
+      const threadId = c.req.param("id"), runId = c.req.param("runId");
+      const current = await service.read(threadId); const job = await aux().read(runId, threadId);
+      if (current.link?.projectId !== job.projectId) throw new Error("任务项目归属已变化");
+      return c.json(action === "confirm" ? await aux().confirm(runId, threadId, await c.req.json()) : action === "collect" ? await aux().collect(runId, threadId) : await aux().stop(runId, threadId));
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : "任务操作失败" }, 400); }
+  });
 
   app.get("/conversations/sources", async (c) => {
     try { return c.json(await service.listSources(c.req.query("cursor"))); }

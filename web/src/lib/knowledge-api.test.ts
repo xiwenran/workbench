@@ -117,3 +117,15 @@ test("保存预览使用项目内容ID；确认只提交冻结预览标识，部
     await assert.rejects(knowledgeApi.confirmSave(confirm), (error) => error instanceof KnowledgeApiError && error.stage === "append_partial" && error.target === "/fixture/已有.md" && error.partialCreatedPaths.length === 0);
   } finally { globalThis.fetch = original; }
 });
+
+
+test('阅读目录分页显式传排序、游标与连接身份，保持旧 list 路径', async () => {
+ const original=globalThis.fetch; const urls:string[]=[];
+ globalThis.fetch=async url=>{urls.push(String(url));return new Response('{}');};
+ try{
+  await knowledgeApi.listPage('主题 & 项目','modified','cursor/1','nonce');await knowledgeApi.list('主题 & 项目');
+  const query=new URL('http://fixture'+urls[0]).searchParams;
+  assert.equal(new URL('http://fixture'+urls[0]).pathname,'/api/knowledge/directory');assert.deepEqual(Object.fromEntries(query),{directory:'主题 & 项目',order:'modified',cursor:'cursor/1',activationNonce:'nonce'});
+  assert.equal(urls[1],'/api/knowledge/list?directory='+encodeURIComponent('主题 & 项目'));
+ }finally{globalThis.fetch=original;}
+});

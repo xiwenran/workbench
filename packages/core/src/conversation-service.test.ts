@@ -29,6 +29,25 @@ import { getProjectContent, listProjectContents } from "./project-content-store.
 import { createConversationsRouter } from "../../../server/src/routes/conversations.js";
 
 // 登记接口只接受授权输入；运行快照中的身份和nonce由服务生成。
+test('pipeline 审阅从真实新旧会话结果重算，客户端只能交来源标识', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pipeline-source-'))), app = path.join(root, 'app'), vault = path.join(root, 'vault'); await fs.mkdir(path.join(vault, '允许'), { recursive: true });
+  const library = new KnowledgeLibrary(app); await library.register({ root: vault, allowedDirectories: ['允许'], enabled: true, readonly: true }); const connection = (await library.status()).connection!;
+  const fake = new FakeClient(); fake.cwd = root; let executions = 0;
+  const request = { command: 'usage-artifacts', parameters: { query: '真实输入' } }, payload = { request, writes: false, generatedAt: new Date().toISOString(), sources: [], libraryId: connection.id, authorizationRevision: connection.authorizationRevision, activationNonce: connection.activationNonce };
+  const project = { id: 'p', path: root, status: 'active' }, workbench = { loadSettings: async () => ({}), listProjects: async () => [project], getProject: async () => project } as unknown as WorkbenchService;
+  const service = new ConversationService(app, fake as unknown as CodexConversationClient, workbench, { namespace: 'codex-managed', knowledgeLibrary: library, pipelineReviewExecutor: { execute: async (cwd, value) => { executions++; assert.equal(cwd, root); assert.deepEqual(value, request); return { command: 'usage-artifacts', writes: false }; } } });
+  try {
+    await service.start({ cwd: root, projectId: 'p' });
+    for (const item of [{ id: 'i', type: 'dynamicToolCall', tool: 'echo_pipeline_preview', success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({ result: payload }) }] }, { id: 'i', type: 'commandExecution', exitCode: 0, command: 'python bridge.py pin --bound-context host-context request', aggregatedOutput: JSON.stringify(payload) }]) {
+      fake.pageTurns = [{ id: 't', status: 'completed', items: [item] }]; const result = await service.resolvePipelineReview({ threadId: 'thread-1', turnId: 't', itemId: 'i' }); assert.equal(result.projectId, 'p');
+    }
+    assert.equal(executions, 2);
+    fake.pageTurns = [{ id: 't', status: 'completed', items: [{ id: 'i', type: 'agentMessage', text: JSON.stringify(payload) }] }];
+    await assert.rejects(service.resolvePipelineReview({ threadId: 'thread-1', turnId: 't', itemId: 'i' }), /不是管线原生/);
+    assert.equal(executions, 2);
+  } finally { await service.dispose(); }
+});
+
 const connectionInput = (value: KnowledgeConnection) => ({ root: value.root, allowedDirectories: value.allowedDirectories, enabled: value.enabled, readonly: true as const });
 
 async function productConversationFixture(options: { configured?: boolean; managed?: boolean; fail?: boolean; unknownUpload?: boolean } = {}) {
@@ -98,21 +117,64 @@ test("内容雷达只在本机创作会话暴露，操作绑定原生工作目�
     for (let attempt = 0; attempt < 100 && !fake.responses.some(value => value.requestId === requestId); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
     assert.equal(fake.responses.find(value => value.requestId === requestId)?.result.success, true);
     assert.deepEqual(calls[1], { cwd: root, operation: "list_jobs", args: {} });
-    for (const [operation, args] of [["add_account", { name: "账号", platform: "xhs", url: "https://example.com" }], ["start_collection", { source: "link", input: "https://example.com" }], ["device", { platform: "xhs", action: "start" }]] as const) {
-      await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation, arguments: args }), /本轮尚未允许/);
-    }
+    const events: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const unsubscribe = service.onEvent("thread-1", event => events.push(event));
+    const command = { operation: "start_collection", arguments: { source: "link", input: "https://example.com" } };
+    const requested = await service.startTurn("thread-1", { text: "看看这个链接" });
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", command, requested.turnId), /需要确认本次/);
     assert.equal(calls.length, 2);
-    const turn = await service.startTurn("thread-1", { text: "检查这个账号", researchActionApproval: true });
-    const approved = await service.runTool("thread-1", "tuyan_research", { operation: "start_collection", arguments: { source: "link", input: "https://example.com" } }, turn.turnId);
+    assert.match(String(events.find(event => event.method === "conversation/researchAuthorization")?.params.message), /https:\/\/example.com/);
+    fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: requested.turnId, status: "completed" } } });
+    await assert.rejects(service.startTurn("thread-1", { text: "检查", researchActionApproval: true } as never), /旧版整轮授权已停用/);
+    const text = "可以，继续这次操作";
+    const turn = await service.startTurn("thread-1", { text, composerSource: { text, userRanges: [{ start: 0, end: text.length }] } });
+    const approved = await service.runTool("thread-1", "tuyan_research", command, turn.turnId);
     assert.deepEqual(approved.result, [{ id: "account" }]);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", command, turn.turnId), /已使用/);
     fake.emit("event", { method: "turn/completed", connectionNonce: "fixture-connection", params: { threadId: "thread-1", turn: { id: turn.turnId, status: "completed" } } });
-    await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "device", arguments: { platform: "xhs", action: "start" } }, turn.turnId), /本轮尚未允许/);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "device", arguments: { platform: "xhs", action: "start" } }, turn.turnId), /当前本人会话回合/);
     assert.equal(calls.length, 3);
+    unsubscribe();
     await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: { projectId: "other" } }), /不支持 projectId/);
     fake.cwd = path.dirname(root);
     await assert.rejects(service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: {} }), /目录不一致/);
     assert.equal(calls.length, 3);
   } finally { await service.dispose(); }
+});
+test("雷达未知副作用记录跨服务重开阻止重放，已知失败解除且只读仍可用", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "research-reopen-")));
+  const appData = path.join(root, "appData"), calls: string[] = [];
+  const options: ConversationServiceOptions = { namespace: "codex-managed", researchWorkspace: { execute: async (_cwd, operation, args) => {
+    calls.push(operation);
+    return operation === "start_collection" ? { status: (args as {input:string}).input.endsWith("/failed") ? "failed" : "unknown", id: "job" } : [];
+  } } };
+  const own = (text: string) => ({ text, composerSource: {text, userRanges:[{start:0,end:text.length}]} });
+  const command = {operation:"start_collection",arguments:{source:"link",input:"https://example.com/unknown"}};
+  const firstClient = new FakeClient(); firstClient.cwd = root;
+  const first = new ConversationService(appData,firstClient as unknown as CodexConversationClient,undefined,options);
+  try {
+    await first.start({cwd:root});
+    const turn = await first.startTurn("thread-1",own("采集 https://example.com/unknown"));
+    await first.runTool("thread-1","tuyan_research",command,turn.turnId);
+    const links = JSON.parse(await fs.readFile(path.join(appData,"codex-managed-conversation-links.json"),"utf8"));
+    const receipt = links[0].researchUnresolvedOperations[0];
+    assert.match(receipt.operationHash,/^[a-f0-9]{64}$/); assert.match(receipt.sourceTextSha256,/^[a-f0-9]{64}$/);
+    assert.equal(receipt.threadId,"thread-1"); assert.equal(receipt.turnId,turn.turnId); assert.equal(receipt.cwd,root);
+  } finally { await first.dispose(); }
+  const nextClient = new FakeClient(); nextClient.cwd = root;
+  const next = new ConversationService(appData,nextClient as unknown as CodexConversationClient,undefined,options);
+  try {
+    const turn = await next.startTurn("thread-1",own("采集 https://example.com/unknown"));
+    await assert.rejects(next.runTool("thread-1","tuyan_research",command,turn.turnId),/结果未知/);
+    assert.equal(calls.filter(value=>value === "start_collection").length,1);
+    await next.runTool("thread-1","tuyan_research",{operation:"list_jobs",arguments:{}});
+    assert.equal(calls.at(-1),"list_jobs");
+    nextClient.emit("event",{method:"turn/completed",connectionNonce:"fixture-connection",params:{threadId:"thread-1",turn:{id:turn.turnId,status:"completed"}}});
+    const failedTurn = await next.startTurn("thread-1",own("采集 https://example.com/failed"));
+    await next.runTool("thread-1","tuyan_research",{operation:"start_collection",arguments:{source:"link",input:"https://example.com/failed"}},failedTurn.turnId);
+    const links = JSON.parse(await fs.readFile(path.join(appData,"codex-managed-conversation-links.json"),"utf8"));
+    assert.equal(links[0].researchUnresolvedOperations.length,1);
+  } finally { await next.dispose(); }
 });
 test("商品模板以应用上下文绑定，用户消息保持原文", async () => {
   const fake = new FakeClient();
@@ -2430,4 +2492,127 @@ test("明确创建请求的目标示例、引号名称和只读限制不抵消�
 });
 test("否定或讨论发起动作、翻译历史与引用内容仍不建立意图",()=>{
  for(const raw of ["请不要新建一个会话，整理三个标题示例","你帮我不要新开一个会话","你帮我不需要新建一个会话","请把这句话翻译成英文：新建一个会话","我昨天新建一个会话失败了","总结一下新建一个会话的好处","请写一段新建会话的示例","> 请新建一个会话","“请新建一个会话”","请解释移交主控","请考虑新建一个会话","要不要新开一个会话？","新建一个会话是否合适？","新建一个会话失败了","新建一个会话的方法","把主控不要交给新会话"]){assert.equal(naturalCollaborationAction(raw),null,raw);}
+});
+
+
+test("语义建议绑定本人原文、本轮nonce和已知动作，重复块仍拒绝", () => {
+ const binding={nonce:"connection-current",userText:"背景先说完，再请另一个聊天继续主控"};
+ const value={intentId:"own",nonce:binding.nonce,userTextSha256:createHash("sha256").update(binding.userText).digest("hex"),action:"controller-handoff",summary:"完成读取",nextStep:"核对结果",unresolvedOperations:[]};
+ const protocol=(patch:Record<string,unknown>={})=>"<workbench-collaboration>"+JSON.stringify({...value,...patch})+"</workbench-collaboration>";
+ assert.equal(parseCollaborationSuggestion(protocol(),"own",undefined,binding).action,"controller-handoff");
+ for(const patch of [{nonce:"old"},{userTextSha256:"foreign"},{intentId:"old"},{action:"delete"}])assert.throws(()=>parseCollaborationSuggestion(protocol(patch),"own",undefined,binding));
+ assert.throws(()=>parseCollaborationSuggestion(protocol()+protocol(),"own",undefined,binding));
+});
+
+test("task discovery receives only current composer text and reaches new, resumed and steered native turns without hot tool registration", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-discovery-turn-")));
+  const { manager } = await conversationEchoFixture(root); await manager.setEnabled(true);
+  const fake = new FakeClient(); fake.cwd = root;
+  const discovered: string[] = [];
+  const options = { echoRulePackages: manager, echoTaskRuleDiscovery: { context: async (text: string) => { discovered.push(text); return `READ_ONLY_DISCOVERY:${text}`; } } };
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, options);
+  await service.start({ cwd: root });
+  await service.startTurn("thread-1", { text: "本人当前输入\n程序背景", composerText: "本人当前输入" });
+  let turn = fake.calls.findLast(call => call.method === "turn/start")!;
+  assert.match(JSON.stringify(turn.params.input), /READ_ONLY_DISCOVERY:本人当前输入/);
+  assert.equal(turn.params.dynamicTools, undefined);
+  assert.match(String(fake.calls.find(call => call.method === "thread/start")!.params.developerInstructions), /第一版规则/);
+  await service.dispose();
+  const resumed = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, options);
+  await resumed.startTurn("thread-1", { text: "冷续接请求", composerText: "冷续接请求" });
+  turn = fake.calls.findLast(call => call.method === "turn/start")!;
+  assert.match(JSON.stringify(turn.params.input), /READ_ONLY_DISCOVERY:冷续接请求/);
+  assert.match(String(fake.calls.findLast(call => call.method === "thread/resume")!.params.developerInstructions), /第一版规则/);
+  const request = fake.request.bind(fake); fake.request = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method === "turn/steer") { fake.calls.push({ method, params }); return { turnId: "turn-2" } as T; }
+    return request<T>(method, params);
+  };
+  await resumed.steer("thread-1", { text: "本人补充", composerText: "本人补充", expectedTurnId: "turn-2" });
+  assert.match(JSON.stringify(fake.calls.findLast(call => call.method === "turn/steer")!.params.input), /READ_ONLY_DISCOVERY:本人补充/);
+  assert.deepEqual(discovered, ["本人当前输入", "冷续接请求", "本人补充"]);
+  await resumed.dispose();
+});
+
+
+test("ownership inventory audit receives verified native identity without changing enabled state", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "ownership-inventory-")));
+  const skillPath = path.join(root, "SKILL.md"); await fs.writeFile(skillPath, "fixture");
+  const fake = new FakeClient(); fake.cwd = root;
+  fake.skillsResponse = { data: [{ cwd: root, skills: [{ name: "only-other", description: "", path: skillPath, enabled: true }], errors: [] }] };
+  let seen = false;
+  const service = new ConversationService(path.join(root, "app"), fake as unknown as CodexConversationClient, undefined, {
+    skillOwnershipAudit: async skills => {
+      seen = true; assert.equal(skills[0].identity?.status, "checked"); assert.equal(skills[0].enabled, true);
+      return {state: "checked",currentEnd: "codex",sourceFile: "config/skill-end-registry.yml",reason: "fixture",candidates: [{name: "only-other",state: "other_end",declaredEnds: ["claude"],reason: "仅声明其它端",sources: [{path: skillPath,enabled: true,identity: "checked"}]}]};
+    }
+  });
+  const result = await service.skillInventory(root);
+  assert.equal(seen, true); assert.equal(result.ownershipAudit?.candidates[0].state, "other_end");
+  assert.equal(result.skills[0].enabled, true);
+  assert.equal(fake.calls.some(call => call.method === "skills/config/write"), false);
+});
+
+test("Echo 管线预览绑定项目会话，拒绝原生目录漂移", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-pipeline-conversation-")));
+  const fake = new FakeClient(); fake.cwd = root;
+  const calls: Array<{ cwd: string; value: unknown }> = [];
+  const workbench = { getProject: async () => ({ id: "project-pipeline", path: root }) } as unknown as WorkbenchService;
+  const knowledgeLibrary = { status: async () => ({ configured: true, health: { ok: true }, connection: { enabled: true, readonly: true, root } }), usageRules: async () => "" } as unknown as KnowledgeLibrary;
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, workbench, {
+    knowledgeLibrary,
+    echoContentPipeline: { execute: async (cwd, value) => { calls.push({ cwd, value }); return { command: "retrieve", mode: "preview", writes: false, output: "真实执行结果" }; } }
+  });
+  try {
+    await service.start({ cwd: root, projectId: "project-pipeline" });
+    const specs = fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string }>;
+    assert.ok(specs.some(tool => tool.name === "echo_pipeline_preview"));
+    const input = { command: "retrieve", parameters: { query: "案例" } };
+    const result = await service.runTool("thread-1", "echo_pipeline_preview", input);
+    assert.equal((result.result as { writes: boolean }).writes, false);
+    assert.deepEqual(calls, [{ cwd: root, value: input }]);
+    fake.cwd = path.dirname(root);
+    await assert.rejects(service.runTool("thread-1", "echo_pipeline_preview", input), /项目与当前会话不一致/);
+    assert.equal(calls.length, 1);
+  } finally { await service.dispose(); }
+});
+
+test("既有聊天的本人当前回合注入管线原生命令，不依赖热注册", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "echo-pipeline-old-chat-")));
+  const app = path.join(root, "appData"), fake = new FakeClient(); fake.cwd = root;
+  const workbench = { getProject: async () => ({ id: "project-pipeline", path: root }) } as unknown as WorkbenchService;
+  const knowledgeLibrary = { status: async () => ({ configured: true, health: { ok: true }, connection: { enabled: true, readonly: true, root } }), usageRules: async () => "" } as unknown as KnowledgeLibrary;
+  const old = new ConversationService(app, fake as unknown as CodexConversationClient, workbench, { knowledgeLibrary, ownsClient: false });
+  await old.start({ cwd: root, projectId: "project-pipeline" }); await old.dispose();
+  const captured: Array<{ cwd: string; text: string }> = [];
+  const resumed = new ConversationService(app, fake as unknown as CodexConversationClient, workbench, {
+    knowledgeLibrary, ownsClient: false,
+    echoContentPipeline: { context: async (cwd, text) => { captured.push({ cwd, text }); return "READ_ONLY_NATIVE_PIPELINE_COMMAND"; }, execute: async () => ({ command: "retrieve", mode: "preview", writes: false }) }
+  });
+  try {
+    await resumed.startTurn("thread-1", { text: "本人召回请求\n程序背景", composerText: "本人召回请求" });
+    const turn = fake.calls.findLast(call => call.method === "turn/start")!;
+    assert.match(JSON.stringify(turn.params.input), /READ_ONLY_NATIVE_PIPELINE_COMMAND/);
+    assert.equal(turn.params.dynamicTools, undefined);
+    assert.equal(fake.calls.filter(call => call.method === "thread/start").length, 1);
+    assert.deepEqual(captured, [{ cwd: root, text: "本人召回请求" }]);
+  } finally { await resumed.dispose(); }
+});
+
+
+test("aux来源只接收已验证的本人输入范围，旧聊天和新聊天均不从原生转录反推", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"aux-composer-source-")));
+  const fake = new FakeClient(); fake.cwd = root;
+  const recorded: string[] = [];
+  const service = new ConversationService(path.join(root,"appData"),fake as unknown as CodexConversationClient,undefined,{auxWorkerInput:async(_thread,_turn,text)=>{recorded.push(text);}});
+  try {
+    await service.start({cwd:root});
+    const text="用Ark整理下面这段：公开文字";
+    await service.startTurn("thread-1",{text,composerSource:{text,userRanges:[]}});
+    assert.equal(recorded.length,0);
+    const prefix="引用的程序内容\n";
+    await service.startTurn("thread-1",{text:prefix+text,composerSource:{text:prefix+text,userRanges:[{start:prefix.length,end:prefix.length+text.length}]}});
+    assert.deepEqual(recorded,[text]);
+    await service.startTurn("thread-1",{text,composerText:text});assert.equal(recorded.length,1);
+    await assert.rejects(service.startTurn("thread-1",{text,composerSource:{text,userRanges:[{start:0,end:999}]}}),/范围无效/);
+  } finally {await service.dispose();}
 });

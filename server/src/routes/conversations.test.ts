@@ -414,3 +414,22 @@ test("自然范围卡领取受同源令牌保护且保留操作与范围身份",
  assert.equal((await app.request(url,{method:"POST",body:"{}"})).status,401);assert.equal((await app.request(url,{method:"POST",headers:{...headers,Origin:"https://outside.example"},body:"{}"})).status,403);assert.equal(seen.length,0);
  const input={previewId:"preview",operationId:"operation",expectedContractHash:"hash"};assert.equal((await app.request(url,{method:"POST",headers,body:JSON.stringify(input)})).status,200);assert.deepEqual(seen,[["thread",input]]);
 });
+
+
+test("辅助执行沿现有HTTP鉴权，仅从本人来源准备准确预览并核对项目归属", async () => {
+  const calls: unknown[] = [];
+  const source = {worker:"ark",input:"本人明确输入",mode:"receipt",sourceKey:"source-key",turnId:"turn"};
+  const service = {read:async()=>({thread:{cwd:"/project"},link:{cwd:"/project",projectId:"project"},turns:[]})} as unknown as ConversationService;
+  const aux = {status:async()=>[],userRequest:async(_thread:string,turn:string)=>turn==="turn"?source:null,prepare:async(...args:unknown[])=>{calls.push(args);return {runId:"fixture"};}};
+  const workbench = {getProject:async()=>({id:"project",path:"/project"})} as unknown as WorkbenchService;
+  const app = createConversationsRouter(service,workbench,{port:3722,sessionToken:"fixture-token",auxWorkers:aux as never});withLocalHttp(app,3722);
+  const headers={"X-Tuyan-Session":"fixture-token","Content-Type":"application/json"};
+  const url="http://localhost:3722/conversations/thread/aux-workers/prepare";
+  assert.equal((await app.request(url,{method:"POST",body:"{}"})).status,401);
+  assert.equal((await app.request(url,{method:"POST",body:"{}",headers:{...headers,Origin:"https://outside.example"}})).status,403);
+  assert.equal((await app.request(url,{method:"POST",body:"{",headers})).status,400);
+  assert.equal((await app.request(url,{method:"POST",body:JSON.stringify({turnId:"model-turn",worker:"ark",input:"model output"}),headers})).status,400);
+  assert.equal(calls.length,0);
+  assert.equal((await app.request(url,{method:"POST",body:JSON.stringify({turnId:"turn",worker:"deepseek",input:"substituted input"}),headers})).status,200);
+  assert.deepEqual(calls,[["thread","project",{...source,nonSensitive:true},"source-key","receipt"]]);
+});

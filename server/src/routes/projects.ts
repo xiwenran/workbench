@@ -4,8 +4,22 @@ import { rongjingAction, rongjingMedia } from './rongjing.js';
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 import { listProjectContents, getProjectContent, saveProjectTextContent, confirmProjectContent, trashSavedProjectContent } from "../../../packages/core/src/project-content-store.js";
 
-export function createProjectsRouter(svc: WorkbenchService) {
+import { ProjectInitializer, ProjectInitializationConflict } from "../../../packages/core/src/project-initializer.js";
+
+export function createProjectsRouter(svc: WorkbenchService, initializer?: ProjectInitializer) {
   const app = new Hono();
+  if (initializer) {
+    const initialization = async (c: import("hono").Context, run: () => Promise<unknown>) => {
+      try { return c.json(await run()); }
+      catch (error) { if (error instanceof ProjectInitializationConflict) return c.json({ error: error.message }, 409); throw error; }
+    };
+    app.post("/projects/:projectId/initialization/preview", c => initialization(c, () => initializer.preview(c.req.param("projectId"))));
+    app.post("/projects/:projectId/initialization/confirm", async c => {
+      const body = await c.req.json();
+      return initialization(c, () => initializer.confirm(c.req.param("projectId"), body.previewId, body.confirm === true));
+    });
+    app.get("/projects/:projectId/initialization/receipt", c => initialization(c, () => initializer.latest(c.req.param("projectId"))));
+  }
   const image = async (file:string) => new Response(new Uint8Array(await fs.readFile(file)), {headers:{'Content-Type':file.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   app.post('/projects/:projectId/rongjing/sources',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.uploadSource(c.req.param('projectId'),(await c.req.json()).data),201)));
   app.get('/projects/:projectId/rongjing/sources/:sourceId',async c=>rongjingAction(c,async()=>image(await svc.rongjingWorkspace.sourceFile(c.req.param('projectId'),c.req.param('sourceId')))));

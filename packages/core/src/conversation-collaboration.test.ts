@@ -658,10 +658,10 @@ async function naturalRound(f: Awaited<ReturnType<typeof fixture>>, raw: string,
  const parts=call.params.input as {text:string}[];assert.equal(parts.length,2);
  const intentId=parts[1]!.text.match(/intentId=([a-zA-Z0-9-]+)/)![1]!;
  const turn=f.turns.get(threadId)!.find(t=>t.id===result.turnId)!;turn.status=status;
- turn.items!.push({id:"natural-final",type:"agentMessage",phase:"final_answer",text:"范围已整理\n<workbench-collaboration>"+JSON.stringify(envelope(intentId))+"</workbench-collaboration>"});
+ turn.items!.push({id:"natural-final",type:"agentMessage",phase:"final_answer",text:"范围已整理\n<workbench-collaboration>"+JSON.stringify({nonce:f.client.connectionNonce,userTextSha256:collaborationHash(raw),...envelope(intentId)})+"</workbench-collaboration>"});
  f.threads.get(threadId)!.status={type:"idle"};
  f.client.emit("event",{method:"turn/completed",params:{threadId:threadId,turn},connectionNonce:f.client.connectionNonce});
- for(let n=0;n<200;n++){const snap=await f.service.readCollaboration(threadId);if(snap.intents?.at(-1)?.state!=="preparing")return snap;await new Promise<void>(resolve=>setTimeout(resolve,10));}
+ for(let n=0;n<200;n++){const snap=await f.service.readCollaboration(threadId);if(snap.intents?.at(-1) && snap.intents.at(-1)!.state!=="preparing")return snap;await new Promise<void>(resolve=>setTimeout(resolve,10));}
  throw new Error("范围准备未结束");
 }
 test("已有聊天自然语言整理只产范围卡，仍须宿主签名且取消持久化",async()=>{
@@ -749,9 +749,9 @@ test("程序预填保持参考身份，后追加的本人明确请求才整理�
  const call=f.calls.filter(c=>c.method==="turn/start").at(-1)!;assert.equal((call.params.input as {text:string}[]).length,2);assert.match((call.params.input as {text:string}[])[1]!.text,/本人输入原文="请新建一个独立会话只读核对"/);
  }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
 });
-test("文本加工和过去叙述在真实发送链不登记意图或生成准备上下文",async()=>{
+test("文本加工和过去叙述只得到可选上下文，不登记协作意图",async()=>{
  for(const raw of ["请把这句话翻译成英文：新建一个会话","我昨天新建一个会话失败了"]){const f=await fixture();try{
- await f.service.startTurn("parent",{text:raw,composerText:raw});assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);assert.equal((f.calls.filter(c=>c.method==="turn/start").at(-1)!.params.input as unknown[]).length,1);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+ await f.service.startTurn("parent",{text:raw,composerText:raw});assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);assert.equal((f.calls.filter(c=>c.method==="turn/start").at(-1)!.params.input as unknown[]).length,2);assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
  }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}}
 });
 
@@ -801,4 +801,98 @@ test("不同origin的两个独立renderer与新服务不重复确认同一已领
    const next=await naturalRound({...f,service:reopened},"请新建独立会话只读检查其他文件",intentId=>({intentId,action:"create",contract:f.contract}));assert.equal(next.pendingPreviews?.length,1);assert.notEqual(next.pendingPreviews![0]!.previewId,previewId);
   }finally{await second?.close();await first?.close();await reopened?.dispose();await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
  });
+});
+
+
+test("先给背景和换说法经同轮语义建议生成创建或主控交接卡", async () => {
+ for (const action of ["create", "controller-handoff"] as const) {
+  const f = await fixture(); try {
+   const raw = action === "create" ? "当前聊天太长了，另找一个独立聊天负责只读检查，帮我整理它的任务范围。" : "工作已到下一阶段，让新的聊天承接当前主控责任，整理交接范围。";
+   const snapshot = await naturalRound(f, raw, intentId => action === "create" ? {intentId, action, contract:f.contract} : {intentId, action, summary:"已完成读取",nextStep:"继续核对",unresolvedOperations:[]});
+   assert.equal(snapshot.pendingPreviews?.[0]?.action ?? "create", action, JSON.stringify(snapshot.intents));
+   assert.equal(snapshot.intents?.[0]?.state, "ready");
+   assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+   await assert.rejects(f.service.confirmCollaboration("parent", {operationId:"semantic-no-consent",previewId:snapshot.pendingPreviews![0]!.previewId,expectedContractHash:snapshot.pendingPreviews![0]!.contractHash,confirmed:true}), /桌面确认/);
+  } finally { await f.service.dispose(); await fs.rm(f.root,{recursive:true,force:true}); }
+ }
+});
+
+test("可选语义整理没有协议时普通回复正常结束，不伪造失败任务", async () => {
+ for (const raw of ["你好", "文档提到另开聊天，请翻译这段话", "请新建一个会话，但范围还需要讨论"]) {
+  const f=await fixture(); try {
+   await f.service.startTurn("parent",{text:raw,composerSource:{text:raw,userRanges:[{start:0,end:raw.length}]}});
+   let armed=false;
+   let release!:()=>void;
+   const updated=new Promise<void>(resolve=>{release=resolve;});
+   const off=f.service.onEvent("parent",event=>{if(armed&&event.method==="conversation/collaborationUpdated")release();});
+   armed=true;f.finish("parent");
+   f.client.emit("event",{method:"turn/completed",params:{threadId:"parent",turn:f.turns.get("parent")!.at(-1)},connectionNonce:f.client.connectionNonce});
+   await updated;off();
+   const snapshot=await f.service.readCollaboration("parent");
+   assert.equal(snapshot.intents?.length,0);assert.equal(snapshot.pendingPreviews?.length,0);assert.equal(snapshot.tasks.length,0);
+   assert.equal(f.calls.filter(c=>c.method==="thread/start").length,0);
+  } finally {await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
+ }
+});
+
+
+test("evidence service: real verification binds files and refresh invalidates only changed facts", async () => {
+  const f = await fixture();
+  try {
+    const result = path.join(f.cwd, "result.md");
+    f.contract.resultLocations = [result];
+    const t = await f.create(); await fs.writeFile(result, "real output"); f.finish(t.executorThreadId!);
+    const ended = (await f.service.readCollaboration("parent")).tasks[0]!;
+    const accepted = await f.service.verifyCollaboration("parent", t.taskId, { operationId: "evidence-verify", expectedRevision: ended.revision, accepted: true, evidenceRefs: [result] });
+    assert.equal(accepted.evidenceAudit?.reuse.state, "applicable");
+    assert.equal(accepted.evidenceAudit?.results[0]?.state, "verified");
+    f.client.connectionNonce = "connection-two";
+    let reread = (await f.service.readCollaboration("parent")).tasks[0]!;
+    assert.equal(reread.evidenceAudit?.reuse.state, "applicable");
+    await fs.writeFile(result, "changed output");
+    reread = (await f.service.readCollaboration("parent")).tasks[0]!;
+    assert.equal(reread.evidenceAudit?.reuse.state, "invalidated"); assert.equal(reread.reviewState, "accepted");
+    assert.equal(f.calls.filter(call => call.method === "thread/start").length, 1);
+  } finally { await f.service.dispose(); }
+});
+test("evidence service: text review and legacy acceptance preserve the human layer", async () => {
+  const f = await fixture();
+  try {
+    const t = await f.create(); f.finish(t.executorThreadId!);
+    const ended = (await f.service.readCollaboration("parent")).tasks[0]!;
+    const accepted = await f.service.verifyCollaboration("parent", t.taskId, { operationId: "evidence-manual", expectedRevision: ended.revision, accepted: true, evidenceRefs: ["人工阅读原生回复"] });
+    assert.equal(accepted.evidenceAudit?.reuse.state, "unverified");
+    assert.equal((await f.service.readCollaboration("parent")).tasks[0]!.evidenceAudit?.reuse.state, "unverified");
+    const store = new ConversationCollaborationStore(path.join(f.root, "codex-managed-conversation-collaboration.json"));
+    // The existing ledger's optional fields are compatible with old accepted rows.
+    const history = await store.read();
+    if (history.tasks.length) { await store.update(state => { delete state.tasks[0]!.evidenceAudit; }); assert.equal((await f.service.readCollaboration("parent")).tasks[0]!.reviewState, "accepted"); }
+  } finally { await f.service.dispose(); }
+});
+
+
+test("evidence service: native completed event audits the real host parent and child report", async () => {
+  const f = await fixture(); const t = await f.create(); f.finish(t.executorThreadId!);
+  const options = f.service.options; await f.service.dispose();
+  const { EchoSyncAuditService } = await import("./echo-sync-audit.js");
+  const audit = new EchoSyncAuditService(f.root);
+  const linksFile = path.join(f.root, "codex-managed-conversation-links.json");
+  const links = JSON.parse(await fs.readFile(linksFile, "utf8"));
+  const child = links.find((link: any) => link.threadId === t.executorThreadId);
+  delete child.collaboration;
+  const host = { kind: "tuyan-host", id: "host-task-one", requestId: "spawn-item", parentThreadId: "parent", parentTurnId: "parent-turn", name: "host", cwd: f.cwd, writableFiles: [], model: "gpt-6.1-sol", effort: "medium", turnId: t.currentTurnId, status: "completed" };
+  child.hostTask = host;
+  await fs.writeFile(linksFile, JSON.stringify(links));
+  const parent = f.turns.get("parent")![0]!;
+  parent.items!.push({ id: "native-report", type: "dynamicToolCall", tool: "tuyan_read_task", arguments: { taskId: host.id }, success: true, contentItems: [{ type: "inputText", text: JSON.stringify({ task: host, childThreadId: child.threadId, result: "实际结果" }) }] });
+  const service = new ConversationService(f.root, f.client as unknown as CodexConversationClient, undefined, { ...options, syncAudit: audit });
+  try {
+    f.client.emit("event", { method: "turn/completed", params: { threadId: "parent", turn: { id: "parent-turn", status: "completed" } } });
+    let result = await audit.read("parent");
+    for (let n = 0; n < 100 && !result; n++) { await new Promise(resolve => setTimeout(resolve, 5)); result = await audit.read("parent"); }
+    assert.equal(result?.checks.find(check => check.id === "host-execution")?.state, "passed");
+    assert.equal(result?.hostTasks?.[0]?.context?.model, "gpt-6.1-sol");
+    assert.deepEqual(result?.hostTasks?.[0]?.reportItemIds, ["native-report"]);
+    assert.equal(result?.hostTasks?.[0]?.turnId, t.currentTurnId);
+  } finally { await service.dispose(); }
 });

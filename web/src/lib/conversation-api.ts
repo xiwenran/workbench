@@ -1,3 +1,4 @@
+import type { AuxJob, AuxStatus, AuxWorker } from "@core/aux-worker-types.js";
 import type { ConversationService } from "@core/conversation-service.js";
 import { getNativeBridge } from "./native-bridge.js";
 import type {
@@ -35,6 +36,13 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
 
 export interface KnowledgeMaintenanceHandoff { requestId: string; projectId: string; workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview }
 export const conversationApi = {
+  auxWorkerStatus: () => request<AuxStatus[]>(`${base}/aux-workers/status`),
+  connectAuxWorker: (worker: AuxWorker, executorPath: string) => request<AuxStatus[]>(`${base}/aux-workers/connection`, "PUT", {worker, executorPath}),
+  prepareAuxWorker: (id: string, input: {turnId: string}) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/prepare`, "POST", input),
+  auxWorkerJobs: (id: string, turnId = "") => request<{jobs: AuxJob[]; request: {turnId: string} | null}>(`${base}/${encodeURIComponent(id)}/aux-workers?turnId=${encodeURIComponent(turnId)}`),
+  confirmAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/confirm`, "POST", {confirmRunId: runId, nonSensitive: true}),
+  collectAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/collect`, "POST", {}),
+  stopAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/stop`, "POST", {}),
   listCollaborationOutcomes(id: string) {
     return request<Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/outcomes`, "GET");
   },

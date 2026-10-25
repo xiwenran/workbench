@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { EchoWorkflowResources, EchoWorkflowResourceError } from "./echo-workflow-resources.js";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,13 +45,20 @@ const forbidden = (part: string) => /^(?:\.?hooks?(?:[._-].*)?|\.ssh|\.git|\.env
 
 /** 固定五个流程来源，仅读取原规则；不执行脚本或连接私人知识库。 */
 export class KnowledgeWorkflowRules {
-  constructor(private readonly skillRoot = path.join(os.homedir(), ".codex", "skills"), private readonly home = os.homedir()) {}
+  constructor(private readonly skillRoot = path.join(os.homedir(), ".codex", "skills"), private readonly home = os.homedir(), private readonly resources?: EchoWorkflowResources) {
+    if (resources) this.skillRoot = path.join(resources.root, "skills");
+  }
   /** 固定现役辅助规则，只读契约，不运行私人脚本或其网络/扫描分支。 */
   async readIntakeRules(): Promise<KnowledgeIntakeRules> {
-    const base = path.join(await fs.realpath(this.home), "Echo", "scripts", "obsidian_router");
+    const base = this.resources ? path.join(this.resources.root, "router") : path.join(await fs.realpath(this.home), "Echo", "scripts", "obsidian_router");
     const texts: Record<string, string> = {}; const sources: KnowledgeIntakeRules["sources"] = [];
     for (const name of ["intake_judge.py", "normalize.py", "schema.py", "validate.py"]) {
       const target = path.join(base, name);
+      if (this.resources) {
+        const bytes = await this.resources.read(`router/${name}`);
+        texts[name] = bytes.toString("utf8"); sources.push({ path: target, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
+        continue;
+      }
       if (await fs.realpath(target) !== target) throw new KnowledgeWorkflowRuleError("资料分流辅助来源包含符号链接", "INTAKE_RULE_PATH", 403);
       const file = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
@@ -85,10 +93,14 @@ export class KnowledgeWorkflowRules {
     return { sources, judgmentPrompt: prompt.trim() };
   }
   private companionMetadata(): KnowledgeRuleCompanion {
-    return { id: "writing-methodology", name: "写作规范", sourcePath: path.join(this.home, "Obsidian", "PersonalWiki", "规范", "写作方法论.md"), readable: false };
+    return { id: "writing-methodology", name: "写作规范", sourcePath: this.resources ? this.resources.sourcePath("writing-guidance.md") : path.join(this.home, "Obsidian", "PersonalWiki", "规范", "写作方法论.md"), readable: false };
   }
   async readCompanion(): Promise<KnowledgeRuleCompanionDocument> {
     const metadata = this.companionMetadata();
+    if (this.resources) {
+      const bytes = await this.resources.read("writing-guidance.md");
+      return { ...metadata, name: "通用写作规范", readable: true, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), content: bytes.toString("utf8") };
+    }
     try {
       const home = await fs.realpath(this.home);
       const resolved = await fs.realpath(metadata.sourcePath);
@@ -122,6 +134,7 @@ export class KnowledgeWorkflowRules {
       } finally { await file.close(); }
     } catch (error) {
       if (error instanceof KnowledgeWorkflowRuleError) throw error;
+      if (error instanceof EchoWorkflowResourceError) throw new KnowledgeWorkflowRuleError(error.message, "RULE_RESOURCE_UNAVAILABLE", 500);
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new KnowledgeWorkflowRuleError("写作规范文件不存在", "RULE_MISSING", 404);
       throw new KnowledgeWorkflowRuleError("写作规范无法读取，请检查固定来源与本机权限", "RULE_UNREADABLE", 500);
     }
@@ -135,6 +148,12 @@ export class KnowledgeWorkflowRules {
     const rule = this.definition(id);
     const sourcePath = path.join(this.skillRoot, rule.id, "SKILL.md");
     try {
+      if (this.resources) {
+        const bytes = await this.resources.read(`skills/${rule.id}/SKILL.md`);
+        const content = bytes.toString("utf8");
+        if (!/^---\r?\n[\s\S]+?\r?\n---(?:\r?\n|$)/.test(content)) throw new KnowledgeWorkflowRuleError("发行规则缺少说明头", "RULE_CONTENT_INVALID", 400);
+        return { ...rule, sourcePath, readable: true, execution: "pending", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), content };
+      }
       const resolved = await fs.realpath(sourcePath);
       if (path.basename(resolved) !== "SKILL.md" || resolved.split(path.sep).some(forbidden)) {
         throw new KnowledgeWorkflowRuleError("规则来源指向敏感或操作钩子目录，已拒绝读取", "RULE_PATH_FORBIDDEN", 403);
@@ -161,6 +180,7 @@ export class KnowledgeWorkflowRules {
       } finally { await file.close(); }
     } catch (error) {
       if (error instanceof KnowledgeWorkflowRuleError) throw error;
+      if (error instanceof EchoWorkflowResourceError) throw new KnowledgeWorkflowRuleError(error.message, "RULE_RESOURCE_UNAVAILABLE", 500);
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new KnowledgeWorkflowRuleError("原规则文件不存在", "RULE_MISSING", 404);
       throw new KnowledgeWorkflowRuleError("原规则文件无法读取，请检查来源与本机权限", "RULE_UNREADABLE", 500);
     }

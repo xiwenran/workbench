@@ -1,3 +1,4 @@
+import type { LarkCloudSource } from "./lark-document-types.js";
 import type { KnowledgeConnection } from "./knowledge-library.js";
 import type { CodexThread, ConversationLink } from "./conversation-types.js";
 import type { ProjectContentItem } from "./project-content-store.js";
@@ -37,7 +38,12 @@ export interface KnowledgePreparationFinalMessage { threadId: string; turnId: st
 export interface KnowledgeIntakeRuleSource { path: string; sha256: string; bytes: number }
 export interface KnowledgeIntakeRules { sources: KnowledgeIntakeRuleSource[]; judgmentPrompt: string }
 export interface KnowledgeIntakeReference { path: string; content: string; sha256: string }
+export interface KnowledgeUrlSource {
+  kind: "public_url"; originalUrl: string; finalUrl: string; retrievedAt: string;
+  title: string | null; body: string; sha256: string; responseSha256: string; missingFields: Array<"title">;
+}
 export interface KnowledgeIntakeContext {
+  source?: KnowledgeUrlSource | LarkCloudSource;
   binding: KnowledgeIntakeBinding; inputSha256: string; sourceText: string; sourceUrl: string | null;
   intent: string; requestFeishuSuggestion: boolean; connection: KnowledgeConnection;
   references: KnowledgeIntakeReference[]; rules: KnowledgeIntakeRules;
@@ -47,6 +53,7 @@ export interface KnowledgeIntakeProvider {
   readFinalMessage(input: KnowledgeIntakeBinding & { threadId: string }): Promise<KnowledgePreparationFinalMessage>;
 }
 export interface KnowledgeIntakeRun {
+  source?: KnowledgeUrlSource | LarkCloudSource;
   version: 1; id: string; projectId: string; createdAt: string;
   state: "prepared" | "suggesting" | "review" | "saved" | "stale" | "unverified";
   inputSha256: string; sourceText: string; sourceUrl: string | null; intent: string;

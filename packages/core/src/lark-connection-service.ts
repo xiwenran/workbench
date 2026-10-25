@@ -54,6 +54,18 @@ export class LarkConnectionService {
       throw new LarkConnectionError("飞书本地检查失败、超时或输出超出限制", "LARK_CLI_FAILED", 502);
     }
   }
+  /** Explicit user identity; caller owns document preview, authorization and readback. */
+  async documentCommand(args: string[]): Promise<string> {
+    const allowed = args[0] === "contact" && args[1] === "+get-user" || args[0] === "wiki" && args[1] === "spaces" && args[2] === "get_node" || args[0] === "docs" && ["+fetch", "+create", "+update"].includes(args[1] ?? "");
+    if (args[0] === "docs" && args[1] === "+update" && args[args.indexOf("--mode") + 1] !== "append") throw new LarkConnectionError("飞书文档仅支持安全追加", "INVALID_DOCUMENT_COMMAND");
+    if (!allowed || args.filter(arg=>arg === "--as").length !== 1 || !args.includes("--as") || args[args.indexOf("--as") + 1] !== "user") throw new LarkConnectionError("飞书文档命令无效", "INVALID_DOCUMENT_COMMAND");
+    let result: ProcessResult;
+    try { result = await this.#execute({ cmd: "", executable: this.options.executable ?? "/opt/homebrew/bin/lark-cli", args, timeoutMs: 60_000, maxBuffer: 2 * 1024 * 1024 }); }
+    catch { throw new LarkConnectionError("飞书文档操作结果未确认，请先核对", "LARK_DOCUMENT_UNCONFIRMED", 502); }
+    if (result.status !== 0) throw new LarkConnectionError("飞书文档请求未成功，请检查连接和权限", "LARK_DOCUMENT_FAILED", 502);
+    return result.stdout;
+  }
+  get cliExecutable(): string { return this.options.executable ?? "/opt/homebrew/bin/lark-cli"; }
   async status(): Promise<LarkConnectionStatus> {
     let result: ProcessResult;
     try { result = await this.#run(["--version"]); }

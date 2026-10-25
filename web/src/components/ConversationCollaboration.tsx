@@ -10,6 +10,7 @@ export function collaborationExecutor(tasks: CollaborationTask[], threadId: stri
   return tasks.find(task => task.executorThreadId === threadId);
 }
 export function collaborationState(task: CollaborationTask): string {
+  if (task.reviewState === "accepted" && task.evidenceAudit?.reuse.state === "invalidated") return "已有核对记录，依据需重看";
   if (task.executionState === "ended") return task.reviewState === "accepted" ? "已核对完成" : task.reviewState === "rejected" ? "核对未通过" : "待核对";
   return ({ queued: "等待执行", starting: "正在创建", running: "执行中", waiting_confirmation: "等待回答", stopping: "正在停止", stopped: "已停止", blocked: "受阻", unknown: "结果待核实" })[task.executionState];
 }
@@ -204,6 +205,13 @@ export function ConversationCollaboration({ active = true, threadId, snapshot, l
           {task.reviewState === "needs_review" && !executor && <button onClick={() => { setReviewTask(task.taskId); setEvidence(task.evidenceRefs.join("\n")); setEvidenceRead(false); }}>查看证据并核对</button>}
         </div>
         {task.error && <p role="alert">{task.error}</p>}
+        {task.reviewState === "accepted" && <details><summary>核对依据与适用条件</summary>
+          {task.evidenceAudit ? <><p>已核对 {task.evidenceAudit.results.filter(file => file.state === "verified").length} 个结果文件的范围、普通文件身份、大小与内容摘要，保留 {task.evidenceAudit.native.length} 项原生执行来源。文件核对不代表全部业务效果通过。</p>
+            <p>文件依据：{task.evidenceAudit.results.map(file => `${file.ref}（${file.state === "verified" ? "已核实" : file.reason ?? "未核实"}）`).join("；") || "无"}</p>
+            {!!task.evidenceAudit.manualRefs.length && <p>人工阅读／原生回复依据：{task.evidenceAudit.manualRefs.join("；")}</p>}
+            <p>{task.evidenceAudit.reuse.state === "applicable" ? "当前文件、合同、输入及已核实的工具环境保持一致，可沿用已有核对。" : task.evidenceAudit.reuse.reasons.join("；")}</p>
+            <p>文件、目标、合同、输入或工具环境变化时需重看；打开窗口、重启进程或更换执行者本身不要求重测。</p></> : <p>保留历史人工核对记录；当时未建立文件与适用条件基准，不能据此自动判为可复用。</p>}
+        </details>}
         <details><summary>任务范围与完成条件</summary><p>材料：{task.contract.references.join("、")}</p><p>可改文件：{task.contract.writableFiles.join("、") || "只读"}</p><p>完成条件：{task.contract.completionCriteria.join("；")}</p><p>结果位置：{task.contract.resultLocations.join("、")}</p></details>
         <label>{executor ? "补充本任务要求" : "向执行会话补充要求"}<textarea value={supplements[task.taskId] ?? ""} onChange={event => supplement(task.taskId, event.target.value)} /></label>
         <button disabled={pending(sendKey) || !supplements[task.taskId]?.trim() || ["starting", "stopping", "unknown"].includes(task.executionState)} onClick={() => { const text = supplements[task.taskId].trim(); void run(sendKey, operationId => conversationApi.sendCollaboration(threadId, task.taskId, { operationId, expectedRevision: task.revision, contractHash: task.contractHash, text }), () => supplement(task.taskId, "")); }}>发送补充</button>

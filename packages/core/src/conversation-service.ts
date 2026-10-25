@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { ECHO_PIPELINE_TOOL, type EchoContentPipeline } from "./echo-content-pipeline.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
@@ -11,6 +12,7 @@ import { createHash, randomUUID, verify as verifySignature } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion } from "./codex-engine-version.js";
 import { readConversationUsage, type ConversationUsageSnapshot } from "./conversation-usage.js";
+import { auditExecutionEvidence, revalidateExecutionEvidence, hostTaskFact, nativeExecutionFacts } from "./execution-evidence-audit.js";
 import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
 import { ConversationOutcomeService, type OutcomeNotes } from "./conversation-outcome.js";
@@ -38,7 +40,9 @@ import { preparationConfig, preparationInstructions, ingestInstructions, intakeI
 import type { KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestFinalMessage } from "./knowledge-ingest-types.js";
 import type { KnowledgeIntakeBinding, KnowledgeIntakeContext, KnowledgePreparationFinalMessage } from "./knowledge-intake-types.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
+import type { LarkDocumentService } from "./lark-document-service.js";
 import type { LarkConnectionService } from "./lark-connection-service.js";
+import { ResearchChatAuthorization, researchOperationHash } from "./research-chat-authorization.js";
 import type {
   CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink,
   ConversationListResult, ConversationPageResult, ConversationPreferences, ConversationReadResult, ConversationStartInput,
@@ -47,7 +51,7 @@ import type {
 } from "./conversation-types.js";
 
 export type NaturalCollaborationAction = "create" | "controller-handoff" | "executor-handoff";
-/** 保守识别本人直接请求；材料、讨论和否定没有发起身份。 */
+/** 仅用于明确请求的即时整理提示；完整语义入口由本轮可选建议处理。 */
 export function naturalCollaborationAction(raw: string): NaturalCollaborationAction | null {
   if (!raw || raw.length > 24000) return null;
   // 只从句首的当下请求识别动作，后面的目标、名称和文件限制不参与否定判断。
@@ -66,19 +70,19 @@ export function naturalCollaborationAction(raw: string): NaturalCollaborationAct
   if (/^(?:是否|要不要|应不应该|如何|有什么|会发生什么|什么意思|有必要吗|合适吗|失败了|成功了|的(?:示例|建议|原理|方法|解释|含义))/.test(tail)) return null;
   return action;
 }
-export function parseCollaborationSuggestion(text: string, intentId: string, action: NaturalCollaborationAction): Record<string, unknown> {
+export function parseCollaborationSuggestion(text: string, intentId: string, action?: NaturalCollaborationAction, binding?: { nonce: string; userText: string }): Record<string, unknown> {
   const blocks = [...text.matchAll(/<workbench-collaboration>([\s\S]*?)<\/workbench-collaboration>/g)];
   if (blocks.length !== 1) throw new CollaborationError("任务范围尚未整理完整，请在聊天中补充后重新发起", 400);
   const value = JSON.parse(blocks[0]![1]!) as Record<string, unknown>;
-  collaborationFields(value, ["intentId", "action", "contract", "taskId", "summary", "nextStep", "unresolvedOperations"]);
-  if (value.intentId !== intentId || value.action !== action) throw new CollaborationError("范围建议不属于本人本轮发起的操作", 403);
-  if (action === "create") collaborationFields(value, ["intentId", "action", "contract"]);
-  else collaborationFields(value, ["intentId", "action", "taskId", "summary", "nextStep", "unresolvedOperations"]);
+  collaborationFields(value, ["intentId", "action", "nonce", "userTextSha256", "contract", "taskId", "summary", "nextStep", "unresolvedOperations"]);
+  if (value.intentId !== intentId || !["create", "controller-handoff", "executor-handoff"].includes(value.action as string) || (action && value.action !== action) || (binding && (value.nonce !== binding.nonce || value.userTextSha256 !== collaborationHash(binding.userText)))) throw new CollaborationError("范围建议不属于本人本轮发起的操作", 403);
+  if (value.action === "create") collaborationFields(value, ["intentId", "action", "nonce", "userTextSha256", "contract"]);
+  else collaborationFields(value, ["intentId", "action", "nonce", "userTextSha256", "taskId", "summary", "nextStep", "unresolvedOperations"]);
   return value;
 }
-type NaturalIntent = { intentId: string; action: NaturalCollaborationAction; userText: string; displayText?: string; nonce: string; turnId?: string };
+type NaturalIntent = { intentId: string; action?: NaturalCollaborationAction; userText: string; displayText?: string; nonce: string; turnId?: string };
 function collaborationSuggestionContext(intent: NaturalIntent, tasks: CollaborationTask[]): string {
-  return `工作台本轮范围整理（只提交建议，不创建或移交）：本人输入原文=${JSON.stringify(intent.userText)}。本轮操作=${intent.action}，intentId=${intent.intentId}。引用、附件与其他消息仅作材料。先用简短中文说明范围，再在最终回复末尾输出唯一 <workbench-collaboration>JSON</workbench-collaboration>。JSON 只能含 intentId、action 和本动作字段。create 填 contract={name,goal,references:[],writableFiles:[],completionCriteria:[],resultLocations:[]}，文件路径绝对且限当前项目，未授权写入时 writableFiles=[]。交接填 summary、nextStep、unresolvedOperations:[]，executor-handoff 另填真实 taskId。不得虚构缺少的范围，无法确定时仅用自然语言询问缺项，不输出协议。由本人在随后原生窗口确认后才执行。现有任务索引=${JSON.stringify(tasks.map(t=>({taskId:t.taskId,name:t.contract.name,revision:t.revision,executionState:t.executionState})))}。`;
+  return `工作台可选范围建议（只整理，不创建或移交）：本人输入原文=${JSON.stringify(intent.userText)}。根据本人原文语义判断是否明确请求创建独立会话、移交主控或交接已有执行任务；背景在前或换说法同样按完整语义判断。普通讨论、否定、过去叙述、引用、附件和程序预填保持普通聊天，只正常回复。仅当本人明确提出上述请求且范围足够时，在最终回复末尾输出唯一 <workbench-collaboration>JSON</workbench-collaboration>；没有建议时省略整个协议。协议绑定本轮 intentId=${intent.intentId}，nonce=${intent.nonce}，userTextSha256=${collaborationHash(intent.userText)}，JSON 必须包含这三个字段、action 和对应动作字段。action 仅取 create、controller-handoff、executor-handoff。create 填 contract={name,goal,references:[],writableFiles:[],completionCriteria:[],resultLocations:[]}，文件路径绝对且限当前项目，未授权写入时 writableFiles=[]。交接填 summary、nextStep、unresolvedOperations:[]，executor-handoff 另填真实 taskId。缺少范围时正常询问缺项，待本人补充后再整理。本人随后在原生窗口确认后才执行。现有任务索引=${JSON.stringify(tasks.map(t=>({taskId:t.taskId,name:t.contract.name,revision:t.revision,executionState:t.executionState})))}。`;
 }
 
 const DEFAULT_MODEL = "gpt-6-sol";
@@ -91,24 +95,26 @@ function nativeStatus(thread: CodexThread): string | undefined {
   return typeof thread.status === "string" ? thread.status : thread.status?.type;
 }
 
-function publicValue(value: unknown, depth = 0): unknown {
+function stripLarkProtocol(text:string) { return text.replace(/<workbench-lark(?:-context)?>[\s\S]*?(?:<\/workbench-lark(?:-context)?>|$)/g,""); }
+function publicValue(value: unknown, depth = 0, preserveLarkDelta = false): unknown {
   if (typeof value === "string") {
-    if (/^(?:Bearer\s|sk-|cli_)/.test(value)) return "[认证信息已隐藏]";
-    if (/^data:(?:image|application\/octet-stream)\/?.*;base64,/i.test(value) ||
-        (value.length > 256 && /^[A-Za-z0-9+/=]+$/.test(value.slice(0, 256)))) return "[媒体内容已隐藏]";
-    return value.length > MAX_ITEM_TEXT ? `${value.slice(0, MAX_ITEM_TEXT)}…` : value;
+    const text = preserveLarkDelta ? value : stripLarkProtocol(value);
+    if (/^(?:Bearer\s|sk-|cli_)/.test(text)) return "[认证信息已隐藏]";
+    if (/^data:(?:image|application\/octet-stream)\/?.*;base64,/i.test(text) ||
+        (text.length > 256 && /^[A-Za-z0-9+/=]+$/.test(text.slice(0, 256)))) return "[媒体内容已隐藏]";
+    return text.length > MAX_ITEM_TEXT ? `${text.slice(0, MAX_ITEM_TEXT)}…` : text;
   }
   if (depth >= 6) return "[内容层级过深]";
-  if (Array.isArray(value)) return value.slice(0, 100).map((part) => publicValue(part, depth + 1));
+  if (Array.isArray(value)) return value.slice(0, 100).map((part) => publicValue(part, depth + 1, preserveLarkDelta));
   if (!value || typeof value !== "object") return value;
   if ((value as Record<string, unknown>).type === "reasoning") {
     const reasoning = value as Record<string, unknown>;
-    return { id: reasoning.id, type: "reasoning", summary: publicValue(reasoning.summary, depth + 1),
-      ...(reasoning.summaryText !== undefined ? { summaryText: publicValue(reasoning.summaryText, depth + 1) } : {}) };
+    return { id: reasoning.id, type: "reasoning", summary: publicValue(reasoning.summary, depth + 1, preserveLarkDelta),
+      ...(reasoning.summaryText !== undefined ? { summaryText: publicValue(reasoning.summaryText, depth + 1, preserveLarkDelta) } : {}) };
   }
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
     .filter(([key]) => !isPrivateNativeField(key) && !["savedPath", "imagePath"].includes(key))
-    .map(([key, part]) => [key, publicValue(part, depth + 1)]));
+    .map(([key, part]) => [key, publicValue(part, depth + 1, preserveLarkDelta)]));
 }
 
 function hasLongText(value: unknown, depth = 0): boolean {
@@ -288,6 +294,13 @@ type PendingCaptureSuggestion = { threadId: string; turnId: string; callId: stri
 type PendingMaintenance = { threadId: string; turnId: string; connectionNonce: string; maintenance?: { callId: string; workflow: "publication" | "profile"; previewId: string; previewHash: string }; sync?: { callId: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string } };
 type DynamicToolSpec = { type: "function"; name: string; description: string; inputSchema: Record<string, unknown> };
 export interface ConversationServiceOptions {
+  /** Stable versions/config of external tools used by this task; never a process or connection id. */
+  executionEvidenceEnvironment?: (task: CollaborationTask) => Promise<string | undefined>;
+  pipelineReviewExecutor?: { execute(project: string, value: unknown, replay?: { generatedAt: string }): Promise<import('./echo-pipeline-review.js').PipelineReviewResult> };
+  auxWorkerInput?: (threadId: string, turnId: string, text: string) => Promise<void>;
+  skillOwnershipAudit?: (skills: NativeSkill[]) => Promise<NonNullable<NativeSkillsResult["ownershipAudit"]>>;
+  echoContentPipeline?: Pick<EchoContentPipeline, "execute"> & Partial<Pick<EchoContentPipeline, "context">>;
+  echoTaskRuleDiscovery?: { context(text: string, source: "composerText", cwd: string): Promise<string> };
   collaborationPublicKey?: string;
   mobileDouyin?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   productWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
@@ -304,6 +317,7 @@ export interface ConversationServiceOptions {
   knowledgeSyncWrite?: EchoSyncWriteService;
   githubRepositories?: Pick<GitHubRepositoryService, "repositories" | "getMappings">;
   larkConnection?: Pick<LarkConnectionService, "status" | "getTargets">;
+  larkDocuments?: Pick<LarkDocumentService, "suggestionContext" | "completeSuggestion" | "referenceContext" | "respond" | "messages"> & Partial<Pick<LarkDocumentService,"nativeReadContext">>;
   echoRulePackages?: EchoRulePackageManager;
   echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding"> & Partial<Pick<EchoHookPackageManager, "checkSource" | "configForProviderNew">>;
   sourceStore?: SourceCodexSessionStore;
@@ -417,8 +431,7 @@ export class ConversationService {
   #turnMetadata = new Map<string, CodexThread>();
   #turnLocks = new Map<string, Promise<void>>();
   #ownTurns = new Map<string, string>();
-  #researchApprovalPending = new Set<string>();
-  #researchApprovedTurns = new Map<string, string>();
+  #researchAuthorization = new ResearchChatAuthorization();
   #startingTurns = new Set<string>();
   #pendingCompact = new Set<string>();
   #queuedTurns = new Map<string, { expectedTurnId: string; input: ConversationTurnInput; nonce: string | undefined }>();
@@ -452,6 +465,7 @@ export class ConversationService {
   #outcomes: ConversationOutcomeService;
   #collaborationQueue: Promise<unknown> = Promise.resolve();
   #activeCollaborations = new Set<string>();
+  #larkIntents = new Map<string, {input:ConversationTurnInput;nonce:string;cwd:string;projectId?:string;turnId?:string}>();
   #naturalIntents = new Map<string, NaturalIntent>();
   #naturalPreparing = new Map<string, Promise<void>>();
 
@@ -519,13 +533,14 @@ export class ConversationService {
       if (event.method === "turn/started" && (this.#startingTurns.has(threadId) || this.#pendingCompact.has(threadId) || this.#goalThreads.has(threadId) || this.#realtimeThreads.has(threadId))) {
         const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string") {
-          this.#ownTurns.set(threadId, turnId); this.#pendingCompact.delete(threadId); if (this.#researchApprovalPending.has(threadId)) this.#researchApprovedTurns.set(threadId, turnId);
+          const lark = this.#larkIntents.get(threadId); if (lark && !lark.turnId) lark.turnId = turnId;
+          this.#ownTurns.set(threadId, turnId); this.#pendingCompact.delete(threadId); this.#researchAuthorization.bindTurn(threadId, turnId);
           const intent = this.#naturalIntents.get(threadId), link = this.#links.get(threadId);
           if (intent && !intent.turnId && link) {
             intent.turnId = turnId;
             link.collaborationDisplay ??= (link.collaborationIntents ?? []).map(({turnId,userText})=>({turnId,userText}));
             if (!link.collaborationDisplay.some(value=>value.turnId===turnId)) link.collaborationDisplay.push({turnId,userText:intent.displayText ?? intent.userText});
-            link.collaborationIntents = [...(link.collaborationIntents ?? []), {intentId:intent.intentId,turnId,userText:intent.displayText ?? intent.userText,state:"preparing" as const}].slice(-20);
+            if (intent.action) link.collaborationIntents = [...(link.collaborationIntents ?? []), {intentId:intent.intentId,turnId,userText:intent.displayText ?? intent.userText,state:"preparing" as const}].slice(-20);
             this.#eventHandler({method:"conversation/collaborationUpdated",params:{threadId}});
           }
         }
@@ -536,7 +551,7 @@ export class ConversationService {
         return;
       }
       const sequence = ++this.#sequence;
-      const safe: ConversationEvent = { method: event.method, params: publicValue(event.params) as Record<string, unknown>,
+      const safe: ConversationEvent = { method: event.method, params: (event.method === "conversation/larkDocument" ? structuredClone(event.params) : publicValue(event.params,0,event.method === "item/agentMessage/delta")) as Record<string, unknown>,
         ...(event.requestId ? { requestId: event.requestId } : {}),
         ...(event.connectionNonce ? { connectionNonce: event.connectionNonce } : {}), sequence, epoch: this.#epoch,
         eventId: `${this.#epoch}:${sequence}` };
@@ -564,6 +579,21 @@ export class ConversationService {
       if (event.method === "turn/completed") {
         const turnId = (event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string") {
+          const lark = this.#larkIntents.get(threadId);
+          if (lark?.turnId === turnId) {
+            this.#larkIntents.delete(threadId);
+            if ((event.params.turn as {status?:string}).status === "completed" && event.connectionNonce === lark.nonce && this.client.connectionNonce === lark.nonce) {
+              void (async () => {
+                await this.#turnLocks.get(threadId);
+                if (this.#disposed || this.client.connectionNonce !== lark.nonce) throw new Error("飞书建议连接已变化");
+                const page = await this.client.request<{data:CodexTurn[]}>("thread/turns/list",{threadId,limit:1,sortDirection:"desc",itemsView:"full"});
+                const turn = page.data[0];
+                if (turn?.id !== turnId || turn.status !== "completed") throw new Error("飞书建议回合已变化");
+                const text = (turn.items ?? []).filter(item => item.type === "agentMessage" && (item.phase === "final_answer" || item.phase === undefined) && typeof item.text === "string").map(item=>item.text).join("\n\n");
+                await this.options.larkDocuments!.completeSuggestion({threadId,cwd:lark.cwd,projectId:lark.projectId},lark.input,lark.nonce,text,message=>this.#eventHandler({method:"conversation/larkDocument",params:{threadId,message}}));
+              })().catch(error=>this.#eventHandler({method:"conversation/larkDocument",params:{threadId,message:{kind:"result",message:error instanceof Error ? error.message : "飞书资料建议未完成"}}}));
+            }
+          }
           const pending = this.#captureSuggestionPending.get(threadId);
           const maintenance = this.#maintenancePending.get(threadId);
           if (maintenance?.turnId === turnId) {
@@ -584,7 +614,7 @@ export class ConversationService {
           }
           const hostTask = this.#links.get(threadId)?.hostTask;
           if (hostTask?.turnId === turnId) void this.#refreshHostTask(hostTask);
-          if (this.#researchApprovedTurns.get(threadId) === turnId) this.#researchApprovedTurns.delete(threadId);
+          this.#researchAuthorization.endTurn(threadId, turnId);
           if (this.#ownTurns.get(threadId) === turnId) this.#ownTurns.delete(threadId);
           if (this.#startingTurns.has(threadId)) this.#completedBeforeStart.set(threadId, turnId);
           const intent = this.#naturalIntents.get(threadId);
@@ -606,8 +636,9 @@ export class ConversationService {
     this.#disconnectHandler = (_error,provider) => {
       if(provider){
         const owns=(id:string)=>(this.#links.get(id)?.provider??'openai')===provider;
-        for(const entries of [this.#preparationSupplemented,this.#loadedThreads,this.#pendingCompact,this.#goalThreads,this.#realtimeThreads,this.#liveHostTasks,this.#researchApprovalPending])for(const id of entries)if(owns(id))entries.delete(id);
-        for(const entries of [this.#newThreads,this.#turnMetadata,this.#ownTurns,this.#researchApprovedTurns,this.#captureSuggestionPending,this.#maintenancePending,this.#maintenanceContexts,this.#queuedTurns,this.#naturalIntents] as Array<Map<string,unknown>>)for(const id of entries.keys())if(owns(id))entries.delete(id);
+        this.#researchAuthorization.clear(owns);
+        for(const entries of [this.#preparationSupplemented,this.#loadedThreads,this.#pendingCompact,this.#goalThreads,this.#realtimeThreads,this.#liveHostTasks])for(const id of entries)if(owns(id))entries.delete(id);
+        for(const entries of [this.#newThreads,this.#turnMetadata,this.#ownTurns,this.#captureSuggestionPending,this.#maintenancePending,this.#maintenanceContexts,this.#queuedTurns,this.#naturalIntents] as Array<Map<string,unknown>>)for(const id of entries.keys())if(owns(id))entries.delete(id);
         return;
       }
       this.#preparationSupplemented.clear();
@@ -624,8 +655,7 @@ export class ConversationService {
       this.#queuedTurns.clear();
       this.#goalThreads.clear();
       this.#realtimeThreads.clear();
-      this.#researchApprovalPending.clear();
-      this.#researchApprovedTurns.clear();
+      this.#researchAuthorization.clear();
     };
     this.client.on("disconnect", this.#disconnectHandler);
     if(client instanceof ProviderConversationClient){
@@ -633,7 +663,7 @@ export class ConversationService {
       const api=this as unknown as Record<string,(...args:any[])=>any>;
       const threadMethods=['read','readPage','readUsage','readSyncAudit','readMedia','readFilePreview','readBridgeTurnResult','readItemDetail','startTurn','steer','compact','queue','interrupt','approve','nativeAction','review','realtime','runTool','readMaintenanceSuggestion','readCaptureSuggestion','cancelCapturePlan','prepareCapturePlan','saveCaptureDraft','claimCollaborationPreview','cancelCollaborationPreview','prepareCollaboration','readCollaborationPreview','confirmCollaboration','readCollaboration','sendCollaboration','stopCollaboration','answerCollaboration','verifyCollaboration','listCollaborationOutcomes','prepareCollaborationOutcome','saveCollaborationOutcome'];
       for(const name of threadMethods){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0],()=>original(...args));}
-      for(const name of ['readIngestFinalMessage','readIntakeFinalMessage','registerWorkflowTurn']){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0].threadId,()=>original(...args));}
+      for(const name of ['readIngestFinalMessage','readIntakeFinalMessage','registerWorkflowTurn','resolvePipelineReview']){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0].threadId,()=>original(...args));}
       const start=this.start.bind(this);this.start=async input=>client.run(input.provider??await options.getDefaultProvider?.()??'openai',()=>start(input));
       const importSource=this.importSource.bind(this);this.importSource=(key,input)=>client.run(input.provider??'openai',()=>importSource(key,input));
       const register=this.registerWorkflowThread.bind(this);this.registerWorkflowThread=(input,started)=>client.run(input.provider??'openai',()=>register(input,started));
@@ -659,7 +689,7 @@ export class ConversationService {
   }
   #collaborationChanged(task: CollaborationTask) { task.revision++; task.updatedAt = new Date().toISOString(); }
   #archiveCollaborationRound(task: CollaborationTask) {
-    task.history ??= []; task.history.push({ generation: task.generation, executorThreadId: task.executorThreadId, currentTurnId: task.currentTurnId, result: task.result, evidenceRefs: task.evidenceRefs, reviewState: task.reviewState, reviewedAt: task.reviewedAt });
+    task.history ??= []; task.history.push({ generation: task.generation, executorThreadId: task.executorThreadId, currentTurnId: task.currentTurnId, result: task.result, evidenceRefs: task.evidenceRefs, reviewState: task.reviewState, reviewedAt: task.reviewedAt, evidenceAudit: task.evidenceAudit });
   }
   #recordCollaborationResult(state: CollaborationState, t: CollaborationTask, turn: CodexTurn) {
     const final = turn.items?.filter(i => i.type === "agentMessage" && i.phase === "final_answer" && typeof i.text === "string").at(-1);
@@ -703,8 +733,7 @@ export class ConversationService {
   /** 此方法只准备卡片，模型输出不产生独立执行授权。 */
   async #completeNaturalIntent(threadId: string, intent: NaturalIntent, completed: boolean, nonce?: string): Promise<void> {
     const link = this.#links.get(threadId)!;
-    const record = link.collaborationIntents?.find(r => r.intentId === intent.intentId);
-    if (!record) return;
+    let record = link.collaborationIntents?.find(r => r.intentId === intent.intentId);
     try {
       // 等发送请求 finally 释放现有 turn lock，避免与启动或排队发送竞争。
       await this.#turnLocks.get(threadId);
@@ -714,18 +743,31 @@ export class ConversationService {
       const turn = page.data[0];
       if (turn?.id !== intent.turnId || turn.status !== "completed") throw new CollaborationError("当前回合已变化，范围建议失效");
       const text = (turn.items ?? []).filter(i => i.type === "agentMessage" && (i.phase === "final_answer" || i.phase === undefined) && typeof i.text === "string").map(i => i.text as string).join("\n\n");
-      const value = parseCollaborationSuggestion(text, intent.intentId, intent.action);
+      if (!text.includes("<workbench-collaboration>")) {
+        link.collaborationIntents = link.collaborationIntents?.filter(r => r.intentId !== intent.intentId);
+        await this.#saveLinks();
+        this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId } });
+        return;
+      }
+      const value = parseCollaborationSuggestion(text, intent.intentId, undefined, intent);
+      const action = value.action as NaturalCollaborationAction;
+      if (!record) {
+        record = { intentId: intent.intentId, turnId: intent.turnId!, userText: intent.displayText ?? intent.userText, state: "preparing" };
+        link.collaborationIntents = [...(link.collaborationIntents ?? []), record].slice(-20);
+        link.collaborationDisplay ??= [];
+        if (!link.collaborationDisplay.some(r => r.turnId === intent.turnId)) link.collaborationDisplay.push({turnId: intent.turnId!, userText: record.userText});
+      }
       let input: CollaborationPrepareInput;
-      if (intent.action === "create") input = { action: "create", operationId: intent.intentId, contract: value.contract as CollaborationContract };
+      if (action === "create") input = { action: "create", operationId: intent.intentId, contract: value.contract as CollaborationContract };
       else {
-        const task = intent.action === "executor-handoff" ? (await this.#collaboration.read()).tasks.find(t => t.controllerThreadId === threadId && t.taskId === value.taskId) : undefined;
-        if (intent.action === "executor-handoff" && !task) throw new CollaborationError("需要在聊天中明确接续的真实任务", 400);
-        input = { action: intent.action, operationId: intent.intentId, ...(task ? {taskId: task.taskId, expectedRevision: task.revision} : {}), summary: value.summary as string, nextStep: value.nextStep as string, unresolvedOperations: value.unresolvedOperations as string[] };
+        const task = action === "executor-handoff" ? (await this.#collaboration.read()).tasks.find(t => t.controllerThreadId === threadId && t.taskId === value.taskId) : undefined;
+        if (action === "executor-handoff" && !task) throw new CollaborationError("需要在聊天中明确接续的真实任务", 400);
+        input = { action, operationId: intent.intentId, ...(task ? {taskId: task.taskId, expectedRevision: task.revision} : {}), summary: value.summary as string, nextStep: value.nextStep as string, unresolvedOperations: value.unresolvedOperations as string[] };
       }
       const preview = await this.prepareCollaboration(threadId, input);
       await this.#collaboration.update(state => { state.previews.find(p => p.previewId === preview.previewId)!.intentId = intent.intentId; });
       record.state = "ready";
-    } catch (error) { record.state = "failed"; record.error = error instanceof Error ? error.message : "范围整理失败"; }
+    } catch (error) { if (record) { record.state = "failed"; record.error = error instanceof Error ? error.message : "范围整理失败"; } }
     await this.#saveLinks();
     this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId } });
   }
@@ -1002,7 +1044,7 @@ export class ConversationService {
           this.#archiveCollaborationRound(t);
           t.executorThreadId = candidate.executorThreadId; t.currentTurnId = candidate.currentTurnId; t.execution = { ...candidate.execution!, verified: true }; t.generation = candidate.generation;
           t.executionState = s.questions.some(q => q.taskId === t.taskId && q.generation === t.generation && q.origin.threadId === t.executorThreadId && q.origin.turnId === t.currentTurnId && q.state === "open") ? "waiting_confirmation" : "running";
-          t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt; delete t.result; delete t.error; delete t.stopOperation;
+          t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt; delete t.evidenceAudit; delete t.result; delete t.error; delete t.stopOperation;
           t.handoff!.state = "completed"; this.#collaborationChanged(t);
         });
       } catch (error) {
@@ -1099,14 +1141,15 @@ export class ConversationService {
     for (const t of tasks) this.#collaborationNotify(t);
   }
 
-  async #reconcileCollaboration(threadId: string): Promise<void> {
+  async #reconcileCollaboration(threadId: string): Promise<Map<string, string>> {
+    const observedTools = new Map<string, string>();
     const snapshot = await this.#collaboration.read();
     for (const task of snapshot.tasks.filter(t => [t.controllerThreadId, t.executorThreadId].includes(threadId))) {
       // A pending receiver owns a reservation; an old source terminal turn cannot release it.
       if (task.handoff && ["starting", "unknown"].includes(task.handoff.state)) { this.#activeCollaborations.add(task.taskId); continue; }
       let turn: CodexTurn | undefined, error: string | undefined;
       if (task.currentTurnId && task.executorThreadId) {
-        try { turn = await this.#hostTasks!.readIndependent(task); }
+        try { turn = await this.#hostTasks!.readIndependent(task); observedTools.set(task.taskId, collaborationHash(nativeExecutionFacts(turn).filter(fact => fact.type !== "agentMessage"))); }
         catch (e) { error = e instanceof Error ? e.message : String(e); }
       } else if (["starting", "running", "stopping"].includes(task.executionState)) error = "原生创建或回合回执不完整，结果待核实";
       const updated = await this.#collaboration.update(state => {
@@ -1150,14 +1193,20 @@ export class ConversationService {
       });
       if (updated.revision !== task.revision) this.#collaborationNotify(updated);
     }
+    return observedTools;
   }
 
   async readCollaboration(threadId: string): Promise<CollaborationSnapshot> {
     await this.#collaborationAccess(threadId, false, true);
-    await this.#reconcileCollaboration(threadId);
+    const observedTools = await this.#reconcileCollaboration(threadId);
     const state = await this.#collaboration.read(), handoffs = state.previews.filter(p => p.handoff && [p.controllerThreadId, p.handoff.sourceThreadId, p.transfer?.candidateThreadId].includes(threadId));
     const oldTasks = new Set(handoffs.flatMap(p => p.transfer?.transferredTaskIds ?? []));
     const tasks = state.tasks.filter(t => [t.controllerThreadId, t.executorThreadId].includes(threadId) || oldTasks.has(t.taskId));
+    for (const task of tasks) if (task.evidenceAudit) {
+      const environment = await this.#executionEvidenceEnvironment(task);
+      task.evidenceAudit.reuse = await revalidateExecutionEvidence(task, task.evidenceAudit, environment, observedTools.get(task.taskId));
+      if (!task.execution?.verified || task.executionState === "unknown") task.evidenceAudit.reuse = { state: "invalidated", reasons: ["当前原生执行身份无法核实"] };
+    }
     const ids = new Set(tasks.map(t => t.taskId));
     return { tasks, display: this.#links.get(threadId)?.collaborationDisplay ?? this.#links.get(threadId)?.collaborationIntents?.map(({turnId,userText})=>({turnId,userText})) ?? [], pendingPreviews: state.previews.filter(p => p.controllerThreadId === threadId && p.intentId && !p.claim && !p.cancelled && !p.consumedBy && p.expiresAt > Date.now()), claimedPreviews: state.previews.filter(p => p.controllerThreadId === threadId && p.intentId && p.claim && !p.cancelled && !p.consumedBy && p.expiresAt > Date.now()), intents: (this.#links.get(threadId)?.collaborationIntents ?? []).map(value => value.state === "preparing" && !this.#naturalIntents.has(threadId) && !this.#naturalPreparing.has(threadId) ? {...value,state:"failed" as const,error:"连接或执行已变化，范围建议未提交，请在聊天中重新发起"} : value), messages: state.messages.filter(m => ids.has(m.taskId)), questions: state.questions.filter(q => ids.has(q.taskId)), ...(handoffs.length ? { handoffs } : {}) };
   }
@@ -1201,7 +1250,7 @@ export class ConversationService {
               t.generation++;
               delete t.result; delete t.stopOperation;
             }
-            t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt;
+            t.reviewState = "unreviewed"; t.evidenceRefs = []; delete t.reviewedAt; delete t.evidenceAudit;
           }
           t.currentTurnId = sent.turnId; t.executionState = "running"; m.generation = t.generation;
           m.delivery!.generation = t.generation; m.delivery!.acknowledgedTurnId = sent.turnId;
@@ -1296,10 +1345,24 @@ export class ConversationService {
     collaborationFields(input, ["operationId", "expectedRevision", "accepted", "evidenceRefs"]); await this.#collaborationAccess(threadId, true);
     if (typeof input.accepted !== "boolean" || !Array.isArray(input.evidenceRefs) || input.evidenceRefs.length > 20 || input.accepted && !input.evidenceRefs.length || input.evidenceRefs.some(p => typeof p !== "string" || !p.trim() || p.length > 4096)) throw new CollaborationError("请提供真实结果核对依据", 400);
     return this.#collaborationSerial(() => this.#collaborationOperation(threadId, input.operationId, { action: "verify", taskId, input }, taskId, async () => {
+      const task = this.#collaborationTask(await this.#collaboration.read(), threadId, taskId);
+      this.#collaborationRevision(task, input.expectedRevision);
+      if (task.controllerThreadId !== threadId || !["ended", "stopped", "blocked"].includes(task.executionState) || !task.execution?.verified) throw new CollaborationError("执行结果尚未核实，不能确认完成");
+      const turn = await this.#hostTasks!.readIndependent(task);
+      if (!["completed", "interrupted", "failed", "cancelled"].includes(turn.status)) throw new CollaborationError("实际执行尚未结束");
+      const evidenceAudit = await auditExecutionEvidence(task, input.evidenceRefs, turn, await this.#executionEvidenceEnvironment(task, turn));
       await this.#collaboration.update(state => { const t = this.#collaborationTask(state, threadId, taskId); this.#collaborationRevision(t, input.expectedRevision);
-        if (t.controllerThreadId !== threadId || !["ended", "stopped", "blocked"].includes(t.executionState) || !t.execution?.verified) throw new CollaborationError("执行结果尚未核实，不能确认完成");
-        t.reviewState = input.accepted ? "accepted" : "rejected"; t.reviewedAt = new Date().toISOString(); t.evidenceRefs = input.evidenceRefs; this.#collaborationChanged(t); });
+        t.reviewState = input.accepted ? "accepted" : "rejected"; t.reviewedAt = new Date().toISOString(); t.evidenceRefs = input.evidenceRefs; t.evidenceAudit = evidenceAudit; this.#collaborationChanged(t); });
     }, (state, id) => this.#collaborationTask(state, threadId, id)));
+  }
+
+  async #executionEvidenceEnvironment(task: CollaborationTask, turn?: CodexTurn): Promise<string | undefined> {
+    if (this.options.executionEvidenceEnvironment) return this.options.executionEvidenceEnvironment(task);
+    // Native built-in file operations have the bundled engine as their tool version.
+    // External shell/dynamic tools need their own verified version callback before reuse.
+    const facts = turn ? nativeExecutionFacts(turn) : task.evidenceAudit?.native ?? [];
+    if (!this.client.runtime?.version || facts.some(f => f.type === "commandExecution" || f.type === "dynamicToolCall")) return undefined;
+    return JSON.stringify({ engine: this.client.runtime.version, platform: process.platform, arch: process.arch, provider: task.execution?.provider ?? "openai", cwd: task.cwd });
   }
 
   #hostTaskItem(task: EchoHostTask) {
@@ -1917,6 +1980,7 @@ export class ConversationService {
           ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
           ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, this.#hostTasks && echo ? ECHO_TASK_INSTRUCTIONS : "", knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
     const dynamicTools = preparation ? [...KNOWLEDGE_TOOL_SPECS, ...(preparation.captureSuggestionTools === 1 ? [CAPTURE_SUGGESTION_TOOL] : []), ...(preparation.currentReadTools === 1 ? [KNOWLEDGE_CURRENT_READ_TOOL] : []), ...(preparation.maintenanceTools === 1 ? KNOWLEDGE_MAINTENANCE_TOOLS : [])] : [...(input.projectId ? TOOL_SPECS : []),
+      ...(input.projectId && this.options.echoContentPipeline && knowledge?.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? [ECHO_PIPELINE_TOOL] : []),
       ...(this.options.namespace === "codex-managed" && this.options.productWorkspace ? [PRODUCT_TOOL_SPEC] : []),
       ...(this.options.namespace === "codex-managed" && this.options.mobileDouyin ? [MOBILE_DOUYIN_TOOL_SPEC] : []),
       ...(this.options.namespace === "codex-managed" && this.options.researchWorkspace ? [RESEARCH_TOOL_SPEC] : []),
@@ -2031,9 +2095,24 @@ export class ConversationService {
     await this.#loadLinks(); const link = this.#links.get(threadId);
     if (!link?.echo || link.preparation || this.#disposed) return;
     const audit = await this.#syncAudit.audit(threadId, async () => {
-      const page = await this.readPage(threadId); const turn = page.turns.find(value => value.id === turnId);
+      const page = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId, limit: 20, sortDirection: "desc", itemsView: "full" }); const turn = page.data.find(value => value.id === turnId);
       if (!turn || turn.status !== "completed") throw new Error("同步审计的原生回合未读回");
-      return turn;
+      const hosted = [...this.#links.values()].filter(value => value.hostTask?.parentThreadId === threadId && value.hostTask.parentTurnId === turnId);
+      const facts = [];
+      for (const child of hosted.slice(0, 20)) {
+        const task = child.hostTask!;
+        let native: CodexTurn | undefined, context: { model: string; effort: string } | undefined;
+        try {
+          const result = await this.#hostTasks!.read(threadId, task.id);
+          const page = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: child.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
+          native = page.data.find(value => value.id === task.turnId);
+          context = result.task.execution;
+        } catch { /* Missing facts are reported, never inferred from the assistant's completion text. */ }
+        const fact = hostTaskFact({ taskId: task.id, generation: 1, requestId: task.requestId, parentThreadId: threadId, parentTurnId: turnId, childThreadId: child.threadId, turnId: task.turnId, status: native?.status ?? task.status, context }, native, turn);
+        if (hosted.length > 20) fact.missing.push("本回合宿主任务超过摘要上限，仅核对前 20 项");
+        facts.push(fact);
+      }
+      return { ...turn, items: [...(turn.items ?? []).filter(item => item.type !== "hostTask"), ...facts.map(fact => ({ id: `audit-host:${fact.taskId}`, type: "hostTask", executionFact: fact }))] };
     }, async () => {
       if (!this.options.echoRulePackages || !this.options.echoHooks || !link.echoHooks) throw new Error("同步审计来源服务不可用");
       await this.options.echoRulePackages.instructionsForBinding(link.echo!);
@@ -2437,6 +2516,43 @@ export class ConversationService {
     return { threadId: input.threadId, turnId: turn.id, itemId: final.id, text: final.text };
   }
 
+  /** 界面只交来源标识；正文与参数从真实原生条目读取，再由宿主权威算法重算。 */
+  async resolvePipelineReview(source: import('./echo-pipeline-review.js').PipelineSource) {
+    await this.#loadLinks();
+    const link = this.#links.get(source.threadId);
+    if (this.#disposed || !link || link.hostTask || link.collaboration || !this.#workbench || !this.options.pipelineReviewExecutor) throw new Error('此会话不能交接管线审阅');
+    const { thread } = await this.client.request<{ thread: CodexThread }>('thread/read', { threadId: source.threadId, includeTurns: true });
+    const turn = thread.turns?.find(t => t.id === source.turnId), item = turn?.items?.find(i => i.id === source.itemId);
+    if (thread.id !== source.threadId || thread.cwd !== link.cwd || turn?.status !== 'completed' || !item || item.truncated || item.historyTextTruncated) throw new Error('请选择已完成回合中的完整管线结果');
+    const cwd = await fs.realpath(link.cwd);
+    const projects = await this.#workbench.listProjects();
+    const project = projects.find(p => p.path === cwd && p.status !== 'missing');
+    if (!project) throw new Error('此会话没有有效的当前项目');
+    let raw: string;
+    if (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' && item.success !== false && Array.isArray(item.contentItems)) {
+      raw = String((item.contentItems.find((v: unknown) => !!v && typeof v === 'object' && typeof (v as { text?: unknown }).text === 'string') as { text?: string } | undefined)?.text ?? '');
+    } else if (item.type === 'commandExecution' && item.exitCode === 0 && typeof item.command === 'string' && item.command.includes('bridge.py') && item.command.includes('--bound-context')) {
+      raw = String(item.aggregatedOutput ?? item.output ?? '');
+    } else throw new Error('此条目不是管线原生执行结果');
+    let payload: Record<string, unknown> | undefined;
+    for (const text of [raw, ...raw.split('\n').reverse()]) {
+      try { const parsed = JSON.parse(text); const candidate = parsed?.result ?? parsed; if (candidate?.writes === false && candidate.request) { payload = candidate; break; } } catch { /* 原生命令头信息不作为 JSON 正文。 */ }
+    }
+    if (!payload || typeof payload.request !== 'object' || !payload.request) throw new Error('管线结果缺少宿主命令合同，请重新生成');
+    const status = await this.options.knowledgeLibrary?.status(), connection = status?.connection;
+    if (!connection?.enabled || !status?.health.ok || connection.id !== payload.libraryId || connection.authorizationRevision !== payload.authorizationRevision || connection.activationNonce !== payload.activationNonce) throw new Error('原管线结果的知识库授权已变化，请重新生成');
+    if (typeof payload.generatedAt !== 'string' || !Number.isFinite(Date.parse(payload.generatedAt)) || Date.now() - Date.parse(payload.generatedAt) > 10 * 60_000) throw new Error('原管线结果已过期，请重新生成');
+    if (!Array.isArray(payload.sources)) throw new Error('原管线结果缺少来源清单');
+    for (const value of payload.sources) {
+      if (!value || typeof value.path !== 'string' || typeof value.sha256 !== 'string') throw new Error('原管线来源无效');
+      const snapshot = await this.options.knowledgeLibrary!.snapshotAppendTarget(value.path, connection);
+      if (createHash('sha256').update(snapshot.bytes).digest('hex') !== value.sha256) throw new Error('原管线来源已变化，请重新生成');
+    }
+    await this.options.knowledgeLibrary!.assertConnection(connection);
+    const result = await this.options.pipelineReviewExecutor.execute(cwd, payload.request, { generatedAt: payload.generatedAt });
+    return { projectId: project.id, projectPath: cwd, result };
+  }
+
   async readItemDetail(threadId: string, turnId: string, itemId: string, offset = 0): Promise<{
     text: string; nextOffset: number | null; detailMode: "fullThreadRead";
   }> {
@@ -2458,6 +2574,7 @@ export class ConversationService {
     const media = item.type === "imageGeneration" || item.type === "imageView";
     const content = JSON.stringify(item, (key, value) => {
       if (isPrivateNativeField(key) || ["savedPath", "imagePath"].includes(key) || media && key === "result") return undefined;
+      if (typeof value === "string") value = stripLarkProtocol(value);
       if (typeof value === "string" && /^(?:Bearer\s|sk-|cli_)/.test(value)) return "[认证信息已隐藏]";
       if (typeof value === "string" && (/^data:image\/[^;]+;base64,/i.test(value) ||
           value.length > 256 && /^[A-Za-z0-9+/=]+$/.test(value.slice(0, 256)))) return "[媒体内容已隐藏]";
@@ -2532,7 +2649,7 @@ export class ConversationService {
       }
       input={...input,composerText:parts.join("\n").trim() || undefined};
     }
-      if (input.researchActionApproval !== undefined && (input.researchActionApproval !== true || action !== "start" || !this.options.researchWorkspace || this.options.namespace !== "codex-managed")) throw new Error("内容雷达操作授权无效");
+    if (Object.prototype.hasOwnProperty.call(input, "researchActionApproval")) throw new Error("内容雷达授权请在聊天中明确答复本次具体操作，旧版整轮授权已停用");
     if (input.approvalMode !== undefined && !Object.hasOwn(approvalPresets, input.approvalMode)) throw new Error("审批方式无效");
     if (action !== "start" && input.approvalMode !== undefined) throw new Error("审批方式仅可用于新回合");
       const hasOverride = input.model !== undefined || input.effort !== undefined;
@@ -2560,20 +2677,31 @@ export class ConversationService {
         if (typeof input.composerText !== "string" || !input.composerText.trim() || !(input.composerSource || input.text.startsWith(input.composerText))) throw new CollaborationError("本人输入来源与发送内容不一致", 400);
         const naturalAction = naturalCollaborationAction(input.composerText);
         if (naturalAction && action === "steer") throw new CollaborationError("请等待本轮结束，再发送创建或交接要求", 409);
-        if (naturalAction && action === "start") {
+        const semanticEligible = this.options.namespace === "codex-managed" && this.#hostTasks && preparationLink && !preparationLink.hostTask && !preparationLink.preparation && !preparationLink.collaboration;
+        if ((naturalAction || semanticEligible) && action === "start") {
           await this.#collaborationAccess(threadId, true);
           const nonce = this.client.connectionNonce;
           if (!nonce) throw new CollaborationError("当前连接不可用");
-          naturalIntent = { intentId: randomUUID(), action: naturalAction, userText: input.composerText, ...(input.composerSource ? {displayText:input.composerSource.text} : {}), nonce };
+          naturalIntent = { intentId: randomUUID(), ...(naturalAction ? { action: naturalAction } : {}), userText: input.composerText, ...(input.composerSource ? {displayText:input.composerSource.text} : {}), nonce };
           naturalContext = collaborationSuggestionContext(naturalIntent, (await this.readCollaboration(threadId)).tasks);
         }
       }
+      const taskRulesContext = input.composerText && preparationLink?.echo && this.options.echoTaskRuleDiscovery
+        ? await this.options.echoTaskRuleDiscovery.context(input.composerText, "composerText", preparationLink.cwd) : undefined;
       const registerNatural = async (turnId: string) => {
+        if (action === "start" && input.composerSource && input.composerText && !preparationLink?.hostTask && !preparationLink?.collaboration && !preparationLink?.preparation) {
+          try {
+            await this.options.auxWorkerInput?.(threadId, turnId, input.composerText);
+            this.#eventHandler({method: "conversation/auxWorkerInput", params: {threadId, turnId}});
+          } catch {
+            this.#eventHandler({method: "conversation/auxWorkerInput", params: {threadId, turnId, error: "辅助任务来源保存失败，请核对本地存储后重新明确提出任务；当前聊天继续"}});
+          }
+        }
         if (!naturalIntent) return;
         naturalIntent.turnId = turnId; if (!this.#naturalPreparing.has(threadId)) this.#naturalIntents.set(threadId, naturalIntent);
         preparationLink!.collaborationDisplay ??= (preparationLink!.collaborationIntents ?? []).map(({turnId,userText})=>({turnId,userText}));
         if (!preparationLink!.collaborationDisplay.some(value=>value.turnId===turnId)) preparationLink!.collaborationDisplay.push({turnId,userText:naturalIntent.displayText ?? naturalIntent.userText});
-        if (!preparationLink!.collaborationIntents?.some(value => value.intentId === naturalIntent!.intentId)) preparationLink!.collaborationIntents = [...(preparationLink!.collaborationIntents ?? []), { intentId: naturalIntent.intentId, turnId, userText: naturalIntent.displayText ?? naturalIntent.userText, state: "preparing" as const }].slice(-20);
+        if (naturalIntent.action && !preparationLink!.collaborationIntents?.some(value => value.intentId === naturalIntent!.intentId)) preparationLink!.collaborationIntents = [...(preparationLink!.collaborationIntents ?? []), { intentId: naturalIntent.intentId, turnId, userText: naturalIntent.displayText ?? naturalIntent.userText, state: "preparing" as const }].slice(-20);
         await this.#saveLinks(); this.#eventHandler({method:"conversation/collaborationUpdated",params:{threadId}});
         if (this.#completedBeforeStart.get(threadId) === turnId && !this.#naturalPreparing.has(threadId)) {
           this.#naturalIntents.delete(threadId);
@@ -2589,7 +2717,7 @@ export class ConversationService {
         this.#startingTurns.add(threadId);
         try {
           if (naturalIntent) this.#naturalIntents.set(threadId, naturalIntent);
-          const result = await this.#hostTasks!.continueController(preparationLink, action, input.text, expectedTurnId, naturalContext);
+          const result = await this.#hostTasks!.continueController(preparationLink, action, input.text, expectedTurnId, [naturalContext, taskRulesContext].filter(Boolean).join("\n\n") || undefined);
           if ("turnId" in result && action === "start") { if (this.#completedBeforeStart.get(threadId) !== result.turnId) this.#ownTurns.set(threadId, result.turnId); await registerNatural(result.turnId); }
           return result;
         } finally { this.#startingTurns.delete(threadId); }
@@ -2613,6 +2741,15 @@ export class ConversationService {
         throw new Error("空执行环境会话缺少有效的只读准备绑定，无法恢复业务约束，已拒绝发送");
       }
       if (preparation && current.thread.cwd !== preparationLink!.cwd) throw new Error("准备会话原生目录与绑定不一致");
+      let pipelineContext: string | undefined;
+      if (input.composerText && preparationLink?.projectId && !preparationLink.preparation && !preparationLink.controllerContinuation && this.#workbench && this.options.echoContentPipeline?.context) {
+        const status = await this.options.knowledgeLibrary?.status();
+        if (status?.connection?.enabled && status.connection.readonly && status.health.ok) {
+          const project = await this.#workbench.getProject(preparationLink.projectId), cwd = await fs.realpath(project.path);
+          if (typeof current.thread.cwd !== "string" || await fs.realpath(current.thread.cwd) !== cwd || await fs.realpath(preparationLink.cwd) !== cwd) throw new Error("管线项目与当前回合原生目录不一致");
+          pipelineContext = await this.options.echoContentPipeline.context(cwd, input.composerText);
+        }
+      }
       const last = current.turns.at(-1);
       if (expectedPreviousTurnId && last?.id !== expectedPreviousTurnId) throw new Error("前轮记录已变化，排队消息未发送");
       const status = current.thread.status;
@@ -2665,6 +2802,22 @@ export class ConversationService {
       const nativeInput = [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
         ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
       if (naturalContext) nativeInput.push({type:"text", text:naturalContext});
+      if (taskRulesContext) nativeInput.push({ type: "text", text: taskRulesContext });
+      if (this.options.larkDocuments && !preparation && action === "start" && this.client.connectionNonce && !preparationLink?.hostTask && !preparationLink?.collaboration) {
+        const cwd = current.thread.cwd;
+        if (typeof cwd === "string" && path.isAbsolute(cwd)) {
+          const nonce = this.client.connectionNonce, context = this.options.larkDocuments.suggestionContext(input, nonce);
+          if (context) {
+            nativeInput.push({type:"text",text:context});
+            this.#larkIntents.set(threadId, {input:structuredClone(input),nonce,cwd:await fs.realpath(cwd),projectId:preparationLink?.projectId});
+          }
+          const bridge=await this.options.larkDocuments.nativeReadContext?.({threadId,cwd:await fs.realpath(cwd),projectId:preparationLink?.projectId},input,nonce);
+          if(bridge)nativeInput.push({type:"text",text:bridge});
+          const source = await this.options.larkDocuments.referenceContext(threadId);
+          if (source) nativeInput.push({type:"text",text:source});
+        }
+      }
+      if (pipelineContext) nativeInput.push({ type: "text", text: pipelineContext });
       if (skills.length && !preparation) {
         const cwd = current.thread.cwd;
         if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("无法确认会话工作目录，拒绝附加 Skill");
@@ -2747,8 +2900,9 @@ export class ConversationService {
         return response;
       }
       this.#startingTurns.add(threadId);
-      if (input.researchActionApproval) this.#researchApprovalPending.add(threadId);
       try {
+        if (this.options.researchWorkspace && preparationLink) this.#researchAuthorization.beginTurn(threadId, await fs.realpath(preparationLink.cwd), preparationLink.projectId, input, this.client.connectionNonce, event => this.#eventHandler(event));
+
         const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
         if ((input as unknown as { provider?: unknown }).provider !== undefined && (input as unknown as { provider?: unknown }).provider !== provider) throw new Error('已有会话不能切换 AI 服务，请新建聊天。');
         const execution = await this.options.getExecutionConfig?.(hasOverride ? { model: input.model!, effort: input.effort! } : undefined, provider);
@@ -2788,13 +2942,14 @@ export class ConversationService {
           input: nativeInput
         });
         const turnId = response.turn.id;
+        const lark = this.#larkIntents.get(threadId); if (lark && !lark.turnId) lark.turnId = turnId;
         await registerNatural(turnId);
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
-        if (input.researchActionApproval && this.#completedBeforeStart.get(threadId) !== turnId) this.#researchApprovedTurns.set(threadId, turnId);
+        if (this.#completedBeforeStart.get(threadId) !== turnId) this.#researchAuthorization.bindTurn(threadId, turnId);
         return { turnId, ...(execution ? { execution: { ...execution, ...(approval ? { approvalMode: input.approvalMode } : {}), ...(permissions ? { permissions } : {}) } } : {}) };
       } finally {
         this.#startingTurns.delete(threadId);
-        this.#researchApprovalPending.delete(threadId);
+        this.#researchAuthorization.finishStarting(threadId);
         this.#completedBeforeStart.delete(threadId);
       }
     } catch (error) {
@@ -2806,6 +2961,7 @@ export class ConversationService {
       }
       throw error;
     } finally {
+      if (action === "start" && !this.#ownTurns.has(threadId)) this.#larkIntents.delete(threadId);
       unlock();
       if (this.#turnLocks.get(threadId) === currentLock) this.#turnLocks.delete(threadId);
     }
@@ -2872,7 +3028,7 @@ export class ConversationService {
     if (threadId && !snapshot && inventory.skills.some(skill => skill.dependencies?.tools.some(tool => tool.type === "mcp"))) {
       snapshot = await readSkillMcpConnections(threadId, params => this.client.request("mcpServerStatus/list", params));
     }
-    return { ...inventory, skills: await checkSkillDependencies(inventory.skills, this.client.runtime, snapshot), configWritable: this.#canWriteSkillConfig() };
+    return { ...inventory, skills: await checkSkillDependencies(inventory.skills, this.client.runtime, snapshot), configWritable: this.#canWriteSkillConfig(), ...(this.options.skillOwnershipAudit ? { ownershipAudit: await this.options.skillOwnershipAudit(inventory.skills) } : {}) };
   }
 
   #canWriteSkillConfig(): boolean {
@@ -2986,6 +3142,16 @@ export class ConversationService {
       if (!(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(tool)) throw new Error("只读准备仅允许授权知识库的三个读取工具");
       await this.#validatePreparation(preparation, preparationLink!.cwd);
     }
+    if (tool === "echo_pipeline_preview") {
+      const service = this.options.echoContentPipeline;
+      if (this.#disposed || !service || !preparationLink?.projectId || !this.#workbench) throw new Error("管线预览需要当前项目绑定");
+      const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+      const project = await this.#workbench.getProject(preparationLink.projectId);
+      const cwd = await fs.realpath(project.path);
+      if (thread.id !== threadId || typeof thread.cwd !== "string" || await fs.realpath(thread.cwd) !== cwd || await fs.realpath(preparationLink.cwd) !== cwd) throw new Error("管线项目与当前会话不一致");
+      const result = await service.execute(cwd, rawArgs);
+      return { summary: "Echo 管线只读预览", artifactPaths: [], result };
+    }
     if (tool === 'tuyan_mobile_douyin') {
       const service=this.options.mobileDouyin;
       if(this.#disposed||this.options.namespace!=='codex-managed'||!service||!preparationLink||!path.isAbsolute(preparationLink.cwd))throw new Error('手机抖音仅供已配置的本机会话使用。');
@@ -3022,12 +3188,32 @@ export class ConversationService {
       if (this.#disposed || this.options.namespace !== "codex-managed" || !service || !preparationLink || !path.isAbsolute(preparationLink.cwd)) throw new Error("内容雷达仅供已配置的本机会话使用。");
       const value = objectArgs(rawArgs, ["operation", "arguments"]);
       if (typeof value.operation !== "string" || !(RESEARCH_CONVERSATION_OPERATIONS as readonly string[]).includes(value.operation)) throw new Error("内容雷达操作无效。");
-      if (["add_account", "start_collection", "device"].includes(value.operation) && (!turnId || this.#ownTurns.get(threadId) !== turnId || this.#researchApprovedTurns.get(threadId) !== turnId)) throw new Error("本轮尚未允许内容雷达写入或设备操作。请在输入区明确允许本轮操作后重新发送要求。");
       const args = objectArgs(value.arguments, ["name", "platform", "url", "id", "source", "input", "maxPages", "accountId", "action"]);
       const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
       const cwd = await fs.realpath(preparationLink.cwd);
       if (thread.id !== threadId || typeof thread.cwd !== "string" || await fs.realpath(thread.cwd) !== cwd) throw new Error("内容雷达会话目录不一致。");
+      const operation = { threadId, cwd, projectId: preparationLink.projectId, operation: value.operation, args, connectionNonce: this.client.connectionNonce };
+      const protectedOperation = ["add_account", "start_collection", "device"].includes(value.operation);
+      let receipt: import("./research-chat-authorization.js").ResearchUnresolvedOperation | undefined;
+      if (protectedOperation) {
+        if (!turnId || this.#ownTurns.get(threadId) !== turnId) throw new Error("内容雷达操作需要当前本人会话回合");
+        const hash = researchOperationHash(operation);
+        if ([...this.#links.values()].some(link => link.researchUnresolvedOperations?.some(record => record.operationHash === hash))) throw new Error("上次同目标操作结果未知，请先读取项目记录核对；重开服务也不会自动重试该操作");
+        receipt = this.#researchAuthorization.consume({ ...operation, turnId }, event => this.#eventHandler(event));
+        preparationLink.researchUnresolvedOperations = [...(preparationLink.researchUnresolvedOperations ?? []), receipt];
+        try { await this.#saveLinks(); }
+        catch { throw new Error("本次操作的防重记录未保存，内容雷达未执行；请核对应用存储后再处理"); }
+      }
+      // 防重记录已经落盘，进程退出或执行抛错均保留未知状态。
       const result = await service.execute(cwd, value.operation, args);
+      const unknown = result && typeof result === "object" && "status" in result && result.status === "unknown";
+      if (receipt && !unknown) {
+        const before = preparationLink.researchUnresolvedOperations;
+        preparationLink.researchUnresolvedOperations = before?.filter(record => record !== receipt);
+        try { await this.#saveLinks(); }
+        catch { preparationLink.researchUnresolvedOperations = before; throw new Error("操作已返回结果，但防重状态未保存；请先读取项目记录核对，勿重复提交"); }
+        this.#researchAuthorization.settle(operation, result);
+      }
       return { summary: "内容雷达操作结果", artifactPaths: [], result };
     }
     if (tool === "github_list_repositories" || tool === "github_project_mappings") {

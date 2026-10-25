@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
-import { githubApi, GitHubApiError, type GitHubMappings } from "../lib/github-api.js";
+import { githubApi, projectBackupApi, GitHubApiError, type GitHubMappings } from "../lib/github-api.js";
 import { GitHubRepositoryPanel } from "./GitHubRepositoryPanel.js";
 
 test("仓库仅点击后请求，分页选择关联，失败不冒充登录或备份", async () => {
   const original = { ...githubApi };
+  const originalReceipts = projectBackupApi.receipts;
+  projectBackupApi.receipts = async () => [];
   const calls: string[] = [];
   const saved: unknown[] = [];
   let fail = false;
@@ -33,7 +35,7 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
   try {
     await act(async () => root.render(React.createElement(GitHubRepositoryPanel)));
     assert.deepEqual(calls, ["status", "mappings"]); assert.equal(button("保存关联").disabled, true);
-    assert.match(host.textContent!, /准备就绪/); assert.match(host.textContent!, /不上传或备份文件/);
+    assert.match(host.textContent!, /准备就绪/); assert.match(host.textContent!, /审阅文件后备份或恢复独立快照/);
     assert.doesNotMatch(host.textContent!, /尚无工作台备份记录|项目文件尚未上传/);
     await act(async () => button("查看仓库").click());
     assert.match(host.textContent!, /未填写描述/); assert.match(host.textContent!, /私有仓库/); assert.ok(button("继续加载"));
@@ -50,5 +52,5 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
     fail = true; await act(async () => button("刷新仓库").click());
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /先在本机登录/);
     assert.equal(host.querySelector('[aria-label="GitHub 仓库列表"]'), null); assert.equal(button("保存关联").disabled, true);
-  } finally { await act(async () => root.unmount()); Object.assign(githubApi, original); }
+  } finally { await act(async () => root.unmount()); Object.assign(githubApi, original); projectBackupApi.receipts = originalReceipts; }
 });

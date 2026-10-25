@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from 'node:crypto';
 
-import { sortKnowledgeEntries } from './knowledge-sort.js';
+import { sortKnowledgeEntries, type KnowledgeSort } from './knowledge-sort.js';
 
 export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true; id?: string; activationNonce?: string; authorizationRevision?: string; rootIdentity?: { dev: number; ino: number } }
 export interface KnowledgeLibraryRegistry { version: 2; activeId: string | null; libraries: KnowledgeConnection[]; activationNonce: string }
@@ -37,6 +37,34 @@ export class KnowledgeLibrary {
   private metadata: string;
   private mutations: Promise<unknown> = Promise.resolve();
   constructor(appDataDir: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
+  async sortPreference(): Promise<{ order: KnowledgeSort }> {
+    const file = path.join(path.dirname(this.metadata), 'knowledge-sort-preference.json');
+    try {
+      const stat = await fs.lstat(file);
+      if (!stat.isFile() || stat.isSymbolicLink()) return fail('排序配置必须为独立文件', 'CONFIG_INVALID', 500);
+      const value: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).join(',') !== 'order' || !['name', 'modified'].includes((value as { order?: unknown }).order as string)) return fail('排序配置损坏', 'CONFIG_INVALID', 500);
+      return value as { order: KnowledgeSort };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { order: 'name' };
+      if (error instanceof KnowledgeLibraryError) throw error;
+      return fail('无法读取知识库排序设置', 'CONFIG_UNREADABLE', 500);
+    }
+  }
+  async saveSortPreference(input: unknown): Promise<{ order: KnowledgeSort }> {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'order' || !['name', 'modified'].includes((input as { order?: unknown }).order as string)) return fail('排序只接受 name 或 modified', 'INVALID_SORT_PREFERENCE');
+    const order = (input as { order: KnowledgeSort }).order;
+    await this.mutate(async () => {
+      const file = path.join(path.dirname(this.metadata), 'knowledge-sort-preference.json');
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      try { const stat = await fs.lstat(file); if (!stat.isFile() || stat.isSymbolicLink()) return fail('排序配置必须为独立文件', 'CONFIG_INVALID', 500); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      await fs.writeFile(temporary, JSON.stringify({ order }), { mode: 0o600, flag: 'wx' });
+      await fs.rename(temporary, file);
+    });
+    return { order };
+  }
   async usageRules(source: "obsidian" | "feishu" = "obsidian"): Promise<string> {
     if (!["obsidian", "feishu"].includes(source)) return fail("知识库来源无效", "INVALID_RULES");
     const file = path.join(path.dirname(this.metadata), source === "obsidian" ? "knowledge-usage-rules.json" : "feishu-knowledge-usage-rules.json");
@@ -285,6 +313,40 @@ export class KnowledgeLibrary {
     }
     if (expected) await this.assertConnection(expected);
     return { entries: sortKnowledgeEntries(entries).slice(0, KNOWLEDGE_LIMITS.results), scanned: Math.min(scanned, KNOWLEDGE_LIMITS.scanned), truncated: truncated || entries.length > KNOWLEDGE_LIMITS.results };
+  }
+  /** 阅读目录专用：完整扫描后排序分页；自动化仍使用原有有界 list。 */
+  async listPage(directory: unknown, input: { order: KnowledgeSort; cursor?: string; activationNonce?: string }) {
+    if (!input || !['name', 'modified'].includes(input.order) || (input.activationNonce !== undefined && typeof input.activationNonce !== 'string')) return fail('目录排序参数无效', 'INVALID_DIRECTORY_PAGE');
+    let previous: { snapshot: string; offset: number } | undefined;
+    if (input.cursor !== undefined) {
+      try {
+        if (typeof input.cursor !== 'string' || input.cursor.length > 1000) throw new Error('cursor');
+        previous = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8'));
+        if (!previous || Object.keys(previous).sort().join(',') !== 'offset,snapshot' || !/^[a-f0-9]{64}$/.test(previous.snapshot) || !Number.isSafeInteger(previous.offset) || previous.offset <= 0 || previous.offset % KNOWLEDGE_LIMITS.results !== 0) throw new Error('cursor');
+      } catch { return fail('目录分页标识无效，请刷新目录', 'INVALID_DIRECTORY_PAGE'); }
+    }
+    const connection = await this.authorized();
+    if (input.activationNonce !== undefined && input.activationNonce !== connection.activationNonce) return fail('知识库连接已变化，请刷新目录', 'CONNECTION_CHANGED', 403);
+    await this.assertConnection(connection);
+    const rel = this.allowed(connection, directory);
+    const before = await this.resolve(connection, rel, 'directory');
+    const entries: KnowledgeEntry[] = []; let scanned = 0;
+    for await (const item of await this.entries(connection, rel)) {
+      if (++scanned > KNOWLEDGE_LIMITS.scanned) return fail('此目录超过 2000 项，无法完成全目录排序；请缩小授权目录或进入子目录。', 'DIRECTORY_SCAN_LIMIT', 413);
+      if (sensitive(item.name) || (!item.isDirectory() && !item.name.toLowerCase().endsWith('.md'))) continue;
+      const file = rel === '.' ? item.name : `${rel}/${item.name}`;
+      const { stat } = await this.resolve(connection, file);
+      if (!stat.isDirectory() && !stat.isFile()) continue;
+      entries.push({ path: file, name: item.name, type: stat.isDirectory() ? 'directory' : 'file', ...(stat.isFile() ? { size: stat.size, modifiedAt: stat.mtime.toISOString() } : {}) });
+    }
+    await this.assertConnection(connection);
+    const after = await this.resolve(connection, rel, 'directory');
+    if (before.stat.dev !== after.stat.dev || before.stat.ino !== after.stat.ino || before.stat.mtimeMs !== after.stat.mtimeMs || before.stat.ctimeMs !== after.stat.ctimeMs) return fail('目录读取期间已变化，请刷新后重试', 'DIRECTORY_CHANGED');
+    const sorted = sortKnowledgeEntries(entries, input.order);
+    const snapshot = createHash('sha256').update(JSON.stringify([knowledgeConnectionScope(connection), connection.activationNonce, rel, input.order, sorted])).digest('hex');
+    if (previous && (previous.snapshot !== snapshot || previous.offset >= sorted.length)) return fail('目录或排序已变化，请刷新后重新加载', 'DIRECTORY_CHANGED');
+    const offset = previous?.offset ?? 0, end = offset + KNOWLEDGE_LIMITS.results;
+    return { entries: sorted.slice(offset, end), scanned, total: sorted.length, nextCursor: end < sorted.length ? Buffer.from(JSON.stringify({ snapshot, offset: end })).toString('base64url') : null };
   }
   private async readWith(connection: KnowledgeConnection, rel: string) {
     if (!rel.toLowerCase().endsWith(".md")) return fail("仅可读取 Markdown 文件", "INVALID_FILE_TYPE");

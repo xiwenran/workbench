@@ -266,7 +266,7 @@ export function SocialResearchModule({ active, projects, projectId, bootstrap, w
       </div>}
       {projectId && page !== 'feedback' && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
-        skillConfigurationRevision={skillConfigurationRevision} showResearchApproval composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
+        skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
         onTurnCompleted={() => { setLibraryRevision(value => value + 1); setRevision(value => value + 1); }}
         onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
     </main>

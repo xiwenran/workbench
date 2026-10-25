@@ -6,7 +6,22 @@ import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { KnowledgeLibrary } from "../../../packages/core/src/knowledge-library.js";
+import { EchoPipelineReviewService } from "../../../packages/core/src/echo-pipeline-review.js";
+import { KnowledgeReaderStore } from "../../../packages/core/src/knowledge-reader-store.js";
 import { createKnowledgeRouter } from "./knowledge.js";
+test('pipeline HTTP 仅接受来源标识与宿主票据，拒绝模型正文或确认字段', async () => {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pipeline-http-'))), appData = path.join(base, 'app'), vault = path.join(base, 'vault'), project = path.join(base, 'project'); await fs.mkdir(path.join(vault, '允许'), { recursive: true }); await fs.mkdir(project);
+  const library = new KnowledgeLibrary(appData); await library.register({ root: vault, allowedDirectories: ['允许'], enabled: true, readonly: true }); const connection = (await library.status()).connection!;
+  const review = new EchoPipelineReviewService(appData, library, new KnowledgeReaderStore(library, appData), async () => ({ projectId: 'p', projectPath: project, result: { command: 'usage-artifacts', writes: false, libraryId: connection.id, authorizationRevision: connection.authorizationRevision, activationNonce: connection.activationNonce, sources: [], generatedDocuments: [{ kind: 'usage', markdown: '# 实际成品', layer: 'project', onlyCreate: true, suggestedRelativePath: '成品.md' }] } }));
+  const app = createKnowledgeRouter(library, { port: 1234, sessionToken: 'fixture' }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, review); withLocalHttp(app, 1234);
+  const headers = { cookie: 'tuyan_session_1234=fixture', 'content-type': 'application/json' }, source = { threadId: 't', turnId: 'turn', itemId: 'i' };
+  const post = (action: string, body: unknown) => app.request(`http://localhost/knowledge/pipeline/${action}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await app.request('http://localhost/knowledge/pipeline/preview', { method: 'POST', body: '{}' })).status, 401);
+  assert.equal((await post('preview', { ...source, confirmed: true, markdown: '伪造正文' })).status, 400);
+  const preview = await post('preview', source); assert.equal(preview.status, 200); const value = await preview.json();
+  assert.equal((await post('draft', { reviewId: value.id, confirmed: true })).status, 400);
+  assert.equal((await post('draft', { reviewId: value.id })).status, 200); assert.equal((await fs.readdir(path.join(project, 'content/items'))).length, 2);
+});
 import { KnowledgeWorkflowRules } from "../../../packages/core/src/knowledge-workflow-rules.js";
 import { KnowledgeInitializer, KnowledgeInitializerError } from "../../../packages/core/src/knowledge-initializer.js";
 import { KnowledgeLintService } from "../../../packages/core/src/knowledge-lint-service.js";
@@ -364,4 +379,99 @@ test("规则来源接口鉴权、固定id懒读、缺失逐项展示，知识库
   assert.equal((await req("workflow-rules/obsidian-wiki")).status, 404);
   assert.equal((await app.request("http://localhost/knowledge/workflow-rules/obsidian-capture", { method: "PUT", headers })).status, 404);
   assert.equal(await fs.readFile(source, "utf8"), "---\nname: fixture\n---\n仅隔离规则正文");
+});
+
+
+test('阅读目录分页路由传递排序游标与连接身份并保留会话门禁', async () => {
+ const temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'directory-route-')));const library=new KnowledgeLibrary(temp);
+ let received:unknown; library.listPage=async(directory,input)=>{received=[directory,input];return {entries:[],scanned:0,total:0,nextCursor:null};};
+ const app=createKnowledgeRouter(library,{port:1234,sessionToken:'fixture'});withLocalHttp(app,1234);
+ const headers={cookie:'tuyan_session_1234=fixture'};
+ assert.equal((await app.request('http://localhost/knowledge/directory?directory=.&order=name')).status,401);
+ const response=await app.request('http://localhost/knowledge/directory?directory=.&order=modified&cursor=next&activationNonce=A',{headers});
+ assert.equal(response.status,200);assert.deepEqual(received,['.',{order:'modified',cursor:'next',activationNonce:'A'}]);
+ assert.equal((await app.request('http://localhost/knowledge/directory?directory=.&order=name&order=modified',{headers})).status,400);
+ assert.equal((await app.request('http://localhost/knowledge/directory?directory=.&order=name&root=outside',{headers})).status,400);
+});
+
+
+test('全局排序通过真实 HTTP 在服务重开与端口变化后保留，保存失败如实返回', async () => {
+  const { serve } = await import('@hono/node-server');
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'knowledge-global-sort-')));
+  const start = async (appData: string) => {
+    const options = { port: 0, sessionToken: 'fixture' };
+    const app = createKnowledgeRouter(new KnowledgeLibrary(appData), options, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { available: false });
+    const server = await new Promise<ReturnType<typeof serve>>(resolve => {
+      const instance = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, info => { options.port = info.port; resolve(instance); });
+    });
+    const url = `http://127.0.0.1:${options.port}/knowledge/sort-preference`;
+    const headers = { 'x-tuyan-session': 'fixture', 'content-type': 'application/json', origin: `http://127.0.0.1:${options.port}` };
+    return { url, request: (method = 'GET', input?: unknown) => fetch(url, { method, headers, ...(input === undefined ? {} : { body: JSON.stringify(input) }) }), close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
+  };
+  const first = await start(path.join(temp, 'app'));
+  let second: Awaited<ReturnType<typeof start>> | undefined, failed: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    assert.equal((await fetch(first.url)).status, 401);
+    assert.deepEqual(await (await first.request()).json(), { order: 'name' });
+    assert.equal((await first.request('PUT', { order: ['modified'] })).status, 400);
+    assert.equal((await first.request('PUT', { order: 'modified', libraryId: 'forbidden' })).status, 400);
+    assert.deepEqual(await (await first.request('PUT', { order: 'modified' })).json(), { order: 'modified' });
+    // 新服务、同 appData、不同端口：没有浏览器 origin 存储参与。
+    second = await start(path.join(temp, 'app'));
+    assert.notEqual(second.url, first.url);
+    await first.close();
+    assert.deepEqual(await (await second.request()).json(), { order: 'modified' });
+    await fs.mkdir(path.join(temp, 'failed', 'knowledge-sort-preference.json'), { recursive: true });
+    failed = await start(path.join(temp, 'failed'));
+    const response = await failed.request('PUT', { order: 'modified' });
+    assert.equal(response.status, 500); assert.equal((await response.json()).code, 'CONFIG_INVALID');
+    assert.deepEqual(await fs.readdir(path.join(temp, 'app')), ['knowledge-sort-preference.json']);
+  } finally {
+    // 关闭只结束本测试创建的 HTTP 监听，不清理文件。
+    if (!second) await first.close();
+    await second?.close(); await failed?.close();
+  }
+});
+
+test('附件HTTP从当前知识页预览到明确确认，新建副本并关联，拒绝无会话与额外参数', async () => {
+  const { KnowledgeAttachmentService } = await import('../../../packages/core/src/knowledge-attachments.js');
+  const { KnowledgeReaderStore } = await import('../../../packages/core/src/knowledge-reader-store.js');
+  const { KnowledgePageEditor } = await import('../../../packages/core/src/knowledge-page-editor.js');
+  const temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'attachment-http-'))), root=path.join(temp,'vault'), project=path.join(temp,'project'), appData=path.join(temp,'app');
+  await fs.mkdir(path.join(root,'notes/assets'),{recursive:true});await fs.mkdir(project);await fs.writeFile(path.join(project,'资料.txt'),'HTTP资料');await fs.writeFile(path.join(root,'notes/页.md'),'# 页\n');
+  const library=new KnowledgeLibrary(appData);await library.register({root,allowedDirectories:['notes'],enabled:true,readonly:true});
+  const reader=new KnowledgeReaderStore(library,appData), editor=new KnowledgePageEditor(library,reader,appData,'/usr/bin/python3');
+  const attachments=new KnowledgeAttachmentService(library,reader,editor,async()=>({path:project}),'/usr/bin/python3',appData);
+  const app=createKnowledgeRouter(library,{port:1234,sessionToken:'fixture'},undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,reader,editor,undefined,undefined,attachments);withLocalHttp(app,1234);
+  const headers={cookie:'tuyan_session_1234=fixture','content-type':'application/json'};const post=(action:string,input:unknown)=>app.request(`http://localhost/knowledge/attachments/${action}`,{method:'POST',headers,body:JSON.stringify(input)});
+  assert.equal((await app.request('http://localhost/knowledge/attachments/browse',{method:'POST',body:'{}'})).status,401);
+  assert.equal((await post('browse?extra=true',{})).status,400);
+  assert.equal((await post('browse',{projectId:'p',sourceDirectory:'.',directory:'notes/assets'})).status,200);
+  const doc=await reader.snapshot('notes/页.md');const response=await post('preview',{projectId:'p',sourcePath:'资料.txt',directory:'notes/assets',pagePath:'notes/页.md',expectedPageSha256:doc.document.sha256,expectedDocumentId:doc.state.documentId,expectedLibraryId:doc.state.libraryId});assert.equal(response.status,200);const preview=await response.json();
+  assert.equal((await post('confirm',{previewId:preview.previewId,expectedPreviewHash:preview.previewHash,confirmed:false})).status,409);
+  assert.equal(await fs.readFile(path.join(root,'notes/页.md'),'utf8'),'# 页\n');
+  const result=await post('confirm',{previewId:preview.previewId,expectedPreviewHash:preview.previewHash,confirmed:true});assert.equal(result.status,200);assert.equal((await result.json()).status,'saved');
+  assert.equal(await fs.readFile(path.join(root,'notes/assets/资料.txt'),'utf8'),'HTTP资料');assert.equal(await fs.readFile(path.join(root,'notes/页.md'),'utf8'),preview.content);
+});
+
+test('附件下载HTTP真实PDF与Docx从项目复制关联到渲染链接，再同源读回匹配字节',async()=>{
+ const {KnowledgeAttachmentService}=await import('../../../packages/core/src/knowledge-attachments.js');const {KnowledgeReaderStore}=await import('../../../packages/core/src/knowledge-reader-store.js');const {KnowledgePageEditor}=await import('../../../packages/core/src/knowledge-page-editor.js');const {renderKnowledgeMarkdown}=await import('../../../web/src/lib/knowledge-renderer.js');const {parseHTML}=await import('linkedom');const {default:JSZip}=await import('jszip');
+ const temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'attachment-download-'))),root=path.join(temp,'vault'),project=path.join(temp,'project'),appData=path.join(temp,'app');await fs.mkdir(path.join(root,'notes/assets'),{recursive:true});await fs.mkdir(project);await fs.writeFile(path.join(root,'notes/页.md'),'# 知识页\n');
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'];let pdf='%PDF-1.4\n';const offsets=[0];for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${objects[i]}\nendobj\n`;}const xref=Buffer.byteLength(pdf);pdf+=`xref\n0 4\n0000000000 65535 f \n${offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+ const zip=new JSZip();zip.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');zip.file('_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');zip.file('word/document.xml','<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Fixture document</w:t></w:r></w:p></w:body></w:document>');
+ const files:[string,Buffer,string][]=[['报告.pdf',Buffer.from(pdf),'application/pdf'],['说明.docx',await zip.generateAsync({type:'nodebuffer'}),'application/vnd.openxmlformats-officedocument.wordprocessingml.document']];
+ const library=new KnowledgeLibrary(appData);await library.register({root,allowedDirectories:['notes'],enabled:true,readonly:true});const reader=new KnowledgeReaderStore(library,appData),editor=new KnowledgePageEditor(library,reader,appData,'/usr/bin/python3'),attachments=new KnowledgeAttachmentService(library,reader,editor,async()=>({path:project}),'/usr/bin/python3',appData);const app=createKnowledgeRouter(library,{port:1234,sessionToken:'fixture'},undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,reader,editor,undefined,undefined,attachments);withLocalHttp(app,1234);const headers={cookie:'tuyan_session_1234=fixture'};
+ for(const [name,bytes,mime]of files){await fs.writeFile(path.join(project,name),bytes);const before=await reader.snapshot('notes/页.md');const preview=await attachments.preview({projectId:'p',sourcePath:name,directory:'notes/assets',pagePath:before.document.path,expectedPageSha256:before.document.sha256,expectedDocumentId:before.state.documentId,expectedLibraryId:before.state.libraryId});assert.equal((await attachments.confirm({previewId:preview.previewId,expectedPreviewHash:preview.previewHash,confirmed:true})).status,'saved');const after=await reader.snapshot('notes/页.md');const rendered=renderKnowledgeMarkdown(after.document.content,after.document.path,after.scopeKey);const dom=parseHTML(rendered.html);const link=[...dom.document.querySelectorAll('a')].find(a=>a.textContent===name)!;assert.ok(link.hasAttribute('download'));assert.equal(link.hasAttribute('data-knowledge-path'),false);const url=link.getAttribute('href')!.replace('/api/knowledge/','/knowledge/');const res=await app.request('http://localhost'+url,{headers});assert.equal(res.status,200);assert.equal(res.headers.get('content-type'),mime);assert.match(res.headers.get('content-disposition')!,/^attachment;/);assert.match(res.headers.get('content-disposition')!,/filename\*=UTF-8/);assert.equal(res.headers.get('x-content-type-options'),'nosniff');assert.deepEqual(Buffer.from(await res.arrayBuffer()),bytes);assert.equal((await app.request('http://localhost'+url)).status,401);assert.equal((await app.request('http://localhost'+url,{headers:{...headers,origin:'https://evil.example'}})).status,403);}
+ const snapshot=await reader.snapshot('notes/页.md');const get=(rel:string,scope=snapshot.scopeKey)=>app.request(`http://localhost/knowledge/attachments/download?path=${encodeURIComponent(rel)}&scope=${scope}`,{headers});assert.equal((await get('../outside.pdf')).status,400);assert.equal((await get('notes/页.md')).status,403);assert.equal((await get('notes/assets/报告.pdf','wrong-scope')).status,403);await fs.symlink('报告.pdf',path.join(root,'notes/assets/link.pdf'));assert.equal((await get('notes/assets/link.pdf')).status,403);await fs.link(path.join(root,'notes/assets/报告.pdf'),path.join(root,'notes/assets/hard.pdf'));assert.equal((await get('notes/assets/hard.pdf')).status,403);await library.remove();assert.equal((await get('notes/assets/说明.docx')).status,403);
+});
+
+// 已有来源 status 承载类型核对，不新增写入入口。
+test('来源维护状态返回类型候选及当前运行镜像差异', async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'capture-maintenance-route-')));
+  const captureTypes = { state: 'needs_review', reason: '说明书需同步', sourceSha256: { 'scripts/obsidian_capture/types.yml': 'a'.repeat(64) }, runtimeSha256: {}, runtimeDifferences: ['scripts/obsidian_capture/types.yml'], codeVersion: 'known', issues: ['运行包保持旧版本'], rendererSha256: 'b'.repeat(64) };
+  const maintenance = { status: async () => ({ configured: true, root: '/fixture/source', reason: '已连接' }), captureTypes: async () => captureTypes } as unknown as import('../../../packages/core/src/echo-maintenance-source.js').EchoMaintenanceSource;
+  const app = createKnowledgeRouter(new KnowledgeLibrary(temp), { port: 1234, sessionToken: 'fixture' }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, maintenance);
+  withLocalHttp(app, 1234);
+  const response = await app.request('http://localhost/knowledge/maintenance-source/status', { headers: { cookie: 'tuyan_session_1234=fixture' } });
+  assert.equal(response.status, 200); assert.deepEqual((await response.json()).captureTypes, captureTypes);
 });

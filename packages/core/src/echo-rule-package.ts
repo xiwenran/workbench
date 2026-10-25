@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { EchoWorkflowResources } from "./echo-workflow-resources.js";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,12 +23,14 @@ export interface EchoRuleStatus { enabled: boolean; sourcePath: string; snapshot
 export interface EchoRuleSourceCheck { sourcePath: string; sha256: string; bytes: number; changed: boolean; snapshotSha256: string | null }
 export interface EchoRuleSynchronization { consistent: boolean; codexSha256: string; claudeSha256: string; commonKernelSha256: string }
 export class EchoRulePackageError extends Error {}
+const BUNDLED_SOURCE = "echo-workflow:portable-v1/config/AGENTS.md";
+type RuleSource = { root: string; sourcePath: string; bundled: boolean; identity: string };
 const MAX_BYTES = 256 * 1024;
 const PREFIX = "工作台运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表工作台能力；项目 AGENTS 仍由引擎原生读取。\n\n";
 const CODEX_RULES_PREFIX = "以下为固定版本的完整 Echo Codex 规则，包括通用核与 Codex 端机制层。工作台使用独立内置引擎与会话目录；项目 AGENTS 仍由引擎原生读取。\n\n";
 const CODEX_RULES_ENVIRONMENT = `\n\n# 工作台执行环境说明（适配版本 2）
 
-以上规则条文完整保留，执行时依据当前引擎实际公布的工具与已加载 Skill。命令、文件操作、任务内子代理使用本会话真实工具；Codex 桌面 UI、独立桌面任务及跨端桥工具只有在本会话实际提供时才可调用。缺失工具或依赖时明确说明，不虚构调用、不把任务内子代理冒充独立桌面任务。
+发行镜像保留通用规则并记录来源与适配；身份、偏好、知识正文与本机路径以当前使用者明确授权的项目和库为准。发行规则中的维护者路径仅作来源说明，只有用户显式连接源项目后才适用。执行时依据当前引擎实际公布的工具与已加载 Skill。命令、文件操作、任务内子代理使用本会话真实工具；Codex 桌面 UI、独立桌面任务及跨端桥工具只有在本会话实际提供时才可调用。缺失工具或依赖时明确说明，不虚构调用、不把任务内子代理冒充独立桌面任务。
 
 需要现行事项时先按 Echo read-current 入口取得当前索引，再定点读明确事项。工作流程先读取实际 Skill 及其必要引用；技能发现或规则加载不代表依赖可用、流程完成或 Hook 覆盖。
 
@@ -62,14 +65,17 @@ function metadata(pack: EchoRulePackage): EchoRulePackageMetadata {
 /** 固定 Echo 来源仅显式读取；运行指令始终来自已验证的不可变版本包。 */
 export class EchoRulePackageManager {
   readonly sourcePath: string;
-  #root: string; #packages: string; #settings: string;
+  #root: string; #packages: string; #settings: string; #sourceHistory: string;
+  #legacySourcePath: string;
   #queue: Promise<unknown> = Promise.resolve();
   #initializationError: Error | null = null;
-  constructor(appDataDir: string, home = os.homedir()) {
-    this.#root = path.join(home, "Echo");
-    this.sourcePath = path.join(this.#root, "config", "AGENTS.md");
+  constructor(appDataDir: string, home = os.homedir(), private readonly resources?: EchoWorkflowResources, private readonly configuredRoot?: () => Promise<string | null>) {
+    this.#legacySourcePath = path.join(home, "Echo", "config", "AGENTS.md");
+    this.#root = resources?.root ?? path.join(home, "Echo");
+    this.sourcePath = resources ? BUNDLED_SOURCE : path.join(this.#root, "config", "AGENTS.md");
     this.#packages = path.join(appDataDir, "echo-rule-packages");
     this.#settings = path.join(appDataDir, "echo-rule-settings.json");
+    this.#sourceHistory = path.join(appDataDir, "echo-rule-source-history.json");
   }
   async #state(): Promise<RuleSettings> {
     let value: unknown;
@@ -87,10 +93,58 @@ export class EchoRulePackageManager {
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.#queue.then(operation); this.#queue = result.catch(() => {}); return result;
   }
-  async #readSourceBytes(name: "AGENTS.md" | "CLAUDE.md" = "AGENTS.md"): Promise<Buffer> {
-    const sourcePath = path.join(this.#root, "config", name);
+  async #source(): Promise<RuleSource> {
+    const configured = await this.configuredRoot?.() ?? null;
+    const bundled = configured === null && Boolean(this.resources);
+    const root = configured ?? this.#root;
+    if (!path.isAbsolute(root) || path.resolve(root) !== root) fail("Echo 来源必须是规范绝对路径");
     try {
-      const root = await fs.realpath(this.#root); const real = await fs.realpath(sourcePath);
+      if (await fs.realpath(root) !== root) fail("Echo 来源目录包含链接或已变化");
+      const stat = await fs.stat(root);
+      if (!stat.isDirectory()) fail("Echo 来源必须是项目目录");
+      return { root, sourcePath: bundled ? BUNDLED_SOURCE : path.join(root, "config", "AGENTS.md"), bundled, identity: `${stat.dev}:${stat.ino}` };
+    } catch (error) { if (error instanceof EchoRulePackageError) throw error; fail("无法读取固定 Echo 来源，请检查目录与访问权限"); }
+  }
+  async #assertSource(source: RuleSource) {
+    const live = await this.#source();
+    if (live.root !== source.root || live.identity !== source.identity || live.bundled !== source.bundled) fail("Echo 来源连接或目录身份已变化，请重新读取");
+  }
+  async #history(): Promise<string[]> {
+    try {
+      const file = await fs.open(this.#sourceHistory, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const stat = await file.stat(); if (!stat.isFile() || stat.size > MAX_BYTES) fail("Echo 来源记录损坏");
+        const value: unknown = JSON.parse(await file.readFile("utf8"));
+        if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !path.isAbsolute(item) || path.resolve(item) !== item || !item.endsWith(`${path.sep}config${path.sep}AGENTS.md`))) fail("Echo 来源记录损坏");
+        return value;
+      } finally { await file.close(); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; if (error instanceof EchoRulePackageError) throw error; fail("Echo 来源记录损坏"); }
+  }
+  async #rememberSource(source: RuleSource) {
+    if (source.bundled || source.sourcePath === this.#legacySourcePath) return;
+    const history = await this.#history(); if (history.includes(source.sourcePath)) return;
+    const temp = `${this.#sourceHistory}.${randomUUID()}.tmp`;
+    await fs.mkdir(path.dirname(temp), { recursive: true });
+    await fs.writeFile(temp, JSON.stringify([...history, source.sourcePath]), { flag: "wx", mode: 0o600 });
+    await fs.rename(temp, this.#sourceHistory);
+  }
+  async #validProvenance(pack: EchoRulePackage): Promise<boolean> {
+    if (pack.sourcePath === BUNDLED_SOURCE || pack.sourcePath === this.#legacySourcePath) return true;
+    if ((await this.#history()).includes(pack.sourcePath)) return true;
+    // 仅迁移旧发行镜像的已核验正文；旧安装路径只作记录，永不沿该路径读取。
+    if (this.resources && typeof pack.sourcePath === "string" && path.isAbsolute(pack.sourcePath) && path.normalize(pack.sourcePath) === pack.sourcePath && pack.sourcePath.endsWith(`${path.sep}echo${path.sep}workflow-sources${path.sep}config${path.sep}AGENTS.md`)) {
+      return sha(await this.resources.read("config/AGENTS.md")) === pack.sha256;
+    }
+    return false;
+  }
+  async #readSourceBytes(source: RuleSource, name: "AGENTS.md" | "CLAUDE.md" = "AGENTS.md"): Promise<Buffer> {
+    if (source.bundled) {
+      try { return await this.resources!.read(`config/${name}`); }
+      catch (cause) { fail(cause instanceof Error ? cause.message : "发行规则来源不可用"); }
+    }
+    const sourcePath = path.join(source.root, "config", name);
+    try {
+      const root = await fs.realpath(source.root); const real = await fs.realpath(sourcePath);
       if (real !== path.join(root, "config", name)) fail("Echo 来源路径越过固定目录边界");
       const file = await fs.open(sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
@@ -111,7 +165,8 @@ export class EchoRulePackageManager {
       let raw: string;
       try { const stat = await file.stat(); if (!stat.isFile() || stat.size > MAX_BYTES * 8) fail("Echo 版本包损坏"); raw = await file.readFile("utf8"); } finally { await file.close(); }
       const pack = JSON.parse(raw) as EchoRulePackage;
-      if (pack.adapterVersion !== 1 || pack.scope !== "common-kernel" || pack.sourcePath !== this.sourcePath || pack.sha256 !== hash || typeof pack.content !== "string" || typeof pack.readAt !== "string") fail("Echo 版本包损坏");
+      // 来源记录仅用于核对来历，运行正文始终从应用私有不可变版本包按 SHA 核验。
+      if (pack.adapterVersion !== 1 || pack.scope !== "common-kernel" || !await this.#validProvenance(pack) || pack.sha256 !== hash || typeof pack.content !== "string" || typeof pack.readAt !== "string") fail("Echo 版本包损坏");
       const bytes = Buffer.from(pack.content);
       const expected = sections(pack.content);
       if (bytes.length > MAX_BYTES || sha(bytes) !== hash || pack.bytes !== bytes.length || JSON.stringify(pack.sections) !== JSON.stringify(expected) || pack.commonKernel !== bytes.subarray(expected.commonKernel.startByte, expected.commonKernel.endByte).toString("utf8")) fail("Echo 版本包校验失败");
@@ -119,26 +174,30 @@ export class EchoRulePackageManager {
     } catch (error) { if (error instanceof EchoRulePackageError) throw error; fail("Echo 版本包缺失或损坏，请显式重新读取来源"); }
   }
   async status(): Promise<EchoRuleStatus> {
-    let enabled = false;
+    let enabled = false; const sourcePath = this.sourcePath;
     try {
       if (this.#initializationError) throw this.#initializationError;
       const state = await this.#state();
       enabled = state.enabled;
-      return { enabled: state.enabled, sourcePath: this.sourcePath, scope: state.ruleScope ?? "common-kernel", snapshot: state.snapshotSha256 ? metadata(await this.readPackage(state.snapshotSha256)) : null };
+      return { enabled: state.enabled, sourcePath, scope: state.ruleScope ?? "common-kernel", snapshot: state.snapshotSha256 ? metadata(await this.readPackage(state.snapshotSha256)) : null };
     } catch (error) {
-      return { enabled, sourcePath: this.sourcePath, snapshot: null, error: (error as Error).message };
+      return { enabled, sourcePath, snapshot: null, error: (error as Error).message };
     }
   }
   readSource(scope: EchoRuleScope = "common-kernel"): Promise<EchoRuleStatus> { return this.#serialize(() => this.#prepareSource(scope)); }
   async #prepareSource(scope: EchoRuleScope, enable = false): Promise<EchoRuleStatus> {
     if (scope !== "common-kernel" && scope !== "codex-rules") fail("Echo 加载范围无效");
-    const bytes = await this.#readSourceBytes(); const content = bytes.toString("utf8");
+    const source = await this.#source();
+    const bytes = await this.#readSourceBytes(source); const content = bytes.toString("utf8");
     if (!Buffer.from(content).equals(bytes)) fail("Echo 来源不是有效 UTF-8 文本");
     const boundaries = sections(content); const hash = sha(bytes);
-    const pack: EchoRulePackage = { adapterVersion: 1, scope: "common-kernel", sourcePath: this.sourcePath, sha256: hash, bytes: bytes.length, readAt: new Date().toISOString(), sections: boundaries, content, commonKernel: bytes.subarray(boundaries.commonKernel.startByte, boundaries.commonKernel.endByte).toString("utf8") };
+    const pack: EchoRulePackage = { adapterVersion: 1, scope: "common-kernel", sourcePath: source.sourcePath, sha256: hash, bytes: bytes.length, readAt: new Date().toISOString(), sections: boundaries, content, commonKernel: bytes.subarray(boundaries.commonKernel.startByte, boundaries.commonKernel.endByte).toString("utf8") };
+    await this.#assertSource(source);
+    await this.#rememberSource(source);
     await fs.mkdir(this.#packages, { recursive: true });
     try { await fs.writeFile(path.join(this.#packages, `${hash}.json`), JSON.stringify(pack), { flag: "wx", mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; await this.readPackage(hash); }
+    await this.#assertSource(source);
     const state = await this.#state(); await this.#writeState({ enabled: enable || state.enabled, snapshotSha256: hash, ...(scope === "codex-rules" ? { ruleScope: scope } : {}) }); return this.status();
   }
   ensureDefault(): Promise<EchoRuleStatus> { return this.#serialize(async () => {
@@ -157,11 +216,13 @@ export class EchoRulePackageManager {
     } catch (cause) { this.#initializationError = cause instanceof Error ? cause : new Error(String(cause)); throw this.#initializationError; }
   }); }
   async checkSource(): Promise<EchoRuleSourceCheck> {
-    const bytes = await this.#readSourceBytes(); const state = await this.#state(); const hash = sha(bytes);
-    return { sourcePath: this.sourcePath, sha256: hash, bytes: bytes.length, changed: hash !== state.snapshotSha256, snapshotSha256: state.snapshotSha256 };
+    const source = await this.#source();
+    const bytes = await this.#readSourceBytes(source); await this.#assertSource(source); const state = await this.#state(); const hash = sha(bytes);
+    return { sourcePath: source.sourcePath, sha256: hash, bytes: bytes.length, changed: hash !== state.snapshotSha256, snapshotSha256: state.snapshotSha256 };
   }
   async checkSynchronization(): Promise<EchoRuleSynchronization> {
-    const [codex, claude] = await Promise.all([this.#readSourceBytes(), this.#readSourceBytes("CLAUDE.md")]);
+    const source = await this.#source();
+    const [codex, claude] = await Promise.all([this.#readSourceBytes(source), this.#readSourceBytes(source, "CLAUDE.md")]);
     const kernel = (bytes: Buffer, second: string) => {
       const content = bytes.toString("utf8");
       if (!Buffer.from(content).equals(bytes)) fail("Echo 来源不是有效 UTF-8 文本");
@@ -178,14 +239,17 @@ export class EchoRulePackageManager {
     };
     const codexKernel = kernel(codex, "# 二、Codex 端机制层"), claudeKernel = kernel(claude, "# 二、Claude 端机制层");
     // 核对过程中任一来源变化都不返回一致结论。
-    const [afterCodex, afterClaude] = await Promise.all([this.#readSourceBytes(), this.#readSourceBytes("CLAUDE.md")]);
+    const [afterCodex, afterClaude] = await Promise.all([this.#readSourceBytes(source), this.#readSourceBytes(source, "CLAUDE.md")]);
     if (!afterCodex.equals(codex) || !afterClaude.equals(claude)) fail("双端规则核对期间来源变化");
+    await this.#assertSource(source);
     return { consistent: codexKernel.equals(claudeKernel), codexSha256: sha(codex), claudeSha256: sha(claude), commonKernelSha256: sha(codexKernel) };
   }
   async checkMatrix(targets?: { library: KnowledgeLibrary; reader: KnowledgeCurrentReader }) {
     try {
-      const matrix = await auditEchoMatrix(this.#root);
-      if (targets) matrix.targetCheck = await checkEchoKnowledgeTargets(matrix, targets.library, targets.reader, () => auditEchoMatrix(this.#root));
+      const source = await this.#source();
+      const matrix = await auditEchoMatrix(source.root);
+      if (targets) matrix.targetCheck = await checkEchoKnowledgeTargets(matrix, targets.library, targets.reader, () => auditEchoMatrix(source.root));
+      await this.#assertSource(source);
       return matrix;
     }
     catch (error) { fail(error instanceof Error ? error.message : "规则矩阵未核实"); }

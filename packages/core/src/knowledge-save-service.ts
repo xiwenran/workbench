@@ -78,7 +78,7 @@ export function knowledgeHasWikiLink(content: string, targetPath: string): boole
 export class KnowledgeSaveService {
   private previews = new Map<string, Binding>();
   private pendingPreviews = 0;
-  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now, private currentCapture?: KnowledgeCurrentCapture, private assertResources: () => Promise<void> = async () => {}) {}
+  constructor(private library: KnowledgeLibrary, private project: ProjectResolver, private now = Date.now, private currentCapture?: KnowledgeCurrentCapture, private assertResources: () => Promise<void> = async () => {}, private assertHostDraft: (input: KnowledgeSaveInput) => Promise<void> = async () => {}) {}
   private validateSectionTarget(value: Record<string, unknown>) {
     if (typeof value.targetPath !== "string" || value.targetPath.length > 500 || (value.captureType !== "pitfall" && value.captureType !== "standard")) return fail("请选择项目踩坑或内容规范的固定目标", "SECTION_TARGET_INVALID");
     if (value.captureType === "pitfall" ? !/^项目\/[^/\\]+\/踩坑记录\.md$/.test(value.targetPath) : value.targetPath !== "规范/内容系统总规范.md") return fail("此记录类型只能更新对应的固定知识页", "SECTION_TARGET_INVALID", 403);
@@ -95,6 +95,7 @@ export class KnowledgeSaveService {
     if (!connection.allowedDirectories.some(dir => dir === "." || target === dir || target.startsWith(dir + "/"))) return fail(`目标 ${target} 不在已授权目录内；本次不会读取或写入，请先在设置中明确授权对应目录`, "SECTION_TARGET_UNAUTHORIZED", 403);
   }
   private async source(input: KnowledgeSaveInput) {
+    await this.assertHostDraft(input);
     const project = await this.project(input.projectId);
     if (project.status === "missing" || !path.isAbsolute(project.path) || await fs.realpath(project.path) !== project.path) return fail("草稿项目不存在或包含符号链接", "SOURCE_FORBIDDEN", 403);
     const { item } = await getProjectContent(project.path, input.contentId);

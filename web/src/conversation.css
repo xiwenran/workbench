@@ -151,8 +151,6 @@
 .conversation__template-binding { display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 16px); margin: 4px 8px 0; padding: 4px 5px 4px 9px; border-radius: 7px; background: var(--t-accent-tint); color: var(--t-accent-text); font-size: 12px; }
 .conversation__template-binding span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation__template-binding button { border: 0; background: transparent; color: inherit; padding: 0 3px; font-size: 16px; line-height: 1; }
-.conversation__research-approval { display: flex; align-items: center; gap: 7px; margin: 4px 8px 0; color: var(--studio-text-secondary); font-size: 12px; cursor: pointer; }
-.conversation__research-approval input { accent-color: var(--t-accent); }
 .conversation__composer-footer small { color: var(--studio-text-muted); }
 .conversation__input-menu { position: relative; }
 .conversation__input-menu summary { cursor: pointer; padding: 7px 10px; color: var(--studio-accent); }

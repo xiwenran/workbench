@@ -2,11 +2,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { HostTaskFact } from "./execution-evidence-audit.js";
 import type { CodexTurn } from "./conversation-types.js";
 
 export type EchoAuditState = "passed" | "attention" | "unavailable";
 export interface EchoSyncAudit {
   threadId: string; turnId: string; checkedAt: string; state: EchoAuditState;
+  hostTasks?: HostTaskFact[];
   checks: { id: string; state: EchoAuditState; detail: string }[];
 }
 export interface EchoSyncSources { kernelConsistent: boolean; ruleSourceChanged: boolean; hookSourceChanged: boolean; matrix?: { targetCheck?: import("./echo-knowledge-target-check.js").EchoKnowledgeTargetCheck; state: "passed" | "attention"; checkedRules: number; issues: string[]; relationshipChecks?: { state: "passed" | "attention" }[]; routeConfig?: { state: "passed" | "attention"; mappings: number; targetVerification: "not_checked" }; engineeringChecks?: { state: "passed" | "attention" }[]; workflowChecks?: { state: "passed" | "attention" }[]; policyChecks?: { state: "passed" | "attention" }[]; registryConfig?: { missingPointers: number; unverifiedReferences: number; checks: { state: "passed" | "attention" }[] } } }
@@ -47,7 +49,8 @@ export class EchoSyncAuditService {
         const rows: unknown = JSON.parse(await handle.readFile("utf8"));
         if (!Array.isArray(rows) || rows.length > 64) throw new Error("同步审计记录结构无效");
         for (const row of rows) {
-          if (!row || Object.keys(row).sort().join(",") !== "checkedAt,checks,state,threadId,turnId" || typeof row.threadId !== "string" || row.threadId.length > 256 || typeof row.turnId !== "string" || row.turnId.length > 256 || typeof row.checkedAt !== "string" || !["passed", "attention", "unavailable"].includes(row.state) || !Array.isArray(row.checks) || row.checks.length > 9 || row.checks.some((check: any) => !check || Object.keys(check).sort().join(",") !== "detail,id,state" || typeof check.id !== "string" || check.id.length > 128 || typeof check.detail !== "string" || check.detail.length > 2000 || !["passed", "attention", "unavailable"].includes(check.state))) throw new Error("同步审计记录损坏");
+          if (!row || Object.keys(row).filter(key => key !== "hostTasks").sort().join(",") !== "checkedAt,checks,state,threadId,turnId" || typeof row.threadId !== "string" || row.threadId.length > 256 || typeof row.turnId !== "string" || row.turnId.length > 256 || typeof row.checkedAt !== "string" || !["passed", "attention", "unavailable"].includes(row.state) || !Array.isArray(row.checks) || row.checks.length > 10 || row.checks.some((check: any) => !check || Object.keys(check).sort().join(",") !== "detail,id,state" || typeof check.id !== "string" || check.id.length > 128 || typeof check.detail !== "string" || check.detail.length > 2000 || !["passed", "attention", "unavailable"].includes(check.state))) throw new Error("同步审计记录损坏");
+          if (row.hostTasks !== undefined && (!Array.isArray(row.hostTasks) || row.hostTasks.length > 20 || row.hostTasks.some((fact: HostTaskFact) => !fact || typeof fact.taskId !== "string" || typeof fact.parentThreadId !== "string" || typeof fact.parentTurnId !== "string" || !Array.isArray(fact.native) || fact.native.length > 32 || !Array.isArray(fact.missing) || !Array.isArray(fact.reportItemIds)))) throw new Error("宿主任务审计记录损坏");
           this.records.set(row.threadId, row);
         }
       } finally { await handle.close(); }
@@ -111,8 +114,10 @@ export class EchoSyncAuditService {
         const gitReported = /(?:GitHub|Git\b|推送|提交)[^\n]*(?:已|未|不涉及|无需|失败)/i.test(text);
         checks.push({ id: "write-closeout", state: wikiReported && gitReported ? "passed" : "attention", detail: wikiReported && gitReported ? "工具写入记录已报告 Obsidian 与 Git 状态" : "工具记录涉及规则或知识写入，回复需说明 Obsidian 与 Git 状态" });
       }
+      const hostTasks = (turn.items ?? []).filter(item => item.type === "hostTask").map(item => item.executionFact as HostTaskFact | undefined);
+      if (hostTasks.length) checks.push({ id: "host-execution", state: hostTasks.some(fact => !fact || fact.missing.length) ? "attention" : "passed", detail: `已关联 ${hostTasks.length} 项宿主任务的父子回合、合同输入、实际执行与原生回报；${hostTasks.filter(fact => !fact || fact.missing.length).length} 项存在缺失。执行终态与 AI 回复不代表业务结果已验收` });
       const state: EchoAuditState = checks.some(check => check.state === "attention") ? "attention" : checks.some(check => check.state === "unavailable") ? "unavailable" : "passed";
-      const result: EchoSyncAudit = { threadId, turnId: turn.id, state, checks, checkedAt: new Date().toISOString() };
+      const result: EchoSyncAudit = { threadId, turnId: turn.id, state, checks, checkedAt: new Date().toISOString(), ...(hostTasks.length ? { hostTasks: hostTasks.filter((fact): fact is HostTaskFact => !!fact) } : {}) };
       const next = new Map(this.records); next.delete(threadId); next.set(threadId, result);
       while (next.size > 64) next.delete(next.keys().next().value!);
       await this.safe(true);
@@ -120,7 +125,9 @@ export class EchoSyncAuditService {
       const existing = await fs.lstat(this.file).catch(error => { if (error.code === "ENOENT") return null; throw error; });
       if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error("同步审计目标包含重定向或硬链接");
       const temporary = `${this.file}.${randomUUID()}.tmp`;
-      const content = JSON.stringify([...next.values()], null, 2);
+      let content = JSON.stringify([...next.values()], null, 2);
+      while (Buffer.byteLength(content) > 1024 * 1024 && next.size > 1) { next.delete(next.keys().next().value!); content = JSON.stringify([...next.values()], null, 2); }
+      if (Buffer.byteLength(content) > 1024 * 1024) throw new Error("同步审计摘要超过存储上限，未保存");
       await fs.writeFile(temporary, content, { mode: 0o600, flag: "wx" });
       await fs.rename(temporary, this.file);
       await this.safe();

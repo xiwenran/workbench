@@ -33,7 +33,8 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
       bootstrap={{ projects: [project], settings: { projectRoot: "/project" } } as BootstrapState}
       workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}} />));
     assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
-    assert.equal((host.querySelector(".research-conversation .conversation__research-approval input") as HTMLInputElement).checked, false);
+    assert.equal(host.querySelector(".research-conversation .conversation__research-approval"), null);
+    assert.doesNotMatch(host.querySelector(".research-conversation")?.textContent ?? "", /允许本轮登记账号|本轮允许登记/);
     await act(async () => (host.querySelectorAll(".research-nav__items button")[1] as HTMLButtonElement).click());
     assert.equal(host.querySelector('textarea[aria-label="账号主页链接"]'), null);
     assert.equal(host.querySelectorAll(".research-conversation textarea").length, 1);

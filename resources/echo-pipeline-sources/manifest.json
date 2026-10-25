@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "origin": "Echo scripts/obsidian_pipeline/cli.py local dependency closure",
+  "entries": [
+    {
+      "path": "bridge.py",
+      "sha256": "787a919657697bc794ce0688c75336ad16248f6676837506315cd8cfcd2bba65",
+      "bytes": 17400
+    },
+    {
+      "path": "commands.json",
+      "sha256": "dfdf3328c26bd7bcecd3351bf3491d2278301aae70ade654ec18e96aa1a3c253",
+      "bytes": 17415
+    },
+    {
+      "path": "scripts/obsidian_pipeline/__init__.py",
+      "sha256": "cd2b58c9b0e81cd1ba9c8d3e41ca1e60e15f46547dcbb0a6fc2245594314e939",
+      "bytes": 1558
+    },
+    {
+      "path": "scripts/obsidian_pipeline/capture_guard.py",
+      "sha256": "8743ef0b5dcd0507c4d24f964e7c9f7223a6f6b7b09069926a54fc01d6fec114",
+      "bytes": 6325
+    },
+    {
+      "path": "scripts/obsidian_pipeline/card_render.py",
+      "sha256": "aed79b30235ff1ad50b832b97968bd1271c53ea324965a327382bd5e49fc2e87",
+      "bytes": 10168
+    },
+    {
+      "path": "scripts/obsidian_pipeline/channel_detect.py",
+      "sha256": "d8549b4e07de22548bc9713baa3bd5a7435508044a10653196b487c3e188205f",
+      "bytes": 9829
+    },
+    {
+      "path": "scripts/obsidian_pipeline/channel_tools.py",
+      "sha256": "7528d8df8556a9f5e5c4116a11f0ece8f96d68d4ddc9fe90c2a60bbbef5237ec",
+      "bytes": 19420
+    },
+    {
+      "path": "scripts/obsidian_pipeline/cli.py",
+      "sha256": "07f66177da361a0f46555e1850f17533e0140558dd678499aa6c355df2e1f673",
+      "bytes": 100499
+    },
+    {
+      "path": "scripts/obsidian_pipeline/content_draft.py",
+      "sha256": "d83189ec02c3d1add00abbcff51027e582d2779f26ead55a9bc30f31aa855c96",
+      "bytes": 11912
+    },
+    {
+      "path": "scripts/obsidian_pipeline/course_outline.py",
+      "sha256": "0d7a055ddcce6fe8d1d58912ac494dc3e937b8b2dcbf060b99111f8ac567bffa",
+      "bytes": 10800
+    },
+    {
+      "path": "scripts/obsidian_pipeline/dedupe.py",
+      "sha256": "ea74d3818d07495eae4729049aea39d080ccbd2f92380d42dd16eef2ec40b176",
+      "bytes": 17781
+    },
+    {
+      "path": "scripts/obsidian_pipeline/evidence_cases.py",
+      "sha256": "4183ec152e17d96d38ca540618dfa438324279ba0cb426120b2b305be11a7850",
+      "bytes": 6683
+    },
+    {
+      "path": "scripts/obsidian_pipeline/fetchers.py",
+      "sha256": "ab2bc3c156e670979555ac5ead9fdf764eea1fad0f51c3ab41365d8350aa2b81",
+      "bytes": 25391
+    },
+    {
+      "path": "scripts/obsidian_pipeline/markdown_templates.py",
+      "sha256": "1e003e67f20f3287d4068a0d5ebb9d725535ce0ef77d0a01fa8669ceecd16b44",
+      "bytes": 18479
+    },
+    {
+      "path": "scripts/obsidian_pipeline/mvp_recall.py",
+      "sha256": "bc25b587fa6899eb4a4abd9912eaaab83d99a12db12995fc8ac94a6c891739df",
+      "bytes": 10533
+    },
+    {
+      "path": "scripts/obsidian_pipeline/orchestrator.py",
+      "sha256": "9b4e5d6f9e20381c97cb6f1a5ab46c52743b4e3b45a79af1f4101355c9b4e513",
+      "bytes": 20865
+    },
+    {
+      "path": "scripts/obsidian_pipeline/publish_package.py",
+      "sha256": "fb83d249fb5f7c6fafa5dd010a3de2ff1d96991b989cfad01d53d951ea88d71d",
+      "bytes": 11164
+    },
+    {
+      "path": "scripts/obsidian_pipeline/publish_status_suggestion.py",
+      "sha256": "7de0467610ff64edc92f3574200e06d1b4e30cbd3ad0cc5a783b73e2668036dc",
+      "bytes": 5425
+    },
+    {
+      "path": "scripts/obsidian_pipeline/report_render.py",
+      "sha256": "cf85a15e12b0d0078e2693faa0e424aa815277df43d356eafddbf5a3a652c564",
+      "bytes": 20390
+    },
+    {
+      "path": "scripts/obsidian_pipeline/retrieve.py",
+      "sha256": "68171bb7d51903b1d14d4a16d98161b7fff961ff791b4825484eec425a86d8b6",
+      "bytes": 16720
+    },
+    {
+      "path": "scripts/obsidian_pipeline/sqlite_assessment.py",
+      "sha256": "f41243d25f86452e7d562fd78b63a5f4f20f7f2bae59424212a3b9742647ea2a",
+      "bytes": 10337
+    },
+    {
+      "path": "scripts/obsidian_pipeline/tool_audit.py",
+      "sha256": "8fa96320ebe56236966969f655e3049a9e5d07b50a9d895f1bb59e4edfeab1ea",
+      "bytes": 4341
+    },
+    {
+      "path": "scripts/obsidian_pipeline/topic_card_draft.py",
+      "sha256": "a4aae0f5e693c8eb31d716ce366cfdcbdd2759c2009debfca0745ac784573730",
+      "bytes": 6045
+    },
+    {
+      "path": "scripts/obsidian_pipeline/topic_flow.py",
+      "sha256": "007694472e111858cba962389fd23dc16134a78b4c21a96e646a33b611cd2cd6",
+      "bytes": 10721
+    },
+    {
+      "path": "scripts/obsidian_pipeline/topic_suggest.py",
+      "sha256": "114e3d843642bad19cf70ee9fdd28bfa51ee46e894d706b01dc1a2f13912c115",
+      "bytes": 8090
+    },
+    {
+      "path": "scripts/obsidian_pipeline/usage_artifacts.py",
+      "sha256": "afdb712b94edb71533d1c5b9a150f0aa6dc23398ddb61c6642cdbd5cf0238c8d",
+      "bytes": 5244
+    },
+    {
+      "path": "scripts/obsidian_relations/__init__.py",
+      "sha256": "89e96332c202e03cc793d0bf66260283be6f616045d81e5b529ebf4c41e2b263",
+      "bytes": 545
+    },
+    {
+      "path": "scripts/obsidian_relations/feishu_handoff.py",
+      "sha256": "a18448500fa0fd1d33267334cbfa279bdee635f50f8cd3cf8c15deaf59536b2c",
+      "bytes": 15821
+    },
+    {
+      "path": "scripts/obsidian_relations/index_update.py",
+      "sha256": "5c9ba73ff4d2a4a5c2eebd86d01865a0f88cdaa03991c61a7ddf59867312ea5f",
+      "bytes": 9269
+    },
+    {
+      "path": "scripts/obsidian_relations/published_chain.py",
+      "sha256": "83afdddb1cf8c306272957ab75d67dc5573d469065c1bc29fd46c37ce4db2584",
+      "bytes": 17215
+    },
+    {
+      "path": "scripts/obsidian_relations/weave.py",
+      "sha256": "a77e650d5fe3d6d49fac1aecf8c5aff98481cbf4b4aa062ca9de9e2eb6e40dc2",
+      "bytes": 20960
+    },
+    {
+      "path": "scripts/obsidian_router/__init__.py",
+      "sha256": "e8c22ceae1c63be39fc442101e78c3ae2899d5bcc64a7678460237d8db70ca46",
+      "bytes": 450
+    },
+    {
+      "path": "scripts/obsidian_router/intake_judge.py",
+      "sha256": "48363975ad8f8116032d5d1296e0c01db299c9fc4f8644ba46464436d062ad6c",
+      "bytes": 26826
+    },
+    {
+      "path": "scripts/obsidian_router/normalize.py",
+      "sha256": "1a2f26946a69f0a498a8df665ee1a575b7d32e107521d26c4a2a0ff449db583a",
+      "bytes": 7194
+    },
+    {
+      "path": "scripts/obsidian_router/route.py",
+      "sha256": "4e635c2b7b4d100a176ea42a34708291f218db6cebbfc93e40178476286bfed0",
+      "bytes": 9576
+    },
+    {
+      "path": "scripts/obsidian_router/schema.py",
+      "sha256": "0827965d9554ab21298823f4e4d9c6cc9423227d837d70f11cc63d720f61a44d",
+      "bytes": 8141
+    },
+    {
+      "path": "scripts/obsidian_router/validate.py",
+      "sha256": "ff5bd5a2a50c4309a96660c20757733680cd612d6de43199f2b758cde5ab5ba4",
+      "bytes": 4198
+    }
+  ]
+}

@@ -1,0 +1,861 @@
+{
+  "source-object": {
+    "channel": {
+      "flag": "--channel",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "url": {
+      "flag": "--url",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "file": {
+      "flag": "--file",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "intent": {
+      "flag": "--intent",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "title": {
+      "flag": "--title",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "author": {
+      "flag": "--author",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "published_at": {
+      "flag": "--published-at",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "language": {
+      "flag": "--language",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "fetch_state": {
+      "flag": "--fetch-state",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "raw_level": {
+      "flag": "--raw-level",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "value_hypothesis": {
+      "flag": "--value-hypothesis",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "user_instruction": {
+      "flag": "--user-instruction",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "route": {
+    "source_object": {
+      "flag": "--source-object",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "draft": {
+    "source_object": {
+      "flag": "--source-object",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "router_result": {
+      "flag": "--router-result",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "handoff": {
+    "source_object": {
+      "flag": "--source-object",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "router_result": {
+      "flag": "--router-result",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "obsidian_file": {
+      "flag": "--obsidian-file",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "dedupe": {
+    "source_object": {
+      "flag": "--source-object",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "topic": {
+      "flag": "--topic",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "fixture": {
+      "flag": "--fixture",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "tool-audit": {
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "failures_out": {
+      "flag": "--failures-out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "sqlite-assess": {
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "retrieve": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "layer": {
+      "flag": "--layer",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "asset_shape": {
+      "flag": "--asset-shape",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "status": {
+      "flag": "--status",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "topic-flow": {
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "status": {
+      "flag": "--status",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_items": {
+      "flag": "--max-items",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "topic": {
+      "flag": "--topic",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "new_status": {
+      "flag": "--new-status",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "evidence-cases": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_cases": {
+      "flag": "--max-cases",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "topic-suggest": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_suggestions": {
+      "flag": "--max-suggestions",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_sources": {
+      "flag": "--max-sources",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "content-draft": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_sources": {
+      "flag": "--max-sources",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "topic-card-draft": {
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "topic": {
+      "flag": "--topic",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_sources": {
+      "flag": "--max-sources",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "course-outline": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_items": {
+      "flag": "--max-items",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "card-render": {
+    "content_file": {
+      "flag": "--content-file",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "title": {
+      "flag": "--title",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "body": {
+      "flag": "--body",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "tags": {
+      "flag": "--tags",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    }
+  },
+  "usage-artifacts": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_cases": {
+      "flag": "--max-cases",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_course_items": {
+      "flag": "--max-course-items",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_sources": {
+      "flag": "--max-sources",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "publish-package": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_sources": {
+      "flag": "--max-sources",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "publish-status-suggest": {
+    "package": {
+      "flag": "--package",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "platform": {
+      "flag": "--platform",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "title": {
+      "flag": "--title",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "url": {
+      "flag": "--url",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "published_at": {
+      "flag": "--published-at",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "campaign_id": {
+      "flag": "--campaign-id",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "review_what_worked": {
+      "flag": "--review-what-worked",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "review_what_failed": {
+      "flag": "--review-what-failed",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "review_next_iteration": {
+      "flag": "--review-next-iteration",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "publish-backfill": {
+    "package": {
+      "flag": "--package",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "title": {
+      "flag": "--title",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "platform": {
+      "flag": "--platform",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "url": {
+      "flag": "--url",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "published_at": {
+      "flag": "--published-at",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "campaign_id": {
+      "flag": "--campaign-id",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "source_materials": {
+      "flag": "--source-material",
+      "required": false,
+      "choices": null,
+      "kind": "array"
+    },
+    "review_what_worked": {
+      "flag": "--review-what-worked",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "review_what_failed": {
+      "flag": "--review-what-failed",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "review_next_iteration": {
+      "flag": "--review-next-iteration",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "mvp-recall": {
+    "query": {
+      "flag": "--query",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "max_sources": {
+      "flag": "--max-sources",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "max_candidates": {
+      "flag": "--max-candidates",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "min_raw_facts": {
+      "flag": "--min-raw-facts",
+      "required": false,
+      "choices": null,
+      "kind": "integer"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    }
+  },
+  "intake": {
+    "input": {
+      "flag": "--input",
+      "required": true,
+      "choices": null,
+      "kind": "string"
+    },
+    "intent": {
+      "flag": "--intent",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "manual_content": {
+      "flag": "--manual-content",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "vault": {
+      "flag": "--vault",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "verbose": {
+      "flag": "--verbose",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    },
+    "judgment": {
+      "flag": "--judgment",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "json_out": {
+      "flag": "--json-out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    },
+    "apply": {
+      "flag": "--apply",
+      "required": false,
+      "choices": null,
+      "kind": "boolean"
+    },
+    "out": {
+      "flag": "--out",
+      "required": false,
+      "choices": null,
+      "kind": "string"
+    }
+  },
+  "apply": {}
+}

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
+import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
 import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
 import {prepareVideoRuntime} from './prepare-video-runtime.mjs';
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
@@ -88,6 +89,14 @@ await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/source.json")
 // 仅随应用发布静态适配器；本机 Echo 私有来源由用户在设置中显式导入。
 const echoResourceRoot = path.join(resourceRoot, "echo");
 await fs.mkdir(echoResourceRoot, { recursive: true });
+// 固定发行镜像与真实 SHA 清单；构建不读取维护者家目录。
+const { EchoWorkflowResources } = await tsImport(path.join(root, "packages/core/src/echo-workflow-resources.ts"), import.meta.url);
+const workflowSource = path.join(root, "resources/echo-workflow-sources");
+await new EchoWorkflowResources(workflowSource).verify();
+const workflowDestination = path.join(echoResourceRoot, "workflow-sources");
+await copyRuntimeDirectory(workflowSource, workflowDestination);
+await new EchoWorkflowResources(workflowDestination).verify();
+await prepareEchoPipelineResources({ source: path.join(root, "resources/echo-pipeline-sources"), destination: path.join(echoResourceRoot, "pipeline-sources"), modulePath: path.join(root, "packages/core/src/echo-content-pipeline.ts") });
 await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
 if (codexPlatform === 'darwin') {
   await copyEchoHookSources(path.join(root, 'resources/echo-hook-sources'), path.join(echoResourceRoot, 'hook-sources'), ECHO_WORKFLOW_HOOK_SOURCES);
