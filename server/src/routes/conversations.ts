@@ -13,7 +13,8 @@ import type { SourceCodexImportInput } from "../../../packages/core/src/conversa
 export function createConversationsRouter(
   service: ConversationService,
   workbench: WorkbenchService,
-  options: { port: number; sessionToken?: string; auxWorkers?: AuxWorkerService }
+  options: { port: number; sessionToken?: string },
+  auxWorkers?: AuxWorkerService
 ) {
   const app = new Hono();
 
@@ -21,7 +22,7 @@ export function createConversationsRouter(
   app.use("/conversations/*", localSessionGuard(options));
   app.use("/conversations/*", bodyLimit({ maxSize: 2 * 1024 * 1024 }));
 
-  const aux = () => { if (!options.auxWorkers) throw new Error("辅助执行器服务尚未连接"); return options.auxWorkers; };
+  const aux = () => { if (!auxWorkers) throw new Error("辅助执行器服务尚未连接"); return auxWorkers; };
   app.get("/conversations/aux-workers/status", async c => {
     try { return c.json(await aux().status()); } catch (error) { return c.json({ error: String(error) }, 400); }
   });

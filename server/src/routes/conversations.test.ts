@@ -422,7 +422,7 @@ test("辅助执行沿现有HTTP鉴权，仅从本人来源准备准确预览并�
   const service = {read:async()=>({thread:{cwd:"/project"},link:{cwd:"/project",projectId:"project"},turns:[]})} as unknown as ConversationService;
   const aux = {status:async()=>[],userRequest:async(_thread:string,turn:string)=>turn==="turn"?source:null,prepare:async(...args:unknown[])=>{calls.push(args);return {runId:"fixture"};}};
   const workbench = {getProject:async()=>({id:"project",path:"/project"})} as unknown as WorkbenchService;
-  const app = createConversationsRouter(service,workbench,{port:3722,sessionToken:"fixture-token",auxWorkers:aux as never});withLocalHttp(app,3722);
+  const app = createConversationsRouter(service,workbench,{port:3722,sessionToken:"fixture-token"},aux as never);withLocalHttp(app,3722);
   const headers={"X-Tuyan-Session":"fixture-token","Content-Type":"application/json"};
   const url="http://localhost:3722/conversations/thread/aux-workers/prepare";
   assert.equal((await app.request(url,{method:"POST",body:"{}"})).status,401);

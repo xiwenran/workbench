@@ -449,7 +449,8 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route('/', createVideosRouter(videos, authorization));
   api.route("/", createSystemRouter(svc, authorization));
   api.route("/", createTextToolsRouter(svc));
-  api.route("/", createConversationsRouter(conversations, svc, { ...authorization, auxWorkers }));
+  // 监听后会回填真实端口，路由保留同一授权对象；服务依赖独立注入。
+  api.route("/", createConversationsRouter(conversations, svc, authorization, auxWorkers));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { available: !!bundledEcho, version: bundledEcho?.version ?? null, capabilities: bundledEcho?.capabilities ?? [], ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, knowledgeInitializer, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance, knowledgeAttachments, pipelineReview, knowledgeRelations, knowledgeRadar));
   api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));

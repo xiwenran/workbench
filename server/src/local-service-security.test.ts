@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { get } from "node:http";
 import test from "node:test";
 import { startLocalService } from "./local-service.js";
@@ -55,4 +56,19 @@ test("雷达请求大小限制只作用于雷达，中文长草稿可持久化�
     const tooLarge = await fetch(service.origin + "/api/research/accounts", { method: "POST", headers, body: JSON.stringify({ text: draft }) });
     assert.equal(tooLarge.status, 413);
   } finally { await service.stop(); }
+});
+
+
+test("动态端口真实会话 Cookie 可访问会话设置，错误 Cookie 与跨源仍拒绝", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-session-port-"));
+  const webRoot = path.join(root, "web"); await fs.mkdir(webRoot); await fs.writeFile(path.join(webRoot, "index.html"), "<h1>会话端口回归</h1>");
+  const service = await startLocalService({ applicationRoot: root, webRoot, appDataDir: path.join(root, "app"), projectsRoot: path.join(root, "projects"), port: 0 });
+  try {
+    const headers = { Cookie: `tuyan_session_${service.port}=${service.sessionToken}`, Origin: service.origin };
+    for (const endpoint of ["/api/bootstrap", "/api/conversations/preferences", "/api/conversations/client-state"]) {
+      assert.equal((await fetch(service.origin + endpoint, { headers })).status, 200, endpoint);
+    }
+    assert.equal((await fetch(service.origin + "/api/conversations/preferences", { headers: { ...headers, Cookie: `tuyan_session_0=${service.sessionToken}` } })).status, 401);
+    assert.equal((await fetch(service.origin + "/api/conversations/preferences", { headers: { ...headers, Origin: "https://external.example" } })).status, 403);
+  } finally { await service.stop(); await fs.rm(root, { recursive: true, force: true }); }
 });
