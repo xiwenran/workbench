@@ -131,14 +131,21 @@ for index, action in enumerate(actions):
         paper_source=Image.new('RGBA',cropped.size,'white')
         paper_source.alpha_composite(cropped)
         paper_source.convert('RGB').save(source_path)
-    metadata = stroke_assets.build_illustration(name, source_path, int(action['w']), int(action['h']), parts=action['parts'], seconds=end - start)
+    drawing_speed = action.get('drawingSpeed', 1.)
+    if isinstance(drawing_speed, bool) or not isinstance(drawing_speed, (int, float)) or not math.isfinite(drawing_speed) or not .25 <= drawing_speed <= 4:
+        raise ValueError('Drawing speed must be within 0.25..4')
+    playback_rate = action.get('drawingPlaybackRate', 1.)
+    if isinstance(playback_rate, bool) or not isinstance(playback_rate, (int, float)) or not math.isfinite(playback_rate) or not 1 <= playback_rate <= 4:
+        raise ValueError('Drawing playback rate must be within 1..4')
+    drawing_window = (end - start) * playback_rate
+    metadata = stroke_assets.build_illustration(name, source_path, int(action['w']), int(action['h']), parts=action['parts'], seconds=drawing_window, drawing={'speed': drawing_speed})
     if metadata['engine'] != 'draw-v2':
         raise ValueError('Expected real draw-v2 strokes')
-    if metadata['drawability']['minimum_seconds'] > end - start:
+    if metadata['drawability']['minimum_seconds'] > drawing_window:
         raise ValueError('Drawing window is too short for the measured stroke complexity')
     if metadata.get('time_compression', 1) > 1.001:
         raise ValueError('Illustration cannot be compressed to fit the narration window')
-    action = dict(action, start=start, end=start + metadata['seconds'], x=action['x'] + (action['w'] - metadata['width']) / 2,
+    action = dict(action, drawingSpeed=drawing_speed, drawingPlaybackRate=playback_rate, start=start, end=start + metadata['seconds'] / playback_rate, x=action['x'] + (action['w'] - metadata['width']) / 2,
                   y=action['y'] + (action['h'] - metadata['height']) / 2)
     original = stroke_assets.prepare_artwork(source_path, int(action['w']), int(action['h']))['pixels']
     prepared.append((action, metadata, illustration_layers.load(assets, name), Image.fromarray(original)))
@@ -236,4 +243,4 @@ except BaseException:
     encoder.terminate()
     encoder.wait()
     raise
-(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'timeCompression': m.get('time_compression', 1)} for a, m, _, _ in prepared]}, indent=2))
+(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'drawingSpeed': a['drawingSpeed'], 'drawingPlaybackRate': a['drawingPlaybackRate'], 'sourceDrawingSeconds': m['seconds'], 'renderedDrawingSeconds': a['end'] - a['start'], 'timeCompression': m.get('time_compression', 1)} for a, m, _, _ in prepared]}, indent=2))
