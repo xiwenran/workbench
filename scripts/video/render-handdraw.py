@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -26,6 +27,29 @@ base = manifest.parent
 width, height, fps = p['width'], p['height'], p['fps']
 font = base / p['captionFont'] if p.get('captionFont') else RESOURCE / 'vendor/video/stickman/assets/fonts/NotoSans.ttf'
 caption_font = ImageFont.truetype(str(font), round(width / 30))
+labels = p.get('labels', [])
+if not isinstance(labels, list) or len(labels) > 100:
+    raise ValueError('Handdraw supports at most 100 text labels')
+prepared_labels = []
+for label in labels:
+    if not isinstance(label, dict):
+        raise ValueError('Invalid handdraw text label')
+    if any(not isinstance(label.get(k), (int, float)) or isinstance(label[k], bool) or not math.isfinite(label[k]) for k in ('start', 'end', 'x', 'y', 'size')):
+        raise ValueError('Invalid handdraw label timing or position')
+    text = label.get('text')
+    if not isinstance(text, str) or not text.strip() or len(text) > 80 or any(ord(c) < 32 for c in text) or not isinstance(label.get('color'), str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', label['color']):
+        raise ValueError('Handdraw labels require bounded single-line plain text and hex color')
+    if not 0 <= label['start'] < label['end'] or not 12 <= label['size'] <= 96:
+        raise ValueError('Invalid handdraw label timing or size')
+    if label['start'] >= duration:
+        continue
+    if label['end'] > duration + .001:
+        raise ValueError('Preview must include complete handdraw labels')
+    label_font = ImageFont.truetype(str(font), round(label['size']))
+    bounds = ImageDraw.Draw(Image.new('RGB', (1, 1))).textbbox((label['x'], label['y']), text, font=label_font, anchor='lt')
+    if bounds[0] < 0 or bounds[1] < 0 or bounds[2] > width or bounds[3] > height * .82:
+        raise ValueError('Handdraw label exceeds the canvas or subtitle boundary')
+    prepared_labels.append((label, label_font))
 assets = output / 'draw-assets'
 stroke_assets.configure_assets(assets, str(font), 0, fps)
 os.environ['HANDDRAW_ASSET_CACHE'] = str(assets / 'hanzi-cache')
@@ -44,6 +68,8 @@ for index, action in enumerate(actions):
         if start >= duration:
             continue
         raise ValueError('Drawing action must fit the preview; preview should include complete drawing actions')
+    if scene_end > duration + .001:
+        raise ValueError('Preview must include the complete handdraw scene')
     if action.get('title'):
         title = str(action['title'])
         if len(title) > 20:
@@ -161,6 +187,9 @@ def frame(t):
             exit_alpha = min(1., (1 - progress) / .06)
             tool.putalpha(Image.fromarray((alpha * fade[:, None] * exit_alpha).astype('uint8')))
             image.alpha_composite(tool)
+    for label, label_font in prepared_labels:
+        if label['start'] <= t < label['end']:
+            ImageDraw.Draw(image).text((label['x'], label['y']), label['text'], font=label_font, fill=label['color'], anchor='lt')
     cue = next((c for c in p['captions'] if c['start'] <= t < c['end']), None)
     if cue:
         draw = ImageDraw.Draw(image)
