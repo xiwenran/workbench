@@ -1,5 +1,7 @@
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
+  credentialMigrationStatus?(): Promise<{ pending: Array<{ id: string; label: string }> }>;
+  migrateCredentials?(): Promise<{ cancelled: boolean; migrated: string[]; skipped: string[]; failed: Array<{ label: string; error: string }> }>;
   confirmCollaboration?(threadId: string, input: import("@core/conversation-types.js").CollaborationConfirmInput): Promise<import("@core/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }>;
   readonly platform?: string;
   selectDirectory(): Promise<string | null>;

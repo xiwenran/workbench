@@ -5,6 +5,15 @@ import path from 'node:path';
 import { AiProviderService, AiProviderError } from './ai-provider-service.js';
 import { CodexConversationClient } from './codex-conversation-client.js';
 class Client extends CodexConversationClient { restarts=0; override async restart(){this.restarts++;} }
+test('首次状态和准备不读取 DeepSeek 密钥，显式验证解密失败可恢复',async()=>{
+ const {ProviderStorageError}=await import('./provider-storage-error.js');
+ const dir=await fs.mkdtemp(path.resolve('.tmp/ai-provider-lazy-'));let reads=0,requests=0,denied=true;
+ const service=new AiProviderService({appDataDir:dir,client:new Client(),busy:()=>false,vault:{has:async()=>true,write:async()=>{},read:async()=>{reads++;if(denied)throw new ProviderStorageError('STORAGE_DECRYPT_FAILED');return 'synthetic-key';}},fetch:async()=>{requests++;return Response.json({data:[{id:'deepseek-flash'}]});}});
+ await service.prepare();for(let i=0;i<2;i++)assert.equal((await service.status()).providers[1]!.state,'unconfigured');
+ assert.equal(reads,0);assert.equal(requests,0);
+ await assert.rejects(service.test(),/无法解密/);assert.equal((await service.status()).providers[1]!.errorCode,'STORAGE_DECRYPT_FAILED');assert.equal(reads,1);assert.equal(requests,0);
+ denied=false;await service.execution(undefined,'deepseek');assert.equal(reads,2);assert.equal(requests,1);assert.equal((await service.status()).providers[1]!.state,'ready');
+});
 test('DeepSeek保存未验证、鉴权测试、忙时拒绝与非敏感持久化',async()=>{
  const dir=await fs.mkdtemp(path.resolve('.tmp/ai-provider-test-'));const client=new Client();let key:string|null=null,busy=false,valid=true;
  const service=new AiProviderService({appDataDir:dir,client,busy:()=>busy,vault:{read:async()=>key,has:async()=>!!key,write:async value=>{key=value;}},fetch:async(input,init)=>{assert.equal(input,'https://api.deepseek.com/models');assert.equal(new Headers(init?.headers).get('Authorization'),['Bearer',key].join(' '));return Response.json(valid?{data:[{id:'deepseek-flash'}]}:{error:'private error'},{status:valid?200:401});}});

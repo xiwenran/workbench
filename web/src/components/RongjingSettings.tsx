@@ -81,7 +81,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
           <SettingsActions><button type="button" className="ghost-button" disabled={busy || !connectionJSON.trim()} onClick={() => void saveConnectionJSON()}>解析并保存连接配置</button></SettingsActions>
         </SettingsFold>
         <SettingsRow label="API Key"><input type="password" aria-label="API Key" autoComplete="new-password" value={key} disabled={busy || !settings.capabilities.secretStorage} placeholder={settings.ai.apiKeyConfigured ? "已保存密钥，输入可替换" : "输入 API Key"} onChange={event => setKey(event.target.value)} /></SettingsRow>
-        <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；不勾选则只在本次运行中使用。" checked={remember} disabled={busy} onChange={setRemember} />
+        <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后由系统加密保存，首次使用可能需要系统授权；不勾选则只在本次运行中使用。" checked={remember} disabled={busy} onChange={setRemember} />
         <SettingsActions>
           <button type="button" className="primary-button" disabled={busy || !settings.capabilities.secretStorage || !key.trim()} onClick={() => void save(key.trim())}>保存密钥</button>
           <button type="button" className="ghost-button sc__danger" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => void save(null)}>清除密钥</button>

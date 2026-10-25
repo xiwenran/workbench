@@ -1,6 +1,8 @@
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage } from "electron";
 import { storageError } from '../../../packages/core/src/provider-storage-error.js';
-import { IntegrationSecretStore, LocalProviderSecretStore, ProviderSecretStore } from './provider-secret-store.js';
+import { IntegrationSecretStore, UnifiedProviderSecretStore } from './provider-secret-store.js';
+import { applyDesktopProfile, desktopServiceEnvironment, prepareDesktopProfile } from './desktop-profile.js';
+import { CredentialMigration } from './credential-migration.js';
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -28,7 +30,6 @@ const snapshotConsent = new SnapshotConsent();
 const collaborationConsent = new DesktopCollaborationConsent();
 let snapshotRevision = 0;
 
-app.setName("工作台");
 async function prepareProtectionCheck(appPath: string, resourcesPath: string, argument: string | undefined, protectedPackage: boolean): Promise<string | undefined> {
   if (!argument) return undefined;
   if (!protectedPackage) throw new Error("隔离检查仅适用于保护候选包");
@@ -52,10 +53,11 @@ async function prepareProtectionCheck(appPath: string, resourcesPath: string, ar
 }
 const protectedPackage = app.isPackaged && app.getAppPath().endsWith(".asar");
 const checkRoot = await prepareProtectionCheck(app.getAppPath(), process.resourcesPath, process.argv.find((value) => value.startsWith("--protection-check-root=")), protectedPackage);
-if (checkRoot) {
-  app.setPath("userData", path.join(checkRoot, "userData"));
-  app.setPath("sessionData", path.join(checkRoot, "userData"));
-}
+const desktopProfile = await prepareDesktopProfile({ isPackaged: app.isPackaged,
+  buildInfo: app.isPackaged ? JSON.parse(await fs.readFile(path.join(app.getAppPath(), 'build-info.json'), 'utf8')) : undefined,
+  home: os.homedir(), systemAppData: app.getPath('appData'), documents: app.getPath('documents'),
+  platform: process.platform, protectionCheckRoot: checkRoot });
+applyDesktopProfile(app, desktopProfile);
 function errorPage(message: string): void {
   origin = undefined;
   nonce = "";
@@ -189,11 +191,34 @@ ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender
 async function start(): Promise<void> {
   const resourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
-  const appData = checkRoot ? path.join(checkRoot, "appData") : process.platform === "darwin" ? path.join(os.homedir(), ".config", "content-workbench") : path.join(app.getPath("appData"), "content-workbench");
-  const providerVault = new LocalProviderSecretStore(appData, new ProviderSecretStore(appData, safeStorage));
-  const workbuddyVault = new LocalProviderSecretStore(appData, new ProviderSecretStore(appData, safeStorage, "workbuddySession"), "workbuddySession");
-  const integrationVault = new IntegrationSecretStore(appData, safeStorage, true);
-  window = new BrowserWindow({ title: "工作台", width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
+  const appData = desktopProfile.appData;
+  const providerVault = new UnifiedProviderSecretStore(appData, safeStorage);
+  const workbuddyVault = new UnifiedProviderSecretStore(appData, safeStorage, 'workbuddySession');
+  const integrationVault = new IntegrationSecretStore(appData, safeStorage);
+  const migration = new CredentialMigration([
+    { id: 'deepseek', label: 'DeepSeek', status: () => providerVault.migrationStatus(), migrate: () => providerVault.migrateLegacy() },
+    { id: 'workbuddySession', label: 'WorkBuddy', status: () => workbuddyVault.migrationStatus(), migrate: () => workbuddyVault.migrateLegacy() },
+    ...Object.entries({ aiApiKey: '融景图片服务', feishuAppSecret: '知发飞书应用', feishuAppToken: '知发飞书表格', xiaohongshuAppToken: '知发小红书表格', douyinAppToken: '知发抖音表格', aiWritingApiKey: '知发写作服务', yixiaoerApiKey: '知发发布服务', productMcpToken: '商品资料连接', productBaiduAccessToken: '商品网盘上传', productFeishuAppSecret: '商品飞书应用' })
+      .map(([id, label]) => ({ id, label, status: () => integrationVault.migrationStatus(id), migrate: () => integrationVault.migrateLegacy(id) })),
+  ]);
+  ipcMain.handle('tuyan:credential-migration-status', async (event, ...args: unknown[]) => {
+    assertSender(event);
+    if (args.length) throw new Error('凭据状态查询不接收参数。');
+    try { return await migration.status(); } catch (error) { throw new Error(storageError(error).message); }
+  });
+  ipcMain.handle('tuyan:migrate-credentials', async (event, ...args: unknown[]) => {
+    assertSender(event);
+    if (args.length) throw new Error('凭据迁移不接收外部目标。');
+    try { return await migration.confirm(async summary => {
+      assertSender(event);
+      const result = await dialog.showMessageBox(window!, { type: 'question', title: '升级登录信息保护',
+        message: '将以下旧登录信息改为系统加密保存？',
+        detail: `${summary.pending.map(item => item.label).join('、')}\n\n系统可能要求一次授权。成功后核对新记录，旧文件保留，不自动删除。迁移不访问云端，也不上传凭据。`,
+        buttons: ['确认迁移', '取消'], defaultId: 1, cancelId: 1 });
+      assertSender(event); return result.response === 0;
+    }); } catch (error) { throw new Error(storageError(error).message); }
+  });
+  window = new BrowserWindow({ title: desktopProfile.name, width: 1360, height: 900, minWidth: 1000, minHeight: 680, show: false,
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 15 } } : {}),
     icon: path.join(webRoot, "branding/app-icon.png"),
     webPreferences: { preload: path.join(dist, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, partition: "tuyan-workbench" },
@@ -221,12 +246,12 @@ async function start(): Promise<void> {
   window.on("closed", () => { window = undefined; app.quit(); });
   startupTimer = setTimeout(() => { errorPage("本地服务启动超时。"); void (service && !serviceExited && stopService(service)); }, 30000);
   service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "工作台本地服务", stdio: "pipe", env: {
-    ...process.env, CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
+    ...desktopServiceEnvironment(desktopProfile, process.env), CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
     CONTENT_WORKBENCH_COLLABORATION_PUBLIC_KEY: collaborationConsent.publicKey,
     CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
-    CONTENT_WORKBENCH_CODEX_HOME: path.join(appData, "codex"),
-    CONTENT_WORKBENCH_PROJECTS_ROOT: checkRoot ? path.join(checkRoot, "projects") : path.join(app.getPath("documents"), "内容工作台"),
+    CONTENT_WORKBENCH_CODEX_HOME: desktopProfile.codexHome,
+    CONTENT_WORKBENCH_PROJECTS_ROOT: desktopProfile.projectsRoot,
     CONTENT_WORKBENCH_WORKSPACE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_WEB_ROOT: webRoot,
   } });

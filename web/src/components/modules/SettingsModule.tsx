@@ -1,4 +1,5 @@
 import { AuxWorkerConnectionPanel } from "../AuxWorkerConnectionPanel.js";
+import { CredentialMigrationNotice } from '../CredentialMigrationNotice.js';
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
@@ -195,6 +196,7 @@ export function SettingsModule(props: {
         </div>
 
         <div className="studio-settings-main__body">
+          <CredentialMigrationNotice />
           {navSection === "project" ? (
             <ProjectSelector
               bootstrap={props.bootstrap}

@@ -1,5 +1,5 @@
 import { workbuddyModels } from './workbuddy-models.js';
-import { ProviderStorageError } from './provider-storage-error.js';
+import { ProviderStorageError, storageError } from './provider-storage-error.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createServer, type Server } from 'node:http';
@@ -46,21 +46,35 @@ async function upstreamFailure(response:Response){
 export class WorkBuddyService extends EventEmitter {
   #session?:Value;#loaded?:Promise<void>;#server?:Server;#starting?:Promise<string>;#origin?:string;#localKey=randomBytes(32).toString('hex');
   #login?:AbortController;#loginId?:string;#loginRegion?:WorkBuddyRegion;#error='';#disposed=false;#refreshing?:Promise<void>;#finishing?:Promise<void>;
-  #catalogAttempted=false;#modelRefresh?:Promise<void>;
+  #sessionLoading?:Promise<void>;#sessionFailure?:ProviderStorageError;#verified=false;#region?:WorkBuddyRegion;#modelRefresh?:Promise<void>;
   #models:CodexModelOption[]=[];#preference={model:'',effort:'none'};#active=new Set<AbortController>();#owners?:Promise<Record<string,string>>;#ownershipMutation:Promise<unknown>=Promise.resolve();
   readonly catalogPath:string;readonly statePath:string;
   constructor(readonly options:{appDataDir:string;vault?:ProviderKeyVault;fetch?:typeof fetch;busy:()=>boolean;restart:()=>Promise<void>;pollMs?:number;loginTimeoutMs?:number}) {
     super();this.catalogPath=path.join(options.appDataDir,'workbuddy-model-catalog.json');this.statePath=path.join(options.appDataDir,'workbuddy-preferences.json');
   }
   async #load(){return this.#loaded??=(async()=>{
-    const raw=await this.options.vault?.read();
-    if(raw){try{const session=JSON.parse(raw);if(!Object.hasOwn(endpoints,session.region)||!session.auth?.accessToken||!session.account?.uid)throw new Error('invalid');this.#session=session;}catch{throw new WorkBuddyError('WorkBuddy 登录信息无法读取，请重新连接。',500);}}
-    try{const state=JSON.parse(await fs.readFile(this.statePath,'utf8'));if(!Array.isArray(state.models)||!state.models.every((m:Value)=>typeof m?.model==='string'&&/^[a-zA-Z0-9._:-]{1,160}$/.test(m.model)&&Array.isArray(m.supportedReasoningEfforts)))throw new Error('invalid');this.#models=state.models;this.#preference=state.models.length?this.#validate(state.preference):{model:'',effort:'none'};if(state.catalogVersion!==2)this.#models=[];}
+    try{const state=JSON.parse(await fs.readFile(this.statePath,'utf8'));if(!Array.isArray(state.models)||!state.models.every((m:Value)=>typeof m?.model==='string'&&/^[a-zA-Z0-9._:-]{1,160}$/.test(m.model)&&Array.isArray(m.supportedReasoningEfforts)))throw new Error('invalid');this.#models=state.models;this.#preference=state.models.length?this.#validate(state.preference):{model:'',effort:'none'};if(state.catalogVersion!==2)this.#models=[];if(state.region==='domestic'||state.region==='international')this.#region=state.region;}
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw new WorkBuddyError('WorkBuddy 模型设置无法读取。',500);}
   })().catch(error=>{this.#loaded=undefined;throw error;});}
+  async #loadSession(){
+    await this.#load();if(this.#session)return;
+    return this.#sessionLoading??=(async()=>{
+      let raw:string|null|undefined;
+      try{raw=await this.options.vault?.read();this.#sessionFailure=undefined;}
+      catch(error){this.#sessionFailure=storageError(error);throw this.#sessionFailure;}
+      if(raw){try{const session=JSON.parse(raw);if(!Object.hasOwn(endpoints,session.region)||!session.auth?.accessToken||!session.account?.uid)throw new Error('invalid');this.#session=session;this.#region=session.region;}
+        catch{this.#sessionFailure=new ProviderStorageError('STORAGE_INVALID_DATA');throw this.#sessionFailure;}}
+    })().finally(()=>{this.#sessionLoading=undefined;});
+  }
   #idle(){if(this.#modelRefresh)throw new WorkBuddyError('模型列表正在刷新，请稍后重试。',409);if(this.options.busy()||this.#active.size)throw new WorkBuddyError('请先结束正在执行或排队的任务。',409);}
   #notify(){this.emit('change');}
-  async status():Promise<AiProviderStatus>{try{await this.#load();}catch(error){return {id:'workbuddy' as const,label:'WorkBuddy' as const,state:'unavailable' as const,configured:false,models:[],preference:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(error instanceof ProviderStorageError?{error:error.message,errorCode:error.code}:{error:'WorkBuddy 登录或模型设置无法读取，请检查后重试。'})};}if(this.#session&&!this.#login&&!this.#catalogAttempted){this.#catalogAttempted=true;try{await this.refreshModels();}catch{this.#error='WorkBuddy 模型列表刷新失败，请检查网络后点击刷新模型列表。';}}return {id:'workbuddy' as const,label:'WorkBuddy' as const,state:!this.options.vault?'unavailable' as const:this.#login?'logging-in' as const:this.#error?'error' as const:this.#session&&this.#models.length?'ready' as const:'unconfigured' as const,configured:!!this.#session,region:this.#session?.region??this.#loginRegion??'domestic',models:this.#session?structuredClone(this.#models):[],preference:this.#session&&this.#preference.model?{provider:'workbuddy' as const,...this.#preference}:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(this.#error?{error:this.#error}:{})};}
+  async status():Promise<AiProviderStatus>{
+    let configured=false,failure=this.#sessionFailure;
+    try{await this.#load();configured=await this.options.vault?.has()??false;}
+    catch(error){return {id:'workbuddy',label:'WorkBuddy',state:'unavailable',configured:false,models:[],preference:null,quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(error instanceof ProviderStorageError?{error:error.message,errorCode:error.code}:{error:'WorkBuddy 登录或模型设置无法读取，请检查后重试。'})};}
+    const region=this.#session?.region??this.#loginRegion??this.#region;
+    return {id:'workbuddy',label:'WorkBuddy',state:!this.options.vault||failure?'unavailable':this.#login?'logging-in':this.#error?'error':configured&&this.#verified&&this.#models.length?'ready':'unconfigured',configured,...(region?{region}:{}),models:configured?structuredClone(this.#models):[],preference:configured&&this.#preference.model?{provider:'workbuddy',...this.#preference}:null,quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(failure?{error:failure.message,errorCode:failure.code}:this.#error?{error:this.#error}:{})};
+  }
   async #json(region:WorkBuddyRegion,method:string,route:string,headers:Record<string,string>={},body?:Value,signal?:AbortSignal){
     const response=await(this.options.fetch??fetch)(endpoints[region]+route,{method,headers:{...clientIdentity[region],'Content-Type':'application/json',...headers},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
     if(!response.ok)throw new WorkBuddyError(response.status===401?'WorkBuddy 登录已失效，请重新连接。':response.status===429?'WorkBuddy 请求过于频繁，请稍后重试。':'WorkBuddy 服务请求失败，请检查网络和账号。',response.status===401?401:502);
@@ -71,7 +85,7 @@ export class WorkBuddyService extends EventEmitter {
     return unwrap(value);
   }
   async login(input:unknown){
-    await this.#load();this.#idle();
+    await this.#loadSession();this.#idle();
     const options = typeof input === 'string' ? { region: input, remember: true } : input as { region?: unknown; remember?: unknown } | null;
     const region = options?.region, remember = options?.remember ?? true;
     if(region!=='domestic'&&region!=='international')throw new WorkBuddyError('请选择国内版或国际版。');
@@ -116,30 +130,30 @@ export class WorkBuddyService extends EventEmitter {
     finally{if(this.#login===controller){this.#login=undefined;this.#loginId=undefined;this.#notify();}}
   }
   async cancel(){this.#login?.abort();await this.#finishing;this.#login=undefined;this.#loginId=undefined;this.#notify();}
-  async disconnect(){await this.#load();this.#idle();await this.cancel();await this.options.vault?.write(null);this.#session=undefined;this.#models=[];this.#preference={model:'',effort:'none'};this.#error='';await this.#save();await this.options.restart();this.#notify();}
+  async disconnect(){await this.#load();this.#idle();await this.cancel();await this.options.vault?.write(null);this.#session=undefined;this.#sessionFailure=undefined;this.#verified=false;this.#models=[];this.#preference={model:'',effort:'none'};this.#error='';await this.#save();await this.options.restart();this.#notify();}
   #headers(refresh=false):Record<string,string>{const s=this.#session;if(!s)throw new WorkBuddyError('请先连接 WorkBuddy。',409);return {'X-User-Id':String(s.account.uid),...(refresh?{'X-Refresh-Token':String(s.auth.refreshToken??'')}:{Authorization:`Bearer ${s.auth.accessToken}`}),...(s.account.enterpriseId?{'X-Enterprise-Id':String(s.account.enterpriseId),'X-Tenant-Id':String(s.account.enterpriseId)}:{}),...(s.auth.domain?{'X-Domain':String(s.auth.domain)}:{})};}
   async #refresh(){if(this.#refreshing)return this.#refreshing;return this.#refreshing=(async()=>{const s=this.#session;if(!s?.auth.refreshToken)throw new WorkBuddyError('WorkBuddy 登录已过期，请重新连接。',401);const token=await this.#json(s.region,'POST','/v2/plugin/auth/token/refresh',{...this.#headers(true),'X-Auth-Refresh-Source':'plugin'},{});if(!token.accessToken)throw new WorkBuddyError('WorkBuddy 登录刷新失败，请重新连接。',401);const session={...s,auth:{...s.auth,...token}};await this.options.vault!.write(JSON.stringify(session));this.#session=session;})().finally(()=>{this.#refreshing=undefined;});}
-  async #authenticated(){await this.#load();if(!this.#session)throw new WorkBuddyError('请先连接 WorkBuddy。',409);const expires=Number(this.#session.auth.expiresAt);if(expires&&expires<Date.now()+60000)await this.#refresh();}
-  async refreshModels(){return this.#modelRefresh??=(this.#fetchModels()).finally(()=>{this.#modelRefresh=undefined;});}
+  async #authenticated(){await this.#loadSession();if(!this.#session)throw new WorkBuddyError('请先连接 WorkBuddy。',409);const expires=Number(this.#session.auth.expiresAt);if(expires&&expires<Date.now()+60000)await this.#refresh();}
+  async refreshModels(){return this.#modelRefresh??=(this.#fetchModels()).catch(error=>{this.#verified=false;if(!(error instanceof ProviderStorageError))this.#error=error instanceof WorkBuddyError?error.message:'WorkBuddy 模型列表刷新失败，请检查网络后点击刷新模型列表。';this.#notify();throw error;}).finally(()=>{this.#modelRefresh=undefined;});}
   async #fetchModels(){await this.#authenticated();const s=this.#session!;
     const value=await this.#json(s.region,'GET','/v3/config?repos=',{...this.#headers(),...clientIdentity[s.region as WorkBuddyRegion],'Accept':'application/json','X-Product':'SaaS'});
     if(!Array.isArray(value.models))throw new WorkBuddyError('WorkBuddy 模型列表暂不可用。',502);
     const nextModels=workbuddyModels(value.models);
     if(!nextModels.length)throw new WorkBuddyError('此账号没有返回可用聊天模型。',502);
-    this.#models=nextModels;this.#catalogAttempted=true;
+    this.#models=nextModels;
     if(!this.#models.length)throw new WorkBuddyError('此账号没有返回可用模型。',502);
     if(!this.#models.some(m=>m.model===this.#preference.model))this.#preference={model:this.#models[0]!.model,effort:'none'};
-    await this.#save();this.#error='';this.#notify();
+    await this.#save();this.#verified=true;this.#error='';this.#notify();
   }
   #validate(value:{model?:unknown;effort?:unknown}){if(typeof value?.model!=='string'||!this.#models.some(m=>m.model===value.model)||value.effort!=='none')throw new WorkBuddyError('请选择账号返回的 WorkBuddy 模型。');return {model:value.model,effort:'none'};}
   async preference(value:{model:string;effort:string}){await this.#load();this.#idle();this.#preference=this.#validate(value);await this.#save();this.#notify();}
-  async #save(){await fs.mkdir(this.options.appDataDir,{recursive:true});for(const [file,value] of [[this.statePath,{catalogVersion:2,models:this.#models,preference:this.#preference}],[this.catalogPath,{models:this.#models.map((m,index)=>({...catalog.models[0],slug:m.model,display_name:m.displayName,description:'WorkBuddy 账号模型',base_instructions:'You are a helpful assistant. Follow the user instructions and use available tools when needed.',model_messages:undefined,default_reasoning_level:'none',supported_reasoning_levels:[{effort:'none',description:'由服务决定'}],input_modalities:['text'],context_window:32768,max_context_window:32768,auto_compact_token_limit:24576,supports_reasoning_summaries:false,support_verbosity:false,include_skills_usage_instructions:false,web_search_tool_type:'text',supports_search_tool:false,prefer_websockets:false,use_responses_lite:false,priority:index}))}]] as const){const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temp,file);}}
+  async #save(){await fs.mkdir(this.options.appDataDir,{recursive:true});for(const [file,value] of [[this.statePath,{catalogVersion:2,region:this.#session?.region??this.#region,models:this.#models,preference:this.#preference}],[this.catalogPath,{models:this.#models.map((m,index)=>({...catalog.models[0],slug:m.model,display_name:m.displayName,description:'WorkBuddy 账号模型',base_instructions:'You are a helpful assistant. Follow the user instructions and use available tools when needed.',model_messages:undefined,default_reasoning_level:'none',supported_reasoning_levels:[{effort:'none',description:'由服务决定'}],input_modalities:['text'],context_window:32768,max_context_window:32768,auto_compact_token_limit:24576,supports_reasoning_summaries:false,support_verbosity:false,include_skills_usage_instructions:false,web_search_tool_type:'text',supports_search_tool:false,prefer_websockets:false,use_responses_lite:false,priority:index}))}]] as const){const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temp,file);}}
   async identity(){await this.#authenticated();if(this.#login)throw new WorkBuddyError('请先完成或取消 WorkBuddy 登录。',409);const s=this.#session!;return createHash('sha256').update(JSON.stringify([s.region,s.account.uid,s.account.enterpriseId??''])).digest('hex');}
   async #threadOwners(){return this.#owners??=(async()=>{try{const data=JSON.parse(await fs.readFile(path.join(this.options.appDataDir,'workbuddy-thread-owners.json'),'utf8'));if(!data||Array.isArray(data)||typeof data!=='object'||Object.values(data).some(v=>typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v)))throw new Error('invalid');return data as Record<string,string>;}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return Object.create(null) as Record<string,string>;throw new WorkBuddyError('WorkBuddy 会话归属记录无法读取。',500);}})();}
   async assertThread(id:string){const identity=await this.identity(),owners=await this.#threadOwners();if(!Object.hasOwn(owners,id)||owners[id]!==identity)throw new WorkBuddyError('该会话属于其他 WorkBuddy 账号或归属无法确认，请切换原账号或新建聊天。',409);}
   recordThread(id:string,identity:string){const action=this.#ownershipMutation.then(async()=>{if(identity!==await this.identity())throw new WorkBuddyError('WorkBuddy 账号已切换，请重新新建聊天。',409);const owners=await this.#threadOwners();if(Object.hasOwn(owners,id)&&owners[id]!==identity)throw new WorkBuddyError('WorkBuddy 会话归属不一致。',409);Object.defineProperty(owners,id,{value:identity,writable:true,enumerable:true,configurable:true});const file=path.join(this.options.appDataDir,'workbuddy-thread-owners.json'),temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(owners),{flag:'wx',mode:0o600});await fs.rename(temp,file);});this.#ownershipMutation=action.catch(()=>undefined);return action;}
-  async execution(override?:{model:string;effort:string}){if(this.#login)throw new WorkBuddyError('请先完成或取消 WorkBuddy 登录。',409);await this.#authenticated();if(!this.#models.length)await this.refreshModels();return {provider:'workbuddy' as const,...this.#validate(override??this.#preference)};}
-  async launch(){await this.#authenticated();if(!this.#models.length)await this.refreshModels();await this.#save();return {id:'workbuddy',baseUrl:await this.start(),apiKey:this.#localKey,catalogPath:this.catalogPath};}
+  async execution(override?:{model:string;effort:string}){if(this.#login)throw new WorkBuddyError('请先完成或取消 WorkBuddy 登录。',409);await this.#authenticated();if(!this.#verified||!this.#models.length)await this.refreshModels();return {provider:'workbuddy' as const,...this.#validate(override??this.#preference)};}
+  async launch(){await this.#authenticated();if(!this.#verified||!this.#models.length)await this.refreshModels();await this.#save();return {id:'workbuddy',baseUrl:await this.start(),apiKey:this.#localKey,catalogPath:this.catalogPath};}
   async config(){const runtime=await this.launch();return {model_catalog_json:runtime.catalogPath,model_providers:{workbuddy:{name:'WorkBuddy',base_url:runtime.baseUrl,wire_api:'responses',env_key:'WORKBUDDY_PROXY_KEY',requires_openai_auth:false,supports_websockets:false}},web_search:'disabled'};}
   async test(){await this.#load();this.#idle();try{await this.refreshModels();const response=await this.#chat({model:this.#preference.model,messages:[{role:'user',content:'Reply with OK.'}],max_tokens:16});const chat=await collectChat(chatChunks(response),this.#preference.model);if(!chat.choices[0]?.message?.content)throw new WorkBuddyError('模型未返回测试回复。',502);this.#error='';await this.options.restart();}catch(error){this.#error=error instanceof WorkBuddyError||error instanceof WorkBuddyProtocolError?error.message:'WorkBuddy 模型验证失败，请检查账号和网络。';throw new WorkBuddyError(this.#error,502);}finally{this.#notify();}}
   async #chat(body:Value,signal?:AbortSignal){await this.#authenticated();const region=this.#session!.region as WorkBuddyRegion;

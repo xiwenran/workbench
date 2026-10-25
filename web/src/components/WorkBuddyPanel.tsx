@@ -22,7 +22,7 @@ export function WorkBuddyPanel(){
   <SettingsStatus tone={tone}>{providerStateLabel(status)}</SettingsStatus>
   {status?.configured&&<p className="sc__hint">当前已连接：{status.region==='international'?'国际版':'国内版'}</p>}
   <SettingsRow label="登录地区"><WorkbenchSelect label="WorkBuddy 账号地区" value={region} disabled={disabled||waiting} options={[{value:'domestic',label:'国内版'},{value:'international',label:'国际版'}]} onChange={setRegion}/></SettingsRow>
-  <SettingsSwitch label="在这台电脑记住登录" hint="勾选后保存在当前系统账户的工作台私有目录；同一账户下的其他程序可能读取。不勾选则退出工作台后需重新登录。" checked={remember} disabled={pending||waiting} onChange={setRemember}/>
+  <SettingsSwitch label="在这台电脑记住登录" hint="勾选后由系统加密保存，首次使用可能需要系统授权。不勾选则退出工作台后需重新登录。" checked={remember} disabled={pending||waiting} onChange={setRemember}/>
   <SettingsActions>
    {status?.state==='unavailable'&&<button className="ghost-button" disabled={pending} onClick={()=>void act(aiProviderApi.status)}>重试读取 WorkBuddy 登录</button>}
    <button className="primary-button" disabled={disabled||waiting} onClick={()=>void act(async()=>{const result=await aiProviderApi.workbuddyLogin(region,remember);try{await workbenchApi.openExternal(result.authUrl);}catch{await aiProviderApi.workbuddyCancel();throw new Error('浏览器未能打开，请重新登录。');}})}>{pending?'正在处理…':status?.configured?'重新登录 WorkBuddy':'登录 WorkBuddy'}</button>

@@ -10,11 +10,15 @@ import {prepareVideoRuntime} from './prepare-video-runtime.mjs';
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
+const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
 
 import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry, copyEchoHookSources } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mode = desktopBuildMode(repositoryRoot);
+const channelOptions = desktopBuildChannel(process.argv.slice(2));
+const channel = channelOptions.channel;
+const identity = desktopIdentity(channel);
+const mode = desktopBuildMode(repositoryRoot, channelOptions.argv);
 const frozenSource = mode.protectedMode ? await verifyFrozenSource(repositoryRoot, mode) : null;
 const root = mode.protectedMode ? mode.sourceRoot : repositoryRoot;
 const { ECHO_WORKFLOW_HOOK_SOURCES } = await tsImport(path.join(root, 'packages/core/src/echo-hook-package.ts'), import.meta.url);
@@ -124,9 +128,9 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
 
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: "tuyan", productName: "工作台", version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
+await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: channel === 'production' ? 'tuyan' : 'tuyan-candidate', productName: identity.name, version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
 const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 };
-await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
+await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, channel, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
   const files = ownBundles.map((file) => path.join(runtime, file));

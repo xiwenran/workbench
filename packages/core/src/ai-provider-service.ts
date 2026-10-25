@@ -1,4 +1,4 @@
-import { storageError } from './provider-storage-error.js';
+import { storageError, type ProviderStorageError } from './provider-storage-error.js';
 import type { WorkBuddyService } from './workbuddy-service.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +18,7 @@ export class AiProviderService {
   #preference = { model:'deepseek-flash', effort:'high' };
   #verified = false;
   #error = '';
+  #storageFailure?: ProviderStorageError;
   #loaded?: Promise<void>;
   #mutation: Promise<unknown> = Promise.resolve();
   #updating = false;
@@ -56,7 +57,7 @@ export class AiProviderService {
   }
   async status():Promise<AiProvidersSnapshot>{
     await this.#load();const a=this.options.account?.readStatus();let configured=false;
-    let storageFailure;
+    let storageFailure=this.#storageFailure;
     try{configured=await this.options.vault?.has()??false;}catch(error){storageFailure=storageError(error);}
     const openai:AiProviderStatus={id:'openai',label:'ChatGPT',state:a?.state==='ready'?'ready':a?.engine.available?'unconfigured':'unavailable',configured:a?.state==='ready',models:a?.models??[],preference:a?.preference?{provider:'openai',...a.preference}:null,quota:{state:a?.rateLimits.length?'available':'unavailable'},capabilities:{imageGeneration:a?.imageGeneration==='available',realtime:true,webSearch:true}};
     const deepseek:AiProviderStatus={id:'deepseek',label:'DeepSeek',state:!this.options.vault?'unavailable':storageFailure||this.#error?'error':configured&&this.#verified?'ready':'unconfigured',configured,models:structuredClone(models),preference:{provider:'deepseek',...this.#preference},quota:{state:'unsupported'},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(storageFailure?{error:storageFailure.message,errorCode:storageFailure.code}:this.#error?{error:this.#error}:{})};
@@ -73,10 +74,13 @@ export class AiProviderService {
     if(action==='login'){let result:Awaited<ReturnType<WorkBuddyService['login']>>;return this.#change(async()=>{result=await service.login(value);},true).then(()=>result!);}
     return this.#change(async()=>{if(action==='cancel')await service.cancel();else if(action==='disconnect')await service.disconnect();else if(action==='models')await service.refreshModels();else await service.test();},action!=='cancel');
   }
-  saveKey(key:unknown,remember=true){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('请在桌面版保存密钥。',503);if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x20\x7f]/.test(key.trim()))throw new AiProviderError('密钥格式无效。');await this.options.vault.write(key.trim(),remember);this.#verified=false;this.#error='';await this.options.client.restart();},true);}
-  disconnect(){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('安全存储不可用。',503);await this.options.vault.write(null);this.#verified=false;this.#error='';await this.options.client.restart();},true);}
+  saveKey(key:unknown,remember=true){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('请在桌面版保存密钥。',503);if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x20\x7f]/.test(key.trim()))throw new AiProviderError('密钥格式无效。');await this.options.vault.write(key.trim(),remember);this.#storageFailure=undefined;this.#verified=false;this.#error='';await this.options.client.restart();},true);}
+  disconnect(){return this.#change(async()=>{if(!this.options.vault)throw new AiProviderError('安全存储不可用。',503);await this.options.vault.write(null);this.#storageFailure=undefined;this.#verified=false;this.#error='';await this.options.client.restart();},true);}
   test(){return this.#change(async()=>{
-    const key=await this.options.vault?.read();if(!key)throw new AiProviderError('请先保存 DeepSeek 密钥。');
+    let key:string|null|undefined;
+    try{key=await this.options.vault?.read();this.#storageFailure=undefined;}
+    catch(error){this.#verified=false;this.#storageFailure=storageError(error);throw this.#storageFailure;}
+    if(!key)throw new AiProviderError('请先保存 DeepSeek 密钥。');
     try{const response=await(this.options.fetch??fetch)('https://api.deepseek.com/models',{headers:{Authorization:`Bearer ${key}`},redirect:'error',signal:AbortSignal.timeout(15000)});if(!response.ok)throw new Error('unavailable');const value=await response.json() as {data?:Array<{id?:string}>};if(!Array.isArray(value.data)||!value.data.some(m=>models.some(option=>option.model===m.id)))throw new Error('model unavailable');this.#verified=true;this.#error='';}
     catch{this.#verified=false;this.#error='DeepSeek 连接验证失败，请检查密钥、网络或账户状态。';throw new AiProviderError(this.#error,502);}
   });}

@@ -78,12 +78,13 @@ test('存储失败可重试恢复，WorkBuddy 当前地区与倍率分开显示�
  Object.assign(globalThis,{window,document:window.document,HTMLElement:window.HTMLElement,Node:window.Node,React});
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:window.navigator});
  (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
- let denied=true,reads=0,refreshes=0,tests=0;
+ let denied=true,reads=0,refreshes=0,tests=0,keyTests=0;
  const snapshot=()=>({defaultProvider:'openai' as const,providers:[
   {id:'deepseek' as const,label:'DeepSeek' as const,state:denied?'error' as const:'unconfigured' as const,configured:!denied,models:[],preference:null,quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false},...(denied?{errorCode:'STORAGE_ACCESS_DENIED' as const,error:'系统未允许访问钥匙串'}:{})},
   {id:'workbuddy' as const,label:'WorkBuddy' as const,state:'ready' as const,region:'international' as const,configured:true,models:[{id:'default-model',model:'default-model',displayName:'Auto · 0.79x',isDefault:true,defaultReasoningEffort:'none',supportedReasoningEfforts:['none']}],preference:{provider:'workbuddy' as const,model:'default-model',effort:'none'},quota:{state:'unsupported' as const},capabilities:{imageGeneration:false,realtime:false,webSearch:false}}
  ]});
  context.mock.method(aiProviderApi,'status',async()=>{reads++;return snapshot();});
+ context.mock.method(aiProviderApi,'test',async()=>{keyTests++;denied=false;return snapshot();});
  context.mock.method(aiProviderApi,'subscribe',()=>()=>{});
  context.mock.method(aiProviderApi,'workbuddyModels',async()=>{refreshes++;return snapshot();});
  context.mock.method(aiProviderApi,'workbuddyTest',async()=>{tests++;return snapshot();});
@@ -92,9 +93,9 @@ test('存储失败可重试恢复，WorkBuddy 当前地区与倍率分开显示�
  try{
   await act(async()=>root.render(<CodexAccountPanel status={status('signed-out')} disconnected={false} refresh={async()=>{}}/>));
   assert.match(host.textContent!,/当前已连接：国际版/);assert.match(host.textContent!,/Auto · 0.79x/);
-  assert.ok(button('重试读取凭据'));denied=false;
-  await act(async()=>button('重试读取凭据').click());
-  assert.doesNotMatch(host.textContent!,/系统未允许访问钥匙串|重试读取凭据/);
-  await act(async()=>button('刷新模型列表').click());assert.equal(refreshes,1);assert.equal(tests,0);assert.ok(reads>=3);
+  assert.ok(button('重试验证连接'));assert.equal(button('重试验证连接').disabled,false);assert.equal(keyTests,0);
+  await act(async()=>button('重试验证连接').click());assert.equal(keyTests,1);
+  assert.doesNotMatch(host.textContent!,/系统未允许访问钥匙串|重试验证连接/);
+  await act(async()=>button('刷新模型列表').click());assert.equal(refreshes,1);assert.equal(tests,0);assert.ok(reads>=2);
  }finally{await act(async()=>root.unmount());}
 });

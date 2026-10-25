@@ -49,29 +49,27 @@ export class ProviderSecretStore {
 type CredentialSlot = "workbuddySession" | typeof integrationNames[number];
 type LocalRecord = { version: 1; mode: "remember" | "session"; key: string | null };
 
-/** Per-user file storage. The optional legacy reader migrates an existing encrypted value once. */
+/** Legacy plaintext reader. New writes must use UnifiedProviderSecretStore. */
 export class LocalProviderSecretStore {
-  #queue: Promise<unknown> = Promise.resolve();
   #loaded?: Promise<string | null>;
   #value: string | null = null;
   #mode: LocalRecord["mode"] = "remember";
-  constructor(readonly directory: string, private legacy?: ProviderSecretStore, private slot?: CredentialSlot) {
+  constructor(readonly directory: string, _legacy?: ProviderSecretStore, private slot?: CredentialSlot) {
     if (slot !== undefined && !integrationNames.includes(slot as typeof integrationNames[number]) && slot !== "workbuddySession") throw new Error("凭据名称无效。");
   }
   async #root() {
     try {
-      await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-      const root = path.join(await fs.realpath(this.directory), "private-credentials");
-      await fs.mkdir(root, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+      const root = path.join(this.directory, "private-credentials");
       const stat = await fs.lstat(root);
       const uid = process.getuid?.();
       if (!stat.isDirectory() || stat.isSymbolicLink() || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_READ_FAILED");
       return root;
-    } catch { throw new ProviderStorageError("STORAGE_READ_FAILED"); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw new ProviderStorageError("STORAGE_READ_FAILED"); }
   }
-  async #file() { return path.join(await this.#root(), `${this.slot ?? "deepseek"}.json`); }
+  async #file() { const root = await this.#root(); return root ? path.join(root, `${this.slot ?? "deepseek"}.json`) : null; }
   async #disk(): Promise<LocalRecord | null> {
     const file = await this.#file();
+    if (!file) return null;
     let handle;
     try { handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw new ProviderStorageError("STORAGE_READ_FAILED"); }
@@ -85,43 +83,10 @@ export class LocalProviderSecretStore {
     } catch (error) { if (error instanceof ProviderStorageError) throw error; throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
     finally { await handle.close(); }
   }
-  async #writeDisk(record: LocalRecord) {
-    const file = await this.#file();
-    try {
-      const existing = await fs.lstat(file);
-      const uid = process.getuid?.();
-      if (!existing.isFile() || existing.nlink !== 1 || uid !== undefined && existing.uid !== uid || process.platform !== "win32" && (existing.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_INVALID_DATA");
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    const temp = `${file}.${randomUUID()}.tmp`;
-    try { await fs.writeFile(temp, JSON.stringify(record), { flag: "wx", mode: 0o600 }); await fs.rename(temp, file); }
-    catch { await fs.unlink(temp).catch(() => undefined); throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
-  }
-  async #migrateOnce(record: LocalRecord) {
-    const file = await this.#file(), temp = `${file}.${randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(temp, JSON.stringify(record), { flag: "wx", mode: 0o600 });
-      try { await fs.link(temp, file); return record; }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const current = await this.#disk();
-        if (!current) throw new ProviderStorageError("STORAGE_READ_FAILED");
-        return current;
-      }
-    } catch (error) { if (error instanceof ProviderStorageError) throw error; throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
-    finally { await fs.unlink(temp).catch(() => undefined); }
-  }
   async #load(): Promise<string | null> {
     if (!this.#loaded) this.#loaded = (async () => {
       const record = await this.#disk();
       if (record) { this.#mode = record.mode; this.#value = record.key; return record.key; }
-      if (this.legacy) {
-        const legacyFile = path.join(this.directory, this.slot ? `integration-${this.slot}.bin` : "ai-provider-vault.bin");
-        try { await fs.lstat(legacyFile); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw new ProviderStorageError("STORAGE_READ_FAILED"); }
-        const value = await this.legacy.read();
-        const migrated = await this.#migrateOnce({ version: 1, mode: "remember", key: value });
-        this.#mode = migrated.mode; this.#value = migrated.key;
-      }
       return this.#value;
     })().catch(error => { this.#loaded = undefined; throw error; });
     return this.#loaded;
@@ -129,42 +94,254 @@ export class LocalProviderSecretStore {
   read() { return this.#load(); }
   async has() { return Boolean(await this.read()); }
   async remembered() { await this.#load(); return this.#mode === "remember"; }
-  write(key: string | null, remember?: boolean) {
-    const previousLoad = this.#loaded;
-    const action = this.#queue.then(async () => {
-      if (key !== null && (typeof key !== "string" || !key.trim() || key.length > 8192)) throw new ProviderStorageError("STORAGE_INVALID_DATA");
-      if (previousLoad) await previousLoad.catch(() => undefined);
-      else if (remember === undefined) { const record = await this.#disk(); if (record) this.#mode = record.mode; }
-      const mode = remember === undefined ? this.#mode : remember ? "remember" : "session";
-      await this.#writeDisk({ version: 1, mode, key: mode === "remember" ? key : null });
-      this.#mode = mode; this.#value = key;
-    });
-    this.#queue = action.catch(() => undefined);
-    const ready = action.then(() => key);
-    this.#loaded = ready;
-    void ready.catch(() => { if (this.#loaded === ready) this.#loaded = undefined; });
-    return action;
+  write(_key: string | null, _remember?: boolean) {
+    return Promise.reject(new ProviderStorageError("STORAGE_UNAVAILABLE"));
   }
 }
 
 const integrationNames = ["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey", "productMcpToken", "productBaiduAccessToken", "productFeishuAppSecret"] as const;
+type SecureRecord = { version: 2; revision: string; mode: "remember" | "session"; present: boolean; ciphertext: string | null; migrationSource: "plaintext" | "encrypted" | null; migrated: boolean };
+export type CredentialMigrationStatus = "absent" | "legacy-plaintext" | "encrypted" | "session" | "legacy-encrypted";
+const credentialQueues = new Map<string, Promise<unknown>>();
+
+/** All current credentials share one encrypted format; metadata inspection never decrypts. */
+export class UnifiedProviderSecretStore {
+  #session: { record: SecureRecord; value: string | null } | undefined;
+  readonly #name: string;
+  constructor(readonly directory: string, readonly encryption: Encryption, private slot?: CredentialSlot) {
+    if (slot !== undefined && slot !== "workbuddySession" && !integrationNames.includes(slot as typeof integrationNames[number])) throw new Error("凭据名称无效。");
+    this.#name = slot ?? "deepseek";
+  }
+  #available() {
+    if (!this.encryption.isEncryptionAvailable() || this.encryption.getSelectedStorageBackend?.() === "basic_text") throw new ProviderStorageError("STORAGE_UNAVAILABLE");
+  }
+  async #root(create = false) {
+    const root = path.join(this.directory, "encrypted-credentials-v2");
+    try {
+      if (create) {
+        let existing = path.resolve(this.directory);
+        for (;;) {
+          try {
+            const stat = await fs.lstat(existing);
+            if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(existing) !== existing) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+            break;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            existing = path.dirname(existing);
+          }
+        }
+        await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+      }
+      const directoryStat = await fs.lstat(this.directory);
+      if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() || await fs.realpath(this.directory) !== path.resolve(this.directory)) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      if (create) await fs.mkdir(root, { recursive: true, mode: 0o700 });
+      const stat = await fs.lstat(root), uid = process.getuid?.();
+      if (!stat.isDirectory() || stat.isSymbolicLink() || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      return root;
+    } catch (error) {
+      if (!create && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (error instanceof ProviderStorageError) throw error;
+      throw new ProviderStorageError("STORAGE_READ_FAILED");
+    }
+  }
+  async #bytes(file: string): Promise<Buffer | null> {
+    let handle;
+    try {
+      handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const stat = await handle.stat(), uid = process.getuid?.();
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536 || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      const bytes = Buffer.alloc(65537), read = await handle.read(bytes, 0, bytes.length, 0);
+      if (read.bytesRead > 65536) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      return bytes.subarray(0, read.bytesRead);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (error instanceof ProviderStorageError) throw error;
+      throw new ProviderStorageError("STORAGE_READ_FAILED");
+    } finally { await handle?.close(); }
+  }
+  async #disk(): Promise<SecureRecord | null> {
+    const root = await this.#root();
+    if (!root) return null;
+    const bytes = await this.#bytes(path.join(root, `${this.#name}.json`));
+    if (!bytes) return null;
+    try {
+      const data = JSON.parse(bytes.toString()) as SecureRecord;
+      if (data?.version !== 2 || typeof data.revision !== "string" || !data.revision || !["remember", "session"].includes(data.mode) || ![null, "plaintext", "encrypted"].includes(data.migrationSource) || typeof data.present !== "boolean" || typeof data.migrated !== "boolean" || data.ciphertext !== null && (typeof data.ciphertext !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data.ciphertext) || !data.ciphertext) || data.mode === "session" && (data.ciphertext !== null || data.present) || data.mode === "remember" && data.present !== (data.ciphertext !== null)) throw new Error("invalid");
+      return data;
+    } catch { throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
+  }
+  #decrypt(record: SecureRecord) {
+    if (!record.ciphertext) return null;
+    this.#available();
+    let plain;
+    try { plain = this.encryption.decryptString(Buffer.from(record.ciphertext, "base64")); }
+    catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      throw new ProviderStorageError([-128, -25293, -25308, "-128", "-25293", "-25308"].includes(code as never) ? "STORAGE_ACCESS_DENIED" : "STORAGE_DECRYPT_FAILED");
+    }
+    try {
+      const data = JSON.parse(plain);
+      if (data?.slot !== this.#name || typeof data.key !== "string" || !data.key.trim() || data.key.length > 8192) throw new Error("invalid");
+      return data.key as string;
+    } catch { throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
+  }
+  #record(key: string | null, remember: boolean): SecureRecord {
+    if (key !== null && (typeof key !== "string" || !key.trim() || key.length > 8192)) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+    let ciphertext = null;
+    if (remember && key !== null) {
+      this.#available();
+      try { ciphertext = this.encryption.encryptString(JSON.stringify({ slot: this.#name, key })).toString("base64"); }
+      catch { throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
+    }
+    return { version: 2, revision: randomUUID(), mode: remember ? "remember" : "session", present: ciphertext !== null, ciphertext, migrated: false, migrationSource: null };
+  }
+  #serialized<T>(action: () => Promise<T>): Promise<T> {
+    const name = path.resolve(this.directory, this.#name), prior = credentialQueues.get(name) ?? Promise.resolve();
+    const result = prior.catch(() => undefined).then(async () => {
+      const root = await this.#root(true), lock = path.join(root!, `${this.#name}.lock`);
+      let handle;
+      try {
+        // A competing process or an abandoned lock fails explicitly; no unknown lock is removed.
+        handle = await fs.open(lock, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+        return await action();
+      } catch (error) {
+        if (error instanceof ProviderStorageError) throw error;
+        throw new ProviderStorageError("STORAGE_WRITE_FAILED");
+      } finally {
+        if (handle) {
+          try {
+            const owned = await handle.stat(), current = await fs.lstat(lock);
+            if (!current.isFile() || current.isSymbolicLink() || owned.ino !== current.ino || owned.dev !== current.dev) throw new ProviderStorageError("STORAGE_WRITE_FAILED");
+            await fs.unlink(lock);
+          } catch { throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
+          finally { await handle.close().catch(() => { throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }); }
+        }
+      }
+    });
+    const settled = result.catch(() => undefined);
+    credentialQueues.set(name, settled);
+    void settled.then(() => { if (credentialQueues.get(name) === settled) credentialQueues.delete(name); });
+    return result;
+  }
+  async #write(record: SecureRecord, exclusive = false) {
+    const root = await this.#root(true), file = path.join(root!, `${this.#name}.json`);
+    await this.#exists(file); // Validate ownership and links; an explicit save can repair damaged JSON.
+    const temp = `${file}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: "wx" });
+      if (exclusive) {
+        try { await fs.link(temp, file); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
+        // Unlinking the temporary name is necessary before the hard-link safety validation.
+        await fs.unlink(temp);
+      } else await fs.rename(temp, file);
+      return true;
+    } catch (error) {
+      if (error instanceof ProviderStorageError) throw error;
+      throw new ProviderStorageError("STORAGE_WRITE_FAILED");
+    } finally { await fs.unlink(temp).catch(error => { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }); }
+  }
+  async #legacyFiles() {
+    const plainRoot = path.join(this.directory, "private-credentials");
+    try {
+      const stat = await fs.lstat(plainRoot), uid = process.getuid?.();
+      if (!stat.isDirectory() || stat.isSymbolicLink() || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") { if (error instanceof ProviderStorageError) throw error; throw new ProviderStorageError("STORAGE_READ_FAILED"); } }
+    return { plain: path.join(plainRoot, `${this.#name}.json`), encrypted: path.join(this.directory, this.slot ? `integration-${this.slot}.bin` : "ai-provider-vault.bin") };
+  }
+  async #exists(file: string) {
+    try {
+      const stat = await fs.lstat(file), uid = process.getuid?.();
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 || uid !== undefined && stat.uid !== uid || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new ProviderStorageError("STORAGE_INVALID_DATA");
+      return true;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; if (error instanceof ProviderStorageError) throw error; throw new ProviderStorageError("STORAGE_READ_FAILED"); }
+  }
+  async read(): Promise<string | null> {
+    const record = await this.#disk();
+    if (record) {
+      if (record.mode === "session") return this.#session && JSON.stringify(record) === JSON.stringify(this.#session.record) ? this.#session.value : null;
+      return this.#decrypt(record);
+    }
+    const files = await this.#legacyFiles();
+    if (await this.#exists(files.plain)) throw new ProviderStorageError("STORAGE_MIGRATION_REQUIRED");
+    if (await this.#exists(files.encrypted)) return new ProviderSecretStore(this.directory, this.encryption, this.slot).read();
+    return null;
+  }
+  async has() {
+    const record = await this.#disk();
+    if (record) return record.mode === "session" ? Boolean(this.#session && JSON.stringify(record) === JSON.stringify(this.#session.record) && this.#session.value) : record.present;
+    const files = await this.#legacyFiles();
+    return await this.#exists(files.plain) || await this.#exists(files.encrypted);
+  }
+  async remembered() { return (await this.#disk())?.mode !== "session"; }
+  write(key: string | null, remember?: boolean) {
+    return this.#serialized(async () => {
+      const previous = remember === undefined ? await this.#disk() : null;
+      const record = this.#record(key, remember ?? previous?.mode !== "session");
+      await this.#write(record);
+      this.#session = record.mode === "session" ? { record, value: key } : undefined;
+    });
+  }
+  async migrationStatus(): Promise<CredentialMigrationStatus> {
+    const record = await this.#disk();
+    if (record) {
+      if (record.migrationSource && !record.migrated) return record.migrationSource === "plaintext" ? "legacy-plaintext" : "legacy-encrypted";
+      return record.mode === "session" ? "session" : "encrypted";
+    }
+    const files = await this.#legacyFiles();
+    if (await this.#exists(files.plain)) return "legacy-plaintext";
+    return await this.#exists(files.encrypted) ? "legacy-encrypted" : "absent";
+  }
+  migrateLegacy(): Promise<CredentialMigrationStatus> {
+    return this.#serialized(async () => {
+      const status = await this.migrationStatus();
+      if (status !== "legacy-plaintext" && status !== "legacy-encrypted") return status;
+      const pending = await this.#disk();
+      if (pending) {
+        this.#decrypt(pending);
+        await this.#write({ ...pending, migrated: true });
+        return pending.mode === "session" ? "session" : "encrypted";
+      }
+      const files = await this.#legacyFiles();
+      let key: string | null, remember = true;
+      const bytes = await this.#bytes(files.plain);
+      if (bytes) {
+        try {
+          const data = JSON.parse(bytes.toString()) as LocalRecord;
+          if (data?.version !== 1 || !["remember", "session"].includes(data.mode) || data.mode === "session" && data.key !== null || data.key !== null && (typeof data.key !== "string" || !data.key.trim() || data.key.length > 8192)) throw new Error("invalid");
+          key = data.key; remember = data.mode === "remember";
+        } catch { throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
+      } else key = await new ProviderSecretStore(this.directory, this.encryption, this.slot).read();
+      const record = this.#record(key, remember);
+      record.migrationSource = bytes ? "plaintext" : "encrypted";
+      if (this.#decrypt(record) !== key) throw new ProviderStorageError("STORAGE_DECRYPT_FAILED");
+      if (!await this.#write(record, true)) return this.migrationStatus();
+      const saved = await this.#disk();
+      if (!saved || this.#decrypt(saved) !== key) throw new ProviderStorageError("STORAGE_DECRYPT_FAILED");
+      if (saved.revision !== record.revision) return this.migrationStatus();
+      await this.#write({ ...saved, migrated: true });
+      return saved.mode === "session" ? "session" : "encrypted";
+    });
+  }
+}
 /** Fixed app-owned slots, encrypted with the same OS primitive as provider credentials. */
 export class IntegrationSecretStore {
-  #stores = new Map<string, ProviderSecretStore | LocalProviderSecretStore>();
-  constructor(private directory: string, private encryption: Encryption, private local = false) {}
-  available(purpose?: IntegrationRuntimePurpose) { return purpose !== "product" && this.local || this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
+  #stores = new Map<string, UnifiedProviderSecretStore>();
+  constructor(private directory: string, private encryption: Encryption, _local = false) {}
+  available(_purpose?: IntegrationRuntimePurpose) { return this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
   #slot(name: unknown) {
     if (typeof name !== "string" || !integrationNames.some(value => value === name)) throw new Error("凭据名称无效。");
     let store = this.#stores.get(name);
     if (!store) {
-      const legacy = new ProviderSecretStore(this.directory, this.encryption, name as typeof integrationNames[number]);
-      store = this.local && !name.startsWith("product") ? new LocalProviderSecretStore(this.directory, legacy, name as CredentialSlot) : legacy;
+      store = new UnifiedProviderSecretStore(this.directory, this.encryption, name as CredentialSlot);
       this.#stores.set(name, store);
     }
     return store;
   }
   has(name: unknown) { return this.#slot(name).has(); }
   write(name: unknown, value: string | null, remember?: boolean) { return this.#slot(name).write(value, remember); }
+  migrationStatus(name: unknown): Promise<CredentialMigrationStatus> { return this.#slot(name).migrationStatus(); }
+  migrateLegacy(name: unknown): Promise<CredentialMigrationStatus> { return this.#slot(name).migrateLegacy(); }
   async readRuntime<P extends IntegrationRuntimePurpose>(purpose: P): Promise<IntegrationRuntimeSecrets[P]> {
     let result: IntegrationRuntimeSecrets[IntegrationRuntimePurpose];
     switch (purpose) {

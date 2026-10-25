@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { macSigningOptions, protectedRuntimeCopyHook, requiredMacSigningIdentity, assertMacSigningIdentityAvailable } from "./package-desktop.mjs";
+import { macSigningOptions, protectedRuntimeCopyHook, requiredMacSigningIdentity, assertMacSigningIdentityAvailable, packageChannelOptions, signingIdentityForChannel } from "./package-desktop.mjs";
 import { parseDesignatedRequirement } from "./check-protected.mjs";
 import { desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 
@@ -33,6 +33,18 @@ test("macOS 无证书时允许个人临时签名，指定证书时仍校验身�
   assert.doesNotThrow(() => assertMacSigningIdentityAvailable("B".repeat(40), `  1) ${"B".repeat(40)} "工作台本机签名"`));
   assert.equal(parseDesignatedRequirement(`# designated => cdhash H"${"a".repeat(40)}"\n`), `cdhash H"${"a".repeat(40)}"`);
   assert.equal(parseDesignatedRequirement('designated => identifier "com.example.app" and anchor apple\n'), 'identifier "com.example.app" and anchor apple');
+});
+
+test('候选包独立身份，正式包须显式通道并固定签名，构建通道失配拒绝', () => {
+  assert.equal(packageChannelOptions([], { channel: 'candidate' }).name, '工作台候选');
+  assert.equal(packageChannelOptions([], { channel: 'candidate' }).appId, 'com.xili.contentworkbench.candidate');
+  assert.equal(packageChannelOptions(['--channel=production'], { channel: 'production' }).appId, 'com.xili.contentworkbench');
+  assert.throws(() => packageChannelOptions([], { channel: 'production' }), /通道不一致/);
+  assert.throws(() => packageChannelOptions(['--channel=production'], { channel: 'candidate' }), /通道不一致/);
+  assert.throws(() => packageChannelOptions([], {}), /通道不一致/);
+  assert.equal(signingIdentityForChannel('candidate', undefined), '');
+  for (const value of [undefined, '', '-']) assert.throws(() => signingIdentityForChannel('production', value), /固定代码签名身份/);
+  assert.equal(signingIdentityForChannel('production', 'a'.repeat(40)), 'a'.repeat(40));
 });
 
 test("本机候选保持默认入口，另一平台使用独立候选目录", () => {

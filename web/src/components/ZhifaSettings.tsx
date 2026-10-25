@@ -179,7 +179,7 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
       <button type="button" onClick={closeMusicPicker}>取消</button>
       {error && <p role="alert">{error}</p>}
     </WorkbenchModal>}
-    <p className="zf-intro">设置独立保存在工作台中。连接检查使用已保存配置，不导入或发布内容。密钥勾选「在这台电脑记住」后保存在当前系统账户的工作台私有目录，同一账户下的其他程序可能读取；取消勾选则仅本次运行可用。</p>
+    <p className="zf-intro">设置独立保存在工作台中。连接检查使用已保存配置，不导入或发布内容。密钥勾选「在这台电脑记住」后由系统加密保存，首次使用可能需要系统授权；取消勾选则仅本次运行可用。</p>
     <nav className="zf-settings-tabs" aria-label="知发设置分类">{sections.map((section) => <button type="button" key={section.key} aria-pressed={pane === section.key} className={pane === section.key ? "active" : ""} onClick={() => setPane(section.key)}>{section.label}</button>)}</nav>
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}
     {pane === "feishu" && <section className="settings-card zf-settings-card"><h3>飞书接入配置</h3><p className="zf-intro">保存连接信息；当前不会读取或修改飞书表格。</p><div className="zf-config-grid">

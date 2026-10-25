@@ -25,6 +25,8 @@
     "dev:desktop": "electron apps/desktop/dist/package",
     "package:desktop:mac": "npm run build:desktop && node scripts/package-desktop.mjs darwin",
     "package:desktop:win": "npm run build:web && node scripts/build-desktop.mjs win32 x64 && node scripts/package-desktop.mjs win32 x64",
+    "package:desktop:production:mac": "npm run build:web && node scripts/build-desktop.mjs --channel=production && node scripts/package-desktop.mjs darwin --channel=production",
+    "package:desktop:production:win": "npm run build:web && node scripts/build-desktop.mjs win32 x64 --channel=production && node scripts/package-desktop.mjs win32 x64 --channel=production",
     "share:desktop": "node scripts/share-desktop.mjs",
     "prepare:codex:mac": "node scripts/prepare-codex-runtime.mjs darwin arm64",
     "prepare:codex:win": "node scripts/prepare-codex-runtime.mjs win32 x64",

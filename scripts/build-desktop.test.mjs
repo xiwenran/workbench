@@ -6,6 +6,30 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { isBuiltin } from "node:module";
+import { tsImport } from 'tsx/esm/api';
+
+test('构建实际写入固定通道与候选名称，并保持原保护参数可解析', async () => {
+  const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
+  const source = await fs.readFile(new URL('./build-desktop.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('const pkg = JSON.parse(');
+  const end = source.indexOf('if (mode.protectedMode) {', start);
+  assert.ok(start >= 0 && end > start);
+  const parent = path.resolve('.tmp/daily-isolation-20261025/isolation');
+  await fs.mkdir(parent, { recursive: true });
+  const root = await fs.mkdtemp(path.join(parent, 'build-info-'));
+  await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ version: '1.0.0', description: 'fixture', author: 'fixture' }));
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const writeMetadata = new AsyncFunction('fs', 'path', 'root', 'runtime', 'mode', 'execFileSync', 'channel', 'identity', 'codexPlatform', 'codexArch', 'codexManifest', 'zhifaIntegration', source.slice(start, end));
+  for (const channel of ['candidate', 'production']) {
+    const runtime = path.join(root, channel);
+    await fs.mkdir(runtime);
+    await writeMetadata(fs, path, root, runtime, { protectedMode: false }, () => '1234567', channel, desktopIdentity(channel), 'darwin', 'arm64', { version: 'fixture' }, {});
+    assert.equal(JSON.parse(await fs.readFile(path.join(runtime, 'build-info.json'), 'utf8')).channel, channel);
+    assert.equal(JSON.parse(await fs.readFile(path.join(runtime, 'package.json'), 'utf8')).productName, desktopIdentity(channel).name);
+  }
+  const options = desktopBuildChannel(['--protected', '--run-id=fixture', '--channel=candidate']);
+  assert.equal(desktopBuildMode(root, options.argv).runId, 'fixture');
+});
 
 test("知发冻结工厂实际内嵌server，无原仓读取或第三方external", async () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

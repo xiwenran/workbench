@@ -115,11 +115,10 @@ function AiProviderPanel() {
       <SettingsStatus tone={tone}>{providerStateLabel(status)}</SettingsStatus>
       <SettingsFold summary="如何获取密钥"><ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol></SettingsFold>
       <SettingsRow label="DeepSeek API 密钥"><input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" placeholder={status?.configured ? "已保存，输入新密钥可替换" : "粘贴 API 密钥"} value={key} onChange={event => setKey(event.target.value)} /></SettingsRow>
-      <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后保存在当前系统账户的工作台私有目录；同一账户下的其他程序可能读取。不勾选则只在本次运行中使用。" checked={remember} onChange={setRemember} />
+      <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后由系统加密保存，首次使用可能需要系统授权。不勾选则只在本次运行中使用。" checked={remember} onChange={setRemember} />
       <SettingsActions>
         <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted, remember)); }}>保存密钥</button>
-        {status?.errorCode && <button className="ghost-button" disabled={pending} onClick={() => void act(aiProviderApi.status)}>重试读取凭据</button>}
-        <button className="ghost-button" disabled={pending || !status?.configured} onClick={() => void act(aiProviderApi.test)}>测试连接</button>
+        <button className="ghost-button" disabled={pending || !status?.configured && !status?.errorCode} onClick={() => void act(aiProviderApi.test)}>{status?.errorCode ? '重试验证连接' : '测试连接'}</button>
         <button className="ghost-button sc__danger" disabled={pending || !status?.configured} onClick={() => { setKey(""); void act(aiProviderApi.disconnect); }}>断开 DeepSeek</button>
       </SettingsActions>
       <hr className="sc__divider" />

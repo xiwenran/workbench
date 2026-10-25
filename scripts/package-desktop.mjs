@@ -16,6 +16,19 @@ import { inspectProtectedPackage, readDesignatedRequirement,verifyVideoSigning }
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import {tsImport} from 'tsx/esm/api';
 const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
+const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
+
+export function packageChannelOptions(argv, buildInfo) {
+  const options = desktopBuildChannel(argv);
+  if (buildInfo.channel !== options.channel) throw new Error('构建与打包通道不一致，请以相同 --channel 重新构建');
+  return { ...options, ...desktopIdentity(options.channel) };
+}
+
+export function signingIdentityForChannel(channel, value) {
+  if (channel === 'production') return requiredMacSigningIdentity(value);
+  if (channel !== 'candidate') throw new Error('未知打包通道');
+  return value ? requiredMacSigningIdentity(value) : '';
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export async function archiveDirectory(directory, archive, extraFiles = {}) {
@@ -103,9 +116,10 @@ export async function signVideoRuntime(directory,preSignPath){
   await verifyVideoSigning(directory,preSignPath);return manifest;
 }
 
-export async function finalizeMacBundle(appPath, identity) {
+export async function finalizeMacBundle(appPath, identity, channel = 'candidate') {
+  signingIdentityForChannel(channel, identity);
   if (process.platform !== "darwin") throw new Error("macOS 个人构建须在 Mac 上签名");
-  execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName 工作台", path.join(appPath, "Contents/Info.plist")]);
+  execFileSync("/usr/libexec/PlistBuddy", ["-c", `Set :CFBundleDisplayName ${desktopIdentity(channel).name}`, path.join(appPath, "Contents/Info.plist")]);
   // 证书和私钥留在系统钥匙串；这里只使用公开的签名身份指纹。
   await sign(macSigningOptions(appPath, identity));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
@@ -144,8 +158,11 @@ export async function signRongjingWorker(directory, target, preSignPath) {
 }
 
 async function main() {
-  const mode = desktopBuildMode(root);
+  const channelOptions = desktopBuildChannel(process.argv.slice(2));
+  const mode = desktopBuildMode(root, channelOptions.argv);
   const { platform, arch } = mode;
+  const macSigningIdentity = platform === 'darwin' ? signingIdentityForChannel(channelOptions.channel, process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : '';
+  if (macSigningIdentity) assertMacSigningIdentityAvailable(macSigningIdentity, execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }));
   if (mode.protectedMode) await verifyFrozenSource(root, mode);
   if (!["darwin", "win32"].includes(platform)) throw new Error("桌面包仅支持 macOS 和 Windows");
   if (platform === "darwin" && process.platform !== "darwin") throw new Error("macOS 打包及临时签名须在 Mac 上执行");
@@ -158,15 +175,14 @@ async function main() {
   await verifyCodexResources(path.join(runtimeResources, "vendor/codex", `${platform}-${arch}`), codexTarget);
   const electronVersion = JSON.parse(await fs.readFile(path.join(root, "node_modules/electron/package.json"), "utf8")).version;
   const buildInfo = JSON.parse(await fs.readFile(path.join(runtime, "build-info.json"), "utf8"));
+  const identity = packageChannelOptions(process.argv.slice(2), buildInfo);
   if (buildInfo.codexTarget !== `${platform}-${arch}`) throw new Error("桌面候选与打包目标平台不一致，请重新构建该平台候选。");
   if (mode.protectedMode && (buildInfo.protection !== "phase1" || buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error("保护候选归属不一致，请核对 run-id。");
   if (mode.protectedMode && platform !== "darwin") throw new Error("首阶段保护包仅验证 macOS，Windows 保护打包尚未验收。");
-  const macSigningIdentity = platform === "darwin" && process.env.WORKBENCH_MAC_SIGNING_IDENTITY ? requiredMacSigningIdentity(process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : "";
-  if (macSigningIdentity) assertMacSigningIdentityAvailable(macSigningIdentity, execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }));
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
     dir: runtime, out: mode.protectedMode ? mode.output : path.join(root, "dist/electron", runId),
-    name: "工作台", appBundleId: "com.xili.contentworkbench", executableName: "Tuyan",
+    name: identity.name, appBundleId: identity.appId, executableName: "Tuyan",
     platform, arch, electronVersion, overwrite: false, asar: mode.protectedMode, asarIntegrityDigest: true, prune: false,
     afterCopy: mode.protectedMode ? [protectedRuntimeCopyHook(mode.external)] : undefined,
     ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
@@ -174,27 +190,27 @@ async function main() {
     download: { cacheRoot: mode.protectedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },
     tmpdir: mode.protectedMode ? path.join(mode.work, "packager") : path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
     darwinDarkModeSupport: true,
-    win32metadata: { CompanyName: "Xili", ProductName: "工作台", FileDescription: "个人内容工作台" },
+    win32metadata: { CompanyName: "Xili", ProductName: identity.name, FileDescription: "个人内容工作台" },
   });
   const archives = [];
   for (const packagePath of packagePaths) {
     const archive = `${packagePath}.zip`;
-    const appPath = path.join(packagePath, "工作台.app");
+    const appPath = path.join(packagePath, `${identity.name}.app`);
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
     if (mode.protectedMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     const videoPreSignPath=path.join(mode.protectedMode?mode.work:runtime,`video-pre-sign-${mode.protectedMode?'manifest':runId}.json`);
     if(platform==='darwin')await signVideoRuntime(path.join(appPath,'Contents/Resources',mode.protectedMode?'runtime-resources':'app/resources'),videoPreSignPath);
-    if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity);
+    if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity, identity.channel);
     if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"),videoPreSignPath);
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
-    const packagedResources = platform === "darwin" ? path.join(packagePath, "工作台.app/Contents/Resources") : path.join(packagePath, "resources");
+    const packagedResources = platform === "darwin" ? path.join(appPath, "Contents/Resources") : path.join(packagePath, "resources");
     if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(packagedResources, 'app/resources/rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     if(platform==='darwin')await verifyVideoRuntime(path.join(packagedResources,mode.protectedMode?'runtime-resources':'app/resources'));
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }
-  console.log(JSON.stringify({ platform, arch, packagePaths, archives, signing: platform === "darwin" ? macSigningIdentity ? "identity-verified" : "adhoc-verified" : "unsigned", notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
+  console.log(JSON.stringify({ platform, arch, channel: identity.channel, packagePaths, archives, signing: platform === "darwin" ? macSigningIdentity ? "identity-verified" : "adhoc-verified" : "unsigned", upgradeAuthorizationValidation: 'not-run', notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
