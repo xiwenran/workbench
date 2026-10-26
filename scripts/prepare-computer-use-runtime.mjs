@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import fixedFiles from '../vendor/computer-use/files.json' with { type: 'json' };
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -94,6 +95,8 @@ export async function verifyComputerUseRuntime(directory, target) {
   const suffix = target === 'darwin-arm64' ? target : 'win32-x64-msvc';
   const required = [`bin/cua-driver${target.startsWith('win32') ? '.exe' : ''}`, 'node_modules/@trycua/cua-driver/dist/index.js', 'node_modules/@trycua/cua-driver/package.json', 'node_modules/@ubjs/core/package.json', 'node_modules/@ubjs/node/package.json', `node_modules/@trycua/cua-driver-${suffix}/package.json`, `node_modules/@ubjs/node-${suffix}/package.json`, 'LICENSE', 'NOTICE'];
   if (!manifest.files || required.some(name => !manifest.files[name])) throw new Error('运行清单缺少必要资源');
+  const expectedFiles = fixedFiles[target];
+  if (JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(Object.keys(expectedFiles).sort()) || Object.entries(expectedFiles).some(([name, value]) => manifest.files[name] !== value)) throw new Error('运行清单偏离固定来源');
   const files = await inventory(directory);
   if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(manifest.files).sort())) throw new Error('运行资源有缺失或多余文件');
   for (const [name, digest] of Object.entries(files)) if (digest !== manifest.files[name]) throw new Error(`运行资源摘要不一致：${name}`);

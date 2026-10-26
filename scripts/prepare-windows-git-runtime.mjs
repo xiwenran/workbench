@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pinnedGit from '../vendor/windows-git/manifest.json' with { type: 'json' };
+import pinnedFiles from '../vendor/windows-git/files.json' with { type: 'json' };
+import derivedFiles from '../vendor/windows-git/derived-files.json' with { type: 'json' };
 
 export const windowsGitPin = Object.freeze(pinnedGit);
 async function sha(file) {
@@ -27,13 +29,14 @@ export async function verifyWindowsGitRuntime(directory) {
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'runtime-manifest.json'), 'utf8'));
   if (manifest.archiveSha256 !== windowsGitPin.sha256 || manifest.version !== windowsGitPin.version) throw new Error('PortableGit 固定来源不符');
   const files = await inventory(directory);
-  if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(manifest.files).sort()) || Object.entries(files).some(([name, value]) => manifest.files[name] !== value)) throw new Error('PortableGit 文件缺失或变化');
+  if (JSON.stringify(Object.keys(files).sort()) !== JSON.stringify(Object.keys(pinnedFiles).sort()) || JSON.stringify(Object.keys(manifest.files ?? {}).sort()) !== JSON.stringify(Object.keys(pinnedFiles).sort()) || Object.entries(pinnedFiles).some(([name, expected]) => files[name] !== expected || manifest.files[name] !== expected)) throw new Error('PortableGit 文件缺失、变化或清单偏离固定来源');
   for (const required of ['usr/bin/bash.exe', 'cmd/git.exe', 'LICENSE.txt']) if (!files[required]) throw new Error('PortableGit 资源不完整：' + required);
   return manifest;
 }
 export async function prepareWindowsGitRuntime({ sourceRoot, resourceRoot, platform = process.platform }) {
   if (platform !== 'win32') return;
-  // Execute the fixed official self-extractor only on Windows; no global install.
+  // Preparation needs Windows and a build-machine 7-Zip; the resulting app
+  // ships every runtime file and has no 7-Zip prerequisite.
   if (process.platform !== 'win32') throw new Error('PortableGit 必须在 Windows 构建机准备');
   const cache = path.join(sourceRoot, '.tmp/windows-git', windowsGitPin.version);
   const archive = path.join(cache, 'PortableGit.7z.exe');
@@ -51,8 +54,23 @@ export async function prepareWindowsGitRuntime({ sourceRoot, resourceRoot, platf
   try { await fs.access(destination); await verifyWindowsGitRuntime(destination); return destination; }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const staging = await fs.mkdtemp(path.join(cache, 'extract-'));
-  execFileSync(archive, ['-y', '-o' + staging], { timeout: 180000 });
-  const manifest = { version: windowsGitPin.version, archiveSha256: windowsGitPin.sha256, source: windowsGitPin.url, files: await inventory(staging) };
+  // Never execute the SFX: its RunProgram mutates the tree using host data.
+  // Windows hosted builders include 7-Zip; a missing tool fails explicitly.
+  execFileSync('7z', ['x', '-y', '-o' + staging, archive], { timeout: 180000 });
+  const actual = await inventory(staging);
+  const rawFiles = { ...pinnedFiles };
+  for (const copy of derivedFiles.copies) {
+    if (copy.previousSha256 === null) delete rawFiles[copy.destination];
+    else rawFiles[copy.destination] = copy.previousSha256;
+  }
+  if (JSON.stringify(Object.keys(actual).sort()) !== JSON.stringify(Object.keys(rawFiles).sort()) || Object.entries(rawFiles).some(([name, expected]) => actual[name] !== expected) || actual[derivedFiles.sourceScript] !== derivedFiles.sourceScriptSha256) throw new Error('PortableGit 解包结果偏离官方固定文件树');
+  // The only post-install action is the official DLL layout. Copy fixed bytes
+  // instead of creating hardlinks or reading host files/configuration.
+  for (const copy of derivedFiles.copies) {
+    if (!/^ucrt64\/bin\/[^/]+\.dll$/.test(copy.source) || copy.destination !== 'ucrt64/libexec/git-core/' + path.posix.basename(copy.source) || actual[copy.source] !== copy.sha256 || pinnedFiles[copy.destination] !== copy.sha256) throw new Error('PortableGit 派生复制清单不符');
+    await fs.copyFile(path.join(staging, copy.source), path.join(staging, copy.destination));
+  }
+  const manifest = { version: windowsGitPin.version, archiveSha256: windowsGitPin.sha256, source: windowsGitPin.url, files: pinnedFiles };
   await fs.writeFile(path.join(staging, 'runtime-manifest.json'), JSON.stringify(manifest, null, 2), { flag: 'wx' });
   await verifyWindowsGitRuntime(staging);
   await fs.mkdir(path.dirname(destination), { recursive: true });

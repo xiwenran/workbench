@@ -6,6 +6,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import JSZip from 'jszip';
 import { safeArchivePath, readTarFiles, readZipFiles, verifyDownload, verifyComputerUseRuntime, prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
+import { tsImport } from 'tsx/esm/api';
+const { resolveComputerUseRuntime } = await tsImport('../packages/core/src/computer-use-runtime.ts', import.meta.url);
 
 const root = path.resolve('.tmp/computer-use-20261026/tests-' + randomUUID());
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -33,20 +35,23 @@ test('zip rejects traversal and symlinks before extraction', async () => {
   const link = new JSZip(); link.file('link', '/tmp/target', { unixPermissions: 0o120777 });
   await assert.rejects(readZipFiles(await link.generateAsync({ type: 'nodebuffer', platform: 'UNIX' })), /特殊/);
 });
-test('runtime detects missing files, unexpected files, bad target and changed bytes', async () => {
-  const directory = path.join(root, 'valid'); await fs.mkdir(directory, { recursive: true });
+test('build and runtime reject jointly forged executable bytes and resource manifest', async () => {
+  const resourceRoot = path.join(root, 'forged'), directory = path.join(resourceRoot, 'computer-use/darwin-arm64'); await fs.mkdir(directory, { recursive: true });
   const names = ['bin/cua-driver', 'node_modules/@trycua/cua-driver/dist/index.js', 'node_modules/@trycua/cua-driver/package.json', 'node_modules/@ubjs/core/package.json', 'node_modules/@ubjs/node/package.json', 'node_modules/@trycua/cua-driver-darwin-arm64/package.json', 'node_modules/@ubjs/node-darwin-arm64/package.json', 'LICENSE', 'NOTICE'];
   const files = {};
   for (const name of names) { await fs.mkdir(path.dirname(path.join(directory, name)), { recursive: true }); await fs.writeFile(path.join(directory, name), 'ok'); files[name] = sha('ok'); }
   const manifest = { schemaVersion: 1, version: '0.37.0', target: 'darwin-arm64', files };
   const marker = path.join(directory, 'runtime-manifest.json'); await fs.writeFile(marker, JSON.stringify(manifest));
-  await verifyComputerUseRuntime(directory, 'darwin-arm64');
+  await assert.rejects(verifyComputerUseRuntime(directory, 'darwin-arm64'), /固定来源/);
+  await assert.rejects(resolveComputerUseRuntime(resourceRoot, 'darwin', 'arm64'), /固定来源/);
   await assert.rejects(verifyComputerUseRuntime(directory, 'win32-x64'), /目标/);
   await fs.writeFile(path.join(directory, 'bin/cua-driver'), 'bad');
-  await assert.rejects(verifyComputerUseRuntime(directory, 'darwin-arm64'), /摘要/);
+  manifest.files['bin/cua-driver'] = sha('bad'); await fs.writeFile(marker, JSON.stringify(manifest));
+  await assert.rejects(verifyComputerUseRuntime(directory, 'darwin-arm64'), /固定来源/);
+  await assert.rejects(resolveComputerUseRuntime(resourceRoot, 'darwin', 'arm64'), /固定来源/);
   await fs.writeFile(path.join(directory, 'bin/cua-driver'), 'ok');
   manifest.files['missing'] = sha('ok'); await fs.writeFile(marker, JSON.stringify(manifest));
-  await assert.rejects(verifyComputerUseRuntime(directory, 'darwin-arm64'), /缺失/);
+  await assert.rejects(verifyComputerUseRuntime(directory, 'darwin-arm64'), /固定来源/);
   delete manifest.files.missing; delete manifest.files.NOTICE; await fs.writeFile(marker, JSON.stringify(manifest));
   await assert.rejects(verifyComputerUseRuntime(directory, 'darwin-arm64'), /必要/);
 });

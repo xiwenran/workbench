@@ -50,6 +50,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '桌面类型检查失败' }
       - name: 构建完整 Windows 候选
         run: |
+          node --input-type=module -e "import fs from 'node:fs/promises';import {createHash} from 'node:crypto';const m=JSON.parse(await fs.readFile('vendor/zhifa/integration-manifest.json','utf8'));for(const [n,h] of Object.entries(m.adapterSources)){const p='scripts/'+n;const actual=createHash('sha256').update(await fs.readFile(p)).digest('hex');if(actual!==h)throw new Error('固定适配源码字节变化：'+n);console.log('adapter verified: '+n)}"
+          if ($LASTEXITCODE -ne 0) { throw '固定适配源码检查失败' }
           npm run build:web
           if ($LASTEXITCODE -ne 0) { throw '页面构建失败' }
           node scripts/build-desktop.mjs win32 x64 --channel=production "--rongjing-worker-root=$env:RONGJING_WORKER"

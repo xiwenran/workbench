@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import pin from '../../../vendor/windows-git/manifest.json' with { type: 'json' };
+import pinnedFiles from '../../../vendor/windows-git/files.json' with { type: 'json' };
 
 /** 运行时只验证随包资源，不携带下载器或执行安装脚本。 */
 export async function resolveWindowsGitRuntime(resourceRoot: string) {
@@ -23,9 +24,10 @@ export async function resolveWindowsGitRuntime(resourceRoot: string) {
     }
   }
   await walk(root);
-  if (JSON.stringify(files.sort()) !== JSON.stringify(Object.keys(manifest.files).sort())) throw new Error('随包 Git 文件缺失或多余');
+  const expectedFiles: Readonly<Record<string, string>> = pinnedFiles;
+  if (JSON.stringify(files.sort()) !== JSON.stringify(Object.keys(expectedFiles).sort()) || JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(Object.keys(expectedFiles).sort()) || Object.entries(expectedFiles).some(([name, expected]) => manifest.files[name] !== expected)) throw new Error('随包 Git 文件缺失、多余或清单偏离固定来源');
   for (const name of files) {
-    const expected = manifest.files[name];
+    const expected = expectedFiles[name]!;
     if (name.includes('\\') || name.includes(':') || name.split('/').some(part => !part || part === '.' || part === '..') || !/^[a-f0-9]{64}$/.test(expected)) throw new Error('随包 Git 清单路径或摘要无效');
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path.join(root, name))) hash.update(chunk);

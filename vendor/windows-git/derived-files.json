@@ -1,0 +1,504 @@
+{
+  "sourceScript": "etc/post-install/13-copy-dlls.post",
+  "sourceScriptSha256": "31e26725d4f5f820f8220806a731d1a87e90ae9a494f967a798231346a025dff",
+  "copies": [
+    {
+      "source": "ucrt64/bin/Atlassian.Bitbucket.dll",
+      "destination": "ucrt64/libexec/git-core/Atlassian.Bitbucket.dll",
+      "sha256": "3a9dd735b3e0fc2e4b3f83ed94d11cbfe3e72b86e0a957a0c419f90ce12ab5f4",
+      "previousSha256": "3a9dd735b3e0fc2e4b3f83ed94d11cbfe3e72b86e0a957a0c419f90ce12ab5f4"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Base.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Base.dll",
+      "sha256": "ce1eda48b18fb19653e1a6c9a88dec3d9a5c6abd4f06bfd677c410b0de308a24",
+      "previousSha256": "ce1eda48b18fb19653e1a6c9a88dec3d9a5c6abd4f06bfd677c410b0de308a24"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Controls.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Controls.dll",
+      "sha256": "40c47e611b9f95b32bbf0a6d95c6d84fc89507502a20d21fdb71edecbe77e17a",
+      "previousSha256": "40c47e611b9f95b32bbf0a6d95c6d84fc89507502a20d21fdb71edecbe77e17a"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.DesignerSupport.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.DesignerSupport.dll",
+      "sha256": "934339931173fcd6d6d1654e05b428b539ef341f7ca4e5acb4da734e0c2795ca",
+      "previousSha256": "934339931173fcd6d6d1654e05b428b539ef341f7ca4e5acb4da734e0c2795ca"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Dialogs.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Dialogs.dll",
+      "sha256": "747f439687eccf7e1118b1f127aa03f5bb22142d68cd6cec41d628eee85a2a71",
+      "previousSha256": "747f439687eccf7e1118b1f127aa03f5bb22142d68cd6cec41d628eee85a2a71"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Markup.Xaml.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Markup.Xaml.dll",
+      "sha256": "177df637eaf4e7ee5bad8b0d2d23db33e289035178bd2f3d2b505f62d69b383e",
+      "previousSha256": "177df637eaf4e7ee5bad8b0d2d23db33e289035178bd2f3d2b505f62d69b383e"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Markup.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Markup.dll",
+      "sha256": "5d07211022aff0ec79716ed7ba6f5cada7b42a0214fd17fd8cc6f9251a1b9e10",
+      "previousSha256": "5d07211022aff0ec79716ed7ba6f5cada7b42a0214fd17fd8cc6f9251a1b9e10"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Metal.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Metal.dll",
+      "sha256": "5ee3b9609227895cafd3cc8ea4928f64a29ab1a8be3d0d279db10b430c518063",
+      "previousSha256": "5ee3b9609227895cafd3cc8ea4928f64a29ab1a8be3d0d279db10b430c518063"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.MicroCom.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.MicroCom.dll",
+      "sha256": "4a5074ccd8356f99e50b123f64ac846e491f543fa602eb965ef6666089f624b3",
+      "previousSha256": "4a5074ccd8356f99e50b123f64ac846e491f543fa602eb965ef6666089f624b3"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.OpenGL.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.OpenGL.dll",
+      "sha256": "9e76ad1503760dae0437abc5352c82cf247209af34cfe5037400065d45474b45",
+      "previousSha256": "9e76ad1503760dae0437abc5352c82cf247209af34cfe5037400065d45474b45"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Remote.Protocol.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Remote.Protocol.dll",
+      "sha256": "9d4b55a9aa9f8e8dd487e53c909d7f552319fc19df9b6734ee1344c229d5dcfe",
+      "previousSha256": "9d4b55a9aa9f8e8dd487e53c909d7f552319fc19df9b6734ee1344c229d5dcfe"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Skia.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Skia.dll",
+      "sha256": "ce8e860f42018a6c319402ae2c6e43a8dbbe52754a203265ce5b356c4a98781e",
+      "previousSha256": "ce8e860f42018a6c319402ae2c6e43a8dbbe52754a203265ce5b356c4a98781e"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Themes.Fluent.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Themes.Fluent.dll",
+      "sha256": "eb8e4ead3446893a2382ca08e2769274cd2eb27763c40af7f30e0f135928c997",
+      "previousSha256": "eb8e4ead3446893a2382ca08e2769274cd2eb27763c40af7f30e0f135928c997"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Vulkan.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Vulkan.dll",
+      "sha256": "9f726db10a8e4f1615c36092dba406e2bced5ae44759225fc444ea64a4a3e674",
+      "previousSha256": "9f726db10a8e4f1615c36092dba406e2bced5ae44759225fc444ea64a4a3e674"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.Win32.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.Win32.dll",
+      "sha256": "65c2e5dbf921a953797b9332280c3c3220c53ebae635ecb96b5de0395d969114",
+      "previousSha256": "65c2e5dbf921a953797b9332280c3c3220c53ebae635ecb96b5de0395d969114"
+    },
+    {
+      "source": "ucrt64/bin/Avalonia.dll",
+      "destination": "ucrt64/libexec/git-core/Avalonia.dll",
+      "sha256": "06de78055dd7f7705a5514456a34b47bf52d1c8815c34149a4e5a4dfd376aadf",
+      "previousSha256": "06de78055dd7f7705a5514456a34b47bf52d1c8815c34149a4e5a4dfd376aadf"
+    },
+    {
+      "source": "ucrt64/bin/GitHub.dll",
+      "destination": "ucrt64/libexec/git-core/GitHub.dll",
+      "sha256": "e84351b4f90169c001ec2f88889a731308f286612dd03c7a2526ad013266fc8d",
+      "previousSha256": "e84351b4f90169c001ec2f88889a731308f286612dd03c7a2526ad013266fc8d"
+    },
+    {
+      "source": "ucrt64/bin/GitLab.dll",
+      "destination": "ucrt64/libexec/git-core/GitLab.dll",
+      "sha256": "c87e5ee958cf609ef4c2a027d12659d1e2c1ec7efcc7dbc15c9ec4518e4860f0",
+      "previousSha256": "c87e5ee958cf609ef4c2a027d12659d1e2c1ec7efcc7dbc15c9ec4518e4860f0"
+    },
+    {
+      "source": "ucrt64/bin/HarfBuzzSharp.dll",
+      "destination": "ucrt64/libexec/git-core/HarfBuzzSharp.dll",
+      "sha256": "d37714e703cfd98fcabd01cf495a66c0acf5f99bc78c5372ff4752632deddb1e",
+      "previousSha256": "d37714e703cfd98fcabd01cf495a66c0acf5f99bc78c5372ff4752632deddb1e"
+    },
+    {
+      "source": "ucrt64/bin/MicroCom.Runtime.dll",
+      "destination": "ucrt64/libexec/git-core/MicroCom.Runtime.dll",
+      "sha256": "67fcbaa2bd582e79e2f3646c1a43bb86676a096cb17729cf946f69a5c07abaeb",
+      "previousSha256": "67fcbaa2bd582e79e2f3646c1a43bb86676a096cb17729cf946f69a5c07abaeb"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.AzureRepos.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.AzureRepos.dll",
+      "sha256": "3e7965775aa78682af5b0dce2516c5b1abd8b96d6af9419f540b7f17f66be5d6",
+      "previousSha256": "3e7965775aa78682af5b0dce2516c5b1abd8b96d6af9419f540b7f17f66be5d6"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.Bcl.AsyncInterfaces.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.Bcl.AsyncInterfaces.dll",
+      "sha256": "18940307939380c25f2ea6467d9846bba566438320740fdd4c31184be46b709d",
+      "previousSha256": "18940307939380c25f2ea6467d9846bba566438320740fdd4c31184be46b709d"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.Identity.Client.Broker.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.Identity.Client.Broker.dll",
+      "sha256": "2fa5fc6cfa093bb1cd9d67e2783212ccce0606987c043add43e588e93e5e51f4",
+      "previousSha256": "2fa5fc6cfa093bb1cd9d67e2783212ccce0606987c043add43e588e93e5e51f4"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.Identity.Client.Extensions.Msal.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.Identity.Client.Extensions.Msal.dll",
+      "sha256": "c428de0dbf5a66afb09e3f11cc932ab0096c3559456b980ec0bc0cbd2d13f64c",
+      "previousSha256": "c428de0dbf5a66afb09e3f11cc932ab0096c3559456b980ec0bc0cbd2d13f64c"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.Identity.Client.NativeInterop.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.Identity.Client.NativeInterop.dll",
+      "sha256": "5dcaf7095cb9a0115d39f00705643930f739d9b570eb45a3f51daedab5a369c3",
+      "previousSha256": "5dcaf7095cb9a0115d39f00705643930f739d9b570eb45a3f51daedab5a369c3"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.Identity.Client.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.Identity.Client.dll",
+      "sha256": "8626e4695db1862b13ee7398b6ceaf77edf2818b4803f23665cba484454dd6dd",
+      "previousSha256": "8626e4695db1862b13ee7398b6ceaf77edf2818b4803f23665cba484454dd6dd"
+    },
+    {
+      "source": "ucrt64/bin/Microsoft.IdentityModel.Abstractions.dll",
+      "destination": "ucrt64/libexec/git-core/Microsoft.IdentityModel.Abstractions.dll",
+      "sha256": "692cc596ee7a620e899335be03a83229520aed5a3e1a450c37ebff7c93dfafa0",
+      "previousSha256": "692cc596ee7a620e899335be03a83229520aed5a3e1a450c37ebff7c93dfafa0"
+    },
+    {
+      "source": "ucrt64/bin/SkiaSharp.dll",
+      "destination": "ucrt64/libexec/git-core/SkiaSharp.dll",
+      "sha256": "1c0fdec5e90624fbe7a5afccea355eec112ca593576fd893ee424b22304e4eeb",
+      "previousSha256": "1c0fdec5e90624fbe7a5afccea355eec112ca593576fd893ee424b22304e4eeb"
+    },
+    {
+      "source": "ucrt64/bin/System.Buffers.dll",
+      "destination": "ucrt64/libexec/git-core/System.Buffers.dll",
+      "sha256": "322b7e92ef79d35821f7859ce04500819e819892e80bdb4872bcc8183120b07a",
+      "previousSha256": "322b7e92ef79d35821f7859ce04500819e819892e80bdb4872bcc8183120b07a"
+    },
+    {
+      "source": "ucrt64/bin/System.CommandLine.dll",
+      "destination": "ucrt64/libexec/git-core/System.CommandLine.dll",
+      "sha256": "7013e24a56109cb1cdf2dbe493b03540ed9cf9e23b7b35d71f37237b0c9305e8",
+      "previousSha256": "7013e24a56109cb1cdf2dbe493b03540ed9cf9e23b7b35d71f37237b0c9305e8"
+    },
+    {
+      "source": "ucrt64/bin/System.ComponentModel.Annotations.dll",
+      "destination": "ucrt64/libexec/git-core/System.ComponentModel.Annotations.dll",
+      "sha256": "46736b11724e6107112751fb20b013e9158fd9b335c19ee408b3df309b3c52b6",
+      "previousSha256": "46736b11724e6107112751fb20b013e9158fd9b335c19ee408b3df309b3c52b6"
+    },
+    {
+      "source": "ucrt64/bin/System.Diagnostics.DiagnosticSource.dll",
+      "destination": "ucrt64/libexec/git-core/System.Diagnostics.DiagnosticSource.dll",
+      "sha256": "f539096f5e4bc3e018f00206da279a9a664b6e5a44b9c304d8949abf004205f4",
+      "previousSha256": "f539096f5e4bc3e018f00206da279a9a664b6e5a44b9c304d8949abf004205f4"
+    },
+    {
+      "source": "ucrt64/bin/System.Formats.Asn1.dll",
+      "destination": "ucrt64/libexec/git-core/System.Formats.Asn1.dll",
+      "sha256": "52abac01da817aec9c53c1b4e683bcfc24ec22e86c7156a70678d3014d658c83",
+      "previousSha256": "52abac01da817aec9c53c1b4e683bcfc24ec22e86c7156a70678d3014d658c83"
+    },
+    {
+      "source": "ucrt64/bin/System.IO.FileSystem.AccessControl.dll",
+      "destination": "ucrt64/libexec/git-core/System.IO.FileSystem.AccessControl.dll",
+      "sha256": "03dca81b81188f83ef7621752c48417428ebb1c2e8550c3cb4c9d3aae713fb7b",
+      "previousSha256": "03dca81b81188f83ef7621752c48417428ebb1c2e8550c3cb4c9d3aae713fb7b"
+    },
+    {
+      "source": "ucrt64/bin/System.Memory.dll",
+      "destination": "ucrt64/libexec/git-core/System.Memory.dll",
+      "sha256": "a538621e978f6559c96c401a0c35f9fbbbe85c18db496c33debe93d6865d71bb",
+      "previousSha256": "a538621e978f6559c96c401a0c35f9fbbbe85c18db496c33debe93d6865d71bb"
+    },
+    {
+      "source": "ucrt64/bin/System.Numerics.Vectors.dll",
+      "destination": "ucrt64/libexec/git-core/System.Numerics.Vectors.dll",
+      "sha256": "0dcbc9b6f7115e8aaa401850253aef651f47615e6e2006bc99840d836a1691f5",
+      "previousSha256": "0dcbc9b6f7115e8aaa401850253aef651f47615e6e2006bc99840d836a1691f5"
+    },
+    {
+      "source": "ucrt64/bin/System.Runtime.CompilerServices.Unsafe.dll",
+      "destination": "ucrt64/libexec/git-core/System.Runtime.CompilerServices.Unsafe.dll",
+      "sha256": "cff361880bf7962e876c968bd7cc2144338e8d9dc84a0c9db933cfffc328df6c",
+      "previousSha256": "cff361880bf7962e876c968bd7cc2144338e8d9dc84a0c9db933cfffc328df6c"
+    },
+    {
+      "source": "ucrt64/bin/System.Security.AccessControl.dll",
+      "destination": "ucrt64/libexec/git-core/System.Security.AccessControl.dll",
+      "sha256": "40d981a0cafd6c07deacc0bafb93548d282b3faadb09c5e8cb222ba77a3e7feb",
+      "previousSha256": "40d981a0cafd6c07deacc0bafb93548d282b3faadb09c5e8cb222ba77a3e7feb"
+    },
+    {
+      "source": "ucrt64/bin/System.Security.Cryptography.ProtectedData.dll",
+      "destination": "ucrt64/libexec/git-core/System.Security.Cryptography.ProtectedData.dll",
+      "sha256": "95500dff838eec1e079bc94c4e0f8db3e7df6f1fc2dfdd0a18c3276baf63e62c",
+      "previousSha256": "95500dff838eec1e079bc94c4e0f8db3e7df6f1fc2dfdd0a18c3276baf63e62c"
+    },
+    {
+      "source": "ucrt64/bin/System.Security.Principal.Windows.dll",
+      "destination": "ucrt64/libexec/git-core/System.Security.Principal.Windows.dll",
+      "sha256": "0139ce79d7ec025724732f4c62e8d4008898942d18b8f040f067f7639ffd5b55",
+      "previousSha256": "0139ce79d7ec025724732f4c62e8d4008898942d18b8f040f067f7639ffd5b55"
+    },
+    {
+      "source": "ucrt64/bin/System.Text.Encodings.Web.dll",
+      "destination": "ucrt64/libexec/git-core/System.Text.Encodings.Web.dll",
+      "sha256": "5690c9873b767956258bba077d734a92cb0514721ad6801e01e1542530ed4297",
+      "previousSha256": "5690c9873b767956258bba077d734a92cb0514721ad6801e01e1542530ed4297"
+    },
+    {
+      "source": "ucrt64/bin/System.Text.Json.dll",
+      "destination": "ucrt64/libexec/git-core/System.Text.Json.dll",
+      "sha256": "76a73b925787597c25456dbe27b7bed58d2fce89034fed323f08135c20f4ea55",
+      "previousSha256": "76a73b925787597c25456dbe27b7bed58d2fce89034fed323f08135c20f4ea55"
+    },
+    {
+      "source": "ucrt64/bin/System.Threading.Tasks.Extensions.dll",
+      "destination": "ucrt64/libexec/git-core/System.Threading.Tasks.Extensions.dll",
+      "sha256": "74f7f157ce574a131da14186964c347f6b3200cf745c67b28b52da51bf963e50",
+      "previousSha256": "74f7f157ce574a131da14186964c347f6b3200cf745c67b28b52da51bf963e50"
+    },
+    {
+      "source": "ucrt64/bin/System.ValueTuple.dll",
+      "destination": "ucrt64/libexec/git-core/System.ValueTuple.dll",
+      "sha256": "420fa431a72f24995c72a57b4b134c29fd0a11e56aad1b860a1e6905d268ecb1",
+      "previousSha256": "420fa431a72f24995c72a57b4b134c29fd0a11e56aad1b860a1e6905d268ecb1"
+    },
+    {
+      "source": "ucrt64/bin/av_libglesv2.dll",
+      "destination": "ucrt64/libexec/git-core/av_libglesv2.dll",
+      "sha256": "a5e15a6b84c938c23816ed78475294bc28994582c3659965abc6ca3dceac8fed",
+      "previousSha256": "a5e15a6b84c938c23816ed78475294bc28994582c3659965abc6ca3dceac8fed"
+    },
+    {
+      "source": "ucrt64/bin/edit.dll",
+      "destination": "ucrt64/libexec/git-core/edit.dll",
+      "sha256": "4a52a91d0c5c3bad66c3512e23c78229615bc555c9d4ae41c8531b0effa1f953",
+      "previousSha256": "4a52a91d0c5c3bad66c3512e23c78229615bc555c9d4ae41c8531b0effa1f953"
+    },
+    {
+      "source": "ucrt64/bin/gcmcore.dll",
+      "destination": "ucrt64/libexec/git-core/gcmcore.dll",
+      "sha256": "cb6a89c6f288117da4b77a902505643230b9e3cdba48cfe88719112a51da0690",
+      "previousSha256": "cb6a89c6f288117da4b77a902505643230b9e3cdba48cfe88719112a51da0690"
+    },
+    {
+      "source": "ucrt64/bin/libHarfBuzzSharp.dll",
+      "destination": "ucrt64/libexec/git-core/libHarfBuzzSharp.dll",
+      "sha256": "8449848dd71c47bebfb16892d56918f2e26706d67138133fdb940831fd9f09e3",
+      "previousSha256": "8449848dd71c47bebfb16892d56918f2e26706d67138133fdb940831fd9f09e3"
+    },
+    {
+      "source": "ucrt64/bin/libSkiaSharp.dll",
+      "destination": "ucrt64/libexec/git-core/libSkiaSharp.dll",
+      "sha256": "8dc867e29f3dacca41e15af5d557542f4982c59f770ba6ac811ed6026fd2874e",
+      "previousSha256": "8dc867e29f3dacca41e15af5d557542f4982c59f770ba6ac811ed6026fd2874e"
+    },
+    {
+      "source": "ucrt64/bin/libbrotlicommon.dll",
+      "destination": "ucrt64/libexec/git-core/libbrotlicommon.dll",
+      "sha256": "7b0047dc16dd92a7932124dfd5a6e698d342f533a15d37d61f710def66091436",
+      "previousSha256": "7b0047dc16dd92a7932124dfd5a6e698d342f533a15d37d61f710def66091436"
+    },
+    {
+      "source": "ucrt64/bin/libbrotlidec.dll",
+      "destination": "ucrt64/libexec/git-core/libbrotlidec.dll",
+      "sha256": "c4c987a01597ddf969d93023f933f999a20f285588b0decb4deeb780c9e9cdf8",
+      "previousSha256": "c4c987a01597ddf969d93023f933f999a20f285588b0decb4deeb780c9e9cdf8"
+    },
+    {
+      "source": "ucrt64/bin/libbrotlienc.dll",
+      "destination": "ucrt64/libexec/git-core/libbrotlienc.dll",
+      "sha256": "03f9a82d293caf5b4065a9641dd5309e27aefc5c8111eeec25f906e47ec6c934",
+      "previousSha256": "03f9a82d293caf5b4065a9641dd5309e27aefc5c8111eeec25f906e47ec6c934"
+    },
+    {
+      "source": "ucrt64/bin/libbz2-1.dll",
+      "destination": "ucrt64/libexec/git-core/libbz2-1.dll",
+      "sha256": "1790bf6473c9d48db14c1f0ee8124142327556d281299ea2a72ee361118ee01a",
+      "previousSha256": "1790bf6473c9d48db14c1f0ee8124142327556d281299ea2a72ee361118ee01a"
+    },
+    {
+      "source": "ucrt64/bin/libcares-2.dll",
+      "destination": "ucrt64/libexec/git-core/libcares-2.dll",
+      "sha256": "a2b0365197ba695683c1f372b00a1d702df68d447890f10c2951d6cbfea49072",
+      "previousSha256": "a2b0365197ba695683c1f372b00a1d702df68d447890f10c2951d6cbfea49072"
+    },
+    {
+      "source": "ucrt64/bin/libcrypto-3-x64.dll",
+      "destination": "ucrt64/libexec/git-core/libcrypto-3-x64.dll",
+      "sha256": "f8839fd7d5b5e7b1763c88705538c5762a2f97df17f37092e37de3c663f30b1e",
+      "previousSha256": "f8839fd7d5b5e7b1763c88705538c5762a2f97df17f37092e37de3c663f30b1e"
+    },
+    {
+      "source": "ucrt64/bin/libcurl-4.dll",
+      "destination": "ucrt64/libexec/git-core/libcurl-4.dll",
+      "sha256": "3e4d1b80a3479ca518a5d7f2e4fecc00f5ec22932ac22fb6d23d6eb20ef8885a",
+      "previousSha256": "3e4d1b80a3479ca518a5d7f2e4fecc00f5ec22932ac22fb6d23d6eb20ef8885a"
+    },
+    {
+      "source": "ucrt64/bin/libcurl-openssl-4.dll",
+      "destination": "ucrt64/libexec/git-core/libcurl-openssl-4.dll",
+      "sha256": "cfa84b0c99d1a1f4af465cf143072d9ec496e1a00fcd463078fbbbf6996f6bd1",
+      "previousSha256": "cfa84b0c99d1a1f4af465cf143072d9ec496e1a00fcd463078fbbbf6996f6bd1"
+    },
+    {
+      "source": "ucrt64/bin/libexpat-1.dll",
+      "destination": "ucrt64/libexec/git-core/libexpat-1.dll",
+      "sha256": "8a10cf7e89524b621d5f74bd4aedc659c47c7ce397d489f323a1065ba695027a",
+      "previousSha256": "8a10cf7e89524b621d5f74bd4aedc659c47c7ce397d489f323a1065ba695027a"
+    },
+    {
+      "source": "ucrt64/bin/libffi-8.dll",
+      "destination": "ucrt64/libexec/git-core/libffi-8.dll",
+      "sha256": "f96cf79b75f33a10023d001673b564538023395c94b3c58e1db53114976a7c25",
+      "previousSha256": "f96cf79b75f33a10023d001673b564538023395c94b3c58e1db53114976a7c25"
+    },
+    {
+      "source": "ucrt64/bin/libgcc_s_seh-1.dll",
+      "destination": "ucrt64/libexec/git-core/libgcc_s_seh-1.dll",
+      "sha256": "791ebf66e99c7c1b4ed3666468cec45a0172b4c8942ac6c84c3e9cab3e1b5270",
+      "previousSha256": "791ebf66e99c7c1b4ed3666468cec45a0172b4c8942ac6c84c3e9cab3e1b5270"
+    },
+    {
+      "source": "ucrt64/bin/libgmp-10.dll",
+      "destination": "ucrt64/libexec/git-core/libgmp-10.dll",
+      "sha256": "c2567ccf3f410c3411ba7cd4b7ba14f393a0e70a1d0c0593297df6706b5fba96",
+      "previousSha256": "c2567ccf3f410c3411ba7cd4b7ba14f393a0e70a1d0c0593297df6706b5fba96"
+    },
+    {
+      "source": "ucrt64/bin/libhogweed-7.dll",
+      "destination": "ucrt64/libexec/git-core/libhogweed-7.dll",
+      "sha256": "b48e33181b78d715ba310581f4c72376c959854638bf635e1703e5fc1b783498",
+      "previousSha256": "b48e33181b78d715ba310581f4c72376c959854638bf635e1703e5fc1b783498"
+    },
+    {
+      "source": "ucrt64/bin/libiconv-2.dll",
+      "destination": "ucrt64/libexec/git-core/libiconv-2.dll",
+      "sha256": "94ec68fb8d342b6c91b6b48a8d95092819cdcd006a7166e0b68062f946afd08a",
+      "previousSha256": "94ec68fb8d342b6c91b6b48a8d95092819cdcd006a7166e0b68062f946afd08a"
+    },
+    {
+      "source": "ucrt64/bin/libidn2-0.dll",
+      "destination": "ucrt64/libexec/git-core/libidn2-0.dll",
+      "sha256": "a054a6bb69aaf4666157f968740412e9697085cbc1e48a78f8dd9622169c5aaf",
+      "previousSha256": "a054a6bb69aaf4666157f968740412e9697085cbc1e48a78f8dd9622169c5aaf"
+    },
+    {
+      "source": "ucrt64/bin/libintl-8.dll",
+      "destination": "ucrt64/libexec/git-core/libintl-8.dll",
+      "sha256": "0e5a178731e6be6d115442a6ade3df7f03265cd1fc4338f8b6f86a8001cbf582",
+      "previousSha256": "0e5a178731e6be6d115442a6ade3df7f03265cd1fc4338f8b6f86a8001cbf582"
+    },
+    {
+      "source": "ucrt64/bin/liblzma-5.dll",
+      "destination": "ucrt64/libexec/git-core/liblzma-5.dll",
+      "sha256": "d97a260b8bb4f6affc34ec47249429240068b94bb6f7dc30c4d64daaafb3ac69",
+      "previousSha256": "d97a260b8bb4f6affc34ec47249429240068b94bb6f7dc30c4d64daaafb3ac69"
+    },
+    {
+      "source": "ucrt64/bin/libnettle-9.dll",
+      "destination": "ucrt64/libexec/git-core/libnettle-9.dll",
+      "sha256": "9b9f8bffca94d3cca7d1afb77d9deb0fa34427eaa05f1832037f46bc9e3dc134",
+      "previousSha256": "9b9f8bffca94d3cca7d1afb77d9deb0fa34427eaa05f1832037f46bc9e3dc134"
+    },
+    {
+      "source": "ucrt64/bin/libnghttp2-14.dll",
+      "destination": "ucrt64/libexec/git-core/libnghttp2-14.dll",
+      "sha256": "550b9933ce54833ebb2c0e24b43e1463006c6c62305c471570c6bf18095581bd",
+      "previousSha256": "550b9933ce54833ebb2c0e24b43e1463006c6c62305c471570c6bf18095581bd"
+    },
+    {
+      "source": "ucrt64/bin/libp11-kit-0.dll",
+      "destination": "ucrt64/libexec/git-core/libp11-kit-0.dll",
+      "sha256": "c24fcbd4d67f6f837a1cc29bd37a2980670febfa64b1a424720e5768ff91cfa8",
+      "previousSha256": "c24fcbd4d67f6f837a1cc29bd37a2980670febfa64b1a424720e5768ff91cfa8"
+    },
+    {
+      "source": "ucrt64/bin/libpcre2-8-0.dll",
+      "destination": "ucrt64/libexec/git-core/libpcre2-8-0.dll",
+      "sha256": "1f609cde2ce432efb7d2b0c7b84a14a6dbfc9622d1ac1a3cbadf51c5b0b4dada",
+      "previousSha256": "1f609cde2ce432efb7d2b0c7b84a14a6dbfc9622d1ac1a3cbadf51c5b0b4dada"
+    },
+    {
+      "source": "ucrt64/bin/libpcre2-posix-3.dll",
+      "destination": "ucrt64/libexec/git-core/libpcre2-posix-3.dll",
+      "sha256": "1d03f08f6dcd77a51129bedd672c93d82c8297709909d7dd521b74cfc466d5d7",
+      "previousSha256": "1d03f08f6dcd77a51129bedd672c93d82c8297709909d7dd521b74cfc466d5d7"
+    },
+    {
+      "source": "ucrt64/bin/libpsl-5.dll",
+      "destination": "ucrt64/libexec/git-core/libpsl-5.dll",
+      "sha256": "a531e72de3c64d43fb83cbfb6fa63e5ee982a970292ec51314e29d0acabf1dd5",
+      "previousSha256": "a531e72de3c64d43fb83cbfb6fa63e5ee982a970292ec51314e29d0acabf1dd5"
+    },
+    {
+      "source": "ucrt64/bin/libssh2-1.dll",
+      "destination": "ucrt64/libexec/git-core/libssh2-1.dll",
+      "sha256": "a0e7eea75814708ce5c9b2a83998b14ac1268b70cccc2c22686f4ab585a3aac1",
+      "previousSha256": "a0e7eea75814708ce5c9b2a83998b14ac1268b70cccc2c22686f4ab585a3aac1"
+    },
+    {
+      "source": "ucrt64/bin/libssl-3-x64.dll",
+      "destination": "ucrt64/libexec/git-core/libssl-3-x64.dll",
+      "sha256": "6af55a4d522e2cc29ff0833cad4f6f7560f8ba2d107b97990d9415c590a4224a",
+      "previousSha256": "6af55a4d522e2cc29ff0833cad4f6f7560f8ba2d107b97990d9415c590a4224a"
+    },
+    {
+      "source": "ucrt64/bin/libstdc++-6.dll",
+      "destination": "ucrt64/libexec/git-core/libstdc++-6.dll",
+      "sha256": "4e4822dc4aaa99383f581dae7ab9464ae89346c5ca742f7efbcdebe20b0fe7b5",
+      "previousSha256": "4e4822dc4aaa99383f581dae7ab9464ae89346c5ca742f7efbcdebe20b0fe7b5"
+    },
+    {
+      "source": "ucrt64/bin/libtasn1-6.dll",
+      "destination": "ucrt64/libexec/git-core/libtasn1-6.dll",
+      "sha256": "9793128fa5028fe8d8b49407a6ed900a2315444f9f7444a146f0b62f08c1c5bb",
+      "previousSha256": "9793128fa5028fe8d8b49407a6ed900a2315444f9f7444a146f0b62f08c1c5bb"
+    },
+    {
+      "source": "ucrt64/bin/libunistring-5.dll",
+      "destination": "ucrt64/libexec/git-core/libunistring-5.dll",
+      "sha256": "ee39258fa1086269674a8179d3cfaf7c4e380ada14441b5dd9ed53d82d15c4e3",
+      "previousSha256": "ee39258fa1086269674a8179d3cfaf7c4e380ada14441b5dd9ed53d82d15c4e3"
+    },
+    {
+      "source": "ucrt64/bin/libwinpthread-1.dll",
+      "destination": "ucrt64/libexec/git-core/libwinpthread-1.dll",
+      "sha256": "d837ef67644c195210daebe7612ccebebc47773f66085eeedd4892800dac8634",
+      "previousSha256": "d837ef67644c195210daebe7612ccebebc47773f66085eeedd4892800dac8634"
+    },
+    {
+      "source": "ucrt64/bin/libzstd.dll",
+      "destination": "ucrt64/libexec/git-core/libzstd.dll",
+      "sha256": "48368ab0ca622d0ec12f41ce85d91f22866bf5da92c77a69a06483564c93816c",
+      "previousSha256": "48368ab0ca622d0ec12f41ce85d91f22866bf5da92c77a69a06483564c93816c"
+    },
+    {
+      "source": "ucrt64/bin/msalruntime.dll",
+      "destination": "ucrt64/libexec/git-core/msalruntime.dll",
+      "sha256": "ad1b1935ccbbde75e544641bd9159e7b5bd6d394ddcf4c81aeb7cfad1ebba07a",
+      "previousSha256": "ad1b1935ccbbde75e544641bd9159e7b5bd6d394ddcf4c81aeb7cfad1ebba07a"
+    },
+    {
+      "source": "ucrt64/bin/tcl86.dll",
+      "destination": "ucrt64/libexec/git-core/tcl86.dll",
+      "sha256": "b338f73962cefc25bb05b9b92caaedcaabdad8068a74bf489a98627fbcdff914",
+      "previousSha256": "b338f73962cefc25bb05b9b92caaedcaabdad8068a74bf489a98627fbcdff914"
+    },
+    {
+      "source": "ucrt64/bin/tk86.dll",
+      "destination": "ucrt64/libexec/git-core/tk86.dll",
+      "sha256": "30fa06d358fdd88a4fdbe44256553ddf58b96ce6de00cd3cf1ac14937a5dbf80",
+      "previousSha256": "30fa06d358fdd88a4fdbe44256553ddf58b96ce6de00cd3cf1ac14937a5dbf80"
+    },
+    {
+      "source": "ucrt64/bin/zlib1.dll",
+      "destination": "ucrt64/libexec/git-core/zlib1.dll",
+      "sha256": "8ae7aeb0467763a1e271cd831ca8e2f7fd101602adb9923100ea26c6be2a559b",
+      "previousSha256": "8ae7aeb0467763a1e271cd831ca8e2f7fd101602adb9923100ea26c6be2a559b"
+    }
+  ]
+}

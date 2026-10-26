@@ -76,6 +76,13 @@ await execute(python, ['-I', '-c', 'import sys;sys.path.insert(0,sys.argv[1]);fr
 const gitRoot = path.join(resources, 'git-runtime/win32-x64');
 await verifyWindowsGitRuntime(gitRoot);
 const bash = path.join(gitRoot, 'usr/bin/bash.exe');
+const git = path.join(gitRoot, 'cmd/git.exe');
+const gitEnvironment = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: 'NUL' };
+await execute(git, ['-c', 'init.defaultBranch=main', 'init', cwd], { timeout: 30000, env: gitEnvironment });
+const gitRootReadback = await execute(git, ['-C', cwd, 'rev-parse', '--show-toplevel'], { timeout: 30000, env: gitEnvironment });
+assert.equal(await fs.realpath(gitRootReadback.stdout.trim()), await fs.realpath(cwd));
+const gitStatus = await execute(git, ['-C', cwd, 'status', '--porcelain'], { timeout: 30000, env: gitEnvironment });
+assert.equal(gitStatus.stdout, '');
 const { EchoHookPackageManager } = await tsImport('../packages/core/src/echo-hook-package.ts', import.meta.url);
 const client = { runtime: { source: 'bundled', version: '0.163.0', codexHome: path.join(appData, 'codex') }, request: async () => { throw new Error('unexpected native request'); } };
 // Import runs fixed source integrity, interpreter and registration checks.
@@ -106,5 +113,5 @@ const video = JSON.parse((await execute(ffprobe, ['-v', 'error', '-show_streams'
 assert.equal(video.streams[0].codec_type, 'video');
 assert.ok(Number(video.streams[0].duration) > 0);
 const canvas = await execute(process.execPath, ['-e', 'const r=require("node:module").createRequire(process.argv[1]+"/package.json");if(r("@napi-rs/canvas").createCanvas(8,8).toBuffer("image/png").length<10)throw Error("canvas")', resources], { timeout: 30000 });
-await fs.writeFile(path.join(output, 'receipt.json'), JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version, checks: { electron: JSON.parse(electronProbe.stdout), codex: codexProbe.stdout.trim(), cua: { executable: cuaProbe.stdout.trim(), nativeSdk: JSON.parse(cuaSdk.stdout) }, rongjingCommands: workerCalls, realCompositionReadback: true, fixedHookImport: true, crossProjectBlock: rejected, correction: correction.code, realVideo: video.streams[0], nativeCanvas: canvas.stdout }, buildInfo: JSON.parse(await fs.readFile(path.join(candidate, 'build-info.json'), 'utf8')) }, null, 2));
+await fs.writeFile(path.join(output, 'receipt.json'), JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version, checks: { electron: JSON.parse(electronProbe.stdout), codex: codexProbe.stdout.trim(), cua: { executable: cuaProbe.stdout.trim(), nativeSdk: JSON.parse(cuaSdk.stdout) }, git: { revParse: true, cleanStatus: true }, rongjingCommands: workerCalls, realCompositionReadback: true, fixedHookImport: true, crossProjectBlock: rejected, correction: correction.code, realVideo: video.streams[0], nativeCanvas: canvas.stdout }, buildInfo: JSON.parse(await fs.readFile(path.join(candidate, 'build-info.json'), 'utf8')) }, null, 2));
 console.log('Windows 执行检查、中文路径、真实短片及原生画布验收通过');
