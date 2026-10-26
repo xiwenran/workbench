@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { storageLstat } from './windows-safe-io.js';
 import { randomUUID } from "node:crypto";
 import { KnowledgeLibrary, type KnowledgeAppendTarget, type KnowledgeConnection, type KnowledgeCreateTarget } from "./knowledge-library.js";
 import { KnowledgeCurrentCapture, captureSectionAnchors, type CurrentCaptureCase } from "./knowledge-current-capture.js";
@@ -95,7 +96,7 @@ export class KnowledgePublicationService {
     let journal: Awaited<ReturnType<typeof maintenanceBackup>> | undefined, moveAttempted = false, bioAttempted = false;
     const checkMoved = async () => {
       try {
-        const moved = await this.library.snapshotAppendTarget(binding.target.path, binding.inspection.connection), parent = await fs.lstat(binding.source.parent);
+        const moved = await this.library.snapshotAppendTarget(binding.target.path, binding.inspection.connection), parent = await storageLstat(binding.source.parent);
         if (!moved.bytes.equals(binding.source.bytes) || !sameMaintenanceIdentity(moved.identity, binding.source.identity) || !sameMaintenanceIdentity(parent, binding.source.parentIdentity) || !sameMaintenanceIdentity(moved.parentIdentity, binding.target.parentIdentity) || !sameMaintenanceIdentity(moved.rootIdentity, binding.source.rootIdentity)) return maintenanceFail("归档后的文章对象、全文或目录已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
         try { await fs.lstat(binding.source.target); return maintenanceFail("原草稿路径再次存在，请核对归档结果", "MAINTENANCE_MOVE_UNVERIFIED", 500); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       } catch (error) {

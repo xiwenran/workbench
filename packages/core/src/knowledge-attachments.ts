@@ -3,14 +3,14 @@ import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { windowsSafeIO } from './windows-safe-io.js';
+import { windowsSafeIO, storageLstat, storageFstat, storageIdentity, storageIdentityPair, sameStorageIdentity } from './windows-safe-io.js';
 import { KnowledgeLibrary, knowledgeConnectionScope, type KnowledgeConnection } from './knowledge-library.js';
 import { KnowledgeReaderStore } from './knowledge-reader-store.js';
 import { KnowledgePageEditor } from './knowledge-page-editor.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
 
 const hash = (v: Buffer | string) => createHash('sha256').update(v).digest('hex');
-const same = (a: {dev:number;ino:number}, b: {dev:number;ino:number}) => a.dev === b.dev && a.ino === b.ino;
+const same = sameStorageIdentity;
 const allowed = /\.(?:png|jpe?g|gif|webp|pdf|docx|pptx|xlsx|txt|md)$/i;
 const image = /\.(?:png|jpe?g|gif|webp)$/i;
 const documentTypes: Record<string,string> = { '.pdf':'application/pdf', '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.txt':'text/plain; charset=utf-8' };
@@ -55,24 +55,24 @@ export class KnowledgeAttachmentService {
   constructor(private library:KnowledgeLibrary, private reader:KnowledgeReaderStore, private editor:KnowledgePageEditor, private project:(id:string)=>Promise<{path:string;status?:string}>, private python:string, private appDataDir:string) {}
   private async source(projectId:string, rel:string, directory=false):Promise<Source> {
     const p=await this.project(projectId); if(p.status==='missing'||!path.isAbsolute(p.path)||p.path.split(path.sep).filter(Boolean).some(sensitive)||await fs.realpath(p.path)!==p.path) return fail('来源项目不可用','ATTACHMENT_SOURCE',403);
-    const rootStat=await fs.lstat(p.path); const target=path.join(p.path,rel);
+    const rootStat=await storageLstat(p.path); const target=path.join(p.path,rel);
     if(await fs.realpath(target)!==target) return fail('资料包含符号链接','ATTACHMENT_SOURCE',403);
-    const parentStat=await fs.lstat(path.dirname(target));
+    const parentStat=await storageLstat(path.dirname(target));
     if(process.platform==='win32'&&directory){
-      const stat=await fs.lstat(target);if(!stat.isDirectory()||stat.isSymbolicLink())return fail('来源目录不可用','ATTACHMENT_SOURCE',403);
-      await windowsSafeIO(this.python,{operation:'inspect',root:p.path,rootIdentity:[rootStat.dev,rootStat.ino],parent:target,parentIdentity:[stat.dev,stat.ino],name:'unused'});
+      const stat=await storageLstat(target);if(!stat.isDirectory()||stat.isSymbolicLink())return fail('来源目录不可用','ATTACHMENT_SOURCE',403);
+      await windowsSafeIO(this.python,{operation:'inspect',root:p.path,rootIdentity:storageIdentityPair(rootStat),parent:target,parentIdentity:storageIdentityPair(stat),name:'unused'});
       return {root:p.path,rootStat,parentStat,stat,bytes:Buffer.alloc(0)};
     }
     const handle=await fs.open(target,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
-    try { const stat=await handle.stat(); if(directory ? !stat.isDirectory() : !stat.isFile()||stat.nlink!==1||!!(stat.mode&0o111)||!allowed.test(rel)) return fail('仅支持独立的普通文档与图片','ATTACHMENT_SOURCE',403);
+    try { const stat=await storageFstat(handle); if(directory ? !stat.isDirectory() : !stat.isFile()||stat.nlink!==1||!!(stat.mode&0o111)||!allowed.test(rel)) return fail('仅支持独立的普通文档与图片','ATTACHMENT_SOURCE',403);
       if(!directory&&stat.size>(/\.md$/i.test(rel)?1:image.test(rel)?10:32)*1024*1024) return fail('Markdown 最多 1 MiB，图片最多 10 MiB，其他文档最多 32 MiB','ATTACHMENT_SIZE',413);
-      const buffer=Buffer.alloc(directory?0:Math.min(stat.size+1,32*1024*1024+1));let total=0;while(total<buffer.length){const result=await handle.read(buffer,total,buffer.length-total,null);if(!result.bytesRead)break;total+=result.bytesRead;}const bytes=buffer.subarray(0,total); const after=await handle.stat();
-      if(!directory&&bytes.length!==stat.size||!same(stat,after)||stat.size!==after.size||stat.mtimeMs!==after.mtimeMs||stat.ctimeMs!==after.ctimeMs||!same(after,await fs.lstat(target))) return fail('来源文件已变化','ATTACHMENT_CHANGED',409);
+      const buffer=Buffer.alloc(directory?0:Math.min(stat.size+1,32*1024*1024+1));let total=0;while(total<buffer.length){const result=await handle.read(buffer,total,buffer.length-total,null);if(!result.bytesRead)break;total+=result.bytesRead;}const bytes=buffer.subarray(0,total); const after=await storageFstat(handle);
+      if(!directory&&bytes.length!==stat.size||!same(stat,after)||stat.size!==after.size||stat.mtimeMs!==after.mtimeMs||stat.ctimeMs!==after.ctimeMs||!same(after,await storageLstat(target))) return fail('来源文件已变化','ATTACHMENT_CHANGED',409);
       // Extension alone must not disguise executable payloads or private key material.
       if(!directory && (/^(?:#!|MZ|\x7fELF)/.test(bytes.subarray(0,8).toString('latin1'))||/-----BEGIN (?:.*PRIVATE KEY|OPENSSH)/.test(bytes.toString('utf8'))||['cffaedfe','feedfacf','cafebabe'].includes(bytes.subarray(0,4).toString('hex')))) return fail('来源不是可复制的普通资料','ATTACHMENT_SOURCE',403);
       if(!directory&&(documentTypes[path.posix.extname(rel).toLowerCase()]||/\.md$/i.test(rel)))this.validateDocument(bytes,rel);
       if(!directory&&image.test(rel)){const ext=path.posix.extname(rel).toLowerCase();const valid=ext==='.png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):ext==='.jpg'||ext==='.jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:ext==='.gif'?/^(GIF87a|GIF89a)$/.test(bytes.subarray(0,6).toString('ascii')):bytes.subarray(0,4).toString('ascii')==='RIFF'&&bytes.subarray(8,12).toString('ascii')==='WEBP';if(!valid)return fail('图片内容与类型不匹配','ATTACHMENT_TYPE',403);}
-      if(process.platform==='win32'&&!directory){const result=await windowsSafeIO(this.python,{operation:'read',root:p.path,rootIdentity:[rootStat.dev,rootStat.ino],parent:path.dirname(target),parentIdentity:[parentStat.dev,parentStat.ino],name:path.basename(target),identity:[stat.dev,stat.ino],limit:33554432},{maxOutput:50_000_000});if(typeof result.content!=='string'||!Buffer.from(result.content,'base64').equals(bytes))return fail('来源文件已变化','ATTACHMENT_CHANGED',409);}
+      if(process.platform==='win32'&&!directory){const result=await windowsSafeIO(this.python,{operation:'read',root:p.path,rootIdentity:storageIdentityPair(rootStat),parent:path.dirname(target),parentIdentity:storageIdentityPair(parentStat),name:path.basename(target),identity:storageIdentityPair(stat),limit:33554432},{maxOutput:50_000_000});if(typeof result.content!=='string'||!Buffer.from(result.content,'base64').equals(bytes))return fail('来源文件已变化','ATTACHMENT_CHANGED',409);}
       return {root:p.path,rootStat,parentStat,stat,bytes};
     } finally {await handle.close();}
   }
@@ -92,19 +92,19 @@ export class KnowledgeAttachmentService {
     const status=await this.library.status();const connection=status.connection;
     if(!connection?.enabled||!status.health.ok||typeof p.scope!=='string'||p.scope!==knowledgeConnectionScope(connection))return fail('附件所属知识库授权已变化，请返回原页刷新','ATTACHMENT_SCOPE',403);
     const parentRel=path.posix.dirname(rel);await this.library.list(parentRel,connection);
-    const parent=path.join(connection.root,parentRel),target=path.join(connection.root,rel);const parentStat=await fs.lstat(parent);
+    const parent=path.join(connection.root,parentRel),target=path.join(connection.root,rel);const parentStat=await storageLstat(parent);
     if(await fs.realpath(target)!==target)return fail('附件不能包含符号链接','ATTACHMENT_SOURCE',403);
     const handle=await fs.open(target,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
     try {
-      const before=await handle.stat();
+      const before=await storageFstat(handle);
       if(!before.isFile()||before.nlink!==1||before.mode&0o111)return fail('附件需要是独立普通文档','ATTACHMENT_SOURCE',403);
       if(before.size>32*1024*1024)return fail('附件超过 32 MiB 读取上限','ATTACHMENT_SIZE',413);
       const buffer=Buffer.alloc(before.size+1);let total=0;while(total<buffer.length){const n=await handle.read(buffer,total,buffer.length-total,null);if(!n.bytesRead)break;total+=n.bytesRead;}
-      const after=await handle.stat();const current=await fs.lstat(target);
+      const after=await storageFstat(handle);const current=await storageLstat(target);
       await this.library.assertConnection(connection);await this.library.list(parentRel,connection);
-      if(!same(before,after)||!same(after,current)||current.isSymbolicLink()||after.nlink!==1||total!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||!same(parentStat,await fs.lstat(parent))||await fs.realpath(target)!==target)return fail('读取期间附件或目录已变化，请刷新原页','ATTACHMENT_CHANGED',409);
+      if(!same(before,after)||!same(after,current)||current.isSymbolicLink()||after.nlink!==1||total!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||!same(parentStat,await storageLstat(parent))||await fs.realpath(target)!==target)return fail('读取期间附件或目录已变化，请刷新原页','ATTACHMENT_CHANGED',409);
       const data=buffer.subarray(0,total);this.validateDocument(data,rel);
-      if(process.platform==='win32'){const result=await windowsSafeIO(this.python,{operation:'read',root:connection.root,rootIdentity:connection.rootIdentity?[connection.rootIdentity.dev,connection.rootIdentity.ino]:undefined,parent,parentIdentity:[parentStat.dev,parentStat.ino],name:path.basename(target),identity:[before.dev,before.ino],limit:33554432},{maxOutput:50_000_000});if(typeof result.content!=='string'||!Buffer.from(result.content,'base64').equals(data))return fail('读取期间附件已变化','ATTACHMENT_CHANGED',409);}
+      if(process.platform==='win32'){const result=await windowsSafeIO(this.python,{operation:'read',root:connection.root,rootIdentity:connection.rootIdentity?storageIdentityPair(connection.rootIdentity):undefined,parent,parentIdentity:storageIdentityPair(parentStat),name:path.basename(target),identity:storageIdentityPair(before),limit:33554432},{maxOutput:50_000_000});if(typeof result.content!=='string'||!Buffer.from(result.content,'base64').equals(data))return fail('读取期间附件已变化','ATTACHMENT_CHANGED',409);}
       return {data,contentType,name:path.basename(rel),sha256:hash(data)};
     } finally {await handle.close();}
   }
@@ -123,21 +123,21 @@ export class KnowledgeAttachmentService {
     const document=await this.reader.snapshot(p.pagePath);
     if(document.state.documentId!==p.expectedDocumentId||document.state.libraryId!==p.expectedLibraryId||document.document.sha256!==p.expectedPageSha256||document.state.draft) return fail('知识页已变化或有编辑草稿，请先保存并重新打开','ATTACHMENT_CHANGED',409);
     const name=path.basename(p.sourcePath); const targetPath=p.directory==='.'?name:`${p.directory}/${name}`;
-    const targetParent=path.join(connection.root,p.directory);const targetStat=await fs.lstat(targetParent);
-    try {await fs.lstat(path.join(connection.root,targetPath)); return fail('附件已存在，请在项目中另存新名称后选择','ATTACHMENT_EXISTS',409);} catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    const targetParent=path.join(connection.root,p.directory);const targetStat=await storageLstat(targetParent);
+    try {await storageLstat(path.join(connection.root,targetPath)); return fail('附件已存在，请在项目中另存新名称后选择','ATTACHMENT_EXISTS',409);} catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
     const link=path.posix.relative(path.posix.dirname(p.pagePath),targetPath).split('/').map(encodeURIComponent).join('/');
     const label=name.replace(/[\\\[\]]/g,'\\$&');const reference=`${image.test(name)?'!':''}[${label}](${link})`;const newline=document.document.content.includes('\r\n')&&!document.document.content.replace(/\r\n/g,'').includes('\n')?'\r\n':'\n';const content=document.document.content+newline+newline+reference+newline;
     for(const [id,old] of this.plans)if(!old.busy&&(old.receipt||old.preview.expiresAt<=Date.now()))this.plans.delete(id);
     if(this.plans.size>=32) return fail('待确认附件过多，请重新打开工作台','ATTACHMENT_LIMIT',409);
     const details={previewId:randomUUID(),libraryRoot:connection.root,projectName:path.basename(source.root),projectId:p.projectId,sourcePath:p.sourcePath,sourceSha256:hash(source.bytes),bytes:source.bytes.length,targetPath,pagePath:p.pagePath,pageSha256:p.expectedPageSha256,reference,content,expiresAt:Date.now()+600000};
-    const preview={...details,previewHash:hash(JSON.stringify({details,connection,source:[source.rootStat.dev,source.rootStat.ino,source.parentStat.dev,source.parentStat.ino,source.stat.dev,source.stat.ino],target:[targetStat.dev,targetStat.ino],state:document.state}))};
+    const preview={...details,previewHash:hash(JSON.stringify({details,connection,source:[storageIdentityPair(source.rootStat),storageIdentityPair(source.parentStat),storageIdentityPair(source.stat)],target:storageIdentityPair(targetStat),state:document.state}))};
     this.plans.set(preview.previewId,{input:{...p},preview,connection,source:{...source,bytes:Buffer.alloc(0)},targetParent,targetStat,stateRevision:document.state.revision});return preview;
   }
   private async persist(plan:Plan) {
     const dir=path.join(this.appDataDir,'knowledge-attachments'); await fs.mkdir(dir,{recursive:true,mode:0o700});
     if(await fs.realpath(dir)!==dir) return fail('附件回执目录不可用','ATTACHMENT_STORAGE',500);
     // Append-only receipts preserve ambiguous outcomes across restarts.
-    await fs.writeFile(path.join(dir,`${plan.preview.previewId}.${randomUUID()}.json`),JSON.stringify({recordedAt:Date.now(),projectId:plan.input.projectId,projectRoot:plan.source.root,sourcePath:plan.input.sourcePath,sourceIdentity:{dev:plan.source.stat.dev,ino:plan.source.stat.ino},projectIdentity:{dev:plan.source.rootStat.dev,ino:plan.source.rootStat.ino},sourceParentIdentity:{dev:plan.source.parentStat.dev,ino:plan.source.parentStat.ino},documentId:plan.input.expectedDocumentId,libraryId:plan.input.expectedLibraryId,receipt:plan.receipt,connection:plan.connection,directory:plan.input.directory,targetIdentity:{dev:plan.targetStat.dev,ino:plan.targetStat.ino},pageBefore:plan.preview.pageSha256,pageAfter:hash(plan.preview.content)})+'\n',{flag:'wx',mode:0o600});
+    await fs.writeFile(path.join(dir,`${plan.preview.previewId}.${randomUUID()}.json`),JSON.stringify({recordedAt:Date.now(),projectId:plan.input.projectId,projectRoot:plan.source.root,sourcePath:plan.input.sourcePath,sourceIdentity:storageIdentity(plan.source.stat),projectIdentity:storageIdentity(plan.source.rootStat),sourceParentIdentity:storageIdentity(plan.source.parentStat),documentId:plan.input.expectedDocumentId,libraryId:plan.input.expectedLibraryId,receipt:plan.receipt,connection:plan.connection,directory:plan.input.directory,targetIdentity:storageIdentity(plan.targetStat),pageBefore:plan.preview.pageSha256,pageAfter:hash(plan.preview.content)})+'\n',{flag:'wx',mode:0o600});
   }
   async confirm(input:unknown):Promise<KnowledgeAttachmentReceipt> {
     const p=fields(input,['previewId','expectedPreviewHash','confirmed']);const plan=typeof p.previewId==='string'?this.plans.get(p.previewId):undefined;
@@ -147,18 +147,18 @@ export class KnowledgeAttachmentService {
     try {
       await this.library.assertConnection(plan.connection);await this.library.list(plan.input.directory,plan.connection);
       const source=await this.source(plan.input.projectId,plan.input.sourcePath); const doc=await this.reader.snapshot(plan.input.pagePath);
-      if(!same(source.rootStat,plan.source.rootStat)||source.root!==plan.source.root||!same(source.parentStat,plan.source.parentStat)||!same(source.stat,plan.source.stat)||hash(source.bytes)!==plan.preview.sourceSha256||doc.state.documentId!==plan.input.expectedDocumentId||doc.state.libraryId!==plan.input.expectedLibraryId||doc.state.revision!==plan.stateRevision||doc.document.sha256!==plan.preview.pageSha256||doc.state.draft||!same(await fs.lstat(plan.targetParent),plan.targetStat)) return fail('来源、目录或知识页已变化，请重新预览','ATTACHMENT_CHANGED',409);
+      if(!same(source.rootStat,plan.source.rootStat)||source.root!==plan.source.root||!same(source.parentStat,plan.source.parentStat)||!same(source.stat,plan.source.stat)||hash(source.bytes)!==plan.preview.sourceSha256||doc.state.documentId!==plan.input.expectedDocumentId||doc.state.libraryId!==plan.input.expectedLibraryId||doc.state.revision!==plan.stateRevision||doc.document.sha256!==plan.preview.pageSha256||doc.state.draft||!same(await storageLstat(plan.targetParent),plan.targetStat)) return fail('来源、目录或知识页已变化，请重新预览','ATTACHMENT_CHANGED',409);
       if(process.platform==='win32') {
         await this.library.assertConnection(plan.connection);attempted=true;
         plan.receipt={previewId:plan.preview.previewId,status:'partial',targetPath:plan.preview.targetPath,pagePath:plan.input.pagePath,sourceSha256:plan.preview.sourceSha256,error:'复制结果待核对，尚未确认知识页关联'};await this.persist(plan);
-        await windowsSafeIO(this.python,{operation:'copy',root:plan.connection.root,rootIdentity:plan.connection.rootIdentity ? [plan.connection.rootIdentity.dev,plan.connection.rootIdentity.ino] : undefined,parent:plan.targetParent,parentIdentity:[plan.targetStat.dev,plan.targetStat.ino],name:path.basename(plan.preview.targetPath),sourceRoot:source.root,sourceRootIdentity:[source.rootStat.dev,source.rootStat.ino],sourceParent:path.dirname(path.join(source.root,plan.input.sourcePath)),sourceParentIdentity:[source.parentStat.dev,source.parentStat.ino],sourceName:path.basename(plan.input.sourcePath),identity:[source.stat.dev,source.stat.ino],before:plan.preview.sourceSha256,limit:33554432});
+        await windowsSafeIO(this.python,{operation:'copy',root:plan.connection.root,rootIdentity:plan.connection.rootIdentity ? storageIdentityPair(plan.connection.rootIdentity) : undefined,parent:plan.targetParent,parentIdentity:storageIdentityPair(plan.targetStat),name:path.basename(plan.preview.targetPath),sourceRoot:source.root,sourceRootIdentity:storageIdentityPair(source.rootStat),sourceParent:path.dirname(path.join(source.root,plan.input.sourcePath)),sourceParentIdentity:storageIdentityPair(source.parentStat),sourceName:path.basename(plan.input.sourcePath),identity:storageIdentityPair(source.stat),before:plan.preview.sourceSha256,limit:33554432});
       } else {
       const sourceHandle=await fs.open(path.join(source.root,plan.input.sourcePath),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
       const parent=await fs.open(plan.targetParent,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
       try {
         await this.library.assertConnection(plan.connection);attempted=true;
         plan.receipt={previewId:plan.preview.previewId,status:'partial',targetPath:plan.preview.targetPath,pagePath:plan.input.pagePath,sourceSha256:plan.preview.sourceSha256,error:'复制结果待核对，尚未确认知识页关联'};await this.persist(plan);
-        await new Promise<void>((resolve,reject)=>{const child=spawn(this.python,['-I','-B','-c',COPY],{stdio:['pipe','pipe','pipe',sourceHandle.fd,parent.fd],timeout:10000,env:{PYTHONDONTWRITEBYTECODE:'1'}});child.stdout!.resume();child.stderr!.resume();child.stdin!.on('error',()=>undefined);child.on('error',reject);child.on('close',code=>code===0?resolve():reject(new Error('附件复制结果需要核对')));child.stdin!.end(JSON.stringify({source:[source.stat.dev,source.stat.ino],parent:[plan.targetStat.dev,plan.targetStat.ino],sha256:plan.preview.sourceSha256,name:path.basename(plan.preview.targetPath)}));});
+        await new Promise<void>((resolve,reject)=>{const child=spawn(this.python,['-I','-B','-c',COPY],{stdio:['pipe','pipe','pipe',sourceHandle.fd,parent.fd],timeout:10000,env:{PYTHONDONTWRITEBYTECODE:'1'}});child.stdout!.resume();child.stderr!.resume();child.stdin!.on('error',()=>undefined);child.on('error',reject);child.on('close',code=>code===0?resolve():reject(new Error('附件复制结果需要核对')));child.stdin!.end(JSON.stringify({source:storageIdentityPair(source.stat),parent:storageIdentityPair(plan.targetStat),sha256:plan.preview.sourceSha256,name:path.basename(plan.preview.targetPath)}));});
       } finally {await sourceHandle.close();await parent.close();}
       }
       await this.library.assertConnection(plan.connection);
@@ -181,18 +181,18 @@ export class KnowledgeAttachmentService {
     if(await fs.realpath(dir)!==dir)return fail('附件回执目录不可用','ATTACHMENT_STORAGE',500);
     const names=(await fs.readdir(dir)).filter(n=>n.startsWith(p.previewId as string+'.')&&/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.json$/.test(n));
     const records=[];
-    for(const name of names){const h=await fs.open(path.join(dir,name),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=await h.stat();if(!st.isFile()||st.nlink!==1||st.size>16384)return fail('附件回执无效','ATTACHMENT_STORAGE',500);records.push(JSON.parse(await h.readFile('utf8')) as {recordedAt:number;receipt:KnowledgeAttachmentReceipt;connection:KnowledgeConnection;directory:string;targetIdentity:{dev:number;ino:number};pageBefore:string;pageAfter:string});}finally{await h.close();}}
+    for(const name of names){const h=await fs.open(path.join(dir,name),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=await storageFstat(h);if(!st.isFile()||st.nlink!==1||st.size>16384)return fail('附件回执无效','ATTACHMENT_STORAGE',500);records.push(JSON.parse(await h.readFile('utf8')) as {recordedAt:number;receipt:KnowledgeAttachmentReceipt;connection:KnowledgeConnection;directory:string;targetIdentity:{dev:number;ino:number};pageBefore:string;pageAfter:string});}finally{await h.close();}}
     records.sort((a,b)=>b.recordedAt-a.recordedAt);const record=records[0];
     if(!record||record.receipt.previewId!==p.previewId)return fail('附件回执不存在','ATTACHMENT_RECEIPT',409);
     relative(record.receipt.targetPath);relative(record.receipt.pagePath);relative(record.directory,true);
     await this.library.assertConnection(record.connection); await this.library.list(record.directory,record.connection);
-    if(!same(await fs.lstat(path.join(record.connection.root,record.directory)),record.targetIdentity))return fail('附件目录已变化','ATTACHMENT_CHANGED',409);
+    if(!same(await storageLstat(path.join(record.connection.root,record.directory)),record.targetIdentity))return fail('附件目录已变化','ATTACHMENT_CHANGED',409);
     const attachment=await this.verifyAttachment(path.join(record.connection.root,record.receipt.targetPath),record.receipt.sourceSha256);
     const doc=await this.reader.snapshot(record.receipt.pagePath);const page=doc.document.sha256===record.pageAfter?'linked':doc.document.sha256===record.pageBefore?'unchanged':'changed';
     return {...record.receipt,attachment,page};
   }
   private async verifyAttachment(target:string,sha256:string):Promise<'verified'|'missing'|'changed'> {
-    try {if(await fs.realpath(target)!==target)return 'changed';const h=await fs.open(target,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=await h.stat();if(!st.isFile()||st.nlink!==1||st.size>32*1024*1024)return 'changed';const buffer=Buffer.alloc(st.size+1);let total=0;while(total<buffer.length){const n=await h.read(buffer,total,buffer.length-total,null);if(!n.bytesRead)break;total+=n.bytesRead;}const after=await h.stat();return same(st,after)&&same(after,await fs.lstat(target))&&total===st.size&&after.mtimeMs===st.mtimeMs&&after.ctimeMs===st.ctimeMs&&hash(buffer.subarray(0,total))===sha256?'verified':'changed';}finally{await h.close();}}
+    try {if(await fs.realpath(target)!==target)return 'changed';const h=await fs.open(target,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=await storageFstat(h);if(!st.isFile()||st.nlink!==1||st.size>32*1024*1024)return 'changed';const buffer=Buffer.alloc(st.size+1);let total=0;while(total<buffer.length){const n=await h.read(buffer,total,buffer.length-total,null);if(!n.bytesRead)break;total+=n.bytesRead;}const after=await storageFstat(h);return same(st,after)&&same(after,await storageLstat(target))&&total===st.size&&after.mtimeMs===st.mtimeMs&&after.ctimeMs===st.ctimeMs&&hash(buffer.subarray(0,total))===sha256?'verified':'changed';}finally{await h.close();}}
     catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return 'missing';throw e;}
   }
 }

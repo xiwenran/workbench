@@ -6,7 +6,7 @@ import { KnowledgeLibrary, type KnowledgeConnection, type KnowledgeAppendTarget 
 import { KnowledgeReaderStore } from './knowledge-reader-store.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
 import { reserveKnowledgeTargets, type KnowledgeTargetLease } from './knowledge-target-lock.js';
-import { windowsSafeIO } from './windows-safe-io.js';
+import { windowsSafeIO, storageIdentityPair, sameStorageIdentity } from './windows-safe-io.js';
 
 const hash = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
 /** 与原 capture 按行解析相同：围栏示例不作为真实区域。 */
@@ -134,7 +134,7 @@ export class KnowledgePageEditor {
     try {
       const live = await this.library.snapshotAppendTarget(original.path, connection);
       const state = await this.reader.snapshot(original.path);
-      if (!live.bytes.equals(original.bytes) || live.identity.dev !== original.identity.dev || live.identity.ino !== original.identity.ino || hash(JSON.stringify(state.state.draft ?? null)) !== binding.draftFingerprint) throw new KnowledgeSaveError('原文或草稿已变，请重新预览', 'EDITOR_SOURCE_CHANGED', 409);
+      if (!live.bytes.equals(original.bytes) || !sameStorageIdentity(live.identity, original.identity) || hash(JSON.stringify(state.state.draft ?? null)) !== binding.draftFingerprint) throw new KnowledgeSaveError('原文或草稿已变，请重新预览', 'EDITOR_SOURCE_CHANGED', 409);
       if (await fs.realpath(path.dirname(this.directory)) !== path.dirname(this.directory)) throw new KnowledgeSaveError('保存记录父目录不安全', 'EDITOR_STORAGE_INVALID', 500);
       await fs.mkdir(this.directory, { recursive: true, mode: 0o700 }); if (await fs.realpath(this.directory) !== this.directory) throw new KnowledgeSaveError('保存记录目录不安全', 'EDITOR_STORAGE_INVALID', 500);
       await fs.writeFile(path.join(this.directory, preview.previewId + '.before.md'), original.bytes, { flag: 'wx', mode: 0o600 });
@@ -143,13 +143,13 @@ export class KnowledgePageEditor {
       await fs.writeFile(record, JSON.stringify({ ...details, status: 'prepared' }), { flag: 'wx', mode: 0o600 });
       if (process.platform === 'win32') {
         await this.library.assertConnection(connection); attempted = true;
-        await windowsSafeIO(this.python!, { operation: 'replace', root: connection.root, rootIdentity: [original.rootIdentity.dev, original.rootIdentity.ino], parent: original.parent, parentIdentity: [original.parentIdentity.dev, original.parentIdentity.ino], name: path.basename(original.target), identity: [original.identity.dev, original.identity.ino], before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
+        await windowsSafeIO(this.python!, { operation: 'replace', root: connection.root, rootIdentity: storageIdentityPair(original.rootIdentity), parent: original.parent, parentIdentity: storageIdentityPair(original.parentIdentity), name: path.basename(original.target), identity: storageIdentityPair(original.identity), before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
       } else {
       const parent = await fs.open(original.parent, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       try {
         const info = await parent.stat(); if (info.dev !== original.parentIdentity.dev || info.ino !== original.parentIdentity.ino) throw new KnowledgeSaveError('原文目录已变，请重新预览', 'EDITOR_SOURCE_CHANGED', 409);
         await this.library.assertConnection(connection); attempted = true;
-        await this.write(parent.fd, { name: path.basename(original.path), parent: [info.dev, info.ino], identity: [original.identity.dev, original.identity.ino], before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
+        await this.write(parent.fd, { name: path.basename(original.path), parent: storageIdentityPair(info), identity: storageIdentityPair(original.identity), before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
       } finally { await parent.close(); }
       }
       const saved = await this.library.snapshotAppendTarget(original.path, connection);

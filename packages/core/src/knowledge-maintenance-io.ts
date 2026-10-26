@@ -7,7 +7,7 @@ import MarkdownIt from "markdown-it";
 import { KnowledgeLibrary, type KnowledgeAppendTarget, type KnowledgeConnection, type KnowledgeCreateTarget, KNOWLEDGE_LIMITS } from "./knowledge-library.js";
 import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import { reserveKnowledgeTargets } from "./knowledge-target-lock.js";
-import { windowsSafeIO, safeIOEnvironment } from './windows-safe-io.js';
+import { windowsSafeIO, safeIOEnvironment, storageLstat, storageFstat, storageIdentityPair, sameStorageIdentity } from './windows-safe-io.js';
 
 export const maintenanceHash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 export const MAINTENANCE_TTL = 10 * 60_000;
@@ -25,7 +25,7 @@ export function maintenanceText(value: unknown, label: string, limit = 500): str
   return value;
 }
 export function maintenanceId(value: unknown): string { return maintenanceText(value, "对象引用", 100); }
-export const sameMaintenanceIdentity = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino;
+export const sameMaintenanceIdentity = sameStorageIdentity;
 export async function maintenanceConnection(library: KnowledgeLibrary, required: readonly string[]): Promise<KnowledgeConnection> {
   const status = await library.status(); const connection = status.connection;
   if (!connection?.enabled || !status.health.ok) throw new KnowledgeMaintenanceError("知识库连接未启用或当前不可用", "CONNECTION_UNAVAILABLE", 403);
@@ -69,7 +69,7 @@ export function maintenanceConfirmation(value: unknown) {
 export interface MaintenanceJournal { directory: string; path: string; result: MaintenanceResult }
 export async function maintenanceBackup(appData: string, originals: readonly KnowledgeAppendTarget[]): Promise<MaintenanceJournal> {
   await fs.mkdir(appData, { recursive: true });
-  if (await fs.realpath(appData) !== path.resolve(appData) || (await fs.lstat(appData)).isSymbolicLink()) return maintenanceFail("维护证据目录不安全", "MAINTENANCE_BACKUP_INVALID", 500);
+  if (await fs.realpath(appData) !== path.resolve(appData) || (await storageLstat(appData)).isSymbolicLink()) return maintenanceFail("维护证据目录不安全", "MAINTENANCE_BACKUP_INVALID", 500);
   const directory = await fs.mkdtemp(path.join(appData, "knowledge-maintenance-")); const backupPaths: string[] = [];
   for (const [index, original] of originals.entries()) {
     const file = path.join(directory, `${index}-before.md`); await fs.writeFile(file, original.bytes, { flag: "wx", mode: 0o600 });
@@ -90,17 +90,17 @@ export async function maintenanceReplace(library: KnowledgeLibrary, connection: 
   if (process.platform === 'win32') {
     if (!library.storagePython) return maintenanceFail('安全更新运行资源不可用', 'MAINTENANCE_WRITE_UNAVAILABLE', 500);
     await guard(); started();
-    await windowsSafeIO(library.storagePython, { operation: 'replace', root: connection.root, rootIdentity: [original.rootIdentity.dev, original.rootIdentity.ino], parent: original.parent, parentIdentity: [original.parentIdentity.dev, original.parentIdentity.ino], name: path.basename(original.target), identity: [original.identity.dev, original.identity.ino], before: maintenanceHash(original.bytes), content: bytes.toString('base64') });
+    await windowsSafeIO(library.storagePython, { operation: 'replace', root: connection.root, rootIdentity: storageIdentityPair(original.rootIdentity), parent: original.parent, parentIdentity: storageIdentityPair(original.parentIdentity), name: path.basename(original.target), identity: storageIdentityPair(original.identity), before: maintenanceHash(original.bytes), content: bytes.toString('base64') });
     const saved = await library.snapshotAppendTarget(original.path, connection);
     if (!saved.bytes.equals(bytes) || !sameMaintenanceIdentity(saved.parentIdentity, original.parentIdentity) || !sameMaintenanceIdentity(saved.rootIdentity, original.rootIdentity)) return maintenanceFail('页面更新后读回或路径核对失败', 'MAINTENANCE_READBACK_FAILED', 500);
     return;
   }
   const file = await fs.open(original.target, constants.O_RDWR | constants.O_NOFOLLOW);
   try {
-    const before = await file.stat();
+    const before = await storageFstat(file);
     if (!before.isFile() || before.nlink !== 1 || !sameMaintenanceIdentity(before, original.identity) || !(await file.readFile()).equals(original.bytes)) return maintenanceFail("打开的原页已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
     await guard(); await maintenanceUnchanged(library, connection, [original]);
-    const ready = await file.stat();
+    const ready = await storageFstat(file);
     if (ready.nlink !== 1 || before.size !== ready.size || before.mtimeMs !== ready.mtimeMs || before.ctimeMs !== ready.ctimeMs) return maintenanceFail("写入前原页已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
     started();
     let offset = 0;
@@ -168,7 +168,7 @@ export class KnowledgeMaintenanceMover {
     const fresh = await library.validateCreateTarget(target.path, connection);
     if (!sameMaintenanceIdentity(fresh.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(fresh.rootIdentity, target.rootIdentity)) return maintenanceFail("归档目录已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
     if (process.platform === 'win32') {
-      await windowsSafeIO(python, { operation: 'move', root: connection.root, rootIdentity: [source.rootIdentity.dev, source.rootIdentity.ino], parent: source.parent, parentIdentity: [source.parentIdentity.dev, source.parentIdentity.ino], name: path.basename(source.target), identity: [source.identity.dev, source.identity.ino], before: maintenanceHash(source.bytes), destinationParent: target.parent, destinationParentIdentity: [target.parentIdentity.dev, target.parentIdentity.ino], destinationName: path.basename(target.target) }, { started, validated: () => this.beforeCommit(async () => {
+      await windowsSafeIO(python, { operation: 'move', root: connection.root, rootIdentity: storageIdentityPair(source.rootIdentity), parent: source.parent, parentIdentity: storageIdentityPair(source.parentIdentity), name: path.basename(source.target), identity: storageIdentityPair(source.identity), before: maintenanceHash(source.bytes), destinationParent: target.parent, destinationParentIdentity: storageIdentityPair(target.parentIdentity), destinationName: path.basename(target.target) }, { started, validated: () => this.beforeCommit(async () => {
         await guard(); const finalTarget = await library.validateCreateTarget(target.path, connection);
         if (!sameMaintenanceIdentity(finalTarget.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(finalTarget.rootIdentity, target.rootIdentity)) return maintenanceFail('最终提交前归档目录已变化', 'MAINTENANCE_SOURCE_CHANGED', 409);
       }) });
@@ -177,10 +177,10 @@ export class KnowledgeMaintenanceMover {
     let destination: FileHandle | undefined;
     try {
       destination = await fs.open(target.parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      if (!sameMaintenanceIdentity(await sourceDirectory.stat(), source.parentIdentity) || !sameMaintenanceIdentity(await destination.stat(), target.parentIdentity)) return maintenanceFail("归档目录对象已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
+      if (!sameMaintenanceIdentity(await storageFstat(sourceDirectory), source.parentIdentity) || !sameMaintenanceIdentity(await storageFstat(destination), target.parentIdentity)) return maintenanceFail("归档目录对象已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
       await guard(); await maintenanceUnchanged(library, connection, [source]); await library.validateCreateTarget(target.path, connection);
-      const info = { source: path.basename(source.target), target: path.basename(target.target), root: connection.root, sourceDirectory: source.parent, targetDirectory: target.parent, rootIdentity: [source.rootIdentity.dev, source.rootIdentity.ino], sourceParent: [source.parentIdentity.dev, source.parentIdentity.ino], targetParent: [target.parentIdentity.dev, target.parentIdentity.ino], sourceIdentity: [source.identity.dev, source.identity.ino], sha: maintenanceHash(source.bytes) };
-      if ((await sourceDirectory.stat()).dev !== (await destination.stat()).dev) return maintenanceFail("跨卷文章归档不可用，源文章保持原处", "MAINTENANCE_MOVE_CROSS_VOLUME", 409);
+      const info = { source: path.basename(source.target), target: path.basename(target.target), root: connection.root, sourceDirectory: source.parent, targetDirectory: target.parent, rootIdentity: storageIdentityPair(source.rootIdentity), sourceParent: storageIdentityPair(source.parentIdentity), targetParent: storageIdentityPair(target.parentIdentity), sourceIdentity: storageIdentityPair(source.identity), sha: maintenanceHash(source.bytes) };
+      if ((await storageFstat(sourceDirectory)).dev !== (await storageFstat(destination)).dev) return maintenanceFail("跨卷文章归档不可用，源文章保持原处", "MAINTENANCE_MOVE_CROSS_VOLUME", 409);
       await this.execute(python, ["-c", moveBridge, JSON.stringify(info)], [sourceDirectory, destination], text => { if (text.includes("committing")) started(); }, () => this.beforeCommit(async () => {
         await guard(); const finalTarget = await library.validateCreateTarget(target.path, connection);
         if (!sameMaintenanceIdentity(finalTarget.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(finalTarget.rootIdentity, target.rootIdentity)) return maintenanceFail("最终提交前归档目录已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
@@ -188,10 +188,10 @@ export class KnowledgeMaintenanceMover {
     } finally { await sourceDirectory.close(); await destination?.close(); }
     }
     await library.assertConnection(connection);
-    try { await fs.lstat(source.target); return maintenanceFail("归档目标可能已写入，但源文章仍存在", "MAINTENANCE_MOVE_UNVERIFIED", 500); }
+    try { await storageLstat(source.target); return maintenanceFail("归档目标可能已写入，但源文章仍存在", "MAINTENANCE_MOVE_UNVERIFIED", 500); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     const saved = await library.snapshotAppendTarget(target.path, connection);
-    const sourceParent = await fs.lstat(source.parent);
+    const sourceParent = await storageLstat(source.parent);
     if (!saved.bytes.equals(source.bytes) || !sameMaintenanceIdentity(saved.identity, source.identity) || !sameMaintenanceIdentity(sourceParent, source.parentIdentity) || !sameMaintenanceIdentity(saved.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(saved.rootIdentity, source.rootIdentity)) return maintenanceFail("归档目标对象、全文或目录核对失败；所有现存对象保持，不会删除或回滚", "MAINTENANCE_MOVE_UNVERIFIED", 500);
   }
 }

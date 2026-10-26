@@ -1,4 +1,44 @@
 import { spawn } from 'node:child_process';
+import fs, { type FileHandle } from 'node:fs/promises';
+import { Stats, type BigIntStats } from 'node:fs';
+
+/** Node/libuv's Windows identity domain: volume DWORD + unsigned file-index QWORD. */
+export interface StorageIdentity { dev: number; ino: number; win32?: readonly [string, string] }
+export type StorageStat = Stats & StorageIdentity;
+export function windowsStat(exact: BigIntStats): StorageStat {
+  // Keep ordinary metadata usable by existing consumers, while retaining both
+  // identity integers before any number conversion. One native stat supplies all.
+  const stat = Object.assign(Object.create(Stats.prototype), Object.fromEntries(Object.entries(exact).map(([key, value]) => [key, typeof value === 'bigint' ? Number(value) : value]))) as StorageStat;
+  for (const prefix of ['atime', 'mtime', 'ctime', 'birthtime'] as const) {
+    const ns = exact[`${prefix}Ns`];
+    stat[`${prefix}Ms`] = Number(ns / 1_000_000_000n) * 1000 + Number(ns % 1_000_000_000n) / 1_000_000;
+  }
+  stat.win32 = [String(exact.dev), String(exact.ino)]; return stat;
+}
+export async function storageLstat(file: string): Promise<StorageStat> {
+  return process.platform === 'win32' ? windowsStat(await fs.lstat(file, { bigint: true })) : fs.lstat(file);
+}
+export async function storageFstat(file: FileHandle): Promise<StorageStat> {
+  return process.platform === 'win32' ? windowsStat(await file.stat({ bigint: true })) : file.stat();
+}
+export function storageIdentity(stat: StorageIdentity): StorageIdentity { return { dev: stat.dev, ino: stat.ino, ...(stat.win32 ? { win32: stat.win32 } : {}) }; }
+export function storageIdentityPair(stat: StorageIdentity): readonly [number, number] | readonly [string, string] {
+  if (stat.win32) return stat.win32;
+  if (process.platform === 'win32') throw new Error('Windows 文件身份缺少精确记录，请重新选择知识库并预览');
+  return [stat.dev, stat.ino];
+}
+export function sameStorageIdentity(a: StorageIdentity, b: StorageIdentity): boolean {
+  if (a.win32 || b.win32 || process.platform === 'win32') return !!a.win32 && !!b.win32 && a.win32[0] === b.win32[0] && a.win32[1] === b.win32[1];
+  return a.dev === b.dev && a.ino === b.ino;
+}
+export function validStorageIdentity(value: unknown): value is StorageIdentity {
+  const v = value as StorageIdentity | null;
+  if (!v || typeof v !== 'object') return false;
+  if (v.win32 !== undefined) return Array.isArray(v.win32) && v.win32.length === 2 && v.win32.every(n => typeof n === 'string' && /^(0|[1-9][0-9]*)$/.test(n)) && BigInt(v.win32[0]) <= 0xffffffffn && BigInt(v.win32[1]) <= 0xffffffffffffffffn && Number.isInteger(v.dev) && Number.isInteger(v.ino);
+  // Legacy Windows entries may be displayed/reselected, but sameStorageIdentity
+  // never authorizes them; their rounded numbers are not converted back to IDs.
+  return process.platform === 'win32' ? Number.isInteger(v.dev) && Number.isInteger(v.ino) : Number.isSafeInteger(v.dev) && Number.isSafeInteger(v.ino);
+}
 
 /** Windows child processes need SystemRoot to load the bundled interpreter's DLLs. */
 export const safeIOEnvironment = () => ({ PYTHONDONTWRITEBYTECODE: '1', ...(process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) });
@@ -42,8 +82,10 @@ def name(n):
  return n
 def identity(fd, expected):
  s=os.fstat(fd)
- if expected is not None and [s.st_dev,s.st_ino]!=expected: raise ValueError('identity_changed')
+ if expected is not None and native_identity(msvcrt.get_osfhandle(fd))!=expected: raise ValueError('identity_changed')
  return s
+def native_identity(h):
+ i=info(h); return [str(i.volume),str(i.indexHigh<<32|i.indexLow)]
 class Pins:
  def __init__(self): self.handles=[]; self.paths={}
  def directory(self,p,expected=None):
@@ -60,8 +102,7 @@ class Pins:
    if st.st_ino != (i.indexHigh<<32 | i.indexLow): raise ValueError('directory_changed')
    self.paths[p]=h
   if expected is not None:
-   st=os.stat(p,follow_symlinks=False)
-   if [st.st_dev,st.st_ino]!=expected: raise ValueError('parent_changed')
+   if native_identity(self.paths[p])!=expected: raise ValueError('parent_changed')
   return p
  def close(self):
   for h in reversed(self.handles): k.CloseHandle(h)
@@ -213,7 +254,7 @@ def execute(p):
    before=os.fstat(fd); data=read(fd,limit); after=os.fstat(fd)
    current=os.stat(target,follow_symlinks=False)
    if (current.st_dev,current.st_ino)!=(after.st_dev,after.st_ino) or (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns): raise ValueError('source_changed')
-   return {'ok':True,'content':base64.b64encode(data).decode('ascii'),'identity':[after.st_dev,after.st_ino]}
+   return {'ok':True,'content':base64.b64encode(data).decode('ascii'),'identity':native_identity(msvcrt.get_osfhandle(fd))}
   if op=='copy':
    sp=pins.directory(p['sourceParent'],p.get('sourceParentIdentity')); source=os.path.join(sp,name(p['sourceName']))
    sr=pins.directory(p['sourceRoot'],p.get('sourceRootIdentity'))

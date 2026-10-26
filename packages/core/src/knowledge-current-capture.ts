@@ -5,7 +5,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import MarkdownIt from "markdown-it";
-import { safeIOEnvironment, windowsSafeIO } from './windows-safe-io.js';
+import { safeIOEnvironment, windowsSafeIO, storageLstat, storageFstat, storageIdentity, storageIdentityPair, sameStorageIdentity, type StorageIdentity } from './windows-safe-io.js';
 
 export type SectionCaptureType = "pitfall" | "standard";
 /** 只列真实标题；原 CLI 按行匹配，任何同名原始行都会使定位含糊。 */
@@ -43,7 +43,7 @@ export class KnowledgeCurrentCaptureError extends Error {
   constructor(message: string, readonly code: string, readonly attempted = false) { super(message); }
 }
 export interface CurrentCaptureCase {
-  root: string; identity: { dev: number; ino: number }; python: string; targetName: string;
+  root: string; identity: StorageIdentity; python: string; targetName: string;
   originalSha: string; contentSha: string; protocolSha: string; outputSha: string; output: Buffer; diff: string;
 }
 
@@ -51,12 +51,12 @@ async function bytes(file: string, limit = 2 * 1024 * 1024): Promise<Buffer> {
   if (await fs.realpath(file) !== file) throw new KnowledgeCurrentCaptureError("记录流程文件路径包含符号链接", "CURRENT_SOURCE_INVALID");
   const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const before = await handle.stat();
+    const before = await storageFstat(handle);
     if (!before.isFile() || before.nlink !== 1 || before.size > limit) throw new KnowledgeCurrentCaptureError("记录流程需要独立普通文件", "CURRENT_SOURCE_INVALID");
     const buffer = Buffer.alloc(limit + 1); let total = 0;
     while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
-    const after = await handle.stat(); const current = await fs.lstat(file);
-    if (total > limit || before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.dev || after.ino !== current.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) throw new KnowledgeCurrentCaptureError("记录流程文件读取期间变化", "CURRENT_SOURCE_CHANGED");
+    const after = await storageFstat(handle); const current = await storageLstat(file);
+    if (total > limit || !sameStorageIdentity(before, after) || !sameStorageIdentity(after, current) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) throw new KnowledgeCurrentCaptureError("记录流程文件读取期间变化", "CURRENT_SOURCE_CHANGED");
     return buffer.subarray(0, total);
   } finally { await handle.close(); }
 }
@@ -109,7 +109,7 @@ export class KnowledgeCurrentCapture {
     await fs.mkdir(this.appDataDir, { recursive: true });
     if (await fs.realpath(this.appDataDir) !== this.appDataDir) throw new KnowledgeCurrentCaptureError("记录流程临时目录不安全", "CURRENT_CASE_INVALID");
     const originals = await this.sources(this.sourceRoot); const python = await this.python();
-    const root = await fs.mkdtemp(path.join(this.appDataDir, "current-capture-")); const identity = await fs.stat(root);
+    const root = await fs.mkdtemp(path.join(this.appDataDir, "current-capture-")); const identity = await storageLstat(root);
     for (const [relative, value] of originals) {
       const file = path.join(root, relative); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, value, { flag: "wx", mode: 0o600 });
     }
@@ -118,7 +118,7 @@ export class KnowledgeCurrentCapture {
     await fs.writeFile(path.join(root, "content.md"), content, { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(root, "protocol.json"), protocol, { flag: "wx", mode: 0o600 });
     const mirror = path.join(root, "mirror"); await fs.mkdir(mirror); await fs.writeFile(path.join(mirror, targetName), original, { flag: "wx", mode: 0o600 });
-    const prepared: CurrentCaptureCase = { root, identity: { dev: identity.dev, ino: identity.ino }, python, targetName, originalSha, contentSha: sha(content), protocolSha: sha(protocol), outputSha: '', output: Buffer.alloc(0), diff: "" };
+    const prepared: CurrentCaptureCase = { root, identity: storageIdentity(identity), python, targetName, originalSha, contentSha: sha(content), protocolSha: sha(protocol), outputSha: '', output: Buffer.alloc(0), diff: "" };
     await this.assertCase(prepared);
     const dry = await this.run(prepared, "dry-run", mirror);
     if (dry.exit !== 0) throw new KnowledgeCurrentCaptureError(section ? "章节追加被原记录流程拒绝，请检查重复内容和目标章节" : "当前区缺失、重复、结构不完整或草稿含区块标记，请检查目标页", section ? "SECTION_PREVIEW_REJECTED" : "CURRENT_ZONE_INVALID");
@@ -135,7 +135,7 @@ export class KnowledgeCurrentCapture {
     // go through Win32 pinned handles below; the frozen business source is intact.
     return this.execute(value.python, [...(process.platform === 'win32' ? ['-c', WINDOWS_CAPTURE_COMPUTE, script] : [script]), action, "--vault", vault, "--protocol", path.join(value.root, "protocol.json"), "--content-file", path.join(value.root, "content.md"), ...(action === "write" ? ["--confirm"] : [])], value.root);
   }
-  private runInDirectory(value: CurrentCaptureCase, fd: number, identity: { dev: number; ino: number }): Promise<{ exit: number }> {
+  private runInDirectory(value: CurrentCaptureCase, fd: number, identity: StorageIdentity): Promise<{ exit: number }> {
     // 仅启动桥：进入已核验目录对象后调用原公开 CLI，不计算或改写正文。
     const bridge = "import os,sys,stat,runpy; s=os.fstat(3); assert stat.S_ISDIR(s.st_mode) and (s.st_dev,s.st_ino)==(int(sys.argv[1]),int(sys.argv[2])); os.fchdir(3); script=sys.argv[3]; sys.argv=[script]+sys.argv[4:]; runpy.run_path(script,run_name='__main__')";
     const args = ["-I", "-B", "-c", bridge, String(identity.dev), String(identity.ino), path.join(value.root, "scripts/obsidian_capture/capture.py"), "write", "--vault", ".", "--protocol", path.join(value.root, "protocol.json"), "--content-file", path.join(value.root, "content.md"), "--confirm"];
@@ -154,29 +154,29 @@ export class KnowledgeCurrentCapture {
     });
   }
   async assertCase(value: CurrentCaptureCase): Promise<void> {
-    const root = await fs.lstat(value.root);
-    if (!root.isDirectory() || root.isSymbolicLink() || await fs.realpath(value.root) !== value.root || root.dev !== value.identity.dev || root.ino !== value.identity.ino) throw new KnowledgeCurrentCaptureError("记录流程临时目录已变化，请重新预览", "CURRENT_CASE_CHANGED");
+    const root = await storageLstat(value.root);
+    if (!root.isDirectory() || root.isSymbolicLink() || await fs.realpath(value.root) !== value.root || !sameStorageIdentity(root, value.identity)) throw new KnowledgeCurrentCaptureError("记录流程临时目录已变化，请重新预览", "CURRENT_CASE_CHANGED");
     await this.sources(this.sourceRoot); await this.sources(value.root);
     for (const [name, expected] of [["backup-before.md", value.originalSha], ["content.md", value.contentSha], ["protocol.json", value.protocolSha]]) {
       if (sha(await bytes(path.join(value.root, name!))) !== expected) throw new KnowledgeCurrentCaptureError("记录流程草稿、协议或原文副本已变化，请重新预览", "CURRENT_CASE_CHANGED");
     }
     if (value.outputSha && sha(await bytes(path.join(value.root, 'computed-output.md'))) !== value.outputSha) throw new KnowledgeCurrentCaptureError('原流程计算结果已变化，请重新预览', 'CURRENT_CASE_CHANGED');
   }
-  async confirm(value: CurrentCaptureCase, parent: string, guard: () => Promise<void>, expectedParent?: { dev: number; ino: number }): Promise<void> {
+  async confirm(value: CurrentCaptureCase, parent: string, guard: () => Promise<void>, expectedParent?: StorageIdentity): Promise<void> {
     await this.assertCase(value);
     if (process.platform === 'win32') {
       if (!value.outputSha || value.outputSha !== sha(value.output)) throw new KnowledgeCurrentCaptureError('原流程计算的最终内容已变化，请重新预览', 'CURRENT_CASE_CHANGED');
-      const identity = await fs.lstat(parent);
-      if (!identity.isDirectory() || identity.isSymbolicLink() || expectedParent && (identity.dev !== expectedParent.dev || identity.ino !== expectedParent.ino)) throw new KnowledgeCurrentCaptureError('目标父目录已变化，请重新预览', 'CURRENT_PARENT_CHANGED');
+      const identity = await storageLstat(parent);
+      if (!identity.isDirectory() || identity.isSymbolicLink() || expectedParent && (!sameStorageIdentity(identity, expectedParent))) throw new KnowledgeCurrentCaptureError('目标父目录已变化，请重新预览', 'CURRENT_PARENT_CHANGED');
       await guard();
-      try { await windowsSafeIO(value.python, { operation: 'replace', parent, parentIdentity: [identity.dev, identity.ino], name: value.targetName, before: value.originalSha, content: value.output.toString('base64') }); }
+      try { await windowsSafeIO(value.python, { operation: 'replace', parent, parentIdentity: storageIdentityPair(identity), name: value.targetName, before: value.originalSha, content: value.output.toString('base64') }); }
       catch { throw new KnowledgeCurrentCaptureError('当前区更新结果未确认，请核对目标页和保留的原文副本，不会自动重试', 'CURRENT_WRITE_UNVERIFIED', true); }
       return;
     }
     const directory = await fs.open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
-      const identity = await directory.stat();
-      if (!identity.isDirectory() || expectedParent && (identity.dev !== expectedParent.dev || identity.ino !== expectedParent.ino)) throw new KnowledgeCurrentCaptureError("目标父目录已变化，请重新预览", "CURRENT_PARENT_CHANGED");
+      const identity = await storageFstat(directory);
+      if (!identity.isDirectory() || expectedParent && (!sameStorageIdentity(identity, expectedParent))) throw new KnowledgeCurrentCaptureError("目标父目录已变化，请重新预览", "CURRENT_PARENT_CHANGED");
       await guard();
       try {
         const result = await this.runInDirectory(value, directory.fd, identity);

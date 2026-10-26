@@ -7,14 +7,14 @@ import { KnowledgePageEditor, knowledgeSyncZones, validateOrdinaryKnowledgeEdit 
 import { KnowledgeCurrentCapture, type CurrentCaptureCase } from './knowledge-current-capture.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
 import { leaseKnowledgeTargets } from './knowledge-target-lock.js';
-import { windowsSafeIO } from './windows-safe-io.js';
+import { windowsSafeIO, storageFstat, sameStorageIdentity, type StorageIdentity } from './windows-safe-io.js';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export interface KnowledgeCompositeInput { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }
 export interface KnowledgeCompositePendingInput { path: string; expectedDocumentId: string; expectedLibraryId: string }
 export interface KnowledgeCompositeConfirmation { previewId: string; expectedPreviewHash: string; confirmed: true }
 type Step = { type: 'ordinary' | 'current'; selector?: 'current'; before: string; after: string; content: string; current?: Omit<CurrentCaptureCase, 'output'> };
-type Identity = { dev: number; ino: number };
+type Identity = StorageIdentity;
 type Plan = { previewId: string; path: string; originalContent: string; content: string; sha256: string; expiresAt: number; input: KnowledgeCompositeInput; connection: KnowledgeConnection; draftFingerprint: string; target: string; identity: Identity; parentIdentity: Identity; rootIdentity: Identity; expectedVersions: string[]; steps: Step[]; backupPath: string; recovery?: { previewId: string; completedSteps: number; draftBaseSha256: string } };
 type Record = { plan: Plan; previewHash: string; saved: number; attempted?: number; failure?: string; conflict?: boolean; currentIdentity?: Identity; supersededBy?: string; abandoned?: { receiptPath: string; receiptSha256: string } };
 export interface KnowledgeCompositePreview { previewId: string; previewHash: string; path: string; originalContent: string; content: string; sha256: string; expiresAt: number; expectedVersions: string[]; backupPath: string; recovery?: { previewId: string; completedSteps: number }; steps: { type: 'ordinary' | 'current'; selector?: 'current'; before: string; after: string }[] }
@@ -65,7 +65,7 @@ export class KnowledgeCompositeSaveService {
     await this.storage(); const file = this.filename(id);
     const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
-      const stat = await handle.stat();
+      const stat = await storageFstat(handle);
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 12 * 1024 * 1024) throw new Error('invalid record');
       const record = JSON.parse(await handle.readFile('utf8')) as Record;
       if (record.plan.previewId !== id || hash(JSON.stringify(record.plan)) !== record.previewHash || !Number.isInteger(record.saved) || record.saved < 0 || record.saved > record.plan.steps.length) throw new Error('changed record');
@@ -79,7 +79,7 @@ export class KnowledgeCompositeSaveService {
     try { handle = await fs.open(path.join(this.directory, 'abandoned-index.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw error; }
     try {
-      const info = await handle.stat(); if (!info.isFile() || info.nlink !== 1 || info.size > 4 * 1024 * 1024) throw new Error('invalid index');
+      const info = await storageFstat(handle); if (!info.isFile() || info.nlink !== 1 || info.size > 4 * 1024 * 1024) throw new Error('invalid index');
       const index = JSON.parse(await handle.readFile('utf8')) as { [id: string]: NonNullable<Record['abandoned']> };
       if (!index || typeof index !== 'object' || Array.isArray(index) || Object.entries(index).some(([id, value]) => !/^[a-f0-9-]{36}$/.test(id) || !value || typeof value.receiptPath !== 'string' || !/^[a-f0-9]{64}$/.test(value.receiptSha256))) throw new Error('invalid index');
       return index;
@@ -138,7 +138,7 @@ export class KnowledgeCompositeSaveService {
         await this.reconcile(previous, connection);
         const live = await this.library.snapshotAppendTarget(p.path, connection);
         const expectedIdentity = previous.currentIdentity ?? previous.plan.identity;
-        if (live.identity.dev !== expectedIdentity.dev || live.identity.ino !== expectedIdentity.ino || live.parentIdentity.dev !== previous.plan.parentIdentity.dev || live.parentIdentity.ino !== previous.plan.parentIdentity.ino || live.rootIdentity.dev !== previous.plan.rootIdentity.dev || live.rootIdentity.ino !== previous.plan.rootIdentity.ino) throw new KnowledgeSaveError('知识页或目录身份已更换，请核对原页与恢复副本', 'COMPOSITE_IDENTITY_CHANGED', 409);
+        if (!sameStorageIdentity(live.identity, expectedIdentity) || !sameStorageIdentity(live.parentIdentity, previous.plan.parentIdentity) || !sameStorageIdentity(live.rootIdentity, previous.plan.rootIdentity)) throw new KnowledgeSaveError('知识页或目录身份已更换，请核对原页与恢复副本', 'COMPOSITE_IDENTITY_CHANGED', 409);
         if (hash(live.bytes) !== p.expectedSourceSha256) throw new KnowledgeSaveError('重新预览需要页面当前全文版本，请刷新阅读后重试', 'COMPOSITE_SOURCE_CHANGED', 409);
         const remaining = previous.plan.steps.slice(previous.saved);
         if (!remaining.length) return this.result(previous, hash(live.bytes));
@@ -157,7 +157,7 @@ export class KnowledgeCompositeSaveService {
         recovery = { previewId: previous.plan.previewId, completedSteps: (previous.plan.recovery?.completedSteps ?? 0) + previous.saved, draftBaseSha256: draft.baseSha256 };
       } else {
         const live = await this.library.snapshotAppendTarget(p.path, connection); const old = previous.plan;
-        if (live.identity.dev !== old.identity.dev || live.identity.ino !== old.identity.ino || live.parentIdentity.dev !== old.parentIdentity.dev || live.parentIdentity.ino !== old.parentIdentity.ino || live.rootIdentity.dev !== old.rootIdentity.dev || live.rootIdentity.ino !== old.rootIdentity.ino) throw new KnowledgeSaveError('知识页或目录身份已更换，旧预览不可重新绑定', 'COMPOSITE_IDENTITY_CHANGED', 409);
+        if (!sameStorageIdentity(live.identity, old.identity) || !sameStorageIdentity(live.parentIdentity, old.parentIdentity) || !sameStorageIdentity(live.rootIdentity, old.rootIdentity)) throw new KnowledgeSaveError('知识页或目录身份已更换，旧预览不可重新绑定', 'COMPOSITE_IDENTITY_CHANGED', 409);
       }
     }
     let finalContent = recoveryContent ?? draft.content;
@@ -206,7 +206,7 @@ export class KnowledgeCompositeSaveService {
   private async reconcile(record: Record, connection = record.plan.connection): Promise<string> {
     await this.library.assertConnection(connection);
     const live = await this.library.snapshotAppendTarget(record.plan.path, connection); const sha = hash(live.bytes);
-    const same = (a: Identity, b: Identity) => a.dev === b.dev && a.ino === b.ino;
+    const same = sameStorageIdentity;
     const index = record.plan.expectedVersions.indexOf(sha, record.saved);
     if (!same(live.parentIdentity, record.plan.parentIdentity) || !same(live.rootIdentity, record.plan.rootIdentity) || index === record.saved && !same(live.identity, record.currentIdentity ?? record.plan.identity)) record.conflict = true;
     if (index < 0 || index > record.saved + (record.attempted === record.saved ? 1 : 0)) record.conflict = true;
@@ -265,7 +265,7 @@ export class KnowledgeCompositeSaveService {
     if (path.dirname(abandoned.receiptPath) !== this.directory || !/^[a-f0-9-]{36}\.abandoned\.json$/.test(path.basename(abandoned.receiptPath))) throw new KnowledgeSaveError('终止恢复回执路径无效', 'COMPOSITE_STORAGE_INVALID', 409);
     const handle = await fs.open(abandoned.receiptPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
-      const info = await handle.stat();
+      const info = await storageFstat(handle);
       if (!info.isFile() || info.nlink !== 1 || info.size > 12 * 1024 * 1024) throw new Error('invalid receipt');
       const content = await handle.readFile('utf8');
       if (hash(content) !== abandoned.receiptSha256) throw new Error('changed receipt');
@@ -301,7 +301,7 @@ export class KnowledgeCompositeSaveService {
         try {
           await guardDraft(); await this.library.assertConnection(p.connection);
           const live = await this.library.snapshotAppendTarget(p.path, p.connection);
-          if (hash(live.bytes) !== step.before || live.parentIdentity.dev !== p.parentIdentity.dev || live.parentIdentity.ino !== p.parentIdentity.ino || live.rootIdentity.dev !== p.rootIdentity.dev || live.rootIdentity.ino !== p.rootIdentity.ino) { record.conflict = true; await this.persist(record); return this.result(record, hash(live.bytes)); }
+          if (hash(live.bytes) !== step.before || !sameStorageIdentity(live.parentIdentity, p.parentIdentity) || !sameStorageIdentity(live.rootIdentity, p.rootIdentity)) { record.conflict = true; await this.persist(record); return this.result(record, hash(live.bytes)); }
           record.attempted = index; delete record.failure; await this.persist(record);
           if (step.type === 'ordinary') {
             const preview = await this.editor.previewComposite(p.input, step.content, p.recovery ? { draftFingerprint: p.draftFingerprint, baseSha256: p.recovery.draftBaseSha256 } : undefined);
@@ -312,7 +312,7 @@ export class KnowledgeCompositeSaveService {
             await this.capture.confirm(value, live.parent, async () => {
               await guardDraft(); await this.library.assertConnection(p.connection);
               const before = await this.library.snapshotAppendTarget(p.path, p.connection);
-              if (hash(before.bytes) !== step.before || before.identity.dev !== live.identity.dev || before.identity.ino !== live.identity.ino) throw new KnowledgeSaveError('当前区原文已变，请重新预览', 'COMPOSITE_SOURCE_CHANGED', 409);
+              if (hash(before.bytes) !== step.before || !sameStorageIdentity(before.identity, live.identity)) throw new KnowledgeSaveError('当前区原文已变，请重新预览', 'COMPOSITE_SOURCE_CHANGED', 409);
             }, live.parentIdentity);
           }
           const after = await this.library.snapshotAppendTarget(p.path, p.connection); sha = hash(after.bytes);

@@ -4,18 +4,18 @@ import path from "node:path";
 import { createHash, randomUUID } from 'node:crypto';
 
 import { sortKnowledgeEntries, type KnowledgeSort } from './knowledge-sort.js';
-import { windowsSafeIO } from './windows-safe-io.js';
+import { windowsSafeIO, storageLstat, storageFstat, storageIdentity, storageIdentityPair, sameStorageIdentity, validStorageIdentity, type StorageIdentity } from './windows-safe-io.js';
 
-export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true; id?: string; activationNonce?: string; authorizationRevision?: string; rootIdentity?: { dev: number; ino: number } }
+export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true; id?: string; activationNonce?: string; authorizationRevision?: string; rootIdentity?: StorageIdentity }
 export interface KnowledgeLibraryRegistry { version: 2; activeId: string | null; libraries: KnowledgeConnection[]; activationNonce: string }
 export const knowledgeConnectionScope = (connection: KnowledgeConnection) => createHash('sha256').update(JSON.stringify({ id: connection.id, authorizationRevision: connection.authorizationRevision, root: connection.root, rootIdentity: connection.rootIdentity, allowedDirectories: connection.allowedDirectories, enabled: connection.enabled })).digest('hex');
 export interface KnowledgeEntry { path: string; name: string; type: "directory" | "file"; size?: number; modifiedAt?: string }
 export interface KnowledgeCreateTarget {
   path: string; target: string; parent: string;
-  rootIdentity: { dev: number; ino: number }; parentIdentity: { dev: number; ino: number };
+  rootIdentity: StorageIdentity; parentIdentity: StorageIdentity;
 }
 export interface KnowledgeAppendTarget extends KnowledgeCreateTarget {
-  identity: { dev: number; ino: number };
+  identity: StorageIdentity;
   bytes: Buffer; content: string;
 }
 export const KNOWLEDGE_LIMITS = { fileBytes: 1024 * 1024, results: 100, scanned: 2000, queryLength: 200 } as const;
@@ -38,16 +38,16 @@ export class KnowledgeLibrary {
   private metadata: string;
   private mutations: Promise<unknown> = Promise.resolve();
   constructor(appDataDir: string, readonly storagePython?: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
-  private async pinnedBytes(connection: KnowledgeConnection, target: string, limit: number, identity?: { dev: number; ino: number }): Promise<Buffer> {
+  private async pinnedBytes(connection: KnowledgeConnection, target: string, limit: number, identity?: StorageIdentity): Promise<Buffer> {
     if (!this.storagePython) return fail('知识库安全读取运行资源不可用，请更新工作台', 'STORAGE_UNAVAILABLE', 500);
-    const result = await windowsSafeIO(this.storagePython, { operation: 'read', root: connection.root, rootIdentity: connection.rootIdentity ? [connection.rootIdentity.dev, connection.rootIdentity.ino] : undefined, parent: path.dirname(target), name: path.basename(target), identity: identity ? [identity.dev, identity.ino] : undefined, limit }, { maxOutput: limit * 2 + 4096 });
+    const result = await windowsSafeIO(this.storagePython, { operation: 'read', root: connection.root, rootIdentity: connection.rootIdentity ? storageIdentityPair(connection.rootIdentity) : undefined, parent: path.dirname(target), name: path.basename(target), identity: identity ? storageIdentityPair(identity) : undefined, limit }, { maxOutput: limit * 2 + 4096 });
     if (typeof result.content !== 'string') return fail('安全读取未返回正文', 'PATH_UNREADABLE', 403);
     return Buffer.from(result.content, 'base64');
   }
   async sortPreference(): Promise<{ order: KnowledgeSort }> {
     const file = path.join(path.dirname(this.metadata), 'knowledge-sort-preference.json');
     try {
-      const stat = await fs.lstat(file);
+      const stat = await storageLstat(file);
       if (!stat.isFile() || stat.isSymbolicLink()) return fail('排序配置必须为独立文件', 'CONFIG_INVALID', 500);
       const value: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
       if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).join(',') !== 'order' || !['name', 'modified'].includes((value as { order?: unknown }).order as string)) return fail('排序配置损坏', 'CONFIG_INVALID', 500);
@@ -64,7 +64,7 @@ export class KnowledgeLibrary {
     await this.mutate(async () => {
       const file = path.join(path.dirname(this.metadata), 'knowledge-sort-preference.json');
       await fs.mkdir(path.dirname(file), { recursive: true });
-      try { const stat = await fs.lstat(file); if (!stat.isFile() || stat.isSymbolicLink()) return fail('排序配置必须为独立文件', 'CONFIG_INVALID', 500); }
+      try { const stat = await storageLstat(file); if (!stat.isFile() || stat.isSymbolicLink()) return fail('排序配置必须为独立文件', 'CONFIG_INVALID', 500); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       const temporary = `${file}.${randomUUID()}.tmp`;
       await fs.writeFile(temporary, JSON.stringify({ order }), { mode: 0o600, flag: 'wx' });
@@ -76,7 +76,7 @@ export class KnowledgeLibrary {
     if (!["obsidian", "feishu"].includes(source)) return fail("知识库来源无效", "INVALID_RULES");
     const file = path.join(path.dirname(this.metadata), source === "obsidian" ? "knowledge-usage-rules.json" : "feishu-knowledge-usage-rules.json");
     try {
-      if ((await fs.lstat(file)).isSymbolicLink()) return fail("知识库规则配置不能指向外部文件", "CONFIG_INVALID", 500);
+      if ((await storageLstat(file)).isSymbolicLink()) return fail("知识库规则配置不能指向外部文件", "CONFIG_INVALID", 500);
       const value: unknown = JSON.parse(await fs.readFile(file, "utf8"));
       if (!value || typeof value !== "object" || typeof (value as { rules?: unknown }).rules !== "string") return fail("知识库规则配置损坏", "CONFIG_INVALID", 500);
       return (value as { rules: string }).rules;
@@ -89,7 +89,7 @@ export class KnowledgeLibrary {
     await this.mutate(async () => {
       await fs.mkdir(path.dirname(this.metadata), { recursive: true });
       const file = path.join(path.dirname(this.metadata), source === "obsidian" ? "knowledge-usage-rules.json" : "feishu-knowledge-usage-rules.json");
-      try { if ((await fs.lstat(file)).isSymbolicLink()) return fail("知识库规则配置不能指向外部文件", "CONFIG_INVALID", 500); }
+      try { if ((await storageLstat(file)).isSymbolicLink()) return fail("知识库规则配置不能指向外部文件", "CONFIG_INVALID", 500); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
       await fs.writeFile(temporary, JSON.stringify({ rules }), { mode: 0o600, flag: "wx" });
@@ -100,7 +100,7 @@ export class KnowledgeLibrary {
   private async registry(): Promise<KnowledgeLibraryRegistry> {
     let raw: string;
     try {
-      const stat = await fs.lstat(this.metadata);
+      const stat = await storageLstat(this.metadata);
       if (!stat.isFile() || stat.isSymbolicLink()) return fail("连接配置必须为独立文件", "CONFIG_INVALID", 500);
       raw = await fs.readFile(this.metadata, "utf8");
     } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, activeId: null, libraries: [], activationNonce: "legacy" }; if (error instanceof KnowledgeLibraryError) throw error; return fail("无法读取知识库连接配置", "CONFIG_UNREADABLE", 500); }
@@ -129,7 +129,7 @@ export class KnowledgeLibrary {
   }
   private async persist(registry: KnowledgeLibraryRegistry) {
     await fs.mkdir(path.dirname(this.metadata), { recursive: true });
-    try { if ((await fs.lstat(this.metadata)).isSymbolicLink()) return fail("连接配置不能指向外部文件", "CONFIG_INVALID", 500); }
+    try { if ((await storageLstat(this.metadata)).isSymbolicLink()) return fail("连接配置不能指向外部文件", "CONFIG_INVALID", 500); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     // 仅用户登记、激活或撤销时写入；旧单连接读取不触发迁移。
     for (const connection of registry.libraries) delete connection.activationNonce;
@@ -142,7 +142,7 @@ export class KnowledgeLibrary {
     const record = input as Record<string, unknown>;
     if (Object.keys(record).filter(key => !stored || !["id", "rootIdentity", "authorizationRevision"].includes(key)).sort().join(",") !== "allowedDirectories,enabled,readonly,root" || typeof record.root !== "string" || !path.isAbsolute(record.root) || record.root.includes("\0") || typeof record.enabled !== "boolean" || record.readonly !== true || !Array.isArray(record.allowedDirectories) || !record.allowedDirectories.length || record.allowedDirectories.length > 32) return fail("需明确库根、允许目录、启用状态和只读授权", "INVALID_CONNECTION");
     if (record.root.split(path.sep).filter(Boolean).some(sensitive)) return fail("库根不能指向隐藏或凭据目录", "PATH_FORBIDDEN", 403);
-    if (stored && (typeof record.id !== 'string' || !record.id || typeof record.authorizationRevision !== 'string' || !record.authorizationRevision || record.rootIdentity !== undefined && (!record.rootIdentity || typeof record.rootIdentity !== 'object' || !Number.isSafeInteger((record.rootIdentity as { dev: number }).dev) || !Number.isSafeInteger((record.rootIdentity as { ino: number }).ino)))) return fail('库身份无效', 'CONFIG_INVALID', 500);
+    if (stored && (typeof record.id !== 'string' || !record.id || typeof record.authorizationRevision !== 'string' || !record.authorizationRevision || record.rootIdentity !== undefined && !validStorageIdentity(record.rootIdentity))) return fail('库身份无效', 'CONFIG_INVALID', 500);
     return { ...(stored ? { id: record.id as string, authorizationRevision: record.authorizationRevision as string, rootIdentity: record.rootIdentity as KnowledgeConnection['rootIdentity'] } : {}), root: path.resolve(record.root), allowedDirectories: [...new Set(record.allowedDirectories.map(relative))], enabled: record.enabled, readonly: true };
   }
   private async resolve(connection: KnowledgeConnection, rel?: string, type?: "directory" | "file") {
@@ -152,7 +152,7 @@ export class KnowledgeLibrary {
       if (root !== connection.root) return fail("库根包含符号链接，请选择真实目录", "SYMLINK_FORBIDDEN", 403);
       const resolved = await fs.realpath(target);
       if (!inside(root, resolved) || resolved !== target) return fail("符号链接或库外路径已拒绝", "SYMLINK_FORBIDDEN", 403);
-      const stat = await fs.lstat(target);
+      const stat = await storageLstat(target);
       if (stat.isSymbolicLink() || (type === "directory" && !stat.isDirectory()) || (type === "file" && !stat.isFile())) return fail("路径类型无效", "INVALID_FILE_TYPE");
       return { target, stat };
     } catch (error) {
@@ -163,7 +163,8 @@ export class KnowledgeLibrary {
   }
   private async validate(connection: KnowledgeConnection) {
     const { stat } = await this.resolve(connection, undefined, "directory");
-    if (connection.rootIdentity && (connection.rootIdentity.dev !== stat.dev || connection.rootIdentity.ino !== stat.ino)) return fail("知识库根目录身份已变化，请重新登记", "ROOT_IDENTITY_CHANGED", 403);
+    if (process.platform === 'win32' && (connection.id !== undefined || connection.authorizationRevision !== undefined) && !connection.rootIdentity?.win32) return fail('Windows 知识库身份来自旧缓存，请重新选择知识库并预览', 'WINDOWS_IDENTITY_REFRESH_REQUIRED', 403);
+    if (connection.rootIdentity && (!sameStorageIdentity(connection.rootIdentity, stat))) return fail("知识库根目录身份已变化，请重新登记", "ROOT_IDENTITY_CHANGED", 403);
     for (const directory of connection.allowedDirectories) await this.resolve(connection, directory, "directory");
   }
   async status() {
@@ -186,7 +187,7 @@ export class KnowledgeLibrary {
       const registry = await this.registry();
       const existing = registry.libraries.find(item => item.root === connection.root);
       if (!existing && registry.libraries.length >= 32) return fail('最多登记 32 个知识库', 'LIBRARY_LIMIT');
-      const entry = { ...connection, id: existing && (!existing.rootIdentity || existing.rootIdentity.dev === stat.dev && existing.rootIdentity.ino === stat.ino) ? existing.id! : randomUUID(), authorizationRevision: randomUUID(), rootIdentity: { dev: stat.dev, ino: stat.ino } };
+      const entry = { ...connection, id: existing && (!existing.rootIdentity || sameStorageIdentity(existing.rootIdentity, stat)) ? existing.id! : randomUUID(), authorizationRevision: randomUUID(), rootIdentity: storageIdentity(stat) };
       registry.libraries = [...registry.libraries.filter(item => item.root !== entry.root), entry];
       if (activate || existing && registry.activeId === existing.id) registry.activeId = entry.id;
       registry.activationNonce = randomUUID();
@@ -266,10 +267,10 @@ export class KnowledgeLibrary {
     const parentRel = path.posix.dirname(rel);
     const { target: parent, stat: parentStat } = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
     const target = path.join(expected.root, rel);
-    try { await fs.lstat(target); return fail("目标已存在，请重新选择新文件名；现有文件不会覆盖", "TARGET_EXISTS"); }
+    try { await storageLstat(target); return fail("目标已存在，请重新选择新文件名；现有文件不会覆盖", "TARGET_EXISTS"); }
     catch (error) { if (error instanceof KnowledgeLibraryError) throw error; if ((error as NodeJS.ErrnoException).code !== "ENOENT") return fail("无法检查新页目标", "PATH_UNREADABLE", 403); }
     await this.assertConnection(expected);
-    return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino } };
+    return { path: rel, target, parent, rootIdentity: storageIdentity(rootStat), parentIdentity: storageIdentity(parentStat) };
   }
   /** 读取单次追加的既有目标；严格保留 UTF-8 原字节，不开放通用写权限。 */
   async snapshotAppendTarget(value: unknown, expected: KnowledgeConnection): Promise<KnowledgeAppendTarget> {
@@ -281,7 +282,7 @@ export class KnowledgeLibrary {
     const { target: parent, stat: parentStat } = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
     const { target } = await this.resolve(expected, rel, "file");
     if (process.platform === 'win32') {
-      const before = await fs.lstat(target);
+      const before = await storageLstat(target);
       const bytes = await this.pinnedBytes(expected, target, KNOWLEDGE_LIMITS.fileBytes, before);
       let content: string;
       try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
@@ -290,18 +291,18 @@ export class KnowledgeLibrary {
       const freshRoot = await this.resolve(expected, undefined, 'directory');
       const freshParent = await this.resolve(expected, parentRel === '.' ? undefined : parentRel, 'directory');
       const current = await this.resolve(expected, rel, 'file');
-      if (rootStat.dev !== freshRoot.stat.dev || rootStat.ino !== freshRoot.stat.ino || parentStat.dev !== freshParent.stat.dev || parentStat.ino !== freshParent.stat.ino || before.dev !== current.stat.dev || before.ino !== current.stat.ino || before.mtimeMs !== current.stat.mtimeMs || before.ctimeMs !== current.stat.ctimeMs) return fail('读取期间知识页或父目录已变化，请重新预览', 'TARGET_CHANGED');
-      return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino }, identity: { dev: before.dev, ino: before.ino }, bytes, content };
+      if (!sameStorageIdentity(rootStat, freshRoot.stat) || !sameStorageIdentity(parentStat, freshParent.stat) || !sameStorageIdentity(before, current.stat) || before.mtimeMs !== current.stat.mtimeMs || before.ctimeMs !== current.stat.ctimeMs) return fail('读取期间知识页或父目录已变化，请重新预览', 'TARGET_CHANGED');
+      return { path: rel, target, parent, rootIdentity: storageIdentity(rootStat), parentIdentity: storageIdentity(parentStat), identity: storageIdentity(before), bytes, content };
     }
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const before = await handle.stat();
+      const before = await storageFstat(handle);
       if (!before.isFile()) return fail("追加目标需要是普通文件", "INVALID_FILE_TYPE");
       if (before.nlink !== 1) return fail("追加目标存在硬链接，请选择独立知识页", "HARDLINK_FORBIDDEN", 403);
       if (before.size > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
       const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1); let total = 0;
       while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
-      const after = await handle.stat(); const current = await this.resolve(expected, rel, "file");
+      const after = await storageFstat(handle); const current = await this.resolve(expected, rel, "file");
       if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
       if (before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.stat.dev || after.ino !== current.stat.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail("读取期间知识页已变化，请重新预览", "TARGET_CHANGED");
       const bytes = buffer.subarray(0, total); let content: string;
@@ -310,8 +311,8 @@ export class KnowledgeLibrary {
       await this.assertConnection(expected);
       const freshRoot = await this.resolve(expected, undefined, "directory");
       const freshParent = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
-      if (rootStat.dev !== freshRoot.stat.dev || rootStat.ino !== freshRoot.stat.ino || parentStat.dev !== freshParent.stat.dev || parentStat.ino !== freshParent.stat.ino) return fail("知识页父目录已变化，请重新预览", "TARGET_CHANGED");
-      return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino }, identity: { dev: after.dev, ino: after.ino }, bytes, content };
+      if (!sameStorageIdentity(rootStat, freshRoot.stat) || !sameStorageIdentity(parentStat, freshParent.stat)) return fail("知识页父目录已变化，请重新预览", "TARGET_CHANGED");
+      return { path: rel, target, parent, rootIdentity: storageIdentity(rootStat), parentIdentity: storageIdentity(parentStat), identity: storageIdentity(after), bytes, content };
     } finally { await handle.close(); }
   }
   private async entries(connection: KnowledgeConnection, directory: string) {
@@ -361,7 +362,7 @@ export class KnowledgeLibrary {
     }
     await this.assertConnection(connection);
     const after = await this.resolve(connection, rel, 'directory');
-    if (before.stat.dev !== after.stat.dev || before.stat.ino !== after.stat.ino || before.stat.mtimeMs !== after.stat.mtimeMs || before.stat.ctimeMs !== after.stat.ctimeMs) return fail('目录读取期间已变化，请刷新后重试', 'DIRECTORY_CHANGED');
+    if (!sameStorageIdentity(before.stat, after.stat) || before.stat.mtimeMs !== after.stat.mtimeMs || before.stat.ctimeMs !== after.stat.ctimeMs) return fail('目录读取期间已变化，请刷新后重试', 'DIRECTORY_CHANGED');
     const sorted = sortKnowledgeEntries(entries, input.order);
     const snapshot = createHash('sha256').update(JSON.stringify([knowledgeConnectionScope(connection), connection.activationNonce, rel, input.order, sorted])).digest('hex');
     if (previous && (previous.snapshot !== snapshot || previous.offset >= sorted.length)) return fail('目录或排序已变化，请刷新后重新加载', 'DIRECTORY_CHANGED');
@@ -377,7 +378,7 @@ export class KnowledgeLibrary {
     }
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const stat = await handle.stat();
+      const stat = await storageFstat(handle);
       if (!stat.isFile()) return fail("仅可读取普通文件", "INVALID_FILE_TYPE");
       const current = await this.resolve(connection, rel, "file");
       if (current.stat.dev !== stat.dev || current.stat.ino !== stat.ino) return fail("读取期间文件路径发生变化，请重试", "PATH_CHANGED", 403);
@@ -421,12 +422,12 @@ export class KnowledgeLibrary {
     }
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const before = await handle.stat();
+      const before = await storageFstat(handle);
       if (before.nlink !== 1) return fail('图片必须是独立普通文件，不能使用硬链接', 'ASSET_HARDLINK_FORBIDDEN', 403);
       if (!before.isFile() || before.size > 10 * 1024 * 1024) return fail('图片超过 10 MiB 读取上限', 'ASSET_TOO_LARGE', 413);
       const bytes = Buffer.alloc(before.size + 1); let total = 0;
       while (total < bytes.length) { const next = await handle.read(bytes, total, bytes.length - total, null); if (!next.bytesRead) break; total += next.bytesRead; }
-      const after = await handle.stat(); const current = await this.resolve(connection, rel, 'file');
+      const after = await storageFstat(handle); const current = await this.resolve(connection, rel, 'file');
       if (total !== before.size || before.ino !== after.ino || before.dev !== after.dev || after.ino !== current.stat.ino || after.dev !== current.stat.dev || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail('图片读取期间发生变化，请刷新后重试', 'ASSET_CHANGED', 403);
       if (expectedScope === undefined) await this.assertConnection(connection);
       else await this.referenceConnection(connection.id, connection.authorizationRevision);

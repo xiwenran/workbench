@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { WINDOWS_SAFE_IO, windowsSafeIO } from './windows-safe-io.js';
+import { WINDOWS_SAFE_IO, windowsSafeIO, windowsStat, storageLstat, storageIdentityPair, sameStorageIdentity } from './windows-safe-io.js';
 import { KnowledgeLibrary } from './knowledge-library.js';
 import { KnowledgeReaderStore } from './knowledge-reader-store.js';
 import { KnowledgePageEditor } from './knowledge-page-editor.js';
@@ -27,9 +27,21 @@ async function fixture() {
   const parent = path.join(root, '资料'), destination = path.join(root, '归档');
   await fs.mkdir(parent); await fs.mkdir(destination);
   const target = path.join(parent, '页.md'); await fs.writeFile(target, '原文\r\n');
-  const [r, p, d, t] = await Promise.all([fs.stat(root), fs.stat(parent), fs.stat(destination), fs.stat(target)]);
-  return { root, parent, destination, target, input: { root, rootIdentity: [r.dev, r.ino], parent, parentIdentity: [p.dev, p.ino], name: '页.md', identity: [t.dev, t.ino], before: sha('原文\r\n') }, destinationIdentity: [d.dev, d.ino] };
+  const [r, p, d, t] = await Promise.all([storageLstat(root), storageLstat(parent), storageLstat(destination), storageLstat(target)]);
+  return { root, parent, destination, target, input: { root, rootIdentity: storageIdentityPair(r), parent, parentIdentity: storageIdentityPair(p), name: '页.md', identity: storageIdentityPair(t), before: sha('原文\r\n') }, destinationIdentity: storageIdentityPair(d) };
 }
+
+test('Windows 精确身份保留大于 2^53 的不同ID，兼容数字字段相同仍拒绝混同', async () => {
+  const raw = await fs.lstat(path.resolve('package.json'), { bigint: true });
+  const a = windowsStat({ ...raw, dev: 782947067n, ino: 9007199254740992n });
+  const b = windowsStat({ ...raw, dev: 782947067n, ino: 9007199254740993n });
+  assert.equal(a.ino, b.ino); assert.equal(a.isFile(), raw.isFile()); assert.equal(typeof a.size, 'number');
+  assert.deepEqual(storageIdentityPair(a), ['782947067', '9007199254740992']);
+  assert.deepEqual(storageIdentityPair(b), ['782947067', '9007199254740993']);
+  assert.equal(sameStorageIdentity(a, b), false);
+  assert.equal(sameStorageIdentity(a, JSON.parse(JSON.stringify(a))), true);
+  assert.equal(sameStorageIdentity(a, { dev: a.dev, ino: a.ino }), false);
+});
 
 test('Windows helper Python 语法有效；非 Windows 明确拒绝执行', { skip: windows }, async () => {
   const check = spawnSync('/usr/bin/python3', ['-I', '-B', '-c', "import sys; compile(sys.stdin.read(),'windows-safe-io','exec')"], { input: WINDOWS_SAFE_IO, encoding: 'utf8' });
@@ -43,6 +55,21 @@ test('Windows 身份域只读诊断：同目录 Node number/bigint、Python stat
   const f = await fixture(); const stat = await fs.stat(f.parent), exact = await fs.stat(f.parent, { bigint: true });
   const native = await windowsSafeIO(python(), { operation: 'identity_diagnostic', parent: f.parent });
   t.diagnostic(JSON.stringify({ nodeNumber: [stat.dev, stat.ino], nodeBigInt: [String(exact.dev), String(exact.ino)], ...native }));
+  assert.deepEqual(native.win32Info, [String(exact.dev), String(exact.ino)]);
+});
+
+test('Windows 旧数字身份缓存需要重新登记，禁止从失精number反推新身份', { skip: !windows }, async () => {
+  const f = await fixture(), app = path.join(f.root, 'app'), library = new KnowledgeLibrary(app, python());
+  const selection = { root: f.root, allowedDirectories: ['资料'], enabled: true, readonly: true };
+  await library.register(selection);
+  const metadata = path.join(app, 'knowledge-library.json'); const cached = JSON.parse(await fs.readFile(metadata, 'utf8'));
+  cached.libraries[0].rootIdentity = { dev: 782947067, ino: Number.MAX_SAFE_INTEGER + 1 };
+  await fs.writeFile(metadata, JSON.stringify(cached));
+  const stale = await library.status(); assert.equal(stale.health.ok, false); assert.equal(stale.health.code, 'WINDOWS_IDENTITY_REFRESH_REQUIRED');
+  await assert.rejects(library.read('资料/页.md'), /重新选择/);
+  const refreshed = await library.register(selection);
+  assert.equal(refreshed.health.ok, true); assert.deepEqual(refreshed.connection?.rootIdentity?.win32, f.input.rootIdentity);
+  assert.equal((await library.read('资料/页.md')).content, '原文\r\n');
 });
 
 test('Windows 真机：原子更新、原始摘要和硬链接拒绝、独立读回', { skip: !windows }, async () => {
@@ -54,9 +81,10 @@ test('Windows 真机：原子更新、原始摘要和硬链接拒绝、独立读
   const g = await fixture(); const output = Buffer.from('新文\r\n完整结尾');
   await windowsSafeIO(python(), { ...g.input, operation: 'replace', content: output.toString('base64') });
   assert.deepEqual(await fs.readFile(g.target), output);
-  const saved = await fs.stat(g.target); assert.deepEqual([saved.dev, saved.ino], g.input.identity);
+  const saved = await storageLstat(g.target); assert.deepEqual(storageIdentityPair(saved), g.input.identity);
   const read = await windowsSafeIO(python(), { ...g.input, identity: undefined, operation: 'read' });
   assert.deepEqual(Buffer.from(String(read.content), 'base64'), output);
+  assert.deepEqual(read.identity, g.input.identity);
 });
 
 test('Windows 真机：事务关闭文件句柄后仍阻止原页改名交换，提交前仅可读旧完整内容', { skip: !windows }, async () => {
@@ -122,8 +150,8 @@ test('Windows 真机：归档持有父目录和源文件句柄，竞争目标不
   const g = await fixture();
   await windowsSafeIO(python(), { ...g.input, operation: 'move', destinationParent: g.destination, destinationParentIdentity: g.destinationIdentity, destinationName: '归档.md' }, { validated: async () => {} });
   await assert.rejects(fs.stat(g.target), { code: 'ENOENT' });
-  const stat = await fs.stat(path.join(g.destination, '归档.md'));
-  assert.deepEqual([stat.dev, stat.ino], g.input.identity);
+  const stat = await storageLstat(path.join(g.destination, '归档.md'));
+  assert.deepEqual(storageIdentityPair(stat), g.input.identity);
 });
 
 test('Windows 真机：反馈版本并发拒绝，附件排他创建和摘要核对', { skip: !windows }, async () => {
@@ -144,6 +172,8 @@ test('Windows 真机：知识库阅读、草稿正文保存、当前区原流程
   const original = '# 页\r\n<!-- sync:start section="current" -->\r\n旧状态\r\n<!-- sync:end -->\r\n普通正文'; await fs.writeFile(f.target, original);
   const library = new KnowledgeLibrary(app, python());
   const registered = await library.register({ root: f.root, allowedDirectories: ['资料', '归档'], enabled: true, readonly: true }); const connection = registered.connection!;
+  assert.deepEqual(connection.rootIdentity?.win32, f.input.rootIdentity);
+  assert.deepEqual((await new KnowledgeLibrary(app, python()).status()).connection?.rootIdentity?.win32, f.input.rootIdentity);
   const reader = new KnowledgeReaderStore(library, app), editor = new KnowledgePageEditor(library, reader, app, python());
   const doc = await reader.snapshot('资料/页.md');
   await reader.mutate({ path: doc.document.path, expectedDocumentId: doc.state.documentId, expectedLibraryId: doc.state.libraryId, expectedRevision: doc.state.revision, action: 'draft', value: { content: original.replace('普通正文', '新正文'), baseSha256: doc.document.sha256 } });
