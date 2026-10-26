@@ -26,7 +26,15 @@ p = json.loads(manifest.read_text())
 base = manifest.parent
 width, height, fps = p['width'], p['height'], p['fps']
 font = base / p['captionFont'] if p.get('captionFont') else RESOURCE / 'vendor/video/stickman/assets/fonts/NotoSans.ttf'
-caption_font = ImageFont.truetype(str(font), round(width / 30))
+layout = p.get('layout', {})
+if not isinstance(layout, dict):
+    raise ValueError('Invalid handdraw layout')
+caption_size = layout.get('captionSize', round(width / 30))
+caption_baseline = layout.get('captionBaseline', height - 24)
+label_bottom = layout.get('labelBottom', height * .82)
+if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (caption_size, caption_baseline, label_bottom)) or not (12 if 'captionSize' in layout else 1) <= caption_size <= 96 or not height * .7 <= caption_baseline <= height - 8 or not height * .6 <= label_bottom <= caption_baseline - caption_size:
+    raise ValueError('Invalid handdraw layout dimensions')
+caption_font = ImageFont.truetype(str(font), round(caption_size))
 labels = p.get('labels', [])
 if not isinstance(labels, list) or len(labels) > 100:
     raise ValueError('Handdraw supports at most 100 text labels')
@@ -46,8 +54,11 @@ for label in labels:
     if label['end'] > duration + .001:
         raise ValueError('Preview must include complete handdraw labels')
     label_font = ImageFont.truetype(str(font), round(label['size']))
-    bounds = ImageDraw.Draw(Image.new('RGB', (1, 1))).textbbox((label['x'], label['y']), text, font=label_font, anchor='lt')
-    if bounds[0] < 0 or bounds[1] < 0 or bounds[2] > width or bounds[3] > height * .82:
+    anchor = label.get('anchor', 'lt')
+    if anchor not in ('lt', 'ls', 'ms') or not isinstance(label.get('bold', False), bool):
+        raise ValueError('Invalid handdraw label alignment or weight')
+    bounds = ImageDraw.Draw(Image.new('RGB', (1, 1))).textbbox((label['x'], label['y']), text, font=label_font, anchor=anchor, stroke_width=1 if label.get('bold') else 0)
+    if bounds[0] < 0 or bounds[1] < 0 or bounds[2] > width or bounds[3] > label_bottom:
         raise ValueError('Handdraw label exceeds the canvas or subtitle boundary')
     prepared_labels.append((label, label_font))
 assets = output / 'draw-assets'
@@ -131,14 +142,25 @@ for index, action in enumerate(actions):
         paper_source=Image.new('RGBA',cropped.size,'white')
         paper_source.alpha_composite(cropped)
         paper_source.convert('RGB').save(source_path)
+    outline_mask = None
+    if action.get('outlineMask') is not None:
+        if not isinstance(action['outlineMask'], str) or action.get('crop'):
+            raise ValueError('Outline mask requires an uncropped project image')
+        outline_mask = (base / action['outlineMask']).resolve()
+        try:
+            outline_mask.relative_to(base.resolve())
+        except ValueError:
+            raise ValueError('Outline mask escapes the video project')
+        if not outline_mask.is_file():
+            raise ValueError('Outline mask must be a project-owned file')
     drawing_speed = action.get('drawingSpeed', 1.)
     if isinstance(drawing_speed, bool) or not isinstance(drawing_speed, (int, float)) or not math.isfinite(drawing_speed) or not .25 <= drawing_speed <= 4:
         raise ValueError('Drawing speed must be within 0.25..4')
     playback_rate = action.get('drawingPlaybackRate', 1.)
-    if isinstance(playback_rate, bool) or not isinstance(playback_rate, (int, float)) or not math.isfinite(playback_rate) or not 1 <= playback_rate <= 4:
-        raise ValueError('Drawing playback rate must be within 1..4')
+    if isinstance(playback_rate, bool) or not isinstance(playback_rate, (int, float)) or not math.isfinite(playback_rate) or not 1 <= playback_rate <= 8:
+        raise ValueError('Drawing playback rate must be within 1..8')
     drawing_window = (end - start) * playback_rate
-    metadata = stroke_assets.build_illustration(name, source_path, int(action['w']), int(action['h']), parts=action['parts'], seconds=drawing_window, drawing={'speed': drawing_speed})
+    metadata = stroke_assets.build_illustration(name, source_path, int(action['w']), int(action['h']), parts=action['parts'], outline_mask_path=outline_mask, seconds=drawing_window, drawing={'speed': drawing_speed})
     if metadata['engine'] != 'draw-v2':
         raise ValueError('Expected real draw-v2 strokes')
     if metadata['drawability']['minimum_seconds'] > drawing_window:
@@ -148,10 +170,23 @@ for index, action in enumerate(actions):
     action = dict(action, drawingSpeed=drawing_speed, drawingPlaybackRate=playback_rate, start=start, end=start + metadata['seconds'] / playback_rate, x=action['x'] + (action['w'] - metadata['width']) / 2,
                   y=action['y'] + (action['h'] - metadata['height']) / 2)
     original = stroke_assets.prepare_artwork(source_path, int(action['w']), int(action['h']))['pixels']
-    prepared.append((action, metadata, illustration_layers.load(assets, name), Image.fromarray(original)))
+    layers = illustration_layers.load(assets, name)
+    if outline_mask is not None:
+        layers['clean_outline'] = stroke_assets.prepare_artwork(source_path, int(action['w']), int(action['h']), outline_mask_path=outline_mask)['outline'].astype(np.float32)
+    prepared.append((action, metadata, layers, Image.fromarray(original)))
 if not prepared:
     raise ValueError('No drawing actions in preview')
-paper = '#fdfcf7'
+paper = layout.get('paperColor', '#fdfcf7')
+if not isinstance(paper, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', paper) or not isinstance(layout.get('paperGrain', False), bool):
+    raise ValueError('Invalid handdraw paper style')
+paper_frame = Image.new('RGBA', (width, height), paper)
+if layout.get('paperGrain'):
+    grain = np.random.default_rng(20261026).integers(-1, 2, (height, width, 1), dtype=np.int16)
+    pixels = np.asarray(paper_frame).copy()
+    pixels[:, :, :3] = np.clip(pixels[:, :, :3].astype(np.int16) + grain, 0, 255).astype('uint8')
+    paper_frame = Image.fromarray(pixels)
+if layout:
+    ImageDraw.Draw(paper_frame).line((width * .07, caption_baseline - 56, width * .93, caption_baseline - 56), fill='#ddd6c9', width=1)
 hand, nib = None, [0, 0]
 hand_calibration = None
 if p.get('hand'):
@@ -166,7 +201,7 @@ if p.get('hand'):
     nib = [v * scale for v in calibrated['nib']]
     hand_calibration = {'sourceSize': list(source.size), 'scale': scale, 'nib': nib, 'forearmToEdge': forearm_to_edge, 'bottomAtTipZero': (source.height - calibrated['nib'][1]) * scale}
 def frame(t):
-    image = Image.new('RGBA', (width, height), paper)
+    image = paper_frame.copy()
     for title in titles:
         if not title['start'] <= t < title['sceneEnd']:
             continue
@@ -186,7 +221,26 @@ def frame(t):
         progress = min(1., max(0., (t - action['start']) / (action['end'] - action['start'])))
         # Once all strokes and fills are complete, retain the original artwork's
         # exact edges/colors instead of reconstruction noise in the layer cache.
-        artwork = original if progress >= 1 else Image.fromarray(illustration_layers.compose(layers, progress))
+        if progress >= 1:
+            artwork = original
+        elif 'clean_outline' in layers:
+            # Keep the confirmed art intact; reveal its detail only where the
+            # existing marker schedule has painted, beneath the actual ink path.
+            coverage = np.where(progress >= layers['full'], 1., np.where(progress >= layers['color'], layers['cover'], 0.))
+            colored = np.asarray(original).copy()
+            colored[:, :, 3] = np.rint(colored[:, :, 3] * coverage).astype('uint8')
+            artwork = Image.fromarray(colored)
+            ink = np.zeros_like(colored)
+            ink[:, :, :3] = (48, 52, 50)
+            ink[:, :, 3] = np.rint(255 * layers['clean_outline'] * np.clip((progress - layers['ink']) * illustration_layers.SHARP, 0, 1)).astype('uint8')
+            artwork.alpha_composite(Image.fromarray(ink))
+            # The last fill phase settles source hatching/white detail smoothly;
+            # it does not claim to draw every source hatch as an individual stroke.
+            detail_mix = min(1., max(0., (progress - .82) / .18))
+            if detail_mix:
+                artwork = Image.blend(artwork, original, detail_mix)
+        else:
+            artwork = Image.fromarray(illustration_layers.compose(layers, progress))
         image.alpha_composite(artwork, (round(action['x']), round(action['y'])))
         if hand is not None and progress < 1:
             tip, lift = asset_tip(metadata, progress)
@@ -201,7 +255,9 @@ def frame(t):
             image.alpha_composite(tool)
     for label, label_font in prepared_labels:
         if label['start'] <= t < label['end']:
-            ImageDraw.Draw(image).text((label['x'], label['y']), label['text'], font=label_font, fill=label['color'], anchor='lt')
+            ImageDraw.Draw(image).text((label['x'], label['y']), label['text'], font=label_font, fill=label['color'], anchor=label.get('anchor', 'lt'), stroke_width=1 if label.get('bold') else 0)
+            if label.get('bold'):
+                ImageDraw.Draw(image).line((label['x'] + 2, label['y'] + 23, label['x'] + 62, label['y'] + 23), fill='#b77822', width=4)
     cue = next((c for c in p['captions'] if c['start'] <= t < c['end']), None)
     if cue:
         draw = ImageDraw.Draw(image)
@@ -228,7 +284,7 @@ def frame(t):
             if candidates:
                 lines = min(candidates, key=lambda item: item[0])[1]
         for i, text in enumerate(lines):
-            draw.text((width / 2, height - 24 - (len(lines) - i - 1) * width / 25), text, font=caption_font, fill='#20242b', stroke_width=2, stroke_fill='white', anchor='mb')
+            draw.text((width / 2, caption_baseline - (len(lines) - i - 1) * caption_size * 1.2), text, font=caption_font, fill='#303432' if layout else '#20242b', stroke_width=0 if layout else 2, stroke_fill='white', anchor='ms' if 'captionBaseline' in layout else 'mb')
     return image.convert('RGB')
 # Use the completed first scene, after the pen has left the illustration.
 first_action = min((action for action, _, _, _ in prepared), key=lambda action: action['start'])

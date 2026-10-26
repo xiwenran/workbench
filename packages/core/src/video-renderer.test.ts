@@ -90,3 +90,14 @@ test('独立手绘语境纳入素材指纹、确认失效与路径边界',async(
   manifest.actions[0]!.context.path='../'+path.basename(outside);await fs.writeFile(manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
   await fs.symlink(outside,path.join(root,'linked.png'));manifest.actions[0]!.context.path='linked.png';await fs.writeFile(manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
 });
+
+test('手绘主轮廓掩膜纳入摘要并拒绝越过项目目录',async()=>{
+  const root=path.resolve('.tmp/video-outline-mask-tests',randomUUID());await fs.mkdir(root,{recursive:true});
+  const manifestPath=path.join(root,'project.json');for(const file of ['voice.wav','image.png','outline.png'])await fs.writeFile(path.join(root,file),'before');
+  const manifest={version:1,style:'HANDDRAW',voice:{path:'voice.wav'},actions:[{path:'image.png',outlineMask:'outline.png'}]};await fs.writeFile(manifestPath,JSON.stringify(manifest));
+  const input={projectRoot:root,manifestPath,renderer:'handdraw' as const,runtimeRoot:process.env.VIDEO_TEST_SOURCE_ROOT??process.cwd()};
+  const before=await validateVideoRenderInput(input);await fs.writeFile(path.join(root,'outline.png'),'after');assert.notEqual(await validateVideoRenderInput(input),before);
+  await assert.rejects(renderVideo({...input,expectedInputFingerprint:before}),/短样确认后的素材/);
+  const outside=path.join(path.dirname(root),`outside-${randomUUID()}.png`);await fs.writeFile(outside,'outside');
+  manifest.actions[0]!.outlineMask='../'+path.basename(outside);await fs.writeFile(manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
+});

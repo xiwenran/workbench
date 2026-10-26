@@ -43,6 +43,7 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
   for (const shot of data.shots ?? []) for (const layer of shot.layers ?? []) if (layer.type === 'image') files.push(layer.path);
   for (const action of data.actions ?? []) {
     if (action.path) files.push(action.path);
+    if (action.outlineMask !== undefined) files.push(action.outlineMask);
     if (action.context?.path !== undefined) files.push(action.context.path);
   }
   if (data.hand?.path) files.push(data.hand.path);
