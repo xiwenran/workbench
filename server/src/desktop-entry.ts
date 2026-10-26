@@ -3,6 +3,7 @@ import { localServiceOptionsFromEnvironment } from "./service-options.js";
 import { ProviderStorageError } from '../../packages/core/src/provider-storage-error.js';
 import { randomUUID } from 'node:crypto';
 import type { IntegrationRuntimePurpose, IntegrationRuntimeSecrets } from '../../packages/core/src/integration-settings.js';
+import type { ComputerUseMcpConnection } from '../../packages/core/src/computer-use-types.js';
 
 interface ParentPort {
   postMessage(message: unknown): void;
@@ -48,6 +49,18 @@ async function stop() {
 }
 try {
   parentPort.on("message", ({ data }) => {
+    if (data && typeof data === "object" && "type" in data && data.type === "computer-use-configure") {
+      const input = data as { id?: unknown; connection?: ComputerUseMcpConnection | null };
+      if (typeof input.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id)) return;
+      const id = input.id;
+      void Promise.resolve().then(async () => {
+        const running = await startup;
+        if (!running || stopping || input.connection === undefined) throw new Error("工作台本地服务尚未就绪");
+        await running.configureComputerUse(input.connection);
+        parentPort.postMessage({ type: "computer-use-configure-result", id });
+      }).catch(error => parentPort.postMessage({ type: "computer-use-configure-result", id, error: error instanceof Error ? error.message : String(error) }));
+      return;
+    }
     if(data && typeof data==='object' && 'type' in data && (data.type==='ai-provider-secret-result' || data.type==='integration-secret-result' || data.type==='integration-runtime-credentials-result')){
       const result=data as {id?:unknown;error?:unknown;errorCode?:unknown;value?:unknown};const pending=typeof result.id==='string'?vaultRequests.get(result.id):undefined;
       if(pending){clearTimeout(pending.timer);vaultRequests.delete(result.id as string);result.error?pending.reject(new ProviderStorageError(result.errorCode)):pending.resolve(result.value);}

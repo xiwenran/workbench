@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   platform: process.platform,
+  computerUseStatus: (): Promise<import('../../../packages/core/src/computer-use-types.js').ComputerUseStatus> => ipcRenderer.invoke('tuyan:computer-use-status'),
+  setComputerUseEnabled: (enabled: boolean): Promise<import('../../../packages/core/src/computer-use-types.js').ComputerUseStatus> => ipcRenderer.invoke('tuyan:computer-use-enabled', enabled),
+  openComputerUsePermissions: (kind: 'accessibility' | 'screen'): Promise<void> => ipcRenderer.invoke('tuyan:computer-use-permissions', kind),
   credentialMigrationStatus: (): Promise<import('./credential-migration.js').MigrationSummary> => ipcRenderer.invoke('tuyan:credential-migration-status'),
   migrateCredentials: (): Promise<import('./credential-migration.js').MigrationResult> => ipcRenderer.invoke('tuyan:migrate-credentials'),
   confirmCollaboration: (threadId: string, input: import("../../../packages/core/src/conversation-types.js").CollaborationConfirmInput): Promise<import("../../../packages/core/src/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }> => ipcRenderer.invoke("tuyan:confirm-collaboration", threadId, input),

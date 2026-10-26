@@ -1,5 +1,8 @@
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
+  computerUseStatus?(): Promise<import("@core/computer-use-types.js").ComputerUseStatus>;
+  setComputerUseEnabled?(enabled: boolean): Promise<import("@core/computer-use-types.js").ComputerUseStatus>;
+  openComputerUsePermissions?(kind: "accessibility" | "screen"): Promise<void>;
   credentialMigrationStatus?(): Promise<{ pending: Array<{ id: string; label: string }> }>;
   migrateCredentials?(): Promise<{ cancelled: boolean; migrated: string[]; skipped: string[]; failed: Array<{ label: string; error: string }> }>;
   confirmCollaboration?(threadId: string, input: import("@core/conversation-types.js").CollaborationConfirmInput): Promise<import("@core/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }>;

@@ -11,6 +11,7 @@ import JSZip from "jszip";
 import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
+import { verifyComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
 import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
 import { inspectProtectedPackage, readDesignatedRequirement,verifyVideoSigning } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
@@ -84,7 +85,7 @@ export function assertMacSigningIdentityAvailable(identity, listing) {
 
 export function macSigningOptions(appPath, identity) {
   const signingIdentity = identity ? requiredMacSigningIdentity(identity) : "-";
-  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing", "app/resources/echo/runtime", "runtime-resources/echo/runtime",...['app/resources','runtime-resources'].flatMap(root=>['video','node_modules','bin'].map(name=>`${root}/${name}`))].map((relative) => path.join(appPath, "Contents/Resources", relative));
+  const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing", "app/resources/echo/runtime", "runtime-resources/echo/runtime",...['app/resources','runtime-resources'].flatMap(root=>['video','node_modules','bin','computer-use'].map(name=>`${root}/${name}`))].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
     app: appPath, platform: "darwin", identity: signingIdentity, identityValidation: Boolean(identity),
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
@@ -171,6 +172,7 @@ async function main() {
   if (!codexTarget) throw new Error(`未固定内置引擎平台：${platform}-${arch}`);
   const runtime = mode.protectedMode ? mode.stage : desktopRuntimeDirectory(root, platform, arch);
   const runtimeResources = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+  await verifyComputerUseRuntime(path.join(runtimeResources, 'computer-use', `${platform}-${arch}`), `${platform}-${arch}`);
   if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(runtimeResources, 'rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
   await verifyCodexResources(path.join(runtimeResources, "vendor/codex", `${platform}-${arch}`), codexTarget);
   const electronVersion = JSON.parse(await fs.readFile(path.join(root, "node_modules/electron/package.json"), "utf8")).version;
@@ -206,6 +208,7 @@ async function main() {
     const packagedResources = platform === "darwin" ? path.join(appPath, "Contents/Resources") : path.join(packagePath, "resources");
     if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(packagedResources, 'app/resources/rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
+    await verifyComputerUseRuntime(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources', 'computer-use', `${platform}-${arch}`), `${platform}-${arch}`);
     if(platform==='darwin')await verifyVideoRuntime(path.join(packagedResources,mode.protectedMode?'runtime-resources':'app/resources'));
     await archiveDirectory(packagePath, archive);
     archives.push(archive);

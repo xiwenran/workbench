@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
+import { prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
 import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
 import {prepareVideoRuntime} from './prepare-video-runtime.mjs';
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
@@ -58,6 +59,7 @@ await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], d
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });
 await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRoot, "product-workspace"), {
   recursive: true,
   filter: source => allowedVendorEntry(path.basename(source)) && path.basename(source) !== "__pycache__" && !source.endsWith(".pyc")

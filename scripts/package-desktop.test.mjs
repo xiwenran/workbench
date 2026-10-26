@@ -79,6 +79,8 @@ test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
   assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/video/python-packages/library.so')),true);
   assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node')),true);
   assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/bin/ffmpeg')),true);
+  assert.equal(ignore(path.join(app,'Contents/Resources/runtime-resources/computer-use/darwin-arm64/bin/cua-driver')),true);
+  assert.equal(ignore(path.join(app,'Contents/Resources/app/resources/computer-use/darwin-arm64/node_modules/native.node')),true);
   assert.equal(ignore(path.join(app,'Contents/Resources/app/dist/server.mjs')),false);
 });
 

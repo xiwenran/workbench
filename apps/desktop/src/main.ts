@@ -1,4 +1,6 @@
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage, systemPreferences } from "electron";
+import { DesktopComputerUse } from './computer-use.js';
+import type { ComputerUseMcpConnection } from '../../../packages/core/src/computer-use-types.js';
 import { storageError } from '../../../packages/core/src/provider-storage-error.js';
 import { IntegrationSecretStore, UnifiedProviderSecretStore } from './provider-secret-store.js';
 import { applyDesktopProfile, desktopServiceEnvironment, prepareDesktopProfile } from './desktop-profile.js';
@@ -18,6 +20,10 @@ import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
 import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-publisher-install.js";
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
+// 仅本工作台进程及其驱动关闭上游匿名统计，不改用户机器上的全局偏好。
+process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
+process.env.CUA_TELEMETRY_ENABLED = "false";
+process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
 let window: BrowserWindow | undefined;
 let service: Electron.UtilityProcess | undefined;
 let serviceExited = false;
@@ -26,6 +32,21 @@ let nonce = "";
 let quitting = false;
 let startupTimer: NodeJS.Timeout | undefined;
 let microphoneAllowedUntil = 0;
+let computerUse: DesktopComputerUse | undefined;
+let computerUseReset: Promise<void> = Promise.resolve();
+let computerUseReady: Promise<void> = Promise.resolve();
+const computerUseRequests = new Map<string, { resolve(): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
+function configureComputerUse(connection: ComputerUseMcpConnection | null): Promise<void> {
+  const child = service;
+  if (!child || serviceExited) return Promise.reject(new Error("电脑操作所需的工作台服务尚未就绪"));
+  const id = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { computerUseRequests.delete(id); reject(new Error("电脑操作连接配置超时")); }, 20000);
+    computerUseRequests.set(id, { resolve, reject, timer });
+    try { child.postMessage({ type: "computer-use-configure", id, connection }); }
+    catch (error) { clearTimeout(timer); computerUseRequests.delete(id); reject(error as Error); }
+  });
+}
 const snapshotConsent = new SnapshotConsent();
 const collaborationConsent = new DesktopCollaborationConsent();
 let snapshotRevision = 0;
@@ -192,6 +213,30 @@ async function start(): Promise<void> {
   const resourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = desktopProfile.appData;
+  computerUse = new DesktopComputerUse({ resourceRoot, bundleId: desktopProfile.appId, platform: process.platform, arch: process.arch,
+    permissions: () => ({ accessibility: process.platform !== "darwin" || systemPreferences.isTrustedAccessibilityClient(false),
+      screenRecording: process.platform !== "darwin" || systemPreferences.getMediaAccessStatus("screen") === "granted" }),
+    configure: async connection => {
+      if (connection) { computerUseReset = computerUseReset.catch(() => configureComputerUse(null)); await computerUseReset; }
+      await configureComputerUse(connection);
+    } });
+  ipcMain.handle("tuyan:computer-use-status", async (event, ...args: unknown[]) => {
+    assertSender(event); if (args.length) throw new Error("电脑操作状态查询不接收参数");
+    try { await computerUseReady; }
+    catch { return { ...await computerUse!.status(), state: "error", error: "电脑操作准备失败，请点击恢复后重试。" }; }
+    return computerUse!.refresh();
+  });
+  ipcMain.handle("tuyan:computer-use-enabled", async (event, enabled: unknown, ...extra: unknown[]) => {
+    assertSender(event); if (typeof enabled !== "boolean" || extra.length) throw new Error("电脑操作开关无效");
+    const state = await computerUse!.setEnabled(enabled);
+    if (state.state !== "error") computerUseReady = Promise.resolve();
+    return state;
+  });
+  ipcMain.handle("tuyan:computer-use-permissions", async (event, kind: unknown, ...extra: unknown[]) => {
+    assertSender(event);
+    if (process.platform !== "darwin" || extra.length || kind !== "accessibility" && kind !== "screen") throw new Error("系统权限入口无效");
+    await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${kind === "accessibility" ? "Privacy_Accessibility" : "Privacy_ScreenCapture"}`);
+  });
   const providerVault = new UnifiedProviderSecretStore(appData, safeStorage);
   const workbuddyVault = new UnifiedProviderSecretStore(appData, safeStorage, 'workbuddySession');
   const integrationVault = new IntegrationSecretStore(appData, safeStorage);
@@ -258,6 +303,11 @@ async function start(): Promise<void> {
   service.stdout?.on("data", (chunk) => console.log(String(chunk).trimEnd()));
   service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));
   service.on("message", (value) => {
+    if (value?.type === "computer-use-configure-result" && typeof value.id === "string") {
+      const pending = computerUseRequests.get(value.id);
+      if (pending) { clearTimeout(pending.timer); computerUseRequests.delete(value.id); value.error ? pending.reject(new Error(String(value.error))) : pending.resolve(); }
+      return;
+    }
     if (quitting) return;
     if (value?.type === "integration-runtime-credentials" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
@@ -291,21 +341,32 @@ async function start(): Promise<void> {
     try {
       const ready = readyMessage(value);
       origin = ready.origin; nonce = ready.sessionToken;
+      // 每次启动清除上一轮的连接；运行中的旧会话不能恢复电脑控制能力。
+      computerUseReset = configureComputerUse(null);
+      computerUseReady = computerUseReset.then(async () => { await computerUse!.prepare(); });
+      void computerUseReady.catch(error => console.error("电脑操作默认准备失败：", error.message));
       clearTimeout(startupTimer);
       const readyOrigin = origin;
-      void window?.webContents.session.cookies.set({ url: readyOrigin, name: `tuyan_session_${new URL(readyOrigin).port}`, value: nonce, httpOnly: true, sameSite: "strict", secure: false, path: "/" })
+      void computerUseReady.then(() => window?.webContents.session.cookies.set({ url: readyOrigin, name: `tuyan_session_${new URL(readyOrigin).port}`, value: nonce, httpOnly: true, sameSite: "strict", secure: false, path: "/" }))
         .then(() => window?.loadURL(readyOrigin))
         .then(() => { window?.show(); console.log("TUYAN_DESKTOP_READY", readyOrigin); })
         .catch((error) => errorPage(`界面加载失败：${error.message}`));
     } catch (error) { errorPage(String(error)); }
   });
-  service.on("exit", (code) => { serviceExited = true; clearTimeout(startupTimer); if (!quitting) errorPage(`本地服务已退出（${code}）。`); });
+  service.on("exit", (code) => {
+    serviceExited = true;
+    for (const request of computerUseRequests.values()) { clearTimeout(request.timer); request.reject(new Error("工作台服务已退出")); }
+    computerUseRequests.clear();
+    void computerUse?.dispose().catch(error => console.error(error.message));
+    clearTimeout(startupTimer); if (!quitting) errorPage(`本地服务已退出（${code}）。`);
+  });
 }
 
 app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault(); quitting = true; clearTimeout(startupTimer);
-  void (service && !serviceExited ? stopService(service) : Promise.resolve()).finally(() => app.quit());
+  void Promise.resolve().then(() => computerUse?.dispose()).catch(error => console.error(error.message))
+    .then(() => service && !serviceExited ? stopService(service) : Promise.resolve()).finally(() => app.quit());
 });
 app.on("window-all-closed", () => app.quit());
 void app.whenReady().then(start).catch((error) => { if (window) errorPage(String(error)); else { dialog.showErrorBox("工作台无法启动", String(error)); app.quit(); } });

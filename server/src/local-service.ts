@@ -1,4 +1,6 @@
 import { KnowledgeRadarService } from "../../packages/core/src/knowledge-radar-service.js";
+import { configureComputerUse } from "../../packages/core/src/computer-use-connection.js";
+import type { ComputerUseMcpConnection } from "../../packages/core/src/computer-use-types.js";
 import { KnowledgeRelationsService } from "../../packages/core/src/knowledge-relations-service.js";
 import { EchoPipelineReviewService } from "../../packages/core/src/echo-pipeline-review.js";
 import { AuxWorkerService } from "../../packages/core/src/aux-worker-service.js";

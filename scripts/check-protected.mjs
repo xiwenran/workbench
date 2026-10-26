@@ -7,6 +7,7 @@ import { listPackage, extractFile, getRawHeader } from "@electron/asar";
 import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
+import { verifyComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 import {validateVideoSourceEntries} from './prepare-video-runtime.mjs';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
@@ -143,10 +144,13 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const [echoPlatform, echoArch] = info.codexTarget.split('-');
+  const computerUseRoot = path.join(external, 'computer-use');
+  if (JSON.stringify(await fs.readdir(computerUseRoot)) !== JSON.stringify([info.codexTarget])) throw new Error('电脑操作平台目录不符');
+  const computerUseManifest = await verifyComputerUseRuntime(path.join(computerUseRoot, info.codexTarget), info.codexTarget);
   const echoResources = await resolveEchoRuntimeBundle(external, echoPlatform, echoArch);
   const echoManifestRoot = path.join(external, 'echo/runtime', info.codexTarget);
   const echoManifest = JSON.parse(await fs.readFile(path.join(echoManifestRoot, 'manifest.json'), 'utf8'));
@@ -171,6 +175,11 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   async function walk(directory, prefix = "") {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const relative = path.posix.join(prefix, entry.name);
+      if (relative === 'computer-use') {
+        if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('电脑操作目录不能重定向');
+        externalEntries.push(...Object.keys(computerUseManifest.files).map(file => `computer-use/${info.codexTarget}/${file}`), `computer-use/${info.codexTarget}/runtime-manifest.json`);
+        continue;
+      }
       if(videoFiles.has(relative)){if(!entry.isFile())throw new Error('视频资源不是普通文件');externalEntries.push(relative);continue;}
       if(videoDirectories.has(relative)){if(!entry.isDirectory()||entry.isSymbolicLink())throw new Error('视频资源目录不安全');await walk(path.join(directory,entry.name),relative);continue;}
       if (relative === 'echo/runtime') {

@@ -15,3 +15,4 @@ web/dist
 vendor/codex/darwin-arm64/
 vendor/codex/win32-x64/
 vendor/codex/[0-9]*/
+vendor/computer-use/[0-9]*/

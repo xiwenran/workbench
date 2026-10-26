@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "version": "0.37.0",
+  "prerelease": true,
+  "release": "https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.37.0",
+  "packages": [
+    {
+      "name": "@trycua/cua-driver",
+      "version": "0.37.0",
+      "url": "https://registry.npmjs.org/@trycua/cua-driver/-/cua-driver-0.37.0.tgz",
+      "integrity": "sha512-n8b6pqi6u8Is/ZrHqao6bYe5fi0CCRRHHxaY0kLiCMM39sto1tD8g2JPMOkjxsMPFp2MN77+M29wUpZJ6EJCmw==",
+      "license": "MIT"
+    },
+    {
+      "name": "@ubjs/core",
+      "version": "0.31.0-3",
+      "url": "https://registry.npmjs.org/@ubjs/core/-/core-0.31.0-3.tgz",
+      "integrity": "sha512-39XrJgUZ2VVb561sSnkXPhczNoeBsNiSRArecsV0JE7CJq69ajFkcn9/tBAUS2NpgHkLIDU+z6Ks2+1wXnboxg==",
+      "license": "MPL-2.0"
+    },
+    {
+      "name": "@ubjs/node",
+      "version": "0.31.0-3",
+      "url": "https://registry.npmjs.org/@ubjs/node/-/node-0.31.0-3.tgz",
+      "integrity": "sha512-qNMpi2LICNwxGXZyRF8fSDBSpbezyZbEsydrbiMPJOmtOWr4tmZIEl7jkWGHVGShoBvHfFo4eHp5B4UVP928Cg==",
+      "license": "MPL-2.0"
+    },
+    {
+      "name": "@trycua/cua-driver-darwin-arm64",
+      "version": "0.37.0",
+      "url": "https://registry.npmjs.org/@trycua/cua-driver-darwin-arm64/-/cua-driver-darwin-arm64-0.37.0.tgz",
+      "integrity": "sha512-nm4+ZvqjwGNvEqQ9IZUqeEgBXG5s5sM9WS66q+XD5fpEUbHUueg4zG3zg5RR6ciWN8258n+si2MPjqZHfbwsgw==",
+      "license": "MIT AND MPL-2.0"
+    },
+    {
+      "name": "@trycua/cua-driver-win32-x64-msvc",
+      "version": "0.37.0",
+      "url": "https://registry.npmjs.org/@trycua/cua-driver-win32-x64-msvc/-/cua-driver-win32-x64-msvc-0.37.0.tgz",
+      "integrity": "sha512-PrrxPvdT6Odw0t03TkN3EakHX3vpFHh8fvzWjaIPbrHlHu0RqyC4XUdrtBNVaVN9aw0glXoycmJcz44gnUBmTQ==",
+      "license": "MIT AND MPL-2.0"
+    },
+    {
+      "name": "@ubjs/node-darwin-arm64",
+      "version": "0.31.0-3",
+      "url": "https://registry.npmjs.org/@ubjs/node-darwin-arm64/-/node-darwin-arm64-0.31.0-3.tgz",
+      "integrity": "sha512-GGQVPLkVo4Gc8qVLW4IGvS8bjl8eHXyeP4a97ntGmsAdXwE5gsS29o8xUEFROjhwHKD+9sgVeblCSWVG3CpHsw==",
+      "license": "MPL-2.0"
+    },
+    {
+      "name": "@ubjs/node-win32-x64-msvc",
+      "version": "0.31.0-3",
+      "url": "https://registry.npmjs.org/@ubjs/node-win32-x64-msvc/-/node-win32-x64-msvc-0.31.0-3.tgz",
+      "integrity": "sha512-wevs+Y+szwcCUT8IJFbB4/1nfxyRv/51l8oG7FGUPWD1xLPyuHfJBG27C+PDeC7KRzes/2n6aLo4DGZbr/LYTw==",
+      "license": "MPL-2.0"
+    }
+  ],
+  "targets": {
+    "darwin-arm64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.37.0/cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz",
+      "sha256": "7d491f67f54be5f3b380ffd85c64b242eaefd05dad6df78012cde227c95aee2a",
+      "format": "tar.gz",
+      "nativeSuffix": "darwin-arm64",
+      "binary": "cua-driver"
+    },
+    "win32-x64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.37.0/cua-driver-rs-0.37.0-windows-x86_64-binary.zip",
+      "sha256": "40481b55073f1225b0010235b30217bd640ef1f323e982aec0a5f6131d3e4a99",
+      "format": "zip",
+      "nativeSuffix": "win32-x64-msvc",
+      "binary": "cua-driver.exe"
+    }
+  },
+  "licenseSources": [
+    {
+      "url": "https://raw.githubusercontent.com/jhugman/uniffi-bindgen-react-native/49bc59194d183a05855ed4104c18eb92fb465e02/LICENSE",
+      "sha256": "d1cc4c0ada218e8a336dc8c3d8bb7d5b1c8dedfa31f5b25c9ea1759d21b8b62d"
+    },
+    {
+      "url": "https://www.mozilla.org/media/MPL/2.0/index.txt",
+      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    }
+  ]
+}

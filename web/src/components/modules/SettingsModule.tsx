@@ -27,6 +27,7 @@ import { NativeSkillsPanel } from "../NativeSkillsPanel.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
+import { ComputerUseSettings } from "../ComputerUseSettings.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
 type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products" | "research";
@@ -242,6 +243,8 @@ export function SettingsModule(props: {
           ) : navSection === "lark" ? (
             <LarkConnectionPanel />
           ) : navSection === "workspace" ? (
+            <div className="settings-page-stack">
+            <ComputerUseSettings />
             <SettingsEditor
               activeSection="workspace"
               bootstrap={props.bootstrap}
@@ -257,6 +260,7 @@ export function SettingsModule(props: {
               onRemoveProvider={props.onRemoveProvider}
               onRemoveImageProvider={props.onRemoveImageProvider}
             />
+            </div>
           ) : navSection === "presets" ? (
             <PresetManager settingsDraft={props.settingsDraft} onSettingsChange={props.onSettingsChange} />
           ) : navSection === "skills" ? (
