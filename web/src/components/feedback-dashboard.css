@@ -12,6 +12,13 @@
 .feedback-dashboard__chart p { margin: 0 0 14px; }
 .feedback-dashboard__topics { grid-column: 1 / -1; }
 .feedback-dashboard__wide { grid-column: 1 / -1; }
+.feedback-topics__layout { display:grid; grid-template-columns:minmax(200px,1fr) minmax(0,2fr); gap:24px; }
+.feedback-topics__list { max-height:440px; overflow:auto; padding-right:12px; }
+.feedback-topics__list button[aria-pressed="true"] { color:var(--t-accent,#07c160); font-weight:600; }
+.feedback-topics__works { margin:12px 0 22px; padding:0; list-style:none; }
+.feedback-topics__works li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; padding:10px 0; border-bottom:1px solid var(--t-line-hairline); }
+.feedback-topics__works button { text-align:left; border:0; padding:0; background:transparent; font:inherit; color:var(--t-text-primary); cursor:pointer; }
+.feedback-topics__works small { grid-column:1/-1; }
 .feedback-dashboard__plot { width: 100%; display: block; max-height: 320px; color: var(--t-accent,#07c160); margin-bottom: 12px; }
 .feedback-dashboard__plot text { fill: var(--t-text-secondary); font: 12px sans-serif; }
 .feedback-dashboard__plot circle { fill: currentColor; stroke: var(--t-bg-surface,#fff); stroke-width: 1.5; }
@@ -48,6 +55,7 @@
 .ops-feedback details.ops-feedback__source { padding: 0; border: 0; background: transparent; min-width: 80px; max-width: 240px; }
 .ops-feedback__source summary { font-weight: 400; white-space: nowrap; }
 @media (max-width: 1000px) {
+  .feedback-topics__layout { grid-template-columns:1fr; }
   .feedback-dashboard__cards { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .feedback-dashboard__charts { grid-template-columns: minmax(0,1fr); }
   .feedback-dashboard__topics .feedback-dashboard__bars { grid-template-columns: 1fr; }

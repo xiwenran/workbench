@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import type { PlatformTrend, PlatformTrendInput } from './operations-feedback-platform-trend.js';
 import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedbackTable, feedbackDigest,
   type Metrics, type MetricKey, type FeedbackMapping, type FeedbackImportInput, type ParsedFeedbackImport } from './operations-feedback-import.js';
 
@@ -103,7 +104,7 @@ export class OperationsFeedbackService {
     projectIds?(): Promise<string[]>;
     /** Trusted bundled interpreter; null means packaged resources unavailable. */
     storagePython?: string | null;
-    yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch> };
+    yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch>; fetchIncrements?(input: PlatformTrendInput): Promise<PlatformTrend> };
   }) {}
   private async root(project: string, create = false) {
     boundedText(project, '项目', 128);
@@ -354,6 +355,17 @@ export class OperationsFeedbackService {
       return { account, publicationCount: items.length, latestObservedAt: items.flatMap(p => p.history.map(s => s.observedAt)).sort().at(-1) ?? null, metrics };
     });
     return { accounts: state.accounts, publications, summaries, snapshotCount: state.snapshots.length, collectionPlans: state.collectionPlans ?? [] };
+  }
+  async platformTrend(project:string,input:{accountId?:string;platform:'xhs'|'douyin';startDate:string;endDate:string}) {
+    const view=await this.view(project);
+    const accounts=view.accounts.filter(a=>a.platform===input.platform&&(!input.accountId||a.id===input.accountId));
+    if(!accounts.length)throw new Error('所选平台或账号不属于当前项目');
+    if(!this.options.yixiaoer?.fetchIncrements)throw new Error('当前服务尚未接入平台历史，请更新工作台');
+    const result=await this.options.yixiaoer.fetchIncrements({platform:input.platform,startDate:input.startDate,endDate:input.endDate,...(input.accountId?{accountName:accounts[0]!.name}:{})});
+    const allowed=new Set(accounts.map(a=>a.platformAccountId));
+    if(result.accounts.some(a=>!allowed.has(a.id)))throw new Error('平台返回了所选范围之外的账号，无法将汇总趋势归给当前选择；请选择具体账号');
+    if(result.accounts.length===0&&result.points.length>0)throw new Error('平台趋势缺少账号归属，暂不展示');
+    return result;
   }
 }
 export type FeedbackView = Awaited<ReturnType<OperationsFeedbackService['view']>>;

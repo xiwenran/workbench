@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feedbackDateRange, feedbackPublicationTrend, feedbackPerformanceTrend, feedbackScatter } from './operations-feedback-dashboard.js';
+import { feedbackDateRange, feedbackPublicationTrend, feedbackPerformanceTrend, feedbackScatter,feedbackTopicGroups,feedbackTopicBatches } from './operations-feedback-dashboard.js';
 import type { FeedbackAnalyticsRow } from './operations-feedback-analytics.js';
 import { buildFeedbackAnalytics } from './operations-feedback-analytics.js';
 import type { FeedbackView } from './operations-feedback.js';
@@ -45,4 +45,13 @@ test('表现趋势固定样本，跨日缺失断开，不沿用旧值也不把�
   assert.equal(feedbackPerformanceTrend(rows,'views','week')[0]!.date,'2026-10-19');
   const scatterRows=[{publication:{id:'a',title:'零值'},account:{name:'甲'},current:{metrics:{views:m(0),saves:m(0)}}},{publication:{id:'b',title:'缺失'},account:{name:'甲'},current:{metrics:{views:m(9),saves:m(null)}}}] as unknown as FeedbackAnalyticsRow[];
   assert.deepEqual(feedbackScatter(scatterRows,'saves').map(p=>[p.id,p.x,p.y]),[['a',0,0]]);
+});
+
+test('课题临时分组不改源标签，缺失不计中位数，发布批次按北京时间日期分周',()=>{
+  const rows=[{publication:{id:'1',topic:'',title:'《秋天的雨》课件'},publishDate:'2026-10-19',current:{metrics:{views:{value:10,exact:true,status:'available'}}}},{publication:{id:'2',topic:'',title:'《秋天的雨》学习单'},publishDate:'2026-10-25',current:{metrics:{views:{value:20,exact:true,status:'available'}}}},{publication:{id:'3',topic:'',title:'未命名'},publishDate:null,current:null}] as unknown as FeedbackAnalyticsRow[];
+  const before=JSON.stringify(rows);const grouped=feedbackTopicGroups(rows,'views','title');
+  assert.equal(grouped[0]!.name,'秋天的雨');assert.equal(grouped[0]!.median,15);assert.equal(grouped[1]!.name,'未分类');
+  assert.equal(feedbackTopicGroups(rows,'views','tag').length,1);
+  assert.deepEqual(feedbackTopicBatches(rows,'views'),[{date:'2026-10-19',count:2,known:2,exact:true,median:15}]);
+  assert.equal(JSON.stringify(rows),before);
 });

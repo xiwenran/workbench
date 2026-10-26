@@ -8,10 +8,10 @@ import { OperationsFeedbackService } from '../../../packages/core/src/operations
 import { createOperationsFeedbackRouter } from './operations-feedback.js';
 import { withLocalHttp } from '../test-http.js';
 
-async function fixture() {
+async function fixture(yixiaoer?: ConstructorParameters<typeof OperationsFeedbackService>[0]['yixiaoer']) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'feedback-route-'));
   await Promise.all(['owned', 'other'].map(id => mkdir(path.join(root, id))));
-  const service = new OperationsFeedbackService({ projectPath: async id => {
+  const service = new OperationsFeedbackService({ yixiaoer, projectPath: async id => {
     if (!['owned', 'other'].includes(id)) throw new Error('项目不存在');
     return path.join(root, id);
   } });
@@ -21,6 +21,20 @@ async function fixture() {
   const post = (suffix: string, body: unknown, project = 'owned') => app.request(base + project + suffix, { method: 'POST', headers, body: JSON.stringify(body) });
   return { service, app, base, headers, post };
 }
+
+test('平台历史路由保持本机授权，按项目账号过滤，拒绝混入别的账号且不写快照',async()=>{
+  let foreign=false;const inputs:unknown[]=[];
+  const {app,base,post,service}=await fixture({fetchContents:async()=>{throw Error('unused');},fetchIncrements:async input=>{inputs.push(input);return {startDate:input.startDate,endDate:input.endDate,observedAt:'2026-10-26T00:00:00Z',accounts:[{id:foreign?'outside':'owned',name:'甲'}],points:[{date:'2026-10-19',views:4,likes:null,saves:null,comments:null,followers:null,publications:null}]};}});
+  const account=await service.addAccount('owned',{platform:'xhs',platformAccountId:'owned',name:'甲'});
+  const input={platform:'xhs',accountId:account.id,startDate:'2026-10-19',endDate:'2026-10-25'};
+  assert.equal((await app.request(base+'owned/platform-trend',{method:'POST',body:JSON.stringify(input)})).status,401);
+  assert.equal((await post('/platform-trend',{...input,url:'https://other.example'})).status,400);
+  assert.equal((await post('/platform-trend',input,'other')).status,400);
+  assert.equal((await post('/platform-trend',input)).status,200);
+  assert.deepEqual(inputs,[{platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25',accountName:'甲'}]);
+  foreign=true;const bad=await post('/platform-trend',input);assert.equal(bad.status,400);assert.match((await bad.json()).error,/范围之外/);
+  assert.equal((await service.view('owned')).snapshotCount,0);
+});
 
 test('运营反馈读写要求本机会话和同源，拒绝未知参数且不写入账号', async () => {
   const { app, base, headers, post, service } = await fixture();

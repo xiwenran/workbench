@@ -32,6 +32,7 @@ async function request<T>(project: string, suffix = '', body?: unknown): Promise
   return data;
 }
 export const operationsFeedbackApi = {
+  platformTrend: (project:string,input:{accountId?:string;platform:'xhs'|'douyin';startDate:string;endDate:string}) => request<import('@core/operations-feedback-platform-trend.js').PlatformTrend>(project,'/platform-trend',input),
   view: (project: string) => request<OperationsFeedbackView>(project),
   addAccount: (project: string, input: { platform: FeedbackPlatform; name: string; platformAccountId: string }) => request<FeedbackView['accounts'][number]>(project,'/accounts',input),
   addPublication: (project: string, input: { accountId: string; platformPostId: string; title: string; url?: string; publishedAt?: string; topic?: string }) => request(project,'/publications',input),

@@ -2,6 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { YixiaoerFeedbackClient } from './operations-feedback-yixiaoer.js';
 import { parseFeedbackImport } from './operations-feedback-import.js';
+import {parsePlatformTrend} from './operations-feedback-platform-trend.js';
+
+test('账号增量沿用CLI官方接口和北京时间日期，缺失保留为空，异常不泄露连接信息',async()=>{
+  const input={platform:'xhs' as const,startDate:'2026-10-19',endDate:'2026-10-25'};
+  const data={accounts:[{platformAccountId:'a',platformAccountName:'甲'}],trends:[{date:'2026-10-19',playTotal:0,likesTotal:2,fansTotal:-1}]};
+  const client=new YixiaoerFeedbackClient({credentials,fetch:fetcher(async(url,init)=>{
+    assert.equal(url.origin+url.pathname,'https://www.yixiaoer.cn/api/overview/incremental');
+    assert.equal(url.searchParams.get('startTime'),String(Date.parse('2026-10-19T00:00:00+08:00')));
+    assert.equal(url.searchParams.get('endTime'),String(Date.parse('2026-10-25T23:59:59.999+08:00')));
+    assert.equal(new Headers(init.headers).get('x-client'),'web');assert.equal(init.redirect,'error');
+    return response({data});
+  })});
+  const result=await client.fetchIncrements(input);assert.equal(result.points[0]!.views,0);assert.equal(result.points[0]!.saves,null);assert.equal(result.points[0]!.followers,-1);
+  assert.throws(()=>parsePlatformTrend({...data,trends:[...data.trends,...data.trends]},input),/重复/);
+  assert.throws(()=>parsePlatformTrend(data,{...input,startDate:'2026-02-30'}),/日期/);
+  const failing=new YixiaoerFeedbackClient({credentials,fetch:fetcher(async()=>{throw new Error('synthetic-private-key');})});
+  await assert.rejects(failing.fetchIncrements(input),error=>!String(error).includes('synthetic-private-key'));
+});
 
 const credentials = async () => ({ teamId: 'team', clientId: '', apiKey: 'synthetic-private-key' });
 const input = { platform: 'xhs' as const, platformAccountId: 'account' };

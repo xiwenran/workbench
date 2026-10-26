@@ -5,6 +5,7 @@ import { operationsFeedbackApi as api, type OperationsFeedbackView, type Yixiaoe
 import { buildFeedbackAnalytics } from '@core/operations-feedback-analytics.js';
 import { WorkbenchSelect } from './WorkbenchSelect.js';
 import { FeedbackDashboard, FeedbackHistoryChart } from './FeedbackDashboard.js';
+import { PlatformAccountTrend } from './PlatformAccountTrend.js';
 import { feedbackDateRange, type FeedbackDatePreset } from '@core/operations-feedback-dashboard.js';
 
 const platformLabels = { xhs: '小红书', douyin: '抖音', x: 'X' };
@@ -96,6 +97,7 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
     </div>
     {!analysis ? <p role="alert">{analysisError}</p> : <>
       <p className="research-muted">按作品发布日期筛选，指标展示最新累计，并非所选期间的新增。平台分别统计，缺失不当零，近似值保留「约」。{dashboard!.excludedUnknownPublishedAt>0?`日期筛选已排除 ${dashboard!.excludedUnknownPublishedAt} 篇发布时间未知的作品。`:''}</p>
+      <PlatformAccountTrend projectId={projectId} view={view} accountId={filters.accountId} platform={filters.platform}/>
       {dashboard && <FeedbackDashboard analysis={dashboard} disabled={saving} onOpen={id=>{filter('keyword','');openPublication(id);}}/>}
       <div className="ops-feedback__list-heading"><h3>作品明细</h3><div>
         <input aria-label="统计标题关键字" value={filters.keyword} disabled={saving} onChange={event=>filter('keyword',event.target.value)} placeholder="搜索作品标题、选题或编号"/>

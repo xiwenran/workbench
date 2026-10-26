@@ -7,6 +7,24 @@ const dayMs = 86_400_000;
 const dayString = (time: number) => new Date(time).toISOString().slice(0, 10);
 const available = (m: MetricValue | undefined): m is MetricValue & { value: number } => m?.status === 'available' && typeof m.value === 'number' && Number.isFinite(m.value) && m.value >= 0;
 
+export function feedbackTopicGroups(rows:FeedbackAnalyticsRow[],metric:FeedbackAnalyticsMetric,mode:'tag'|'title') {
+  const groups=new Map<string,FeedbackAnalyticsRow[]>();
+  for(const row of rows){const name=(mode==='tag'?row.publication.topic.trim():row.publication.title.match(/《([^》]+)》/)?.[1]?.trim())||'未分类';if(!groups.has(name))groups.set(name,[]);groups.get(name)!.push(row);}
+  return [...groups].map(([name,items])=>{
+    const metrics=items.map(row=>row.current?.metrics[metric]).filter(available),values=metrics.map(m=>m.value).sort((a,b)=>a-b),middle=Math.floor(values.length/2);
+    return {name,rows:[...items].sort((a,b)=>(b.current?.metrics[metric]?.value??-1)-(a.current?.metrics[metric]?.value??-1)),known:values.length,exact:metrics.every(m=>m.exact),median:values.length?(values.length%2?values[middle]!:(values[middle-1]!+values[middle]!)/2):null};
+  }).sort((a,b)=>Number(a.name==='未分类')-Number(b.name==='未分类')||(b.median??-1)-(a.median??-1));
+}
+
+export function feedbackTopicBatches(rows:FeedbackAnalyticsRow[],metric:FeedbackAnalyticsMetric) {
+  const groups=new Map<string,FeedbackAnalyticsRow[]>();
+  for(const row of rows){if(!row.publishDate)continue;const day=Math.floor(Date.parse(row.publishDate+'T00:00:00Z')/dayMs);const week=dayString((day-((day+3)%7+7)%7)*dayMs);if(!groups.has(week))groups.set(week,[]);groups.get(week)!.push(row);}
+  return [...groups].sort(([a],[b])=>a.localeCompare(b)).map(([date,items])=>{
+    const values=items.map(row=>row.current?.metrics[metric]).filter(available),numbers=values.map(m=>m.value).sort((a,b)=>a-b),middle=Math.floor(numbers.length/2);
+    return {date,count:items.length,known:numbers.length,exact:values.every(m=>m.exact),median:numbers.length?(numbers.length%2?numbers[middle]!:(numbers[middle-1]!+numbers[middle]!)/2):null};
+  });
+}
+
 /** Fixed publication cohort, last observation per Beijing day/week. No carry-forward or synthetic daily traffic. */
 export function feedbackPerformanceTrend(rows: FeedbackAnalyticsRow[], metric: FeedbackAnalyticsMetric, period: 'day' | 'week') {
   const step = period === 'day' ? 1 : 7;

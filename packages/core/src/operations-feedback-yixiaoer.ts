@@ -1,3 +1,4 @@
+import { parsePlatformTrend, platformTrendRange, type PlatformTrendInput } from './operations-feedback-platform-trend.js';
 const ENDPOINT = 'https://www.yixiaoer.cn/api/contents/overviews';
 const MAX_BYTES = 2_000_000;
 const platformNames = { xhs: '小红书', douyin: '抖音' } as const;
@@ -65,6 +66,22 @@ export class YixiaoerFeedbackClient {
   private readonly fetcher: typeof fetch;
   constructor(private readonly options: { credentials: () => Promise<Credentials>; fetch?: typeof fetch }) {
     this.fetcher = options.fetch ?? globalThis.fetch;
+  }
+  async fetchIncrements(input: PlatformTrendInput) {
+    const range=platformTrendRange(input);
+    if(input.accountName!==undefined&&(typeof input.accountName!=='string'||input.accountName.length>80))throw new Error('账号名称无效');
+    let raw:unknown;
+    try {
+      const connection=await this.options.credentials();
+      if(!connection?.apiKey?.trim())throw new Error('missing');
+      const url=new URL('https://www.yixiaoer.cn/api/overview/incremental');
+      url.searchParams.set('platform',platformNames[input.platform]);
+      url.searchParams.set('startTime',String(range.startTime));url.searchParams.set('endTime',String(range.endTime));
+      if(input.accountName)url.searchParams.set('name',input.accountName);
+      raw=await responseJSON(await this.fetcher(url,{method:'GET',headers:{Authorization:connection.apiKey,'x-client':'web','x-platform':'windows','x-version':'2.7.3'},redirect:'error',signal:AbortSignal.timeout(30_000)}));
+    } catch {throw new Error('平台历史读取失败，请检查蚁小二连接与账号状态');}
+    if(!record(raw)||(typeof raw.statusCode==='number'&&raw.statusCode!==0))throw new Error('平台历史查询未成功');
+    return parsePlatformTrend(raw.data,input);
   }
   async fetchContents(input: Input): Promise<{ text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId:Record<string,string|null> }> {
     if (!Object.hasOwn(platformNames, input.platform) || typeof input.platformAccountId !== 'string' || !input.platformAccountId.trim() || input.platformAccountId.length > 200 || /[\x00-\x1f\x7f]/.test(input.platformAccountId)) throw new Error('请选择有效的已登记平台账号');

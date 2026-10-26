@@ -1,6 +1,7 @@
 import { feedbackPublicationTrend } from '@core/operations-feedback-dashboard.js';
 import type { buildFeedbackAnalytics, FeedbackAnalyticsRow } from '@core/operations-feedback-analytics.js';
 import { FeedbackPerformanceCharts } from './FeedbackPerformanceCharts.js';
+import { FeedbackTopics } from './FeedbackTopics.js';
 
 type Analysis = ReturnType<typeof buildFeedbackAnalytics>;
 const labels = { xhs: '小红书', douyin: '抖音', x: 'X' };
@@ -19,8 +20,6 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
       const rows = analysis.rows.filter(row => row.platform === group.platform);
       const ranked = rows.filter(row => row.selectedMetric?.status === 'available' && row.selectedMetric.value !== null).slice(0, 5);
       const max = Math.max(0, ...ranked.map(row => row.selectedMetric!.value!));
-      const topics = analysis.groups.topics.filter(topic => topic.platform === group.platform).sort((a, b) => (b.metrics[metric].median ?? -1) - (a.metrics[metric].median ?? -1)).slice(0, 6);
-      const topicMax = Math.max(0, ...topics.map(topic => topic.metrics[metric].median ?? 0));
       const trend = feedbackPublicationTrend(analysis, group.platform);
       const trendMax = Math.max(1, ...trend.points.map(point => point.count));
       const keys = ['views', 'likes', 'saves', 'comments', ...(group.metrics.followersGained.known ? ['followersGained'] : [])] as Array<keyof typeof group.metrics>;
@@ -31,7 +30,7 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
           {keys.map(key => <div key={key} className="feedback-dashboard__stat"><span>{metricLabel(key, group.platform)}</span><strong>{format(group.metrics[key].value, group.metrics[key].exact)}</strong><small>{group.metrics[key].known}／{group.publicationCount} 篇有数据</small></div>)}
         </div>
         <div className="feedback-dashboard__charts">
-          <FeedbackPerformanceCharts rows={rows} accounts={analysis.groups.accounts.filter(account=>account.platform===group.platform)} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
+          <FeedbackTopics rows={rows} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
           <section className="feedback-dashboard__chart" aria-label="发布数量趋势">
             <div className="feedback-dashboard__heading"><h4>发布数量</h4><span>{trend.stepDays === 1 ? '按日' : `每 ${trend.stepDays} 天汇总`} · 北京时间</span></div>
             <p className="research-muted">已登记作品的发布节奏，空白日期表示没有已登记作品。</p>
@@ -53,14 +52,7 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
             </li>)}</ol> : <p className="feedback-dashboard__empty">尚未取得{metricLabel(metric, group.platform)}，暂时无法排名。</p>}
             <small>按作品最新累计排名，点击标题查看历史。</small>
           </section>
-          <section className="feedback-dashboard__chart feedback-dashboard__topics" aria-label="选题对比">
-            <div className="feedback-dashboard__heading"><h4>选题对比</h4><span>单篇{metricLabel(metric, group.platform)}中位数 · 前 6 项</span></div>
-            <ul className="feedback-dashboard__bars">{topics.map(topic => <li key={topic.key}>
-              <span>{topic.label}<small>{topic.publicationCount} 篇作品 · {topic.metrics[metric].known} 篇有数 · 收藏合计 {format(topic.metrics.saves.value, topic.metrics.saves.exact)}</small></span><strong>{format(topic.metrics[metric].median, topic.metrics[metric].exact)}</strong>
-              <Bar value={topic.metrics[metric].median} max={topicMax}/>
-            </li>)}</ul>
-            <small>中位数仅计算已知数据；未标记选题单列，样本较少时仅作观察。</small>
-          </section>
+          <FeedbackPerformanceCharts rows={rows} accounts={analysis.groups.accounts.filter(account=>account.platform===group.platform)} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
         </div>
       </section>;
     })}

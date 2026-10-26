@@ -27,7 +27,7 @@ export function FeedbackPerformanceCharts({ rows, accounts, metric, label, onOpe
   const xMax = Math.max(1, ...scatter.map(point => point.x)), yMax = Math.max(1, ...scatter.map(point => point.y));
   const yLabel = {saves:'收藏',likes:'点赞',comments:'评论',shares:'分享'}[scatterMetric];
   const viewsLabel = rows[0]?.platform === 'douyin' ? '播放量' : '浏览量';
-  return <>
+  return <details className="feedback-dashboard__wide"><summary>深入分析：账号对比、累计快照与散点分布</summary><div className="feedback-dashboard__charts">
     <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="表现趋势">
       <div className="feedback-dashboard__heading"><h4>{label}变化趋势</h4><WorkbenchSelect label="趋势时间粒度" value={period} disabled={disabled} options={[{value:'day',label:'按日采集'},{value:'week',label:'按周采集'}]} onChange={value => setPeriod(value as 'day'|'week')}/></div>
       <p className="research-muted">所选 {rows.length} 篇作品的累计变化，按采集时间展示。每{period === 'day' ? '天' : '周'}取各篇最后一次记录；缺少任一篇数据时留空，并非每日新增{label}。</p>
@@ -55,5 +55,5 @@ export function FeedbackPerformanceCharts({ rows, accounts, metric, label, onOpe
       </svg> : <p className="feedback-dashboard__empty">尚无同时取得{viewsLabel}和{yLabel}的作品。</p>}
       <small>已展示 {scatter.length}／{rows.length} 篇；缺失指标不画成零，数值相同的点可能重叠。最新累计表现不代表内容质量或因果关系。</small>
     </section>
-  </>;
+  </div></details>;
 }

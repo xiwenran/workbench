@@ -17,6 +17,11 @@ export function createOperationsFeedbackRouter(service: OperationsFeedbackServic
   app.onError((error,c) => c.json({ error: error instanceof HTTPException && error.status === 413 ? '数据文件超过大小限制' : error.message || '反馈操作未完成' }, error instanceof HTTPException && error.status === 413 ? 413 : 400));
   const base = '/operations-feedback/projects/:projectId';
   app.get(base, async c => c.json(await service.view(c.req.param('projectId'))));
+  app.post(base + '/platform-trend', async c => {
+    const b=payload(await c.req.json(),['accountId','platform','startDate','endDate']);
+    if(b.accountId!==undefined&&typeof b.accountId!=='string')throw new Error('账号筛选无效');
+    return c.json(await service.platformTrend(c.req.param('projectId'),b as Parameters<typeof service.platformTrend>[1]));
+  });
   app.post(base + '/accounts', async c => {
     const b = payload(await c.req.json(), ['platform','name','platformAccountId']);
     return c.json(await service.addAccount(c.req.param('projectId'), b as Parameters<typeof service.addAccount>[1]),201);
