@@ -37,7 +37,7 @@ jobs:
         run: |
           python -m venv .tmp/windows-worker-venv
           if ($LASTEXITCODE -ne 0) { throw '创建独立构建环境失败' }
-          & .tmp/windows-worker-venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple -r resources/rongjing-windows-build/requirements.txt
+          & .tmp/windows-worker-venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r resources/rongjing-windows-build/requirements.lock
           if ($LASTEXITCODE -ne 0) { throw '安装融景组件构建依赖失败' }
           & .tmp/windows-worker-venv/Scripts/python.exe -B scripts/windows-acceptance.build-worker.py
           if ($LASTEXITCODE -ne 0) { throw '融景组件构建失败' }
@@ -52,7 +52,7 @@ jobs:
         run: |
           npm run build:web
           if ($LASTEXITCODE -ne 0) { throw '页面构建失败' }
-          node scripts/build-desktop.mjs win32 x64 --channel=production --rongjing-worker-root $env:RONGJING_WORKER
+          node scripts/build-desktop.mjs win32 x64 --channel=production "--rongjing-worker-root=$env:RONGJING_WORKER"
           if ($LASTEXITCODE -ne 0) { throw 'Windows 构建失败' }
       - name: Windows 真实运行与写入冲突检查
         run: |
