@@ -1,0 +1,26 @@
+{
+  "purpose": "用户已认可整体效果的可迁移复现样例；新选题从init开始",
+  "files": {
+    "font.OFL.txt": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+    "caption-font.ttf": "64413a97238aeee047fb9cb79498b1616e4f89121aacf2d396c13b3808af7ec3",
+    "manifest.json": "3623d13c91da71ce268c827920835a17cbee8d7d25a58723507ecf136cf3a212",
+    "accepted-preview.mp4": "e2004a75e00e7415815fa8c1657184dacf2619e4008bf106102cdd2f67bdad18",
+    "project-info.json": "dd5ca74758680b9bbd74778299438b0fb5532a0e58efe83f8016da62e1786e2c",
+    "voice-full.wav": "67f3dc82d7eee3ceebb0c56cb80f517c1818de3e8c6f78a99820347229637a1a",
+    "ip-hand.png": "f5a23feef4edbfa08c2a93f594d7b08434224879bd25eb81c880d5ad1fea79a9",
+    "assets/ip-anchor.png": "055e86ba8392ed1dfe086ba1ef6db408e189c874769a40f720f145b40f88eb85",
+    "assets/comparison-outline.png": "26a466b8b3f3eb5a7ff2886318a476cf0752b443cd12260bea6a8f284f23e694",
+    "assets/ending-outline.png": "d6f5fed4bedaa8e2a131fc91e4d79cd82b23c40d4497a60ce1f9599ad20ea5b3",
+    "assets/preparation-outline.png": "6860b200348419414c44e77324fefa534b9d2db048d688527b5e50b7cfc3c041",
+    "assets/comparison.png": "e11aab1a9796840293225b999ed3507192bb4d2045b555d44a0be0773daa8b63",
+    "assets/kitchen-outline.png": "a285adaa829470cf1ecc0ab69c9e544abac1d9d9fead1360ad29d005c308cb15",
+    "assets/opening.png": "93ea90d75d0ae8d565dea7a27b1810364ff7391ab623de0823f5f9f975ff1b2b",
+    "assets/ending.png": "87b6098a367494fbf9d3a8b098f61a59673d2c319d3648c7cb1db33810363f2b",
+    "assets/opening-outline.png": "b176df90ef8e4c1911c0b31f405532a84f0bbdeb3895c4e7337bd49eda194964",
+    "assets/identity.png": "cbf34a0b76ca9a51e5ea753197bb65ed5064c3d5e18032af32b69082036ea463",
+    "assets/kitchen.png": "e981a0bec471c4597ae0b408b06422525391103e1ab2bc186dfe80c9bc8ac100",
+    "assets/preparation.png": "5ec01141dbd8276fe420213ddc3ed5fcc07b9d2856b479f136ed8ce7d683eb8d",
+    "assets/style.png": "f083cccb1eb1e6020eea273f24f99caac0b424146ea738a40c4bc46dacc9c761"
+  },
+  "runtimeBundled": false
+}

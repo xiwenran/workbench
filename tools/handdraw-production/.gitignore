@@ -1,0 +1,6 @@
+__pycache__/
+examples/**/renders/
+examples/**/latest-render.json
+examples/**/workbench-import.json
+examples/**/speech-cache/
+examples/**/drawing-cache/

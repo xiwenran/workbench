@@ -1,0 +1,528 @@
+{
+  "version": 1,
+  "style": "HANDDRAW",
+  "width": 1600,
+  "height": 900,
+  "fps": 30,
+  "voice": {
+    "path": "voice-full.wav",
+    "tail": 0
+  },
+  "captionFont": "caption-font.ttf",
+  "captions": [
+    {
+      "start": 0.12,
+      "end": 2.61,
+      "text": "我给AI写过一份操作说明。"
+    },
+    {
+      "start": 2.65,
+      "end": 3.77,
+      "text": "用它处理文件，"
+    },
+    {
+      "start": 3.81,
+      "end": 5.85,
+      "text": "在我自己的电脑上一直很顺。"
+    },
+    {
+      "start": 5.89,
+      "end": 7.93,
+      "text": "朋友想用时，我才发现，"
+    },
+    {
+      "start": 7.97,
+      "end": 9.58,
+      "text": "光发这份文件还不够。"
+    },
+    {
+      "start": 9.62,
+      "end": 11.11,
+      "text": "它写着我的固定路径，"
+    },
+    {
+      "start": 11.15,
+      "end": 13.17,
+      "text": "调用的是我早就装好的工具。"
+    },
+    {
+      "start": 13.21,
+      "end": 14.05,
+      "text": "换台电脑，"
+    },
+    {
+      "start": 14.09,
+      "end": 16.31,
+      "text": "这些准备条件可能一个都没有。"
+    },
+    {
+      "start": 16.35,
+      "end": 18.25,
+      "text": "这就像把菜谱发给朋友。"
+    },
+    {
+      "start": 18.29,
+      "end": 19.58,
+      "text": "步骤写得再清楚，"
+    },
+    {
+      "start": 19.62,
+      "end": 21.1,
+      "text": "他真要做出这道菜，"
+    },
+    {
+      "start": 21.14,
+      "end": 22.7,
+      "text": "厨房、锅和食材，"
+    },
+    {
+      "start": 22.74,
+      "end": 24.67,
+      "text": "还是得在自己那边准备好。"
+    },
+    {
+      "start": 24.71,
+      "end": 27.14,
+      "text": "所以，要分享的不只是说明书。"
+    },
+    {
+      "start": 27.18,
+      "end": 28.11,
+      "text": "软件怎么装，"
+    },
+    {
+      "start": 28.15,
+      "end": 29.12,
+      "text": "文件放在哪，"
+    },
+    {
+      "start": 29.16,
+      "end": 30.27,
+      "text": "需要哪些配置，"
+    },
+    {
+      "start": 30.31,
+      "end": 31.43,
+      "text": "都得交代清楚。"
+    },
+    {
+      "start": 31.47,
+      "end": 32.44,
+      "text": "安装完成后，"
+    },
+    {
+      "start": 32.48,
+      "end": 34.61,
+      "text": "再让对方处理一份测试文件。"
+    },
+    {
+      "start": 34.65,
+      "end": 36.11,
+      "text": "能不能真正跑起来，"
+    },
+    {
+      "start": 36.15,
+      "end": 37.37,
+      "text": "结果能不能找到，"
+    },
+    {
+      "start": 37.41,
+      "end": 38.63,
+      "text": "都要实际走一遍。"
+    },
+    {
+      "start": 38.67,
+      "end": 39.97,
+      "text": "判断能不能分享，"
+    },
+    {
+      "start": 40.01,
+      "end": 41.93,
+      "text": "别只看AI说装好了，"
+    },
+    {
+      "start": 41.97,
+      "end": 44.04,
+      "text": "要看换个人、换台电脑，"
+    },
+    {
+      "start": 44.08,
+      "end": 44.96,
+      "text": "还能不能用。"
+    }
+  ],
+  "hand": {
+    "path": "ip-hand.png",
+    "nib": [
+      136,
+      98
+    ],
+    "wrist": [
+      465,
+      520
+    ],
+    "scale": 0.28,
+    "forearmToEdge": true
+  },
+  "layout": {
+    "paperColor": "#fdfdfc",
+    "paperGrain": false,
+    "captionSize": 34,
+    "captionBaseline": 844,
+    "labelBottom": 774
+  },
+  "actions": [
+    {
+      "id": "opening",
+      "path": "assets/opening.png",
+      "outlineMask": "assets/opening-outline.png",
+      "x": 242,
+      "y": 166,
+      "w": 1116,
+      "h": 558,
+      "start": 0,
+      "end": 4.736628990593321,
+      "sceneEnd": 9.62,
+      "drawingSpeed": 3,
+      "drawingPlaybackRate": 7,
+      "parts": [
+        {
+          "id": "complete-scene",
+          "polygon": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "comparison",
+      "path": "assets/comparison.png",
+      "outlineMask": "assets/comparison-outline.png",
+      "x": 270,
+      "y": 180,
+      "w": 1060,
+      "h": 530,
+      "start": 9.62,
+      "end": 13.983760171233998,
+      "sceneEnd": 16.35,
+      "drawingSpeed": 3,
+      "drawingPlaybackRate": 5,
+      "parts": [
+        {
+          "id": "complete-scene",
+          "polygon": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitchen",
+      "path": "assets/kitchen.png",
+      "outlineMask": "assets/kitchen-outline.png",
+      "x": 242,
+      "y": 166,
+      "w": 1116,
+      "h": 558,
+      "start": 16.35,
+      "end": 22.44036656873448,
+      "sceneEnd": 24.71,
+      "drawingSpeed": 3,
+      "drawingPlaybackRate": 7,
+      "parts": [
+        {
+          "id": "complete-scene",
+          "polygon": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "preparation",
+      "path": "assets/preparation.png",
+      "outlineMask": "assets/preparation-outline.png",
+      "x": 242,
+      "y": 166,
+      "w": 1116,
+      "h": 558,
+      "start": 24.71,
+      "end": 29.45004970885559,
+      "sceneEnd": 31.47,
+      "drawingSpeed": 3,
+      "drawingPlaybackRate": 6,
+      "parts": [
+        {
+          "id": "complete-scene",
+          "polygon": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ending",
+      "path": "assets/ending.png",
+      "outlineMask": "assets/ending-outline.png",
+      "x": 242,
+      "y": 166,
+      "w": 1116,
+      "h": 558,
+      "start": 31.47,
+      "end": 36.824256713296506,
+      "sceneEnd": 45.0,
+      "drawingSpeed": 3,
+      "drawingPlaybackRate": 7,
+      "parts": [
+        {
+          "id": "complete-scene",
+          "polygon": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "labels": [
+    {
+      "text": "分享卡在哪？",
+      "start": 0,
+      "end": 9.62,
+      "x": 112,
+      "y": 116,
+      "size": 52,
+      "color": "#303432",
+      "anchor": "ls",
+      "bold": true
+    },
+    {
+      "text": "Skill 说明书",
+      "start": 4.726628990593321,
+      "end": 9.62,
+      "x": 1185.02,
+      "y": 414.31,
+      "size": 26,
+      "color": "#303432",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "差在环境",
+      "start": 9.62,
+      "end": 16.35,
+      "x": 112,
+      "y": 116,
+      "size": 52,
+      "color": "#303432",
+      "anchor": "ls",
+      "bold": true
+    },
+    {
+      "text": "工具与文件位置",
+      "start": 13.973760171233998,
+      "end": 16.35,
+      "x": 340,
+      "y": 748,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "我的电脑",
+      "start": 13.973760171233998,
+      "end": 16.35,
+      "x": 600,
+      "y": 748,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "另一台电脑",
+      "start": 13.973760171233998,
+      "end": 16.35,
+      "x": 1015,
+      "y": 748,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "待准备",
+      "start": 13.973760171233998,
+      "end": 16.35,
+      "x": 1265,
+      "y": 748,
+      "size": 26,
+      "color": "#b77822",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "菜谱与厨房",
+      "start": 16.35,
+      "end": 24.71,
+      "x": 112,
+      "y": 116,
+      "size": 52,
+      "color": "#303432",
+      "anchor": "ls",
+      "bold": true
+    },
+    {
+      "text": "准备条件",
+      "start": 24.71,
+      "end": 31.47,
+      "x": 112,
+      "y": 116,
+      "size": 52,
+      "color": "#303432",
+      "anchor": "ls",
+      "bold": true
+    },
+    {
+      "text": "安装包",
+      "start": 29.44004970885559,
+      "end": 31.47,
+      "x": 560,
+      "y": 748,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "文件位置",
+      "start": 29.44004970885559,
+      "end": 31.47,
+      "x": 850,
+      "y": 748,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "配置",
+      "start": 29.44004970885559,
+      "end": 31.47,
+      "x": 1080,
+      "y": 748,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "让结果说话",
+      "start": 31.47,
+      "end": 45.0,
+      "x": 112,
+      "y": 116,
+      "size": 52,
+      "color": "#303432",
+      "anchor": "ls",
+      "bold": true
+    },
+    {
+      "text": "测试文件",
+      "start": 36.81425671329651,
+      "end": 45.0,
+      "x": 337,
+      "y": 533,
+      "size": 26,
+      "color": "#60635f",
+      "anchor": "ms",
+      "bold": false
+    },
+    {
+      "text": "结果文件",
+      "start": 36.81425671329651,
+      "end": 45.0,
+      "x": 1204,
+      "y": 495,
+      "size": 26,
+      "color": "#b77822",
+      "anchor": "ms",
+      "bold": false
+    }
+  ]
+}
