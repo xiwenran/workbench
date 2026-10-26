@@ -1,3 +1,4 @@
+import { storageLstat, storageIdentity, sameStorageIdentity, currentStorageIdentity } from './windows-safe-io.js';
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -24,7 +25,7 @@ function binding(value: Record<string, unknown>): KnowledgeIntakeBinding {
   if (typeof value.projectId !== "string" || !value.projectId || value.projectId.length > 200 || typeof value.runId !== "string" || !uuid.test(value.runId)) return fail("请选择项目与资料记录", "INVALID_INTAKE_REQUEST");
   return { projectId: value.projectId, runId: value.runId };
 }
-const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino;
+const same = sameStorageIdentity;
 const identity = (file: KnowledgeAppendTarget): KnowledgeIntakeFileIdentity => ({ ...file.identity, parent: file.parentIdentity, root: file.rootIdentity });
 const sameFile = (a: KnowledgeIntakeFileIdentity, b: KnowledgeIntakeFileIdentity) => same(a,b) && same(a.parent,b.parent) && same(a.root,b.root);
 /** Hash the fixed-order host snapshot, never a client-supplied hash or model result. */
@@ -54,17 +55,18 @@ export class KnowledgeIntakeService {
     if (!record || record.run?.version !== 1 || record.run.id !== input.runId || record.run.projectId !== input.projectId || record.context?.binding?.runId !== input.runId || record.context.binding.projectId !== input.projectId || !record.projectIdentity || !record.referenceIdentities || !Array.isArray(record.context.references) || !record.context.rules || record.run.inputSha256 !== record.context.inputSha256 || knowledgeIntakeInputHash(record.context) !== record.context.inputSha256 || record.run.sourceText !== record.context.sourceText || record.run.sourceUrl !== record.context.sourceUrl || JSON.stringify(record.run.source) !== JSON.stringify(record.context.source) || record.context.source && (record.context.source.body !== record.context.sourceText || record.context.source.sha256 !== hash(record.context.sourceText) || record.context.source.originalUrl !== record.context.sourceUrl) || record.run.intent !== record.context.intent || record.run.requestFeishuSuggestion !== record.context.requestFeishuSuggestion || JSON.stringify(record.run.referencePaths) !== JSON.stringify(record.context.references.map(r => r.path))) return fail("分流记录损坏或归属不匹配", "INTAKE_RECORD_INVALID", 500);
     if (record.run.result && (record.run.reviewHash !== hash(JSON.stringify(record.run.result)) || !record.run.message)) return fail("分流结果摘要或来源不匹配", "INTAKE_RECORD_INVALID", 500);
     if (record.run.savedDraft && (!uuid.test(record.run.savedDraft.id) || !record.run.result || record.run.savedDraft.expectedSha256 !== hash(record.run.result.draftMarkdown) || !["saving", "saved", "unverified"].includes(record.run.savedDraft.status) || record.run.savedDraft.item && record.run.savedDraft.item.id !== record.run.savedDraft.id)) return fail("分流草稿预留身份或摘要无效", "INTAKE_RECORD_INVALID", 500);
+    if (process.platform === 'win32' && (!currentStorageIdentity(record.projectIdentity) || Object.values(record.referenceIdentities).some(v => !currentStorageIdentity(v) || !currentStorageIdentity(v.parent) || !currentStorageIdentity(v.root)))) return fail('Windows 分流身份来自旧数字记录，请重新生成分流预览；原草稿保留', 'WINDOWS_IDENTITY_REFRESH_REQUIRED', 409);
   }
   private async load(input: KnowledgeIntakeBinding) {
     const projectPath = await this.projectPath(input.projectId); const record = await readProjectKnowledgeIntake(projectPath, input.runId); this.validateRecord(record, input);
-    if (!same(await fs.stat(projectPath), record.projectIdentity)) return fail("资料项目身份已变化", "PROJECT_CHANGED", 409);
+    if (!same(await storageLstat(projectPath), record.projectIdentity)) return fail("资料项目身份已变化", "PROJECT_CHANGED", 409);
     return record;
   }
   private async persist(record: KnowledgeIntakeStoredRun) { await writeProjectKnowledgeIntake(await this.projectPath(record.run.projectId), record.run.id, record); }
   private async frozen(record: KnowledgeIntakeStoredRun) {
     if (record.run.state === "stale") return fail("资料记录已失效，请重新开始", "INTAKE_STALE", 409);
     await this.library.assertConnection(record.context.connection);
-    if (!same(await fs.stat(await this.projectPath(record.run.projectId)), record.projectIdentity)) return fail("资料项目身份已变化", "PROJECT_CHANGED", 409);
+    if (!same(await storageLstat(await this.projectPath(record.run.projectId)), record.projectIdentity)) return fail("资料项目身份已变化", "PROJECT_CHANGED", 409);
     if (JSON.stringify(await this.allRules()) !== JSON.stringify(record.context.rules)) return fail("资料分流规则来源已变化，请重新开始", "INTAKE_RULE_CHANGED", 409);
     for (const reference of record.context.references) {
       const current = await this.library.snapshotAppendTarget(reference.path, record.context.connection);
@@ -126,7 +128,7 @@ export class KnowledgeIntakeService {
     const context: KnowledgeIntakeContext = { binding: { projectId: body.projectId, runId: item.id }, inputSha256: "", ...(source ? { source } : {}), sourceText, sourceUrl: body.sourceUrl as string | null, intent: body.intent, requestFeishuSuggestion: body.requestFeishuSuggestion, connection: status.connection, references, rules };
     context.inputSha256 = knowledgeIntakeInputHash(context);
     const run: KnowledgeIntakeRun = { ...(source ? { source } : {}), version: 1, id: item.id, projectId: body.projectId, createdAt: new Date(this.now()).toISOString(), state: "prepared", inputSha256: context.inputSha256, sourceText: context.sourceText, sourceUrl: context.sourceUrl, intent: context.intent, requestFeishuSuggestion: context.requestFeishuSuggestion, referencePaths: references.map(r => r.path) };
-    const stat = await fs.stat(projectPath); const record: KnowledgeIntakeStoredRun = { run, context, projectIdentity: { dev: stat.dev, ino: stat.ino }, referenceIdentities };
+    const stat = await storageLstat(projectPath); const record: KnowledgeIntakeStoredRun = { run, context, projectIdentity: storageIdentity(stat), referenceIdentities };
     await this.persist(record); await this.frozen(record); return structuredClone(run);
   }
   async start(value: unknown) {

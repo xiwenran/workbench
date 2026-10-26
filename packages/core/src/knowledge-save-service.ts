@@ -1,3 +1,4 @@
+import { storageLstat, storageFstat, storageIdentity, storageIdentityPair, sameStorageIdentity, windowsSafeIO, type StorageIdentity } from './windows-safe-io.js';
 import fs, { type FileHandle } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
@@ -31,7 +32,7 @@ export class KnowledgeSaveError extends Error {
     readonly partialCreatedPaths: string[] = [], readonly target?: string, readonly stage?: "not_written" | "partial" | "created_unverified" | "append_partial" | "appended_unverified" | "update_unverified") { super(message); }
 }
 type ProjectResolver = (id: string) => Promise<{ path: string; status?: string }>;
-type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: { dev: number; ino: number }; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; current?: CurrentCaptureCase; mocSource?: KnowledgeAppendTarget; sourceGuard?: () => Promise<void>; boundOwner?: KnowledgeBoundSaveOwner };
+type Binding = { input: KnowledgeSaveInput; connection: KnowledgeConnection; location: KnowledgeCreateTarget; sourcePath: string; sourceIdentity: StorageIdentity; sourceBytes: Buffer; original?: KnowledgeAppendTarget; preview: KnowledgeSavePreview; current?: CurrentCaptureCase; mocSource?: KnowledgeAppendTarget; sourceGuard?: () => Promise<void>; boundOwner?: KnowledgeBoundSaveOwner };
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const fail = (message: string, code: string, status: 400 | 403 | 409 | 413 | 500 = 400): never => { throw new KnowledgeSaveError(message, code, status); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -39,7 +40,7 @@ function fields(input: unknown, keys: string[]): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).sort().join(",") !== keys.sort().join(",")) return fail("保存请求字段无效", "INVALID_SAVE_REQUEST");
   return input as Record<string, unknown>;
 }
-function sameIdentity(a: { dev: number; ino: number }, b: { dev: number; ino: number }) { return a.dev === b.dev && a.ino === b.ino; }
+const sameIdentity = sameStorageIdentity;
 
 // 只提取正文，忽略 frontmatter 和代码围栏中的示例。无法确认结构时拒绝追加。
 function mocBody(content: string): { text: string; headings: { level: number; title: string; index: number }[] } {
@@ -103,18 +104,18 @@ export class KnowledgeSaveService {
     if (item.kind !== "text" || item.tool !== "创作会话" || item.path !== target || await fs.realpath(target) !== target) return fail("只支持当前项目内已保存的会话文字草稿", "SOURCE_FORBIDDEN", 403);
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const before = await handle.stat();
+      const before = await storageFstat(handle);
       if (!before.isFile() || before.size > KNOWLEDGE_LIMITS.fileBytes) return fail("草稿需要是 1 MiB 以内的普通文字文件", "SOURCE_TOO_LARGE", 413);
       const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1); let total = 0;
       while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
-      const after = await handle.stat(); const current = await fs.lstat(target);
+      const after = await storageFstat(handle); const current = await storageLstat(target);
       if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("草稿超过 1 MiB 上限", "SOURCE_TOO_LARGE", 413);
       if (!sameIdentity(before, after) || !sameIdentity(after, current) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) return fail("草稿读取期间变化，请重新预览", "SOURCE_CHANGED", 409);
       const raw = buffer.subarray(0, total);
       let content: string;
       try { content = new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { return fail("草稿不是有效的 UTF-8 文字", "SOURCE_INVALID"); }
       if (!content.trim()) return fail("草稿正文为空", "SOURCE_EMPTY");
-      return { title: item.title, content, draftSource: item.source, sha256: hash(raw), sourcePath: target, bytes: raw, identity: { dev: after.dev, ino: after.ino } };
+      return { title: item.title, content, draftSource: item.source, sha256: hash(raw), sourcePath: target, bytes: raw, identity: storageIdentity(after) };
     } finally { await handle.close(); }
   }
   async preview(value: unknown): Promise<KnowledgeSavePreview> {
@@ -230,14 +231,14 @@ export class KnowledgeSaveService {
     const source = await this.source(binding.input);
     if (source.sha256 !== binding.preview.sourceSha256 || JSON.stringify(source.draftSource) !== JSON.stringify(binding.preview.draftSource) || !source.bytes.equals(binding.sourceBytes) || source.sourcePath !== binding.sourcePath || !sameIdentity(source.identity, binding.sourceIdentity)) return fail("源草稿已变化，请重新预览", "SOURCE_CHANGED", 409);
   }
-  private async assertLocation(binding: Binding, opened?: { dev: number; ino: number }) {
+  private async assertLocation(binding: Binding, opened?: StorageIdentity) {
     await this.library.assertConnection(binding.connection);
-    const root = await fs.lstat(binding.connection.root); const parent = await fs.lstat(binding.location.parent);
+    const root = await storageLstat(binding.connection.root); const parent = await storageLstat(binding.location.parent);
     if (!root.isDirectory() || !parent.isDirectory() || root.isSymbolicLink() || parent.isSymbolicLink() ||
       !sameIdentity(root, binding.location.rootIdentity) || !sameIdentity(parent, binding.location.parentIdentity) ||
       await fs.realpath(binding.connection.root) !== binding.connection.root || await fs.realpath(binding.location.parent) !== binding.location.parent) return fail("新页父目录已变化，请重新预览", "TARGET_CHANGED", 409);
     if (opened) {
-      const current = await fs.lstat(binding.location.target);
+      const current = await storageLstat(binding.location.target);
       if (!current.isFile() || current.isSymbolicLink() || !sameIdentity(current, opened) || await fs.realpath(binding.location.target) !== binding.location.target) return fail("创建期间目标路径已变化，未验证保存", "TARGET_CHANGED", 409);
     } else if (binding.original) {
       const fresh = await this.library.snapshotAppendTarget(binding.location.path, binding.connection);
@@ -269,13 +270,14 @@ export class KnowledgeSaveService {
     await this.assertSource(binding);
     await this.assertLocation(binding);
     if (binding.current) return await this.replaceCurrent(binding);
+    if (process.platform === 'win32') return await this.windowsWrite(binding);
     if (binding.original) return await this.append(binding);
     let handle: FileHandle;
     try { handle = await fs.open(binding.location.target, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600); }
     catch (error) { return fail((error as NodeJS.ErrnoException).code === "EEXIST" ? "目标已存在，不会覆盖" : "新页无法创建，请检查本机权限", (error as NodeJS.ErrnoException).code === "EEXIST" ? "TARGET_EXISTS" : "CREATE_FAILED", (error as NodeJS.ErrnoException).code === "EEXIST" ? 409 : 500); }
     let written = false;
     try {
-      const identity = await handle.stat();
+      const identity = await storageFstat(handle);
       await this.assertLocation(binding, identity);
       await this.assertSource(binding);
       await this.writeContent(handle, preview.content); written = true;
@@ -313,6 +315,22 @@ export class KnowledgeSaveService {
         error instanceof KnowledgeCurrentCaptureError || error instanceof KnowledgeSaveError || error instanceof KnowledgeLibraryError ? error.code : "CURRENT_UPDATE_FAILED", attempted ? 500 : 409, [], preview.target, attempted ? "update_unverified" : "not_written");
     }
   }
+  private async windowsWrite(binding: Binding): Promise<KnowledgeSaveResult> {
+    const preview = binding.preview; let attempted = false;
+    if (!this.library.storagePython) return fail('知识库安全保存运行资源不可用', 'STORAGE_UNAVAILABLE', 500);
+    try {
+      await this.assertSource(binding); await this.assertLocation(binding);
+      attempted = true;
+      const original = binding.original;
+      const result = await windowsSafeIO(this.library.storagePython, { operation: original ? 'replace' : 'durable_record', root: binding.connection.root, rootIdentity: storageIdentityPair(binding.location.rootIdentity), parent: binding.location.parent, parentIdentity: storageIdentityPair(binding.location.parentIdentity), name: path.basename(binding.location.target), ...(original ? { identity: storageIdentityPair(original.identity), before: hash(original.bytes) } : { first: true }), content: Buffer.from(preview.content).toString('base64'), limit: KNOWLEDGE_LIMITS.fileBytes });
+      const read = await this.library.snapshotAppendTarget(preview.targetPath, binding.connection);
+      if (JSON.stringify(storageIdentityPair(read.identity)) !== JSON.stringify(result.identity) || !sameIdentity(read.parentIdentity, binding.location.parentIdentity) || !sameIdentity(read.rootIdentity, binding.location.rootIdentity) || !read.bytes.equals(Buffer.from(preview.content)) || hash(read.bytes) !== preview.sha256) return fail('保存已提交，但正文或精确身份读回不一致，请核对目标页', 'READBACK_MISMATCH', 500);
+      await this.assertLocation(binding, read.identity); await this.assertSource(binding);
+      return { status: 'saved', path: preview.targetPath, target: preview.target, content: read.content, bytes: read.bytes.length, sha256: preview.sha256, operation: preview.operation };
+    } catch (error) {
+      throw new KnowledgeSaveError(error instanceof Error ? error.message : '保存结果需要核对，不会自动重试', error instanceof KnowledgeSaveError || error instanceof KnowledgeLibraryError ? error.code : 'WINDOWS_WRITE_FAILED', attempted ? 500 : 409, [], preview.target, attempted ? binding.original ? 'appended_unverified' : 'created_unverified' : 'not_written');
+    }
+  }
   private async append(binding: Binding): Promise<KnowledgeSaveResult> {
     const preview = binding.preview; const original = binding.original!;
     // 不带 CREATE/TRUNC。O_APPEND 保留原字节，但不能锁住其他程序的写入。
@@ -321,7 +339,7 @@ export class KnowledgeSaveService {
     catch { throw new KnowledgeSaveError("已有知识页无法打开，本次未追加", "APPEND_OPEN_FAILED", 403, [], preview.target, "not_written"); }
     let attempted = false; let written = false;
     try {
-      const identity = await handle.stat();
+      const identity = await storageFstat(handle);
       if (!identity.isFile() || !sameIdentity(identity, original.identity)) return fail("已有知识页已替换，请重新预览", "TARGET_CHANGED", 409);
       await this.assertLocation(binding);
       await this.assertSource(binding);

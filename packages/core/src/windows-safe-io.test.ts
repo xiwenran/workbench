@@ -14,6 +14,16 @@ import { KnowledgeCurrentReader } from './knowledge-current-reader.js';
 import { KnowledgeCompositeSaveService } from './knowledge-composite-save.js';
 import { KnowledgeMaintenanceMover, maintenanceReplace } from './knowledge-maintenance-io.js';
 import { OperationsFeedbackService } from './operations-feedback.js';
+import { KnowledgeSaveService } from './knowledge-save-service.js';
+import { writeInboxMark } from './knowledge-inbox-mark.js';
+import { KnowledgeIntakeService } from './knowledge-intake-service.js';
+import { KnowledgeIngestService } from './knowledge-ingest-service.js';
+import type { KnowledgeIntakeProvider } from './knowledge-intake-types.js';
+import type { KnowledgeIngestProvider } from './knowledge-ingest-types.js';
+import type { KnowledgeWorkflowRules } from './knowledge-workflow-rules.js';
+import { saveProjectTextContent, readProjectKnowledgeIntake, writeProjectKnowledgeIntake, readProjectKnowledgeIngest, writeProjectKnowledgeIngest } from './project-content-store.js';
+import { randomUUID } from 'node:crypto';
+import { EchoPipelineReviewService } from './echo-pipeline-review.js';
 
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const windows = process.platform === 'win32';
@@ -70,6 +80,71 @@ test('Windows 旧数字身份缓存需要重新登记，禁止从失精number反
   const refreshed = await library.register(selection);
   assert.equal(refreshed.health.ok, true); assert.deepEqual(refreshed.connection?.rootIdentity?.win32, f.input.rootIdentity);
   assert.equal((await library.read('资料/页.md')).content, '原文\r\n');
+});
+
+test('Windows 阅读索引保留精确身份，旧数字文档拒绝后重新连接隔离原草稿', { skip: !windows }, async () => {
+  const f = await fixture(), app = path.join(f.root, 'app'), library = new KnowledgeLibrary(app, python());
+  const selection = { root: f.root, allowedDirectories: ['资料'], readonly: true, enabled: true };
+  await library.register(selection); const reader = new KnowledgeReaderStore(library, app);
+  const first = await reader.snapshot('资料/页.md');
+  await reader.mutate({ path: first.document.path, expectedDocumentId: first.state.documentId, expectedLibraryId: first.state.libraryId, expectedRevision: first.state.revision, action: 'draft', value: { content: '保留的旧草稿', baseSha256: first.document.sha256 } });
+  const indexFile = path.join(app, 'knowledge-reader/index.json'); const index = JSON.parse(await fs.readFile(indexFile, 'utf8'));
+  assert.deepEqual(index.documents[0].win32, f.input.identity); assert.deepEqual(index.libraries[0].rootIdentity.win32, f.input.rootIdentity);
+  delete index.documents[0].win32; await fs.writeFile(indexFile, JSON.stringify(index));
+  const draftFile = path.join(app, 'knowledge-reader', first.state.documentId + '.json'), before = await fs.readFile(draftFile);
+  await assert.rejects(reader.snapshot(first.document.path), /旧数字记录/);
+  await library.remove(); await library.register(selection);
+  const current = await reader.snapshot(first.document.path); assert.notEqual(current.state.libraryId, first.state.libraryId); assert.equal(current.state.draft, undefined);
+  assert.deepEqual(await fs.readFile(draftFile), before);
+});
+
+test('Windows 项目草稿真实新建与完整追加、收件箱事务标记及恢复备份', { skip: !windows }, async () => {
+  const f = await fixture(), app = path.join(f.root, 'app'), project = path.join(f.root, 'project'); await fs.mkdir(project);
+  const library = new KnowledgeLibrary(app, python()); const registered = await library.register({ root: f.root, allowedDirectories: ['资料'], readonly: true, enabled: true }); const connection = registered.connection!;
+  const item = await saveProjectTextContent(project, { title: '合成草稿', text: '# 新知识\n完整正文' });
+  const saver = new KnowledgeSaveService(library, async () => ({ path: project }));
+  const create = await saver.preview({ projectId: 'p', contentId: item.id, targetPath: '资料/新页.md', operation: 'create_only' });
+  assert.equal((await saver.confirm({ previewId: create.previewId, expectedPreviewHash: create.previewHash, confirmed: true })).status, 'saved');
+  assert.equal(await fs.readFile(path.join(f.parent, '新页.md'), 'utf8'), create.content);
+  const append = await saver.preview({ projectId: 'p', contentId: item.id, targetPath: '资料/页.md', operation: 'append' });
+  assert.equal((await saver.confirm({ previewId: append.previewId, expectedPreviewHash: append.previewHash, confirmed: true })).status, 'saved');
+  assert.equal(await fs.readFile(f.target, 'utf8'), append.content);
+  const original = await library.snapshotAppendTarget('资料/页.md', connection), content = original.content + '\r\n✅ 已处理\r\n', backup = path.join(original.parent, '.tuyan-inbox-' + randomUUID() + '.bak');
+  const saved = await writeInboxMark(library, connection, original, content, backup, () => library.assertConnection(connection));
+  assert.equal(saved.content, content); assert.deepEqual(await fs.readFile(backup), original.bytes);
+});
+
+test('Windows 分流与沉淀记录完整保存精确身份，旧数字记录只拒绝不重写', { skip: !windows }, async () => {
+  const f = await fixture(), app = path.join(f.root, 'app'), project = path.join(f.root, 'project'); await fs.mkdir(project);
+  const library = new KnowledgeLibrary(app, python()); await library.register({ root: f.root, allowedDirectories: ['资料'], readonly: true, enabled: true });
+  const rules = { readIntakeRules: async () => ({ judgmentPrompt: '合成规则', sources: [] }), read: async () => ({ readable: true, sourcePath: 'fixture/rule', sha256: sha('rule'), bytes: 4 }), readCompanion: async () => ({ readable: true, sourcePath: 'fixture/companion', sha256: sha('companion'), bytes: 9 }) } as unknown as KnowledgeWorkflowRules;
+  const intake = new KnowledgeIntakeService(library, rules, async () => ({ path: project }), {} as KnowledgeIntakeProvider);
+  const run = await intake.snapshot({ projectId: 'p', sourceText: '合成参考资料完整正文', sourceUrl: null, intent: '整理资料', requestFeishuSuggestion: false, referencePaths: ['资料/页.md'] });
+  const stored = await readProjectKnowledgeIntake(project, run.id); assert.ok(stored.projectIdentity.win32); assert.ok(stored.referenceIdentities['资料/页.md']!.root.win32);
+  delete stored.projectIdentity.win32; await writeProjectKnowledgeIntake(project, run.id, stored);
+  const metadata = path.join(project, 'content/items', run.id + '.json'), before = await fs.readFile(metadata);
+  await assert.rejects(intake.get({ projectId: 'p', runId: run.id }), /旧数字记录/); assert.deepEqual(await fs.readFile(metadata), before);
+  await fs.writeFile(f.target, '- [x] 合成条目\n完整资料\n');
+  const saver = new KnowledgeSaveService(library, async () => ({ path: project }));
+  const ingest = new KnowledgeIngestService(library, saver, async () => ({ path: project }), {} as KnowledgeIngestProvider);
+  const ingestion = await ingest.snapshot({ projectId: 'p', inboxPath: '资料/页.md', referencePaths: [] });
+  const record = await readProjectKnowledgeIngest(project, ingestion.id); assert.ok(record.inboxIdentity.win32); assert.ok(record.inboxIdentity.parent.win32);
+  delete record.inboxIdentity.win32; await writeProjectKnowledgeIngest(project, ingestion.id, record);
+  const ingestionFile = path.join(project, 'content/items', ingestion.id + '.json'), prior = await fs.readFile(ingestionFile);
+  await assert.rejects(ingest.get({ projectId: 'p', runId: ingestion.id }), /旧数字记录/); assert.deepEqual(await fs.readFile(ingestionFile), prior);
+});
+
+test('Windows 管线审阅项目绑定持久化精确身份，旧数字票据在宿主保存前拒绝', { skip: !windows }, async () => {
+  const f = await fixture(), app = path.join(f.root, 'app'), project = path.join(f.root, 'project'); await fs.mkdir(project);
+  const library = new KnowledgeLibrary(app, python()); const registered = await library.register({ root: f.root, allowedDirectories: ['资料'], readonly: true, enabled: true }); const connection = registered.connection!;
+  const service = new EchoPipelineReviewService(app, library, new KnowledgeReaderStore(library, app), async () => ({ projectId: 'p', projectPath: project, result: { command: 'draft', writes: false, libraryId: connection.id, authorizationRevision: connection.authorizationRevision, activationNonce: connection.activationNonce, generatedDocuments: [{ kind: 'draft', markdown: '# 合成文稿\n正文', suggestedRelativePath: '资料/合成文稿.md', layer: 'raw', onlyCreate: true }] } }));
+  const review = await service.prepare({ threadId: 'fixture-thread', turnId: 'fixture-turn', itemId: 'fixture-item' });
+  const file = path.join(app, 'echo-pipeline-review', review.id + '.json'), stored = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.deepEqual(stored.binding.projectIdentity.win32, storageIdentityPair(await storageLstat(project)));
+  delete stored.binding.projectIdentity.win32; await fs.writeFile(file, JSON.stringify(stored));
+  const before = await fs.readFile(file);
+  await assert.rejects(service.assertSaveTarget('p', review.id, '资料/合成文稿.md', 'create_only'), /旧数字身份记录/);
+  assert.deepEqual(await fs.readFile(file), before);
 });
 
 test('Windows 真机：原子更新、原始摘要和硬链接拒绝、独立读回', { skip: !windows }, async () => {

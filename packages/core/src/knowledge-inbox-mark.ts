@@ -1,3 +1,4 @@
+import { sameStorageIdentity, storageIdentityPair, windowsSafeIO } from './windows-safe-io.js';
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -15,9 +16,21 @@ export async function writeInboxMark(library: KnowledgeLibrary, connection: Know
     const check = async () => {
       await guard();
       const current = await library.snapshotAppendTarget(original.path, connection);
-      if (current.identity.dev !== original.identity.dev || current.identity.ino !== original.identity.ino || current.parentIdentity.dev !== original.parentIdentity.dev || current.parentIdentity.ino !== original.parentIdentity.ino || current.rootIdentity.dev !== original.rootIdentity.dev || current.rootIdentity.ino !== original.rootIdentity.ino || !current.bytes.equals(original.bytes)) throw new Error("收件箱已变化，原文保持现状，请重新预览");
+      if (!sameStorageIdentity(current.identity, original.identity) || !sameStorageIdentity(current.parentIdentity, original.parentIdentity) || !sameStorageIdentity(current.rootIdentity, original.rootIdentity) || !current.bytes.equals(original.bytes)) throw new Error("收件箱已变化，原文保持现状，请重新预览");
     };
     await check();
+    if (process.platform === 'win32') {
+      if (!library.storagePython) throw new Error('收件箱安全保存运行资源不可用');
+      const boundary = { root: connection.root, rootIdentity: storageIdentityPair(original.rootIdentity), parent: original.parent, parentIdentity: storageIdentityPair(original.parentIdentity), limit: KNOWLEDGE_LIMITS.fileBytes };
+      const backup = await windowsSafeIO(library.storagePython, { ...boundary, operation: 'durable_record', name: path.basename(backupPath), first: true, content: original.bytes.toString('base64') });
+      const verified = await windowsSafeIO(library.storagePython, { ...boundary, operation: 'read', name: path.basename(backupPath), identity: backup.identity }, { maxOutput: KNOWLEDGE_LIMITS.fileBytes * 2 });
+      if (typeof verified.content !== 'string' || !Buffer.from(verified.content, 'base64').equals(original.bytes)) throw new Error('收件箱备份未核实，原文未写入');
+      await check();
+      await windowsSafeIO(library.storagePython, { ...boundary, operation: 'replace', name: path.basename(original.target), identity: storageIdentityPair(original.identity), before: hash(original.bytes), content: Buffer.from(content).toString('base64') });
+      const saved = await library.snapshotAppendTarget(original.path, connection);
+      if (hash(saved.bytes) !== hash(content) || !sameStorageIdentity(saved.identity, original.identity)) throw new Error('收件箱写入后未核实，请核对原文件及备份');
+      return saved;
+    }
     // 每次预览使用独立备份名，拒绝覆盖任何既有文件。
     await fs.writeFile(backupPath, original.bytes, { flag: "wx", mode: 0o600 });
     if (!(await fs.readFile(backupPath)).equals(original.bytes)) throw new Error("收件箱备份未核实");

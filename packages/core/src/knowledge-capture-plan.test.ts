@@ -51,7 +51,7 @@ test("候选授权、路径、旧更新类型、连接与候选变化均拒绝�
   await fs.writeFile(path.join(f.vault, f.candidates[0]!), "已改动");
   await assert.rejects(f.planner.draft(preview.planId, "SQLite 正文"), /关联页已变化/);
   const fresh = await f.planner.prepare("正文", f.connection, input);
-  await f.library.register({ ...f.connection, enabled: false });
+  await f.library.register({ root: f.connection.root, allowedDirectories: f.connection.allowedDirectories, readonly: true, enabled: false });
   await assert.rejects(f.planner.draft(fresh.planId, "正文"), /连接已切换|授权已撤销/);
 });
 

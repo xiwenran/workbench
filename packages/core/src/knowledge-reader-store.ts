@@ -1,3 +1,4 @@
+import { storageLstat, sameStorageIdentity, validStorageIdentity, currentStorageIdentity, type StorageIdentity } from './windows-safe-io.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,7 +13,7 @@ export interface KnowledgeReaderState {
   annotations: KnowledgeAnnotation[]; draft?: { content: string; baseSha256: string; updatedAt: string; version?: string };
   readingOffset?: number;
 }
-type Index = { version: 1; libraries: { id: string; root: string; connectionId?: string; rootIdentity?: { dev: number; ino: number } }[]; documents: { id: string; libraryId: string; path: string; sha256: string; dev: number; ino: number }[] };
+type Index = { version: 1; libraries: { id: string; root: string; connectionId?: string; rootIdentity?: StorageIdentity }[]; documents: (StorageIdentity & { id: string; libraryId: string; path: string; sha256: string })[] };
 const hash = (v: Buffer | string) => createHash('sha256').update(v).digest('hex');
 const validHash = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const fail = (message: string, code = 'READER_INVALID', status: 400 | 403 | 404 | 413 | 500 = 400): never => { throw new KnowledgeLibraryError(message, code, status); };
@@ -31,7 +32,7 @@ export class KnowledgeReaderStore {
   private async readJson<T>(name: string, fallback: T): Promise<T> {
     const file = path.join(this.root, name);
     try {
-      const stat = await fs.lstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return fail('阅读记录文件类型或大小无效', 'READER_STORAGE_INVALID', 500);
+      const stat = await storageLstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return fail('阅读记录文件类型或大小无效', 'READER_STORAGE_INVALID', 500);
       return JSON.parse(await fs.readFile(file, 'utf8')) as T;
     } catch (cause) { if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return fallback; if (cause instanceof KnowledgeLibraryError) throw cause; return fail('阅读记录损坏，原文件保留，请检查存储', 'READER_STORAGE_INVALID', 500); }
   }
@@ -39,7 +40,7 @@ export class KnowledgeReaderStore {
     const content = JSON.stringify(data, null, 2) + '\n';
     if (Buffer.byteLength(content) > 4 * 1024 * 1024) return fail('阅读记录超过存储上限，请先导出并整理标注', 'READER_STORAGE_LIMIT', 413);
     const target = path.join(this.root, name);
-    try { if ((await fs.lstat(target)).isSymbolicLink()) return fail('阅读记录目标不能是链接', 'READER_STORAGE_INVALID', 500); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause; }
+    try { if ((await storageLstat(target)).isSymbolicLink()) return fail('阅读记录目标不能是链接', 'READER_STORAGE_INVALID', 500); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause; }
     const temporary = path.join(this.root, `${name}.${randomUUID()}.tmp`);
     await fs.writeFile(temporary, content, { flag: 'wx', mode: 0o600 }); await fs.rename(temporary, target);
   }
@@ -50,14 +51,16 @@ export class KnowledgeReaderStore {
     const snapshot = await this.library.snapshotAppendTarget(value, connection);
     await this.prepare();
     const index = await this.readJson<Index>('index.json', { version: 1, libraries: [], documents: [] });
-    if (index.version !== 1 || !Array.isArray(index.libraries) || !Array.isArray(index.documents) || index.documents.length > 100000 || index.libraries.some(x => !x || typeof x.id !== 'string' || typeof x.root !== 'string' || !path.isAbsolute(x.root) || x.connectionId !== undefined && typeof x.connectionId !== 'string' || x.rootIdentity !== undefined && (!x.rootIdentity || !Number.isSafeInteger(x.rootIdentity.dev) || !Number.isSafeInteger(x.rootIdentity.ino))) || index.documents.some(x => !x || typeof x.id !== 'string' || typeof x.libraryId !== 'string' || typeof x.path !== 'string' || !validHash(x.sha256) || !Number.isSafeInteger(x.dev) || !Number.isSafeInteger(x.ino))) return fail('阅读索引结构损坏', 'READER_STORAGE_INVALID', 500);
-    let library = index.libraries.find(x => x.root === connection.root && (x.connectionId === connection.id || !x.connectionId && connection.authorizationRevision === 'legacy') && (!x.rootIdentity || x.rootIdentity.dev === snapshot.rootIdentity.dev && x.rootIdentity.ino === snapshot.rootIdentity.ino)), changed = false;
+    if (index.version !== 1 || !Array.isArray(index.libraries) || !Array.isArray(index.documents) || index.documents.length > 100000 || index.libraries.some(x => !x || typeof x.id !== 'string' || typeof x.root !== 'string' || !path.isAbsolute(x.root) || x.connectionId !== undefined && typeof x.connectionId !== 'string' || x.rootIdentity !== undefined && !validStorageIdentity(x.rootIdentity)) || index.documents.some(x => !x || typeof x.id !== 'string' || typeof x.libraryId !== 'string' || typeof x.path !== 'string' || !validHash(x.sha256) || !validStorageIdentity(x))) return fail('阅读索引结构损坏', 'READER_STORAGE_INVALID', 500);
+    const oldBinding = index.libraries.find(x => x.root === connection.root && x.connectionId === connection.id);
+    if (process.platform === 'win32' && oldBinding && (!currentStorageIdentity(oldBinding.rootIdentity) || index.documents.some(x => x.libraryId === oldBinding.id && !currentStorageIdentity(x)))) return fail('Windows 阅读身份来自旧数字记录，请重新登记知识库并重新预览；草稿与标注保留', 'WINDOWS_IDENTITY_REFRESH_REQUIRED', 403);
+    let library = index.libraries.find(x => x.root === connection.root && (x.connectionId === connection.id || !x.connectionId && connection.authorizationRevision === 'legacy') && (!x.rootIdentity || sameStorageIdentity(x.rootIdentity, snapshot.rootIdentity))), changed = false;
     if (library && (!library.rootIdentity || !library.connectionId)) { library.rootIdentity = snapshot.rootIdentity; library.connectionId = connection.id; changed = true; }
     if (!library) { library = { id: randomUUID(), root: connection.root, connectionId: connection.id, rootIdentity: snapshot.rootIdentity }; index.libraries.push(library); changed = true; }
     const sha256 = hash(snapshot.bytes);
     let document = index.documents.find(x => x.libraryId === library!.id && x.path === snapshot.path);
     if (!document) {
-      const moved = index.documents.filter(x => x.libraryId === library!.id && x.dev === snapshot.identity.dev && x.ino === snapshot.identity.ino && x.sha256 === sha256);
+      const moved = index.documents.filter(x => x.libraryId === library!.id && sameStorageIdentity(x, snapshot.identity) && x.sha256 === sha256);
       if (moved.length === 1) {
         try { await this.library.snapshotAppendTarget(moved[0]!.path, connection); }
         catch (cause) { if (cause instanceof KnowledgeLibraryError && cause.code === 'PATH_MISSING') document = moved[0]; }
@@ -66,7 +69,7 @@ export class KnowledgeReaderStore {
       changed = true;
     }
     if (!/^[a-f0-9-]{36}$/.test(document.id) || !/^[a-f0-9-]{36}$/.test(library.id)) return fail('阅读记录身份无效', 'READER_STORAGE_INVALID', 500);
-    if (document.path !== snapshot.path || document.sha256 !== sha256 || document.ino !== snapshot.identity.ino || document.dev !== snapshot.identity.dev) { Object.assign(document, { path: snapshot.path, sha256, ...snapshot.identity }); changed = true; }
+    if (document.path !== snapshot.path || document.sha256 !== sha256 || !sameStorageIdentity(document, snapshot.identity)) { Object.assign(document, { path: snapshot.path, sha256, ...snapshot.identity }); changed = true; }
     const state = await this.readJson<KnowledgeReaderState>(`${document.id}.json`, { documentId: document.id, libraryId: library.id, path: snapshot.path, revision: 0, archived: false, annotations: [] });
     if (state.documentId !== document.id || state.libraryId !== library.id || !Number.isSafeInteger(state.revision) || state.revision < 0 || typeof state.archived !== 'boolean' || !Array.isArray(state.annotations) || state.annotations.length > 2000 || state.annotations.some(a => !a || typeof a.id !== 'string' || typeof a.text !== 'string' || typeof a.note !== 'string' || typeof a.prefix !== 'string' || typeof a.suffix !== 'string' || !validHash(a.sourceSha256) || !Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end) || a.start < 0 || a.end <= a.start || !['yellow','green','blue'].includes(a.color)) || state.draft && (typeof state.draft.content !== 'string' || !validHash(state.draft.baseSha256))) return fail('阅读记录身份或结构不一致', 'READER_STORAGE_INVALID', 500);
     state.path = snapshot.path;

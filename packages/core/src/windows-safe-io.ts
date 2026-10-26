@@ -39,6 +39,8 @@ export function validStorageIdentity(value: unknown): value is StorageIdentity {
   // never authorizes them; their rounded numbers are not converted back to IDs.
   return process.platform === 'win32' ? Number.isInteger(v.dev) && Number.isInteger(v.ino) : Number.isSafeInteger(v.dev) && Number.isSafeInteger(v.ino);
 }
+/** Old Windows number-only records are displayable, never usable as bindings. */
+export function currentStorageIdentity(value: unknown): value is StorageIdentity { return validStorageIdentity(value) && (process.platform !== 'win32' || !!value.win32); }
 
 /** Windows child processes need SystemRoot to load the bundled interpreter's DLLs. */
 export const safeIOEnvironment = () => ({ PYTHONDONTWRITEBYTECODE: '1', ...(process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) });
@@ -62,6 +64,7 @@ k.FlushFileBuffers.argtypes=[W.HANDLE]; k.FlushFileBuffers.restype=W.BOOL
 k.GetVolumePathNameW.argtypes=[W.LPCWSTR,W.LPWSTR,W.DWORD]; k.GetVolumePathNameW.restype=W.BOOL
 k.GetVolumeInformationW.argtypes=[W.LPCWSTR,W.LPWSTR,W.DWORD,ctypes.POINTER(W.DWORD),ctypes.POINTER(W.DWORD),ctypes.POINTER(W.DWORD),W.LPWSTR,W.DWORD]; k.GetVolumeInformationW.restype=W.BOOL
 k.GetDriveTypeW.argtypes=[W.LPCWSTR]; k.GetDriveTypeW.restype=W.UINT
+k.GetFinalPathNameByHandleW.argtypes=[W.HANDLE,W.LPWSTR,W.DWORD,W.DWORD]; k.GetFinalPathNameByHandleW.restype=W.DWORD
 class RENAME(ctypes.Structure):
  _fields_=[('replace',W.BOOL),('root',W.HANDLE),('length',W.DWORD),('name',W.WCHAR*1)]
 def error(): raise ctypes.WinError(ctypes.get_last_error())
@@ -131,10 +134,18 @@ def locked(fd):
  os.lseek(fd,0,0); msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
 def rename(fd,target):
  target=canonical(target); raw=target.encode('utf-16-le')
- buf=ctypes.create_string_buffer(RENAME.name.offset+len(raw)); r=RENAME.from_buffer(buf)
+ # Win32's DOS-path conversion consumes a NUL-terminated WCHAR string even
+ # though FileNameLength excludes its terminator. Keep both contracts valid.
+ buf=ctypes.create_string_buffer(max(ctypes.sizeof(RENAME),RENAME.name.offset+len(raw)+2)); r=RENAME.from_buffer(buf)
  r.replace=False; r.root=None; r.length=len(raw)
  ctypes.memmove(ctypes.addressof(buf)+RENAME.name.offset,raw,len(raw))
  if not k.SetFileInformationByHandle(msvcrt.get_osfhandle(fd),3,buf,len(buf)): error()
+ actual=ctypes.create_unicode_buffer(32768)
+ size=k.GetFinalPathNameByHandleW(msvcrt.get_osfhandle(fd),actual,len(actual),0)
+ if not size or size>=len(actual): error()
+ final=actual.value
+ if final.startswith('\\\\?\\'): final=final[4:]
+ if os.path.normcase(os.path.normpath(final))!=os.path.normcase(target): raise ValueError('rename_destination_unverified')
 def digest(b): return hashlib.sha256(b).hexdigest()
 def checked(fd,p,expected,before,limit):
  identity(fd,expected); b=read(fd,limit)
@@ -187,6 +198,7 @@ def transaction_write(target,data,p,limit,disposition=3,expected_digest=False):
   if not k.FlushFileBuffers(msvcrt.get_osfhandle(fd)): error()
   # Closing the file releases the sharing/byte locks. The transaction's own
   # write dependency must now reject all outside swaps until commit/rollback.
+  committed_identity=native_identity(msvcrt.get_osfhandle(fd))
   os.close(fd); fd=None
   if p.get('pauseBeforeCommit'):
    output({'validated':True})
@@ -194,7 +206,7 @@ def transaction_write(target,data,p,limit,disposition=3,expected_digest=False):
   output({'committing':True})
   if not tm.CommitTransaction(tx): error()
   committed=True
-  return {'ok':True,'sha256':digest(data),'durability':'ntfs_transaction_commit'}
+  return {'ok':True,'sha256':digest(data),'identity':committed_identity,'durability':'ntfs_transaction_commit'}
  finally:
   if fd is not None: os.close(fd)
   rollback_error=None

@@ -1,3 +1,4 @@
+import { type StorageIdentity } from './windows-safe-io.js';
 import type { LarkCloudSource } from "./lark-document-types.js";
 import type { KnowledgeConnection } from "./knowledge-library.js";
 import type { CodexThread, ConversationLink } from "./conversation-types.js";
@@ -62,10 +63,10 @@ export interface KnowledgeIntakeRun {
   result?: KnowledgeIntakeResult; reviewHash?: string;
   savedDraft?: { id: string; expectedSha256: string; status: "saving" | "saved" | "unverified"; item?: ProjectContentItem; reason?: string };
 }
-export interface KnowledgeIntakeFileIdentity { dev: number; ino: number; parent: { dev: number; ino: number }; root: { dev: number; ino: number } }
+export interface KnowledgeIntakeFileIdentity extends StorageIdentity { parent: StorageIdentity; root: StorageIdentity }
 export interface KnowledgeIntakeStoredRun {
   run: KnowledgeIntakeRun; context: KnowledgeIntakeContext;
-  projectIdentity: { dev: number; ino: number }; referenceIdentities: Record<string, KnowledgeIntakeFileIdentity>;
+  projectIdentity: StorageIdentity; referenceIdentities: Record<string, KnowledgeIntakeFileIdentity>;
 }
 export interface KnowledgeIntakeSaveInput extends KnowledgeIntakeBinding { expectedReviewHash: string; confirmed: true }
 export interface KnowledgeIntakeSaveResult { run: KnowledgeIntakeRun; draft: ProjectContentItem }

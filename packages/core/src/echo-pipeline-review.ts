@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { storageLstat, storageIdentity, sameStorageIdentity, currentStorageIdentity, type StorageIdentity } from './windows-safe-io.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { KnowledgeLibrary, KnowledgeLibraryError } from './knowledge-library.js';
@@ -13,7 +14,7 @@ export interface PipelineReviewResult {
   generatedDocuments?: PipelineDocument[];
   transition?: { path: string; old_status: string; new_status: string; applied: false; sourceSha256: string; afterContent: string; afterSha256?: string } | null;
 }
-type Context = { projectId: string; projectPath: string; result: PipelineReviewResult; projectIdentity?: { dev: number; ino: number } };
+type Context = { projectId: string; projectPath: string; result: PipelineReviewResult; projectIdentity?: StorageIdentity };
 export interface PipelineReview {
   id: string; source: PipelineSource; projectId: string; command: string; createdAt: number;
   documents: PipelineDocument[]; transition?: PipelineReviewResult['transition'];
@@ -54,7 +55,9 @@ export class EchoPipelineReviewService {
   private async read(id: string): Promise<{ review: PipelineReview; binding: Context }> {
     const file = this.file(id), stat = await fs.lstat(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 4 * 1024 * 1024) fail('审阅记录无效');
-    return JSON.parse(await fs.readFile(file, 'utf8'));
+    const stored = JSON.parse(await fs.readFile(file, 'utf8')) as { review: PipelineReview; binding: Context };
+    if (process.platform === 'win32' && !currentStorageIdentity(stored?.binding?.projectIdentity)) fail('Windows 管线审阅来自旧数字身份记录，请在会话中重新生成预览；原稿件保留');
+    return stored;
   }
   private async current(binding: Context) {
     const s = await this.library.status(), r = binding.result;
@@ -74,16 +77,16 @@ export class EchoPipelineReviewService {
         r.transition.afterSha256 = hash(r.transition.afterContent);
       }
     }
-    if (await fs.realpath(binding.projectPath) !== binding.projectPath || !(await fs.stat(binding.projectPath)).isDirectory()) fail('原项目目录已变化');
-    const stat = await fs.stat(binding.projectPath);
-    if (binding.projectIdentity && (stat.dev !== binding.projectIdentity.dev || stat.ino !== binding.projectIdentity.ino)) fail('原项目目录身份已变化');
+    if (await fs.realpath(binding.projectPath) !== binding.projectPath || !(await storageLstat(binding.projectPath)).isDirectory()) fail('原项目目录已变化');
+    const stat = await storageLstat(binding.projectPath);
+    if (binding.projectIdentity && !sameStorageIdentity(stat, binding.projectIdentity)) fail('原项目目录身份已变化，请重新生成预览');
     return s.connection;
   }
   prepare(source: PipelineSource) { return this.exclusive(async () => {
     if (!source || Object.keys(source).sort().join(',') !== 'itemId,threadId,turnId' || Object.values(source).some(v => typeof v !== 'string' || !v || v.length > 200)) fail('请选择真实会话中的管线结果');
     const binding = await this.resolve(source), result = binding.result;
     await this.current(binding); await this.ready();
-    const stat = await fs.stat(binding.projectPath); binding.projectIdentity = { dev: stat.dev, ino: stat.ino };
+    const stat = await storageLstat(binding.projectPath); binding.projectIdentity = storageIdentity(stat);
     if (result.writes !== false) fail('仅可审阅只读管线结果');
     const docs = result.generatedDocuments ?? [];
     if (result.command !== 'topic-flow' && !recordCommands.has(result.command) && !artifactCommands.has(result.command)) fail('此命令没有可保存成品');

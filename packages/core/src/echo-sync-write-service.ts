@@ -1,3 +1,4 @@
+import { storageLstat, storageFstat, storageIdentity, sameStorageIdentity } from './windows-safe-io.js';
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
@@ -35,14 +36,14 @@ export class EchoSyncWriteService {
     if (await fs.realpath(file) !== file) return fail("同步映射路径不安全", "SYNC_MAP_INVALID", 403);
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const before = await handle.stat();
+      const before = await storageFstat(handle);
       if (!before.isFile() || before.size > 1024 * 1024) return fail("同步映射不是有效普通文件", "SYNC_MAP_INVALID", 403);
       const raw = Buffer.alloc(before.size + 1); let total = 0;
       while (total < raw.length) { const read = await handle.read(raw, total, raw.length - total, null); if (!read.bytesRead) break; total += read.bytesRead; }
-      const after = await handle.stat(); const current = await fs.lstat(file);
-      if (before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.dev || after.ino !== current.ino || total !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) return fail("映射读取期间变化", "SYNC_MAP_CHANGED", 409);
+      const after = await storageFstat(handle); const current = await storageLstat(file);
+      if (!sameStorageIdentity(before, after) || !sameStorageIdentity(after, current) || total !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) return fail("映射读取期间变化", "SYNC_MAP_CHANGED", 409);
       try { new TextDecoder("utf-8", { fatal: true }).decode(raw.subarray(0, total)); } catch { return fail("同步映射不是 UTF-8", "SYNC_MAP_INVALID"); }
-      return { root, sha256: hash(raw.subarray(0, total)), dev: after.dev, ino: after.ino };
+      return { root, sha256: hash(raw.subarray(0, total)), ...storageIdentity(after) };
     } finally { await handle.close(); }
   }
   private async available(): Promise<EchoSyncRoutes> {

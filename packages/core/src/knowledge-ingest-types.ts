@@ -1,3 +1,4 @@
+import { type StorageIdentity } from './windows-safe-io.js';
 import type { KnowledgeConnection } from "./knowledge-library.js";
 import type { ConversationLink, CodexThread } from "./conversation-types.js";
 import type { KnowledgeSavePreview, KnowledgeSaveResult } from "./knowledge-save-service.js";
@@ -43,7 +44,7 @@ export type KnowledgeIngestPreview = {
 };
 export interface KnowledgeIngestSnapshotInput { projectId: string; inboxPath: string; referencePaths: string[] }
 export interface KnowledgeIngestConfirmInput extends KnowledgeIngestBinding { entryId: string; previewId: string; expectedPreviewHash: string; confirmed: true }
-export interface KnowledgeIngestFileIdentity { dev: number; ino: number; parent: { dev: number; ino: number }; root: { dev: number; ino: number } }
+export interface KnowledgeIngestFileIdentity extends StorageIdentity { parent: StorageIdentity; root: StorageIdentity }
 export interface KnowledgeIngestStoredRun {
   run: KnowledgeIngestRun; context: KnowledgeIngestContext; inboxIdentity: KnowledgeIngestFileIdentity;
   referenceIdentities: Record<string, KnowledgeIngestFileIdentity>;

@@ -1,3 +1,4 @@
+import { storageLstat, storageFstat, storageIdentity, sameStorageIdentity } from './windows-safe-io.js';
 import fs from "node:fs/promises";
 import { EchoWorkflowResources } from "./echo-workflow-resources.js";
 import type { FileHandle } from "node:fs/promises";
@@ -95,12 +96,12 @@ export class KnowledgeInitializer {
     }
     if (!path.isAbsolute(this.sourcePath) || path.basename(this.sourcePath) !== "SKILL.md") return fail("规则来源必须是绝对路径的 SKILL.md", "SOURCE_INVALID");
     try {
-      const before = await fs.lstat(this.sourcePath);
+      const before = await storageLstat(this.sourcePath);
       if (!before.isFile() || before.size > 256 * 1024) return fail("规则来源必须是 256 KiB 以内的普通文件", "SOURCE_INVALID");
       const handle = await fs.open(this.sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        const stat = await handle.stat();
-        if (!stat.isFile() || stat.size > 256 * 1024 || stat.dev !== before.dev || stat.ino !== before.ino) return fail("规则来源在读取前发生变化", "SOURCE_INVALID");
+        const stat = await storageFstat(handle);
+        if (!stat.isFile() || stat.size > 256 * 1024 || !sameStorageIdentity(stat, before)) return fail("规则来源在读取前发生变化", "SOURCE_INVALID");
         const buffer = Buffer.alloc(256 * 1024 + 1);
         let total = 0;
         while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
@@ -113,9 +114,9 @@ export class KnowledgeInitializer {
   private async parent(input: unknown) {
     if (typeof input !== "string" || !path.isAbsolute(input) || input.includes("\0") || path.normalize(input) !== input) return fail("请选择规范化的绝对父目录", "INVALID_PARENT");
     try {
-      const stat = await fs.lstat(input);
+      const stat = await storageLstat(input);
       if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(input) !== input) return fail("父目录必须是现存普通目录，不能包含符号链接", "PARENT_FORBIDDEN");
-      return { path: input, dev: stat.dev, ino: stat.ino };
+      return { path: input, ...storageIdentity(stat) };
     } catch (error) { if (error instanceof KnowledgeInitializerError) throw error; return fail("父目录不存在或不可访问", "PARENT_UNAVAILABLE"); }
   }
   async plan(input: KnowledgeInitializerInput): Promise<KnowledgeInitializationPlan> {
@@ -123,7 +124,7 @@ export class KnowledgeInitializer {
     const name = segment(input.name);
     const parent = await this.parent(input.parentDirectory);
     const target = path.join(parent.path, name);
-    try { await fs.lstat(target); return fail("目标目录已存在，不能覆盖或合并", "TARGET_EXISTS"); }
+    try { await storageLstat(target); return fail("目标目录已存在，不能覆盖或合并", "TARGET_EXISTS"); }
     catch (error) { if (error instanceof KnowledgeInitializerError) throw error; if ((error as NodeJS.ErrnoException).code !== "ENOENT") return fail("无法检查目标目录", "TARGET_UNAVAILABLE"); }
     const source = await this.readSource();
     const templates = derive(source.content);
@@ -134,7 +135,7 @@ export class KnowledgeInitializer {
       { path: "_templates/项目更新.md", content: `${templates.frontmatter}\n\n${templates.update}\n` }
     ];
     const details = { target, directories: templates.directories, files, sourcePath: this.sourcePath, sourceHash: source.sourceHash, sourceVersion };
-    return { ...details, previewHash: hash(JSON.stringify({ ...details, parentIdentity: { dev: parent.dev, ino: parent.ino } })) };
+    return { ...details, previewHash: hash(JSON.stringify({ ...details, parentIdentity: storageIdentity(parent) })) };
   }
   protected async writeTemplate(handle: FileHandle, content: string) { await handle.writeFile(content); }
   async create(input: KnowledgeInitializerCreateInput): Promise<KnowledgeInitializationResult> {
@@ -148,14 +149,14 @@ export class KnowledgeInitializer {
       const initialParent = await this.parent(input.parentDirectory);
       if ((await this.readSource()).sourceHash !== plan.sourceHash) return fail("规则来源在创建前发生变化", "SOURCE_CHANGED");
       const currentParent = await this.parent(input.parentDirectory);
-      if (currentParent.dev !== initialParent.dev || currentParent.ino !== initialParent.ino) return fail("父目录在创建前发生变化", "PARENT_CHANGED");
+      if (!sameStorageIdentity(currentParent, initialParent)) return fail("父目录在创建前发生变化", "PARENT_CHANGED");
       await fs.mkdir(plan.target);
       partialCreatedPaths.push(plan.target);
-      const targetStat = await fs.lstat(plan.target);
+      const targetStat = await storageLstat(plan.target);
       const checkTarget = async (relative = "") => {
         const checkedParent = await this.parent(input.parentDirectory);
-        const current = await fs.lstat(plan.target);
-        if (checkedParent.dev !== initialParent.dev || checkedParent.ino !== initialParent.ino || current.dev !== targetStat.dev || current.ino !== targetStat.ino || !current.isDirectory() || current.isSymbolicLink() || await fs.realpath(path.join(plan.target, relative)) !== path.join(plan.target, relative)) return fail("创建期间目录边界发生变化", "TARGET_CHANGED");
+        const current = await storageLstat(plan.target);
+        if (!sameStorageIdentity(checkedParent, initialParent) || !sameStorageIdentity(current, targetStat) || !current.isDirectory() || current.isSymbolicLink() || await fs.realpath(path.join(plan.target, relative)) !== path.join(plan.target, relative)) return fail("创建期间目录边界发生变化", "TARGET_CHANGED");
       };
       for (const directory of plan.directories) {
         await checkTarget(path.dirname(directory) === "." ? "" : path.dirname(directory));

@@ -1,3 +1,4 @@
+import { storageLstat, sameStorageIdentity } from './windows-safe-io.js';
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -180,8 +181,8 @@ export async function writeProjectKnowledgeIngest(projectPath: string, itemId: s
   const dir = path.join(root, "content", "items");
   if (await fs.realpath(dir) !== dir) throw new Error("沉淀状态目录包含符号链接");
   const target = path.join(dir, `${itemId}.json`);
-  if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target || (await fs.lstat(target)).isSymbolicLink()) throw new Error("沉淀状态文件不可写入");
-  const before = await fs.lstat(target);
+  if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target || (await storageLstat(target)).isSymbolicLink()) throw new Error("沉淀状态文件不可写入");
+  const before = await storageLstat(target);
   if (before.nlink !== 1 || before.size > 2 * 1024 * 1024) throw new Error("沉淀状态文件类型或大小不支持");
   const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
   if (meta.id !== itemId || typeof meta.title !== "string") throw new Error("沉淀状态元数据不匹配");
@@ -189,8 +190,8 @@ export async function writeProjectKnowledgeIngest(projectPath: string, itemId: s
   if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("沉淀结果记录超过 2 MiB 上限");
   const temporary = path.join(dir, `${itemId}.${randomUUID()}.tmp`);
   await fs.writeFile(temporary, text, { encoding: "utf8", flag: "wx" });
-  const current = await fs.lstat(target);
-  if (before.dev !== current.dev || before.ino !== current.ino || before.size !== current.size || before.mtimeMs !== current.mtimeMs || await fs.realpath(dir) !== dir) throw new Error("沉淀状态写入期间变化，结果尚未记录");
+  const current = await storageLstat(target);
+  if (!sameStorageIdentity(before, current) || before.size !== current.size || before.mtimeMs !== current.mtimeMs || await fs.realpath(dir) !== dir) throw new Error("沉淀状态写入期间变化，结果尚未记录");
   await fs.rename(temporary, target);
 }
 
@@ -222,7 +223,7 @@ export async function writeProjectKnowledgeIntake(projectPath: string, itemId: s
   if (await fs.realpath(dir) !== dir) throw new Error("分流状态目录包含符号链接");
   const target = path.join(dir, `${itemId}.json`);
   if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target) throw new Error("分流状态不可写入");
-  const before = await fs.lstat(target);
+  const before = await storageLstat(target);
   if (!before.isFile() || before.nlink !== 1 || before.size > 2 * 1024 * 1024) throw new Error("分流状态文件不支持");
   const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
   if (meta.id !== itemId || typeof meta.title !== "string") throw new Error("分流状态元数据不匹配");
@@ -230,8 +231,8 @@ export async function writeProjectKnowledgeIntake(projectPath: string, itemId: s
   if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("分流记录超过 2 MiB");
   const temp = path.join(dir, `${itemId}.${randomUUID()}.tmp`);
   await fs.writeFile(temp, text, { encoding: "utf8", flag: "wx" });
-  const current = await fs.lstat(target);
-  if (before.dev !== current.dev || before.ino !== current.ino || before.size !== current.size || before.mtimeMs !== current.mtimeMs || await fs.realpath(dir) !== dir) throw new Error("分流状态写入期间变化");
+  const current = await storageLstat(target);
+  if (!sameStorageIdentity(before, current) || before.size !== current.size || before.mtimeMs !== current.mtimeMs || await fs.realpath(dir) !== dir) throw new Error("分流状态写入期间变化");
   await fs.rename(temp, target);
 }
 

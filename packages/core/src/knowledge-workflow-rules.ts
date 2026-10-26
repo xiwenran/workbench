@@ -1,3 +1,4 @@
+import { storageLstat, storageFstat, sameStorageIdentity } from './windows-safe-io.js';
 import fs from "node:fs/promises";
 import { EchoWorkflowResources, EchoWorkflowResourceError } from "./echo-workflow-resources.js";
 import { constants } from "node:fs";
@@ -62,10 +63,10 @@ export class KnowledgeWorkflowRules {
       if (await fs.realpath(target) !== target) throw new KnowledgeWorkflowRuleError("资料分流辅助来源包含符号链接", "INTAKE_RULE_PATH", 403);
       const file = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        const before = await file.stat();
+        const before = await storageFstat(file);
         if (!before.isFile() || before.nlink !== 1 || before.size > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("资料分流辅助来源类型或大小不支持", "INTAKE_RULE_INVALID", 400);
-        const bytes = await file.readFile(); const after = await file.stat(); const current = await fs.lstat(target);
-        if (bytes.length > KNOWLEDGE_RULE_MAX_BYTES || before.dev !== current.dev || before.ino !== current.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) throw new KnowledgeWorkflowRuleError("资料分流辅助来源读取期间变化", "INTAKE_RULE_CHANGED", 400);
+        const bytes = await file.readFile(); const after = await storageFstat(file); const current = await storageLstat(target);
+        if (bytes.length > KNOWLEDGE_RULE_MAX_BYTES || !sameStorageIdentity(before, current) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) throw new KnowledgeWorkflowRuleError("资料分流辅助来源读取期间变化", "INTAKE_RULE_CHANGED", 400);
         texts[name] = bytes.toString("utf8"); sources.push({ path: target, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
       } finally { await file.close(); }
     }
@@ -109,7 +110,7 @@ export class KnowledgeWorkflowRules {
       }
       const file = await fs.open(metadata.sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        const before = await file.stat();
+        const before = await storageFstat(file);
         if (!before.isFile()) throw new KnowledgeWorkflowRuleError("写作规范必须是普通文件", "RULE_FILE_INVALID", 400);
         if (before.size > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("写作规范超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
         const buffer = Buffer.alloc(KNOWLEDGE_RULE_MAX_BYTES + 1);
@@ -120,9 +121,9 @@ export class KnowledgeWorkflowRules {
           bytes += read.bytesRead;
         }
         if (bytes > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("写作规范超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
-        const after = await file.stat();
-        const current = await fs.lstat(metadata.sourcePath);
-        if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || current.dev !== after.dev || current.ino !== after.ino || !current.isFile() || await fs.realpath(metadata.sourcePath) !== resolved) {
+        const after = await storageFstat(file);
+        const current = await storageLstat(metadata.sourcePath);
+        if (!sameStorageIdentity(before, after) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || !sameStorageIdentity(current, after) || !current.isFile() || await fs.realpath(metadata.sourcePath) !== resolved) {
           throw new KnowledgeWorkflowRuleError("写作规范读取期间发生变化，请重新读取", "RULE_CHANGED", 400);
         }
         const raw = buffer.subarray(0, bytes);
@@ -160,7 +161,7 @@ export class KnowledgeWorkflowRules {
       }
       const file = await fs.open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        const stat = await file.stat();
+        const stat = await storageFstat(file);
         if (!stat.isFile()) throw new KnowledgeWorkflowRuleError("规则来源必须是普通文件", "RULE_FILE_INVALID", 400);
         if (stat.size > KNOWLEDGE_RULE_MAX_BYTES) throw new KnowledgeWorkflowRuleError("规则文件超过 256 KiB 读取上限", "RULE_TOO_LARGE", 413);
         const buffer = Buffer.alloc(KNOWLEDGE_RULE_MAX_BYTES + 1);

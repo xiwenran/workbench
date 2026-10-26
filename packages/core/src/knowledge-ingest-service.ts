@@ -1,3 +1,4 @@
+import { sameStorageIdentity, currentStorageIdentity } from './windows-safe-io.js';
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -23,7 +24,7 @@ function binding(value: Record<string, unknown>): KnowledgeIngestBinding {
   return { projectId: value.projectId, runId: value.runId };
 }
 function identity(snapshot: KnowledgeAppendTarget): KnowledgeIngestFileIdentity { return { ...snapshot.identity, parent: snapshot.parentIdentity, root: snapshot.rootIdentity }; }
-function same(a: { dev: number; ino: number }, b: { dev: number; ino: number }) { return a.dev === b.dev && a.ino === b.ino; }
+const same = sameStorageIdentity;
 function sameFile(a: KnowledgeIngestFileIdentity, b: KnowledgeIngestFileIdentity) { return same(a,b) && same(a.parent,b.parent) && same(a.root,b.root); }
 function urls(text: string): string[] { return [...text.matchAll(/https?:\/\/[^\s<>"\[\]]+/g)].map((m) => m[0].replace(/[)）。，,;；]+$/, "")); }
 
@@ -78,6 +79,7 @@ export class KnowledgeIngestService {
       !Array.isArray(record.run.entries) || !Array.isArray(record.context.references) || !record.inboxIdentity || !record.referenceIdentities ||
       record.run.inboxSha256 !== record.context.inboxSha256 || record.run.inboxPath !== record.context.inboxPath ||
       JSON.stringify(record.run.entries) !== JSON.stringify(record.context.entries)) return fail("沉淀结果记录损坏或归属不匹配", "INGEST_RECORD_INVALID", 500);
+    if (process.platform === 'win32' && [record.inboxIdentity, ...Object.values(record.referenceIdentities)].some(v => !currentStorageIdentity(v) || !currentStorageIdentity(v.parent) || !currentStorageIdentity(v.root))) return fail('Windows 沉淀身份来自旧数字记录，请重新生成沉淀预览；已有结果保留', 'WINDOWS_IDENTITY_REFRESH_REQUIRED', 409);
   }
   private async load(input: KnowledgeIngestBinding) {
     const record = await readProjectKnowledgeIngest(await this.projectPath(input.projectId), input.runId);

@@ -1,3 +1,4 @@
+import { storageLstat, storageIdentity, sameStorageIdentity, safeIOEnvironment, type StorageIdentity } from './windows-safe-io.js';
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -30,19 +31,21 @@ export function captureSuggestedName(title: string): string | undefined {
 /** 原 plan/draft 只面对已授权、逐页选定的镜像；建议不构成写入授权。 */
 export class KnowledgeCapturePlan {
   private cases = new Map<string, PlanCase>();
-  private roots = new Map<string, { dev: number; ino: number }>();
+  private roots = new Map<string, StorageIdentity>();
   private pending = 0;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private cleanupError: Error | undefined;
   constructor(private appDataDir: string, private library: KnowledgeLibrary, private sourceRoot = path.join(os.homedir(), "Echo"), private pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3.13", "/usr/local/bin/python3", "/usr/bin/python3"]) {}
   private execute(python: string, args: string[], cwd: string): Promise<string> {
-    return new Promise((resolve, reject) => execFile(python, ["-I", "-B", ...args], { cwd, timeout: 10_000, maxBuffer: 4 * 1024 * 1024, env: { PYTHONDONTWRITEBYTECODE: "1" } }, (error, stdout) => error ? reject(new Error("原捕获流程不可用，请检查 Python 3.10+、PyYAML 与来源版本")) : resolve(stdout)));
+    const bridge = "import sys,types,runpy; sys.modules['fcntl']=types.ModuleType('fcntl'); script=sys.argv.pop(1); sys.argv[0]=script; runpy.run_path(script,run_name='__main__')";
+    const command = process.platform === 'win32' && args[0] !== '-c' ? ['-c', bridge, ...args] : args;
+    return new Promise((resolve, reject) => execFile(python, ["-I", "-B", "-X", "utf8", ...command], { cwd, timeout: 10_000, maxBuffer: 4 * 1024 * 1024, env: safeIOEnvironment() }, (error, stdout) => error ? reject(new Error("原捕获流程不可用，请检查 Python 3.10+、PyYAML 与来源版本")) : resolve(stdout)));
   }
   private async sources() {
     const result = new Map<string, Buffer>();
     for (const [name, hash] of Object.entries(CURRENT_CAPTURE_SOURCES)) {
       const file = path.join(this.sourceRoot, name);
-      const stat = await fs.lstat(file);
+      const stat = await storageLstat(file);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || await fs.realpath(file) !== file || stat.size > 1024 * 1024) throw new Error("捕获来源路径不安全");
       const bytes = await fs.readFile(file);
       if (sha(bytes) !== hash) throw new Error("捕获来源版本已变化，请重新核对原流程");
@@ -54,8 +57,8 @@ export class KnowledgeCapturePlan {
   private async removeRoot(root: string) {
     const expected = this.roots.get(root);
     if (!expected || path.dirname(root) !== this.appDataDir || !path.basename(root).startsWith("capture-plan-") || await fs.realpath(root) !== root) throw new Error("捕获临时目录归属无法核验，未清理");
-    const current = await fs.lstat(root);
-    if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== expected.dev || current.ino !== expected.ino) throw new Error("捕获临时目录已变化，未清理");
+    const current = await storageLstat(root);
+    if (!current.isDirectory() || current.isSymbolicLink() || !sameStorageIdentity(current, expected)) throw new Error("捕获临时目录已变化，未清理");
     await fs.rm(root, { recursive: true }); this.roots.delete(root);
   }
   async release(planId: string) {
@@ -92,7 +95,7 @@ export class KnowledgeCapturePlan {
     }
     if (!python) throw new Error("原捕获流程需要 Python 3.10+ 与 PyYAML，当前依赖不可用");
     const root = await fs.mkdtemp(path.join(this.appDataDir, "capture-plan-"));
-    const identity = await fs.stat(root); this.roots.set(root, { dev: identity.dev, ino: identity.ino });
+    const identity = await storageLstat(root); this.roots.set(root, storageIdentity(identity));
     try {
     const files = new Map<string, string>();
     const write = async (name: string, content: string | Buffer) => { const file = path.join(root, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, content, { flag: "wx", mode: 0o600 }); files.set(name, sha(content)); };

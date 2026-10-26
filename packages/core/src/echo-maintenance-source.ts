@@ -1,3 +1,4 @@
+import { storageLstat, storageFstat, sameStorageIdentity } from './windows-safe-io.js';
 import fs from 'node:fs/promises';
 import { auditCaptureTypes, type CaptureTypeAudit, type CaptureTypeDependencies } from './echo-capture-type-maintenance.js';
 import path from 'node:path';
@@ -45,7 +46,7 @@ export class EchoMaintenanceSource {
     await this.safeStore(); const target = path.join(this.directory, name);
     try {
       const handle = await fs.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-      try { const stat = await handle.stat(); if (!stat.isFile() || stat.size > 8 * 1024 * 1024) return fail('来源维护记录损坏', 'MAINTENANCE_STORAGE_INVALID', 500); return JSON.parse(await handle.readFile('utf8')) as unknown; }
+      try { const stat = await storageFstat(handle); if (!stat.isFile() || stat.size > 8 * 1024 * 1024) return fail('来源维护记录损坏', 'MAINTENANCE_STORAGE_INVALID', 500); return JSON.parse(await handle.readFile('utf8')) as unknown; }
       finally { await handle.close(); }
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
   }
@@ -57,9 +58,9 @@ export class EchoMaintenanceSource {
     if (await fs.realpath(root) !== root || await fs.realpath(path.join(root, relative)) !== path.join(root, relative)) return fail('来源维护路径包含链接或已变化', 'MAINTENANCE_PATH_INVALID', 403);
     const file = path.join(root, relative); const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
-      const before = await handle.stat(); if (!before.isFile() || before.size > 1024 * 1024) return fail('来源文件须为 1 MiB 以内的普通文件', 'MAINTENANCE_SOURCE_INVALID', 403);
-      const bytes = await handle.readFile(); const after = await handle.stat(); const live = await fs.lstat(file);
-      if (bytes.length !== before.size || before.dev !== after.dev || before.ino !== after.ino || after.dev !== live.dev || after.ino !== live.ino || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) return fail('来源读取期间变化，请重新预览', 'MAINTENANCE_SOURCE_CHANGED', 409);
+      const before = await storageFstat(handle); if (!before.isFile() || before.size > 1024 * 1024) return fail('来源文件须为 1 MiB 以内的普通文件', 'MAINTENANCE_SOURCE_INVALID', 403);
+      const bytes = await handle.readFile(); const after = await storageFstat(handle); const live = await storageLstat(file);
+      if (bytes.length !== before.size || !sameStorageIdentity(before, after) || !sameStorageIdentity(after, live) || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(file) !== file) return fail('来源读取期间变化，请重新预览', 'MAINTENANCE_SOURCE_CHANGED', 409);
       let content: string; try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return fail('来源文件必须是 UTF-8', 'MAINTENANCE_SOURCE_INVALID'); }
       return { content, sha256: hash(bytes) };
     } finally { await handle.close(); }
