@@ -48,14 +48,15 @@ export async function createShare(app, output, platform = process.platform) {
   await fs.mkdir(output, { recursive: false });
   const file = `工作台-${info.version}-${info.commit}-${info.codexTarget}.zip`;
   const guide = `工作台 v${info.version} (${info.commit})\n适用平台：${info.codexTarget}\n\n1. 解压 ZIP，将工作台${platform === 'darwin' ? '.app 拖到「应用程序」后打开。' : '文件夹保存到固定位置，双击 Tuyan.exe。'}\n2. 使用自己的账号连接 AI，分享包不含制作者的账号、连接配置或个人项目。\n3. 打开「设置 → 内容雷达」，选择独立空文件夹或已有采集环境。\n4. 首次安装至少需要 12 GiB，可使用兼容磁盘（Mac 为 APFS／Mac OS 扩展）。阅读并确认 Android SDK 许可后点击安装，保持网络连接。\n5. 环境就绪后启动设备，从官方渠道取得 APK，在页面选择对应平台安装；首次引导在虚拟手机窗口处理。签名不匹配时会拒绝安装。\n6. 回到「内容雷达」收集账号、手动检查和查看作品材料。自动定时与自动模型分析尚未接通。\n\nWindows x64 已预留路径、设备锁和进程管理适配，完整原生运行仍需 Windows 实机验收；虚拟化和 Windows Hypervisor Platform 需要使用者自行在系统中启用。Mac 需与芯片架构匹配。Mac 临时签名包未经过 Apple 公证，系统首次打开可能提示确认；本工具不会自动绕过系统保护。\n`;
-  const zip = path.join(output, file); await archiveDirectory(app, zip, { '使用说明.txt': guide });
+  const finalGuide = guide + (platform === 'darwin' ? '\nMac 首次打开：先将应用复制到「应用程序」并尝试打开。若提示无法验证开发者，确认来自可信分享方后，进入「系统设置 → 隐私与安全性」，找到该应用，点「仍要打开」，再点「打开」；系统可能要求登录密码。无需创建或导入证书，不要关闭系统安全保护。受管理电脑可能不提供此选项。若提示恶意软件或文件损坏，请联系分享方核对文件，不强行放行。官方说明：https://support.apple.com/en-us/102445\n本地签名与系统凭据授权不同，更新后仍可能出现钥匙串确认。\n' : '');
+  const zip = path.join(output, file); await archiveDirectory(app, zip, { '使用说明.txt': finalGuide });
   const hash = createHash('sha256'); for await (const bytes of createReadStream(zip)) hash.update(bytes);
   const sha256 = hash.digest('hex');
   const receipt = { version: info.version, commit: info.commit, target: info.codexTarget, zip: file, sha256,
     includesPersonalData: false, includesAndroidRuntime: false, windowsRuntimeValidation: 'pending-real-machine', createdAt: new Date().toISOString() };
   await fs.writeFile(path.join(output, 'manifest.json'), JSON.stringify(receipt, null, 2));
   await fs.writeFile(path.join(output, 'SHA256SUMS.txt'), `${sha256}  ${file}\n`);
-  await fs.writeFile(path.join(output, '使用说明.txt'), `${guide}\n校验：SHA-256 ${sha256}\n`);
+  await fs.writeFile(path.join(output, '使用说明.txt'), `${finalGuide}\n校验：SHA-256 ${sha256}\n`);
   return receipt;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

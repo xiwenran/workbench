@@ -35,7 +35,7 @@ test("macOS 无证书时允许个人临时签名，指定证书时仍校验身�
   assert.equal(parseDesignatedRequirement('designated => identifier "com.example.app" and anchor apple\n'), 'identifier "com.example.app" and anchor apple');
 });
 
-test('候选包独立身份，正式包须显式通道并固定签名，构建通道失配拒绝', () => {
+test('候选包独立身份，正式包须显式通道；允许个人签名但不吞掉无效证书', () => {
   assert.equal(packageChannelOptions([], { channel: 'candidate' }).name, '工作台候选');
   assert.equal(packageChannelOptions([], { channel: 'candidate' }).appId, 'com.xili.contentworkbench.candidate');
   assert.equal(packageChannelOptions(['--channel=production'], { channel: 'production' }).appId, 'com.xili.contentworkbench');
@@ -43,7 +43,13 @@ test('候选包独立身份，正式包须显式通道并固定签名，构建�
   assert.throws(() => packageChannelOptions(['--channel=production'], { channel: 'candidate' }), /通道不一致/);
   assert.throws(() => packageChannelOptions([], {}), /通道不一致/);
   assert.equal(signingIdentityForChannel('candidate', undefined), '');
-  for (const value of [undefined, '', '-']) assert.throws(() => signingIdentityForChannel('production', value), /固定代码签名身份/);
+  for (const channel of ['candidate', 'production']) {
+    for (const value of [undefined, '']) assert.equal(signingIdentityForChannel(channel, value), '');
+    for (const value of ['-', ' ', 'invalid']) assert.throws(() => signingIdentityForChannel(channel, value), /固定代码签名身份/);
+    assert.equal(macSigningOptions(path.resolve('.tmp/工作台.app'), signingIdentityForChannel(channel)).identity, '-');
+    assert.equal(macSigningOptions(path.resolve('.tmp/工作台.app'), signingIdentityForChannel(channel)).strictVerify, true);
+  }
+  assert.throws(() => signingIdentityForChannel('unknown'), /未知打包通道/);
   assert.equal(signingIdentityForChannel('production', 'a'.repeat(40)), 'a'.repeat(40));
 });
 

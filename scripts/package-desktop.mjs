@@ -25,8 +25,8 @@ export function packageChannelOptions(argv, buildInfo) {
 }
 
 export function signingIdentityForChannel(channel, value) {
-  if (channel === 'production') return requiredMacSigningIdentity(value);
-  if (channel !== 'candidate') throw new Error('未知打包通道');
+  if (!['candidate', 'production'].includes(channel)) throw new Error('未知打包通道');
+  // Personal sharing may use complete ad-hoc signing; an explicitly supplied identity must still validate.
   return value ? requiredMacSigningIdentity(value) : '';
 }
 
