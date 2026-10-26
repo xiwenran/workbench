@@ -18,6 +18,16 @@ async function digest(file) {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 }
+export function validateCodexArchiveListing(namesText, verboseText, files) {
+  const names = namesText.trim().split(/\r?\n/);
+  const verbose = verboseText.trim().split(/\r?\n/);
+  if (verbose.some(line => !/^[d-]/.test(line))) throw new Error("Codex 归档含链接或特殊文件，停止解压。");
+  for (const name of names) {
+    if (name.includes("\\") || name.startsWith("/") || name.split("/").includes("..") ||
+      (!name.endsWith("/") && !(name in files))) throw new Error(`Codex 归档成员未在清单内：${name}`);
+  }
+  return names;
+}
 export async function verifyCodexResources(directory, target) {
   const realDirectory = await fs.realpath(directory);
   for (const [relative, expected] of Object.entries(target.files)) {
@@ -52,13 +62,8 @@ export async function prepareCodexRuntime(platform = process.platform, arch = pr
     console.log(`官方 Codex ${manifest.version} 已校验并复用：${key}`);
     return destination;
   }
-  const names = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).trim().split("\n");
-  const verbose = execFileSync("tar", ["-tvzf", archive], { encoding: "utf8" }).trim().split("\n");
-  if (verbose.some((line) => !/^[d-]/.test(line))) throw new Error("Codex 归档含链接或特殊文件，停止解压。");
-  for (const name of names) {
-    if (name.includes("\\") || name.startsWith("/") || name.split("/").includes("..") ||
-      (!name.endsWith("/") && !(name in target.files))) throw new Error(`Codex 归档成员未在清单内：${name}`);
-  }
+  validateCodexArchiveListing(execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }),
+    execFileSync("tar", ["-tvzf", archive], { encoding: "utf8" }), target.files);
   const staging = await fs.mkdtemp(path.join(cache, `${key}-`));
   execFileSync("tar", ["-xzf", archive, "-C", staging]);
   await verifyCodexResources(staging, target);
