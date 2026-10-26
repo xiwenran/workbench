@@ -1,5 +1,6 @@
 import { feedbackPublicationTrend } from '@core/operations-feedback-dashboard.js';
 import type { buildFeedbackAnalytics, FeedbackAnalyticsRow } from '@core/operations-feedback-analytics.js';
+import { FeedbackPerformanceCharts } from './FeedbackPerformanceCharts.js';
 
 type Analysis = ReturnType<typeof buildFeedbackAnalytics>;
 const labels = { xhs: '小红书', douyin: '抖音', x: 'X' };
@@ -30,6 +31,7 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
           {keys.map(key => <div key={key} className="feedback-dashboard__stat"><span>{metricLabel(key, group.platform)}</span><strong>{format(group.metrics[key].value, group.metrics[key].exact)}</strong><small>{group.metrics[key].known}／{group.publicationCount} 篇有数据</small></div>)}
         </div>
         <div className="feedback-dashboard__charts">
+          <FeedbackPerformanceCharts rows={rows} accounts={analysis.groups.accounts.filter(account=>account.platform===group.platform)} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
           <section className="feedback-dashboard__chart" aria-label="发布数量趋势">
             <div className="feedback-dashboard__heading"><h4>发布数量</h4><span>{trend.stepDays === 1 ? '按日' : `每 ${trend.stepDays} 天汇总`} · 北京时间</span></div>
             <p className="research-muted">已登记作品的发布节奏，空白日期表示没有已登记作品。</p>

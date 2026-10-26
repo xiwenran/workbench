@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feedbackDateRange, feedbackPublicationTrend } from './operations-feedback-dashboard.js';
+import { feedbackDateRange, feedbackPublicationTrend, feedbackPerformanceTrend, feedbackScatter } from './operations-feedback-dashboard.js';
+import type { FeedbackAnalyticsRow } from './operations-feedback-analytics.js';
 import { buildFeedbackAnalytics } from './operations-feedback-analytics.js';
 import type { FeedbackView } from './operations-feedback.js';
 
@@ -29,4 +30,19 @@ test('长日期范围自动聚合，避免产生无界数量的图形节点', ()
   assert.ok(result.points.length <= 60);
   assert.ok(result.stepDays > 1);
   assert.equal(result.points.reduce((sum, point) => sum + point.count, 0), 1);
+});
+
+test('表现趋势固定样本，跨日缺失断开，不沿用旧值也不把累计伪装成新增', () => {
+  const m=(value:number|null,exact=true)=>({value,exact,status:value===null?'not_provided':'available',raw:null});
+  const snap=(observedAt:string,value:number|null,exact=true)=>({observedAt,metrics:{views:m(value,exact)}});
+  const rows=[{publication:{id:'a'},historySeries:[snap('2026-10-20T01:00:00Z',10),snap('2026-10-20T03:00:00Z',12),snap('2026-10-21T01:00:00Z',20),snap('2026-10-23T01:00:00Z',30,false)]},{publication:{id:'b'},historySeries:[snap('2026-10-20T02:00:00Z',5),snap('2026-10-23T02:00:00Z',8)]}] as unknown as FeedbackAnalyticsRow[];
+  const series=feedbackPerformanceTrend(rows,'views','day');
+  assert.deepEqual(series.map(p=>p.value),[17,null,38]);
+  assert.equal(series[1]!.known,1);
+  assert.equal(series[2]!.gapBefore,true);
+  assert.equal(series[2]!.exact,false);
+  assert.equal(feedbackPerformanceTrend(rows,'views','week')[0]!.value,38);
+  assert.equal(feedbackPerformanceTrend(rows,'views','week')[0]!.date,'2026-10-19');
+  const scatterRows=[{publication:{id:'a',title:'零值'},account:{name:'甲'},current:{metrics:{views:m(0),saves:m(0)}}},{publication:{id:'b',title:'缺失'},account:{name:'甲'},current:{metrics:{views:m(9),saves:m(null)}}}] as unknown as FeedbackAnalyticsRow[];
+  assert.deepEqual(feedbackScatter(scatterRows,'saves').map(p=>[p.id,p.x,p.y]),[['a',0,0]]);
 });

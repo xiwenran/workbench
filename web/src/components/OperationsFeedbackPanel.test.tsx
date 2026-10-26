@@ -250,6 +250,9 @@ test('看板按平台展示图表，账号筛选同步概况、排名与作品�
     assert.match(dashboard.textContent!,/AI抖音案例/);
     assert.ok(dashboard.querySelector('[aria-label="发布数量趋势"]'));
     assert.ok(dashboard.querySelector('[aria-label="选题对比"]'));
+    assert.ok(dashboard.querySelector('[aria-label="账号对比"]'));
+    assert.match(dashboard.querySelector('[aria-label="表现趋势"]')!.textContent!,/历史数据不足/);
+    assert.ok(dashboard.querySelector('[aria-label="内容表现散点图"]'));
   } finally { await act(async()=>ui.root.unmount()); }
 });
 
