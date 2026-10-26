@@ -31,8 +31,28 @@ test('平台历史路由保持本机授权，按项目账号过滤，拒绝混�
   assert.equal((await post('/platform-trend',{...input,url:'https://other.example'})).status,400);
   assert.equal((await post('/platform-trend',input,'other')).status,400);
   assert.equal((await post('/platform-trend',input)).status,200);
-  assert.deepEqual(inputs,[{platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25',accountName:'甲'}]);
-  foreign=true;const bad=await post('/platform-trend',input);assert.equal(bad.status,400);assert.match((await bad.json()).error,/范围之外/);
+  assert.deepEqual(inputs,[{platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25'}]);
+  foreign=true;const bad=await post('/platform-trend',input);assert.equal(bad.status,400);assert.match((await bad.json()).error,/账号/);
+  assert.equal((await service.view('owned')).snapshotCount,0);
+});
+
+test('项目账号子集用平台ID解析真实名称后查询，别名不传上游，缺失指标不补零',async()=>{
+  const calls:string[]=[];
+  const names=[{id:'a',name:'平台甲'},{id:'b',name:'平台乙'},{id:'c',name:'项目外账号'}];
+  let ambiguous=false;
+  const {post,service}=await fixture({fetchContents:async()=>{throw Error('unused');},fetchIncrements:async input=>{
+    calls.push(input.accountName??'全部');const selected=names.filter(a=>a.name===input.accountName);
+    return {startDate:input.startDate,endDate:input.endDate,observedAt:'2026-10-26T00:00:00Z',accounts:input.accountName?(ambiguous?names:selected):names,points:[{date:'2026-10-19',views:input.accountName==='平台甲'?10:input.accountName==='平台乙'?20:999,likes:input.accountName==='平台甲'?0:null,saves:0,comments:0,followers:0,publications:0}]};
+  }});
+  const a=await service.addAccount('owned',{platform:'xhs',platformAccountId:'a',name:'本地别名甲'});
+  await service.addAccount('owned',{platform:'xhs',platformAccountId:'b',name:'本地别名乙'});
+  const input={platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25'};
+  const single=await post('/platform-trend',{...input,accountId:a.id});assert.equal(single.status,200);assert.equal((await single.json()).points[0].views,10);
+  assert.deepEqual(calls,['全部','平台甲']);calls.length=0;
+  const all=await post('/platform-trend',input);assert.equal(all.status,200);const result=await all.json();
+  assert.deepEqual(result.accounts.map((a:any)=>a.id),['a','b']);assert.equal(result.points[0].views,30);assert.equal(result.points[0].likes,null);assert.equal(result.points[0].saves,0);
+  assert.deepEqual(calls,['全部','平台甲','平台乙']);ambiguous=true;
+  const rejected=await post('/platform-trend',input);assert.equal(rejected.status,400);assert.match((await rejected.json()).error,/归属|范围|同名/);
   assert.equal((await service.view('owned')).snapshotCount,0);
 });
 

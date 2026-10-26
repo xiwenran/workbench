@@ -360,12 +360,40 @@ export class OperationsFeedbackService {
     const view=await this.view(project);
     const accounts=view.accounts.filter(a=>a.platform===input.platform&&(!input.accountId||a.id===input.accountId));
     if(!accounts.length)throw new Error('所选平台或账号不属于当前项目');
-    if(!this.options.yixiaoer?.fetchIncrements)throw new Error('当前服务尚未接入平台历史，请更新工作台');
-    const result=await this.options.yixiaoer.fetchIncrements({platform:input.platform,startDate:input.startDate,endDate:input.endDate,...(input.accountId?{accountName:accounts[0]!.name}:{})});
-    const allowed=new Set(accounts.map(a=>a.platformAccountId));
-    if(result.accounts.some(a=>!allowed.has(a.id)))throw new Error('平台返回了所选范围之外的账号，无法将汇总趋势归给当前选择；请选择具体账号');
-    if(result.accounts.length===0&&result.points.length>0)throw new Error('平台趋势缺少账号归属，暂不展示');
-    return result;
+    const source=this.options.yixiaoer;
+    if(!source?.fetchIncrements)throw new Error('当前服务尚未接入平台历史，请更新工作台');
+    const query={platform:input.platform,startDate:input.startDate,endDate:input.endDate};
+    // Resolve current platform names by stable ID; local names are only display aliases.
+    const overview=await source.fetchIncrements(query);
+    const byId=new Map(overview.accounts.map(a=>[a.id,a]));
+    if(byId.size!==overview.accounts.length)throw new Error('平台返回了重复账号，无法确认统计范围');
+    const selected=accounts.map(account=>{
+      const remote=byId.get(account.platformAccountId);
+      if(!remote)throw new Error('平台未返回所选账号，请检查账号标识、平台状态或日期范围');
+      return remote;
+    });
+    if(selected.length===overview.accounts.length)return overview;
+    const results:PlatformTrend[]=[];
+    // The upstream endpoint only accepts a name search. Check each result's ID
+    // before summing a project subset; never subtract unrelated account totals.
+    for(let offset=0;offset<selected.length;offset+=3){
+      const batch=await Promise.all(selected.slice(offset,offset+3).map(async account=>{
+        const result=await source.fetchIncrements!({...query,accountName:account.name});
+        if(result.accounts.length!==1||result.accounts[0]!.id!==account.id)throw new Error('平台名称查询存在同名或范围不符，无法确认账号归属');
+        return result;
+      }));
+      results.push(...batch);
+    }
+    const dates=[...new Set(results.flatMap(r=>r.points.map(p=>p.date)))].sort();
+    const series=results.map(r=>new Map(r.points.map(p=>[p.date,p])));
+    const points=dates.map(date=>{
+      const sum=(key:Exclude<keyof PlatformTrend['points'][number],'date'>)=>{
+        const values=series.map(s=>s.get(date)?.[key]);
+        return values.some(v=>v===null||v===undefined)?null:(values as number[]).reduce((a,b)=>a+b,0);
+      };
+      return {date,views:sum('views'),likes:sum('likes'),saves:sum('saves'),comments:sum('comments'),followers:sum('followers'),publications:sum('publications')};
+    });
+    return {startDate:input.startDate,endDate:input.endDate,observedAt:new Date().toISOString(),accounts:selected,points};
   }
 }
 export type FeedbackView = Awaited<ReturnType<OperationsFeedbackService['view']>>;
