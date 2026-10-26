@@ -102,7 +102,8 @@ const invoke = (id, event) => new Promise(resolve => {
   child.stdin.end(JSON.stringify({ session_id: sid, cwd, transcript_path: transcript, ...event }));
 });
 const rejected = await invoke('cross-project', { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Add File: ${path.join(work, 'outside.txt').replaceAll('\\', '/')}\n+test\n*** End Patch\n` } });
-assert.equal(rejected.code, 2, JSON.stringify(rejected));
+// Codex uses a successful transport exit plus an explicit block decision.
+assert.equal(rejected.code, 0, JSON.stringify(rejected));
 assert.equal(JSON.parse(rejected.stdout).decision, 'block');
 const correction = await invoke('correction', { hook_event_name: 'UserPromptSubmit', prompt: '普通检查' });
 assert.equal(correction.code, 0, JSON.stringify(correction));

@@ -72,6 +72,10 @@ jobs:
           $zips = @(Get-ChildItem dist/electron -Recurse -Filter '*.zip')
           if ($zips.Count -ne 1) { throw 'Windows ZIP 归属不明确' }
           $zips | ForEach-Object { $h = Get-FileHash -Algorithm SHA256 $_.FullName; $h.Hash.ToLower() + '  ' + $_.Name } | Out-File .tmp/windows-acceptance/SHA256SUMS.txt -Encoding utf8
+      - name: 启动打包后的正式工作台
+        run: |
+          node scripts/windows-acceptance.app-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw '打包工作台原生启动验收失败' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,3 +86,5 @@ jobs:
             dist/electron/**/*.zip
             .tmp/windows-acceptance/receipt.json
             .tmp/windows-acceptance/SHA256SUMS.txt
+            .tmp/windows-acceptance/app-smoke.json
+            .tmp/windows-acceptance/app-smoke.log
