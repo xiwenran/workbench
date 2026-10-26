@@ -548,6 +548,11 @@ export async function startLocalService(options: LocalServiceOptions) {
     origin: `http://127.0.0.1:${address.port}`,
     port: address.port,
     sessionToken: authorization.sessionToken,
+    // 此入口仅交给 Electron parentPort，不挂载到网页 HTTP 路由。
+    async configureComputerUse(connection: ComputerUseMcpConnection | null) {
+      if (!options.managedCodex || !runtimeAvailable || !client) throw new Error("内置引擎尚未就绪");
+      await configureComputerUse(conversationClient ?? client, options.managedCodex.codexHome, options.managedCodex.resourceRoot, connection);
+    },
     browserEntryUrl(): string {
       if (options.managedCodex) throw new Error("桌面会话由宿主管理");
       browserLaunch = { code: randomBytes(32).toString("hex"), expiresAt: Date.now() + 30000 };
