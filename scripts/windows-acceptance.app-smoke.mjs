@@ -26,6 +26,28 @@ async function packagedExecutable() {
   return found[0];
 }
 
+async function assertComputerUseConfigured() {
+  assert.ok(process.env.APPDATA && path.isAbsolute(process.env.APPDATA), 'Windows APPDATA 目录缺失');
+  // Production DesktopProfile uses app.getPath('appData')/content-workbench.
+  // Read only the runner's generated config; never read or print auth files.
+  const config = path.join(process.env.APPDATA, 'content-workbench/codex/config.toml');
+  const info = await fs.lstat(config);
+  assert.ok(info.isFile() && !info.isSymbolicLink() && info.size <= 2_000_000, '工作台电脑操作配置文件无效');
+  let selected = false, sections = 0;
+  const values = [];
+  for (const line of (await fs.readFile(config, 'utf8')).split(/\r?\n/)) {
+    const section = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);
+    if (section) {
+      selected = section[1].trim() === 'mcp_servers.workbench_computer_use';
+      if (selected) sections++;
+    } else if (selected) values.push(line);
+  }
+  assert.equal(sections, 1, '工作台电脑操作未登记到生产配置');
+  const enabled = values.map(line => line.match(/^\s*enabled\s*=\s*(true|false)\s*(?:#.*)?$/)).filter(Boolean);
+  assert.ok(enabled.length === 1 && enabled[0][1] === 'true', '工作台电脑操作未在生产配置启用');
+  assert.equal(values.filter(line => /^\s*enabled_tools\s*=\s*\[/.test(line)).length, 1, '工作台电脑操作可调用工具清单缺失');
+}
+
 const executable = await packagedExecutable();
 const receipt = { executable: path.relative(process.cwd(), executable), startedAt: new Date().toISOString(), pid: undefined, health: undefined, cleanup: undefined, exit: undefined, error: undefined };
 let log = '', exited = false, launchError, shuttingDown = false, unexpectedExit = false;
@@ -98,6 +120,8 @@ try {
   assert.equal(health.service, 'content-workbench');
   assert.equal(health.status, 'ok');
   if (launchError || exited) throw launchError ?? new Error('工作台在健康检查期间退出');
+  await assertComputerUseConfigured();
+  receipt.computerUseConfigured = true;
   receipt.health = health;
   receipt.origin = origin;
 } catch (error) {

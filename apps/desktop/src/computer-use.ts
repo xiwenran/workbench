@@ -100,7 +100,8 @@ export class DesktopComputerUse {
         this.#queue = work.catch(() => {});
       };
       void host.waitForExit(connection.generation).then(() => exited(false), () => exited(true));
-    } catch {
+    } catch (error) {
+      if (this.options.platform === "win32") console.error("Windows 电脑操作准备失败：", error instanceof Error ? error.message : "未取得错误详情");
       try { await this.#stop(); } catch { /* 驱动停止与连接撤销都已尝试，错误状态保留。 */ }
       this.#error = "电脑操作未能连接，请暂停后恢复；仍失败时请检查安装包与系统权限。";
     }
