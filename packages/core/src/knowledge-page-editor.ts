@@ -6,6 +6,7 @@ import { KnowledgeLibrary, type KnowledgeConnection, type KnowledgeAppendTarget 
 import { KnowledgeReaderStore } from './knowledge-reader-store.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
 import { reserveKnowledgeTargets, type KnowledgeTargetLease } from './knowledge-target-lock.js';
+import { windowsSafeIO } from './windows-safe-io.js';
 
 const hash = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
 /** 与原 capture 按行解析相同：围栏示例不作为真实区域。 */
@@ -140,12 +141,17 @@ export class KnowledgePageEditor {
       const record = path.join(this.directory, preview.previewId + '.json');
       const details = { id: preview.previewId, path: original.path, documentId: binding.documentId, libraryId: binding.libraryId, before: hash(original.bytes), after: preview.sha256 };
       await fs.writeFile(record, JSON.stringify({ ...details, status: 'prepared' }), { flag: 'wx', mode: 0o600 });
+      if (process.platform === 'win32') {
+        await this.library.assertConnection(connection); attempted = true;
+        await windowsSafeIO(this.python!, { operation: 'replace', root: connection.root, rootIdentity: [original.rootIdentity.dev, original.rootIdentity.ino], parent: original.parent, parentIdentity: [original.parentIdentity.dev, original.parentIdentity.ino], name: path.basename(original.target), identity: [original.identity.dev, original.identity.ino], before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
+      } else {
       const parent = await fs.open(original.parent, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       try {
         const info = await parent.stat(); if (info.dev !== original.parentIdentity.dev || info.ino !== original.parentIdentity.ino) throw new KnowledgeSaveError('原文目录已变，请重新预览', 'EDITOR_SOURCE_CHANGED', 409);
         await this.library.assertConnection(connection); attempted = true;
         await this.write(parent.fd, { name: path.basename(original.path), parent: [info.dev, info.ino], identity: [original.identity.dev, original.identity.ino], before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
       } finally { await parent.close(); }
+      }
       const saved = await this.library.snapshotAppendTarget(original.path, connection);
       if (hash(saved.bytes) !== preview.sha256) throw new KnowledgeSaveError('写后核对未完成，请检查原文及恢复副本', 'EDITOR_READBACK_FAILED', 500, [], original.path, 'update_unverified');
       const receipt = path.join(this.directory, `${preview.previewId}.${randomUUID()}.tmp`);

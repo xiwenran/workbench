@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { CURRENT_CAPTURE_SOURCES, captureSectionAnchors } from "./knowledge-current-capture.js";
 import { KnowledgeLibrary, KnowledgeLibraryError, type KnowledgeConnection, type KnowledgeAppendTarget } from "./knowledge-library.js";
+import { safeIOEnvironment } from './windows-safe-io.js';
 
 export interface KnowledgeCurrentReadInput { path: string; zone?: string; section?: string; roadmap?: true }
 export interface KnowledgeCurrentReadResult {
@@ -34,7 +35,7 @@ export class KnowledgeCurrentReader {
 
   private execute(python: string, args: string[], cwd: string, maxBuffer = 4 * 1024 * 1024): Promise<{ exit: number; stdout: string }> {
     return new Promise((resolve, reject) => {
-      execFile(python, ["-I", "-B", ...args], { cwd, timeout: 10_000, maxBuffer, env: { PYTHONDONTWRITEBYTECODE: "1" } }, (error, stdout) => {
+      execFile(python, ["-I", "-B", "-X", "utf8", ...args], { cwd, timeout: 10_000, maxBuffer, env: safeIOEnvironment() }, (error, stdout) => {
         if (error && (error.killed || typeof error.code !== "number")) return reject(new KnowledgeLibraryError("当前信息读取启动、超时或输出上限检查未通过", "CURRENT_EXECUTION_FAILED"));
         resolve({ exit: error ? Number(error.code) : 0, stdout });
       });
@@ -119,13 +120,17 @@ export class KnowledgeCurrentReader {
       const mirrorFile = path.join(root, "page.md"); await fs.writeFile(mirrorFile, originalBytes, { flag: "wx", mode: 0o600 });
       let python: string | undefined;
       for (const candidate of this.pythonCandidates) {
-        try { const result = await this.execute(candidate, ["-c", "import sys,yaml,fcntl; assert sys.version_info >= (3,10); print('current-ready')"], root, 4096); if (result.exit === 0 && result.stdout.trim() === "current-ready") { python = candidate; break; } }
+        try { const result = await this.execute(candidate, ["-c", process.platform === 'win32' ? "import sys,yaml; assert sys.version_info >= (3,10); print('current-ready')" : "import sys,yaml,fcntl; assert sys.version_info >= (3,10); print('current-ready')"], root, 4096); if (result.exit === 0 && result.stdout.trim() === "current-ready") { python = candidate; break; } }
         catch (error) { if (!(error instanceof KnowledgeLibraryError) || error.code !== "CURRENT_EXECUTION_FAILED") throw error; }
       }
       if (!python) return fail("读取当前信息需要本机 Python 3.10+、PyYAML 和文件协作锁支持", "CURRENT_DEPENDENCY_UNAVAILABLE");
       await this.sources(this.sourceRoot); await this.sources(root); await unchanged();
       const args = selector.type === "roadmap" ? ["--roadmap"] : [`--${selector.type}`, selector.value];
-      const result = await this.execute(python, [path.join(root, "scripts/obsidian_capture/capture.py"), "read-current", "--file", mirrorFile, ...args], root);
+      const script = path.join(root, 'scripts/obsidian_capture/capture.py');
+      // read-current never invokes the frozen POSIX writer. The empty import
+      // module lets the unchanged reader load; any unexpected flock use fails.
+      const readBridge = "import sys,types,runpy; sys.modules['fcntl']=types.ModuleType('fcntl'); script=sys.argv.pop(1); sys.argv[0]=script; runpy.run_path(script,run_name='__main__')";
+      const result = await this.execute(python, [...(process.platform === 'win32' ? ['-c', readBridge, script] : [script]), "read-current", "--file", mirrorFile, ...args], root);
       await this.sources(this.sourceRoot); await unchanged();
       let parsed: KnowledgeCurrentReadResult;
       try { parsed = JSON.parse(result.stdout) as KnowledgeCurrentReadResult; } catch { return fail("当前信息读取结果无法核对", "CURRENT_RESULT_INVALID"); }

@@ -7,6 +7,7 @@ import MarkdownIt from "markdown-it";
 import { KnowledgeLibrary, type KnowledgeAppendTarget, type KnowledgeConnection, type KnowledgeCreateTarget, KNOWLEDGE_LIMITS } from "./knowledge-library.js";
 import { KnowledgeWorkflowRules } from "./knowledge-workflow-rules.js";
 import { reserveKnowledgeTargets } from "./knowledge-target-lock.js";
+import { windowsSafeIO, safeIOEnvironment } from './windows-safe-io.js';
 
 export const maintenanceHash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 export const MAINTENANCE_TTL = 10 * 60_000;
@@ -82,10 +83,18 @@ export async function maintenanceJournal(value: MaintenanceJournal) {
   value.result.journalPath = value.path;
   await fs.writeFile(value.path, JSON.stringify(value.result, null, 2), { mode: 0o600 });
 }
-/** 仅给维护业务使用：用冻结原文件 FD 更新，不改变目录映射，不承诺文件级原子写。 */
+/** 维护专用：macOS 更新冻结文件 FD；Windows 以持锁校验和原子替换提交。 */
 export async function maintenanceReplace(library: KnowledgeLibrary, connection: KnowledgeConnection, original: KnowledgeAppendTarget, bytes: Buffer, guard: () => Promise<void>, started: () => void) {
   if (bytes.length > KNOWLEDGE_LIMITS.fileBytes) return maintenanceFail("更新后页面超过 1 MiB", "MAINTENANCE_TOO_LARGE");
   await guard(); await maintenanceUnchanged(library, connection, [original]);
+  if (process.platform === 'win32') {
+    if (!library.storagePython) return maintenanceFail('安全更新运行资源不可用', 'MAINTENANCE_WRITE_UNAVAILABLE', 500);
+    await guard(); started();
+    await windowsSafeIO(library.storagePython, { operation: 'replace', root: connection.root, rootIdentity: [original.rootIdentity.dev, original.rootIdentity.ino], parent: original.parent, parentIdentity: [original.parentIdentity.dev, original.parentIdentity.ino], name: path.basename(original.target), identity: [original.identity.dev, original.identity.ino], before: maintenanceHash(original.bytes), content: bytes.toString('base64') });
+    const saved = await library.snapshotAppendTarget(original.path, connection);
+    if (!saved.bytes.equals(bytes) || !sameMaintenanceIdentity(saved.parentIdentity, original.parentIdentity) || !sameMaintenanceIdentity(saved.rootIdentity, original.rootIdentity)) return maintenanceFail('页面更新后读回或路径核对失败', 'MAINTENANCE_READBACK_FAILED', 500);
+    return;
+  }
   const file = await fs.open(original.target, constants.O_RDWR | constants.O_NOFOLLOW);
   try {
     const before = await file.stat();
@@ -139,7 +148,7 @@ export class KnowledgeMaintenanceMover {
   constructor(private pythonCandidates = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]) {}
   private execute(python: string, args: string[], handles: FileHandle[] = [], onOutput?: (text: string) => void, validated?: () => Promise<void>): Promise<string> {
     return new Promise((resolve, reject) => {
-      let output = "", failed = false, committing = false, validationError: unknown; const child = spawn(python, ["-I", "-B", ...args], { stdio: ["pipe", "pipe", "pipe", ...handles.map(handle => handle.fd)], env: { PYTHONDONTWRITEBYTECODE: "1" } });
+      let output = "", failed = false, committing = false, validationError: unknown; const child = spawn(python, ["-I", "-B", ...args], { stdio: ["pipe", "pipe", "pipe", ...handles.map(handle => handle.fd)], env: safeIOEnvironment() });
       const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
       child.stdout!.on("data", chunk => { output += String(chunk); onOutput?.(output); if (output.length > 4096) child.kill("SIGKILL"); if (validated && !committing && output.includes("validated\n")) { committing = true; void validated().then(() => child.stdin!.end("commit\n"), error => { validationError = error; child.kill("SIGKILL"); }); } });
       child.stdin!.on("error", () => { /* 子进程退出由 close 分支判定。 */ });
@@ -149,15 +158,21 @@ export class KnowledgeMaintenanceMover {
   }
   async ready(): Promise<string> {
     for (const candidate of this.pythonCandidates) {
-      try { if ((await this.execute(candidate, ["-c", "import os,sys,ctypes; assert sys.platform=='darwin' and os.open in os.supports_dir_fd and hasattr(os,'O_NOFOLLOW'); assert ctypes.CDLL(None).renameatx_np; print('ready')"])).trim() === "ready") return candidate; } catch { /* 查询候选，不执行目标写入。 */ }
+      try { if ((await this.execute(candidate, ["-c", process.platform === 'win32' ? "import os,sys,ctypes,msvcrt; assert os.name=='nt'; assert ctypes.WinDLL('kernel32').SetFileInformationByHandle; print('ready')" : "import os,sys,ctypes; assert sys.platform=='darwin' and os.open in os.supports_dir_fd and hasattr(os,'O_NOFOLLOW'); assert ctypes.CDLL(None).renameatx_np; print('ready')"])).trim() === "ready") return candidate; } catch { /* 查询候选，不执行目标写入。 */ }
     }
-    return maintenanceFail("当前系统缺少 macOS 同卷原子归档支持；文章归档不可用", "MAINTENANCE_MOVE_UNAVAILABLE", 500);
+    return maintenanceFail("当前系统缺少安全同卷原子归档支持；文章归档不可用", "MAINTENANCE_MOVE_UNAVAILABLE", 500);
   }
   protected async beforeCommit(guard: () => Promise<void>): Promise<void> { await guard(); }
   async move(library: KnowledgeLibrary, connection: KnowledgeConnection, source: KnowledgeAppendTarget, target: KnowledgeCreateTarget, guard: () => Promise<void>, started: () => void) {
     const python = await this.ready(); await guard(); await maintenanceUnchanged(library, connection, [source]);
     const fresh = await library.validateCreateTarget(target.path, connection);
     if (!sameMaintenanceIdentity(fresh.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(fresh.rootIdentity, target.rootIdentity)) return maintenanceFail("归档目录已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
+    if (process.platform === 'win32') {
+      await windowsSafeIO(python, { operation: 'move', root: connection.root, rootIdentity: [source.rootIdentity.dev, source.rootIdentity.ino], parent: source.parent, parentIdentity: [source.parentIdentity.dev, source.parentIdentity.ino], name: path.basename(source.target), identity: [source.identity.dev, source.identity.ino], before: maintenanceHash(source.bytes), destinationParent: target.parent, destinationParentIdentity: [target.parentIdentity.dev, target.parentIdentity.ino], destinationName: path.basename(target.target) }, { started, validated: () => this.beforeCommit(async () => {
+        await guard(); const finalTarget = await library.validateCreateTarget(target.path, connection);
+        if (!sameMaintenanceIdentity(finalTarget.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(finalTarget.rootIdentity, target.rootIdentity)) return maintenanceFail('最终提交前归档目录已变化', 'MAINTENANCE_SOURCE_CHANGED', 409);
+      }) });
+    } else {
     const sourceDirectory = await fs.open(source.parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     let destination: FileHandle | undefined;
     try {
@@ -171,6 +186,7 @@ export class KnowledgeMaintenanceMover {
         if (!sameMaintenanceIdentity(finalTarget.parentIdentity, target.parentIdentity) || !sameMaintenanceIdentity(finalTarget.rootIdentity, target.rootIdentity)) return maintenanceFail("最终提交前归档目录已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
       }));
     } finally { await sourceDirectory.close(); await destination?.close(); }
+    }
     await library.assertConnection(connection);
     try { await fs.lstat(source.target); return maintenanceFail("归档目标可能已写入，但源文章仍存在", "MAINTENANCE_MOVE_UNVERIFIED", 500); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

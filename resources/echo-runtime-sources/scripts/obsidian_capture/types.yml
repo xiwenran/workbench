@@ -1,0 +1,21 @@
+# obsidian-capture 记录类型唯一真相源
+# 人和 capture.py 共用；新增类型只改这一份 + 跑 render-types-table.py 刷 SKILL 表。
+# flow: plan=概念召回新建页 / dry-run=更新协议改已有文件
+# write_mode: create=落盘走 create 子命令（新建） / append|update-line 等=落盘走 write 子命令（改已有文件）
+types:
+  - {route: idea,               flow: plan,    target: "想法库", write_mode: create}
+  - {route: topic,              flow: plan,    target: "选题库", write_mode: create}
+  - {route: product-research,   flow: plan,    target: "来源资料/小红书商品", write_mode: create}
+  - {route: project-update,     script_type: project, flow: plan, target: "项目", write_mode: create}
+  - {route: project-pitfall,    script_type: pitfall, flow: dry-run, target: "项目/{项目名}/踩坑记录.md", write_mode: append}
+  - {route: methodology-update, script_type: method,  flow: plan, target: "认知/经验性", write_mode: create}
+  - {route: insight,            flow: plan,    target: "认知/哲科性", write_mode: create}
+  - {route: decision,           flow: plan,    target: "决策", write_mode: create}
+  - {route: standard,           flow: dry-run, target: "规范/内容系统总规范.md", write_mode: append, note: "追加到总规范；独立成篇的规范走 standard-doc"}
+  - {route: standard-doc,       script_type: standard-doc, flow: plan, target: "规范", write_mode: create, note: "规范/ 允许独立文件（2026-09-20 用户拍板），如写作方法论.md"}
+  - {route: plan,               flow: plan,    target: "方案", needs_category: true, write_mode: create}
+  - {route: review,             flow: plan,    target: "复盘", note: "月度文件本质是追加，混合场景暂按 plan，复杂时人工走 dry-run", write_mode: create}
+  - {route: operation,          flow: plan,    target: "操作", write_mode: create}
+  - {route: article,            flow: plan,    target: "分享/草稿", write_mode: create}
+  - {route: article-publish,    flow: dry-run, target: "关于我/个人简介.md", write_mode: append, note: "同时移草稿入 分享/已发布/"}
+  - {route: profile,            flow: dry-run, target: "关于我/项目总览.md", write_mode: update-line}

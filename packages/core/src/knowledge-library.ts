@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash, randomUUID } from 'node:crypto';
 
 import { sortKnowledgeEntries, type KnowledgeSort } from './knowledge-sort.js';
+import { windowsSafeIO } from './windows-safe-io.js';
 
 export interface KnowledgeConnection { root: string; allowedDirectories: string[]; enabled: boolean; readonly: true; id?: string; activationNonce?: string; authorizationRevision?: string; rootIdentity?: { dev: number; ino: number } }
 export interface KnowledgeLibraryRegistry { version: 2; activeId: string | null; libraries: KnowledgeConnection[]; activationNonce: string }
@@ -36,7 +37,13 @@ const inside = (root: string, target: string) => target === root || target.start
 export class KnowledgeLibrary {
   private metadata: string;
   private mutations: Promise<unknown> = Promise.resolve();
-  constructor(appDataDir: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
+  constructor(appDataDir: string, readonly storagePython?: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
+  private async pinnedBytes(connection: KnowledgeConnection, target: string, limit: number, identity?: { dev: number; ino: number }): Promise<Buffer> {
+    if (!this.storagePython) return fail('知识库安全读取运行资源不可用，请更新工作台', 'STORAGE_UNAVAILABLE', 500);
+    const result = await windowsSafeIO(this.storagePython, { operation: 'read', root: connection.root, rootIdentity: connection.rootIdentity ? [connection.rootIdentity.dev, connection.rootIdentity.ino] : undefined, parent: path.dirname(target), name: path.basename(target), identity: identity ? [identity.dev, identity.ino] : undefined, limit }, { maxOutput: limit * 2 + 4096 });
+    if (typeof result.content !== 'string') return fail('安全读取未返回正文', 'PATH_UNREADABLE', 403);
+    return Buffer.from(result.content, 'base64');
+  }
   async sortPreference(): Promise<{ order: KnowledgeSort }> {
     const file = path.join(path.dirname(this.metadata), 'knowledge-sort-preference.json');
     try {
@@ -273,6 +280,19 @@ export class KnowledgeLibrary {
     const parentRel = path.posix.dirname(rel);
     const { target: parent, stat: parentStat } = await this.resolve(expected, parentRel === "." ? undefined : parentRel, "directory");
     const { target } = await this.resolve(expected, rel, "file");
+    if (process.platform === 'win32') {
+      const before = await fs.lstat(target);
+      const bytes = await this.pinnedBytes(expected, target, KNOWLEDGE_LIMITS.fileBytes, before);
+      let content: string;
+      try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+      catch { return fail('已有知识页不是有效的 UTF-8 文字', 'TARGET_INVALID_UTF8'); }
+      await this.assertConnection(expected);
+      const freshRoot = await this.resolve(expected, undefined, 'directory');
+      const freshParent = await this.resolve(expected, parentRel === '.' ? undefined : parentRel, 'directory');
+      const current = await this.resolve(expected, rel, 'file');
+      if (rootStat.dev !== freshRoot.stat.dev || rootStat.ino !== freshRoot.stat.ino || parentStat.dev !== freshParent.stat.dev || parentStat.ino !== freshParent.stat.ino || before.dev !== current.stat.dev || before.ino !== current.stat.ino || before.mtimeMs !== current.stat.mtimeMs || before.ctimeMs !== current.stat.ctimeMs) return fail('读取期间知识页或父目录已变化，请重新预览', 'TARGET_CHANGED');
+      return { path: rel, target, parent, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino }, parentIdentity: { dev: parentStat.dev, ino: parentStat.ino }, identity: { dev: before.dev, ino: before.ino }, bytes, content };
+    }
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const before = await handle.stat();
@@ -350,7 +370,11 @@ export class KnowledgeLibrary {
   }
   private async readWith(connection: KnowledgeConnection, rel: string) {
     if (!rel.toLowerCase().endsWith(".md")) return fail("仅可读取 Markdown 文件", "INVALID_FILE_TYPE");
-    const { target } = await this.resolve(connection, rel, "file");
+    const { target, stat: resolved } = await this.resolve(connection, rel, "file");
+    if (process.platform === 'win32') {
+      const bytes = await this.pinnedBytes(connection, target, KNOWLEDGE_LIMITS.fileBytes, resolved);
+      return { path: rel, name: path.basename(rel), content: bytes.toString('utf8'), size: bytes.length, modifiedAt: resolved.mtime.toISOString() };
+    }
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const stat = await handle.stat();
@@ -385,6 +409,16 @@ export class KnowledgeLibrary {
     const contentType = mime[path.posix.extname(rel).toLowerCase()];
     if (!contentType) return fail('当前只支持库内 PNG、JPEG、GIF 和 WebP 图片', 'ASSET_TYPE_UNSUPPORTED');
     const { target } = await this.resolve(connection, rel, 'file');
+    if (process.platform === 'win32') {
+      const data = await this.pinnedBytes(connection, target, 10 * 1024 * 1024);
+      if (expectedScope === undefined) await this.assertConnection(connection); else await this.referenceConnection(connection.id, connection.authorizationRevision);
+      const valid = contentType === 'image/png' ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : contentType === 'image/jpeg' ? data[0] === 255 && data[1] === 216 && data[2] === 255
+        : contentType === 'image/gif' ? /^(GIF87a|GIF89a)$/.test(data.subarray(0, 6).toString('ascii'))
+        : data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP';
+      if (!valid) return fail('图片内容与文件类型不匹配', 'ASSET_INVALID');
+      return { data, contentType };
+    }
     const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const before = await handle.stat();

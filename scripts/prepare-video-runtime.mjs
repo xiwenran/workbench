@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
+import {prepareWindowsVideo} from './windows-runtime-video.mjs';
 const execute=promisify(execFile);
 const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -35,7 +36,7 @@ export async function verifyVideoSources(root){
 }
 
 /** Build only the local video resources; never install global dependencies. */
-export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=repository,resourceRoot,platform=process.platform,arch=process.arch,pythonExecutable,cacheRoot=path.join(repository,'.tmp/video-runtime-downloads')}){
+export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=repository,resourceRoot,platform=process.platform,arch=process.arch,pythonExecutable,pythonForExtraction='python3',cacheRoot=path.join(repository,'.tmp/video-runtime-downloads')}){
   if(!path.isAbsolute(resourceRoot)||path.resolve(resourceRoot)===path.resolve(sourceRoot))throw new Error('视频运行资源须使用独立绝对目录');
   await verifyVideoSources(sourceRoot);
   const lock=JSON.parse(await fs.readFile(path.join(sourceRoot,'vendor/video/runtime-lock.json'),'utf8'));
@@ -46,6 +47,7 @@ export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=
   await fs.cp(path.join(sourceRoot,'vendor/video'),path.join(resourceRoot,'vendor/video'),{recursive:true,filter:filtered});
   await fs.mkdir(path.dirname(marker),{recursive:true});
   if(!configuration){await fs.writeFile(marker,JSON.stringify({version:1,target,available:false,reason:'视频组件尚未准备此系统版本'},null,2)+'\n',{flag:'wx'});return;}
+  if(target==='win32-x64')return prepareWindowsVideo({resourceRoot,dependencyRoot,configuration,lock,cacheRoot,pythonForExtraction});
   if(platform!==process.platform||arch!==process.arch)throw new Error('当前视频运行资源须在目标系统准备');
   const python=pythonExecutable??path.join(resourceRoot,configuration.pythonSource);
   const version=await execute(python,['-I','-B','-c','import platform;print(platform.python_version())'],{timeout:10000});

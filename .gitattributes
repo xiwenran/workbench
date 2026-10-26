@@ -1,0 +1,3 @@
+# Frozen resource digests must be identical on macOS and Windows.
+resources/** -text
+vendor/** -text

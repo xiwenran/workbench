@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
 import { prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
+import { prepareWindowsGitRuntime } from './prepare-windows-git-runtime.mjs';
 import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
 import {prepareVideoRuntime} from './prepare-video-runtime.mjs';
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
@@ -59,6 +60,7 @@ await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], d
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+await prepareWindowsGitRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform });
 await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });
 await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRoot, "product-workspace"), {
   recursive: true,
@@ -104,7 +106,7 @@ await copyRuntimeDirectory(workflowSource, workflowDestination);
 await new EchoWorkflowResources(workflowDestination).verify();
 await prepareEchoPipelineResources({ source: path.join(root, "resources/echo-pipeline-sources"), destination: path.join(echoResourceRoot, "pipeline-sources"), modulePath: path.join(root, "packages/core/src/echo-content-pipeline.ts") });
 await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py"), path.join(echoResourceRoot, "echo-hook-runner.py"));
-if (codexPlatform === 'darwin') {
+if (codexPlatform === 'darwin' || codexPlatform === 'win32') {
   await copyEchoHookSources(path.join(root, 'resources/echo-hook-sources'), path.join(echoResourceRoot, 'hook-sources'), ECHO_WORKFLOW_HOOK_SOURCES);
   if (mode.protectedMode && !mode.echoRuntimeRoot) throw new Error('保护构建须提供 --echo-runtime-root 冻结 Echo 运行资源');
   const target = `${codexPlatform}-${codexArch}`;

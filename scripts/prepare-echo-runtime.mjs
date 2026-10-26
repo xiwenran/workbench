@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
+import { windowsPythonDistribution, prepareWindowsEcho } from './windows-runtime-echo.mjs';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 
 const run = promisify(execFile);
@@ -13,6 +13,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const version = 'cpython-3.13.17-20261021-pyyaml-6.0.3';
 const release = 'https://github.com/astral-sh/python-build-standalone/releases/download/20261021/';
 export const echoPythonDistributions = {
+  'win32-x64': windowsPythonDistribution,
   'darwin-arm64': { archive: 'cpython-3.13.17%2B20261021-aarch64-apple-darwin-install_only.tar.gz', sha256: '9c985cbf327425873469896ce748c7134b6deca8edb81e93c589ad2fc5aff445',
     wheel: 'https://files.pythonhosted.org/packages/b1/16/95309993f1d3748cd644e02e38b75d50cbc0d9561d21f390a76242ce073f/pyyaml-6.0.3-cp313-cp313-macosx_11_0_arm64.whl', wheelSha256: '2283a07e2c21a2aa78d9c4442724ec1eb15f5e42a723b99cb3d822d48f5f7ad1' },
 };
@@ -27,11 +28,11 @@ async function download(url, filename, expected) {
   try { await fs.writeFile(filename, bytes, { flag: 'wx' }); }
   catch (cause) { if (cause.code !== 'EEXIST' || hash(await fs.readFile(filename)) !== expected) throw cause; }
 }
-export async function prepareEchoRuntime({ destination, echoSource = path.join(os.homedir(), 'Echo'), platform = process.platform, arch = process.arch, pythonForExtraction = 'python3' }) {
+export async function prepareEchoRuntime({ destination, echoSource = path.join(repo, 'resources/echo-runtime-sources'), platform = process.platform, arch = process.arch, pythonForExtraction = 'python3' }) {
   if (!path.isAbsolute(destination) || path.resolve(destination) !== destination) throw new Error('请提供规范的 Echo 资源输出目录');
   const target = `${platform}-${arch}`, distribution = echoPythonDistributions[target];
   if (!distribution) throw new Error(`Echo 知识捕获的文件锁尚未完成 ${target} 适配，不生成误标可用的运行包`);
-  if (platform !== process.platform || arch !== process.arch) throw new Error('Echo Python 依赖安装须在对应平台构建');
+  if (platform !== 'win32' && (platform !== process.platform || arch !== process.arch)) throw new Error('Echo Python 依赖安装须在对应平台构建');
   if (path.basename(destination) !== target || path.basename(path.dirname(destination)) !== 'runtime' || path.basename(path.dirname(path.dirname(destination))) !== 'echo') throw new Error('Echo 输出目录须为 echo/runtime/<平台>');
   const resourceRoot = path.dirname(path.dirname(path.dirname(destination)));
   const capture = await fs.readFile(path.join(repo, 'packages/core/src/knowledge-current-capture.ts'), 'utf8');
@@ -52,6 +53,11 @@ export async function prepareEchoRuntime({ destination, echoSource = path.join(o
   await fs.mkdir(path.dirname(destination), { recursive: true });
   try { await fs.mkdir(destination); } catch (cause) { if (cause.code === 'EEXIST') throw new Error('Echo 候选目录正在准备或有未完成现场，请指定新的输出目录'); throw cause; }
   const cache = path.join(repo, '.tmp/echo-runtime-downloads'); await fs.mkdir(cache, { recursive: true });
+  if (platform === 'win32') {
+    await prepareWindowsEcho({ destination, frozenSources, cache, pythonForExtraction });
+    await resolveEchoRuntimeBundle(resourceRoot, platform, arch);
+    return destination;
+  }
   const archive = path.join(cache, decodeURIComponent(distribution.archive)), wheel = path.join(cache, path.basename(distribution.wheel));
   await download(release + distribution.archive, archive, distribution.sha256);
   await download(distribution.wheel, wheel, distribution.wheelSha256);

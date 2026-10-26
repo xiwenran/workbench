@@ -7,6 +7,7 @@ import { KnowledgePageEditor, knowledgeSyncZones, validateOrdinaryKnowledgeEdit 
 import { KnowledgeCurrentCapture, type CurrentCaptureCase } from './knowledge-current-capture.js';
 import { KnowledgeSaveError } from './knowledge-save-service.js';
 import { leaseKnowledgeTargets } from './knowledge-target-lock.js';
+import { windowsSafeIO } from './windows-safe-io.js';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export interface KnowledgeCompositeInput { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }
@@ -40,8 +41,14 @@ export class KnowledgeCompositeSaveService {
     return path.join(this.directory, id + '.json');
   }
   private async writeDurable(file: string, content: string | Buffer) {
+    if (process.platform === 'win32') { await this.windowsRecord(file, content, true); return; }
     const handle = await fs.open(file, 'wx', 0o600);
     try { await handle.writeFile(content); await handle.sync(); } finally { await handle.close(); }
+  }
+  private async windowsRecord(file: string, content: string | Buffer, first: boolean) {
+    if (!this.library.storagePython) throw new KnowledgeSaveError('组合保存安全运行资源不可用', 'COMPOSITE_STORAGE_INVALID', 500);
+    const result = await windowsSafeIO(this.library.storagePython, { operation: 'durable_record', parent: path.dirname(file), name: path.basename(file), content: Buffer.from(content).toString('base64'), first, limit: 12 * 1024 * 1024 });
+    if (result.durability !== 'file_flush_write_through_move') throw new KnowledgeSaveError('组合保存回执未确认持久写入', 'COMPOSITE_STORAGE_INVALID', 500);
   }
   private async syncDirectory() {
     const handle = await fs.open(this.directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
@@ -49,6 +56,7 @@ export class KnowledgeCompositeSaveService {
   }
   private async persist(record: Record, first = false) {
     await this.storage(); const file = this.filename(record.plan.previewId);
+    if (process.platform === 'win32') { await this.windowsRecord(file, JSON.stringify(record), first); return; }
     if (first) { await this.writeDurable(file, JSON.stringify(record)); await this.syncDirectory(); return; }
     const temporary = path.join(this.directory, randomUUID() + '.tmp');
     await this.writeDurable(temporary, JSON.stringify(record)); await fs.rename(temporary, file); await this.syncDirectory();
@@ -243,12 +251,13 @@ export class KnowledgeCompositeSaveService {
       const receiptPath = path.join(this.directory, randomUUID() + '.abandoned.json');
       const result: KnowledgeCompositeAbandonResult = { status: 'abandoned', previewId: p.previewId, abandonedPreviewIds: records.map(item => item.plan.previewId), draftBackupPath: receiptPath, current, draftNeedsRebase: !!current.state.draft && current.state.draft.baseSha256 !== current.document.sha256 };
       const receipt = JSON.stringify(result);
-      await this.writeDurable(receiptPath, receipt); await this.syncDirectory();
+      await this.writeDurable(receiptPath, receipt); if (process.platform !== 'win32') await this.syncDirectory();
       await this.library.assertConnection(connection);
       const index = await this.abandonIndex();
       for (const candidate of records) index[candidate.plan.previewId] = { receiptPath, receiptSha256: hash(receipt) };
       const temporary = path.join(this.directory, randomUUID() + '.tmp');
-      await this.writeDurable(temporary, JSON.stringify(index)); await fs.rename(temporary, path.join(this.directory, 'abandoned-index.json')); await this.syncDirectory();
+      if (process.platform === 'win32') await this.windowsRecord(path.join(this.directory, 'abandoned-index.json'), JSON.stringify(index), false);
+      else { await this.writeDurable(temporary, JSON.stringify(index)); await fs.rename(temporary, path.join(this.directory, 'abandoned-index.json')); await this.syncDirectory(); }
       return result;
     } finally { lock.release(); }
   }

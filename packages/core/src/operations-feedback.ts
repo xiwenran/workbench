@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { windowsSafeIO } from './windows-safe-io.js';
 import type { PlatformTrend, PlatformTrendInput } from './operations-feedback-platform-trend.js';
 import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedbackTable, feedbackDigest,
   type Metrics, type MetricKey, type FeedbackMapping, type FeedbackImportInput, type ParsedFeedbackImport } from './operations-feedback-import.js';
@@ -65,9 +66,9 @@ try:
 finally: os.close(parent)
 `;
 async function directoryIO(root: string, operation: 'read' | 'write', content?: string, expected?: string | null, python?: string | null): Promise<{ found?: boolean; content?: string; digest?: string | null; written?: boolean }> {
-  if (process.platform === 'win32') throw new Error('Windows 的反馈安全目录读写尚未验收，请暂用已验证的 macOS 环境');
   const executable = python === undefined ? '/usr/bin/python3' : python;
   if (!executable || !path.isAbsolute(executable)) throw new Error('反馈安全读写运行资源不可用，请更新工作台');
+  if (process.platform === 'win32') return windowsSafeIO(executable, { operation: 'feedback', parent: path.dirname(root), action: operation, content, expected }, { maxOutput: 65_000_000 });
   return new Promise((resolve,reject) => {
     const child = spawn(executable,['-I','-B','-c',DIRECTORY_IO],{ stdio:['pipe','pipe','pipe'], env:{ PATH:'/usr/bin:/bin',LANG:'C.UTF-8' } });
     let output = '', failure = '', bytes = 0;

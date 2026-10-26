@@ -10,7 +10,7 @@ async function fixture() {
   const base = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "knowledge-maintenance-20261013-move-")), root = path.join(base, "vault"), app = path.join(base, "app");
   for (const directory of ["分享/草稿", "分享/已发布"]) await fs.mkdir(path.join(root, directory), { recursive: true });
   const sourcePath = "分享/草稿/完整原文.md", targetPath = "分享/已发布/完整原文.md", bytes = Buffer.from("\uFEFF# 完整原文\r\n换行和正文\r\n末尾无换行");
-  await fs.writeFile(path.join(root, sourcePath), bytes); const library = new KnowledgeLibrary(app), connection = { root, allowedDirectories: ["分享"], enabled: true, readonly: true as const }; await library.register(connection);
+  await fs.writeFile(path.join(root, sourcePath), bytes); const library = new KnowledgeLibrary(app); const registered = await library.register({ root, allowedDirectories: ["分享"], enabled: true, readonly: true as const }); const connection = registered.connection!;
   const source = await library.snapshotAppendTarget(sourcePath, connection), target = await library.validateCreateTarget(targetPath, connection);
   return { base, root, library, connection, source, target, bytes, guard: () => maintenanceUnchanged(library, connection, [source]) };
 }

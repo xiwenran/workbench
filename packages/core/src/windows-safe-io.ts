@@ -1,0 +1,219 @@
+import { spawn } from 'node:child_process';
+
+/** Windows child processes need SystemRoot to load the bundled interpreter's DLLs. */
+export const safeIOEnvironment = () => ({ PYTHONDONTWRITEBYTECODE: '1', ...(process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) });
+
+// Kept in the server bundle: no mutable external helper path or inherited Unix FD.
+// Directory handles deny delete sharing for their entire lifetime, including all
+// ancestors. File rename uses the verified source HANDLE, never a source pathname.
+export const WINDOWS_SAFE_IO = String.raw`
+import os,sys,json,ctypes,hashlib,base64,uuid
+if os.name!='nt': raise RuntimeError('windows_required')
+import msvcrt
+from ctypes import wintypes as W
+k=ctypes.WinDLL('kernel32',use_last_error=True)
+k.CreateFileW.argtypes=[W.LPCWSTR,W.DWORD,W.DWORD,ctypes.c_void_p,W.DWORD,W.DWORD,W.HANDLE]; k.CreateFileW.restype=W.HANDLE
+k.CloseHandle.argtypes=[W.HANDLE]; k.CloseHandle.restype=W.BOOL
+class INFO(ctypes.Structure):
+ _fields_=[('attributes',W.DWORD),('created',W.FILETIME),('accessed',W.FILETIME),('written',W.FILETIME),('volume',W.DWORD),('sizeHigh',W.DWORD),('sizeLow',W.DWORD),('links',W.DWORD),('indexHigh',W.DWORD),('indexLow',W.DWORD)]
+k.GetFileInformationByHandle.argtypes=[W.HANDLE,ctypes.POINTER(INFO)]; k.GetFileInformationByHandle.restype=W.BOOL
+k.SetFileInformationByHandle.argtypes=[W.HANDLE,ctypes.c_int,ctypes.c_void_p,W.DWORD]; k.SetFileInformationByHandle.restype=W.BOOL
+k.MoveFileExW.argtypes=[W.LPCWSTR,W.LPCWSTR,W.DWORD]; k.MoveFileExW.restype=W.BOOL
+class RENAME(ctypes.Structure):
+ _fields_=[('replace',W.BOOL),('root',W.HANDLE),('length',W.DWORD),('name',W.WCHAR*1)]
+def error(): raise ctypes.WinError(ctypes.get_last_error())
+def info(h):
+ i=INFO()
+ if not k.GetFileInformationByHandle(h,ctypes.byref(i)): error()
+ if i.attributes & 0x400: raise ValueError('reparse_point')
+ return i
+def canonical(p):
+ if not isinstance(p,str) or not os.path.isabs(p) or p.startswith(('\\\\','\\?\\')): raise ValueError('absolute_local_path_required')
+ p=os.path.normpath(p)
+ for part in p.split('\\')[1:] if os.path.dirname(p)!=p else []:
+  if not part or part in ('.','..') or ':' in part or part.endswith((' ','.')): raise ValueError('unsafe_path_component')
+ return p
+def name(n):
+ if not isinstance(n,str) or not n or any(c in n for c in '/\\:\x00') or n in ('.','..') or n.endswith((' ','.')): raise ValueError('invalid_name')
+ if n.split('.')[0].upper() in ['CON','PRN','AUX','NUL']+['COM'+str(i) for i in range(1,10)]+['LPT'+str(i) for i in range(1,10)]: raise ValueError('reserved_name')
+ return n
+def identity(fd, expected):
+ s=os.fstat(fd)
+ if expected is not None and [s.st_dev,s.st_ino]!=expected: raise ValueError('identity_changed')
+ return s
+class Pins:
+ def __init__(self): self.handles=[]; self.paths={}
+ def directory(self,p,expected=None):
+  p=canonical(p)
+  if p not in self.paths:
+   parent=os.path.dirname(p)
+   if parent!=p: self.directory(parent)
+   h=k.CreateFileW(p,0x80,3,None,3,0x02200000,None)
+   if h==W.HANDLE(-1).value: error()
+   self.handles.append(h); i=info(h)
+   if not i.attributes & 0x10: raise ValueError('not_directory')
+   # Check the selected pathname against the handle identity while ancestors are pinned.
+   st=os.stat(p,follow_symlinks=False)
+   if st.st_ino != (i.indexHigh<<32 | i.indexLow): raise ValueError('directory_changed')
+   self.paths[p]=h
+  if expected is not None:
+   st=os.stat(p,follow_symlinks=False)
+   if [st.st_dev,st.st_ino]!=expected: raise ValueError('parent_changed')
+  return p
+ def close(self):
+  for h in reversed(self.handles): k.CloseHandle(h)
+def file(p,expected=None,delete=False,replaceable=False,create=False):
+ access=0x80000000 | (0x40000000 if create else 0) | (0x10000 if delete else 0)
+ h=k.CreateFileW(p,access,5 if replaceable else 1,None,1 if create else 3,0x00200000,None)
+ if h==W.HANDLE(-1).value: error()
+ try:
+  i=info(h)
+  if i.attributes & 0x10 or i.links!=1: raise ValueError('not_independent_file')
+  fd=msvcrt.open_osfhandle(h,os.O_BINARY | (os.O_RDWR if create else os.O_RDONLY)); h=None
+  try: identity(fd,expected)
+  except: os.close(fd); raise
+  return fd
+ finally:
+  if h is not None: k.CloseHandle(h)
+def read(fd,limit):
+ os.lseek(fd,0,0); b=b''
+ while len(b)<=limit:
+  c=os.read(fd,min(65536,limit+1-len(b)))
+  if not c: break
+  b+=c
+ if len(b)>limit: raise ValueError('too_large')
+ return b
+def locked(fd):
+ os.lseek(fd,0,0); msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+def rename(fd,target,replace):
+ target=canonical(target); raw=target.encode('utf-16-le')
+ buf=ctypes.create_string_buffer(RENAME.name.offset+len(raw)); r=RENAME.from_buffer(buf)
+ r.replace=bool(replace); r.root=None; r.length=len(raw)
+ ctypes.memmove(ctypes.addressof(buf)+RENAME.name.offset,raw,len(raw))
+ if not k.SetFileInformationByHandle(msvcrt.get_osfhandle(fd),3,buf,len(buf)): error()
+def digest(b): return hashlib.sha256(b).hexdigest()
+def checked(fd,p,expected,before,limit):
+ identity(fd,expected); b=read(fd,limit)
+ current=os.stat(p,follow_symlinks=False); opened=os.fstat(fd)
+ if (current.st_dev,current.st_ino)!=(opened.st_dev,opened.st_ino) or digest(b)!=before: raise ValueError('source_changed')
+ return b
+def output(v): print(json.dumps(v,ensure_ascii=False),flush=True)
+def execute(p):
+ pins=Pins(); fds=[]
+ try:
+  op=p['operation']; limit=p.get('limit',1048576)
+  if op=='feedback':
+   parent=pins.directory(p['parent']); directory=os.path.join(parent,'operations-feedback')
+   if p['action']=='write':
+    try: os.mkdir(directory)
+    except FileExistsError: pass
+   if not os.path.lexists(directory): return {'found':False}
+   pins.directory(directory); target=os.path.join(directory,'state.json'); limit=30000000
+   if p['action']=='write':
+    lockpath=os.path.join(directory,'.write.lock')
+    try: lock=file(lockpath,create=True)
+    except FileExistsError: lock=file(lockpath)
+    fds.append(lock); locked(lock)
+   source=None
+   try: source=file(target,replaceable=p['action']=='write'); fds.append(source)
+   except FileNotFoundError: pass
+   content=read(source,limit) if source is not None else None
+   before=digest(content) if content is not None else None
+   if p['action']=='read': return {'found':content is not None,'content':content.decode('utf-8') if content is not None else None,'digest':before}
+   if before!=p.get('expected'): raise ValueError('记录已被另一处更新')
+   data=p['content'].encode('utf-8')
+   if len(data)>limit: raise ValueError('too_large')
+   temporary=os.path.join(directory,'state-'+str(uuid.uuid4())+'.next'); out=file(temporary,delete=True,create=True); fds.append(out)
+   with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
+   if source is not None: checked(source,target,None,before,limit)
+   rename(out,target,source is not None)
+   return {'written':True}
+  parent=pins.directory(p['parent'],p.get('parentIdentity')); target=os.path.join(parent,name(p['name']))
+  if 'root' in p:
+   root=pins.directory(p['root'],p.get('rootIdentity'))
+   if os.path.commonpath([root,parent])!=root: raise ValueError('outside_root')
+  if op=='inspect': return {'ok':True}
+  if op=='durable_record':
+   # App-owned journals: file flush plus documented write-through move replaces
+   # unsupported Windows directory fsync. No COPY_ALLOWED: cross-volume fails.
+   previous=None
+   try: previous=file(target,replaceable=True); fds.append(previous); locked(previous)
+   except FileNotFoundError: pass
+   if p.get('first') and previous is not None: raise FileExistsError('record_exists')
+   data=base64.b64decode(p['content'],validate=True)
+   if len(data)>limit: raise ValueError('too_large')
+   temporary=os.path.join(parent,'.journal-'+str(uuid.uuid4())+'.tmp'); out=file(temporary,delete=True,replaceable=True,create=True); fds.append(out)
+   with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
+   tempIdentity=identity(out,None)
+   st=os.stat(temporary,follow_symlinks=False)
+   if (st.st_dev,st.st_ino)!=(tempIdentity.st_dev,tempIdentity.st_ino): raise ValueError('temporary_changed')
+   if not k.MoveFileExW(temporary,target,8 | (0 if p.get('first') else 1)): error()
+   st=os.stat(target,follow_symlinks=False)
+   if (st.st_dev,st.st_ino)!=(tempIdentity.st_dev,tempIdentity.st_ino): raise ValueError('record_readback_changed')
+   return {'ok':True,'durability':'file_flush_write_through_move'}
+  if op=='read':
+   fd=file(target,p.get('identity'),replaceable=True); fds.append(fd); locked(fd)
+   before=os.fstat(fd); data=read(fd,limit); after=os.fstat(fd)
+   current=os.stat(target,follow_symlinks=False)
+   if (current.st_dev,current.st_ino)!=(after.st_dev,after.st_ino) or (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns): raise ValueError('source_changed')
+   return {'ok':True,'content':base64.b64encode(data).decode('ascii'),'identity':[after.st_dev,after.st_ino]}
+  if op=='copy':
+   sp=pins.directory(p['sourceParent'],p.get('sourceParentIdentity')); source=os.path.join(sp,name(p['sourceName']))
+   sr=pins.directory(p['sourceRoot'],p.get('sourceRootIdentity'))
+   if os.path.commonpath([sr,sp])!=sr: raise ValueError('outside_source_root')
+   fd=file(source,p['identity']); fds.append(fd); locked(fd); data=checked(fd,source,p['identity'],p['before'],limit)
+   temporary=os.path.join(parent,'.attachment-'+str(uuid.uuid4())+'.tmp'); out=file(temporary,delete=True,create=True); fds.append(out)
+   with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
+   rename(out,target,False); return {'ok':True,'sha256':digest(data)}
+  fd=file(target,p.get('identity'),delete=op=='move',replaceable=op=='replace'); fds.append(fd)
+  if op!='move': locked(fd)
+  checked(fd,target,p.get('identity'),p['before'],limit)
+  if op=='move':
+   dest=pins.directory(p['destinationParent'],p['destinationParentIdentity'])
+   if os.path.commonpath([root,dest])!=root: raise ValueError('outside_root')
+   if os.fstat(fd).st_dev!=os.stat(dest).st_dev: raise ValueError('cross_volume')
+   output({'validated':True})
+   if sys.stdin.readline().strip()!='commit': raise ValueError('commit_required')
+   locked(fd)
+   checked(fd,target,p.get('identity'),p['before'],limit)
+   output({'committing':True}); rename(fd,os.path.join(dest,name(p['destinationName'])),False)
+   return {'ok':True}
+  if op!='replace': raise ValueError('unknown_operation')
+  data=base64.b64decode(p['content'],validate=True)
+  if len(data)>limit: raise ValueError('too_large')
+  temporary=os.path.join(parent,'.reader-'+str(uuid.uuid4())+'.tmp'); out=file(temporary,delete=True,create=True); fds.append(out)
+  with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
+  checked(fd,target,p.get('identity'),p['before'],limit)
+  rename(out,target,True); return {'ok':True,'sha256':digest(data)}
+ finally:
+  for fd in reversed(fds): os.close(fd)
+  pins.close()
+if __name__=='__main__':
+ try: output(execute(json.loads(sys.stdin.readline())))
+ except Exception as e:
+  output({'ok':False,'reason':str(e),'result':'unverified'}); sys.exit(2)
+`;
+
+export async function windowsSafeIO(python: string, input: object, options: { validated?: () => Promise<void>; started?: () => void; maxOutput?: number } = {}): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(python, ['-I', '-B', '-X', 'utf8', '-c', WINDOWS_SAFE_IO], { stdio: ['pipe', 'pipe', 'pipe'], env: safeIOEnvironment(), timeout: 15000 });
+    child.stdout!.setEncoding('utf8');
+    let output = '', failure = '', pending = '', final: Record<string, unknown> | undefined, validationError: unknown;
+    child.stdout!.on('data', (chunk: Buffer) => {
+      output += chunk.toString('utf8'); pending += chunk.toString('utf8');
+      if (output.length > (options.maxOutput ?? 4096)) { child.kill(); return; }
+      while (pending.includes('\n')) {
+        const index = pending.indexOf('\n'), line = pending.slice(0, index); pending = pending.slice(index + 1);
+        try {
+          const result = JSON.parse(line) as Record<string, unknown>;
+          if (result.validated) void Promise.resolve().then(() => options.validated?.()).then(() => child.stdin!.end('commit\n'), error => { validationError = error; child.kill(); });
+          else if (result.committing) options.started?.(); else final = result;
+        } catch { child.kill(); }
+      }
+    });
+    child.stderr!.on('data', chunk => { if (failure.length < 4096) failure += String(chunk); });
+    child.stdin!.on('error', () => { /* close determines ambiguous outcome */ }); child.once('error', reject);
+    child.once('close', code => { if (validationError) reject(validationError); else if (code !== 0 || !final) reject(new Error(typeof final?.reason === 'string' ? final.reason : failure || 'Windows 文件操作结果未核对，请勿重复提交')); else resolve(final); });
+    if (options.validated) child.stdin!.write(JSON.stringify(input) + '\n'); else child.stdin!.end(JSON.stringify(input) + '\n');
+  });
+}

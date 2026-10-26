@@ -1,0 +1,82 @@
+name: Windows 私有候选构建与验收
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 核对冻结输入原始字节
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'resources/rongjing-windows-build'
+          $manifest = Get-Content (Join-Path $source 'source-manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.commit -ne 'fdd4693d703d7edee905a8ac3e6f32eabb020444') { throw '融景固定来源提交不符' }
+          foreach ($entry in $manifest.files.PSObject.Properties) {
+            $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $source $entry.Name)).Hash.ToLower()
+            if ($actual -ne $entry.Value) { throw ('冻结输入字节变化：' + $entry.Name) }
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+          cache: npm
+      - name: 安装项目依赖
+        run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: 从固定最小源码构建完整融景组件
+        run: |
+          python -m venv .tmp/windows-worker-venv
+          if ($LASTEXITCODE -ne 0) { throw '创建独立构建环境失败' }
+          & .tmp/windows-worker-venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple -r resources/rongjing-windows-build/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw '安装融景组件构建依赖失败' }
+          & .tmp/windows-worker-venv/Scripts/python.exe -B scripts/windows-acceptance.build-worker.py
+          if ($LASTEXITCODE -ne 0) { throw '融景组件构建失败' }
+          'RONGJING_WORKER=' + (Resolve-Path '.tmp/windows-worker-build/dist/tuyan-rongjing-worker').Path | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: 类型与资源检查
+        run: |
+          npm run check
+          if ($LASTEXITCODE -ne 0) { throw '类型检查失败' }
+          npm run check:desktop
+          if ($LASTEXITCODE -ne 0) { throw '桌面类型检查失败' }
+      - name: 构建完整 Windows 候选
+        run: |
+          npm run build:web
+          if ($LASTEXITCODE -ne 0) { throw '页面构建失败' }
+          node scripts/build-desktop.mjs win32 x64 --channel=production --rongjing-worker-root $env:RONGJING_WORKER
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 构建失败' }
+      - name: Windows 真实运行与写入冲突检查
+        run: |
+          node scripts/windows-runtime-probe.mjs apps/desktop/dist/package/resources .tmp/windows-acceptance/runtime-probe
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 随包运行资源验收失败' }
+          node scripts/windows-acceptance.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 运行验收失败' }
+          $env:WORKBENCH_TEST_PYTHON = (Resolve-Path 'apps/desktop/dist/package/resources/echo/runtime/win32-x64/python/python.exe').Path
+          node --import tsx --test packages/core/src/windows-safe-io.test.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 写入冲突检查失败' }
+      - name: 打包私有 ZIP 并计算摘要
+        run: |
+          node scripts/package-desktop.mjs win32 x64 --channel=production
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 打包失败' }
+          $zips = @(Get-ChildItem dist/electron -Recurse -Filter '*.zip')
+          if ($zips.Count -ne 1) { throw 'Windows ZIP 归属不明确' }
+          $zips | ForEach-Object { $h = Get-FileHash -Algorithm SHA256 $_.FullName; $h.Hash.ToLower() + '  ' + $_.Name } | Out-File .tmp/windows-acceptance/SHA256SUMS.txt -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workbench-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/electron/**/*.zip
+            .tmp/windows-acceptance/receipt.json
+            .tmp/windows-acceptance/SHA256SUMS.txt

@@ -5,6 +5,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import MarkdownIt from "markdown-it";
+import { safeIOEnvironment, windowsSafeIO } from './windows-safe-io.js';
 
 export type SectionCaptureType = "pitfall" | "standard";
 /** 只列真实标题；原 CLI 按行匹配，任何同名原始行都会使定位含糊。 */
@@ -35,12 +36,15 @@ export const CURRENT_CAPTURE_SOURCES = {
   "scripts/obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06"
 } as const;
 const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
+// The frozen business computation performs every protocol/route/duplicate/zone
+// check. This adapter only materializes its result inside the isolated mirror.
+export const WINDOWS_CAPTURE_COMPUTE = "import sys,types,runpy; from pathlib import Path; sys.modules['fcntl']=types.ModuleType('fcntl'); a=sys.argv[1:]; script=a.pop(0); m=runpy.run_path(script); protocol=m['load_write_protocol'](a[a.index('--protocol')+1]); content=Path(a[a.index('--content-file')+1]).read_text(encoding='utf-8'); vault=Path(a[a.index('--vault')+1]); c=m['_compute_write'](protocol,content,vault=vault); print(c.message if c.blocked else c.diff); assert not c.blocked and c.target_path is not None and c.after_text is not None; c.target_path.write_bytes(c.after_text.encode('utf-8')) if a[0]=='write' else None";
 export class KnowledgeCurrentCaptureError extends Error {
   constructor(message: string, readonly code: string, readonly attempted = false) { super(message); }
 }
 export interface CurrentCaptureCase {
   root: string; identity: { dev: number; ino: number }; python: string; targetName: string;
-  originalSha: string; contentSha: string; protocolSha: string; output: Buffer; diff: string;
+  originalSha: string; contentSha: string; protocolSha: string; outputSha: string; output: Buffer; diff: string;
 }
 
 async function bytes(file: string, limit = 2 * 1024 * 1024): Promise<Buffer> {
@@ -62,7 +66,7 @@ export class KnowledgeCurrentCapture {
   constructor(private appDataDir: string, private sourceRoot = path.join(os.homedir(), "Echo"), private pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3.13", "/usr/local/bin/python3", "/usr/bin/python3"]) {}
   private execute(python: string, args: string[], cwd: string, maxBuffer = 4 * 1024 * 1024): Promise<{ exit: number; stdout: string }> {
     return new Promise((resolve, reject) => {
-      execFile(python, ["-I", "-B", ...args], { cwd, timeout: 10_000, maxBuffer, env: { PYTHONDONTWRITEBYTECODE: "1" } }, (error, stdout) => {
+      execFile(python, ["-I", "-B", "-X", "utf8", ...args], { cwd, timeout: 10_000, maxBuffer, env: safeIOEnvironment() }, (error, stdout) => {
         if (error && (error.killed || typeof error.code !== "number")) return reject(new KnowledgeCurrentCaptureError("记录流程启动、超时或输出上限检查未通过", "CURRENT_EXECUTION_FAILED"));
         resolve({ exit: error ? Number(error.code) : 0, stdout });
       });
@@ -71,7 +75,7 @@ export class KnowledgeCurrentCapture {
   private async python(): Promise<string> {
     for (const candidate of this.pythonCandidates) {
       try {
-        const result = await this.execute(candidate, ["-c", "import sys,yaml,fcntl; assert sys.version_info >= (3,10); print('current-ready')"], this.appDataDir, 4096);
+        const result = await this.execute(candidate, ["-c", process.platform === 'win32' ? "import sys,yaml,msvcrt,ctypes; assert sys.version_info >= (3,10); assert ctypes.WinDLL('kernel32').SetFileInformationByHandle; print('current-ready')" : "import sys,yaml,fcntl; assert sys.version_info >= (3,10); print('current-ready')"], this.appDataDir, 4096);
         if (result.exit === 0 && result.stdout.trim() === "current-ready") return candidate;
       } catch (error) { if (!(error instanceof KnowledgeCurrentCaptureError)) throw error; }
     }
@@ -114,17 +118,22 @@ export class KnowledgeCurrentCapture {
     await fs.writeFile(path.join(root, "content.md"), content, { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(root, "protocol.json"), protocol, { flag: "wx", mode: 0o600 });
     const mirror = path.join(root, "mirror"); await fs.mkdir(mirror); await fs.writeFile(path.join(mirror, targetName), original, { flag: "wx", mode: 0o600 });
-    const prepared: CurrentCaptureCase = { root, identity: { dev: identity.dev, ino: identity.ino }, python, targetName, originalSha, contentSha: sha(content), protocolSha: sha(protocol), output: Buffer.alloc(0), diff: "" };
+    const prepared: CurrentCaptureCase = { root, identity: { dev: identity.dev, ino: identity.ino }, python, targetName, originalSha, contentSha: sha(content), protocolSha: sha(protocol), outputSha: '', output: Buffer.alloc(0), diff: "" };
     await this.assertCase(prepared);
     const dry = await this.run(prepared, "dry-run", mirror);
     if (dry.exit !== 0) throw new KnowledgeCurrentCaptureError(section ? "章节追加被原记录流程拒绝，请检查重复内容和目标章节" : "当前区缺失、重复、结构不完整或草稿含区块标记，请检查目标页", section ? "SECTION_PREVIEW_REJECTED" : "CURRENT_ZONE_INVALID");
     const write = await this.run(prepared, "write", mirror);
     if (write.exit !== 0) throw new KnowledgeCurrentCaptureError("当前区预览计算未完成，原知识页未写入", "CURRENT_PREVIEW_FAILED");
     prepared.output = await bytes(path.join(mirror, targetName)); prepared.diff = dry.stdout;
+    prepared.outputSha = sha(prepared.output);
+    await fs.writeFile(path.join(root, 'computed-output.md'), prepared.output, { flag: 'wx', mode: 0o600 });
     await this.assertCase(prepared); return prepared;
   }
   private run(value: CurrentCaptureCase, action: "write" | "dry-run", vault: string) {
-    return this.execute(value.python, [path.join(value.root, "scripts/obsidian_capture/capture.py"), action, "--vault", vault, "--protocol", path.join(value.root, "protocol.json"), "--content-file", path.join(value.root, "content.md"), ...(action === "write" ? ["--confirm"] : [])], value.root);
+    const script = path.join(value.root, "scripts/obsidian_capture/capture.py");
+    // Only the isolated mirror uses this adapter. Actual library writes always
+    // go through Win32 pinned handles below; the frozen business source is intact.
+    return this.execute(value.python, [...(process.platform === 'win32' ? ['-c', WINDOWS_CAPTURE_COMPUTE, script] : [script]), action, "--vault", vault, "--protocol", path.join(value.root, "protocol.json"), "--content-file", path.join(value.root, "content.md"), ...(action === "write" ? ["--confirm"] : [])], value.root);
   }
   private runInDirectory(value: CurrentCaptureCase, fd: number, identity: { dev: number; ino: number }): Promise<{ exit: number }> {
     // 仅启动桥：进入已核验目录对象后调用原公开 CLI，不计算或改写正文。
@@ -151,9 +160,19 @@ export class KnowledgeCurrentCapture {
     for (const [name, expected] of [["backup-before.md", value.originalSha], ["content.md", value.contentSha], ["protocol.json", value.protocolSha]]) {
       if (sha(await bytes(path.join(value.root, name!))) !== expected) throw new KnowledgeCurrentCaptureError("记录流程草稿、协议或原文副本已变化，请重新预览", "CURRENT_CASE_CHANGED");
     }
+    if (value.outputSha && sha(await bytes(path.join(value.root, 'computed-output.md'))) !== value.outputSha) throw new KnowledgeCurrentCaptureError('原流程计算结果已变化，请重新预览', 'CURRENT_CASE_CHANGED');
   }
   async confirm(value: CurrentCaptureCase, parent: string, guard: () => Promise<void>, expectedParent?: { dev: number; ino: number }): Promise<void> {
     await this.assertCase(value);
+    if (process.platform === 'win32') {
+      if (!value.outputSha || value.outputSha !== sha(value.output)) throw new KnowledgeCurrentCaptureError('原流程计算的最终内容已变化，请重新预览', 'CURRENT_CASE_CHANGED');
+      const identity = await fs.lstat(parent);
+      if (!identity.isDirectory() || identity.isSymbolicLink() || expectedParent && (identity.dev !== expectedParent.dev || identity.ino !== expectedParent.ino)) throw new KnowledgeCurrentCaptureError('目标父目录已变化，请重新预览', 'CURRENT_PARENT_CHANGED');
+      await guard();
+      try { await windowsSafeIO(value.python, { operation: 'replace', parent, parentIdentity: [identity.dev, identity.ino], name: value.targetName, before: value.originalSha, content: value.output.toString('base64') }); }
+      catch { throw new KnowledgeCurrentCaptureError('当前区更新结果未确认，请核对目标页和保留的原文副本，不会自动重试', 'CURRENT_WRITE_UNVERIFIED', true); }
+      return;
+    }
     const directory = await fs.open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
       const identity = await directory.stat();

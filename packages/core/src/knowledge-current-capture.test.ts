@@ -3,7 +3,20 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { CURRENT_CAPTURE_SOURCES, KnowledgeCurrentCapture, captureSectionAnchors } from "./knowledge-current-capture.js";
+import { spawnSync } from 'node:child_process';
+import { CURRENT_CAPTURE_SOURCES, KnowledgeCurrentCapture, captureSectionAnchors, WINDOWS_CAPTURE_COMPUTE } from "./knowledge-current-capture.js";
+
+test('Windows 镜像适配调用冻结原计算：与CLI输出字节相同，原摘要变化仍拒绝', async () => {
+  const f = await fixture(), original = Buffer.from('# 页\r\n<!-- sync:start section="current" -->\r\n旧\r\n<!-- sync:end -->\r\n尾文');
+  const value = await f.runner.preview(original, '新状态', '页.md'); const mirror = path.join(value.root, 'mirror'), target = path.join(mirror, '页.md');
+  const args = ['-I', '-B', '-X', 'utf8', '-c', WINDOWS_CAPTURE_COMPUTE, path.join(value.root, 'scripts/obsidian_capture/capture.py'), 'write', '--vault', mirror, '--protocol', path.join(value.root, 'protocol.json'), '--content-file', path.join(value.root, 'content.md')];
+  await fs.writeFile(target, original);
+  const result = spawnSync(value.python, args, { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(await fs.readFile(target), value.output);
+  await fs.writeFile(target, original.toString() + '外部修改');
+  const rejected = spawnSync(value.python, args, { encoding: 'utf8' }); assert.notEqual(rejected.status, 0); assert.match(rejected.stdout, /expected_source_sha256/);
+  assert.equal(await fs.readFile(target, 'utf8'), original.toString() + '外部修改');
+});
 
 test("章节追加沿原 CLI 插在章节末尾，并真实呈现 CRLF 重新序列化与完整最终字节", async () => {
   const f = await fixture();

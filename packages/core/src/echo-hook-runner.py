@@ -9,6 +9,12 @@ import shutil
 import subprocess
 import sys
 import time
+import queue
+import threading
+
+if os.name == "nt":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
 
 
 def digest(data):
@@ -33,6 +39,33 @@ def remaining_budget(deadline, stage):
 
 
 def read_hook_input(deadline):
+    if os.name == "nt":
+        # Windows select supports sockets, not the anonymous stdin pipe.
+        import msvcrt
+        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+        result = queue.Queue(maxsize=1)
+        def read_bounded():
+            try:
+                chunks, size = [], 0
+                while True:
+                    chunk = os.read(sys.stdin.fileno(), min(65_536, 3_000_001 - size))
+                    if not chunk:
+                        result.put(b"".join(chunks))
+                        return
+                    size += len(chunk)
+                    if size > 3_000_000:
+                        raise ValueError("hook input size exceeded")
+                    chunks.append(chunk)
+            except Exception as error:
+                result.put(error)
+        threading.Thread(target=read_bounded, daemon=True).start()
+        try:
+            value = result.get(timeout=remaining_budget(deadline, "input"))
+        except queue.Empty:
+            raise TimeoutError("hook input deadline exceeded")
+        if isinstance(value, Exception):
+            raise value
+        return value
     chunks, size = [], 0
     fd = sys.stdin.fileno()
     while True:
@@ -246,11 +279,26 @@ def main():
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "PRETOOL_", "STOP_", "CROSS_PROJECT_", "LANG_DRIFT_", "BASH_FUNC_", "PYTHON")) and k not in ("BASH_ENV", "ENV", "CDPATH", "SHELLOPTS", "BASHOPTS", "DEEPSEEK_API_KEY")}
     env.update(CODEX="1", PWD=str(cwd), TMPDIR=str(state / "tmp"), ECHO_RUNTIME_STATE_ROOT=str(state), ECHO_WRITE_AUTH_DIR=str(state / "auth"), ECHO_CORRECTION_STATE_DIR=str(state / "correction-log"), ECHO_SOURCE_DEDUPE_DIR=str(state / "source-dedupe"), STOP_CLOSEOUT_DEDUPE_DIR=str(state / "closeout-dedupe"), ECHO_AUDIT_ROOT=str(state / "audit"), ECHO_ACTIVE_CHECK=check_id)
-    env["PATH"] = str(root / "bin") + os.pathsep + env.get("PATH", "")
-    bash = shutil.which("bash")
-    if not bash or not shutil.which("python3"):
+    runtime_paths = [str(root / "bin")]
+    if os.name == "nt":
+        bash = manifest.get("bashPath")
+        if not isinstance(bash, str):
+            raise ValueError("packaged Bash required")
+        checked_file(bash)
+        git_root = Path(bash).parents[2]
+        checked_file(git_root / "cmd/git.exe")
+        runtime_paths += [str(git_root / "usr/bin"), str(git_root / "cmd")]
+        # Preserve native C:/ paths in the JSON payload and Python-facing env.
+        # MSYS owns conversion only for shell filesystem arguments.
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["LC_ALL"] = "C.UTF-8"
+    else:
+        bash = shutil.which("bash")
+    env["PATH"] = os.pathsep.join(runtime_paths + [env.get("PATH", "")])
+    if not bash or (os.name != "nt" and not shutil.which("python3")):
         raise ValueError("Bash/Python dependency unavailable")
-    result = subprocess.run([bash, str(root / "adapted" / check["script"])], input=json.dumps(event, ensure_ascii=False), text=True, capture_output=True, cwd=cwd, env=env, timeout=remaining_budget(deadline, "execution"))
+    result = subprocess.run([bash, (root / "adapted" / check["script"]).as_posix()], input=json.dumps(event, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True, cwd=cwd, env=env, timeout=remaining_budget(deadline, "execution"))
     if len(result.stdout) + len(result.stderr) > 1_000_000:
         raise ValueError("hook output size exceeded")
     if check["event"] == "Stop":

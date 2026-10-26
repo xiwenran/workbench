@@ -2,6 +2,82 @@
   "version": 1,
   "canvasVersion": "0.1.100",
   "targets": {
+    "win32-x64": {
+      "pythonVersion": "3.13.17",
+      "pythonSource": "echo/runtime/win32-x64/python/python.exe",
+      "pythonWheels": [
+        {
+          "filename": "certifi-2026.10.23-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl",
+          "sha256": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1"
+        },
+        {
+          "filename": "charset_normalizer-3.5.2-cp313-cp313-win_amd64.whl",
+          "url": "https://files.pythonhosted.org/packages/9c/76/b8ec57f4e9ee3253541abf95e4a462c0175fe8032dcd070f1f2421240942/charset_normalizer-3.5.2-cp313-cp313-win_amd64.whl",
+          "sha256": "78456a747de8dc58360ffa581f30a002baf5aa28cb262536545e91f113ed7639"
+        },
+        {
+          "filename": "fonttools-4.67.0-cp313-cp313-win_amd64.whl",
+          "url": "https://files.pythonhosted.org/packages/c1/f6/39e9461211309965514642c005a8d51e866a1092f69f5f693b16de9c5395/fonttools-4.67.0-cp313-cp313-win_amd64.whl",
+          "sha256": "7343cd0ef70edf8be7f4913cb9b55b992fb4e04055b47dcfecddcc2eb045a9d2"
+        },
+        {
+          "filename": "idna-3.20-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+          "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+        },
+        {
+          "filename": "numpy-2.5.4-cp313-cp313-win_amd64.whl",
+          "url": "https://files.pythonhosted.org/packages/90/8c/140a40398a66b4471211be1affdb6ed24c486d581bd28d07b7f2fcb69540/numpy-2.5.4-cp313-cp313-win_amd64.whl",
+          "sha256": "8b4d2fd2d34e5f8c9235ee787de5631a37a28402b15cb80814df973d2be54129"
+        },
+        {
+          "filename": "pillow-13.0.0-cp313-cp313-win_amd64.whl",
+          "url": "https://files.pythonhosted.org/packages/d7/ed/1b16fb66a37e1b9e41370b93b2c614c7da761a5b2a41dc333f7af4639962/pillow-13.0.0-cp313-cp313-win_amd64.whl",
+          "sha256": "9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42"
+        },
+        {
+          "filename": "requests-2.34.2-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+          "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+        },
+        {
+          "filename": "scipy-1.18.1-cp313-cp313-win_amd64.whl",
+          "url": "https://files.pythonhosted.org/packages/93/0e/e0348fbc0dbab65c114cf78957e7dfeb49f8e8b556b4d930cc12ff195e18/scipy-1.18.1-cp313-cp313-win_amd64.whl",
+          "sha256": "559ed65f60c1af5a03f3912605a1b5114f522c7c32fb23c3376ae8f03219fe28"
+        },
+        {
+          "filename": "urllib3-2.8.0-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+          "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+        }
+      ],
+      "canvasNative": {
+        "url": "https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-0.1.100.tgz",
+        "sha256": "a918366995d85d6989bd85c1c82f21eae90479cb1df40c2d6867ccb00338595b",
+        "package": "canvas-win32-x64-msvc",
+        "integrity": "sha512-MyT1j3mHC2+Lu4pBi9mKyMJhtP6U7k7EldY7sj/uS5gJA65gTXt8MefJQXLJo5d/vZbuWmfxzkEUNc/urV3pHA=="
+      },
+      "tools": {
+        "ffmpeg": {
+          "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-26-14-25/ffmpeg-n9.0.2-36-g6882969ce9-win64-gpl-9.0.zip",
+          "archiveSha256": "10a8e6c92d82ab5af285e736f63a871db30568d311b33a87b0ecb2477ceb8292",
+          "entry": "ffmpeg-n9.0.2-36-g6882969ce9-win64-gpl-9.0/bin/ffmpeg.exe",
+          "binarySha256": "10b9e38681ac8f73109291edbd88aea2e3f32ce04b562d1a6df679d76f455910",
+          "license": "GPL-3.0-or-later",
+          "source": "https://github.com/FFmpeg/FFmpeg/commit/6882969ce9"
+        },
+        "ffprobe": {
+          "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-26-14-25/ffmpeg-n9.0.2-36-g6882969ce9-win64-gpl-9.0.zip",
+          "archiveSha256": "10a8e6c92d82ab5af285e736f63a871db30568d311b33a87b0ecb2477ceb8292",
+          "entry": "ffmpeg-n9.0.2-36-g6882969ce9-win64-gpl-9.0/bin/ffprobe.exe",
+          "binarySha256": "bc7540799b82e4f92f6273147014ba37b6c2c8a1b2be0477efd56cafd2d1b93e",
+          "license": "GPL-3.0-or-later",
+          "source": "https://github.com/FFmpeg/FFmpeg/commit/6882969ce9"
+        }
+      },
+      "toolLicenseEntry": "ffmpeg-n9.0.2-36-g6882969ce9-win64-gpl-9.0/LICENSE.txt"
+    },
     "darwin-arm64": {
       "pythonVersion": "3.13.17",
       "pythonSource": "echo/runtime/darwin-arm64/python/bin/python3",

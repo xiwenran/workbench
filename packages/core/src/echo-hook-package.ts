@@ -16,6 +16,8 @@ export interface EchoHookPackageOptions {
   appDataDir: string; adapterSourcePath: string; sourceRoot?: string;
   /** Trusted packaged interpreter; null explicitly marks unavailable resources. */
   pythonPath?: string | null;
+  /** Verified, self-contained PortableGit Bash. Required on Windows. */
+  bashPath?: string | null;
   platform?: NodeJS.Platform;
   getClient?: () => EchoHookPackageClient | Promise<EchoHookPackageClient>;
 }
@@ -36,9 +38,15 @@ export class EchoHookPackageError extends Error {
 type Owned = { sha256: string; event: string; index: number; definitionSha256: string; command: string };
 type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[] };
 type Check = { id: string; event: string; script: string; matcher?: string };
-type Manifest = { adapterVersion: 1 | 2; engineVersion: CodexEngineVersion; pythonPath: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[]; derivedFrom?: string };
+type Manifest = { adapterVersion: 1 | 2; engineVersion: CodexEngineVersion; pythonPath: string; bashPath?: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[]; derivedFrom?: string };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+export function quoteWindowsHookArgument(value: string): string {
+  // cmd expands percent and delayed-expansion variables even inside quotes.
+  if (/[\0\r\n"%!^&|<>]/.test(value)) throw new EchoHookPackageError("执行检查路径包含 Windows 命令特殊字符，请移动到普通路径");
+  return `"${value}"`;
+}
+const bashPath = (value: string) => value.replaceAll("\\", "/").replace(/^([A-Za-z]):\//, (_, drive: string) => `/${drive.toLowerCase()}/`);
 const queues = new Map<string, Promise<unknown>>();
 const checks: Check[] = [
   { id: "push", event: "PreToolUse", script: "scripts/codex/pretool-git-push-sanitize.sh" },
@@ -293,6 +301,10 @@ export class EchoHookPackageManager {
     if (![1, 2].includes(manifest.adapterVersion) || !isSupportedCodexEngineVersion(manifest.engineVersion) || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || !isKnownEchoHookSourceSet(manifest.adapterVersion, manifest.sources)) throw new Error("运行包契约不匹配");
     if (typeof manifest.pythonPath !== "string" || !path.isAbsolute(manifest.pythonPath) || manifest.pythonPath.includes("\0")) throw new Error("运行包解释器路径无效");
     await read(manifest.pythonPath);
+    if ((this.options.platform ?? process.platform) === "win32") {
+      if (!this.options.bashPath || manifest.bashPath !== this.options.bashPath) throw new Error("运行包 Bash 路径不匹配");
+      await read(manifest.bashPath);
+    }
     const required = ["runner.py", "bin/python3", ...Object.keys(manifest.sources).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
     if (!manifest.files || JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(required)) throw new Error("运行包文件清单不完整");
     for (const [relative, expected] of Object.entries(manifest.files)) {
@@ -338,10 +350,15 @@ export class EchoHookPackageManager {
     return { selectedSha256: settings.selectedSha256, changed: files.some(file => file.changed), files };
   }
   async #dependencies(): Promise<string | undefined> {
-    if ((this.options.platform ?? process.platform) !== "darwin") return "此平台的执行检查尚未验证，本期仅开放 macOS";
+    const platform = this.options.platform ?? process.platform;
+    if (platform !== "darwin" && platform !== "win32") return "此平台的执行检查尚未验证";
+    if (platform === "win32" && (!this.options.bashPath || !this.options.pythonPath)) return "随包 Bash 或 Python 运行资源不可用，请更新工作台";
     const python = this.options.pythonPath === undefined ? "python3" : this.options.pythonPath;
     if (!python) return "随包 Python 运行资源不可用，请更新工作台";
-    try { await promisify(execFile)("bash", ["--version"], { timeout: 3000 }); await promisify(execFile)(python, ["-I", "-S", "-B", "--version"], { timeout: 3000 }); }
+    try {
+      if (platform === "win32") { await read(this.options.bashPath!); quoteWindowsHookArgument(this.options.bashPath!); quoteWindowsHookArgument(python); }
+      await promisify(execFile)(this.options.bashPath ?? "bash", ["--version"], { timeout: 3000 }); await promisify(execFile)(python, ["-I", "-S", "-B", "--version"], { timeout: 3000 });
+    }
     catch { return "Bash 或 Python 不可用；不会安装全局依赖"; }
     return undefined;
   }
@@ -359,7 +376,7 @@ export class EchoHookPackageManager {
     await read(pythonPath);
     const bytes: Record<string, Buffer> = {
       "runner.py": await read(this.options.adapterSourcePath),
-      "bin/python3": Buffer.from(`#!/bin/sh\nexec ${quote(pythonPath)} -I -S -B "$@"\n`)
+      "bin/python3": Buffer.from(`#!/bin/sh\nexec ${quote((this.options.platform ?? process.platform) === "win32" ? bashPath(pythonPath) : pythonPath)} -I -S -B${(this.options.platform ?? process.platform) === "win32" ? " -X utf8" : ""} "$@"\n`)
     };
     const frozenSources = sourcesFor(version);
     for (const [relative, expected] of Object.entries(frozenSources)) {
@@ -370,7 +387,7 @@ export class EchoHookPackageManager {
     }
     // Recheck the frozen source after the complete read, before any package write.
     for (const [relative, expected] of Object.entries(frozenSources)) if (hash(await read(path.join(sourceRoot, relative))) !== expected) throw new Error("固定来源并发变化");
-    const manifest: Manifest = { adapterVersion: version, engineVersion: CODEX_ENGINE_VERSION, pythonPath, sources: { ...frozenSources }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks: checksFor(version) };
+    const manifest: Manifest = { adapterVersion: version, engineVersion: CODEX_ENGINE_VERSION, pythonPath, ...((this.options.platform ?? process.platform) === "win32" ? { bashPath: this.options.bashPath! } : {}), sources: { ...frozenSources }, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])), checks: checksFor(version) };
     const raw = Buffer.from(JSON.stringify(manifest, null, 2)), sha = hash(raw), directory = path.join(this.root, sha);
     await safePath(directory, true);
     if (await optional(path.join(directory, "manifest.json"))) await this.#package(sha);
@@ -416,9 +433,13 @@ export class EchoHookPackageManager {
     const definitions = manifest.checks.map(check => {
       const invocation = `${quote(manifest.pythonPath)} -I -S -B ${quote(path.join(this.root, sha, "runner.py"))} ${quote(path.join(this.root, sha))} ${quote(sha)} ${quote(check.id)}`;
       // The native shell owns Stop's unconditional audit contract even if Python/runner is absent.
-      const command = check.event === "Stop"
+      let command = check.event === "Stop"
         ? `( ${invocation} ) >/dev/null; printf '%s\\n' '{"continue":true}'; exit 0`
         : `${invocation}; echo_hook_code=$?; if [ "$echo_hook_code" -ne 0 ]; then printf '%s\\n' 'Echo check unavailable or rejected' >&2; exit 2; fi`;
+      if (manifest.bashPath) {
+        const native = [manifest.pythonPath, "-I", "-S", "-B", path.join(this.root, sha, "runner.py"), path.join(this.root, sha), sha, check.id].map(quoteWindowsHookArgument).join(" ");
+        command = check.event === "Stop" ? `${native} >nul & echo {"continue":true} & exit /b 0` : native;
+      }
       const group = { ...(check.event === "PreToolUse" ? { matcher: check.matcher ?? "Bash" } : {}), hooks: [{ type: "command", command, timeout: 30 }] };
       return { event: check.event, group, command, definitionSha256: hash(JSON.stringify(group)) };
     });

@@ -1,6 +1,7 @@
 import { KnowledgeRadarService } from "../../packages/core/src/knowledge-radar-service.js";
 import { configureComputerUse } from "../../packages/core/src/computer-use-connection.js";
 import type { ComputerUseMcpConnection } from "../../packages/core/src/computer-use-types.js";
+import { resolveWindowsGitRuntime } from '../../packages/core/src/windows-git-runtime.js';
 import { KnowledgeRelationsService } from "../../packages/core/src/knowledge-relations-service.js";
 import { EchoPipelineReviewService } from "../../packages/core/src/echo-pipeline-review.js";
 import { AuxWorkerService } from "../../packages/core/src/aux-worker-service.js";
@@ -140,11 +141,19 @@ export async function startLocalService(options: LocalServiceOptions) {
     try { bundledEcho = await resolveEchoRuntimeBundle(options.managedCodex.resourceRoot); }
     catch (cause) { bundledEchoError = cause instanceof Error ? cause.message : 'Echo 随包运行资源不可用'; }
   }
+  let windowsGit: Awaited<ReturnType<typeof resolveWindowsGitRuntime>> | undefined;
+  if (options.managedCodex && process.platform === 'win32') {
+    try {
+      windowsGit = await resolveWindowsGitRuntime(options.managedCodex.resourceRoot);
+      process.env.PATH = path.dirname(windowsGit.gitPath) + path.delimiter + (process.env.PATH ?? '');
+    } catch (error) { console.error('Windows 随包 Git／Bash 不可用：', error instanceof Error ? error.message : String(error)); }
+  }
   const echoHooks = options.managedCodex ? new EchoHookPackageManager({
     appDataDir: options.appDataDir,
     adapterSourcePath: echoAdapterSourcePath(options.managedCodex.resourceRoot),
     sourceRoot: path.join(options.managedCodex.resourceRoot, "echo/hook-sources"),
     pythonPath: bundledEcho?.pythonCandidates[0] ?? null,
+    bashPath: windowsGit?.bashPath ?? null,
     getClient: () => {
       if (!runtimeAvailable || !client) throw new Error("内置 Codex 引擎不可用");
       return client;
@@ -155,7 +164,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const knowledgePython = bundledEcho?.pythonCandidates ?? (options.managedCodex ? [] : undefined);
   const assertKnowledgeResources = async () => { if (options.managedCodex && !bundledEcho) throw new KnowledgeLibraryError('知识库运行资源不可用，请更新工作台', 'ECHO_RUNTIME_UNAVAILABLE', 500); };
   const echoTaskRuleDiscovery = workflowResources ? new EchoTaskRuleDiscovery(workflowResources, bundledEcho?.pythonCandidates[0] ?? null, assertKnowledgeResources) : undefined;
-  const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir);
+  const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir, bundledEcho?.pythonCandidates[0]);
   const echoContentPipeline = options.managedCodex ? new EchoContentPipeline(path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), bundledEcho?.pythonCandidates[0] ?? null, knowledgeLibrary, assertKnowledgeResources, path.join(options.appDataDir, "knowledge-library.json")) : undefined;
   const knowledgeReaderState = new KnowledgeReaderStore(knowledgeLibrary, options.appDataDir);
   const knowledgeRelations = options.managedCodex && bundledEcho ? new KnowledgeRelationsService(knowledgeLibrary, knowledgeReaderState, options.appDataDir, path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), bundledEcho.pythonCandidates[0] ?? null, assertKnowledgeResources) : undefined;

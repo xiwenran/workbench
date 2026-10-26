@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
-import { EchoHookPackageManager, ECHO_HOOK_FROZEN_SOURCES, ECHO_WORKFLOW_HOOK_SOURCES, isKnownEchoHookSourceSet, type EchoHookBinding } from "./echo-hook-package.js";
+import { EchoHookPackageManager, ECHO_HOOK_FROZEN_SOURCES, ECHO_WORKFLOW_HOOK_SOURCES, isKnownEchoHookSourceSet, quoteWindowsHookArgument, type EchoHookBinding } from "./echo-hook-package.js";
 import { createHash } from "node:crypto";
+import { CODEX_ENGINE_VERSION } from "./codex-engine-version.js";
 
 const adapterSourcePath = fileURLToPath(new URL("./echo-hook-runner.py", import.meta.url));
 // These are the already audited read-only source snapshots, never real user config.
@@ -239,7 +240,7 @@ test('工作台普通会话按真实身份执行，伪造身份不改变提醒�
   const sha=status.selectedSha256!, directory=path.join(f.appData,'echo-hook-packages',sha), sid='direct-main';
   const transcript=path.join(f.appData,'codex/sessions',`rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript),{recursive:true});
   const index=path.join(f.appData,'codex-managed-conversation-links.json');
-  const link={threadId:sid,cwd:f.cwd,provider:'deepseek',echoHooks:{sha256:sha,adapterVersion:2,engineVersion:'0.160.0'}};
+  const link={threadId:sid,cwd:f.cwd,provider:'deepseek',echoHooks:{sha256:sha,adapterVersion:2,engineVersion:CODEX_ENGINE_VERSION}};
   const save=async(value:unknown[])=>fs.writeFile(index,JSON.stringify(value));
   const run=async(user:string, assistant='', check='self-claim', command='python3 -c "print(3+5)"', tool='Bash')=>{
     const rows=[{type:'session_meta',payload:{id:sid,model_provider:'deepseek'}},{type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:user}]}},...(assistant?[{type:'response_item',payload:{type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:assistant}]}}]:[]),{type:'turn_context',payload:{turn_id:'direct-turn',cwd:f.cwd}}];
@@ -423,7 +424,7 @@ test("固定检查来源变化只报告差异，不执行、导入或替换已�
 
 test("绑定包损坏、缺失、旧版本与外部改动明确拒绝", frozen, async () => {
   const f = await fixture(); const status = await f.manager.importFixedBundle();
-  const binding: EchoHookBinding = { sha256: status.selectedSha256!, adapterVersion: 1, engineVersion: "0.160.0" };
+  const binding: EchoHookBinding = { sha256: status.selectedSha256!, adapterVersion: 1, engineVersion: CODEX_ENGINE_VERSION };
   await assert.rejects(f.manager.configForBinding({ ...binding, sha256: "f".repeat(64) }, f.cwd), /ENOENT/);
   await assert.rejects(f.manager.configForBinding({ ...binding, engineVersion: "old" } as any, f.cwd), /版本不支持/);
   const tree = JSON.parse(await fs.readFile(f.target, "utf8")); tree.hooks.PreToolUse[1].hooks[0].command = "foreign"; await fs.writeFile(f.target, JSON.stringify(tree));
@@ -568,7 +569,7 @@ test("工作流程包保留旧包绑定，文件修改与派发检查独立注�
 for (const provider of ['openai', 'deepseek'] as const) test(`宿主检查核对真实回合与受控父子合同，伪造输入、提权与再次派发均拒绝 ${provider}`, frozen, async () => {
   const f = await fixture(); const imported = await f.manager.importWorkflowBundle();
   const sha = imported.selectedSha256!, directory = path.join(f.appData, "echo-hook-packages", sha);
-  const binding = { sha256: sha, adapterVersion: 2, engineVersion: "0.160.0" };
+  const binding = { sha256: sha, adapterVersion: 2, engineVersion: CODEX_ENGINE_VERSION };
   const sid = "host-child", turnId = "host-turn", file = path.join(f.cwd, "allowed.txt");
   const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
   const context = { turn_id: turnId, cwd: f.cwd, model: provider === 'openai' ? "gpt-6.1-sol" : 'deepseek-flash', effort: provider === 'openai' ? "medium" : 'high', approval_policy: "never", sandbox_policy: { type: "workspace-write", writable_roots: [file], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } };
@@ -610,7 +611,7 @@ test("内容执行器只识别已登记的实际只读回合，续发不沿用�
   const context = { turn_id: turnId, cwd, model: "gpt-6.1-sol", effort: "medium", approval_policy: "never", sandbox_policy: { type: "read-only", network_access: false } };
   const log = async (payload = context) => fs.writeFile(transcript, [{ type: "session_meta", payload: { id: sid } }, { type: "turn_context", payload }].map(row => JSON.stringify(row)).join("\n") + "\n");
   await log();
-  const link = { threadId: sid, cwd, taskId: "content-task", workflowKind: "text", workflowTurnId: turnId, workflowExecution: { model: context.model, effort: context.effort }, echoHooks: { sha256: sha, adapterVersion: 2, engineVersion: "0.160.0" } };
+  const link = { threadId: sid, cwd, taskId: "content-task", workflowKind: "text", workflowTurnId: turnId, workflowExecution: { model: context.model, effort: context.effort }, echoHooks: { sha256: sha, adapterVersion: 2, engineVersion: CODEX_ENGINE_VERSION } };
   const index = path.join(f.appData, "codex-managed-conversation-links.json"); await fs.writeFile(index, JSON.stringify([link]));
   const event = { hook_event_name: "PreToolUse", session_id: sid, turn_id: turnId, cwd, transcript_path: transcript, tool_name: "Bash", tool_input: { command: "python3 -c 'print(1+1)'" } };
   const run = (input: object) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
@@ -781,15 +782,20 @@ test("审计命令缺派发判定只提醒，旧纯文字派worker不构成真�
   assert.deepEqual(await f.manager.checkSource(), beforeSources);
 });
 
-test("Windows与Linux明确未就绪，不调用client或尝试导入源", async () => {
+test("Windows缺少随包资源与Linux明确未就绪，不调用client或尝试导入源", async () => {
   const f = await fixture();
   for (const platform of ["win32", "linux"] as const) {
     let calls = 0;
     const manager = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, platform, getClient: () => { calls++; return f.client; } });
-    const status = await manager.status(); assert.equal(status.available, false); assert.match(status.unavailableReason!, /仅开放 macOS/);
+    const status = await manager.status(); assert.equal(status.available, false); assert.match(status.unavailableReason!, platform === "win32" ? /随包 Bash 或 Python/ : /尚未验证/);
     await assert.rejects(manager.setEnabled(true), /请先导入/);
     assert.equal(calls, 0);
   }
+});
+
+test("Windows Hook 参数保留中文空格，拒绝 cmd 展开与命令注入", () => {
+  assert.equal(quoteWindowsHookArgument("C:\\工作台 资料\\O'Brien\\python.exe"), '"C:\\工作台 资料\\O\'Brien\\python.exe"');
+  for (const value of ['%PATH%', '!TEMP!', 'x"y', 'x&whoami', 'x|more', 'x>y', 'x<y', 'x^y', 'x\ny', 'x\0y']) assert.throws(() => quoteWindowsHookArgument(value), /特殊字符/);
 });
 
 test("设置保留未知字段，破损设置拒绝且不启动引擎", async () => {
