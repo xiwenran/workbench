@@ -602,3 +602,9 @@ Obsidian 后续结果：本人通过固定选项批准后，规范 create 命令
 面向普通用户的 Mac 分发标准路线由发布者使用 Developer ID 签名与 Apple 公证，接收者不需要开发者账号或创建证书。若目前不办理，保留个人测试分享边界；是否采用主密码模式需先明确使用体验，不自动切换现有存储或迁移真实凭据。应用首次打开提示、凭据解锁和更新后重复授权分别验收，不能互相替代。
 
 依据：[VS Code 源码](https://github.com/microsoft/vscode/blob/main/src/vs/platform/encryption/electron-main/encryptionMainService.ts)、[Electron 44.5.1 安全存储](https://github.com/electron/electron/blob/v44.5.1/docs/api/safe-storage.md)、[延迟初始化修复](https://github.com/electron/electron/pull/50419)、[KeePassXC 官方说明](https://keepassxc.org/docs/)、[Apple 分发说明](https://developer.apple.com/developer-id/)。
+
+### 19.7 已授权临时目录永久清理（2026-10-26）
+
+本人在收到具体清单、不可从废纸篓恢复及可重建说明后明确批准删除。执行前核对 6 个已结束发行目录的安装回执、目标路径和挂载边界，未发现目标中有运行程序或受保护凭据文件。永久删除清单中的 17 个 stage、web-dist 和 Electron 下载缓存目录，源码快照、成品、回退副本及安装回执保留。
+
+实际 df 可用量由 9,262,584 KiB 增至 10,608,068 KiB，净增加 1,345,484 KiB（约 1.28 GiB）；目录名义占用约 1.91 GiB，不按名义值报告释放量。回执为 `.tmp/cleanup-20261026/deletion-receipt.json`，记录全部已移除路径和保留回执，终态 completed。约 11 GiB 的研究测试挂载卷未处理，也未清空全局废纸篓。
