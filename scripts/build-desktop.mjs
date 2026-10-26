@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
@@ -23,7 +23,7 @@ const identity = desktopIdentity(channel);
 const mode = desktopBuildMode(repositoryRoot, channelOptions.argv);
 const frozenSource = mode.protectedMode ? await verifyFrozenSource(repositoryRoot, mode) : null;
 const root = mode.protectedMode ? mode.sourceRoot : repositoryRoot;
-const { ECHO_WORKFLOW_HOOK_SOURCES } = await tsImport(path.join(root, 'packages/core/src/echo-hook-package.ts'), import.meta.url);
+const { ECHO_WORKFLOW_HOOK_SOURCES } = await tsImport(pathToFileURL(path.join(root, 'packages/core/src/echo-hook-package.ts')).href, import.meta.url);
 const zhifaIntegration = await verifyZhifaIntegration(root);
 const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(root, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
 const codexPlatform = mode.platform;
@@ -98,7 +98,7 @@ await fs.copyFile(path.join(root, "packages/core/src/vendor/wechat/source.json")
 const echoResourceRoot = path.join(resourceRoot, "echo");
 await fs.mkdir(echoResourceRoot, { recursive: true });
 // 固定发行镜像与真实 SHA 清单；构建不读取维护者家目录。
-const { EchoWorkflowResources } = await tsImport(path.join(root, "packages/core/src/echo-workflow-resources.ts"), import.meta.url);
+const { EchoWorkflowResources } = await tsImport(pathToFileURL(path.join(root, "packages/core/src/echo-workflow-resources.ts")).href, import.meta.url);
 const workflowSource = path.join(root, "resources/echo-workflow-sources");
 await new EchoWorkflowResources(workflowSource).verify();
 const workflowDestination = path.join(echoResourceRoot, "workflow-sources");
