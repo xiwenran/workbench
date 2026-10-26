@@ -57,6 +57,8 @@ jobs:
           node scripts/build-desktop.mjs win32 x64 --channel=production "--rongjing-worker-root=$env:RONGJING_WORKER"
           if ($LASTEXITCODE -ne 0) { throw 'Windows 构建失败' }
       - name: Windows 真实运行与写入冲突检查
+        id: runtime
+        continue-on-error: true
         run: |
           node scripts/windows-runtime-probe.mjs apps/desktop/dist/package/resources .tmp/windows-acceptance/runtime-probe
           if ($LASTEXITCODE -ne 0) { throw 'Windows 随包运行资源验收失败' }
@@ -88,3 +90,9 @@ jobs:
             .tmp/windows-acceptance/SHA256SUMS.txt
             .tmp/windows-acceptance/app-smoke.json
             .tmp/windows-acceptance/app-smoke.log
+      - name: 保留运行验收的最终失败结果
+        if: always()
+        env:
+          RUNTIME_OUTCOME: ${{ steps.runtime.outcome }}
+        run: |
+          if ($env:RUNTIME_OUTCOME -ne 'success') { throw ('Windows 运行或写入验收未通过（' + $env:RUNTIME_OUTCOME + '），本轮 ZIP 仅供诊断，不是合格交付') }
