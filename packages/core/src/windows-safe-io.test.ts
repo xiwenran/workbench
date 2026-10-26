@@ -48,8 +48,50 @@ test('Windows 真机：原子更新、原始摘要和硬链接拒绝、独立读
   const g = await fixture(); const output = Buffer.from('新文\r\n完整结尾');
   await windowsSafeIO(python(), { ...g.input, operation: 'replace', content: output.toString('base64') });
   assert.deepEqual(await fs.readFile(g.target), output);
+  const saved = await fs.stat(g.target); assert.deepEqual([saved.dev, saved.ino], g.input.identity);
   const read = await windowsSafeIO(python(), { ...g.input, identity: undefined, operation: 'read' });
   assert.deepEqual(Buffer.from(String(read.content), 'base64'), output);
+});
+
+test('Windows 真机：事务关闭文件句柄后仍阻止原页改名交换，提交前仅可读旧完整内容', { skip: !windows }, async () => {
+  const f = await fixture(), content = Buffer.from('完整新文\r\n长于原文的部分'); let checked = false;
+  const result = await windowsSafeIO(python(), { ...f.input, operation: 'replace', content: content.toString('base64') }, { validated: async () => {
+    checked = true;
+    // This callback runs after the child CLOSED its file handle. Refusal must
+    // come from the pending transaction, not a sharing flag or byte-range lock.
+    await assert.rejects(fs.rename(f.target, f.target + '.exchanged'));
+    await assert.rejects(fs.writeFile(f.target, '未经核对的替代对象'));
+    assert.equal(await fs.readFile(f.target, 'utf8'), '原文\r\n');
+  } });
+  assert.equal(checked, true); assert.equal(result.durability, 'ntfs_transaction_commit');
+  assert.deepEqual(await fs.readFile(f.target), content);
+  await assert.rejects(fs.stat(f.target + '.exchanged'), { code: 'ENOENT' });
+});
+
+test('Windows 真机：新回执名由事务保留，外部同名创建被拒；更新回执不能交换源对象', { skip: !windows }, async () => {
+  const f = await fixture(), target = path.join(f.parent, '回执.json');
+  const input = { operation: 'durable_record', root: f.root, rootIdentity: f.input.rootIdentity, parent: f.parent, parentIdentity: f.input.parentIdentity, name: '回执.json', first: true, content: Buffer.from('{"阶段":"准备"}').toString('base64') };
+  await windowsSafeIO(python(), input, { validated: async () => {
+    await assert.rejects(fs.writeFile(target, '外部竞争对象', { flag: 'wx' }));
+    assert.ok(!(await fs.readdir(f.parent)).includes('回执.json'));
+  } });
+  assert.equal(await fs.readFile(target, 'utf8'), '{"阶段":"准备"}');
+  await assert.rejects(windowsSafeIO(python(), input));
+  await windowsSafeIO(python(), { ...input, first: false, content: Buffer.from('{"阶段":"完成"}').toString('base64') }, { validated: async () => {
+    await assert.rejects(fs.rename(target, target + '.exchanged'));
+    await assert.rejects(fs.writeFile(target, '替代回执'));
+    assert.equal(await fs.readFile(target, 'utf8'), '{"阶段":"准备"}');
+  } });
+  assert.equal(await fs.readFile(target, 'utf8'), '{"阶段":"完成"}');
+});
+
+test('Windows 真机：提交确认异常触发回滚，旧完整字节保留且新回执未出现', { skip: !windows }, async () => {
+  const f = await fixture();
+  await assert.rejects(windowsSafeIO(python(), { ...f.input, operation: 'replace', content: Buffer.from('尚未提交的新内容').toString('base64') }, { validated: async () => { throw new Error('测试中止提交'); } }), /测试中止提交/);
+  assert.equal(await fs.readFile(f.target, 'utf8'), '原文\r\n');
+  const target = path.join(f.parent, '中止回执.json');
+  await assert.rejects(windowsSafeIO(python(), { operation: 'durable_record', parent: f.parent, parentIdentity: f.input.parentIdentity, name: path.basename(target), first: true, content: Buffer.from('{}').toString('base64') }, { validated: async () => { throw new Error('测试中止回执'); } }), /测试中止回执/);
+  await assert.rejects(fs.stat(target), { code: 'ENOENT' });
 });
 
 test('Windows 真机：目录 junction、父目录身份变化与库外目标拒绝', { skip: !windows }, async () => {

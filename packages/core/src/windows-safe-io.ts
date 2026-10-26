@@ -18,7 +18,10 @@ class INFO(ctypes.Structure):
  _fields_=[('attributes',W.DWORD),('created',W.FILETIME),('accessed',W.FILETIME),('written',W.FILETIME),('volume',W.DWORD),('sizeHigh',W.DWORD),('sizeLow',W.DWORD),('links',W.DWORD),('indexHigh',W.DWORD),('indexLow',W.DWORD)]
 k.GetFileInformationByHandle.argtypes=[W.HANDLE,ctypes.POINTER(INFO)]; k.GetFileInformationByHandle.restype=W.BOOL
 k.SetFileInformationByHandle.argtypes=[W.HANDLE,ctypes.c_int,ctypes.c_void_p,W.DWORD]; k.SetFileInformationByHandle.restype=W.BOOL
-k.MoveFileExW.argtypes=[W.LPCWSTR,W.LPCWSTR,W.DWORD]; k.MoveFileExW.restype=W.BOOL
+k.FlushFileBuffers.argtypes=[W.HANDLE]; k.FlushFileBuffers.restype=W.BOOL
+k.GetVolumePathNameW.argtypes=[W.LPCWSTR,W.LPWSTR,W.DWORD]; k.GetVolumePathNameW.restype=W.BOOL
+k.GetVolumeInformationW.argtypes=[W.LPCWSTR,W.LPWSTR,W.DWORD,ctypes.POINTER(W.DWORD),ctypes.POINTER(W.DWORD),ctypes.POINTER(W.DWORD),W.LPWSTR,W.DWORD]; k.GetVolumeInformationW.restype=W.BOOL
+k.GetDriveTypeW.argtypes=[W.LPCWSTR]; k.GetDriveTypeW.restype=W.UINT
 class RENAME(ctypes.Structure):
  _fields_=[('replace',W.BOOL),('root',W.HANDLE),('length',W.DWORD),('name',W.WCHAR*1)]
 def error(): raise ctypes.WinError(ctypes.get_last_error())
@@ -85,10 +88,10 @@ def read(fd,limit):
  return b
 def locked(fd):
  os.lseek(fd,0,0); msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
-def rename(fd,target,replace):
+def rename(fd,target):
  target=canonical(target); raw=target.encode('utf-16-le')
  buf=ctypes.create_string_buffer(RENAME.name.offset+len(raw)); r=RENAME.from_buffer(buf)
- r.replace=bool(replace); r.root=None; r.length=len(raw)
+ r.replace=False; r.root=None; r.length=len(raw)
  ctypes.memmove(ctypes.addressof(buf)+RENAME.name.offset,raw,len(raw))
  if not k.SetFileInformationByHandle(msvcrt.get_osfhandle(fd),3,buf,len(buf)): error()
 def digest(b): return hashlib.sha256(b).hexdigest()
@@ -98,6 +101,65 @@ def checked(fd,p,expected,before,limit):
  if (current.st_dev,current.st_ino)!=(opened.st_dev,opened.st_ino) or digest(b)!=before: raise ValueError('source_changed')
  return b
 def output(v): print(json.dumps(v,ensure_ascii=False),flush=True)
+def transaction_write(target,data,p,limit,disposition=3,expected_digest=False):
+ # TxF is deliberately limited to local transaction-capable NTFS. There is no
+ # pathname-replace fallback: it cannot compare-and-swap an existing file ID.
+ volume=ctypes.create_unicode_buffer(32768)
+ if not k.GetVolumePathNameW(os.path.dirname(target),volume,len(volume)): error()
+ flags=W.DWORD(); fsname=ctypes.create_unicode_buffer(64)
+ if not k.GetVolumeInformationW(volume.value,None,0,None,None,ctypes.byref(flags),fsname,len(fsname)): error()
+ if k.GetDriveTypeW(volume.value) not in (2,3) or fsname.value.upper()!='NTFS' or not flags.value & 0x00200000:
+  raise RuntimeError('Windows安全写入仅支持启用文件事务的本地NTFS目录，不支持此卷；原文件未写入')
+ try:
+  tm=ctypes.WinDLL('ktmw32',use_last_error=True)
+  create=k.CreateFileTransactedW
+  tm.CreateTransaction.argtypes=[ctypes.c_void_p,ctypes.c_void_p,W.DWORD,W.DWORD,W.DWORD,W.DWORD,W.LPWSTR]; tm.CreateTransaction.restype=W.HANDLE
+  tm.CommitTransaction.argtypes=[W.HANDLE]; tm.CommitTransaction.restype=W.BOOL
+  tm.RollbackTransaction.argtypes=[W.HANDLE]; tm.RollbackTransaction.restype=W.BOOL
+  create.argtypes=[W.LPCWSTR,W.DWORD,W.DWORD,ctypes.c_void_p,W.DWORD,W.DWORD,W.HANDLE,W.HANDLE,ctypes.c_void_p,ctypes.c_void_p]; create.restype=W.HANDLE
+ except (AttributeError,OSError) as e: raise RuntimeError('当前Windows缺少安全文件事务支持；原文件未写入') from e
+ tx=tm.CreateTransaction(None,None,0,0,0,12000,'Workbench safe file commit')
+ if tx==W.HANDLE(-1).value: error()
+ fd=None; committed=False
+ try:
+  # Deny write/delete sharing while validating and modifying this exact object.
+  h=create(target,0xC0000000,1,None,disposition,0x00200000,None,tx,None,None)
+  if h==W.HANDLE(-1).value: error()
+  try:
+   i=info(h)
+   if i.attributes & 0x10 or i.links!=1: raise ValueError('not_independent_file')
+   if i.attributes & 0x4000: raise RuntimeError('Windows安全文件事务不支持EFS加密文件；原文件未写入')
+   fd=msvcrt.open_osfhandle(h,os.O_BINARY|os.O_RDWR); h=None
+  finally:
+   if h is not None: k.CloseHandle(h)
+  identity(fd,p.get('identity')); locked(fd)
+  if expected_digest:
+   before=read(fd,limit)
+   if digest(before)!=p.get('before'): raise ValueError('source_changed')
+  if len(data)>limit: raise ValueError('too_large')
+  os.lseek(fd,0,0); offset=0
+  while offset<len(data):
+   count=os.write(fd,data[offset:offset+65536])
+   if count<=0: raise OSError('transaction_write_incomplete')
+   offset+=count
+  os.ftruncate(fd,len(data))
+  if not k.FlushFileBuffers(msvcrt.get_osfhandle(fd)): error()
+  # Closing the file releases the sharing/byte locks. The transaction's own
+  # write dependency must now reject all outside swaps until commit/rollback.
+  os.close(fd); fd=None
+  if p.get('pauseBeforeCommit'):
+   output({'validated':True})
+   if sys.stdin.readline().strip()!='commit': raise ValueError('commit_aborted')
+  output({'committing':True})
+  if not tm.CommitTransaction(tx): error()
+  committed=True
+  return {'ok':True,'sha256':digest(data),'durability':'ntfs_transaction_commit'}
+ finally:
+  if fd is not None: os.close(fd)
+  rollback_error=None
+  if not committed and not tm.RollbackTransaction(tx): rollback_error=ctypes.WinError(ctypes.get_last_error())
+  k.CloseHandle(tx)
+  if rollback_error is not None: raise RuntimeError('文件事务回滚结果未确认，请核对原文件，勿重复提交：'+str(rollback_error))
 def execute(p):
  pins=Pins(); fds=[]
  try:
@@ -123,10 +185,9 @@ def execute(p):
    if before!=p.get('expected'): raise ValueError('记录已被另一处更新')
    data=p['content'].encode('utf-8')
    if len(data)>limit: raise ValueError('too_large')
-   temporary=os.path.join(directory,'state-'+str(uuid.uuid4())+'.next'); out=file(temporary,delete=True,create=True); fds.append(out)
-   with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
-   if source is not None: checked(source,target,None,before,limit)
-   rename(out,target,source is not None)
+   if source is not None: os.close(source); fds.remove(source)
+   # Revalidate expected content inside the transaction, not a stale outer read.
+   transaction_write(target,data,{**p,'before':before},limit,3 if content is not None else 1,content is not None)
    return {'written':True}
   parent=pins.directory(p['parent'],p.get('parentIdentity')); target=os.path.join(parent,name(p['name']))
   if 'root' in p:
@@ -134,23 +195,11 @@ def execute(p):
    if os.path.commonpath([root,parent])!=root: raise ValueError('outside_root')
   if op=='inspect': return {'ok':True}
   if op=='durable_record':
-   # App-owned journals: file flush plus documented write-through move replaces
-   # unsupported Windows directory fsync. No COPY_ALLOWED: cross-volume fails.
-   previous=None
-   try: previous=file(target,replaceable=True); fds.append(previous); locked(previous)
-   except FileNotFoundError: pass
-   if p.get('first') and previous is not None: raise FileExistsError('record_exists')
    data=base64.b64decode(p['content'],validate=True)
-   if len(data)>limit: raise ValueError('too_large')
-   temporary=os.path.join(parent,'.journal-'+str(uuid.uuid4())+'.tmp'); out=file(temporary,delete=True,replaceable=True,create=True); fds.append(out)
-   with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
-   tempIdentity=identity(out,None)
-   st=os.stat(temporary,follow_symlinks=False)
-   if (st.st_dev,st.st_ino)!=(tempIdentity.st_dev,tempIdentity.st_ino): raise ValueError('temporary_changed')
-   if not k.MoveFileExW(temporary,target,8 | (0 if p.get('first') else 1)): error()
-   st=os.stat(target,follow_symlinks=False)
-   if (st.st_dev,st.st_ino)!=(tempIdentity.st_dev,tempIdentity.st_ino): raise ValueError('record_readback_changed')
-   return {'ok':True,'durability':'file_flush_write_through_move'}
+   return transaction_write(target,data,p,limit,1 if p.get('first') else 4)
+  if op=='replace':
+   data=base64.b64decode(p['content'],validate=True)
+   return transaction_write(target,data,p,limit,3,True)
   if op=='read':
    fd=file(target,p.get('identity'),replaceable=True); fds.append(fd); locked(fd)
    before=os.fstat(fd); data=read(fd,limit); after=os.fstat(fd)
@@ -164,8 +213,8 @@ def execute(p):
    fd=file(source,p['identity']); fds.append(fd); locked(fd); data=checked(fd,source,p['identity'],p['before'],limit)
    temporary=os.path.join(parent,'.attachment-'+str(uuid.uuid4())+'.tmp'); out=file(temporary,delete=True,create=True); fds.append(out)
    with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
-   rename(out,target,False); return {'ok':True,'sha256':digest(data)}
-  fd=file(target,p.get('identity'),delete=op=='move',replaceable=op=='replace'); fds.append(fd)
+   rename(out,target); return {'ok':True,'sha256':digest(data)}
+  fd=file(target,p.get('identity'),delete=op=='move'); fds.append(fd)
   if op!='move': locked(fd)
   checked(fd,target,p.get('identity'),p['before'],limit)
   if op=='move':
@@ -176,15 +225,9 @@ def execute(p):
    if sys.stdin.readline().strip()!='commit': raise ValueError('commit_required')
    locked(fd)
    checked(fd,target,p.get('identity'),p['before'],limit)
-   output({'committing':True}); rename(fd,os.path.join(dest,name(p['destinationName'])),False)
+   output({'committing':True}); rename(fd,os.path.join(dest,name(p['destinationName'])))
    return {'ok':True}
-  if op!='replace': raise ValueError('unknown_operation')
-  data=base64.b64decode(p['content'],validate=True)
-  if len(data)>limit: raise ValueError('too_large')
-  temporary=os.path.join(parent,'.reader-'+str(uuid.uuid4())+'.tmp'); out=file(temporary,delete=True,create=True); fds.append(out)
-  with os.fdopen(os.dup(out),'wb') as w: w.write(data); w.flush(); os.fsync(w.fileno())
-  checked(fd,target,p.get('identity'),p['before'],limit)
-  rename(out,target,True); return {'ok':True,'sha256':digest(data)}
+  raise ValueError('unknown_operation')
  finally:
   for fd in reversed(fds): os.close(fd)
   pins.close()
@@ -206,7 +249,7 @@ export async function windowsSafeIO(python: string, input: object, options: { va
         const index = pending.indexOf('\n'), line = pending.slice(0, index); pending = pending.slice(index + 1);
         try {
           const result = JSON.parse(line) as Record<string, unknown>;
-          if (result.validated) void Promise.resolve().then(() => options.validated?.()).then(() => child.stdin!.end('commit\n'), error => { validationError = error; child.kill(); });
+          if (result.validated) void Promise.resolve().then(() => options.validated?.()).then(() => child.stdin!.end('commit\n'), error => { validationError = error; child.stdin!.end('abort\n'); });
           else if (result.committing) options.started?.(); else final = result;
         } catch { child.kill(); }
       }
@@ -214,6 +257,7 @@ export async function windowsSafeIO(python: string, input: object, options: { va
     child.stderr!.on('data', chunk => { if (failure.length < 4096) failure += String(chunk); });
     child.stdin!.on('error', () => { /* close determines ambiguous outcome */ }); child.once('error', reject);
     child.once('close', code => { if (validationError) reject(validationError); else if (code !== 0 || !final) reject(new Error(typeof final?.reason === 'string' ? final.reason : failure || 'Windows 文件操作结果未核对，请勿重复提交')); else resolve(final); });
-    if (options.validated) child.stdin!.write(JSON.stringify(input) + '\n'); else child.stdin!.end(JSON.stringify(input) + '\n');
+    const payload = { ...input, pauseBeforeCommit: Boolean(options.validated) };
+    if (options.validated) child.stdin!.write(JSON.stringify(payload) + '\n'); else child.stdin!.end(JSON.stringify(payload) + '\n');
   });
 }

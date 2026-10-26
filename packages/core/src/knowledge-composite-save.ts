@@ -48,7 +48,7 @@ export class KnowledgeCompositeSaveService {
   private async windowsRecord(file: string, content: string | Buffer, first: boolean) {
     if (!this.library.storagePython) throw new KnowledgeSaveError('组合保存安全运行资源不可用', 'COMPOSITE_STORAGE_INVALID', 500);
     const result = await windowsSafeIO(this.library.storagePython, { operation: 'durable_record', parent: path.dirname(file), name: path.basename(file), content: Buffer.from(content).toString('base64'), first, limit: 12 * 1024 * 1024 });
-    if (result.durability !== 'file_flush_write_through_move') throw new KnowledgeSaveError('组合保存回执未确认持久写入', 'COMPOSITE_STORAGE_INVALID', 500);
+    if (result.durability !== 'ntfs_transaction_commit') throw new KnowledgeSaveError('组合保存回执未确认事务提交', 'COMPOSITE_STORAGE_INVALID', 500);
   }
   private async syncDirectory() {
     const handle = await fs.open(this.directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
