@@ -67,14 +67,18 @@ jobs:
           $env:WORKBENCH_TEST_PYTHON = (Resolve-Path 'apps/desktop/dist/package/resources/echo/runtime/win32-x64/python/python.exe').Path
           node --import tsx --test packages/core/src/windows-safe-io.test.ts
           if ($LASTEXITCODE -ne 0) { throw 'Windows 写入冲突检查失败' }
-      - name: 打包私有 ZIP 并计算摘要
+      - name: 打包私有 ZIP
+        id: package
         run: |
           node scripts/package-desktop.mjs win32 x64 --channel=production
           if ($LASTEXITCODE -ne 0) { throw 'Windows 打包失败' }
-          $zips = @(Get-ChildItem dist/electron -Recurse -Filter '*.zip')
+      - name: 核对最终工作台 ZIP 并计算摘要
+        run: |
+          $zips = @(Get-ChildItem -LiteralPath 'dist/electron' -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Filter '工作台-win32-x64.zip' })
           if ($zips.Count -ne 1) { throw 'Windows ZIP 归属不明确' }
           $zips | ForEach-Object { $h = Get-FileHash -Algorithm SHA256 $_.FullName; $h.Hash.ToLower() + '  ' + $_.Name } | Out-File .tmp/windows-acceptance/SHA256SUMS.txt -Encoding utf8
       - name: 启动打包后的正式工作台
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: |
           node scripts/windows-acceptance.app-smoke.mjs
           if ($LASTEXITCODE -ne 0) { throw '打包工作台原生启动验收失败' }
@@ -85,7 +89,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            dist/electron/**/*.zip
+            dist/electron/*/工作台-win32-x64.zip
             .tmp/windows-acceptance/receipt.json
             .tmp/windows-acceptance/SHA256SUMS.txt
             .tmp/windows-acceptance/app-smoke.json
