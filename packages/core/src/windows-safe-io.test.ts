@@ -39,6 +39,12 @@ test('Windows helper Python 语法有效；非 Windows 明确拒绝执行', { sk
   assert.equal(await fs.readFile(f.target, 'utf8'), '原文\r\n');
 });
 
+test('Windows 身份域只读诊断：同目录 Node number/bigint、Python stat、Win32 64/128 位', { skip: !windows }, async t => {
+  const f = await fixture(); const stat = await fs.stat(f.parent), exact = await fs.stat(f.parent, { bigint: true });
+  const native = await windowsSafeIO(python(), { operation: 'identity_diagnostic', parent: f.parent });
+  t.diagnostic(JSON.stringify({ nodeNumber: [stat.dev, stat.ino], nodeBigInt: [String(exact.dev), String(exact.ino)], ...native }));
+});
+
 test('Windows 真机：原子更新、原始摘要和硬链接拒绝、独立读回', { skip: !windows }, async () => {
   const f = await fixture();
   await assert.rejects(windowsSafeIO(python(), { ...f.input, operation: 'replace', before: sha('错误版本'), content: Buffer.from('新文').toString('base64') }), /source_changed/);

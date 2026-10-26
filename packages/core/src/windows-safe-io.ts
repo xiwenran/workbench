@@ -164,6 +164,14 @@ def execute(p):
  pins=Pins(); fds=[]
  try:
   op=p['operation']; limit=p.get('limit',1048576)
+  if op=='identity_diagnostic':
+   parent=pins.directory(p['parent']); st=os.stat(parent,follow_symlinks=False); h=pins.paths[parent]; i=info(h)
+   class IDINFO(ctypes.Structure):
+    _fields_=[('volume',ctypes.c_ulonglong),('fileId',ctypes.c_ubyte*16)]
+   getid=k.GetFileInformationByHandleEx; getid.argtypes=[W.HANDLE,ctypes.c_int,ctypes.c_void_p,W.DWORD]; getid.restype=W.BOOL
+   fi=IDINFO()
+   if not getid(h,18,ctypes.byref(fi),ctypes.sizeof(fi)): error()
+   return {'pythonStat':[str(st.st_dev),str(st.st_ino)],'win32Info':[str(i.volume),str(i.indexHigh<<32|i.indexLow)],'win32FileIdInfo':[str(fi.volume),str(int.from_bytes(bytes(fi.fileId),'little'))]}
   if op=='feedback':
    parent=pins.directory(p['parent']); directory=os.path.join(parent,'operations-feedback')
    if p['action']=='write':

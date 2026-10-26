@@ -1,0 +1,27 @@
+name: Windows 文件身份只读诊断
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+      - run: npm ci
+      - name: 准备相同的随包 Python 并只读对比身份域
+        run: |
+          node scripts/prepare-echo-runtime.mjs .tmp/identity-runtime/echo/runtime/win32-x64
+          if ($LASTEXITCODE -ne 0) { throw '准备随包 Python 失败' }
+          $env:WORKBENCH_TEST_PYTHON = (Resolve-Path '.tmp/identity-runtime/echo/runtime/win32-x64/python/python.exe').Path
+          node --import tsx --test --test-name-pattern="身份域只读诊断" packages/core/src/windows-safe-io.test.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 身份只读诊断失败' }
