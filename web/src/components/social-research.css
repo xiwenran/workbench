@@ -1,3 +1,5 @@
+@import './feedback-dashboard.css';
+
 .research-module { display:grid; grid-template-columns:210px minmax(0,1fr); height:100%; min-height:0; background:var(--t-bg-app); color:var(--t-text-primary); font-size:var(--t-font-13); }
 .research-nav { display:flex; flex-direction:column; gap:18px; padding:16px 14px; background:var(--t-bg-sidebar); border-right:1px solid var(--t-line-hairline); min-width:0; }
 .research-nav h2 { margin:0; text-align:center; font-size:var(--t-font-15); }

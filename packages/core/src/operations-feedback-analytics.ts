@@ -1,7 +1,7 @@
 import type { FeedbackView, FeedbackSnapshot, FeedbackAccount, FeedbackPlatform } from './operations-feedback.js';
 import type { MetricValue } from './operations-feedback-import.js';
 
-export const FEEDBACK_ANALYTICS_METRICS = ['views', 'likes', 'saves', 'comments', 'shares'] as const;
+export const FEEDBACK_ANALYTICS_METRICS = ['views', 'likes', 'saves', 'comments', 'shares', 'followersGained'] as const;
 export const FEEDBACK_UNTAGGED_TOPIC = '__untagged__';
 export type FeedbackAnalyticsMetric = typeof FEEDBACK_ANALYTICS_METRICS[number];
 export interface FeedbackAnalyticsFilters {

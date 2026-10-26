@@ -234,6 +234,25 @@ async function selectAnalytics(ui: Awaited<ReturnType<typeof mount>>, label: str
 }
 const analyticsTitles = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="单篇统计列表"] tbody tr td:first-child button')].map(node=>node.textContent);
 
+test('看板按平台展示图表，账号筛选同步概况、排名与作品明细，标题搜索只影响明细', async context => {
+  context.mock.method(api,'view',async()=>analyticsFixture());
+  const ui=await mount();
+  try {
+    assert.equal(ui.host.querySelectorAll('[aria-label="运营看板"] [data-platform]').length, 3);
+    await selectAnalytics(ui,'统计账号','douyin');
+    const dashboard=ui.host.querySelector('[aria-label="运营看板"]')!;
+    assert.equal(dashboard.querySelectorAll('[data-platform]').length,1);
+    assert.match(dashboard.textContent!,/AI抖音案例/);
+    assert.doesNotMatch(dashboard.textContent!,/AI检索案例/);
+    assert.deepEqual(analyticsTitles(ui.host),['AI抖音案例']);
+    await ui.input('统计标题关键字','不存在');
+    assert.equal(analyticsTitles(ui.host).length,0);
+    assert.match(dashboard.textContent!,/AI抖音案例/);
+    assert.ok(dashboard.querySelector('[aria-label="发布数量趋势"]'));
+    assert.ok(dashboard.querySelector('[aria-label="选题对比"]'));
+  } finally { await act(async()=>ui.root.unmount()); }
+});
+
 test('统计默认按单篇浏览量倒序，指标切换、账号选题与标题筛选使用真实样本', async context=>{
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
