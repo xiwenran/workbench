@@ -153,13 +153,18 @@ if not prepared:
     raise ValueError('No drawing actions in preview')
 paper = '#fdfcf7'
 hand, nib = None, [0, 0]
+hand_calibration = None
 if p.get('hand'):
     calibrated = prepare_hand(dict(p['hand'], source=str(base / p['hand']['path'])), base, output, height, str(font), 0)
     source = Image.open(calibrated['source']).convert('RGBA')
-    # Display sizing is independent of the upstream full-canvas forearm calibration.
-    scale = min(calibrated['scale'], height * .32 / source.height)
+    forearm_to_edge = p['hand'].get('forearmToEdge', False)
+    if not isinstance(forearm_to_edge, bool):
+        raise ValueError('forearmToEdge must be boolean')
+    # Custom long sleeves retain the calibrated off-canvas cut edge.
+    scale = calibrated['scale'] if forearm_to_edge else min(calibrated['scale'], height * .32 / source.height)
     hand = source.resize((max(1, round(source.width * scale)), max(1, round(source.height * scale))), Image.Resampling.LANCZOS)
     nib = [v * scale for v in calibrated['nib']]
+    hand_calibration = {'sourceSize': list(source.size), 'scale': scale, 'nib': nib, 'forearmToEdge': forearm_to_edge, 'bottomAtTipZero': (source.height - calibrated['nib'][1]) * scale}
 def frame(t):
     image = Image.new('RGBA', (width, height), paper)
     for title in titles:
@@ -243,4 +248,4 @@ except BaseException:
     encoder.terminate()
     encoder.wait()
     raise
-(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'drawingSpeed': a['drawingSpeed'], 'drawingPlaybackRate': a['drawingPlaybackRate'], 'sourceDrawingSeconds': m['seconds'], 'renderedDrawingSeconds': a['end'] - a['start'], 'timeCompression': m.get('time_compression', 1)} for a, m, _, _ in prepared]}, indent=2))
+(output / 'drawing-report.json').write_text(json.dumps({'engine': 'draw-v2', 'handCalibration': hand_calibration, 'handwriting': [{'start': title['start'], 'end': title['end'], 'mode': title['metadata']['handwriting']['mode'], 'minimumSeconds': float(title['metadata']['handwriting']['minimum_seconds'])} for title in titles], 'actions': [{'path': a['path'], 'drawability': m['drawability'], 'semanticParts': m['parts'], 'start': a['start'], 'end': a['end'], 'sceneEnd': a.get('sceneEnd', duration), 'sourceCrop': a.get('crop'), 'drawingSpeed': a['drawingSpeed'], 'drawingPlaybackRate': a['drawingPlaybackRate'], 'sourceDrawingSeconds': m['seconds'], 'renderedDrawingSeconds': a['end'] - a['start'], 'timeCompression': m.get('time_compression', 1)} for a, m, _, _ in prepared]}, indent=2))
