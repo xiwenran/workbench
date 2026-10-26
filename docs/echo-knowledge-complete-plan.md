@@ -590,3 +590,15 @@ Obsidian 同名当日日志再次通过规范 create 命令尝试，本机 Hook 
 Apple 官方提供在钥匙串访问的证书助理中创建自签名证书的路径，固定本机身份无需 Developer ID，但不具备 Apple 公证保证。创建或信任证书涉及系统钥匙串变更，尚未执行。后续应明确该变更范围，再建立身份并在合成凭据与独立应用中验证两版更新；不得降低钥匙串访问控制、写死共享解密钥匙或放宽签名要求来换取免提示。
 
 Obsidian 后续结果：本人通过固定选项批准后，规范 create 命令已成功新建 `项目/xhsbj/changelog/2026-10-25.md`。与已审阅正文逐字读回一致，5,425 字节，SHA-256 为 `0dee19ebf86e67862119b7f4bca22fbdd8f42e25166e6106675a017c201cad99`。前述写入阻塞已解除，历史失败记录保留；未运行 PersonalWiki 同步脚本。
+
+### 19.6 分享体验纠偏与成熟方案核查（2026-10-26）
+
+本人要求暂停自签名创建，先参考成熟方案，接收者不应创建证书或手动配置证书信任。系统证书助理停在创建前，随后已退出；只读查询未找到 Workbench Local Signing 证书，未建立签名身份。前述个人自签名路线不再作为当前实施选择。
+
+已核对 VS Code 的 encryptionMainService 源码，它直接封装 Electron safeStorage。工作台固定的 Electron 44.5.1 文档明确指出，macOS 无有效一致签名时可能每次更新都要求钥匙串授权；其源码已包含延迟初始化修复，不能将历史的模块导入触发钥匙串问题归因为当前故障。系统后端可减少用户自行管理秘密的负担，但不能据此承诺临时签名升级免提示。
+
+另一成熟模式是 KeePassXC／Stronghold 的独立加密保险库，由主密码保护。它能解除凭据文件对应用签名身份的依赖，但用户需要解锁，且不能消除 macOS 对应用本身的分发检查。electron-store 的 encryptionKey 文档明确说明，将钥匙放进程序主要是隐藏配置，不应冒称同等安全。
+
+面向普通用户的 Mac 分发标准路线由发布者使用 Developer ID 签名与 Apple 公证，接收者不需要开发者账号或创建证书。若目前不办理，保留个人测试分享边界；是否采用主密码模式需先明确使用体验，不自动切换现有存储或迁移真实凭据。应用首次打开提示、凭据解锁和更新后重复授权分别验收，不能互相替代。
+
+依据：[VS Code 源码](https://github.com/microsoft/vscode/blob/main/src/vs/platform/encryption/electron-main/encryptionMainService.ts)、[Electron 44.5.1 安全存储](https://github.com/electron/electron/blob/v44.5.1/docs/api/safe-storage.md)、[延迟初始化修复](https://github.com/electron/electron/pull/50419)、[KeePassXC 官方说明](https://keepassxc.org/docs/)、[Apple 分发说明](https://developer.apple.com/developer-id/)。
