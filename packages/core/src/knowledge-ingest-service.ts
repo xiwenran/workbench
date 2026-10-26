@@ -93,7 +93,7 @@ export class KnowledgeIngestService {
     }
     return record;
   }
-  private async persist(record: KnowledgeIngestStoredRun) { await writeProjectKnowledgeIngest(await this.projectPath(record.run.projectId), record.run.id, record); }
+  private async persist(record: KnowledgeIngestStoredRun) { await writeProjectKnowledgeIngest(await this.projectPath(record.run.projectId), record.run.id, record, this.library.storagePython); }
   private async frozen(record: KnowledgeIngestStoredRun, except?: string) {
     await this.library.assertConnection(record.context.connection);
     const inbox = await this.library.snapshotAppendTarget(record.run.inboxPath, record.context.connection);

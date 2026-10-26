@@ -1,4 +1,4 @@
-import { storageLstat, sameStorageIdentity } from './windows-safe-io.js';
+import { storageLstat, sameStorageIdentity, storageIdentityPair, windowsSafeIO } from './windows-safe-io.js';
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -175,7 +175,7 @@ export async function saveProjectTextContent(projectPath: string, input: {
 }
 
 /** 宿主专用业务状态；普通正文接口不能写入。记录沿用 content/items 资产，不复制会话日志。 */
-export async function writeProjectKnowledgeIngest(projectPath: string, itemId: string, value: KnowledgeIngestStoredRun): Promise<void> {
+export async function writeProjectKnowledgeIngest(projectPath: string, itemId: string, value: KnowledgeIngestStoredRun, storagePython?: string): Promise<void> {
   if (!UUID_RE.test(itemId) || value.run.id !== itemId || value.context.binding.runId !== itemId) throw new Error("沉淀记录身份不匹配");
   const root = await fs.realpath(projectPath);
   const dir = path.join(root, "content", "items");
@@ -184,10 +184,16 @@ export async function writeProjectKnowledgeIngest(projectPath: string, itemId: s
   if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target || (await storageLstat(target)).isSymbolicLink()) throw new Error("沉淀状态文件不可写入");
   const before = await storageLstat(target);
   if (before.nlink !== 1 || before.size > 2 * 1024 * 1024) throw new Error("沉淀状态文件类型或大小不支持");
-  const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+  if (process.platform === 'win32' && !storagePython) throw new Error('沉淀状态安全写入运行资源不可用，原记录未写入');
+  const boundary = process.platform === 'win32' ? { root, rootIdentity: storageIdentityPair(await storageLstat(root)), parent: dir, parentIdentity: storageIdentityPair(await storageLstat(dir)), name: path.basename(target), identity: storageIdentityPair(before), limit: 2 * 1024 * 1024 } : undefined;
+  const snapshot = boundary ? await windowsSafeIO(storagePython!, { ...boundary, operation: 'read' }, { maxOutput: 4 * 1024 * 1024 }) : undefined;
+  if (snapshot && typeof snapshot.content !== 'string') throw new Error('沉淀状态原始字节未核实，原记录未写入');
+  const original = snapshot ? Buffer.from(snapshot.content as string, 'base64') : await fs.readFile(target);
+  const meta = JSON.parse(original.toString('utf8')) as SavedMetadata;
   if (meta.id !== itemId || typeof meta.title !== "string") throw new Error("沉淀状态元数据不匹配");
   const text = JSON.stringify({ ...meta, knowledgeIngest: value }, null, 2);
   if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("沉淀结果记录超过 2 MiB 上限");
+  if (boundary) { await windowsSafeIO(storagePython!, { ...boundary, operation: 'replace', before: createHash('sha256').update(original).digest('hex'), content: Buffer.from(text).toString('base64') }); return; }
   const temporary = path.join(dir, `${itemId}.${randomUUID()}.tmp`);
   await fs.writeFile(temporary, text, { encoding: "utf8", flag: "wx" });
   const current = await storageLstat(target);
@@ -216,7 +222,7 @@ export async function listProjectKnowledgeIngest(projectPath: string): Promise<K
 }
 
 /** 宿主专用资料分流记录；普通正文保存接口拒绝业务元数据。 */
-export async function writeProjectKnowledgeIntake(projectPath: string, itemId: string, value: KnowledgeIntakeStoredRun): Promise<void> {
+export async function writeProjectKnowledgeIntake(projectPath: string, itemId: string, value: KnowledgeIntakeStoredRun, storagePython?: string): Promise<void> {
   if (!UUID_RE.test(itemId) || value.run.id !== itemId || value.context.binding.runId !== itemId) throw new Error("分流记录身份不匹配");
   const root = await fs.realpath(projectPath);
   const dir = path.join(root, "content", "items");
@@ -225,10 +231,16 @@ export async function writeProjectKnowledgeIntake(projectPath: string, itemId: s
   if (!(await safeExistingFile(root, target)) || await fs.realpath(target) !== target) throw new Error("分流状态不可写入");
   const before = await storageLstat(target);
   if (!before.isFile() || before.nlink !== 1 || before.size > 2 * 1024 * 1024) throw new Error("分流状态文件不支持");
-  const meta = JSON.parse(await fs.readFile(target, "utf8")) as SavedMetadata;
+  if (process.platform === 'win32' && !storagePython) throw new Error('分流状态安全写入运行资源不可用，原记录未写入');
+  const boundary = process.platform === 'win32' ? { root, rootIdentity: storageIdentityPair(await storageLstat(root)), parent: dir, parentIdentity: storageIdentityPair(await storageLstat(dir)), name: path.basename(target), identity: storageIdentityPair(before), limit: 2 * 1024 * 1024 } : undefined;
+  const snapshot = boundary ? await windowsSafeIO(storagePython!, { ...boundary, operation: 'read' }, { maxOutput: 4 * 1024 * 1024 }) : undefined;
+  if (snapshot && typeof snapshot.content !== 'string') throw new Error('分流状态原始字节未核实，原记录未写入');
+  const original = snapshot ? Buffer.from(snapshot.content as string, 'base64') : await fs.readFile(target);
+  const meta = JSON.parse(original.toString('utf8')) as SavedMetadata;
   if (meta.id !== itemId || typeof meta.title !== "string") throw new Error("分流状态元数据不匹配");
   const text = JSON.stringify({ ...meta, knowledgeIntake: value }, null, 2);
   if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("分流记录超过 2 MiB");
+  if (boundary) { await windowsSafeIO(storagePython!, { ...boundary, operation: 'replace', before: createHash('sha256').update(original).digest('hex'), content: Buffer.from(text).toString('base64') }); return; }
   const temp = path.join(dir, `${itemId}.${randomUUID()}.tmp`);
   await fs.writeFile(temp, text, { encoding: "utf8", flag: "wx" });
   const current = await storageLstat(target);

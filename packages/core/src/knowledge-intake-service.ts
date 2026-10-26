@@ -62,7 +62,7 @@ export class KnowledgeIntakeService {
     if (!same(await storageLstat(projectPath), record.projectIdentity)) return fail("资料项目身份已变化", "PROJECT_CHANGED", 409);
     return record;
   }
-  private async persist(record: KnowledgeIntakeStoredRun) { await writeProjectKnowledgeIntake(await this.projectPath(record.run.projectId), record.run.id, record); }
+  private async persist(record: KnowledgeIntakeStoredRun) { await writeProjectKnowledgeIntake(await this.projectPath(record.run.projectId), record.run.id, record, this.library.storagePython); }
   private async frozen(record: KnowledgeIntakeStoredRun) {
     if (record.run.state === "stale") return fail("资料记录已失效，请重新开始", "INTAKE_STALE", 409);
     await this.library.assertConnection(record.context.connection);

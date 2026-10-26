@@ -24,6 +24,7 @@ import type { KnowledgeWorkflowRules } from './knowledge-workflow-rules.js';
 import { saveProjectTextContent, readProjectKnowledgeIntake, writeProjectKnowledgeIntake, readProjectKnowledgeIngest, writeProjectKnowledgeIngest } from './project-content-store.js';
 import { randomUUID } from 'node:crypto';
 import { EchoPipelineReviewService } from './echo-pipeline-review.js';
+import { renameSync, writeFileSync } from 'node:fs';
 
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const windows = process.platform === 'win32';
@@ -114,24 +115,41 @@ test('Windows 项目草稿真实新建与完整追加、收件箱事务标记及
   assert.equal(saved.content, content); assert.deepEqual(await fs.readFile(backup), original.bytes);
 });
 
-test('Windows 分流与沉淀记录完整保存精确身份，旧数字记录只拒绝不重写', { skip: !windows }, async () => {
+test('Windows 分流沉淀状态精确绑定：旧记录、换对象与同对象新字节均拒绝覆盖', { skip: !windows }, async () => {
   const f = await fixture(), app = path.join(f.root, 'app'), project = path.join(f.root, 'project'); await fs.mkdir(project);
   const library = new KnowledgeLibrary(app, python()); await library.register({ root: f.root, allowedDirectories: ['资料'], readonly: true, enabled: true });
   const rules = { readIntakeRules: async () => ({ judgmentPrompt: '合成规则', sources: [] }), read: async () => ({ readable: true, sourcePath: 'fixture/rule', sha256: sha('rule'), bytes: 4 }), readCompanion: async () => ({ readable: true, sourcePath: 'fixture/companion', sha256: sha('companion'), bytes: 9 }) } as unknown as KnowledgeWorkflowRules;
   const intake = new KnowledgeIntakeService(library, rules, async () => ({ path: project }), {} as KnowledgeIntakeProvider);
   const run = await intake.snapshot({ projectId: 'p', sourceText: '合成参考资料完整正文', sourceUrl: null, intent: '整理资料', requestFeishuSuggestion: false, referencePaths: ['资料/页.md'] });
   const stored = await readProjectKnowledgeIntake(project, run.id); assert.ok(stored.projectIdentity.win32); assert.ok(stored.referenceIdentities['资料/页.md']!.root.win32);
-  delete stored.projectIdentity.win32; await writeProjectKnowledgeIntake(project, run.id, stored);
+  delete stored.projectIdentity.win32; await writeProjectKnowledgeIntake(project, run.id, stored, python());
   const metadata = path.join(project, 'content/items', run.id + '.json'), before = await fs.readFile(metadata);
   await assert.rejects(intake.get({ projectId: 'p', runId: run.id }), /旧数字记录/); assert.deepEqual(await fs.readFile(metadata), before);
+  // Serialization happens after the writer has frozen the source ID and bytes.
+  // Swap at this boundary: the later transaction must reject the new object.
+  const exchanged = metadata + '.frozen', other = Buffer.from(JSON.stringify({ ...JSON.parse(before.toString('utf8')), external: '保留其他写者的新对象' }));
+  const exchange = { ...stored, toJSON() { renameSync(metadata, exchanged); writeFileSync(metadata, other); return stored; } };
+  await assert.rejects(writeProjectKnowledgeIntake(project, run.id, exchange, python()), /identity_changed/);
+  assert.deepEqual(await fs.readFile(metadata), other); assert.deepEqual(await fs.readFile(exchanged), before);
+  await assert.rejects(writeProjectKnowledgeIntake(project, run.id, stored), /运行资源不可用/);
+  assert.deepEqual(await fs.readFile(metadata), other);
+  const missingId = randomUUID(), missing = { ...stored, run: { ...stored.run, id: missingId }, context: { ...stored.context, binding: { ...stored.context.binding, runId: missingId } } };
+  await assert.rejects(writeProjectKnowledgeIntake(project, missingId, missing, python()), /不可写入/);
+  await assert.rejects(fs.stat(path.join(project, 'content/items', missingId + '.json')), { code: 'ENOENT' });
   await fs.writeFile(f.target, '- [x] 合成条目\n完整资料\n');
   const saver = new KnowledgeSaveService(library, async () => ({ path: project }));
   const ingest = new KnowledgeIngestService(library, saver, async () => ({ path: project }), {} as KnowledgeIngestProvider);
   const ingestion = await ingest.snapshot({ projectId: 'p', inboxPath: '资料/页.md', referencePaths: [] });
   const record = await readProjectKnowledgeIngest(project, ingestion.id); assert.ok(record.inboxIdentity.win32); assert.ok(record.inboxIdentity.parent.win32);
-  delete record.inboxIdentity.win32; await writeProjectKnowledgeIngest(project, ingestion.id, record);
+  delete record.inboxIdentity.win32; await writeProjectKnowledgeIngest(project, ingestion.id, record, python());
   const ingestionFile = path.join(project, 'content/items', ingestion.id + '.json'), prior = await fs.readFile(ingestionFile);
   await assert.rejects(ingest.get({ projectId: 'p', runId: ingestion.id }), /旧数字记录/); assert.deepEqual(await fs.readFile(ingestionFile), prior);
+  // Preserve the file ID, but change bytes after the frozen read. The SHA gate
+  // must reject this separate lost-update race without touching the new bytes.
+  const edited = Buffer.from(JSON.stringify({ ...JSON.parse(prior.toString('utf8')), external: '保留同对象的新字节' }));
+  const concurrent = { ...record, toJSON() { writeFileSync(ingestionFile, edited); return record; } };
+  await assert.rejects(writeProjectKnowledgeIngest(project, ingestion.id, concurrent, python()), /source_changed/);
+  assert.deepEqual(await fs.readFile(ingestionFile), edited);
 });
 
 test('Windows 管线审阅项目绑定持久化精确身份，旧数字票据在宿主保存前拒绝', { skip: !windows }, async () => {
