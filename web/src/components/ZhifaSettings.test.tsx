@@ -140,6 +140,18 @@ test("热门榜使用实际分类对与绑定分页，选曲验证后仍须明�
   } finally { await f.close(); }
 });
 
+test("页内音乐选择离开当前设置分组时取消读取，晚响应不恢复选择区", async () => {
+  const f = await hotMusicFixture(); let signal: AbortSignal | undefined;
+  let finish!: (items: unknown[]) => void;
+  workbenchApi.getZhifaMusicCategories = (_project, _account, value) => { signal = value; return new Promise(resolve => { finish = resolve; }); };
+  try {
+    await f.open(); await f.click("查看热门榜"); await f.click("AI 写作");
+    assert.equal(signal?.aborted, true);
+    await act(async () => finish([{ yixiaoerId: "late", yixiaoerName: "热门榜" }]));
+    await f.click("默认音乐"); assert.equal(document.querySelector('[aria-label="音乐选择"]'), null);
+  } finally { await f.close(); }
+});
+
 test("热门榜缺失/坏结构/HTTP失败明确报错，不降级关键词搜索", async () => {
   const f = await hotMusicFixture(); let libraryCalls = 0;
   workbenchApi.getZhifaMusicLibrary = async () => { libraryCalls++; return { list: [], nextPage: null }; };

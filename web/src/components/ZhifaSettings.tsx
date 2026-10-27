@@ -37,6 +37,7 @@ export function ZhifaSettings({ projectId, onOpenSkills }: { projectId?: string 
     resetMusic(); setMusicPicker(false); setMusicAccountId("");
     return () => { musicRequest.current.controller?.abort(); musicRequest.current.generation++; };
   }, [projectId]);
+  useEffect(() => { if (pane !== "music") closeMusicPicker(); }, [pane]);
   function resetMusic() {
     musicRequest.current.controller?.abort(); musicRequest.current.generation++; musicRequest.current.controller = null;
     musicPage.current = null; setMusicBusy(false); setMusicItems([]); setMusicNextPage(null);
