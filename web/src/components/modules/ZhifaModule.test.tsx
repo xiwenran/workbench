@@ -28,10 +28,10 @@ test("发布页沿用账号列表与右侧预览，额外计划和项目作品�
     assert.match(document.body.textContent!, /飞书发布记录/);
     assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON/);
     assert.ok(document.querySelector('[aria-label="发布预览"]'));
-    await act(async () => button("导入").click());
+    assert.equal(button("导入"), undefined);
     assert.doesNotMatch(document.body.textContent!, /加入账号池|工作台项目作品|一键自动分配/);
     assert.equal(document.querySelector('[role="dialog"]'), null);
-    await act(async () => button("导入排期设置").click()); assert.equal(settings, 1);
+    await act(async () => button("发布设置").click()); assert.equal(settings, 1);
   } finally {
     await act(async () => root.unmount());
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });

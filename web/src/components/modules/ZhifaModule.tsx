@@ -5,16 +5,14 @@ import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 import { PublishingWorkspacePanel } from '../PublishingWorkspacePanel.js';
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
-type Tab = "overview" | "publish" | "import";
+type Tab = "overview" | "publish";
 const pageCopy: Record<Tab, { label: string; icon: string; title: string; description: string }> = {
   overview: { label: "总览", icon: "overview", title: "发布排期", description: "右侧根据所选分类显示服务状态、任务和运行日志。" },
   publish: { label: "发布", icon: "publish", title: "账号待发布记录", description: "选择左侧账号，右侧查看发布记录。" },
-  import: { label: "导入", icon: "import", title: "素材导入", description: "选择素材来源，右侧查看扫描统计、笔记预览和导入结果。" },
 };
 const navIcons: Record<string, string> = {
   overview: "M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9Z",
   publish: "m21 3-9 18-2.5-7.5L3 11l18-8ZM21 3 9.5 13.5",
-  import: "M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
 };
 type Overview = "status" | "task" | "upcoming" | "window" | "activity";
 function windowMinutes(windows: { start: string; end: string }[], interval: number): number[] {
@@ -68,7 +66,7 @@ export function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: st
   ];
   return <section className="zhifa-module" aria-label="发布排期">
     <aside className="zf-primary-rail" aria-label="发布排期导航">
-      <nav aria-label="发布排期页面">{(["overview", "publish", "import"] as const).map(value =>
+      <nav aria-label="发布排期页面">{(["overview", "publish"] as const).map(value =>
         <button type="button" key={value} className={`zf-primary-nav-btn${tab === value ? " active" : ""}`} aria-current={tab === value ? "page" : undefined} onClick={() => setTab(value)}>
           <span className="zf-primary-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={navIcons[pageCopy[value].icon]} /></svg></span>
           <span className="zf-primary-nav-label">{pageCopy[value].label}</span>
@@ -79,17 +77,15 @@ export function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: st
       {remote.feedback}
       {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
       {!projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
-      <div className={`zf-shell${tab === "import" ? " zf-shell--lean-import" : ""}`}>
+      <div className="zf-shell">
         <main className="zf-workspace-main"><div className="zf-workspace-scroll">
           {tab === "overview" && <section className="zf-card"><h3>运行总览</h3>{remote.controls}<div className="zf-nav-list">{rows.map(row =>
             <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span>{row.value}</span></button>)}</div></section>}
           {tab === "publish" && remote.recordsMain}
-          {tab === "import" && <>{remote.sourceControls}{remote.scanTable}</>}
         </div></main>
         <aside className="zf-workspace-preview" aria-label="发布预览">
           {tab === "overview" && <section className="zf-overview-details"><h3>{rows.find(row => row.key === overview)?.label}</h3>{remote.overviewPreview(overview)}</section>}
           {tab === "publish" && (remote.recordsPreview || <p className="zf-empty">选择左侧账号，查看发布记录。</p>)}
-          {tab === "import" && <>{remote.notePreview || <p className="zf-empty">选择左侧素材，查看图片和文案。</p>}{remote.importReport}</>}
         </aside>
       </div>
     </div>

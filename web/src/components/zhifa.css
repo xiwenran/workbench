@@ -24,7 +24,6 @@
 .zhifa-module .zf-actions, .zhifa-settings .zf-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--zf-soft); color:#067d42; }
 .zhifa-module .zf-shell { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:minmax(260px,300px) minmax(0,1fr); gap:14px; overflow:hidden; }
-.zhifa-module .zf-shell--lean-import { grid-template-columns:minmax(380px, 520px) minmax(0, 1fr); }
 .zf-settings-card fieldset { border:0; padding:0; margin:0; min-width:0; }
 .zhifa-module .zf-workspace-main, .zhifa-module .zf-workspace-preview { min-height:0; min-width:0; background:var(--zf-app-bg); border-radius:16px; box-shadow:0 2px 12px #00000006; }
 .zhifa-module .zf-workspace-main { display:flex; flex-direction:column; overflow:hidden; }
