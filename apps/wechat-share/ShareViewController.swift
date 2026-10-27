@@ -122,8 +122,11 @@ final class WechatChatShareViewController: NSViewController {
         panel.allowsMultipleSelection = false
         panel.message = selectionMessage
         panel.prompt = "用作接收目录"
+        guard let window = view.window else {
+            throw ChatImportError.invalid("分享窗口尚未准备好，请关闭后重新分享。")
+        }
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
-            panel.begin { continuation.resume(returning: $0) }
+            panel.beginSheetModal(for: window) { continuation.resume(returning: $0) }
         }
         guard response == .OK, let root = panel.url else {
             throw ChatImportError.invalid("接收目录尚未选择，本次未导入。")
