@@ -15,7 +15,7 @@ export interface NativeWorkflowClient {
   off(event: string, listener: (...args: any[]) => void): unknown;
   respondApproval?(threadId: string, requestId: string, result: object, connectionNonce?: string): void;
 }
-export interface NativeWorkflowScope { taskId?: string; projectId?: string }
+export interface NativeWorkflowScope { taskId?: string; projectId?: string; signal?: AbortSignal }
 export interface NativeWorkflowThreadLink extends WorkflowThreadRegistration { cwd: string }
 export type NativeWorkflowScopeReader = () => NativeWorkflowScope;
 export interface CodexNativeWorkflowOptions {
@@ -73,6 +73,7 @@ export class CodexNativeWorkflow {
   }
 
   async #run(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
+    scope.signal?.throwIfAborted();
     await this.options.prepareRuntime?.();
     ++this.#starting;
     try { return await this.#runConfigured(prompt, kind, scope); } finally { --this.#starting; }
@@ -89,6 +90,7 @@ export class CodexNativeWorkflow {
     const providerConfig = await this.options.getProviderConfig?.(provider);
     const echo = await this.options.echoRules?.instructionsForNew();
     const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, this.options.cwd) : this.options.echoHooks?.configForNew(this.options.cwd));
+    scope.signal?.throwIfAborted();
     const started = await this.options.client.request<{ thread: CodexThread; model: string; reasoningEffort: string }>("thread/start", {
       ...(echo ? { developerInstructions: echo.developerInstructions } : {}),
       config: { ...providerConfig, model_reasoning_effort: config.effort, ...hooks?.config, "features.multi_agent": false, "features.multi_agent_v2": false },
@@ -118,6 +120,9 @@ export class CodexNativeWorkflow {
       else resolve(turn.items ?? []);
     };
     const cancel = (error: Error) => { if (!settled) { cancellation = error; settled = true; reject(error); } };
+    const abort = () => cancel(new Error('图片任务已取消'));
+    scope.signal?.addEventListener('abort', abort, { once: true });
+    if (scope.signal?.aborted) abort();
     const listener = (event: ConversationEvent) => {
       if (event.params.threadId !== threadId) return;
       if (event.requestId) {
@@ -166,6 +171,7 @@ export class CodexNativeWorkflow {
       return completed.items ?? [];
     } finally {
       clearTimeout(timer);
+      scope.signal?.removeEventListener('abort', abort);
       this.#active.delete(threadId);
       this.options.client.off("event", listener);
       this.options.client.off("disconnect", disconnect);

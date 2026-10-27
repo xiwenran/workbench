@@ -4,13 +4,10 @@ import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, 
 import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
-import { SettingsActions, SettingsCard, SettingsFold, SettingsRow, SettingsStatus, SettingsSwitch } from "./SettingsKit.js";
+import { SettingsActions, SettingsCard, SettingsRow, SettingsSwitch } from "./SettingsKit.js";
 
 export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
   const [settings, setSettings] = useState<Settings>();
-  const [key, setKey] = useState("");
-  const [remember, setRemember] = useState(true);
-  const [connectionJSON, setConnectionJSON] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -38,63 +35,17 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
   }
   const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
   useEffect(() => { let active = true; void getWorkbenchApi().getRongjingSettings().then(value => { if (active) setSettings(value); }).catch(reason => { if (active) setError(String(reason.message ?? reason)); }); return () => { active = false; }; }, []);
-  async function save(secret?: string | null) {
+  async function save() {
     if (!settings) return;
-    setBusy(true); setError(""); setMessage("");
-    try {
-      const value = secret === undefined
-        ? await getWorkbenchApi().updateRongjingSettings({ ai: { baseUrl: settings.ai.baseUrl, model: settings.ai.model }, cache: settings.cache })
-        : await getWorkbenchApi().setIntegrationSecret("rongjing", "aiApiKey", secret, remember);
-      setSettings(previous => secret === undefined || !previous ? value : { ...previous, ai: { ...previous.ai, apiKeyConfigured: value.ai.apiKeyConfigured }, capabilities: value.capabilities }); setKey(""); setMessage(secret === null ? "密钥已清除" : "已保存");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
-  }
-  async function saveConnectionJSON() {
-    if (!settings) return;
-    setBusy(true); setError(""); setMessage("");
-    try {
-      let value: unknown;
-      try { value = JSON.parse(connectionJSON); } catch { throw new Error("请输入有效的连接 JSON。"); }
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("连接配置需要是 JSON 对象。");
-      const payload = value as Record<string, unknown>;
-      const text = (field: unknown) => typeof field === "string" ? field.trim() : "";
-      const secret = text(payload.key) || text(payload.api_key);
-      let baseUrl = text(payload.url) || text(payload.base_url);
-      const model = text(payload.model);
-      if (!secret && !baseUrl && !model) throw new Error("未找到 key、base_url 或 model 字段。");
-      if (secret && !settings.capabilities.secretStorage) throw new Error("当前环境无法保存 JSON 中的密钥，请在桌面版设置。");
-      if (baseUrl) { const normalized = new URL(baseUrl); if (!normalized.pathname || normalized.pathname === "/") normalized.pathname = "/v1"; baseUrl = normalized.toString().replace(/\/$/, ""); }
-      const configured = await getWorkbenchApi().updateRongjingSettings({ ai: { ...(baseUrl ? { baseUrl } : {}), ...(model ? { model } : {}) } });
-      setSettings(configured);
-      if (secret) setSettings(await getWorkbenchApi().setIntegrationSecret("rongjing", "aiApiKey", secret, remember));
-      setConnectionJSON(""); setKey(""); setMessage("连接配置已保存");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    setBusy(true); setError(''); setMessage('');
+    try { setSettings(await getWorkbenchApi().updateRongjingSettings({ cache: settings.cache })); setMessage('已保存'); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   }
   return <div className="rj-settings settings-page-stack" aria-label="融景设置">
     {error && <p className="sc__alert" role="alert">{error}</p>}
     {!settings ? <p className="sc__hint">{error ? "融景设置读取失败" : "正在读取设置…"}</p> : <>
-      <SettingsCard title="AI 背景图 — API 配置" description="支持兼容 OpenAI Images API 的服务。">
-        <SettingsStatus tone={!settings.capabilities.secretStorage ? "warn" : settings.ai.apiKeyConfigured ? "ok" : "off"}>{!settings.capabilities.secretStorage ? "当前环境不支持保存密钥，请在桌面版设置。" : settings.ai.apiKeyConfigured ? "密钥已保存" : "尚未保存密钥"}</SettingsStatus>
-        <SettingsFold summary="粘贴连接 JSON 快速填写">
-          <input type="password" aria-label="连接 JSON" autoComplete="off" placeholder="支持 key / api_key、url / base_url、model" value={connectionJSON} disabled={busy} onChange={event => setConnectionJSON(event.target.value)} onPaste={event => { event.preventDefault(); setConnectionJSON(event.clipboardData.getData("text/plain")); }} />
-          <SettingsActions><button type="button" className="ghost-button" disabled={busy || !connectionJSON.trim()} onClick={() => void saveConnectionJSON()}>解析并保存连接配置</button></SettingsActions>
-        </SettingsFold>
-        <SettingsRow label="API Key"><input type="password" aria-label="API Key" autoComplete="new-password" value={key} disabled={busy || !settings.capabilities.secretStorage} placeholder={settings.ai.apiKeyConfigured ? "已保存密钥，输入可替换" : "输入 API Key"} onChange={event => setKey(event.target.value)} /></SettingsRow>
-        <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后由系统加密保存，首次使用可能需要系统授权；不勾选则只在本次运行中使用。" checked={remember} disabled={busy} onChange={setRemember} />
-        <SettingsActions>
-          <button type="button" className="primary-button" disabled={busy || !settings.capabilities.secretStorage || !key.trim()} onClick={() => void save(key.trim())}>保存密钥</button>
-          <button type="button" className="ghost-button sc__danger" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => void save(null)}>清除密钥</button>
-        </SettingsActions>
-        <hr className="sc__divider" />
-        <SettingsRow label="Base URL"><input aria-label="Base URL" value={settings.ai.baseUrl} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, baseUrl: event.target.value } })} /></SettingsRow>
-        <SettingsRow label="模型名"><input aria-label="模型名" value={settings.ai.model} disabled={busy} onChange={event => setSettings({ ...settings, ai: { ...settings.ai, model: event.target.value } })} /></SettingsRow>
-        <SettingsActions><button type="button" className="ghost-button" disabled={busy || !settings.capabilities.secretStorage || !settings.ai.apiKeyConfigured} onClick={() => {
-          setBusy(true); setError(""); setMessage("");
-          void getWorkbenchApi().checkRongjingConnection().then(result => { if (result.status === "error") setError(result.message); else setMessage(result.message); }).catch(() => setError("连接检查失败，请稍后重试。")).finally(() => setBusy(false));
-        }}>检查已保存的连接</button></SettingsActions>
-        <p className="sc__hint">仅查询模型列表，不生成图片。尚未保存的修改不参与检查。</p>
-      </SettingsCard>
+      <SettingsCard title="AI 背景图" description="使用工作台内置的 Codex／ChatGPT，会话登录和出图能力与工作台共用。"><p className="sc__hint">在「AI 背景」描述画面后即可生成。</p></SettingsCard>
       <SettingsCard title="缓存清理" description={settings.capabilities.cacheCleanup ? "按保留天数自动清理派生预览缓存。" : "当前环境未启用派生预览缓存清理。"}>
         <SettingsSwitch label="启动时自动清理" checked={settings.cache.autoCleanup} disabled={busy || !settings.capabilities.cacheCleanup} onChange={checked => setSettings({ ...settings, cache: { ...settings.cache, autoCleanup: checked } })} />
         <SettingsRow label="保留最近（天）"><input type="number" aria-label="保留最近（天）" min={1} max={365} value={settings.cache.retentionDays} disabled={busy} onChange={event => setSettings({ ...settings, cache: { ...settings.cache, retentionDays: Number(event.target.value) } })} /></SettingsRow>
@@ -106,7 +57,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
         {cacheStats && <p className="sc__hint" role="status">预览 {cacheStats.totalCount} 项（{size(cacheStats.totalBytes)}）；过期 {cacheStats.expiredCount} 项；正在使用 {cacheStats.activeCount} 项。</p>}
         {cacheResult && <p className="sc__hint" role="status">已移除 {cacheResult.removedCount} 项，文件逻辑大小 {size(cacheResult.removedBytes)}；保留 {cacheResult.retainedCount} 项。{cacheResult.errors.length ? `有 ${cacheResult.errors.length} 项未成功，请重新统计后检查。` : ""}</p>}
       </SettingsCard>
-      <SettingsCard title="数据备份与恢复" description="备份包含模板、模板引用的背景、拼图模板，以及缓存偏好和图片模型名称。连接地址、密钥、授权信息、音乐原件、原图、正式成品、预览缓存与回收区不包含在内。">
+      <SettingsCard title="数据备份与恢复" description="备份包含模板、模板引用的背景、拼图模板，以及缓存偏好。连接地址、密钥、授权信息、音乐原件、原图、正式成品、预览缓存与回收区不包含在内。">
         <SettingsActions>
           <button type="button" className="ghost-button" disabled={busy || committing || !settings.capabilities.backup} onClick={() => void prepare(() => getWorkbenchApi().createRongjingBackup(), setBackup)}>导出备份 (.zip)</button>
           <button type="button" className="ghost-button" disabled={busy || committing || !settings.capabilities.restore} onClick={() => restoreInput.current?.click()}>导入备份 (.zip)</button>

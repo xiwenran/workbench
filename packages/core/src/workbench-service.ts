@@ -278,6 +278,10 @@ export class WorkbenchService {
       return confinedFile(project.path, images[source.imageIndex]!);
     });
     this.#nativeWorkflow = options.nativeWorkflow;
+    if (this.#nativeWorkflow) this.rongjingWorkspace.setImageGenerator(async (projectId, input, signal) => {
+      const { rongjingBackgroundPrompt } = await import('./rongjing-background-prompt.js');
+      return this.#nativeWorkflow!.image(rongjingBackgroundPrompt(input), { ...this.#nativeScope(projectId), signal });
+    });
     this.#appDataDir = options.appDataDir;
     this.#defaultProjectsRoot = options.projectsRoot;
     this.#projectStoreRoot = options.projectsRoot;

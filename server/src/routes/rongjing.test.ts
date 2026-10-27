@@ -5,6 +5,19 @@ import { createRongjingRouter, rongjingMedia } from './rongjing.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkbenchService } from '../../../packages/core/src/workbench-service.js';
+import { createProjectsRouter } from './projects.js';
+
+test('图片二进制导入保持项目归属，兼容旧JSON且提前拒绝超限请求',async()=>{
+  const received:{project:string;data:unknown}[]=[];
+  const app=new Hono();app.route('/api',createProjectsRouter({rongjingWorkspace:{uploadSource:async(project:string,data:unknown)=>{received.push({project,data});return {sourceId:'fixture'};}}} as unknown as WorkbenchService));
+  const bytes=Buffer.from([137,80,78,71]);
+  const binary=await app.request('/api/projects/project-a/rongjing/sources',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:bytes});
+  assert.equal(binary.status,201);assert.equal(received[0].project,'project-a');assert.deepEqual(received[0].data,bytes);
+  const legacy=await app.request('/api/projects/project-b/rongjing/sources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:'data:image/png;base64,AAAA'})});
+  assert.equal(legacy.status,201);assert.equal(received[1].data,'data:image/png;base64,AAAA');
+  const oversized=await app.request('/api/projects/project-a/rongjing/sources',{method:'POST',headers:{'Content-Type':'application/octet-stream','Content-Length':String(21*1024*1024)},body:bytes});
+  assert.equal(oversized.status,400);assert.equal(received.length,2);
+});
 
 test('全局模板无需项目；精确key解码且错误不暴露系统路径',async()=>{
   let received='';

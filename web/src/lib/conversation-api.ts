@@ -28,8 +28,8 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   });
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as { error?: string };
-    throw Object.assign(new Error(payload.error ?? `请求失败（${response.status}）`), { status: response.status });
+    const payload = await response.json().catch(() => ({})) as { error?: string; code?: string };
+    throw Object.assign(new Error(payload.error ?? `请求失败（${response.status}）`), { status: response.status, code: payload.code });
   }
   return response.json() as Promise<T>;
 }

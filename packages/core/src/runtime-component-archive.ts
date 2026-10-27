@@ -16,7 +16,9 @@ export async function assertSafeParents(root: string, relative: string): Promise
   }
 }
 export async function fileDigest(file: string): Promise<string> { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest('hex'); }
-export async function verifyRuntimeComponentTree(root: string, files: Record<string, RuntimeComponentFileEntry>, mounts?: string[]): Promise<void> {
+export async function verifyRuntimeComponentTree(root: string, files: Record<string, RuntimeComponentFileEntry>, mounts?: string[], onProgress?: (done: number, total: number) => void): Promise<void> {
+  let checked = 0;
+  const total = Object.keys(files).length;
   const directories = new Set<string>();
   for (const name of Object.keys(files)) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) directories.add(parts.slice(0, i).join('/')); }
   for (const [name, entry] of Object.entries(files)) {
@@ -27,6 +29,7 @@ export async function verifyRuntimeComponentTree(root: string, files: Record<str
       if (!stat.isSymbolicLink() || await fs.readlink(file) !== entry.target) componentFailure('CACHE_MISMATCH');
       const actual = await fs.realpath(file); const rel = path.relative(root, actual).split(path.sep).join('/'); safeRelative(rel); if (mounts && !inMount(rel, mounts)) componentFailure('UNSAFE_LINK');
     }
+    onProgress?.(++checked, total);
   }
   async function walk(relative: string): Promise<void> {
     const st = await fs.lstat(path.join(root, relative));
@@ -55,7 +58,7 @@ function inspectZip(bytes: Buffer): Map<string, { bytes: number; mode: number; d
   }
   if (offset !== directoryEnd) componentFailure('INVALID_ZIP'); return entries;
 }
-export async function extractRuntimeComponentArchive(archivePath: string, stageRoot: string, catalog: RuntimeComponentCatalog, component: RuntimeComponentEntry): Promise<RuntimeComponentPayloadManifest> {
+export async function extractRuntimeComponentArchive(archivePath: string, stageRoot: string, catalog: RuntimeComponentCatalog, component: RuntimeComponentEntry, onProgress?: (phase: 'extract' | 'verify', done: number, total: number) => void): Promise<RuntimeComponentPayloadManifest> {
   const archive = await fs.readFile(archivePath); if (archive.length !== component.archive.bytes || sha256(archive) !== component.archive.sha256) componentFailure('ARCHIVE_HASH');
   const members = inspectZip(archive); const meta = members.get('component-manifest.json'); if (!meta || meta.directory || meta.bytes > 32 * 1024 * 1024) componentFailure('INVALID_MANIFEST');
   const zip = await JSZip.loadAsync(archive);
@@ -72,6 +75,8 @@ export async function extractRuntimeComponentArchive(archivePath: string, stageR
     const kind = member.mode & 0o170000; if (entry.kind === 'file' ? (kind !== 0 && kind !== 0o100000) || member.bytes !== entry.bytes || (member.mode & 0o777) !== entry.mode : kind !== 0o120000 || member.bytes !== Buffer.byteLength(entry.target)) componentFailure('MEMBER_MODE');
   }
   const needed = Object.values(manifest.files).reduce((n, e) => n + (e.kind === 'file' ? e.bytes : 0), 0); const space = await fs.statfs(stageRoot); if (!Number.isSafeInteger(needed) || needed + 1024 * 1024 > space.bavail * space.bsize) componentFailure('NO_SPACE');
+  let extracted = 0;
+  const total = Object.keys(manifest.files).length;
   for (const [name, entry] of Object.entries(manifest.files)) {
     const member = zip.file(name); if (!member) componentFailure('MISSING_MEMBER'); await assertSafeParents(stageRoot, name); const destination = path.join(stageRoot, name);
     if (entry.kind === 'symlink') {
@@ -82,8 +87,9 @@ export async function extractRuntimeComponentArchive(archivePath: string, stageR
     const output = await fs.open(destination, 'wx', entry.mode); let written = 0; const hash = createHash('sha256');
     try { for await (const part of new Readable().wrap(member.nodeStream())) { const chunk = Buffer.isBuffer(part) ? part : Buffer.from(part); written += chunk.length; if (written > entry.bytes) componentFailure('EXPANDED_SIZE'); hash.update(chunk); await output.writeFile(chunk); } await output.chmod(entry.mode); } finally { await output.close(); }
     if (written !== entry.bytes || hash.digest('hex') !== entry.sha256) componentFailure('PAYLOAD_HASH');
+    onProgress?.('extract', ++extracted, total);
   }
   for (const [name, entry] of Object.entries(manifest.files)) if (entry.kind === 'symlink') await fs.symlink(entry.target, path.join(stageRoot, name));
-  await verifyRuntimeComponentTree(stageRoot, manifest.files, component.mounts);
+  await verifyRuntimeComponentTree(stageRoot, manifest.files, component.mounts, (done, count) => onProgress?.('verify', done, count));
   await fs.writeFile(path.join(stageRoot, 'component-manifest.json'), manifestBytes, { flag: 'wx', mode: 0o600 }); return manifest;
 }

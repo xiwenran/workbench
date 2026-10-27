@@ -38,10 +38,32 @@ export class RongjingWorkspace {
   private previewJobs=new Map<string,{job:RongjingPreviewJob;controller:AbortController;done?:Promise<void>}>();
   readonly backup:RongjingBackupService;
   private imageCredentials?: RongjingAIConnectionReader;
+  private imageGenerator?: (projectId:string,input:RongjingAIInput,signal:AbortSignal)=>Promise<import('./types.js').ImageGenerateResult>;
   private cachePreferences?: RongjingCachePreferencesReader;
   private protocolVersion=0;
   private collageBackgroundSupported=false;
   setImageCredentialsReader(reader:RongjingAIConnectionReader) {this.imageCredentials=reader;}
+  setImageGenerator(generate:NonNullable<RongjingWorkspace['imageGenerator']>) {this.imageGenerator=generate;}
+  private async textPreferencesFile() {
+    const root=path.join(this.engine().dataRoot,'preferences');await fs.mkdir(root,{recursive:true});
+    if(await fs.realpath(root)!==root)throw new Error('常用文字目录包含异常链接');
+    const file=path.join(root,'collage-texts.json');
+    try{const info=await fs.lstat(file);if(!info.isFile()||info.isSymbolicLink())throw new Error('常用文字文件包含异常链接');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    return file;
+  }
+  async commonTexts() {
+    const file=await this.textPreferencesFile();let texts:unknown;
+    try{texts=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return {texts:[] as string[]};throw new Error('常用文字读取失败，请检查本机存储');}
+    return {texts:this.validateCommonTexts(texts)};
+  }
+  private validateCommonTexts(value:unknown) {
+    if(!Array.isArray(value)||value.length>20||value.some(text=>typeof text!=='string'||!text.trim()||text.length>200))throw new Error('常用文字最多保存二十条，每条一至二百字');
+    return [...new Set((value as string[]).map(text=>text.trim()))];
+  }
+  async saveCommonTexts(value:unknown) {
+    const texts=this.validateCommonTexts(value),file=await this.textPreferencesFile(),temporary=`${file}.${randomUUID()}.tmp`;
+    await fs.writeFile(temporary,JSON.stringify(texts),{flag:'wx',mode:0o600});await fs.rename(temporary,file);return {texts};
+  }
   setCachePreferencesReader(reader:RongjingCachePreferencesReader) {this.cachePreferences=reader;}
   setBackupPreferences(access:RongjingBackupPreferencesAccess){this.backup.setPreferences(access);}
   private async exclusive<T>(action:()=>Promise<T>):Promise<T> {
@@ -69,9 +91,9 @@ export class RongjingWorkspace {
     if(result.workspace_version>=3) for(const key of Object.keys(capabilities) as (keyof typeof capabilities)[]) if(typeof result.capabilities?.[key]==='boolean') capabilities[key]=result.capabilities[key];
     return {available:true,capabilities,templates:result.templates.map((t:any)=>this.dto(t)),...(!current?{message:'当前图片处理资源仅支持模板浏览，请更新运行资源后使用编辑和批量导出'}:{})};
   }
-  private async upload(directory:string,data:string) {
-    if (typeof data!=='string'||data.length>28_000_000||!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(data)) throw new Error('请选择 20 MB 以内的 PNG 或 JPEG 图片');
-    const bytes=Buffer.from(data.slice(data.indexOf(',')+1),'base64'), info=imageDimensions(bytes);
+  private async upload(directory:string,data:string|Buffer) {
+    if (!Buffer.isBuffer(data)&&(typeof data!=='string'||data.length>28_000_000||!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(data))) throw new Error('请选择 20 MB 以内的 PNG 或 JPEG 图片');
+    const bytes=Buffer.isBuffer(data)?data:Buffer.from(data.slice(data.indexOf(',')+1),'base64'), info=imageDimensions(bytes);
     if(bytes.length>20*1024*1024||info.width*info.height>40_000_000) throw new Error('图片过大，请缩小后重试');
     await fs.mkdir(directory,{recursive:true}); if(await fs.realpath(directory)!==directory) throw new Error('图片目录包含符号链接');
     const id=`${randomUUID()}.${info.extension}`, file=path.join(directory,id);
@@ -96,7 +118,7 @@ export class RongjingWorkspace {
     const result=await this.engine().run(key?'update-template':'create-template',args);
     return {template:this.dto(result.template)};
   }
-  async uploadSource(projectId:string,data:string) { const value=await this.upload(path.join(await this.projectPath(projectId),'.rongjing','sources'),data); return {sourceId:value.id,width:value.width,height:value.height,previewUrl:`/api/projects/${encodeURIComponent(projectId)}/rongjing/sources/${value.id}`}; }
+  async uploadSource(projectId:string,data:string|Buffer) { const value=await this.upload(path.join(await this.projectPath(projectId),'.rongjing','sources'),data); return {sourceId:value.id,width:value.width,height:value.height,previewUrl:`/api/projects/${encodeURIComponent(projectId)}/rongjing/sources/${value.id}`}; }
   async sourceFile(projectId:string,id:string) { return this.storedFile(path.join(await this.projectPath(projectId),'.rongjing','sources'),id); }
   async resultFile(projectId:string,jobId:string,index:number) { const job=await this.readJob(projectId,jobId), result=job.results[index]; if(!result) throw new Error('成品不存在'); const project=await this.projectPath(projectId);return confinedFile(path.join(project,'visuals'),path.join(project,result.imagePath)); }
   job(projectId:string,id:string) { const entry=this.jobs.get(id); if(!entry||entry.job.projectId!==projectId) throw new Error('批量任务不存在'); return structuredClone(entry.job); }
@@ -351,7 +373,7 @@ export class RongjingWorkspace {
     if(input.kind==='office'&&(!Array.isArray(input.assetIds)||!Number.isInteger(input.maxPages)||input.maxPages<1||input.maxPages>500||input.assetIds.length*input.maxPages>500))throw new Error('资料单批最多导出 500 页，请减少文件或每文件页数');
     if(input.kind==='video'&&(!Array.isArray(input.assetIds)||!input.templateKeys.length||input.assetIds.length*input.templateKeys.length>500))throw new Error('视频单批最多导出 500 个结果');
     if(input.kind==='page-video'&&(!input.groups.length||input.groups.some(group=>!group.templateKeys.length)||requested.length>500||input.groups.reduce((count,group)=>count+group.sources.length,0)>500))throw new Error('请选择页面与模板，单批最多处理 500 张页面与 500 个结果');
-    const controller=new AbortController(),job:RongjingJob={id,projectId,kind:input.kind,status:'running',total:1,completed:0,results:[]};
+    const controller=new AbortController(),job:RongjingJob={id,projectId,kind:input.kind,status:'running',total:input.kind==='ai-background'?input.count:1,completed:0,results:[]};
     this.jobs.set(id,{job,controller,keys});
     let began=false;
     try {
@@ -376,6 +398,7 @@ export class RongjingWorkspace {
         for(const group of input.groups)calls.push({groupId:group.id,payload:{...input,source_root:root,sources:await freeze(group.sources),templateKeys:group.templateKeys}});
       } else if(input.kind==='ai-background') {
         if(!Number.isInteger(input.count)||input.count<1||input.count>8)throw new Error('生成张数须为 1 至 8');
+        if(!['1:1','16:9','9:16','4:3','3:4'].includes(input.aspectRatio)||typeof input.greenscreen!=='boolean')throw new Error('请选择有效的背景比例和屏幕方式');
         for(const key of ['target','device','scene','decor','light','angle','extra'] as const)if(typeof input[key]!=='string'||input[key].length>10000)throw new Error('背景描述参数无效');
         calls.push({groupId:'ai-background',payload:{...input}});
       } else if(input.kind==='office'||input.kind==='video') {
@@ -390,8 +413,26 @@ export class RongjingWorkspace {
     try {
       const visuals=path.join(project,'visuals');await fs.mkdir(visuals,{recursive:true});if(await fs.realpath(visuals)!==visuals)throw new Error('成品目录包含符号链接');
       let secrets:unknown;
-      if(input.kind==='ai-background'){const image=await this.imageCredentials?.();if(!image?.apiKey)throw new Error('请先在设置中连接出图服务');secrets={image};}
-      for(const call of calls){signal.throwIfAborted();const result=await this.action(input.kind,call.payload,signal,{output:path.join(root,randomUUID()),secrets,onProgress:(done,total)=>{job.progress={done,total};}});
+      if(input.kind==='ai-background'&&!this.imageGenerator){const image=await this.imageCredentials?.();if(!image?.apiKey)throw new Error('请先登录工作台的 Codex／ChatGPT');secrets={image};}
+      for(const call of calls){signal.throwIfAborted();let result:{artifacts:{path:string;kind?:'image'|'video'}[]};
+        if(input.kind==='ai-background'&&this.imageGenerator){
+          const artifacts:{path:string;kind:'image'}[]=[];
+          for(let index=0;index<input.count;index++){
+            signal.throwIfAborted();job.progress={done:index,total:input.count};
+            const generated=await this.imageGenerator(job.projectId,input,signal);signal.throwIfAborted();
+            let bytes: Buffer=Buffer.from(generated.binary);
+            if(bytes.length>20*1024*1024)throw new Error('生成图片过大，请降低分辨率');
+            if(bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'){
+              const {loadImage,createCanvas}=await import('@napi-rs/canvas');const image=await loadImage(bytes);
+              if(!image.width||!image.height||image.width*image.height>40_000_000)throw new Error('生成图片过大，请降低分辨率');
+              const canvas=createCanvas(image.width,image.height);canvas.getContext('2d').drawImage(image,0,0);bytes=canvas.toBuffer('image/png');
+            }
+            const info=imageDimensions(bytes);
+            if(bytes.length>20*1024*1024||info.width*info.height>40_000_000)throw new Error('生成图片过大，请降低分辨率');
+            const file=path.join(root,`${randomUUID()}.${info.extension}`);await fs.writeFile(file,bytes,{flag:'wx'});artifacts.push({path:file,kind:'image'});
+          }
+          result={artifacts};
+        }else result=await this.action(input.kind,call.payload,signal,{output:path.join(root,randomUUID()),secrets,onProgress:(done,total)=>{job.progress={done,total};}});
         for(const artifact of result.artifacts){signal.throwIfAborted();const timestamp=Date.now(),suffix=BigInt(`0x${randomUUID().replaceAll('-','').slice(0,12)}`).toString(),extension=path.extname(artifact.path).toLowerCase(),file=path.join(visuals,`rongjing-${timestamp}-${suffix}${extension}`);
           await fs.copyFile(artifact.path,file,constants.COPYFILE_EXCL);job.results.push({id:randomUUID(),groupId:call.groupId,templateKey:'',kind:artifact.kind??'image',artifactId:`rongjing::${timestamp}`,imagePath:path.relative(project,file).split(path.sep).join('/'),previewUrl:`/api/projects/${encodeURIComponent(job.projectId)}/rongjing/jobs/${job.id}/results/${job.results.length}`});job.completed++;
         }

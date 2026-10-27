@@ -11,6 +11,17 @@ import { WorkbenchService } from "./workbench-service.js";
 import type { NativeWorkflowThreadLink } from "./codex-native-workflow.js";
 
 type Turn = { id: string; status: string; items: object[] };
+test('背景出图取消时中断当前原生会话轮次', async () => {
+  const rpc = new FakeRpc(); rpc.auto = false;
+  const workflow = new CodexNativeWorkflow({ client: rpc, cwd: process.cwd(), generatedRoots: [process.cwd()], getExecutionConfig: async () => ({ model: 'fixture', effort: 'medium' }) });
+  const controller = new AbortController();
+  const pending = workflow.image('fixture background', { signal: controller.signal });
+  for (let i = 0; i < 100 && !rpc.calls.some(call => call.method === 'turn/start'); i++) await new Promise(resolve => setTimeout(resolve, 1));
+  controller.abort();
+  await assert.rejects(pending, /已取消/);
+  assert.ok(rpc.calls.some(call => call.method === 'turn/interrupt'));
+  await workflow.dispose();
+});
 class FakeRpc extends EventEmitter {
   calls: { method: string; params: any }[] = [];
   turns = new Map<string, Turn>();

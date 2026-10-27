@@ -38,6 +38,8 @@ export function createRongjingRouter(svc:WorkbenchService) {
   app.get('/rongjing/previews/:id',async c=>rongjingAction(c,async()=>rongjingMedia(await workspace.previewFile(c.req.param('id'),c.req.query('variant')??'processed'),c.req.header('Range'))));
   app.post('/rongjing/templates/:key/trash',async c=>rongjingAction(c,async()=>c.json(await workspace.trashTemplate(c.req.param('key'),await c.req.json()))));
   app.get('/rongjing/collage-templates',async c=>rongjingAction(c,async()=>c.json(await workspace.collageTemplates())));
+  app.get('/rongjing/common-texts',async c=>rongjingAction(c,async()=>c.json(await workspace.commonTexts())));
+  app.put('/rongjing/common-texts',async c=>rongjingAction(c,async()=>c.json(await workspace.saveCommonTexts((await c.req.json()).texts))));
   app.put('/rongjing/collage-templates/:name',async c=>rongjingAction(c,async()=>c.json(await workspace.saveCollageTemplate(c.req.param('name'),(await c.req.json()).template))));
   app.post('/rongjing/collage-templates/:name/trash',async c=>rongjingAction(c,async()=>c.json(await workspace.trashCollageTemplate(c.req.param('name'),await c.req.json()))));
   app.get('/rongjing/music',async c=>rongjingAction(c,async()=>c.json(await workspace.music())));

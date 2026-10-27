@@ -27,6 +27,12 @@ class Fake extends EventEmitter {
 }
 async function setup() { const fake = new Fake(); const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'account-')); const service = new CodexAccountService(fake as unknown as CodexConversationClient, dir); return { fake, dir, service }; }
 const tick = () => new Promise((r) => setTimeout(r, 10));
+test('并发读取账户状态共用一次刷新，避免重复加载账号与模型', async () => {
+  const { fake, service } = await setup();
+  await Promise.all(Array.from({ length: 5 }, () => service.refresh()));
+  assert.equal(fake.calls.filter(call => call.method === 'account/read').length, 1);
+  service.dispose();
+});
 test('惰性引擎状态随客户端解析结果投影，读取状态不连接或请求', async () => {
   const { fake, service } = await setup();
   let connects = 0; fake.connect = async () => { connects++; };

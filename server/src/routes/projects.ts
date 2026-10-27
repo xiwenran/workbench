@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from 'hono/body-limit';
 import fs from 'node:fs/promises';
 import { rongjingAction, rongjingMedia } from './rongjing.js';
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
@@ -21,7 +22,12 @@ export function createProjectsRouter(svc: WorkbenchService, initializer?: Projec
     app.get("/projects/:projectId/initialization/receipt", c => initialization(c, () => initializer.latest(c.req.param("projectId"))));
   }
   const image = async (file:string) => new Response(new Uint8Array(await fs.readFile(file)), {headers:{'Content-Type':file.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-  app.post('/projects/:projectId/rongjing/sources',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.uploadSource(c.req.param('projectId'),(await c.req.json()).data),201)));
+  app.post('/projects/:projectId/rongjing/sources',bodyLimit({maxSize:28_000_256,onError:c=>c.json({error:'请选择 20 MB 以内的图片'},413)}),async c=>rongjingAction(c,async()=>{
+    const binary=c.req.header('Content-Type')?.split(';')[0]==='application/octet-stream';
+    if(binary&&Number(c.req.header('Content-Length'))>20*1024*1024)throw new Error('请选择 20 MB 以内的图片');
+    const data=binary?Buffer.from(await c.req.arrayBuffer()):(await c.req.json()).data;
+    return c.json(await svc.rongjingWorkspace.uploadSource(c.req.param('projectId'),data),201);
+  }));
   app.get('/projects/:projectId/rongjing/sources/:sourceId',async c=>rongjingAction(c,async()=>image(await svc.rongjingWorkspace.sourceFile(c.req.param('projectId'),c.req.param('sourceId')))));
   app.post('/projects/:projectId/rongjing/jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.start(c.req.param('projectId'),await c.req.json()),201)));
   app.get('/projects/:projectId/rongjing/jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.history(c.req.param('projectId')))));

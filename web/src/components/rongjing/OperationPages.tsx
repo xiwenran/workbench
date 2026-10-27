@@ -8,9 +8,11 @@ import { WorkbenchModal } from "../WorkbenchModal.js";
 import type { SelectedImage } from "./ProjectImages.js";
 import { JobResults, useRongjingOperation } from "./JobResults.js";
 import { groupSelectedImages } from "./input-files.js";
+import { CollagePreview, renderCollage, type CollageAppearance } from "./CollagePreview.js";
+import { collageGroups } from "@core/collage-layout.js";
 
 type Props = { page: string; projectId: string | null; active?: boolean; capabilities: Partial<typeof rongjingCapabilities>; onOpenSettings: () => void; onBackground: (background: { backgroundId: string; width: number; height: number; previewUrl: string; category?: string }) => void };
-const defaultCollage: RongjingCollageTemplate = { name: "", layout: "grid", rows: 3, cols: 4, gap: 4, padding: 0, backgroundColor: "#FFFFFF", cellAspectRatio: 0, outputWidth: 1920, outputHeight: 0, outputCount: 1 };
+const defaultCollage: RongjingCollageTemplate = { name: "", layout: "grid", rows: 3, cols: 4, gap: 4, padding: 0, backgroundColor: "#FFFFFF", cellAspectRatio: 0, outputWidth: 1920, outputHeight: 2560, outputCount: 1 };
 const initialAI: RongjingAIInput = { target: "教室场景", device: "", scene: "", greenscreen: true, decor: "", light: "", angle: "", extra: "", aspectRatio: "3:4", count: 4 };
 const devices: Record<string, string[]> = { "教室场景": ["希沃白板", "教室大屏", "多媒体大屏"], "台式机电脑": ["台式显示器", "一体机屏幕", "双屏桌面"], "笔记本室内": ["笔记本电脑", "笔记本外接屏"], "文档纸张": ["A4 竖版纸", "A4 横版纸"], "自定义场景": ["屏幕区域", "纸张区域"] };
 const scenes: Record<string, string[]> = { "教室场景": ["小学教室", "中学教室", "多媒体教室", "教师办公室"], "台式机电脑": ["教师办公桌", "家里书桌", "校园办公室", "教研室"], "笔记本室内": ["家里书桌", "教师办公桌", "居家备课", "宿舍"], "文档纸张": ["木质桌面", "暖光书桌", "冷白办公桌", "浅色桌面"], "自定义场景": ["教师办公桌", "家里书桌", "校园办公室", "木质桌面"] };
@@ -69,29 +71,46 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
   const [format, setFormat] = useState<"JPEG" | "PNG">("JPEG"), [strength, setStrength] = useState<"low" | "medium" | "high">("medium"), [previewMode, setPreviewMode] = useState("processed"), [previewIndex, setPreviewIndex] = useState(0);
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [collage, setCollage] = useState<RongjingCollageTemplate>(defaultCollage), [savedTemplates, setSavedTemplates] = useState<RongjingCollageTemplate[]>([]), [templateName, setTemplateName] = useState(""), [confirmTrash, setConfirmTrash] = useState(false), [diversify, setDiversify] = useState<"none" | "low" | "medium" | "high">("none");
-  const [collageBackground, setCollageBackground] = useState<{ backgroundId: string; previewUrl: string; name: string }>(), [backgroundBlur, setBackgroundBlur] = useState(0), [backgroundUploading, setBackgroundUploading] = useState(false);
+  const [collageBackground, setCollageBackground] = useState<{ backgroundId: string; previewUrl: string; name: string }>(), [backgroundBlur, setBackgroundBlur] = useState(32), [backgroundUploading, setBackgroundUploading] = useState(false);
+  const [backgroundMode, setBackgroundMode] = useState<CollageAppearance['background']>('auto');
+  const [collageText, setCollageText] = useState(''), [savedTexts, setSavedTexts] = useState<string[]>([]), [textSize, setTextSize] = useState(72), [textColor, setTextColor] = useState('#FFFFFF');
+  const localUrls = useRef<string[]>([]), importRevision = useRef(0);
+  const thumbnailStrip = useRef<HTMLDivElement>(null), [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [preparing, setPreparing] = useState('');
   const backgroundPicker = useRef<HTMLInputElement>(null);
   const backgroundRevision = useRef(0), currentProject = useRef(projectId);
   currentProject.current = projectId;
-  const collagePreview = useRef<HTMLDivElement>(null), [previewWidth, setPreviewWidth] = useState(640);
-  const [sourceAspect, setSourceAspect] = useState(1);
   const [ai, setAI] = useState<RongjingAIInput>(initialAI), [historyOpen, setHistoryOpen] = useState(false), [history, setHistory] = useState<NonNullable<typeof job>[]>([]), [selectedResults, setSelectedResults] = useState<number[]>([]);
   const enabled = page === "资料导出" ? capabilities.office : page === "拼图" ? capabilities.collage : page === "AI 背景" ? capabilities.aiBackground : capabilities.dewatermark;
   const blocked = busy || running || backgroundUploading || !enabled || !projectId;
-  useEffect(() => { backgroundRevision.current++; setCollageBackground(undefined); setBackgroundBlur(0); setBackgroundUploading(false); return () => { backgroundRevision.current++; }; }, [projectId]);
+  useEffect(() => { backgroundRevision.current++; setCollageBackground(undefined); setBackgroundBlur(32); setBackgroundUploading(false); return () => { backgroundRevision.current++; importRevision.current++; localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = []; }; }, [projectId]);
+  useEffect(() => { let active = true; void getWorkbenchApi().getRongjingCommonTexts().then(value => { if (active) setSavedTexts(value.texts); }).catch(() => { if (active) setError('常用文字读取失败，请检查本机存储'); }); return () => { active = false; }; }, []);
   useEffect(() => {
-    const element = collagePreview.current;
-    if (page !== "拼图" || !element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => { if (entry && entry.contentRect.width > 0) setPreviewWidth(entry.contentRect.width); });
-    observer.observe(element); return () => observer.disconnect();
+    const strip = thumbnailStrip.current;
+    if (page !== '拼图' || !strip) return;
+    const wheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1);
+      const next = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, strip.scrollLeft + delta));
+      if (next !== strip.scrollLeft) { event.preventDefault(); strip.scrollLeft = next; }
+    };
+    strip.addEventListener('wheel', wheel, { passive: false });
+    return () => strip.removeEventListener('wheel', wheel);
   }, [page]);
+  useEffect(() => { setSelectedImageIndex(0); setPreviewIndex(0); }, [projectId, folder, collage.rows, collage.cols, collage.layout, collage.outputCount]);
+  function saveText() {
+    if (!collageText.trim()) return;
+    if (savedTexts.length >= 20 && !savedTexts.includes(collageText.trim())) { setError('常用文字已保存二十条，请先使用已有文字；本次内容仍保留在编辑框。'); return; }
+    const next = [collageText.trim(), ...savedTexts.filter(value => value !== collageText.trim())];
+    void act(async () => { setSavedTexts((await getWorkbenchApi().saveRongjingCommonTexts(next)).texts); });
+  }
   async function uploadCollageBackground(file: File) {
     if (!projectId) return;
     const token = ++backgroundRevision.current, targetProject = projectId;
     setCollageBackground(undefined); setBackgroundUploading(true); setError("");
     try {
       const response = await getWorkbenchApi().uploadRongjingWorkspaceBackground(await readImage(file));
-      if (token === backgroundRevision.current && currentProject.current === targetProject) setCollageBackground({ ...response, name: file.name });
+      if (token === backgroundRevision.current && currentProject.current === targetProject) { setCollageBackground({ ...response, name: file.name }); setBackgroundMode('image'); }
     } catch (reason) {
       if (token === backgroundRevision.current && currentProject.current === targetProject) setError(reason instanceof Error ? reason.message : "背景图片上传失败");
     } finally { if (token === backgroundRevision.current && currentProject.current === targetProject) setBackgroundUploading(false); }
@@ -101,27 +120,39 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
   useEffect(() => { if (page === "资料导出" && capabilities.office) void act(async () => setBackends((await getWorkbenchApi().getRongjingOfficeBackends()).backends)); }, [page, capabilities.office]);
   useEffect(() => { setSelectedResults([]); }, [job?.id]);
   const activeImages = images.filter((_, index) => !excluded.includes(index));
-  const watermarkSource = images[previewIndex];
+  const candidateSource = images[previewIndex];
+  const watermarkSource = candidateSource && (!("sourceId" in candidateSource.source) || candidateSource.source.sourceId !== "pending") ? candidateSource : undefined;
   const watermarkPreview = useRongjingPreview(projectId, watermarkSource ? { kind: "dewatermark", source: watermarkSource.source, strength } : null, active && page === "去水印" && !!capabilities.dewatermarkPreview, 250);
   useEffect(() => { watermarkPreview.playing(active && previewMode === "processed" && watermarkPreview.job?.status === "completed"); return () => watermarkPreview.playing(false); }, [active, previewMode, watermarkPreview.job?.previewId, watermarkPreview.job?.status, watermarkPreview.playing]);
   async function uploadImages(files: File[], directory = false) {
     if (!projectId) return;
+    const owner = projectId, token = ++importRevision.current;
     await act(async () => {
       const selection = groupSelectedImages(files, directory);
       if (!selection.accepted) throw new Error("未找到 PNG / JPEG 图片；隐藏、临时和其它格式已跳过。");
-      const groups: typeof folders = [];
+      if (selection.groups.some(group => group.files.some(file => file.size > 20 * 1024 * 1024))) throw new Error('请选择 20 MB 以内的图片');
+      localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = [];
+      const groups = selection.groups.map(group => ({ name: group.name, images: group.files.map(file => {
+        const previewUrl = URL.createObjectURL(file); localUrls.current.push(previewUrl);
+        return { source: { sourceId: 'pending' }, previewUrl, name: file.name } as SelectedImage;
+      }) }));
+      setFolders(groups); setFolder(groups[0]!.name); setImages(groups[0]!.images); setExcluded([]); setPreviewIndex(0);
       const total = selection.groups.reduce((sum, group) => sum + group.files.length, 0);
       let done = 0;
       setProgress({ done, total });
-      for (const group of selection.groups) {
-        const uploaded: SelectedImage[] = [];
-        uploaded.push(...await mapConcurrent(group.files, imageImportConcurrency, async file => { const result = await getWorkbenchApi().uploadRongjingSource(projectId, await readImage(file), file.name); setProgress({ done: ++done, total }); return { source: { sourceId: result.sourceId }, previewUrl: result.previewUrl, name: file.name }; }));
-        groups.push({ name: group.name, images: uploaded });
-      }
-      setFolders(groups); setFolder(groups[0]!.name); setImages(groups[0]!.images); setExcluded([]); setPreviewIndex(0);
+      await mapConcurrent(selection.groups.flatMap((group, groupIndex) => group.files.map((file, index) => ({ file, groupIndex, index }))), imageImportConcurrency, async ({ file, groupIndex, index }) => {
+        if (token !== importRevision.current || currentProject.current !== owner) return;
+        const result = await getWorkbenchApi().uploadRongjingSource(owner, file, file.name);
+        if (token !== importRevision.current || currentProject.current !== owner) return;
+        groups[groupIndex]!.images[index] = { ...groups[groupIndex]!.images[index]!, source: { sourceId: result.sourceId } };
+        setFolders(groups.map(group => ({ ...group, images: [...group.images] })));
+        if (groupIndex === 0) setImages([...groups[0]!.images]);
+        setProgress({ done: ++done, total });
+      });
+      if (token !== importRevision.current || currentProject.current !== owner) return;
       if (selection.skipped) setError(`已导入 ${selection.accepted} 张，跳过 ${selection.skipped} 项（隐藏、临时、其它格式或非直属层文件）。`);
     });
-    setProgress(undefined);
+    if (token === importRevision.current) setProgress(undefined);
   }
   async function uploadOffice(files: File[], forCollage = false) {
     if (!projectId) return;
@@ -129,10 +160,11 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
       const extension = forCollage || documentType === "ppt" ? /\.(pptx?|pptm)$/i : /\.(docx?|docm)$/i;
       const selected = files.filter(file => !file.name.startsWith(".") && !file.name.startsWith("~$") && extension.test(file.name));
       if (!selected.length) throw new Error(`请选择 ${forCollage ? "PPT" : documentType.toUpperCase()} 文件`);
+      if (forCollage && selected.length > 1) throw new Error('拼图每次导入一个 PPT，每个最多五百页；多个文件请分别导入，避免截断页面。');
       const uploaded: RongjingAsset[] = [];
       for (const file of selected) uploaded.push(await getWorkbenchApi().uploadRongjingAsset(projectId, file, "office"));
       setAssets(uploaded);
-      if (forCollage) { const created = await getWorkbenchApi().runRongjingOperation(projectId, { kind: "office", assetIds: uploaded.map(asset => asset.assetId), documentType: "ppt", maxPages: 9999, backend: "auto" }); operation.setJob(created); }
+      if (forCollage) { const created = await getWorkbenchApi().runRongjingOperation(projectId, { kind: "office", assetIds: uploaded.map(asset => asset.assetId), documentType: "ppt", maxPages: 500, backend: "auto" }); operation.setJob(created); }
     });
   }
   useEffect(() => {
@@ -143,10 +175,11 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
     <div className="rj-actions rj-source-actions">
       <WorkbenchFileField compact buttonText="导入图片" ariaLabel={`${page}导入图片`} accept="image/png,image/jpeg" multiple disabled={blocked} onFiles={files => void uploadImages(files)} />
       <WorkbenchFileField compact buttonText="导入文件夹" ariaLabel={`${page}导入文件夹`} directory multiple disabled={blocked} onFiles={files => void uploadImages(files, true)} />
-      {page === "拼图" && <WorkbenchFileField compact ariaLabel="导入 PPT" buttonText="导入 PPT" accept=".ppt,.pptx,.pptm" multiple disabled={blocked || !capabilities.office} onFiles={files => void uploadOffice(files, true)} />}
+      {page === "拼图" && <WorkbenchFileField compact ariaLabel="导入 PPT" buttonText="导入 PPT" accept=".ppt,.pptx,.pptm" disabled={blocked || !capabilities.office} onFiles={files => void uploadOffice(files, true)} />}
     </div>
+    {page === "拼图" && <p className="rj-hint">PPT 每次一个，最多导入前五百页；超出部分请拆分文件后导入。</p>}
     {(progress || images.length > 0) && <p className="rj-hint" role={progress ? "status" : undefined}>{progress ? `正在导入 ${progress.done} / ${progress.total} 张` : `已选 ${activeImages.length} / ${images.length} 张图片`}</p>}
-    {folders.length > 1 && <Choice label="图片分组" value={folder} values={folders.map(group => [group.name, group.name])} onChange={value => { setFolder(value); setImages(folders.find(group => group.name === value)!.images); setExcluded([]); }} />}
+    {folders.length > 1 && <Choice label="图片分组" value={folder} values={folders.map(group => [group.name, group.name])} disabled={busy || running} onChange={value => { setFolder(value); setImages(folders.find(group => group.name === value)!.images); setExcluded([]); }} />}
   </>;
   const status = <JobResults projectId={projectId} job={job} error={error} onCancel={() => void operation.cancel()} />;
   const notice = <>{!enabled && <p className="rj-notice">当前图片处理资源尚不支持此页，请更新运行资源。</p>}{!projectId && <p className="rj-notice">请先选择项目，结果将保存在该项目。</p>}</>;
@@ -155,19 +188,44 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
 
   if (page === "拼图") {
     function change<K extends keyof RongjingCollageTemplate>(key: K, value: RongjingCollageTemplate[K]) { setCollage(current => ({ ...current, [key]: value })); }
-    async function exportAll() { await operation.sequence(folders.map(group => ({ kind: "collage", sources: group.images.map(image => image.source), template: collage, format, diversify, ...(collageBackground ? { backgroundId: collageBackground.backgroundId, backgroundBlur } : {}) }))); }
-    const cellCount = collage.rows * collage.cols + (collage.layout === "hero" ? 1 : 0);
-    const previewImages = activeImages.slice(previewIndex * cellCount, (previewIndex + 1) * cellCount);
-    const scale = previewWidth / collage.outputWidth, ratio = collage.cellAspectRatio || sourceAspect;
-    const cellWidth = Math.max(1, Math.floor((collage.outputWidth - 2 * collage.padding - collage.gap * (collage.cols - 1)) / collage.cols));
-    const heroHeight = Math.max(1, Math.round((collage.outputWidth - 2 * collage.padding) / ratio));
-    const cellHeight = Math.max(1, Math.round(cellWidth / ratio));
-    const autoHeight = 2 * collage.padding + collage.rows * cellHeight + collage.gap * (collage.rows - 1) + (collage.layout === "hero" ? heroHeight + collage.gap : 0);
-    const outputHeight = collage.outputHeight || autoHeight;
-    const availableHeight = outputHeight - 2 * collage.padding - collage.gap * (collage.rows - 1) - (collage.layout === "hero" ? collage.gap : 0);
-    const actualHeroHeight = collage.outputHeight ? Math.min(availableHeight - collage.rows, Math.max(1, Math.round(availableHeight * 0.58))) : heroHeight;
-    const actualCellHeight = collage.outputHeight ? Math.max(1, Math.floor((availableHeight - (collage.layout === "hero" ? actualHeroHeight : 0)) / collage.rows)) : cellHeight;
-    return <div className="rj-split"><aside className="rj-parameters rj-parameters--collage"><div className="rj-parameter-scroll"><h3>输入来源</h3>{imports}<hr /><h3>拼图布局</h3><label>快捷预设</label><div className="rj-tags">{["2×1", "3×1", "4×1", "2×2", "3×2", "4×2"].map(value => <button type="button" key={value} disabled={blocked} onClick={() => { const [rows, cols] = value.split("×").map(Number); setCollage(current => ({ ...current, rows: rows!, cols: cols! })); }}>{value}</button>)}</div><button type="button" disabled={blocked || !activeImages.length} onClick={() => { const count = Math.ceil(activeImages.length / Math.max(1, collage.outputCount)); let best = { score: Infinity, ratio: Infinity, rows: 4, cols: 6 }; for (let rows = 1; rows <= 4; rows++) for (let cols = 1; cols <= 6; cols++) { if (rows * cols < count) continue; const score = (rows > cols ? 0 : rows === cols ? 0.5 : 2) + (rows * cols - count) * 0.4 + ((rows === 1 && cols >= 3) || (cols === 1 && rows >= 3) ? 0.6 : 0), ratio = Math.abs(rows / cols - 1.333); if (score < best.score || score === best.score && ratio < best.ratio) best = { score, ratio, rows, cols }; } setCollage(current => ({ ...current, rows: best.rows, cols: best.cols })); }}>自动适配</button><div className="rj-actions"><button type="button" aria-pressed={collage.layout === "grid"} disabled={blocked} onClick={() => change("layout", "grid")}>普通网格</button><button type="button" aria-pressed={collage.layout === "hero"} disabled={blocked} onClick={() => change("layout", "hero")}>上大图</button></div><div className="rj-field-grid"><NumberField label="下方行数" value={collage.rows} min={1} max={4} onChange={value => change("rows", value)} disabled={blocked} /><NumberField label="下方列数" value={collage.cols} min={1} max={6} onChange={value => change("cols", value)} disabled={blocked} /><NumberField label="间距（px）" value={collage.gap} max={200} onChange={value => { if (Number.isFinite(value)) change("gap", Math.max(0, Math.min(200, Math.round(value)))); }} disabled={blocked} /><NumberField label="边距（px）" value={collage.padding} max={40} onChange={value => change("padding", value)} disabled={blocked} /></div><Choice label="单元格比例" value={String(collage.cellAspectRatio)} values={[["0", "自适应"], [String(16/9), "16:9"], [String(4/3), "4:3"], ["0.75", "3:4"], ["1", "1:1"]]} onChange={value => change("cellAspectRatio", Number(value))} disabled={blocked} /><WorkbenchColorField label="背景色" value={collage.backgroundColor} disabled={blocked} onChange={value => change("backgroundColor", value)} /><label>背景图片</label><input ref={backgroundPicker} aria-label="选择拼图背景图片" type="file" accept="image/png,image/jpeg" hidden disabled={blocked || !capabilities.collageBackground} onChange={event => { const file = event.target.files?.[0]; if (file) void uploadCollageBackground(file); event.target.value = ""; }} /><button type="button" disabled={blocked || !capabilities.collageBackground} onClick={() => backgroundPicker.current?.click()}>{collageBackground ? "更换背景图" : "选择背景图"}</button>{collageBackground && <p className="rj-hint">{collageBackground.name || "已选择背景图"}</p>}<p className="rj-hint">{capabilities.collageBackground ? "仅用于本次拼图" : "当前图片处理资源不支持拼图背景，请更新运行资源。"}</p>{(collageBackground || backgroundUploading) && <button type="button" disabled={busy || running} onClick={() => { backgroundRevision.current++; setCollageBackground(undefined); setBackgroundUploading(false); setBackgroundBlur(0); }}>取消背景图</button>}<label>背景模糊（{backgroundBlur}）<input aria-label="背景模糊" type="range" style={{ accentColor: "var(--green)" }} min={0} max={50} step={1} value={backgroundBlur} disabled={blocked || !collageBackground} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value)) setBackgroundBlur(Math.max(0, Math.min(50, Math.round(value)))); }} /></label>{backgroundUploading && <p role="status">背景图片上传中…</p>}<NumberField label="自动拆分（张）" value={collage.outputCount} min={1} max={Math.max(1, activeImages.length)} onChange={value => { change("outputCount", value); setPreviewIndex(0); }} disabled={blocked} /><hr /><h3>拼图模板</h3><div className="rj-template-list">{savedTemplates.map(template => <button type="button" key={template.name} aria-selected={templateName === template.name} onClick={() => { setCollage(template); setTemplateName(template.name); }}>{template.name}</button>)}</div><input aria-label="拼图模板名称" placeholder="模板名称" value={templateName} disabled={blocked} onChange={event => setTemplateName(event.target.value)} /><div className="rj-actions"><button type="button" disabled={blocked || !templateName.trim()} onClick={() => void act(async () => { await getWorkbenchApi().saveRongjingCollageTemplate(templateName.trim(), { ...collage, name: templateName.trim() }); setSavedTemplates((await getWorkbenchApi().getRongjingCollageTemplates()).templates); })}>保存模板</button><button type="button" disabled={blocked || !savedTemplates.some(template => template.name === templateName)} onClick={() => setConfirmTrash(true)}>批量删除</button></div><hr /><Choice label="批次差异化" value={diversify} values={[["none", "关闭"], ["low", "轻"], ["medium", "中"], ["high", "强"]]} onChange={value => setDiversify(value as typeof diversify)} disabled={blocked} /></div></aside><main className="rj-placeholder-main">{notice}<div ref={collagePreview} className="rj-collage-preview" aria-label="拼图布局预览" style={{ background: collage.backgroundColor, aspectRatio: `${collage.outputWidth} / ${outputHeight}` }}>{collageBackground && <div className="rj-collage-background" aria-label="拼图背景预览" style={{ backgroundImage: `url(${JSON.stringify(collageBackground.previewUrl)})`, filter: `blur(${backgroundBlur * previewWidth / collage.outputWidth}px)` }} />}<div className="rj-collage-foreground" style={{ gridTemplateColumns: `repeat(${collage.cols},${cellWidth * scale}px)`, gridTemplateRows: `${collage.layout === "hero" ? `${actualHeroHeight * scale}px ` : ""}repeat(${collage.rows},${actualCellHeight * scale}px)`, gap: collage.gap * scale, padding: collage.padding * scale }}>{previewImages.length ? previewImages.map((image, index) => <img key={index} src={image.previewUrl} alt={image.name} onLoad={index === 0 ? event => { const image = event.currentTarget; if (image.naturalHeight) setSourceAspect(image.naturalWidth / image.naturalHeight); } : undefined} style={collage.layout === "hero" && index === 0 ? { gridColumn: "1 / -1" } : {}} />) : <p>选择图片或 PPT 开始预览</p>}</div></div><div className="rj-actions"><button type="button" disabled={!previewIndex} onClick={() => setPreviewIndex(index => index - 1)}>上一张</button><span>布局预览 {previewIndex + 1}</span><button type="button" disabled={(previewIndex + 1) * cellCount >= activeImages.length} onClick={() => setPreviewIndex(index => index + 1)}>下一张</button></div><p className="rj-hint">页面缩略图：点击排除/恢复，拖动排序。上方为布局示意，最终以成品为准。</p><div className="rj-sort-thumbnails">{images.map((image, index) => <button type="button" key={index} draggable disabled={busy || running} aria-pressed={!excluded.includes(index)} onDragStart={event => event.dataTransfer.setData("text/plain", String(index))} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (!Number.isInteger(from) || !images[from]) return; const moved = [...images]; moved.splice(index, 0, moved.splice(from, 1)[0]!); setImages(moved); setExcluded(excluded.map(value => value === from ? index : value > from && value <= index ? value - 1 : value < from && value >= index ? value + 1 : value)); }} onClick={() => setExcluded(excluded.includes(index) ? excluded.filter(value => value !== index) : [...excluded, index])}><img src={image.previewUrl} alt={image.name} /><small>{index + 1}{excluded.includes(index) ? "（已排除）" : ""}</small></button>)}</div>{status}<footer className="rj-export-bar"><span>输出到当前项目</span><Choice label="格式" value={format} values={[["JPEG", "JPEG"], ["PNG", "PNG"]]} onChange={value => setFormat(value as typeof format)} disabled={blocked} /><button type="button" className="rj-primary" disabled={blocked || !activeImages.length} onClick={() => void start({ kind: "collage", sources: activeImages.map(image => image.source), template: collage, format, diversify, ...(collageBackground ? { backgroundId: collageBackground.backgroundId, backgroundBlur } : {}) })}>开始导出</button><button type="button" disabled={blocked || folders.length < 2} onClick={() => void exportAll()}>导出全部</button></footer></main>{confirmTrash && <WorkbenchModal label="确认移除拼图模板" onClose={() => setConfirmTrash(false)}><p>将「{templateName}」移入融景回收区，已有成品保留。</p><button type="button" disabled={busy} onClick={() => void act(async () => { await getWorkbenchApi().trashRongjingCollageTemplate(templateName, { confirm: true, expectedKey: templateName }); setSavedTemplates((await getWorkbenchApi().getRongjingCollageTemplates()).templates); setTemplateName(""); setConfirmTrash(false); })}>确认移除</button></WorkbenchModal>}</div>;
+    const appearance: CollageAppearance = { background: backgroundMode, backgroundUrl: collageBackground?.previewUrl, blur: backgroundBlur, text: collageText, textColor, textSize };
+    const ready = activeImages.length > 0 && activeImages.every(image => !('sourceId' in image.source) || image.source.sourceId !== 'pending');
+    const previewCount = collageGroups(activeImages, collage).length;
+    async function exportAll(all = true) {
+      if (!projectId) return;
+      const owner = projectId;
+      const inputs = await act(async () => {
+        const calls: RongjingOperationInput[] = [];
+        try {
+          for (const group of all ? folders.map(group => group.name === folder ? { ...group, images: activeImages } : group) : [{ name: '拼图', images: activeImages }]) {
+            if (group.images.some(image => 'sourceId' in image.source && image.source.sourceId === 'pending')) throw new Error('图片尚未导入完成，请重新导入后再导出');
+            const chunks = collageGroups(group.images, collage), sources: RongjingSource[] = [];
+            for (let index = 0; index < chunks.length; index++) {
+              if (currentProject.current !== owner) throw new Error('项目已切换，本次导出已停止');
+              setPreparing(`正在合成 ${group.name} · ${index + 1} / ${chunks.length}`);
+              const result = await renderCollage(group.images, collage, appearance, index);
+              const blob = await new Promise<Blob>((resolve, reject) => result.toBlob(value => value ? resolve(value) : reject(new Error('拼图编码失败')), 'image/png'));
+              const uploaded = await getWorkbenchApi().uploadRongjingSource(owner, blob, `拼图-${index + 1}.png`);
+              sources.push({ sourceId: uploaded.sourceId });
+            }
+            calls.push({ kind: 'collage', sources, template: { ...collage, layout: 'grid', rows: 1, cols: 1, gap: 0, padding: 0, cellAspectRatio: 0, outputCount: 1 }, format, diversify });
+          }
+          return calls;
+        } finally { setPreparing(''); }
+      });
+      if (inputs && currentProject.current === owner) await operation.sequence(inputs);
+    }
+    return <div className="rj-split"><aside className="rj-parameters rj-parameters--collage"><div className="rj-parameter-scroll"><h3>输入来源</h3>{imports}<hr /><h3>拼图布局</h3><label>快捷预设</label><div className="rj-tags">{["2×1", "3×1", "4×1", "2×2", "3×2", "4×2"].map(value => <button type="button" key={value} disabled={blocked} onClick={() => { const [rows, cols] = value.split("×").map(Number); setCollage(current => ({ ...current, rows: rows!, cols: cols! })); }}>{value}</button>)}</div><button type="button" disabled={blocked || !activeImages.length} onClick={() => { const count = Math.ceil(activeImages.length / Math.max(1, collage.outputCount)); let best = { score: Infinity, ratio: Infinity, rows: 4, cols: 6 }; for (let rows = 1; rows <= 4; rows++) for (let cols = 1; cols <= 6; cols++) { if (rows * cols < count) continue; const score = (rows > cols ? 0 : rows === cols ? 0.5 : 2) + (rows * cols - count) * 0.4 + ((rows === 1 && cols >= 3) || (cols === 1 && rows >= 3) ? 0.6 : 0), ratio = Math.abs(rows / cols - 1.333); if (score < best.score || score === best.score && ratio < best.ratio) best = { score, ratio, rows, cols }; } setCollage(current => ({ ...current, rows: best.rows, cols: best.cols })); }}>自动适配</button><div className="rj-actions"><button type="button" aria-pressed={collage.layout === "grid"} disabled={blocked} onClick={() => change("layout", "grid")}>普通网格</button><button type="button" aria-pressed={collage.layout === "hero"} disabled={blocked} onClick={() => change("layout", "hero")}>上大图</button></div><div className="rj-field-grid"><NumberField label="下方行数" value={collage.rows} min={1} max={4} onChange={value => change("rows", value)} disabled={blocked} /><NumberField label="下方列数" value={collage.cols} min={1} max={6} onChange={value => change("cols", value)} disabled={blocked} /><NumberField label="间距（px）" value={collage.gap} max={200} onChange={value => { if (Number.isFinite(value)) change("gap", Math.max(0, Math.min(200, Math.round(value)))); }} disabled={blocked} /><NumberField label="边距（px）" value={collage.padding} max={40} onChange={value => change("padding", value)} disabled={blocked} /></div><Choice label="成品比例" value={collage.outputHeight ? String(collage.outputWidth / collage.outputHeight) : '0'} values={[["0.75", "3:4"], ["1", "1:1"], [String(4/3), "4:3"], [String(16/9), "16:9"], ["0", "随拼图内容"]]} onChange={value => change('outputHeight', Number(value) ? Math.round(collage.outputWidth / Number(value)) : 0)} disabled={blocked} /><Choice label="背景方式" value={backgroundMode} values={[["auto", "首张拼图自动模糊"], ["color", "纯色"], ["image", "自选背景图"]]} onChange={value => setBackgroundMode(value as CollageAppearance['background'])} disabled={blocked} /><Choice label="单元格比例" value={String(collage.cellAspectRatio)} values={[["0", "自适应"], [String(16/9), "16:9"], [String(4/3), "4:3"], ["0.75", "3:4"], ["1", "1:1"]]} onChange={value => change("cellAspectRatio", Number(value))} disabled={blocked} /><WorkbenchColorField label="背景色" value={collage.backgroundColor} disabled={blocked} onChange={value => change("backgroundColor", value)} /><label>背景图片</label><input ref={backgroundPicker} aria-label="选择拼图背景图片" type="file" accept="image/png,image/jpeg" hidden disabled={blocked || !capabilities.collageBackground} onChange={event => { const file = event.target.files?.[0]; if (file) void uploadCollageBackground(file); event.target.value = ""; }} /><button type="button" disabled={blocked || !capabilities.collageBackground} onClick={() => backgroundPicker.current?.click()}>{collageBackground ? "更换背景图" : "选择背景图"}</button>{collageBackground && <div className="rj-background-sample"><img src={collageBackground.previewUrl} alt="拼图背景预览" /><p className="rj-hint">{collageBackground.name || "已选择背景图"}</p></div>}<p className="rj-hint">{capabilities.collageBackground ? "仅用于本次拼图" : "当前图片处理资源不支持拼图背景，请更新运行资源。"}</p>{(collageBackground || backgroundUploading) && <button type="button" disabled={busy || running} onClick={() => { backgroundRevision.current++; setCollageBackground(undefined); setBackgroundUploading(false); setBackgroundMode("auto"); setBackgroundBlur(32); }}>取消背景图</button>}<label>背景模糊（{backgroundBlur}）<input aria-label="背景模糊" type="range" style={{ accentColor: "var(--green)" }} min={0} max={50} step={1} value={backgroundBlur} disabled={blocked || backgroundMode === "color"} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value)) setBackgroundBlur(Math.max(0, Math.min(50, Math.round(value)))); }} /></label>{backgroundUploading && <p role="status">背景图片上传中…</p>}<hr /><h3>拼图文字</h3><label>文字内容<textarea aria-label="拼图文字" value={collageText} maxLength={200} disabled={blocked} onChange={event => setCollageText(event.target.value)} placeholder="输入要放在拼图上的文字" /></label><div className="rj-field-grid"><NumberField label="文字大小" value={textSize} min={24} max={160} onChange={setTextSize} disabled={blocked} /><WorkbenchColorField label="文字颜色" value={textColor} onChange={setTextColor} disabled={blocked} /></div><button type="button" disabled={blocked || !collageText.trim()} onClick={saveText}>保存为常用文字</button>{savedTexts.length > 0 && <div className="rj-template-list rj-saved-texts" aria-label="常用文字">{savedTexts.map(value => <button type="button" key={value} disabled={blocked} onClick={() => setCollageText(value)}>{value}</button>)}</div>}<NumberField label="自动拆分（张）" value={collage.outputCount} min={1} max={Math.min(100, Math.max(1, activeImages.length))} onChange={value => { change("outputCount", Math.max(1, Math.min(100, Math.round(value) || 1))); setPreviewIndex(0); }} disabled={blocked} /><hr /><h3>拼图模板</h3><div className="rj-template-list">{savedTemplates.map(template => <button type="button" key={template.name} aria-selected={templateName === template.name} onClick={() => { setCollage(template); setTemplateName(template.name); }}>{template.name}</button>)}</div><input aria-label="拼图模板名称" placeholder="模板名称" value={templateName} disabled={blocked} onChange={event => setTemplateName(event.target.value)} /><div className="rj-actions"><button type="button" disabled={blocked || !templateName.trim()} onClick={() => void act(async () => { await getWorkbenchApi().saveRongjingCollageTemplate(templateName.trim(), { ...collage, name: templateName.trim() }); setSavedTemplates((await getWorkbenchApi().getRongjingCollageTemplates()).templates); })}>保存模板</button><button type="button" disabled={blocked || !savedTemplates.some(template => template.name === templateName)} onClick={() => setConfirmTrash(true)}>批量删除</button></div><hr /><Choice label="批次差异化" value={diversify} values={[["none", "关闭"], ["low", "轻"], ["medium", "中"], ["high", "强"]]} onChange={value => setDiversify(value as typeof diversify)} disabled={blocked} /></div></aside><main className="rj-placeholder-main">{notice}<CollagePreview images={activeImages} template={collage} appearance={appearance} index={Math.min(previewIndex, Math.max(0, previewCount - 1))} />{preparing && <p role="status">{preparing}</p>}<div className="rj-actions"><button type="button" disabled={!previewIndex} onClick={() => setPreviewIndex(index => index - 1)}>上一张</button><span>布局预览 {previewIndex + 1}</span><button type="button" disabled={previewIndex + 1 >= previewCount} onClick={() => setPreviewIndex(index => index + 1)}>下一张</button></div><p className="rj-hint">页面缩略图：点击查看，勾选参与拼图，拖动排序；鼠标滚轮可横向浏览。上方显示整张拼图，导出使用相同的合成效果。</p><div ref={thumbnailStrip} className="rj-sort-thumbnails" aria-label="拼图页面缩略图">{images.map((image, index) => <div className="rj-thumbnail-item" key={image.previewUrl} draggable={!busy && !running} onDragStart={event => event.dataTransfer.setData("text/plain", String(index))} onDragOver={event => event.preventDefault()} onDrop={event => {
+      event.preventDefault(); if (busy || running) return;
+      const from = Number(event.dataTransfer.getData("text/plain")); if (!Number.isInteger(from) || !images[from]) return;
+      const moved = [...images]; moved.splice(index, 0, moved.splice(from, 1)[0]!); setImages(moved);
+      setFolders(current => current.map(group => group.name === folder ? { ...group, images: moved } : group));
+      const moveIndex = (value: number) => value === from ? index : value > from && value <= index ? value - 1 : value < from && value >= index ? value + 1 : value;
+      setExcluded(current => current.map(moveIndex)); setSelectedImageIndex(moveIndex);
+    }}><button type="button" disabled={busy || running} aria-label={`查看第 ${index + 1} 张`} aria-pressed={selectedImageIndex === index} data-excluded={excluded.includes(index)} onClick={() => {
+      setSelectedImageIndex(index); const activeIndex = activeImages.indexOf(image);
+      if (activeIndex >= 0) setPreviewIndex(collageGroups(activeImages, collage).findIndex(group => group.includes(image)));
+    }}><img loading="lazy" decoding="async" src={image.previewUrl} alt={image.name} /><small>{index + 1}{excluded.includes(index) ? "（已排除）" : ""}</small></button><label className="rj-check"><input type="checkbox" aria-label={`第 ${index + 1} 张参与拼图`} checked={!excluded.includes(index)} disabled={busy || running} onChange={() => setExcluded(current => current.includes(index) ? current.filter(value => value !== index) : [...current, index])} />参与拼图</label></div>)}</div>{status}<footer className="rj-export-bar"><span>输出到当前项目</span><Choice label="格式" value={format} values={[["JPEG", "JPEG"], ["PNG", "PNG"]]} onChange={value => setFormat(value as typeof format)} disabled={blocked} /><button type="button" className="rj-primary" disabled={blocked || !ready} onClick={() => void exportAll(false)}>开始导出</button><button type="button" disabled={blocked || !ready || folders.length < 2} onClick={() => void exportAll()}>导出全部</button></footer></main>{confirmTrash && <WorkbenchModal label="确认移除拼图模板" onClose={() => setConfirmTrash(false)}><p>将「{templateName}」移入融景回收区，已有成品保留。</p><button type="button" disabled={busy} onClick={() => void act(async () => { await getWorkbenchApi().trashRongjingCollageTemplate(templateName, { confirm: true, expectedKey: templateName }); setSavedTemplates((await getWorkbenchApi().getRongjingCollageTemplates()).templates); setTemplateName(""); setConfirmTrash(false); })}>确认移除</button></WorkbenchModal>}</div>;
   }
   if (page === "AI 背景") {
     const groups: { field: "target" | "device" | "scene" | "light" | "angle" | "decor"; label: string; values: string[] }[] = [{ field: "target", label: "背景场景", values: Object.keys(devices) }, { field: "device", label: "主体类型", values: devices[ai.target]! }, { field: "scene", label: "环境位置", values: scenes[ai.target]! }, { field: "light", label: "灯光", values: lights[ai.target]! }, { field: "angle", label: "拍摄角度", values: ["正面平视", "略偏侧角", "略微仰视"] }, { field: "decor", label: ai.target === "教室场景" ? "教室元素" : "桌面摆件", values: ai.target === "教室场景" ? ["学生背影", "粉笔槽板擦", "标语横幅", "国旗", "极简"] : ["有植物", "有咖啡杯", "有书本", "有小摆件", "极简"] }];

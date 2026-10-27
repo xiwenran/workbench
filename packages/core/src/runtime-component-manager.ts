@@ -126,7 +126,7 @@ export class RuntimeComponentManager {
       const reader = response.body.getReader(); const output = await fs.open(archivePath, 'wx', 0o600); const hash = createHash('sha256'); let total = 0;
       try { while (true) { const chunk = await reader.read(); if (chunk.done) break; total += chunk.value.byteLength; if (total > entry.archive.bytes) componentFailure('ARCHIVE_SIZE'); hash.update(chunk.value); await output.writeFile(chunk.value); this.emit(entry.id, { downloadedBytes: total }); } } finally { await reader.cancel().catch(() => undefined); await output.close(); }
       if (total !== entry.archive.bytes || hash.digest('hex') !== entry.archive.sha256) componentFailure('ARCHIVE_HASH');
-      this.emit(entry.id, { state: 'verifying', message: '正在校验组件' }); const manifest = await extractRuntimeComponentArchive(archivePath, unpack, this.catalog, entry);
+      this.emit(entry.id, { state: 'verifying', message: '正在校验组件' }); const manifest = await extractRuntimeComponentArchive(archivePath, unpack, this.catalog, entry, (phase, done, total) => this.emit(entry.id, { message: `${phase === 'extract' ? '正在解压组件' : '正在校验组件'}（${done}/${total}）` }));
       this.emit(entry.id, { state: 'configuring', message: '正在配置组件文件' });
       for (const mount of entry.mounts) {
         await assertSafeParents(this.resourceRoot, mount); const selected = Object.fromEntries(Object.entries(manifest.files).filter(([n]) => n === mount || n.startsWith(`${mount}/`)));

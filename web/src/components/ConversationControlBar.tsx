@@ -26,6 +26,12 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const [error, setError] = useState("");
   const [modeError, setModeError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [enginePending, setEnginePending] = useState(false);
+  const retriedPreparedEngine = useRef(false);
+  useEffect(() => {
+    if (account?.state !== 'ready') { retriedPreparedEngine.current = false; return; }
+    if (enginePending && !retriedPreparedEngine.current) { retriedPreparedEngine.current = true; setRevision(value => value + 1); }
+  }, [account?.state, enginePending]);
   const context = useRef<HTMLDetailsElement>(null);
   const add = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -60,14 +66,19 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     void aiProviderApi.status().then(snapshot => { if (active) setProviders(snapshot); }).catch(() => { if (active) setError("AI 服务状态读取失败。"); });
     const unsubscribeProviders = typeof EventSource === "undefined" ? () => {} : aiProviderApi.subscribe(snapshot => { if (active) setProviders(snapshot); }, () => { if (active) setError("AI 服务连接中断，请刷新状态。"); });
     setRequirements(null);
+    setEnginePending(false);
+    const directoryError = (cause: unknown, prefix: string, report: (message: string) => void) => {
+      if ((cause as { code?: string })?.code === 'COMPONENT_NOT_PREPARED') { if (active) { setEnginePending(true); report(''); } }
+      else if (active) report(`${prefix}：${String(cause)}`);
+    };
     void codexAccountApi.status().then((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } })
       .catch((cause) => { if (active) setError(`模型目录读取失败：${String(cause)}`); });
     void conversationApi.modes().then((result) => { if (active) { setModes(result.data); setModeError(""); } })
-      .catch((cause) => { if (active) setModeError(`模式目录读取失败：${String(cause)}`); });
+      .catch((cause) => directoryError(cause, '模式目录读取失败', setModeError));
     void conversationApi.native("global", "permissions").then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
-      .catch((cause) => { if (active) setModeError((old) => [old, `权限目录不可用：${String(cause)}`].filter(Boolean).join("；")); });
+      .catch((cause) => directoryError(cause, '权限目录不可用', setModeError));
     void conversationApi.approvalRequirements().then((result) => { if (active) { setRequirements(result); setApprovalError(""); } })
-      .catch((cause) => { if (active) { setRequirements(null); setApprovalError(`审批方式不可用：${String(cause)}`); } });
+      .catch((cause) => { if (active) setRequirements(null); directoryError(cause, '审批方式不可用', setApprovalError); });
     const unsubscribe = codexAccountApi.subscribe((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } }, () => { if (active) setError("账号连接中断，可刷新目录重试。"); });
     return () => { active = false; unsubscribe(); unsubscribeProviders(); };
   }, [revision]);
@@ -140,6 +151,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     {sendAction}
     </div>
     {runtime.rerouted && <small role="status">本轮已切换到 {runtime.rerouted.to}</small>}
+    {enginePending && <small role="status">AI 引擎尚未连接，开始会话时将自动准备。<button onClick={() => setRevision(n => n + 1)}>刷新状态</button></small>}
     {(error || modeError || approvalError) && <small role="alert">{[error, modeError, approvalError].filter(Boolean).join("；")}<button onClick={() => setRevision((n) => n + 1)}>刷新状态</button></small>}
   </div>;
 }

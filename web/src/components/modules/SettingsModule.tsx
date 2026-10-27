@@ -35,19 +35,19 @@ type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" 
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
-  { id: "knowledge", name: "知识库", desc: "连接飞书或本地知识库" },
-  { id: "data", name: "会话与数据", desc: "独立保存与主动导入" },
-  { id: "connections", name: "外部连接", desc: "GitHub 与飞书账号连接" },
-  { id: "wechat", name: "微信", desc: "独立绑定工作台会话" },
-  { id: "workspace", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
   { id: "ai", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
   { id: "presets", name: "模板管理", desc: "调整常用模板" },
-  { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
-  { id: "rongjing", name: "融景", desc: "图片服务与缓存偏好" },
+  { id: "rongjing", name: "融景", desc: "合成偏好、缓存与数据" },
   { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" },
   { id: "publishing", name: "发布账号", desc: "发布账号、比特连接与登录核对" },
+  { id: "products", name: "小红书商品", desc: "百度网盘、千帆与商品资料" },
+  { id: "knowledge", name: "知识库", desc: "连接飞书或本地知识库" },
   { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
-  { id: "products", name: "小红书商品", desc: "百度网盘、千帆与商品资料" }
+  { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
+  { id: "wechat", name: "微信", desc: "独立绑定工作台会话" },
+  { id: "connections", name: "外部连接", desc: "GitHub 与飞书账号连接" },
+  { id: "data", name: "会话与数据", desc: "独立保存与主动导入" },
+  { id: "workspace", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
 ];
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */

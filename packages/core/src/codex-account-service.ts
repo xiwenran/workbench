@@ -58,7 +58,10 @@ export class CodexAccountService {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     this.#preferenceLoaded = true;
   }
-  refresh(): Promise<CodexAccountStatus> { return this.#refresh(); }
+  #refreshTask?: Promise<CodexAccountStatus>;
+  refresh(): Promise<CodexAccountStatus> {
+    return this.#refreshTask ??= this.#refresh().finally(() => { this.#refreshTask = undefined; });
+  }
   async #refresh(): Promise<CodexAccountStatus> {
     await this.#loadPreference();
     const generation = this.#generation;

@@ -10,6 +10,8 @@ import { rongjingCapabilities } from "@core/rongjing-workspace.js";
 import { RongjingVideoPage, RongjingOperationPage } from "../rongjing/OperationPages.js";
 
 async function rjFeatureDOM() {
+  workbenchApi.getRongjingCommonTexts = async () => ({ texts: [] });
+  workbenchApi.saveRongjingCommonTexts = async texts => ({ texts });
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
   Object.assign(window, { innerWidth: 1280, innerHeight: 900 });
@@ -44,16 +46,16 @@ test("拼图新增：背景选择取消与上传失败清空，晚响应不得�
     assert.ok(dom.host.querySelector('[aria-label="选择拼图背景图片"]')!.hasAttribute('hidden'));
     await file(); await act(async () => pending[0]!.resolve(background("first")));
     assert.ok([...dom.host.querySelectorAll('button')].some(node => node.textContent === "更换背景图")); assert.match(dom.host.textContent ?? "", /bg.png/);
-    const layer = dom.host.querySelector('[aria-label="拼图背景预览"]') as HTMLElement; assert.match(layer.style.backgroundImage, /first/); assert.equal(layer.closest('.rj-collage-foreground'), null);
+    const layer = dom.host.querySelector('[alt="拼图背景预览"]') as HTMLImageElement; assert.match(layer.getAttribute("src")!, /first/);
     assert.equal((dom.host.querySelector('[aria-label="背景模糊"]') as HTMLInputElement).disabled, false);
-    await dom.click("取消背景图"); assert.equal(dom.host.querySelector('[aria-label="拼图背景预览"]'), null);
+    await dom.click("取消背景图"); assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null);
     assert.ok([...dom.host.querySelectorAll('button')].some(node => node.textContent === "选择背景图"));
     await file(); await act(async () => render("two")); await file();
     await act(async () => pending[2]!.resolve(background("current"))); await act(async () => pending[1]!.resolve(background("stale")));
-    assert.match((dom.host.querySelector('[aria-label="拼图背景预览"]') as HTMLElement).style.backgroundImage, /current/);
+    assert.match(dom.host.querySelector('[alt="拼图背景预览"]')!.getAttribute("src")!, /current/);
     await file(); await act(async () => pending[3]!.reject(new Error("上传失败，请重试")));
-    assert.equal(dom.host.querySelector('[aria-label="拼图背景预览"]'), null); assert.match(dom.host.textContent ?? "", /上传失败，请重试/);
-    await file(); await dom.click("取消背景图"); await act(async () => pending[4]!.resolve(background("cancelled"))); assert.equal(dom.host.querySelector('[aria-label="拼图背景预览"]'), null);
+    assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null); assert.match(dom.host.textContent ?? "", /上传失败，请重试/);
+    await file(); await dom.click("取消背景图"); await act(async () => pending[4]!.resolve(background("cancelled"))); assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null);
   } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
 });
 
@@ -130,7 +132,7 @@ test("融景补齐：水印预览防抖只收最新图与强度，项目切换�
   try {
     await act(async () => render("one"));
     const input = dom.host.querySelector('[aria-label="去水印导入图片"]') as HTMLInputElement;
-    Object.defineProperty(input, "files", { configurable: true, value: [{ name: "first.png", size: 4 }, { name: "second.png", size: 4 }] });
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["png"], "first.png", { type: "image/png" }), new File(["png"], "second.png", { type: "image/png" })] });
     await act(async () => input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
     await dom.wait(280); assert.equal(pending.length, 1);
     await dom.click("强"); assert.equal(pending[0]!.signal?.aborted, true); await dom.wait(280); assert.equal(pending.length, 2);
@@ -260,7 +262,7 @@ test("角点画布按图像坐标放点、拖动并右键撤销", async () => {
   } finally { await act(async () => root.unmount()); }
 });
 
-test("融景普通配置保存不携带密钥，清除密钥只走独立安全接口", async () => {
+test("融景设置使用内置会话，保存缓存不携带旧出图API配置", async () => {
   const original = { ...workbenchApi }, calls: unknown[] = [];
   const settings = { ai: { baseUrl: "https://example.com/v1", model: "image-model", apiKeyConfigured: true }, cache: { autoCleanup: false, retentionDays: 30 }, capabilities: { secretStorage: true, cacheCleanup: false, backup: false, restore: false, clearData: false, skillInstall: false } };
   workbenchApi.getRongjingSettings = async () => settings;
@@ -273,13 +275,13 @@ test("融景普通配置保存不携带密钥，清除密钥只走独立安全�
     await act(async () => root.render(<RongjingSettings />));
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!;
     await act(async () => button("保存融景设置").click());
-    assert.deepEqual(calls[0], { ai: { baseUrl: settings.ai.baseUrl, model: settings.ai.model }, cache: settings.cache });
-    await act(async () => button("清除密钥").click()); assert.deepEqual(calls[1], { kind: "rongjing", name: "aiApiKey", value: null });
+    assert.deepEqual(calls[0], { cache: settings.cache });
+    assert.equal(host.querySelector('[aria-label="API Key"]'), null); assert.match(host.textContent ?? "", /Codex／ChatGPT/); assert.equal(calls.length, 1);
     assert.equal(button("导入备份 (.zip)").disabled, true);
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
 });
 
-test("文件夹按原直属分组过滤并导入；用户粘贴连接JSON经独立密钥接口保存", async () => {
+test("文件夹按原直属分组过滤并导入；设置不再提供独立出图API", async () => {
   const original = { ...workbenchApi }, priorReader = globalThis.FileReader;
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
@@ -305,12 +307,9 @@ test("文件夹按原直属分组过滤并导入；用户粘贴连接JSON经独�
     assert.deepEqual(uploaded, ["1.PNG", "2.jpg", "10.png"]); assert.match(host.textContent ?? "", /已导入 3 张图片，2 组；跳过 6 项/);
     assert.deepEqual([...host.querySelectorAll("tbody tr td:first-child")].map(node => node.childNodes[0]?.textContent), ["组1", "组2"]);
     await act(async () => root.render(<RongjingSettings />));
-    const jsonInput = host.querySelector('[aria-label="连接 JSON"]')!;
-    const paste = new window.Event("paste", { bubbles: true, cancelable: true });
-    Object.assign(paste, { clipboardData: { getData: () => '{"key":"synthetic-key","base_url":"https://fixture.example","model":"fixture-model"}' } });
-    await act(async () => jsonInput.dispatchEvent(paste)); await click("解析并保存连接配置");
-    assert.deepEqual(saved, [{ ai: { baseUrl: "https://fixture.example/v1", model: "fixture-model" } }, { kind: "rongjing", name: "aiApiKey", value: "synthetic-key" }]);
-    assert.equal((host.querySelector('[aria-label="连接 JSON"]') as HTMLInputElement).value, "");
+    assert.equal(host.querySelector('[aria-label="连接 JSON"]'), null);
+    assert.equal(host.querySelector('[aria-label="API Key"]'), null);
+    assert.deepEqual(saved, []);
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
 });
 
