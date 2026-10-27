@@ -1,14 +1,17 @@
 import { localEndpoint } from './publishing-bitbrowser.js';
+import { PublishingSafetyStop, publishingPageSafetyExpression } from './publishing-safety.js';
 
 type Result = Record<string, any>;
 /** 仅通过标准 CDP 连接用户选定的环境，不修改指纹、登录态或网页脚本。 */
 export class PublishingCdp {
   private nextId = 0;
+  private observers = new Set<(message: Result) => void>();
   private pending = new Map<number, { resolve: (value: Result) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private constructor(private socket: WebSocket) {
     socket.addEventListener('message', event => {
       let message;
       try { message = JSON.parse(String(event.data)); } catch { this.fail(); return; }
+      if (message.method) { for (const observe of this.observers) observe(message); return; }
       const request = this.pending.get(message.id);
       if (!request) return;
       clearTimeout(request.timer); this.pending.delete(message.id);
@@ -17,6 +20,11 @@ export class PublishingCdp {
     });
     socket.addEventListener('close', () => this.fail());
     socket.addEventListener('error', () => this.fail());
+  }
+  observe(sessionId: string, listener: (method: string, params: Result) => void) {
+    const observe = (message: Result) => { if (message.sessionId === sessionId) listener(message.method, message.params || {}); };
+    this.observers.add(observe);
+    return () => { this.observers.delete(observe); };
   }
   private fail() {
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error('浏览器连接中断，当前操作结果未知')); }
@@ -54,10 +62,15 @@ export class PublishingCdp {
 export class PublishingPage {
   constructor(private cdp: PublishingCdp, readonly targetId: string, private sessionId: string) {}
   send(method: string, params: Result = {}) { return this.cdp.send(method, params, this.sessionId); }
+  observe(listener: (method: string, params: Result) => void) { return this.cdp.observe(this.sessionId, listener); }
   async evaluate<T>(expression: string): Promise<T> {
     const result = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails || result.result?.subtype === 'error') throw new Error('无法读取发布页面，页面结构可能已变化');
     return result.result?.value as T;
+  }
+  async assertSafe() {
+    const reason = await this.evaluate<ConstructorParameters<typeof PublishingSafetyStop>[0] | null>(publishingPageSafetyExpression);
+    if (reason) throw new PublishingSafetyStop(reason);
   }
   async navigate(url: string) {
     const address = new URL(url);
@@ -72,7 +85,7 @@ export class PublishingPage {
       // 同一站点的旧文档也可能处于 complete，必须先核对本次导航的 loader。
       if (frame?.id === result.frameId && (!result.loaderId || frame.loaderId === result.loaderId)) {
         const ready = await this.evaluate<boolean>(`location.href === ${JSON.stringify(frame.url)} && location.origin === ${JSON.stringify(address.origin)} && document.readyState !== 'loading'`);
-        if (ready) return;
+        if (ready) { await this.assertSafe(); return; }
       }
       await new Promise(resolve => setTimeout(resolve, 250));
     }
@@ -81,6 +94,7 @@ export class PublishingPage {
   async wait<T>(expression: string, timeout = 15_000): Promise<T> {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
+      await this.assertSafe();
       const value = await this.evaluate<T>(expression);
       if (value) return value;
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -88,6 +102,7 @@ export class PublishingPage {
     throw new Error('等待页面元素超时，请检查登录、验证提示或页面变化');
   }
   async click(expression: string) {
+    await this.assertSafe();
     // 只点击实际可见且未被遮挡的元素，不派发页面内部的发布事件。
     const point = await this.evaluate<{ x: number; y: number } | null>(`(() => {
       const element = (${expression}); if (!element || element.disabled) return null;
@@ -107,9 +122,11 @@ export class PublishingPage {
     // 首次填写不覆盖页面中已有的用户内容。
     const empty = await this.evaluate<boolean>(`(() => { const e=(${expression}); return e && !(e.value ?? e.innerText ?? '').trim(); })()`);
     if (!empty) throw new Error('编辑器已有内容，保留原内容并停止填写');
+    await this.assertSafe();
     await this.send('Input.insertText', { text });
   }
   async files(expression: string, files: string[]) {
+    await this.assertSafe();
     const result = await this.send('Runtime.evaluate', { expression, returnByValue: false });
     const objectId = result.result?.objectId;
     if (!objectId) throw new Error('未找到图片上传入口');

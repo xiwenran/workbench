@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { BrowserPublishingService, inspectPublishingTask } from '../packages/core/src/browser-publishing.js';
 import { BitBrowserClient } from '../packages/core/src/publishing-bitbrowser.js';
 import { XiaohongshuPublishingAdapter } from '../packages/core/src/publishing-xiaohongshu.js';
+import { PublishingLedger, type PublishingPlatform } from '../packages/core/src/publishing-ledger.js';
 
 const help = `浏览器发布（首版：小红书图文，比特浏览器渠道）
 
@@ -22,6 +23,12 @@ node --import tsx scripts/browser-publish.ts <命令> [参数]
                                 确认指定内容后提交一次，结果不明不重发
   verify --id 任务编号 --state 目录
                                 只核验既有提交结果
+  account-status --account 账号编号 --platform xiaohongshu
+                                读取统一账本中的暂停、占用和历史状态
+  recover-account --account 账号编号 --platform xiaohongshu
+                                只恢复已退出进程的占用，原任务标为未知并暂停
+  acknowledge-stop --account 账号编号 --platform xiaohongshu --confirm 摘要 --reason 核对说明
+                                人工核对后解除账号暂停，保留所有内容的防重复记录
 
 连接参数：--address http://127.0.0.1:54345
 接口鉴权可由调用环境注入 BITBROWSER_API_KEY，不从个人配置文件读取。
@@ -31,6 +38,7 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
     address: { type: 'string' }, profile: { type: 'string' }, task: { type: 'string' },
     state: { type: 'string' }, id: { type: 'string' }, confirm: { type: 'string' }, help: { type: 'boolean' },
+    account: { type: 'string' }, platform: { type: 'string' }, reason: { type: 'string' },
   } });
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   if (positionals.length !== 1) throw new Error('一次只能执行一个命令');
@@ -38,6 +46,7 @@ async function main() {
   const commands: Record<string, string[]> = {
     capabilities: [], validate: ['task'], health: ['address'], profiles: ['address'], account: ['address', 'profile'],
     prepare: ['address', 'task', 'state'], show: ['id', 'state'], submit: ['address', 'id', 'confirm', 'state'], verify: ['address', 'id', 'state'],
+    'account-status': ['account', 'platform'], 'recover-account': ['account', 'platform'], 'acknowledge-stop': ['account', 'platform', 'confirm', 'reason'],
   };
   if (!Object.hasOwn(commands, command)) throw new Error('未知命令，使用 --help 查看调用方式');
   if (Object.keys(values).some(key => !commands[command]!.includes(key))) throw new Error('该命令包含不适用的参数');
@@ -48,6 +57,12 @@ async function main() {
     pending: ['x', 'yixiaoer', 'video', 'schedule', 'workbench-ui'],
   };
   if (command === 'validate') return { status: 'valid-local-input', ...await inspectPublishingTask(JSON.parse(await readFile(path.resolve(required('task')), 'utf8'))), browserConnected: false, filesUploaded: false };
+  if (['account-status', 'recover-account', 'acknowledge-stop'].includes(command)) {
+    const ledger = new PublishingLedger(), platform = required('platform') as PublishingPlatform, account = required('account');
+    if (command === 'account-status') return await ledger.status(platform, account);
+    if (command === 'recover-account') return await ledger.recover(platform, account);
+    return await ledger.acknowledge(platform, account, required('confirm'), required('reason'));
+  }
   const browser = new BitBrowserClient({ address: values.address, apiKey: process.env.BITBROWSER_API_KEY });
   const adapter = new XiaohongshuPublishingAdapter(browser);
   try {

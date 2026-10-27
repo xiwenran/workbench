@@ -1,0 +1,53 @@
+{
+  "checkedOn": "2026-10-27",
+  "strategy": "小红书参考项目1并对照较新维护实现，X参考项目2的账号组织方式，保留统一渠道契约",
+  "sources": [
+    {
+      "repository": "leafmelody/xhs-skills",
+      "commit": "d9666c8ec31adb619c175dd5749e3818ab653fc0",
+      "lastCommitDate": "2026-04-02",
+      "references": ["run_skill.py", "scripts/xhs/publish.py", "scripts/xhs/bitbrowser_cdp.py"],
+      "adopted": ["命令入口与发布操作分离", "比特本地接口返回CDP地址后操作指定环境", "图文填写与最终发布分步"],
+      "implementation": ["scripts/browser-publish.ts", "packages/core/src/publishing-bitbrowser.ts", "packages/core/src/publishing-xiaohongshu.ts"],
+      "notAdopted": ["固定账号及接口密钥默认值", "点击后直接记录发布完成", "已删除但README仍引用的旧命令入口"]
+    },
+    {
+      "repository": "gaohongxiang/twitter_script",
+      "commit": "298c6b666a6043077fe11718943cec4f9a99121a",
+      "lastCommitDate": "2023-03-15",
+      "references": ["browser/bitbrowser.py", "twitter/twitter.py"],
+      "adopted": ["平台账号与浏览器环境明确对应", "浏览器连接与平台任务分离"],
+      "implementation": ["packages/core/src/browser-publishing.ts", "packages/core/src/publishing-ledger.ts"],
+      "notAdopted": ["修改指纹及代理", "关闭其他浏览器窗口", "将X官方API授权过程当作网页发推", "批量养号互动"],
+      "xExecution": "后置，当前没有声称X发布已接通"
+    },
+    {
+      "repository": "xpzouying/xiaohongshu-mcp",
+      "commit": "8eae4eb22ca1135e53f3e2da6c449fdfe5b492ff",
+      "references": ["xiaohongshu/publish.go"],
+      "adopted": ["发布前建立创作者中心会话", "逐张上传并等待各自预览", "按可见性及遮挡检查操作目标"],
+      "implementation": ["packages/core/src/publishing-xiaohongshu.ts", "packages/core/src/publishing-cdp.ts"],
+      "notAdopted": ["移除页面遮挡节点", "随机动作作为账号安全保证", "自动重复尝试提交"]
+    },
+    {
+      "repository": "xpzouying/xiaohongshu-mcp",
+      "commit": "7797fd375aba02dcd33afe143f6bee13e5870859",
+      "references": ["xiaohongshu/feed_detail.go"],
+      "adopted": ["按具体作品编号从noteDetailMap读取公开作品详情"],
+      "implementation": ["packages/core/src/publishing-xiaohongshu.ts"],
+      "notAdopted": ["自动翻页采集评论", "页面读取失败时用零或空值冒充成功"]
+    },
+    {
+      "repository": "ReaJason/xhs",
+      "commit": "f4b62d9f8e4078e631fc6e4ec8e430bc711ee9f0",
+      "lastRelevantCommitDate": "2025-07-01",
+      "references": ["xhs/core.py#create_note"],
+      "adopted": ["用于识别普通页面点击已产生的新建请求的路径及common字段"],
+      "implementation": ["packages/core/src/publishing-xiaohongshu.ts#matchesPublishingCreateRequest"],
+      "notAdopted": ["签名生成", "直接调用私有发布API", "上传许可及令牌处理"],
+      "boundary": "旧协议仅作保守识别；响应解析尚未取得真实站点证据，未识别即保持未知，不补发"
+    }
+  ],
+  "licenseBoundary": "择需参考和独立适配，不整体安装旧项目；没有复制项目2源码或宣称完成其上游集成",
+  "runtimeBoundary": "仅离线验证，不代表真实发布稳定或不被平台识别"
+}
