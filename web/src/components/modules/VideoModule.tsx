@@ -29,6 +29,10 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const [drafts, setDrafts] = useState<Record<string, VideoDocument>>({});
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const [newTitle, setNewTitle] = useState('');
+  const [initialMessage, setInitialMessage] = useState('');
+  const [newTemplate, setNewTemplate] = useState<VideoDocument['template']>('handdraw');
+  const [sidePanel, setSidePanel] = useState<'settings' | 'preview' | null>(null);
+  const [previewShot, setPreviewShot] = useState('');
   const [sourceTitle, setSourceTitle] = useState(''), [sourceText, setSourceText] = useState(''), [sourceUrl, setSourceUrl] = useState('');
   const [query, setQuery] = useState(''), [knowledge, setKnowledge] = useState<KnowledgeSearch | null>(null);
   const [knowledgeSection,setKnowledgeSection]=useState(''),[knowledgeExcerpt,setKnowledgeExcerpt]=useState('');
@@ -39,6 +43,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const video = selected ? drafts[selected] ?? workspace?.videos.find(item => item.id === selected) : undefined;
+  const templates = workspace?.templates.filter(template => template.id === 'handdraw') ?? [];
   const unsaved = !!dirty[selected], working = running(video), disabled = busy || working || !!video?.jobs.some(job=>job.state==='unknown');
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -106,6 +111,22 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   function action(kind: 'plan' | 'images' | 'preview' | 'approve' | 'render' | 'cancel' | 'recover' | 'voice', shotId?: string) {
     if (video) void mutate(() => videoApi.action(projectId, video.id, video.revision, kind, shotId));
   }
+  function startFromChat() {
+    const text = initialMessage.trim();
+    if (!text || disabled || unsaved || !workspace?.modelAvailable) return;
+    void mutate(async () => {
+      let document = video;
+      if (!document) {
+        document = await videoApi.create(projectId, { title: text.split('\n')[0].slice(0, 40), brief: text, template: newTemplate });
+        accept(document);
+        setSelected(document.id);
+      } else {
+        document = await videoApi.update(projectId, document.id, { revision: document.revision, brief: text });
+        accept(document);
+      }
+      return videoApi.action(projectId, document.id, document.revision, 'plan');
+    }, () => { setInitialMessage(''); void load(); });
+  }
   function upload(file: File | undefined, kind: 'image' | 'audio', reference = false) {
     if (file && video) void mutate(() => videoApi.upload(projectId, video.id, video.revision, kind, file, reference));
   }
@@ -137,20 +158,37 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const jobError = video && ['failed', 'unknown'].includes(video.status) ? [...video.jobs].reverse().find(job => job.state === 'failed' || job.state === 'unknown')?.error : undefined;
   const creationThread=usage?.threads.find(t=>t.purpose==='creation')?.threadId||video?.jobs.findLast(j=>j.kind==='plan'||j.kind==='chat')?.threadId;
   const conversationCwd=video?workspace?.directories?.[video.id]:undefined;
+  const selectedShot = video?.shots.find(shot => shot.id === previewShot) ?? video?.shots.find(shot => shot.imageAssetId);
+  const outputs = video?.outputs.map((output, index) => <article className="video-output" key={`${output.createdAt}-${index}`}><div className="video-section-heading"><h3>{output.kind === 'preview' ? '短样' : '整片'}{output.revision !== video.revision ? '（修改前版本）' : ''}</h3><time>{new Date(output.createdAt).toLocaleString('zh-CN')}</time></div><video controls preload="metadata" src={videoApi.outputUrl(projectId, video.id, index, 'video')} poster={videoApi.outputUrl(projectId, video.id, index, 'cover')} /><div className="video-actions"><a download href={videoApi.outputUrl(projectId, video.id, index, 'video')}>下载视频</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'cover')}>下载封面</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'subtitles')}>下载字幕</a></div></article>);
 
   return <section className="video-workspace" aria-label="视频工作区">
     <aside className="video-sidebar">
       <header><strong>视频制作</strong><button type="button" disabled={busy} onClick={() => void load()}>刷新</button></header>
-      <form className="video-new" onSubmit={event => { event.preventDefault(); if (newTitle.trim()) void mutate(() => videoApi.create(projectId, { title: newTitle.trim() }), document => { setSelected(document.id); setNewTitle(''); }); }}>
+      {conversationContext ? <>
+        <button className="video-new-chat" disabled={busy || working} onClick={() => { setSelected(''); setInitialMessage(''); setSidePanel(null); }}>＋ 新建视频</button>
+        <div className="video-template-list" aria-label="选择视频模板"><h2>视频模板</h2>{templates.map(template => <button key={template.id} aria-pressed={(video?.template ?? newTemplate) === template.id} disabled={disabled} onClick={() => { setNewTemplate(template.id); if (video && video.template !== template.id) edit({ template: template.id }); }}><span className="video-template-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m9 23 2-7L23 4l5 5-12 12-7 2Z M20 7l5 5 M5 28h22"/></svg></span><span><strong>IP 手绘讲解</strong><small>统一 IP · 持笔绘制</small></span><span className="video-template-check" aria-hidden="true">{(video?.template ?? newTemplate) === template.id ? '✓' : ''}</span></button>)}</div>
+        {unsaved && <button className="video-template-save" disabled={disabled} onClick={save}>保存模板与修改</button>}
+        <h2 className="video-list-heading">我的视频</h2>
+      </> : <form className="video-new" onSubmit={event => { event.preventDefault(); if (newTitle.trim()) void mutate(() => videoApi.create(projectId, { title: newTitle.trim(), template: newTemplate }), document => { setSelected(document.id); setNewTitle(''); }); }}>
         <input aria-label="新视频名称" placeholder="新视频名称" value={newTitle} onChange={event => setNewTitle(event.target.value)} />
         <button className="video-primary" disabled={busy || !newTitle.trim()}>新建视频</button>
-      </form>
+      </form>}
       <nav aria-label="已有视频">{workspace?.videos.map(item => <button type="button" key={item.id} aria-current={selected === item.id ? 'page' : undefined} onClick={() => { setSelected(item.id); setError(''); }}><strong>{item.title}</strong><small>{statusLabels[item.status]}</small></button>)}</nav>
     </aside>
     <main className="video-main">
-      <header className="video-toolbar"><strong>{video?.title || '视频工作区'}</strong><span>{video ? statusLabels[video.status] : ''}</span></header>
+      <header className="video-toolbar"><div className="video-toolbar-title"><strong>{video?.title || '视频制作'}</strong><span>{video ? statusLabels[video.status] : '从聊天开始创作'}</span></div>{conversationContext && <div className="video-view-actions"><button disabled={!video} aria-pressed={sidePanel === 'settings'} onClick={() => setSidePanel(sidePanel === 'settings' ? null : 'settings')}>制作设置</button><button aria-pressed={sidePanel === 'preview'} onClick={() => setSidePanel(sidePanel === 'preview' ? null : 'preview')}>预览</button></div>}</header>
       <div className={`video-studio${conversationContext?' video-studio--conversation':''}`}>
-      <div className="video-scroll">
+      {conversationContext && <div className="video-chat-stage">
+        {error && <div className="video-error" role="alert">{error}</div>}
+        {(video?.error || jobError) && <div className="video-error" role="alert">{video?.error || jobError}</div>}
+        <div className="video-conversation">{video && creationThread && conversationCwd ? <ConversationModule key={video.id} embedded active={active} bootstrap={conversationContext.bootstrap} workspaceDirectories={conversationContext.workspaceDirectories} selectedProjectId={projectId} skillConfigurationRevision={conversationContext.skillConfigurationRevision} onSelectProject={conversationContext.onSelectProject} openThreadRequest={{requestId:`video:${video.id}:${creationThread}`,threadId:creationThread,cwd:conversationCwd}} onTurnCompleted={()=>void load()} composerPlaceholder="继续修改文稿、分镜或画面…" controlledWorkflow={{threadId:creationThread,disabled:disabled||unsaved,formatEntries:videoConversationEntries,send:async text=>{const started=await videoApi.chat(projectId,video.id,video.revision,creationThread,text);void load();return started;},stop:()=>videoApi.action(projectId,video.id,video.revision,'cancel')}} /> : <div className="video-chat-start">
+          <div className="video-chat-welcome"><span className="video-chat-badge">{(video?.template ?? newTemplate) === 'handdraw' ? 'IP 手绘讲解' : '角色讲解'}</span><h2>这次，想讲一个什么故事？</h2><p>说说主题和想法，也可以直接粘贴参考资料。<br/>从文稿到画面，在这里一起完成。</p>{video?.brief && <div className="video-chat-brief">{video.brief}</div>}</div>
+          <form className="video-chat-composer" onSubmit={event => { event.preventDefault(); startFromChat(); }}><textarea aria-label="视频创作消息" value={initialMessage} disabled={disabled} onChange={event => setInitialMessage(event.target.value)} placeholder="例如：用我的 IP 做一期视频，讲清楚如何把好用的方法分享给别人…" onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); startFromChat(); } }} /><div><span>{working ? '正在制作文稿与分镜…' : workspace ? workspace.modelAvailable ? '绑定当前视频 · Enter 发送' : '请先在设置中连接 AI' : '正在读取视频…'}</span><button type="submit" aria-label="发送视频创作消息" disabled={!initialMessage.trim() || disabled || unsaved || !workspace?.modelAvailable}>↑</button></div></form>
+        </div>}</div>
+        {video && <div className="video-chat-results"><div className="video-actions">{working ? <><span role="status">{statusLabels[video.status]}…</span><button disabled={busy} onClick={() => action('cancel')}>停止</button></> : <><button disabled={disabled || unsaved || !workspace?.modelAvailable || (!video.brief.trim() && !video.sources.length)} onClick={() => action('plan')}>{video.shots.length ? '按会话更新分镜' : '生成文稿与分镜'}</button>{video.shots.length > 0 && <><button disabled={disabled || unsaved || !workspace?.modelAvailable} onClick={() => action('images')}>生成全部画面</button><button onClick={() => setSidePanel('preview')}>查看画面与视频</button></>}</>}{unsaved && <span>修改尚未保存，请先保存。</span>}{video.jobs.some(job => job.state === 'unknown') && <button disabled={busy || unsaved} onClick={() => action('recover')}>核对并恢复原任务</button>}</div>{video.shots.some(shot => shot.imageAssetId) && <div className="video-result-strip">{video.shots.filter(shot => shot.imageAssetId).map((shot, index) => <button key={shot.id} aria-label={`预览第 ${video.shots.indexOf(shot) + 1} 段画面`} onClick={() => { setPreviewShot(shot.id); setSidePanel('preview'); }}><img src={videoApi.mediaUrl(projectId, video.id, shot.imageAssetId!)} alt={shot.title || `第 ${index + 1} 段画面`} /></button>)}</div>}</div>}
+      </div>}
+      <div className={`video-scroll${conversationContext ? ' video-settings-panel' : ''}`} hidden={!!conversationContext && sidePanel !== 'settings'}>
+        {conversationContext && <header className="video-panel-heading"><strong>制作设置</strong><button aria-label="关闭制作设置" onClick={() => setSidePanel(null)}>×</button></header>}
         {error && <div className="video-error" role="alert">{error}</div>}
         {!workspace && !error && <p role="status">正在读取视频…</p>}
         {!video && workspace && <div className="video-empty"><h2>从一个主题开始</h2><p>新建视频，加入来源资料，再制作文稿、分镜和画面。</p></div>}
@@ -160,7 +198,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
           {(video.error || jobError) && <p className="video-error" role="alert">{video.error || jobError}</p>}
           <section className="video-card"><h2>主题与风格</h2><fieldset disabled={disabled}>
             <label>视频名称<input value={video.title} onChange={event => edit({ title: event.target.value })} /></label>
-            <div className="video-row"><label>模板<WorkbenchSelect label="视频模板" value={video.template} disabled={disabled} options={workspace?.templates.map(item => ({ value: item.id, label: item.name, description: item.description })) ?? []} onChange={value => edit({ template: value as VideoDocument['template'] })} /></label>
+            <div className="video-row"><label>模板<WorkbenchSelect label="视频模板" value={video.template} disabled={disabled} options={templates.map(item => ({ value: item.id, label: 'IP 手绘讲解', description: item.description }))} onChange={value => edit({ template: value as VideoDocument['template'] })} /></label>
               <label>画幅<WorkbenchSelect label="视频画幅" disabled={disabled} value={video.ratio} options={[{ value: '9:16', label: '竖屏 9:16' }, { value: '16:9', label: '横屏 16:9' }]} onChange={value => edit({ ratio: value as VideoDocument['ratio'] })} /></label>
               <label>预计时长（秒）<input type="number" min="5" max="600" value={video.targetSeconds} onChange={event => { const seconds = Number(event.target.value); if (Number.isFinite(seconds)) edit({ targetSeconds: seconds }); }} /></label></div>
             <label>给谁看<input value={video.audience} placeholder="例如：刚接触这个主题的读者" onChange={event => edit({ audience: event.target.value })} /></label>
@@ -206,12 +244,12 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
           <section className="video-card"><h2>先看短样，再制作整片</h2>
             <div className="video-actions"><button disabled={disabled || unsaved || !video.shots.length || video.shots.some(shot => !shot.imageAssetId && !(video.template==='characters'&&shot.characterLayers?.length)) || !video.audioAssetId} onClick={() => action('preview')}>制作短样</button><button disabled={disabled || unsaved || previewIndex < 0 || approved} onClick={() => action('approve')}>{approved ? '已确认当前短样' : '确认短样'}</button><button className="video-primary" disabled={disabled || unsaved || !approved} onClick={() => action('render')}>制作整片</button></div>
             <p className="video-muted">修改文稿、画面或配音后，需要重新制作并确认短样。</p>
-            {video.outputs.map((output, index) => <article className="video-output" key={`${output.createdAt}-${index}`}><div className="video-section-heading"><h3>{output.kind === 'preview' ? '短样' : '整片'}{output.revision !== video.revision ? '（修改前版本）' : ''}</h3><time>{new Date(output.createdAt).toLocaleString('zh-CN')}</time></div><video controls preload="metadata" src={videoApi.outputUrl(projectId, video.id, index, 'video')} poster={videoApi.outputUrl(projectId, video.id, index, 'cover')} /><div className="video-actions"><a download href={videoApi.outputUrl(projectId, video.id, index, 'video')}>下载视频</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'cover')}>下载封面</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'subtitles')}>下载字幕</a></div></article>)}
+            {!conversationContext && outputs}
           </section>
           <details className="video-card"><summary>本视频的模型与用量</summary>{usageError&&<p role="alert">{usageError}</p>}{usage?.reason&&<p>{usage.reason}</p>}{usage?.threads.map(thread=><p key={thread.threadId}>{thread.purpose==='creation'?'主创':'生图'} · {thread.model} · {thread.requests} 次请求<br/>{thread.usage?`累计输入 ${thread.usage.total.inputTokens.toLocaleString()}，缓存输入 ${thread.usage.total.cachedInputTokens.toLocaleString()}，输出 ${thread.usage.total.outputTokens.toLocaleString()}`:thread.reason||'暂未取得真实用量'}</p>)}</details>
         </>}
       </div>
-      {conversationContext&&<div className="video-conversation">{video&&creationThread&&conversationCwd?<ConversationModule key={video.id} embedded active={active} bootstrap={conversationContext.bootstrap} workspaceDirectories={conversationContext.workspaceDirectories} selectedProjectId={projectId} skillConfigurationRevision={conversationContext.skillConfigurationRevision} onSelectProject={conversationContext.onSelectProject} openThreadRequest={{requestId:`video:${video.id}:${creationThread}`,threadId:creationThread,cwd:conversationCwd}} onTurnCompleted={()=>void load()} composerPlaceholder="继续打磨观点、旁白和分镜…" controlledWorkflow={{threadId:creationThread,disabled:disabled||unsaved,formatEntries:videoConversationEntries,send:async text=>{const started=await videoApi.chat(projectId,video.id,video.revision,creationThread,text);void load();return started;},stop:()=>videoApi.action(projectId,video.id,video.revision,'cancel')}} />:<div className="video-empty"><h2>持续创作会话</h2><p>先加入主题和资料、生成初稿，再在同一主创会话中讨论修改。采用建议时点击「按会话更新分镜」。</p></div>}</div>}
+      {conversationContext && sidePanel === 'preview' && <aside className="video-preview-panel" aria-label="视频预览"><header className="video-panel-heading"><strong>画面与视频</strong><button aria-label="关闭视频预览" onClick={() => setSidePanel(null)}>×</button></header><div className="video-preview-scroll">{selectedShot?.imageAssetId && video ? <><img className="video-preview-image" src={videoApi.mediaUrl(projectId, video.id, selectedShot.imageAssetId)} alt={selectedShot.title || '当前分镜画面'} /><p className="video-preview-narration">{selectedShot.narration}</p></> : <div className="video-empty"><h2>画面将在这里呈现</h2><p>在中间聊天确定内容，再制作画面和视频。</p></div>}{outputs}{video && <div className="video-preview-actions"><button disabled={disabled || unsaved || !video.shots.length || !workspace?.modelAvailable} onClick={() => action('voice')}>生成配音与字幕</button><button disabled={disabled || unsaved || !video.shots.length || video.shots.some(shot => !shot.imageAssetId && !(video.template === 'characters' && shot.characterLayers?.length)) || !video.audioAssetId} onClick={() => action('preview')}>制作短样</button><button disabled={disabled || unsaved || previewIndex < 0 || approved} onClick={() => action('approve')}>{approved ? '已确认当前短样' : '确认短样'}</button><button disabled={disabled || unsaved || !approved} onClick={() => action('render')}>制作整片</button></div>}</div></aside>}
       </div>
     </main>
   </section>;

@@ -11,6 +11,37 @@ function fixture(projectId: string, revision = 7): VideoDocument {
   return { version: 1, id: `${projectId}-video`, projectId, title: `${projectId} 视频`, brief: '讲清一个原理', audience: '读者', template: 'science', ratio: '9:16', targetSeconds: 30, revision, status: 'draft', createdAt: '2026-10-23T00:00:00Z', updatedAt: '2026-10-23T00:00:00Z', sources: [], shots: [], assets: [], referenceAssetIds: [], captions: [], jobs: [], outputs: [] };
 }
 
+test('空白视频从聊天创建选中模板，首次规划失败重试复用原视频', async context => {
+  const { window } = parseHTML('<html><body></body></html>'); window.document.oninput = null;
+  Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:' } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: window.navigator });
+  context.mock.method(videoApi, 'workspace', async () => ({ videos: [], templates: VIDEO_TEMPLATES, modelAvailable: true }));
+  context.mock.method(videoApi, 'usage', async () => ({ threads: [] }));
+  let creates = 0, plans = 0;
+  let document = { ...fixture('A', 1), template: 'handdraw' as const };
+  context.mock.method(videoApi, 'create', async (_project, input) => { creates++; assert.equal(input.template, 'handdraw'); assert.equal(input.brief, '用我的 IP 讲一个故事'); return document; });
+  context.mock.method(videoApi, 'update', async (_project, _id, input) => { document = { ...document, brief: input.brief!, revision: 2 }; return document; });
+  context.mock.method(videoApi, 'action', async (_project, id, revision, kind) => { assert.equal(id, document.id); assert.equal(revision, document.revision); assert.equal(kind, 'plan'); if (++plans === 1) throw new Error('模型暂不可用'); return { ...document, status: 'planned' }; });
+  const { createRoot } = await import('react-dom/client'); const host = globalThis.document.createElement('div'); const root = createRoot(host);
+  try {
+    await act(async () => root.render(<VideoModule projectId="A" conversationContext={{ bootstrap: null, workspaceDirectories: [], skillConfigurationRevision: 0, onSelectProject: () => {} }} />));
+    assert.ok(host.querySelector('[aria-label="选择视频模板"]'));
+    assert.doesNotMatch(host.querySelector('[aria-label="选择视频模板"]')!.textContent!, /草地牛|噜噜/);
+    assert.equal(host.querySelector('.video-preview-panel'), null);
+    const input = host.querySelector<HTMLTextAreaElement>('[aria-label="视频创作消息"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(input, '用我的 IP 讲一个故事'); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    await act(async () => host.querySelector('.video-chat-composer')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.match(host.textContent!, /模型暂不可用/); assert.equal(input.value, '用我的 IP 讲一个故事');
+    await act(async () => host.querySelector('.video-chat-composer')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.equal(creates, 1); assert.equal(plans, 2); assert.equal(input.value, '');
+    const preview = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '预览')!;
+    await act(async () => preview.click()); assert.ok(host.querySelector('.video-preview-panel'));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="关闭视频预览"]')!.click()); assert.equal(host.querySelector('.video-preview-panel'), null);
+  } finally { await act(async () => root.unmount()); }
+});
+
 test('视频制作携带当前 revision，防止重复启动，切项目后的迟到结果留在原项目', async context => {
   context.mock.method(videoApi,'usage',async()=>({threads:[]}));
   const { window } = parseHTML('<html><body></body></html>'); window.document.oninput = null;
