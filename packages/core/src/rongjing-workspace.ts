@@ -423,9 +423,17 @@ export class RongjingWorkspace {
             let bytes: Buffer=Buffer.from(generated.binary);
             if(bytes.length>20*1024*1024)throw new Error('生成图片过大，请降低分辨率');
             if(bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'){
-              const {loadImage,createCanvas}=await import('@napi-rs/canvas');const image=await loadImage(bytes);
-              if(!image.width||!image.height||image.width*image.height>40_000_000)throw new Error('生成图片过大，请降低分辨率');
-              const canvas=createCanvas(image.width,image.height);canvas.getContext('2d').drawImage(image,0,0);bytes=canvas.toBuffer('image/png');
+              // WebP header sizes follow https://developers.google.com/speed/webp/docs/riff_container.
+              if(bytes.length<30||bytes.readUInt32LE(4)+8!==bytes.length)throw new Error('生成图片格式无效');
+              const type=bytes.subarray(12,16).toString();let width=0,height=0;
+              if(type==='VP8X'&&bytes.readUInt32LE(16)===10&&!(bytes[20]!&2)){width=bytes.readUIntLE(24,3)+1;height=bytes.readUIntLE(27,3)+1;}
+              else if(type==='VP8L'&&bytes[20]===0x2f){const bits=bytes.readUInt32LE(21);width=(bits&0x3fff)+1;height=((bits>>>14)&0x3fff)+1;}
+              else if(type==='VP8 '&&!(bytes[20]!&1)&&bytes.subarray(23,26).equals(Buffer.from([0x9d,1,0x2a]))){width=bytes.readUInt16LE(26)&0x3fff;height=bytes.readUInt16LE(28)&0x3fff;}
+              if(!width||!height||width*height>40_000_000)throw new Error('生成图片尺寸或格式无效');
+              const source=path.join(root,`${randomUUID()}.webp`);await fs.writeFile(source,bytes,{flag:'wx'});
+              const converted=await this.action('collage',{source_root:root,sources:[source],template:{name:'背景图',layout:'grid',rows:1,cols:1,gap:0,padding:0,backgroundColor:'#FFFFFF',cellAspectRatio:0,outputWidth:width,outputHeight:height,outputCount:1},format:'PNG',diversify:'none'},signal,{output:path.join(root,randomUUID())});
+              if(converted.artifacts?.length!==1)throw new Error('生成图片转换失败');
+              bytes=await fs.readFile(converted.artifacts[0].path);
             }
             const info=imageDimensions(bytes);
             if(bytes.length>20*1024*1024||info.width*info.height>40_000_000)throw new Error('生成图片过大，请降低分辨率');

@@ -27,13 +27,18 @@ test('内置背景出图不读取独立API密钥，图片进入现有任务和�
   const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-native-background-'));
   const project=path.join(root,'project');await fs.mkdir(project);
   const actions:string[]=[];
-  const fake={dataRoot:path.join(root,'data'),run:async(command:string,args:string[])=>{
+  const fake={dataRoot:path.join(root,'data'),run:async(command:string,args:string[],_signal?:AbortSignal,request?:{payload?:any})=>{
     if(command==='list-templates')return {workspace_version:4,templates:[]};
-    actions.push(args[args.indexOf('--action')+1]);return {artifacts:[]};
+    const action=args[args.indexOf('--action')+1];actions.push(action);
+    if(action==='collage'){
+      assert.equal(request?.payload.template.outputWidth,100);assert.equal(request?.payload.template.outputHeight,100);
+      const file=path.join(args[args.indexOf('--output')+1]!,'converted.png');await fs.writeFile(file,canvas.toBuffer('image/png'));return {artifacts:[{path:file,kind:'image'}]};
+    }
+    return {artifacts:[]};
   }} as unknown as RongjingWorker;
   const workspace=new RongjingWorkspace(fake,async()=>project,async()=>{throw new Error('未使用');});
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=','base64');
-  const {createCanvas}=await import('@napi-rs/canvas');const canvas=createCanvas(2,2);canvas.getContext('2d').fillRect(0,0,2,2);const webp=canvas.toBuffer('image/webp');
+  const {createCanvas}=await import('@napi-rs/canvas');const canvas=createCanvas(100,100);canvas.getContext('2d').fillRect(0,0,100,100);const webp=canvas.toBuffer('image/webp');
   let generated=0;
   workspace.setImageCredentialsReader(async()=>{throw new Error('内置出图不应读取旧API密钥');});
   workspace.setImageGenerator(async(id,input,signal)=>{assert.equal(id,'project');assert.equal(input.aspectRatio,'3:4');assert.equal(signal.aborted,false);generated++;return generated===2?{binary:webp,extension:'webp',mimeType:'image/webp'}:{binary:png,extension:'png',mimeType:'image/png'};});
@@ -41,7 +46,7 @@ test('内置背景出图不读取独立API密钥，图片进入现有任务和�
   for(let i=0;i<100&&workspace.job('project',job.id).status==='running';i++)await new Promise(resolve=>setTimeout(resolve,5));
   const result=await workspace.readJob('project',job.id);assert.equal(result.status,'completed');assert.equal(result.results.length,2);assert.equal(generated,2);assert.ok(!actions.includes('ai-background'));
   assert.deepEqual(await fs.readFile(path.join(project,result.results[0].imagePath)),png);
-  assert.deepEqual(imageDimensions(await fs.readFile(path.join(project,result.results[1].imagePath))),{width:2,height:2,extension:'png'});
+  assert.deepEqual(imageDimensions(await fs.readFile(path.join(project,result.results[1].imagePath))),{width:100,height:100,extension:'png'});
 });
 test('拼图新增：高间距和背景任务参数透传，拒绝非有限间距、模糊和非受管背景',async()=>{
   const base=path.resolve('.tmp/rongjing-collage-20261018/tuyan');await fs.mkdir(base,{recursive:true});const root=await fs.mkdtemp(path.join(base,'dto-'));
