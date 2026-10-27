@@ -22,7 +22,7 @@ node --import tsx scripts/browser-publish.ts --help
 node --import tsx scripts/browser-publish.ts capabilities
 ```
 
-以上两条不连接浏览器。命令 `validate` 仅检查任务格式，也不连接或上传。
+以上两条不连接浏览器。命令 `validate` 检查任务字段、本地图片是否可读取及文件大小，按图片顺序生成 SHA-256 和任务摘要，也不连接或上传。它不解码图片，平台格式要求仍需在后续现场验证。
 
 允许现场验证后，先读取环境列表，再对选定环境核对账号：
 
@@ -58,6 +58,8 @@ node --import tsx scripts/browser-publish.ts validate --task TASK.json
 node --import tsx scripts/browser-publish.ts prepare --task TASK.json --state .tmp/browser-publishing
 node --import tsx scripts/browser-publish.ts show --id note-20261027-001 --state .tmp/browser-publishing
 ```
+
+`validate` 返回 `valid-local-input`、各图片字节数及摘要。素材缺失或读取失败时返回非零退出码，不创建发布记录。读取采用文件流，不将整批图片同时载入内存。
 
 `prepare` 会实际上传素材、填写独立发布页，等待检查，不点击发布。图片可能已经传到平台，即使尚未公开，也不能把这一步称为离线预演。浏览器页面和本地记录均保留，首版不自动承诺平台草稿已保存。
 
@@ -103,7 +105,7 @@ X 和蚁小二保留明确的类型位置，未接入的组合直接报错。后
 - [X 参考项目维护记录](https://github.com/gaohongxiang/twitter_script/commits/main/)
 - [较新发布修复](https://github.com/xpzouying/xiaohongshu-mcp/commit/8eae4eb22ca1135e53f3e2da6c449fdfe5b492ff)
 
-离线检查覆盖任务持久化、确认摘要、账号错配、素材变化、并发提交、提交结果未知、窗口列表脱敏和标准浏览器输入。运行：
+离线检查覆盖任务持久化、确认摘要、账号错配、素材变化、并发提交、提交结果未知、窗口列表脱敏和标准浏览器输入，另包含命令行真实进程的本地预检、同域导航等待与模拟连接的乱序响应和断线。运行：
 
 ```bash
 node --import tsx --test packages/core/src/browser-publishing.test.ts

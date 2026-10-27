@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -51,14 +52,33 @@ export function validatePublishingTask(input: unknown): PublishingTask {
   if (!Array.isArray(value.images) || !value.images.length || value.images.length > 18 || value.images.some(image => typeof image !== 'string' || !path.isAbsolute(image) || !/\.(png|jpe?g|webp)$/i.test(image))) throw new Error('图片须为 1—18 个本地 PNG、JPEG 或 WebP 绝对路径');
   if (new Set(value.images).size !== value.images.length) throw new Error('同一任务内图片路径重复');
   // 固定字段顺序，调用方对象的插入顺序不影响确认摘要。
-  return Object.fromEntries(fields.map(key => [key, value[key]])) as unknown as PublishingTask;
+  return Object.fromEntries(fields.map(key => [key, key === 'images' ? [...value.images as string[]] : value[key]])) as unknown as PublishingTask;
 }
-async function imageHashes(task: PublishingTask) {
+async function inspectImages(task: PublishingTask) {
   return Promise.all(task.images.map(async file => {
-    const info = await stat(file);
+    let info;
+    try { info = await stat(file); }
+    catch { throw new Error('图片文件无法读取，请核对本地路径和访问权限'); }
     if (!info.isFile() || info.size === 0 || info.size > 50 * 1024 * 1024) throw new Error('图片须为非空文件且单张不超过 50 MiB');
-    return hash(await readFile(file));
+    const digest = createHash('sha256');
+    let bytes = 0;
+    try {
+      for await (const chunk of createReadStream(file)) {
+        bytes += chunk.length;
+        if (bytes > 50 * 1024 * 1024) throw new Error('素材读取时已变化');
+        digest.update(chunk);
+      }
+    } catch { throw new Error('图片文件无法读取或读取过程中发生变化，请重新核对素材'); }
+    if (bytes !== info.size) throw new Error('素材读取时已变化，请重新核对素材');
+    return { path: file, bytes, sha256: digest.digest('hex') };
   }));
+}
+/** 本地预检可由 Codex 或后续工作台表单调用，不连接浏览器或写发布记录。 */
+export async function inspectPublishingTask(input: unknown) {
+  const task = validatePublishingTask(input);
+  const images = await inspectImages(task);
+  const digest = hash(JSON.stringify({ task, imageHashes: images.map(image => image.sha256) }));
+  return { task, images, digest };
 }
 function checkPreview(task: PublishingTask, preview: PublishingPreview) {
   const normal = (text: string) => text.replace(/\r\n/g, '\n').trim();
@@ -97,8 +117,9 @@ export class BrowserPublishingService {
     finally { await handle.close(); await unlink(file); }
   }
   async prepare(input: unknown) {
-    const task = validatePublishingTask(input);
-    const hashes = await imageHashes(task);
+    const inspection = await inspectPublishingTask(input);
+    const { task } = inspection;
+    const hashes = inspection.images.map(image => image.sha256);
     return this.locked(task.profileId, async () => {
       await mkdir(this.stateDir, { recursive: true, mode: 0o700 });
       // 先登记，崩溃后保留 preparing，而不是重开时重复上传。
@@ -121,7 +142,7 @@ export class BrowserPublishingService {
       const record = await this.read(id);
       if (record.status !== 'prepared' || !record.preview) throw new Error('该任务不可再次提交，请先核验原发布结果');
       if (confirmedDigest !== record.digest) throw new Error('确认摘要不匹配，需先确认当前预览');
-      if (JSON.stringify(await imageHashes(record.task)) !== JSON.stringify(record.imageHashes)) throw new Error('素材字节已变化，请准备新的任务并重新确认');
+      if (JSON.stringify((await inspectImages(record.task)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('素材字节已变化，请准备新的任务并重新确认');
       checkPreview(record.task, await this.adapter.inspect(record.task, record.preview));
       // 落盘后才能点击，断线或进程退出后也不会自动重发。
       record.status = 'submitting'; await this.save(record);

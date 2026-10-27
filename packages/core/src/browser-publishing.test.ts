@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { BrowserPublishingService, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { BrowserPublishingService, inspectPublishingTask, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
 import { XiaohongshuPublishingAdapter } from './publishing-xiaohongshu.js';
@@ -169,4 +171,101 @@ test('填写失败保留 preparing，重启后同一任务不重新上传', asyn
   await assert.rejects(f.service.prepare(f.task), /editor changed/);
   assert.equal((await f.service.read('sample')).status, 'preparing');
   await assert.rejects(f.service.prepare(f.task), /已存在/);
+});
+
+test('本地预检检查真实文件并生成摘要，不写发布记录或调用浏览器', async () => {
+  const f = await fixture();
+  const result = await inspectPublishingTask(f.task);
+  assert.equal(result.images[0]!.bytes, 8);
+  assert.equal(result.task.images[0], f.task.images[0]);
+  assert.match(result.digest, /^[a-f0-9]{64}$/);
+  assert.equal(result.images[0]!.sha256.length, 64);
+  await assert.rejects(f.service.read('sample'), /ENOENT/);
+  await assert.rejects(inspectPublishingTask({ ...f.task, images: [path.join(f.root, 'absent.png')] }), /图片文件无法读取/);
+  await writeFile(f.task.images[0]!, '');
+  await assert.rejects(inspectPublishingTask(f.task), /非空文件/);
+});
+
+test('等待上传时调用方修改原图片数组，不改变已经确认的任务快照', async () => {
+  const f = await fixture();
+  const original = f.task.images[0];
+  const pending = f.service.prepare(f.task);
+  f.task.images[0] = path.join(f.root, 'other.png');
+  const record = await pending;
+  assert.equal(record.task.images[0], original);
+});
+
+test('同域导航等待本次文档加载，不读取旧页就绪状态', async () => {
+  let frameReads = 0;
+  let documentReads = 0;
+  const cdp = { send: async (method: string) => {
+    if (method === 'Page.navigate') return { frameId: 'main', loaderId: 'new-document' };
+    if (method === 'Page.getFrameTree') {
+      frameReads++;
+      return { frameTree: { frame: { id: 'main', loaderId: frameReads === 1 ? 'old-document' : 'new-document', url: 'https://creator.xiaohongshu.com/publish/publish' } } };
+    }
+    if (method === 'Runtime.evaluate') {
+      documentReads++;
+      assert.equal(frameReads >= 2, true, '新文档加载前不得读取旧页并判为完成');
+      return { result: { value: true } };
+    }
+    throw new Error(`unexpected ${method}`);
+  } } as unknown as PublishingCdp;
+  await new PublishingPage(cdp, 'tab', 'session').navigate('https://creator.xiaohongshu.com/publish/publish');
+  assert.equal(frameReads, 2);
+  assert.equal(documentReads, 1);
+});
+
+test('Codex 命令入口完成本地预检，并以非零退出码报告素材缺失', async () => {
+  const f = await fixture();
+  const taskFile = path.join(f.root, 'task.json');
+  await writeFile(taskFile, JSON.stringify(f.task));
+  const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+  const args = ['--import', 'tsx', 'scripts/browser-publish.ts', 'validate', '--task', taskFile];
+  const valid = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', timeout: 10_000 });
+  assert.equal(valid.status, 0, valid.stderr);
+  const result = JSON.parse(valid.stdout);
+  assert.equal(result.status, 'valid-local-input');
+  assert.equal(result.browserConnected, false);
+  assert.equal(result.filesUploaded, false);
+  assert.equal(result.images[0].bytes, 8);
+  f.task.images[0] = path.join(f.root, 'absent.png');
+  await writeFile(taskFile, JSON.stringify(f.task));
+  const missing = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', timeout: 10_000 });
+  assert.equal(missing.status, 1);
+  assert.equal(JSON.parse(missing.stderr).message, '图片文件无法读取，请核对本地路径和访问权限');
+  await assert.rejects(f.service.read('sample'), /ENOENT/);
+});
+
+test('浏览器连接按编号分发乱序响应，错误与断线不泄漏远端正文', async t => {
+  let socket: FakeSocket;
+  const sent: { id: number; sessionId?: string }[] = [];
+  class FakeSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 0;
+    constructor() {
+      super(); socket = this;
+      queueMicrotask(() => { this.readyState = 1; this.dispatchEvent(new Event('open')); });
+    }
+    send(text: string) { sent.push(JSON.parse(text)); }
+    close() { this.readyState = 3; this.dispatchEvent(new Event('close')); }
+    respond(value: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) })); }
+  }
+  const originalWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  t.after(() => { globalThis.WebSocket = originalWebSocket; });
+  const cdp = await PublishingCdp.connect('ws://127.0.0.1:12345/devtools/browser/offline');
+  const first = cdp.send('Runtime.evaluate', {}, 'session-one');
+  const second = cdp.send('Page.getFrameTree', {}, 'session-two');
+  assert.deepEqual(sent.map(item => item.sessionId), ['session-one', 'session-two']);
+  socket!.respond({ id: sent[1]!.id, result: { value: 'second' } });
+  socket!.respond({ id: sent[0]!.id, result: { value: 'first' } });
+  assert.deepEqual(await Promise.all([first, second]), [{ value: 'first' }, { value: 'second' }]);
+  const rejected = cdp.send('Runtime.evaluate');
+  socket!.respond({ id: sent[2]!.id, error: { message: 'private-response' } });
+  await assert.rejects(rejected, error => error instanceof Error && !error.message.includes('private-response'));
+  const disconnected = cdp.send('Runtime.evaluate');
+  socket!.close();
+  await assert.rejects(disconnected, /连接中断/);
+  cdp.close();
 });

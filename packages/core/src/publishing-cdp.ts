@@ -64,7 +64,19 @@ export class PublishingPage {
     if (address.protocol !== 'https:' || !['www.xiaohongshu.com', 'creator.xiaohongshu.com'].includes(address.hostname) || address.username || address.password) throw new Error('仅允许导航至小红书页面');
     const result = await this.send('Page.navigate', { url });
     if (result.errorText) throw new Error('小红书页面未能打开');
-    await this.wait<string>(`location.href.startsWith(${JSON.stringify(address.origin)}) && document.readyState !== 'loading' ? location.href : ''`, 30_000);
+    if (typeof result.frameId !== 'string') throw new Error('浏览器未返回导航文档编号');
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const { frameTree } = await this.send('Page.getFrameTree');
+      const frame = frameTree?.frame;
+      // 同一站点的旧文档也可能处于 complete，必须先核对本次导航的 loader。
+      if (frame?.id === result.frameId && (!result.loaderId || frame.loaderId === result.loaderId)) {
+        const ready = await this.evaluate<boolean>(`location.href === ${JSON.stringify(frame.url)} && location.origin === ${JSON.stringify(address.origin)} && document.readyState !== 'loading'`);
+        if (ready) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error('本次页面导航未完成，请检查登录或网络状态');
   }
   async wait<T>(expression: string, timeout = 15_000): Promise<T> {
     const deadline = Date.now() + timeout;

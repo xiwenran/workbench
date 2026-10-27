@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { BrowserPublishingService, validatePublishingTask } from '../packages/core/src/browser-publishing.js';
+import { BrowserPublishingService, inspectPublishingTask } from '../packages/core/src/browser-publishing.js';
 import { BitBrowserClient } from '../packages/core/src/publishing-bitbrowser.js';
 import { XiaohongshuPublishingAdapter } from '../packages/core/src/publishing-xiaohongshu.js';
 
@@ -10,7 +10,7 @@ const help = `浏览器发布（首版：小红书图文，比特浏览器渠道
 node --import tsx scripts/browser-publish.ts <命令> [参数]
 
   capabilities                  查看平台与渠道支持情况，不连接浏览器
-  validate --task 文件          检查任务格式，不连接浏览器或上传素材
+  validate --task 文件          检查任务及本地素材，返回摘要，不连接浏览器或上传素材
   health                        检查比特本地接口
   profiles                      读取浏览器环境列表，不打开窗口
   account --profile 环境编号    打开指定环境，只读核对登录账号
@@ -47,7 +47,7 @@ async function main() {
     available: [{ platform: 'xiaohongshu', channel: 'bitbrowser', media: 'images', validation: 'offline-only' }],
     pending: ['x', 'yixiaoer', 'video', 'schedule', 'workbench-ui'],
   };
-  if (command === 'validate') return { status: 'valid-format', task: validatePublishingTask(JSON.parse(await readFile(path.resolve(required('task')), 'utf8'))), browserConnected: false, filesUploaded: false };
+  if (command === 'validate') return { status: 'valid-local-input', ...await inspectPublishingTask(JSON.parse(await readFile(path.resolve(required('task')), 'utf8'))), browserConnected: false, filesUploaded: false };
   const browser = new BitBrowserClient({ address: values.address, apiKey: process.env.BITBROWSER_API_KEY });
   const adapter = new XiaohongshuPublishingAdapter(browser);
   try {
