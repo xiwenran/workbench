@@ -52,6 +52,21 @@ test("真实进度、核验和失败状态更新，关闭及刷新不重开同�
   } finally { await view.close(); }
 });
 
+test("复用缓存时的重复核验不弹窗，核验后下载或失败仍明确提示", async () => {
+  const view = await mount({ ...base, components: [{ ...base.components[0]!, state: "ready", message: "组件已准备" }] });
+  const next = (state: "verifying" | "ready" | "downloading" | "failed", operationId: string): RuntimeComponentsSnapshot => ({ ...base, components: [{ ...base.components[0]!, state, operationId, message: state }] });
+  try {
+    for (const id of ["cached-one", "cached-two"]) {
+      await view.emit(next("verifying", id)); await view.emit(next("ready", id));
+      assert.equal(document.querySelector('[role="dialog"]'), null);
+    }
+    await view.emit(next("verifying", "download")); await view.emit(next("downloading", "download"));
+    assert.ok(document.querySelector('[role="dialog"]')); await view.click("关闭提示");
+    await view.emit(next("verifying", "broken")); await view.emit(next("failed", "broken"));
+    assert.ok(document.querySelector('[role="dialog"]'));
+  } finally { await view.close(); }
+});
+
 test("准备按钮双击只提交一次，返回真实状态；旧任务重进不弹窗", async () => {
   const view = await mount();
   try {

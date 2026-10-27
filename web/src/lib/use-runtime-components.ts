@@ -24,9 +24,9 @@ export function useRuntimeComponents() {
     for (const component of next.components) {
       if (!component.operationId) continue;
       const key = `${component.id}:${component.operationId}`;
-      if (!seen.current.has(key)) {
+      if (!seen.current.has(key) && ["downloading", "configuring", "failed"].includes(component.state)) {
         seen.current.add(key);
-        if (!initial && next.mode === "light" && runtimePreparing(component.state)) setDialogId(component.id);
+        if (!initial && next.mode === "light") setDialogId(component.id);
       }
     }
   }, []);
