@@ -91,6 +91,8 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 export const workbenchApi = {
+  runtimeComponents: () => api<import("@core/runtime-component-types.js").RuntimeComponentsSnapshot>("GET", "/api/runtime-components"),
+  prepareRuntimeComponent: (id: import("@core/runtime-component-types.js").RuntimeComponentId) => api<import("@core/runtime-component-types.js").RuntimeComponentSnapshot>("POST", `/api/runtime-components/${encodeURIComponent(id)}/prepare`),
   previewProjectInitialization: (projectId: string) => api<ProjectInitializationPreview>("POST", `/api/projects/${encodeURIComponent(projectId)}/initialization/preview`),
   confirmProjectInitialization: (projectId: string, previewId: string) => api<ProjectInitializationReceipt>("POST", `/api/projects/${encodeURIComponent(projectId)}/initialization/confirm`, { previewId, confirm: true }),
   getProjectInitializationReceipt: (projectId: string) => api<ProjectInitializationReceipt | null>("GET", `/api/projects/${encodeURIComponent(projectId)}/initialization/receipt`),

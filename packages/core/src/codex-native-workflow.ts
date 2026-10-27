@@ -19,6 +19,7 @@ export interface NativeWorkflowScope { taskId?: string; projectId?: string }
 export interface NativeWorkflowThreadLink extends WorkflowThreadRegistration { cwd: string }
 export type NativeWorkflowScopeReader = () => NativeWorkflowScope;
 export interface CodexNativeWorkflowOptions {
+  prepareRuntime?: () => Promise<void>;
   client: NativeWorkflowClient;
   getExecutionConfig(kind?: 'text' | 'image'): Promise<{ model: string; effort: string; provider?: import('./ai-provider-types.js').AiProviderId }>;
   getProviderConfig?: (provider: import('./ai-provider-types.js').AiProviderId) => Promise<Record<string, unknown>>;
@@ -72,6 +73,7 @@ export class CodexNativeWorkflow {
   }
 
   async #run(prompt: string, kind: "text" | "image", scope: NativeWorkflowScope): Promise<Item[]> {
+    await this.options.prepareRuntime?.();
     ++this.#starting;
     try { return await this.#runConfigured(prompt, kind, scope); } finally { --this.#starting; }
   }

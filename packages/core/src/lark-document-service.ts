@@ -40,7 +40,7 @@ export function larkOwnText(input: ConversationTurnInput) {
 export class LarkDocumentService {
   #queue: Promise<unknown> = Promise.resolve();
   #file: string;
-  constructor(appDataDir: string, private connection: Connection, private readRuntime: {python?:string|null} = {}) { this.#file = path.join(appDataDir, "lark-document-requests.json"); }
+  constructor(appDataDir: string, private connection: Connection, private readRuntime: {python?:string|null; prepareRuntime?:()=>Promise<void>} = {}) { this.#file = path.join(appDataDir, "lark-document-requests.json"); }
   async #json(args: string[]) { return payload(await this.connection.documentCommand(args)); }
   async #account() {
     const value = await this.#json(["contact", "+get-user", "--as", "user", "--format", "json"]);
@@ -127,6 +127,7 @@ export class LarkDocumentService {
     }
     if(!targets.length)return;
     if(targets.length>12)throw new Error("本轮飞书资料超过12篇，请缩小读取范围");
+    await this.readRuntime.prepareRuntime?.();
     const python=this.readRuntime.python;
     if(!python||!path.isAbsolute(python))return "<workbench-lark-context>本轮飞书固定读取入口缺少随包 Python，无法取得真实正文；请如实说明，不能声称已读。可继续准备写前预览。</workbench-lark-context>";
     const cwd=await fs.realpath(scope.cwd),identity=await fs.stat(cwd),accountId=await this.#account();

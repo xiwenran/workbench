@@ -40,6 +40,8 @@ export class CodexAccountService {
   }
   readStatus(): CodexAccountStatus {
     const status = structuredClone(this.#status);
+    const runtime = this.client.runtime;
+    status.engine = { managed: true, available: !!runtime, source: 'bundled', runtimeVersion: runtime?.version ?? null, platform: runtime?.platform ?? null, arch: runtime?.arch ?? null };
     const capability = this.options.getImageCapability?.();
     if (capability) status.imageGeneration = capability === 'supported' ? 'available' : capability === 'unsupported' ? 'failed' : 'unverified';
     return status;

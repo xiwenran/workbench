@@ -16,10 +16,10 @@ test("installed local service reads bundled rule snapshots without author home a
   const headers = { "x-tuyan-session": service.sessionToken, "content-type": "application/json" };
   try {
     const status = await fetch(`${service.origin}/api/echo/status`, { headers });
-    assert.equal(status.status, 200); assert.equal((await status.json() as { sourcePath: string }).sourcePath, path.join(resourceRoot, "echo/workflow-sources/config/AGENTS.md"));
+    assert.equal(status.status, 200); assert.equal((await status.json() as { sourcePath: string }).sourcePath, 'echo-workflow:portable-v1/config/AGENTS.md');
     const read = await fetch(`${service.origin}/api/echo/read-source`, { method: "POST", headers, body: "{}" });
     assert.equal(read.status, 200); const body = await read.json() as { snapshot: { sha256: string; sourcePath: string } };
-    assert.ok(body.snapshot.sourcePath.startsWith(resourceRoot));
+    assert.equal(body.snapshot.sourcePath, 'echo-workflow:portable-v1/config/AGENTS.md');
     const pack = await fetch(`${service.origin}/api/echo/package/${body.snapshot.sha256}`, { headers });
     assert.equal(pack.status, 200); assert.ok(!(await pack.json() as { content: string }).content.includes("我是西里"));
     // 完整 Python 资源未装入此轻量 fixture，原有依赖门禁仍须生效。

@@ -19,7 +19,7 @@ test('构建实际写入固定通道与候选名称，并保持原保护参数�
   const root = await fs.mkdtemp(path.join(parent, 'build-info-'));
   await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ version: '1.0.0', description: 'fixture', author: 'fixture' }));
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const writeMetadata = new AsyncFunction('fs', 'path', 'root', 'runtime', 'mode', 'execFileSync', 'channel', 'identity', 'codexPlatform', 'codexArch', 'codexManifest', 'zhifaIntegration', source.slice(start, end));
+  const writeMetadata = new AsyncFunction('fs', 'path', 'root', 'runtime', 'mode', 'execFileSync', 'channel', 'identity', 'codexPlatform', 'codexArch', 'codexManifest', 'zhifaIntegration', 'runtimeComponents', 'frozenSource', source.slice(start, end));
   for (const channel of ['candidate', 'production']) {
     const runtime = path.join(root, channel);
     await fs.mkdir(runtime);
@@ -27,6 +27,14 @@ test('构建实际写入固定通道与候选名称，并保持原保护参数�
     assert.equal(JSON.parse(await fs.readFile(path.join(runtime, 'build-info.json'), 'utf8')).channel, channel);
     assert.equal(JSON.parse(await fs.readFile(path.join(runtime, 'package.json'), 'utf8')).productName, desktopIdentity(channel).name);
   }
+  const light = path.join(root, 'light'); await fs.mkdir(light);
+  const runtimeComponents = { schemaVersion: 1, catalogPath: 'runtime-components/catalog.json', catalogSha256: 'b'.repeat(64), target: 'win32-x64', channel: 'candidate' };
+  const frozenSource = { commit: 'a'.repeat(40), trackedFiles: 123 };
+  await writeMetadata(fs, path, root, light, { isolatedMode: true, lightMode: true, runId: 'fixture', sourceCommit: frozenSource.commit }, () => { throw new Error('不可读取当前HEAD'); }, 'candidate', desktopIdentity('candidate'), 'win32', 'x64', { version: 'fixture' }, {}, runtimeComponents, frozenSource);
+  const lightInfo = JSON.parse(await fs.readFile(path.join(light, 'build-info.json'), 'utf8'));
+  assert.deepEqual(lightInfo.runtimeComponents, runtimeComponents);
+  assert.equal(lightInfo.sourceCommit, frozenSource.commit);
+  assert.equal(lightInfo.distributionMode, 'light');
   const options = desktopBuildChannel(['--protected', '--run-id=fixture', '--channel=candidate']);
   assert.equal(desktopBuildMode(root, options.argv).runId, 'fixture');
 });
@@ -115,17 +123,16 @@ test("知发冻结旧纯模块无需环境注入，编译与保护后排序及�
   console.log(`本地计划 bundle 证据：${root}`);
 });
 
-test("桌面静态Echo适配器仍与源码字节一致，平台运行包由独立步骤验证", async () => {
+test("桌面静态Echo Hook runner仍与源码字节一致，平台运行包由独立步骤验证", async () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
-  const start = source.indexOf('const resourceRoot = mode.protectedMode ? mode.external');
-  const end = source.indexOf('await prepareVideoRuntime(', start);
-  assert.ok(start >= 0 && end > start);
-  // 执行实际构建脚本的纯资源步骤，避免启动引擎准备、打包或下载。
+  const copy = source.split('\n').find(line => line.startsWith('await fs.copyFile(path.join(root, "packages/core/src/echo-hook-runner.py")'));
+  assert.ok(copy);
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-build-"));
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  await new AsyncFunction("fs", "path", "runtime", "root", "mode", "build", "options", "allowedVendorEntry", "codexPlatform", source.slice(start, end))(fs, path, runtime, root, { protectedMode: false }, async () => {}, {}, allowedVendorEntry, 'linux');
   const destination = path.join(runtime, "resources/echo");
+  await fs.mkdir(destination, { recursive: true });
+  await new AsyncFunction('fs', 'path', 'root', 'echoResourceRoot', copy)(fs, path, root, destination);
   assert.deepEqual(await fs.readdir(destination), ["echo-hook-runner.py"]);
   assert.deepEqual(await fs.readFile(path.join(destination, "echo-hook-runner.py")), await fs.readFile(path.join(root, "packages/core/src/echo-hook-runner.py")));
 });
@@ -149,7 +156,7 @@ test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
 
 test("保护对象只含应用 bundles，第三方脚本与知识说明保持外置", () => {
   assert.deepEqual(ownBundles, ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"]);
-  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects", "social-research/android"]);
+  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects", "social-research/android", "scripts/video", "vendor/video", "video", "bin", "node_modules/@napi-rs", "computer-use"]);
   for (const file of ["scripts", "main.ts", "SKILL.md", "LICENSE", "assets"]) assert.equal(allowedVendorEntry(file), true);
   for (const file of ["node_modules", "tests", "docs", "index.js.map", "old.js.bak", "index.test.ts", ".env"]) assert.equal(allowedVendorEntry(file), false);
 });
@@ -258,13 +265,13 @@ test("桌面克隆复制保留独立文件、原始链接与拒绝覆盖语义",
   const sourceHash = createHash("sha256").update(await fs.readFile(sourceFile)).digest("hex");
   const script = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
   const workerCopy = script.split("\n").find((line) => line.includes("await copyRuntimeDirectory(mode.rongjingWorkerRoot,"));
-  const webCopy = script.split("\n").find((line) => line.startsWith("await copyRuntimeDirectory(mode.protectedMode"));
+  const webCopy = script.split("\n").find((line) => line.startsWith("await copyRuntimeDirectory(mode.isolatedMode"));
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   for (const kind of ["codex", "worker", "web"]) {
     const destination = path.join(root, kind);
     const copy = kind === "codex" ? () => copyRuntimeDirectory(original, destination)
       : kind === "worker" ? () => new AsyncFunction("copyRuntimeDirectory", "mode", "destination", workerCopy)(copyRuntimeDirectory, { rongjingWorkerRoot: original }, destination)
-        : () => new AsyncFunction("copyRuntimeDirectory", "path", "mode", "root", "runtime", webCopy)(copyRuntimeDirectory, path, { protectedMode: true, work: root }, root, destination);
+        : () => new AsyncFunction("copyRuntimeDirectory", "path", "mode", "root", "runtime", webCopy)(copyRuntimeDirectory, path, { protectedMode: true, isolatedMode: true, work: root }, root, destination);
     if (kind === "web") await fs.cp(original, path.join(root, "web-dist"), { recursive: true, verbatimSymlinks: true });
     await copy();
     const targetFile = path.join(destination, kind === "web" ? "resources/web/dist/payload" : "payload");

@@ -144,6 +144,15 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const info = JSON.parse(extractFile(archive, "build-info.json").toString());
   if (info.protection !== "phase1" || !info.runId) throw new Error("ASAR 未包含保护构建身份");
   const external = path.join(resources, "runtime-resources");
+  let externalEntries = [];
+  if (info.distributionMode === 'light') {
+    const { verifyLightResources } = await import('./package-runtime-components.mjs');
+    await verifyLightResources(external, info);
+    const catalog = JSON.parse(await fs.readFile(path.join(external, info.runtimeComponents.catalogPath), 'utf8'));
+    externalEntries = [...Object.keys(catalog.baseFiles), info.runtimeComponents.catalogPath];
+    validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith('product-workspace/')).map(file => file.slice('product-workspace/'.length)));
+    validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith('mobile-douyin/')).map(file => file.slice('mobile-douyin/'.length)));
+  } else {
   const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
@@ -171,7 +180,6 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   if (!workerManifest.signing?.pre_sign_manifest_sha256) throw new Error("融景冻结程序缺少受控签名登记");
   execFileSync("/usr/bin/codesign", ["--verify", "--strict", path.join(workerRoot, workerFramework)], { stdio: "pipe" });
   for (const relative of workerManifest.macho_files) execFileSync("/usr/bin/codesign", ["--verify", "--strict", path.join(workerRoot, relative)], { stdio: "pipe" });
-  const externalEntries = [];
   async function walk(directory, prefix = "") {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
       const relative = path.posix.join(prefix, entry.name);
@@ -207,6 +215,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const animationCatalog = JSON.parse(await fs.readFile(path.join(animationRoot, "api/v1/catalog.json"), "utf8"));
   if (!animationSkill.startsWith("---\nname: animation-effects\n") || animationCatalog.count !== 144 || animationCatalog.elements?.length !== 144) throw new Error("动画效果 Skill 或中文词库不完整");
   await verifyCodexResources(path.join(external, "vendor/codex", info.codexTarget), manifest.targets[info.codexTarget]);
+  }
   const fuseWire = await getCurrentFuseWire(appPath);
   for (const [key, expected] of Object.entries(protectedFuses)) {
     if (key === "version") continue;

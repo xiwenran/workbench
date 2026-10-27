@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   platform: process.platform,
+  onRuntimeComponentsChanged: (listener: (snapshot: import('../../../packages/core/src/runtime-component-types.js').RuntimeComponentsSnapshot) => void): (() => void) => {
+    const receive = (_event: Electron.IpcRendererEvent, snapshot: import('../../../packages/core/src/runtime-component-types.js').RuntimeComponentsSnapshot) => listener(snapshot);
+    ipcRenderer.on('tuyan:runtime-components-changed', receive);
+    return () => { ipcRenderer.removeListener('tuyan:runtime-components-changed', receive); };
+  },
   computerUseStatus: (): Promise<import('../../../packages/core/src/computer-use-types.js').ComputerUseStatus> => ipcRenderer.invoke('tuyan:computer-use-status'),
   setComputerUseEnabled: (enabled: boolean): Promise<import('../../../packages/core/src/computer-use-types.js').ComputerUseStatus> => ipcRenderer.invoke('tuyan:computer-use-enabled', enabled),
   openComputerUsePermissions: (kind: 'accessibility' | 'screen'): Promise<void> => ipcRenderer.invoke('tuyan:computer-use-permissions', kind),

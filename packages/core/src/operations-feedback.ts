@@ -105,6 +105,8 @@ export class OperationsFeedbackService {
     projectIds?(): Promise<string[]>;
     /** Trusted bundled interpreter; null means packaged resources unavailable. */
     storagePython?: string | null;
+    prepareStorage?: () => Promise<void>;
+    canRunScheduled?: () => boolean;
     yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch>; fetchIncrements?(input: PlatformTrendInput): Promise<PlatformTrend> };
   }) {}
   private async root(project: string, create = false) {
@@ -116,6 +118,7 @@ export class OperationsFeedbackService {
     return dir;
   }
   private async readState(root: string): Promise<{ state: State; digest: string | null }> {
+      await this.options.prepareStorage?.();
       const result = await directoryIO(root,'read',undefined,undefined,this.options.storagePython);
       if (!result.found) return { state:empty(),digest:null };
       const state = JSON.parse(result.content!) as State;
@@ -317,6 +320,7 @@ export class OperationsFeedbackService {
   }
   async runDue() {
     if (this.stopped || !this.options.projectIds) return;
+    if (this.options.canRunScheduled && !this.options.canRunScheduled()) return { state: 'waiting-runtime' as const };
     for (const project of await this.options.projectIds()) {
       if (this.stopped) break;
       try {

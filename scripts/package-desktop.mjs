@@ -16,6 +16,7 @@ import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWor
 import { inspectProtectedPackage, readDesignatedRequirement,verifyVideoSigning } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import {tsImport} from 'tsx/esm/api';
+import { verifyLightResources } from './package-runtime-components.mjs';
 const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
 const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
 
@@ -29,6 +30,10 @@ export function signingIdentityForChannel(channel, value) {
   if (!['candidate', 'production'].includes(channel)) throw new Error('未知打包通道');
   // Personal sharing may use complete ad-hoc signing; an explicitly supplied identity must still validate.
   return value ? requiredMacSigningIdentity(value) : '';
+}
+
+export function validateLightPackageProtection(mode) {
+  if (mode.lightMode && mode.platform === 'darwin' && !mode.protectedMode) throw new Error('macOS 轻量打包必须启用 --protected，以签名 ASAR 固定组件摘要');
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -161,36 +166,42 @@ export async function signRongjingWorker(directory, target, preSignPath) {
 async function main() {
   const channelOptions = desktopBuildChannel(process.argv.slice(2));
   const mode = desktopBuildMode(root, channelOptions.argv);
+  validateLightPackageProtection(mode);
   const { platform, arch } = mode;
   const macSigningIdentity = platform === 'darwin' ? signingIdentityForChannel(channelOptions.channel, process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : '';
   if (macSigningIdentity) assertMacSigningIdentityAvailable(macSigningIdentity, execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }));
-  if (mode.protectedMode) await verifyFrozenSource(root, mode);
+  if (mode.isolatedMode) await verifyFrozenSource(root, mode);
   if (!["darwin", "win32"].includes(platform)) throw new Error("桌面包仅支持 macOS 和 Windows");
   if (platform === "darwin" && process.platform !== "darwin") throw new Error("macOS 打包及临时签名须在 Mac 上执行");
-  const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(mode.sourceRoot, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
+  const codexManifest = mode.isolatedMode ? JSON.parse(await fs.readFile(path.join(mode.sourceRoot, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
   const codexTarget = codexManifest.targets[`${platform}-${arch}`];
   if (!codexTarget) throw new Error(`未固定内置引擎平台：${platform}-${arch}`);
-  const runtime = mode.protectedMode ? mode.stage : desktopRuntimeDirectory(root, platform, arch);
+  const runtime = mode.isolatedMode ? mode.stage : desktopRuntimeDirectory(root, platform, arch);
   const runtimeResources = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+  const buildInfo = JSON.parse(await fs.readFile(path.join(runtime, "build-info.json"), "utf8"));
+  if (mode.lightMode !== (buildInfo.distributionMode === 'light')) throw new Error('构建与打包轻量模式不一致');
+  if (mode.lightMode) await verifyLightResources(runtimeResources, buildInfo);
+  else {
   await verifyComputerUseRuntime(path.join(runtimeResources, 'computer-use', `${platform}-${arch}`), `${platform}-${arch}`);
   if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(runtimeResources, 'rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
   await verifyCodexResources(path.join(runtimeResources, "vendor/codex", `${platform}-${arch}`), codexTarget);
+  }
   const electronVersion = JSON.parse(await fs.readFile(path.join(root, "node_modules/electron/package.json"), "utf8")).version;
-  const buildInfo = JSON.parse(await fs.readFile(path.join(runtime, "build-info.json"), "utf8"));
   const identity = packageChannelOptions(process.argv.slice(2), buildInfo);
   if (buildInfo.codexTarget !== `${platform}-${arch}`) throw new Error("桌面候选与打包目标平台不一致，请重新构建该平台候选。");
   if (mode.protectedMode && (buildInfo.protection !== "phase1" || buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error("保护候选归属不一致，请核对 run-id。");
+  if (mode.lightMode && (buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error('轻量候选不属于当前冻结构建');
   if (mode.protectedMode && platform !== "darwin") throw new Error("首阶段保护包仅验证 macOS，Windows 保护打包尚未验收。");
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
   const packagePaths = await packager({
-    dir: runtime, out: mode.protectedMode ? mode.output : path.join(root, "dist/electron", runId),
+    dir: runtime, out: mode.isolatedMode ? mode.output : path.join(root, "dist/electron", runId),
     name: identity.name, appBundleId: identity.appId, executableName: "Tuyan",
     platform, arch, electronVersion, overwrite: false, asar: mode.protectedMode, asarIntegrityDigest: true, prune: false,
     afterCopy: mode.protectedMode ? [protectedRuntimeCopyHook(mode.external)] : undefined,
     ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
-    icon: path.join(mode.protectedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "app-icon.icns" : "app-icon.ico"),
-    download: { cacheRoot: mode.protectedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },
-    tmpdir: mode.protectedMode ? path.join(mode.work, "packager") : path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
+    icon: path.join(mode.isolatedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "app-icon.icns" : "app-icon.ico"),
+    download: { cacheRoot: mode.isolatedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },
+    tmpdir: mode.isolatedMode ? path.join(mode.work, "packager") : path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
     darwinDarkModeSupport: true,
     win32metadata: { CompanyName: "Xili", ProductName: identity.name, FileDescription: "个人内容工作台" },
   });
@@ -199,17 +210,20 @@ async function main() {
     const archive = `${packagePath}.zip`;
     const appPath = path.join(packagePath, `${identity.name}.app`);
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
-    if (mode.protectedMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
+    if (mode.protectedMode && !mode.lightMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     const videoPreSignPath=path.join(mode.protectedMode?mode.work:runtime,`video-pre-sign-${mode.protectedMode?'manifest':runId}.json`);
-    if(platform==='darwin')await signVideoRuntime(path.join(appPath,'Contents/Resources',mode.protectedMode?'runtime-resources':'app/resources'),videoPreSignPath);
+    if(platform==='darwin' && !mode.lightMode)await signVideoRuntime(path.join(appPath,'Contents/Resources',mode.protectedMode?'runtime-resources':'app/resources'),videoPreSignPath);
     if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity, identity.channel);
     if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"),videoPreSignPath);
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
     const packagedResources = platform === "darwin" ? path.join(appPath, "Contents/Resources") : path.join(packagePath, "resources");
+    if (mode.lightMode) await verifyLightResources(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources'), buildInfo);
+    else {
     if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(packagedResources, 'app/resources/rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     await verifyComputerUseRuntime(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources', 'computer-use', `${platform}-${arch}`), `${platform}-${arch}`);
     if(platform==='darwin')await verifyVideoRuntime(path.join(packagedResources,mode.protectedMode?'runtime-resources':'app/resources'));
+    }
     await archiveDirectory(packagePath, archive);
     archives.push(archive);
   }

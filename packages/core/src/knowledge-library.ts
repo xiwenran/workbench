@@ -37,8 +37,9 @@ const inside = (root: string, target: string) => target === root || target.start
 export class KnowledgeLibrary {
   private metadata: string;
   private mutations: Promise<unknown> = Promise.resolve();
-  constructor(appDataDir: string, readonly storagePython?: string) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
+  constructor(appDataDir: string, readonly storagePython?: string, private readonly ensureStorage?: () => Promise<void>) { this.metadata = path.join(appDataDir, "knowledge-library.json"); }
   private async pinnedBytes(connection: KnowledgeConnection, target: string, limit: number, identity?: StorageIdentity): Promise<Buffer> {
+    await this.ensureStorage?.();
     if (!this.storagePython) return fail('知识库安全读取运行资源不可用，请更新工作台', 'STORAGE_UNAVAILABLE', 500);
     const result = await windowsSafeIO(this.storagePython, { operation: 'read', root: connection.root, rootIdentity: connection.rootIdentity ? storageIdentityPair(connection.rootIdentity) : undefined, parent: path.dirname(target), name: path.basename(target), identity: identity ? storageIdentityPair(identity) : undefined, limit }, { maxOutput: limit * 2 + 4096 });
     if (typeof result.content !== 'string') return fail('安全读取未返回正文', 'PATH_UNREADABLE', 403);

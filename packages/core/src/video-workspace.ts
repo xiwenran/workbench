@@ -105,6 +105,7 @@ export function parseVideoSrt(srt: string): VideoCaption[] {
   }));
 }
 interface Options {
+  ensureRuntime?: () => Promise<void>;
   getProject(id: string): Promise<{ path: string }>;
   sessions?: Pick<VideoModelSessions, 'text' | 'image' | 'hasActiveWork'>;
   recoverModel?: VideoModelSessions['recover'];
@@ -340,6 +341,7 @@ export class VideoWorkspaceService {
     return { id, kind, path: relative, sha256: digest(bytes), bytes: bytes.length, createdAt: new Date().toISOString() };
   }
   async #validateImage(file: string) {
+    await this.options.ensureRuntime?.();
     const ffprobe = await resolveVideoTool('ffprobe', this.options.runtimeRoot ?? process.cwd());
     const ffmpeg = await resolveVideoTool('ffmpeg', this.options.runtimeRoot ?? process.cwd());
     try {
@@ -365,6 +367,7 @@ export class VideoWorkspaceService {
     }
   }
   async #audioDuration(file: string) {
+    await this.options.ensureRuntime?.();
     const ffprobe = await resolveVideoTool('ffprobe', this.options.runtimeRoot ?? process.cwd());
     const ffmpeg = await resolveVideoTool('ffmpeg', this.options.runtimeRoot ?? process.cwd());
     try {
@@ -462,6 +465,7 @@ export class VideoWorkspaceService {
     return {characterLayers:layers};
   }
   async images(projectId: string, id: string, revision: number, shotId?: string) {
+    await this.options.ensureRuntime?.();
     if (!this.options.sessions) return fail('请先连接工作台内置出图服务。');
     const initial = await this.get(projectId, id); if (!initial.shots.length || shotId && !initial.shots.some(s => s.id === shotId)) return fail('请先生成或选择有效分镜。');
     return this.#start(projectId, id, revision, 'image', async (d, root, job, signal) => {
@@ -560,6 +564,7 @@ export class VideoWorkspaceService {
     } finally { await release(); }
   }
   async voice(projectId:string,id:string,revision:number) {
+    await this.options.ensureRuntime?.();
     return this.#start(projectId,id,revision,'voice',async(d,root,job,signal)=>{
       if(!d.shots.length)return fail('请先准备完整旁白与分镜。');
       const result=await synthesizeVideoSpeech({projectRoot:root,shots:d.shots,runtimeRoot:this.options.runtimeRoot,signal,...(d.drawingStyle?{profile:d.drawingStyle.preset}:{})});
@@ -582,6 +587,7 @@ export class VideoWorkspaceService {
   }
   async cancel(projectId: string, id: string) { const controller = this.#active.get(`${projectId}/${id}`); if (!controller) return fail('当前任务不在本执行端运行，请核对原执行端状态。', 409); controller.abort(); return this.get(projectId, id); }
   async #manifest(d: VideoDocument, root: string) {
+    await this.options.ensureRuntime?.();
     const audio = d.assets.find(a => a.id === d.audioAssetId && a.kind === 'audio'); if (!audio) return fail('请先导入完整旁白音频。');
     if (!d.captions.length) return fail('请导入与旁白对应的 SRT 字幕，不能用估算时间冒充声画对齐。');
     const audioPath = await this.#file(root, audio.path);

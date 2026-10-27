@@ -47,6 +47,8 @@ import { NativeWorkflowModule, type WorkflowHistoryHandoff } from "./components/
 import { SkillsModule } from "./components/modules/SkillsModule.js";
 import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
 import { WorkbenchModal } from "./components/WorkbenchModal.js";
+import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
+import "./components/RuntimeComponents.css";
 import { KnowledgeIntakePanel } from "./components/KnowledgeIntakePanel.js";
 import { KnowledgeIngestPanel } from "./components/KnowledgeIngestPanel.js";
 import { KnowledgeSavePanel } from "./components/KnowledgeSavePanel.js";
@@ -338,6 +340,7 @@ export function App() {
 
   // Settings
   const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSection>("workspace");
+  const [preparationRequest, setPreparationRequest] = useState<string>();
   const [settingsTestPrompt, setSettingsTestPrompt] = useState(
     "A warm editorial-style cover image for a Chinese content creator workspace, clean typography, soft natural lighting."
   );
@@ -878,7 +881,7 @@ export function App() {
   // ── 渲染 ────────────────────────────────────────────────────────
 
   return (
-    <div className="app-shell-v2">
+    <RuntimeComponentsProvider onOpenSettings={() => { setPreparationRequest(crypto.randomUUID()); setActiveSettingsSection("workspace"); setActiveModule("settings"); }}><div className="app-shell-v2">
       {/* ── 左侧导航 ── */}
       <nav className="nav-rail">
         <div className="nav-rail__toolbar"><strong>工作台</strong></div>
@@ -1065,6 +1068,7 @@ export function App() {
           {/* 设置 */}
           {activeModule === "settings" && (
             <SettingsModule
+              preparationRequest={preparationRequest}
               onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)}
               initialIntegration={integrationSettingsRequested}
               initialKnowledge={knowledgeSettingsRequested}
@@ -1129,6 +1133,6 @@ export function App() {
           )}
         </div>
       </main>
-    </div>
+    </div></RuntimeComponentsProvider>
   );
 }

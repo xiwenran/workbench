@@ -35,6 +35,8 @@ import type { WorkspaceDirectory } from "@core/conversation-types.js";
 export type { WorkspaceDirectory } from "@core/conversation-types.js";
 
 export interface WorkbenchApi {
+  runtimeComponents(): Promise<import("@core/runtime-component-types.js").RuntimeComponentsSnapshot>;
+  prepareRuntimeComponent(id: import("@core/runtime-component-types.js").RuntimeComponentId): Promise<import("@core/runtime-component-types.js").RuntimeComponentSnapshot>;
   bootstrap(): Promise<BootstrapState>;
   listWorkspaceDirectories(): Promise<WorkspaceDirectory[]>;
   addWorkspaceDirectory(input: { cwd: string; name?: string }): Promise<WorkspaceDirectory[]>;

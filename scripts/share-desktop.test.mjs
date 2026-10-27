@@ -16,6 +16,11 @@ test('Windows 分享包包含说明与校验值，不混入个人数据，目标
   const zip = await JSZip.loadAsync(await fs.readFile(path.join(output, receipt.zip)));
   assert.ok(zip.file('工作台-win32-x64/Tuyan.exe')); assert.ok(zip.file('使用说明.txt')); assert.match(await fs.readFile(path.join(output, '使用说明.txt'), 'utf8'), /Windows.*实机/);
   assert.equal(receipt.includesPersonalData, false); assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
+  await fs.writeFile(path.join(resources, 'build-info.json'), JSON.stringify({ version: '1.1.0', commit: '1234567', codexTarget: 'win32-x64', distributionMode: 'light' }));
+  const light = await createShare(app, path.join(root, 'light-share'), 'win32');
+  const lightZip = await JSZip.loadAsync(await fs.readFile(path.join(root, 'light-share', light.zip)));
+  const lightGuide = await lightZip.file('使用说明.txt').async('string');
+  assert.match(lightGuide, /首次使用会自动下载并校验/); assert.ok(!lightGuide.includes('常用运行组件已随包提供'));
   await fs.writeFile(path.join(resources, 'auth.json'), 'synthetic personal data');
   await assert.rejects(createShare(app, path.join(root, 'unsafe'), 'win32'), /个人运行数据/);
   await assert.rejects(createShare(app, path.join(app, 'output'), 'win32'), /应用目录内/);

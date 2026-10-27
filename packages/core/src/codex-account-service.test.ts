@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { CodexAccountService } from './codex-account-service.js';
 import type { CodexConversationClient } from './codex-conversation-client.js';
+import type { CodexRuntimeDescription } from './codex-runtime.js';
 class Fake extends EventEmitter {
+  runtime?: CodexRuntimeDescription;
   connectionNonce: string | undefined = 'a';
   calls: Array<{ method: string; params: any }> = [];
   account: any = null;
@@ -25,6 +27,16 @@ class Fake extends EventEmitter {
 }
 async function setup() { const fake = new Fake(); const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'account-')); const service = new CodexAccountService(fake as unknown as CodexConversationClient, dir); return { fake, dir, service }; }
 const tick = () => new Promise((r) => setTimeout(r, 10));
+test('惰性引擎状态随客户端解析结果投影，读取状态不连接或请求', async () => {
+  const { fake, service } = await setup();
+  let connects = 0; fake.connect = async () => { connects++; };
+  assert.equal(service.readStatus().engine.available, false);
+  fake.runtime = { source: 'bundled', platform: 'darwin', arch: 'arm64', version: 'fixture', executablePath: '/fixture/codex', codexHome: '/fixture/home' };
+  assert.deepEqual(service.readStatus().engine, { managed: true, available: true, source: 'bundled', platform: 'darwin', arch: 'arm64', runtimeVersion: 'fixture' });
+  fake.runtime = undefined;
+  assert.equal(service.readStatus().engine.available, false);
+  assert.equal(connects, 0); assert.deepEqual(fake.calls, []); service.dispose();
+});
 test('额度接口失败保留已读取的账号和模型，配置可用且不把缺失额度记为零',async()=>{
   const {fake,service}=await setup();fake.account={type:'chatgpt',planType:'plus'};
   const original=fake.request.bind(fake);let failQuota=true,failIdentity=false;

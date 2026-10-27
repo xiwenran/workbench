@@ -125,6 +125,32 @@ function click(element: Element, window: Window) {
   element.dispatchEvent(event);
 }
 
+test("明确准备请求在首次挂载及软件准备值未变时都进入软件准备", async () => {
+  const bootstrap = createBootstrap();
+  const original = { list: conversationApi.list, preferences: conversationApi.preferences };
+  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] });
+  const noop = () => undefined;
+  function Harness() {
+    const [request, setRequest] = useState("first");
+    return <><button onClick={() => setRequest((value) => `${value}-next`)}>查看准备</button><SettingsModule preparationRequest={request} bootstrap={bootstrap} selectedProjectId="p1" newProjectName=""
+      onRefreshAccount={async () => undefined} onSelectProject={noop} onNewProjectNameChange={noop} onCreateProject={noop} onRemoveProject={noop} onDeleteProject={noop} onManageProject={noop}
+      workspaceDirectories={[]} onAddWorkspaceDirectory={noop} onRemoveWorkspaceDirectory={noop} settingsDraft={bootstrap.settings} activeSection="workspace" selectedImageProvider={null}
+      settingsTestPrompt="" settingsTestImagePath="" onSectionChange={noop} onSettingsChange={noop} onPickProjectDirectory={async () => undefined} onApplyProviderPreset={noop} onApplyImageProviderPreset={noop}
+      onProviderChange={noop} onImageProviderChange={noop} onAddProvider={noop} onAddImageProvider={noop} onRemoveProvider={noop} onRemoveImageProvider={noop} onSaveSettings={noop}
+      onSettingsTestPromptChange={noop} onGenerateSettingsTestImage={noop} onOpenImageSettings={noop} onOpenLlmSettings={noop} /></>;
+  }
+  const view = await render(<Harness />);
+  try {
+    assert.ok(view.host.querySelector('[aria-label="工作台名称"]'));
+    const project = [...view.host.querySelectorAll(".studio-settings-nav button")].find((node) => node.textContent?.startsWith("项目管理"))!;
+    await act(async () => click(project, view.window));
+    assert.equal(view.host.querySelector('[aria-label="工作台名称"]'), null);
+    await act(async () => click([...view.host.querySelectorAll("button")].find((node) => node.textContent === "查看准备")!, view.window));
+    assert.ok(view.host.querySelector('[aria-label="工作台名称"]'));
+  } finally { await view.cleanup(); conversationApi.list = original.list; conversationApi.preferences = original.preferences; }
+});
+
 test("设置项目管理把每个文件夹列为一个项目，移出外部目录前确认并保留原文件", async () => {
   const bootstrap = createBootstrap();
   const original = { list: conversationApi.list, preferences: conversationApi.preferences };
@@ -147,6 +173,8 @@ test("设置项目管理把每个文件夹列为一个项目，移出外部目�
     onRemoveProvider={noop} onRemoveImageProvider={noop} onSaveSettings={noop} onSettingsTestPromptChange={noop}
     onGenerateSettingsTestImage={noop} onOpenImageSettings={noop} onOpenLlmSettings={noop} />);
   try {
+    assert.doesNotMatch(view.host.querySelector(".studio-settings-nav")?.textContent ?? "", /任务规则/);
+    assert.match(view.host.querySelector(".studio-settings-nav")?.textContent ?? "", /知识库/);
     assert.ok(view.host.querySelector('[aria-label="删除项目一"]'));
     const registry = view.host.querySelector('.project-selector--flat')!;
     assert.equal(registry.querySelectorAll('.project-selector__list').length, 1);

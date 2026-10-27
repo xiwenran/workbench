@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
+import { copyCatalogBase } from './package-runtime-components.mjs';
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
 import { prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
@@ -21,17 +22,19 @@ const channelOptions = desktopBuildChannel(process.argv.slice(2));
 const channel = channelOptions.channel;
 const identity = desktopIdentity(channel);
 const mode = desktopBuildMode(repositoryRoot, channelOptions.argv);
-const frozenSource = mode.protectedMode ? await verifyFrozenSource(repositoryRoot, mode) : null;
-const root = mode.protectedMode ? mode.sourceRoot : repositoryRoot;
+const frozenSource = mode.isolatedMode ? await verifyFrozenSource(repositoryRoot, mode) : null;
+const root = mode.isolatedMode ? mode.sourceRoot : repositoryRoot;
 const { ECHO_WORKFLOW_HOOK_SOURCES } = await tsImport(pathToFileURL(path.join(root, 'packages/core/src/echo-hook-package.ts')).href, import.meta.url);
 const zhifaIntegration = await verifyZhifaIntegration(root);
-const codexManifest = mode.protectedMode ? JSON.parse(await fs.readFile(path.join(root, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
+const codexManifest = mode.isolatedMode ? JSON.parse(await fs.readFile(path.join(root, "vendor/codex/manifest.json"), "utf8")) : repositoryCodexManifest;
 const codexPlatform = mode.platform;
 const codexArch = mode.arch;
 const buildOutput = process.env.CONTENT_WORKBENCH_BUILD_OUTPUT;
 if (buildOutput && (!path.isAbsolute(buildOutput) || path.resolve(buildOutput) !== buildOutput || buildOutput === path.parse(buildOutput).root)) throw new Error('隔离构建输出须为具体的绝对目录');
-const runtime = mode.protectedMode ? mode.stage : buildOutput ?? desktopRuntimeDirectory(root, codexPlatform, codexArch);
-if (mode.protectedMode) await requireFreshStage(mode);
+const runtime = mode.isolatedMode ? mode.stage : buildOutput ?? desktopRuntimeDirectory(root, codexPlatform, codexArch);
+if (mode.isolatedMode) await requireFreshStage(mode);
+const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, 'resources');
+const runtimeComponents = mode.lightMode ? { ...await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, sourceCommit: mode.sourceCommit, verifyOnly: true }), channel } : undefined;
 for (const key of Object.keys(codexManifest.targets)) {
   if (key === `${codexPlatform}-${codexArch}`) continue;
   let existing = false;
@@ -39,11 +42,11 @@ for (const key of Object.keys(codexManifest.targets)) {
   catch (error) { if (error.code !== "ENOENT") throw error; }
   if (existing) throw new Error(`候选目录含其他平台引擎 ${key}，请先移走该旧候选目录。`);
 }
-const codexSource = mode.protectedMode ? path.join(root, "vendor/codex", codexManifest.version, `${codexPlatform}-${codexArch}`) : await prepareCodexRuntime(codexPlatform, codexArch);
-if (mode.protectedMode) {
+const codexSource = mode.lightMode ? null : mode.protectedMode ? path.join(root, "vendor/codex", codexManifest.version, `${codexPlatform}-${codexArch}`) : await prepareCodexRuntime(codexPlatform, codexArch);
+if (mode.isolatedMode) {
   const target = codexManifest.targets[`${codexPlatform}-${codexArch}`];
   if (!target) throw new Error(`未固定内置引擎平台：${codexPlatform}-${codexArch}`);
-  await verifyCodexResources(codexSource, target);
+  if (!mode.lightMode) await verifyCodexResources(codexSource, target);
   // Vite 也只写本 run 的隔离输出，不覆盖 web/dist。
   const { build: buildWeb } = await import("vite");
   const version = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")).version;
@@ -59,7 +62,9 @@ await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preloa
 await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
-const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, "resources");
+if (mode.lightMode) {
+  await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, sourceCommit: mode.sourceCommit });
+} else {
 await prepareWindowsGitRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform });
 await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });
 await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRoot, "product-workspace"), {
@@ -119,22 +124,25 @@ if (codexPlatform === 'darwin' || codexPlatform === 'win32') {
   await resolveEchoRuntimeBundle(resourceRoot, codexPlatform, codexArch);
 }
 await prepareVideoRuntime({sourceRoot:root,resourceRoot,platform:codexPlatform,arch:codexArch});
-await copyRuntimeDirectory(mode.protectedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
+}
+await copyRuntimeDirectory(mode.isolatedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
 const workbuddyNotices=path.join(runtime,"resources/web/dist/licenses/workbuddy2api");
 await fs.mkdir(workbuddyNotices,{recursive:true});
 for(const name of ["LICENSE","source.json"])await fs.copyFile(path.join(root,"tools/workbuddy2api",name),path.join(workbuddyNotices,name));
 const codexDestination = path.join(resourceRoot, "vendor/codex", `${codexPlatform}-${codexArch}`);
+if (!mode.lightMode) {
 await copyRuntimeDirectory(codexSource, codexDestination);
 await verifyCodexResources(codexDestination, codexManifest.targets[`${codexPlatform}-${codexArch}`]);
 for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
   await fs.copyFile(path.join(root, "vendor/codex", file), path.join(resourceRoot, "vendor/codex", file));
 }
+}
 
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
-const commit = mode.protectedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+const commit = mode.isolatedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: channel === 'production' ? 'tuyan' : 'tuyan-candidate', productName: identity.name, version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
 const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 };
-await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, channel, codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
+await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, channel, ...(mode.isolatedMode ? { runId: mode.runId, sourceCommit: frozenSource.commit, sourceTrackedFiles: frozenSource.trackedFiles } : {}), ...(runtimeComponents ? { runtimeComponents, distributionMode: 'light' } : {}), codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
   const files = ownBundles.map((file) => path.join(runtime, file));

@@ -4,23 +4,23 @@
   "entries": [
     {
       "path": "config/AGENTS.md",
-      "sha256": "91184247329e68120bee9d9caebf33b1c5f12abe651a39c24a357a952bb86740",
-      "bytes": 36300,
+      "sha256": "0d029a6093c35531e4c8d86bc2c8e7a8287941cf2c3b70090905a696c5339b2b",
+      "bytes": 37253,
       "source": {
         "path": "Echo/config/AGENTS.md",
-        "sha256": "4b91d52dcfdb61ab8ad7fe922c85eea9af14487bf96f69a12efb7d0384bb31f2",
-        "bytes": 36666
+        "sha256": "fb0e3cca64f3708fb908865eda45d4063b0e9fd84918e2900d0e7ddfa6ae283a",
+        "bytes": 37619
       },
       "transformation": "portable-v1: replace author profile; map author home examples to explicitly selected sources"
     },
     {
       "path": "config/CLAUDE.md",
-      "sha256": "da99cadaa8655bc14f8a99c014ab207df4a840a01e17677642000d5db507ab0e",
-      "bytes": 35837,
+      "sha256": "d56a05009989c6352cc5ddd0a6cde6e70f64c3bdfc795bd80ef117e25d936221",
+      "bytes": 36544,
       "source": {
         "path": "Echo/config/CLAUDE.md",
-        "sha256": "39153c960d8e8eb8a4661917c9fd007cb522f5609fab4fa18473600c8dae7047",
-        "bytes": 36230
+        "sha256": "5a786102bca84d5a0387dc6d0335bd093572be48ef278d40d996e372b6ef6e76",
+        "bytes": 36937
       },
       "transformation": "portable-v1: replace author profile; map author home examples to explicitly selected sources"
     },
@@ -146,12 +146,12 @@
     },
     {
       "path": "rule-discovery/rule-sync-matrix.yml",
-      "sha256": "72af28b896f1d5bf85ab26a76bb9422003c2178925e981534f1fb3e540b3565b",
-      "bytes": 187218,
+      "sha256": "e8073e4e4a142f074dd1e3fde028d943b86d4563054c6b65021cacdf253f52b8",
+      "bytes": 187990,
       "source": {
         "path": "Echo/config/rule-sync-matrix.yml",
-        "sha256": "72af28b896f1d5bf85ab26a76bb9422003c2178925e981534f1fb3e540b3565b",
-        "bytes": 187218
+        "sha256": "e8073e4e4a142f074dd1e3fde028d943b86d4563054c6b65021cacdf253f52b8",
+        "bytes": 187990
       },
       "transformation": "verbatim authoritative read-only contract"
     },

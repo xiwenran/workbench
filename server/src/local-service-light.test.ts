@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startLocalService } from './local-service.js';
+import type { RuntimeComponentHost } from '../../packages/core/src/runtime-component-host.js';
+import type { RuntimeComponentId, RuntimeComponentSnapshot } from '../../packages/core/src/runtime-component-types.js';
+
+test('空轻量组件启动保留本地项目与知识登记，状态读取不下载，prepare 不重启服务', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'light-service-')));
+  const resourceRoot = path.join(root, 'resources');
+  const webRoot = path.join(root, 'web');
+  await fs.mkdir(webRoot); await fs.writeFile(path.join(webRoot, 'index.html'), '<h1>fixture</h1>');
+  const ensured: RuntimeComponentId[] = [], prepared: RuntimeComponentId[] = [];
+  const snapshot = (id: RuntimeComponentId): RuntimeComponentSnapshot => ({ id, label: id, supported: true, state: 'downloading', message: '准备中' });
+  const host: RuntimeComponentHost = {
+    mode: 'light', resourceRoot,
+    catalog: { schemaVersion: 1, release: 'fixture', target: 'darwin-arm64', sourceCommit: 'a'.repeat(40), baseFiles: {}, components: [] },
+    binding: (id, key) => path.join(resourceRoot, id, key),
+    status: async () => ({ mode: 'light', components: [] }),
+    prepare: async id => { prepared.push(id); return snapshot(id); },
+    ensure: async id => { ensured.push(id); throw new Error('fixture component absent'); },
+    prepareComputerUse: async () => { throw new Error('computer use must stay lazy'); }
+  };
+  const service = await startLocalService({ applicationRoot: root, webRoot, appDataDir: path.join(root, 'app'), projectsRoot: path.join(root, 'projects'), port: 0, managedCodex: { resourceRoot, codexHome: path.join(root, 'codex-home') }, runtimeComponents: host });
+  const headers = { 'x-tuyan-session': service.sessionToken, 'content-type': 'application/json' };
+  try {
+    assert.deepEqual(ensured, []);
+    for (const route of ['/runtime-components', '/knowledge/status', '/bootstrap', '/codex/runtime', '/codex/account/status']) {
+      const response = await fetch(service.origin + '/api' + route, { headers });
+      assert.equal(response.status, 200, route);
+      assert.match(response.headers.get('content-type') ?? '', /application\/json/, route);
+      await response.json();
+    }
+    const runtime = await (await fetch(service.origin + '/api/codex/runtime', { headers })).json();
+    assert.deepEqual(runtime, { managed: true, available: false });
+    const libraryRoot = path.join(root, 'library');
+    await fs.mkdir(path.join(libraryRoot, 'notes'), { recursive: true });
+    const registered = await fetch(service.origin + '/api/knowledge/register', { method: 'PUT', headers, body: JSON.stringify({ root: libraryRoot, allowedDirectories: ['notes'], enabled: true, readonly: true }) });
+    assert.equal(registered.status, 200);
+    const libraries = await (await fetch(service.origin + '/api/knowledge/libraries', { headers })).json();
+    assert.equal(libraries.libraries[0].root, libraryRoot);
+    assert.deepEqual(ensured, []);
+    assert.equal((await fetch(service.origin + '/api/runtime-components/codex/prepare', { method: 'POST', headers })).status, 202);
+    assert.deepEqual(prepared, ['codex']);
+    assert.equal((await fetch(service.origin + '/api/projects', { method: 'POST', headers, body: JSON.stringify({ name: '保留的项目' }) })).status, 201);
+    assert.equal((await fetch(service.origin + '/health')).status, 200);
+    assert.equal((await fetch(service.origin + '/api/runtime-components/not-an-id/prepare', { method: 'POST', headers })).status, 400);
+    assert.equal((await fetch(service.origin + '/api/runtime-components/video/prepare?url=https://other.invalid', { method: 'POST', headers })).status, 400);
+    assert.equal((await fetch(service.origin + '/api/runtime-components/video/prepare', { method: 'POST', headers, body: JSON.stringify({ url: 'https://other.invalid' }) })).status, 400);
+    assert.equal((await fetch(service.origin + '/api/runtime-components/codex/prepare', { method: 'POST' })).status, 401);
+    assert.deepEqual(ensured, []);
+    // 首次账号调用在当前请求准备资源；准备失败仍保留本地服务和项目。
+    const failed = await (await fetch(service.origin + '/api/codex/account/models', { headers })).json();
+    assert.ok(failed.error);
+    assert.ok(ensured.includes('codex'));
+    assert.equal((await fetch(service.origin + '/health')).status, 200);
+    const projects = await (await fetch(service.origin + '/api/bootstrap', { headers })).json() as { projects: { name: string }[] };
+    assert.ok(projects.projects.some(project => project.name === '保留的项目'));
+    const retained = await (await fetch(service.origin + '/api/knowledge/libraries', { headers })).json();
+    assert.equal(retained.libraries[0].root, libraryRoot);
+  } finally { await service.stop(); }
+});

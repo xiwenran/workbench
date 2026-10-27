@@ -10,7 +10,7 @@ export function unavailableAccountStatus(): CodexAccountStatus {
     rateLimits: [], imageGeneration: "unverified", error: "内置 Codex 引擎不可用，请检查应用资源" };
 }
 
-export function createCodexAccountRouter(service: CodexAccountService | undefined, options: LocalSessionOptions) {
+export function createCodexAccountRouter(service: CodexAccountService | undefined, options: LocalSessionOptions, statusReadOnly = false) {
   const app = new Hono();
   app.use("/codex/account/*", localSessionGuard(options));
   app.use("/codex/account/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
@@ -19,7 +19,7 @@ export function createCodexAccountRouter(service: CodexAccountService | undefine
   app.use("/codex/account/*", async (c, next) => {
     try { await next(); } catch { return c.json({ error: "账户操作失败，请重试" }, 502); }
   });
-  app.get("/codex/account/status", async (c) => c.json(service ? await service.refresh() : unavailableAccountStatus()));
+  app.get("/codex/account/status", async (c) => c.json(service ? statusReadOnly ? service.readStatus() : await service.refresh() : unavailableAccountStatus()));
   app.use("/codex/account/*", async (c, next) => {
     if (!service) return c.json({ error: "内置 Codex 引擎不可用", code: "CODEX_RUNTIME_UNAVAILABLE" }, 503);
     await next();

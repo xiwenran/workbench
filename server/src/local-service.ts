@@ -97,6 +97,10 @@ import { VideoWorkspaceService } from '../../packages/core/src/video-workspace.j
 import { createVideosRouter } from './routes/videos.js';
 
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
+import type { RuntimeComponentHost } from '../../packages/core/src/runtime-component-host.js';
+import { createRuntimeComponentsRouter } from './routes/runtime-components.js';
+import { verifyVideoRuntime } from '../../packages/core/src/video-runtime.js';
+
 export interface LocalServiceOptions {
   applicationRoot: string;
   webRoot: string;
@@ -105,6 +109,7 @@ export interface LocalServiceOptions {
   port?: number;
   sessionToken?: string;
   managedCodex?: { resourceRoot: string; codexHome: string };
+  runtimeComponents?: RuntimeComponentHost;
   providerVault?: ProviderKeyVault;
   workbuddyVault?: ProviderKeyVault;
   integrationVault?: IntegrationKeyVault;
@@ -132,17 +137,20 @@ export async function startLocalService(options: LocalServiceOptions) {
   let knowledgeIngest!: KnowledgeIngestService;
   let knowledgeIntake!: KnowledgeIntakeService;
   let runtimeAvailable = false;
+  const components = options.runtimeComponents;
+  if (components && (!options.managedCodex || options.managedCodex.resourceRoot !== components.resourceRoot)) throw new Error('轻量组件资源根与内置引擎不匹配');
+  let prepareAi = async (): Promise<void> => {};
   // 安装模式仅消费发行镜像；显式开发模式才沿用本机来源。
   const workflowResources = options.managedCodex ? new EchoWorkflowResources(path.join(options.managedCodex.resourceRoot, "echo/workflow-sources")) : undefined;
   const knowledgeInitializer = new KnowledgeInitializer(undefined, workflowResources);
   let bundledEcho: EchoRuntimeBundle | undefined;
   let bundledEchoError: string | undefined;
-  if (options.managedCodex) {
+  if (options.managedCodex && !components) {
     try { bundledEcho = await resolveEchoRuntimeBundle(options.managedCodex.resourceRoot); }
     catch (cause) { bundledEchoError = cause instanceof Error ? cause.message : 'Echo 随包运行资源不可用'; }
   }
   let windowsGit: Awaited<ReturnType<typeof resolveWindowsGitRuntime>> | undefined;
-  if (options.managedCodex && process.platform === 'win32') {
+  if (options.managedCodex && !components && process.platform === 'win32') {
     try {
       windowsGit = await resolveWindowsGitRuntime(options.managedCodex.resourceRoot);
       process.env.PATH = path.dirname(windowsGit.gitPath) + path.delimiter + (process.env.PATH ?? '');
@@ -152,28 +160,36 @@ export async function startLocalService(options: LocalServiceOptions) {
     appDataDir: options.appDataDir,
     adapterSourcePath: echoAdapterSourcePath(options.managedCodex.resourceRoot),
     sourceRoot: path.join(options.managedCodex.resourceRoot, "echo/hook-sources"),
-    pythonPath: bundledEcho?.pythonCandidates[0] ?? null,
-    bashPath: windowsGit?.bashPath ?? null,
+    pythonPath: components?.binding('echo-runtime', 'python') ?? bundledEcho?.pythonCandidates[0] ?? null,
+    bashPath: components && process.platform === 'win32' ? components.binding('windows-git', 'bash') : windowsGit?.bashPath ?? null,
     getClient: () => {
       if (!runtimeAvailable || !client) throw new Error("内置 Codex 引擎不可用");
       return client;
     }
   }) : undefined;
   // 安装版缺少资源时保持对应能力不可用，不能悄悄借用本机个人 Echo 或 Python。
-  const knowledgeSource = bundledEcho?.sourceRoot ?? (options.managedCodex ? path.join(options.appDataDir, 'unavailable-echo-runtime') : undefined);
-  const knowledgePython = bundledEcho?.pythonCandidates ?? (options.managedCodex ? [] : undefined);
-  const assertKnowledgeResources = async () => { if (options.managedCodex && !bundledEcho) throw new KnowledgeLibraryError('知识库运行资源不可用，请更新工作台', 'ECHO_RUNTIME_UNAVAILABLE', 500); };
-  const echoTaskRuleDiscovery = workflowResources ? new EchoTaskRuleDiscovery(workflowResources, bundledEcho?.pythonCandidates[0] ?? null, assertKnowledgeResources) : undefined;
-  const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir, bundledEcho?.pythonCandidates[0]);
-  const echoContentPipeline = options.managedCodex ? new EchoContentPipeline(path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), bundledEcho?.pythonCandidates[0] ?? null, knowledgeLibrary, assertKnowledgeResources, path.join(options.appDataDir, "knowledge-library.json")) : undefined;
+  const knowledgeSource = components?.binding('echo-runtime', 'source') ?? bundledEcho?.sourceRoot ?? (options.managedCodex ? path.join(options.appDataDir, 'unavailable-echo-runtime') : undefined);
+  const knowledgePython = components ? [components.binding('echo-runtime', 'python')] : bundledEcho?.pythonCandidates ?? (options.managedCodex ? [] : undefined);
+  const knowledgeInterpreter = knowledgePython?.[0] ?? null;
+  const assertKnowledgeResources = async () => {
+    if (components) {
+      await components.ensure('echo-runtime');
+      bundledEcho = await resolveEchoRuntimeBundle(components.resourceRoot);
+      if (bundledEcho.sourceRoot !== knowledgeSource || bundledEcho.pythonCandidates[0] !== knowledgeInterpreter) throw new KnowledgeLibraryError('知识库资源路径与版本不匹配', 'ECHO_RUNTIME_UNAVAILABLE', 500);
+    }
+    if (options.managedCodex && !bundledEcho) throw new KnowledgeLibraryError('知识库运行资源不可用，请更新工作台', 'ECHO_RUNTIME_UNAVAILABLE', 500);
+  };
+  const echoTaskRuleDiscovery = workflowResources ? new EchoTaskRuleDiscovery(workflowResources, knowledgeInterpreter, assertKnowledgeResources) : undefined;
+  const knowledgeLibrary = new KnowledgeLibrary(options.appDataDir, knowledgeInterpreter ?? undefined, components ? assertKnowledgeResources : undefined);
+  const echoContentPipeline = options.managedCodex ? new EchoContentPipeline(path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), knowledgeInterpreter, knowledgeLibrary, assertKnowledgeResources, path.join(options.appDataDir, "knowledge-library.json")) : undefined;
   const knowledgeReaderState = new KnowledgeReaderStore(knowledgeLibrary, options.appDataDir);
-  const knowledgeRelations = options.managedCodex && bundledEcho ? new KnowledgeRelationsService(knowledgeLibrary, knowledgeReaderState, options.appDataDir, path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), bundledEcho.pythonCandidates[0] ?? null, assertKnowledgeResources) : undefined;
-  const knowledgePageEditor = bundledEcho ? new KnowledgePageEditor(knowledgeLibrary, knowledgeReaderState, options.appDataDir, bundledEcho.pythonCandidates[0], assertKnowledgeResources) : undefined;
-  const knowledgeMaintenance = new EchoMaintenanceSource(options.appDataDir, undefined, { python: bundledEcho?.pythonCandidates[0] ?? null, assertRuntime: assertKnowledgeResources, runtimeSourceRoot: bundledEcho?.sourceRoot });
+  const knowledgeRelations = options.managedCodex && (bundledEcho || components) ? new KnowledgeRelationsService(knowledgeLibrary, knowledgeReaderState, options.appDataDir, path.join(options.managedCodex.resourceRoot, "echo/pipeline-sources"), knowledgeInterpreter, assertKnowledgeResources) : undefined;
+  const knowledgePageEditor = bundledEcho || components ? new KnowledgePageEditor(knowledgeLibrary, knowledgeReaderState, options.appDataDir, knowledgeInterpreter ?? undefined, assertKnowledgeResources) : undefined;
+  const knowledgeMaintenance = new EchoMaintenanceSource(options.appDataDir, undefined, { python: knowledgeInterpreter, assertRuntime: assertKnowledgeResources, runtimeSourceRoot: knowledgeSource });
   const echoRulePackages = new EchoRulePackageManager(options.appDataDir, undefined, workflowResources, () => knowledgeMaintenance.configuredRoot());
-  const skillOwnershipAuditor = new SkillOwnershipAuditor(() => knowledgeMaintenance.root(), bundledEcho?.pythonCandidates[0] ?? null, assertKnowledgeResources);
+  const skillOwnershipAuditor = new SkillOwnershipAuditor(() => knowledgeMaintenance.root(), knowledgeInterpreter, assertKnowledgeResources);
   const knowledgeComposite = knowledgePageEditor ? new KnowledgeCompositeSaveService(knowledgeLibrary, knowledgeReaderState, knowledgePageEditor, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), options.appDataDir) : undefined;
-  const knowledgeAttachments = knowledgePageEditor ? new KnowledgeAttachmentService(knowledgeLibrary, knowledgeReaderState, knowledgePageEditor, id => svc.getProject(id), bundledEcho!.pythonCandidates[0]!, options.appDataDir) : undefined;
+  const knowledgeAttachments = knowledgePageEditor ? new KnowledgeAttachmentService(knowledgeLibrary, knowledgeReaderState, knowledgePageEditor, id => svc.getProject(id), knowledgeInterpreter!, options.appDataDir) : undefined;
   const knowledgeCurrentReader = new KnowledgeCurrentReader(knowledgeLibrary, options.appDataDir, knowledgeSource, knowledgePython, assertKnowledgeResources, () => knowledgeMaintenance.root());
   const pipelineReview = new EchoPipelineReviewService(options.appDataDir, knowledgeLibrary, knowledgeReaderState, source => { if (!conversations) throw new Error("会话服务不可用"); return conversations.resolvePipelineReview(source); });
   const knowledgeSaver = new KnowledgeSaveService(knowledgeLibrary, (id) => svc.getProject(id), Date.now, new KnowledgeCurrentCapture(options.appDataDir, knowledgeSource, knowledgePython), assertKnowledgeResources, input => pipelineReview.assertSaveTarget(input.projectId, input.contentId, input.targetPath, input.operation));
@@ -183,18 +199,30 @@ export async function startLocalService(options: LocalServiceOptions) {
   const knowledgeProfile = new KnowledgeProfileService(knowledgeLibrary, options.appDataDir);
   const knowledgeWorkflowRules = new KnowledgeWorkflowRules(undefined, undefined, workflowResources);
   const larkConnection = new LarkConnectionService(options.appDataDir);
-  const larkDocuments = new LarkDocumentService(options.appDataDir, larkConnection, {python:bundledEcho?.pythonCandidates[0]??null});
+  const larkDocuments = new LarkDocumentService(options.appDataDir, larkConnection, {python:knowledgeInterpreter, ...(components ? { prepareRuntime: assertKnowledgeResources } : {})});
   if (options.managedCodex) {
     try {
       if (!path.isAbsolute(options.managedCodex.resourceRoot) || !path.isAbsolute(options.managedCodex.codexHome)) throw new Error("内置引擎目录无效");
-      const runtime = await resolveBundledCodexRuntime(options.managedCodex);
-      client = new CodexConversationClient(runtime);
+      const runtime = components ? undefined : await resolveBundledCodexRuntime(options.managedCodex);
+      const resolveRuntime = components ? async () => {
+        await components.ensure('codex');
+        await assertKnowledgeResources();
+        if (process.platform === 'win32') {
+          await components.ensure('windows-git');
+          windowsGit = await resolveWindowsGitRuntime(components.resourceRoot);
+          const directory = path.dirname(windowsGit.gitPath);
+          if (!(process.env.PATH ?? '').split(path.delimiter).includes(directory)) process.env.PATH = directory + path.delimiter + (process.env.PATH ?? '');
+        }
+        return resolveBundledCodexRuntime(options.managedCodex!);
+      } : undefined;
+      const beforeRequest = components ? async (method: string) => { if (!method.startsWith('config/')) await prepareAi(); } : undefined;
+      client = new CodexConversationClient(runtime, { resolveRuntime, beforeRequest });
       const deepseek = new CodexConversationClient(runtime,{deepseekCatalogPath:deepseekCatalogPath(options.appDataDir),
-        beforeConnect:async()=>{await client!.connect();await aiProviders!.prepare();},getDeepSeekKey:()=>options.providerVault?.read()??Promise.resolve(null)});
+        resolveRuntime, beforeRequest, beforeConnect:async()=>{await client!.connect();await aiProviders!.prepare();},getDeepSeekKey:()=>options.providerVault?.read()??Promise.resolve(null)});
       let workbuddyClient:CodexConversationClient;
       workbuddy = new WorkBuddyService({appDataDir:options.appDataDir,vault:options.workbuddyVault,
         busy:()=>Boolean(conversations?.hasActiveWork()||nativeWorkflow?.hasActiveWork()),restart:()=>workbuddyClient.restart()});
-      workbuddyClient = new CodexConversationClient(runtime,{getWorkBuddyRuntime:()=>workbuddy!.launch(),beforeConnect:()=>client!.connect()});
+      workbuddyClient = new CodexConversationClient(runtime,{resolveRuntime,beforeRequest,getWorkBuddyRuntime:()=>workbuddy!.launch(),beforeConnect:()=>client!.connect()});
       conversationClient = new ProviderConversationClient(client,deepseek,workbuddyClient,{identity:()=>workbuddy!.identity(),assertThread:id=>workbuddy!.assertThread(id),recordThread:(id,identity)=>workbuddy!.recordThread(id,identity)});
       account = new CodexAccountService(client, options.appDataDir, {
         getImageCapability: () => nativeWorkflow?.imageCapability ?? "unverified"
@@ -213,12 +241,14 @@ export async function startLocalService(options: LocalServiceOptions) {
     const cwd = path.join(options.appDataDir, "codex-workflows");
     await fs.mkdir(cwd, { recursive: true });
     nativeWorkflow = new CodexNativeWorkflow({ client: conversationClient!, cwd, generatedRoots: [cwd],
+      prepareRuntime: components ? () => prepareAi() : undefined,
       echoRules: echoRulePackages, echoHooks,
       onImageCapabilityChanged: () => account?.notifyImageCapabilityChanged(),
       onThreadStarted: async (link, started) => { await conversations.registerWorkflowThread(link, started); },
       onTurnStarted: (input, started) => conversations.registerWorkflowTurn(input, started),
       getProviderConfig: provider => aiProviders?.config(provider) ?? Promise.resolve({}),
       getExecutionConfig: async (kind) => {
+        if (components) await prepareAi();
         if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
         return aiProviders ? aiProviders.execution(undefined, kind === 'image' ? 'openai' : await aiProviders.defaultProvider()) : account.getExecutionConfig();
       } });
@@ -229,7 +259,14 @@ export async function startLocalService(options: LocalServiceOptions) {
   const claudeCliProvider = createClaudeCliProvider({ id: "claude-cli", label: "Claude", kind: "claude-cli" });
   const codexCliProvider = createCodexCliProvider({ id: "codex-cli", label: "Codex", kind: "codex-cli" });
 
-  const rongjing = await resolveRongjingWorkerOptions(options.managedCodex?.resourceRoot, path.join(options.appDataDir, "rongjing"));
+  const rongjing = components ? {
+    executable: components.binding('rongjing', 'executable'), dataRoot: path.join(options.appDataDir, 'rongjing'),
+    beforeRun: async () => {
+      await components.ensure('rongjing');
+      const verified = await resolveRongjingWorkerOptions(components.resourceRoot, path.join(options.appDataDir, 'rongjing'));
+      if (!verified?.executable || verified.executable !== components.binding('rongjing', 'executable')) throw new Error('融景运行资源不可用');
+    }
+  } : await resolveRongjingWorkerOptions(options.managedCodex?.resourceRoot, path.join(options.appDataDir, "rongjing"));
   const svc = new WorkbenchService({
     ...(process.env.TUYAN_ZHIFA_PREPARATION_MODULE ? { zhifaPreparationModulePath: process.env.TUYAN_ZHIFA_PREPARATION_MODULE } : {}),
     ...(rongjing ? { rongjing } : {}),
@@ -341,11 +378,28 @@ export async function startLocalService(options: LocalServiceOptions) {
     getDefaultProvider: () => aiProviders?.defaultProvider() ?? Promise.resolve('openai'),
     providerConfig: provider => aiProviders?.config(provider) ?? Promise.resolve({}),
     getExecutionConfig: async (override, provider = 'openai') => {
+      if (components) await prepareAi();
       if (!account) throw Object.assign(new Error("内置 Codex 引擎不可用"), { code: "CODEX_RUNTIME_UNAVAILABLE" });
       return aiProviders ? aiProviders.execution(override, provider) : account.getExecutionConfig(override);
     }
   } : { auxWorkerInput: (threadId, turnId, text) => auxWorkers.recordUserInput(threadId, turnId, text), echoRulePackages, knowledgeLibrary, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, larkDocuments });
-  if (options.managedCodex && runtimeAvailable) {
+  if (components) {
+    let preparation: Promise<void> | undefined;
+    let preparedNonce: string | undefined;
+    prepareAi = async () => {
+      await client!.connect();
+      if (preparedNonce && preparedNonce === client!.connectionNonce) return;
+      if (!preparation) preparation = (async () => {
+        await assertKnowledgeResources();
+        await Promise.all([echoRulePackages.ensureDefault(), echoHooks!.ensureDefault()]);
+        await echoHooks!.prepareProviderAdapter();
+        await components.prepareComputerUse();
+        preparedNonce = client!.connectionNonce;
+      })().finally(() => { preparation = undefined; });
+      await preparation;
+    };
+  }
+  if (options.managedCodex && runtimeAvailable && !components) {
     const defaults = await Promise.allSettled([echoRulePackages.ensureDefault(), echoHooks!.ensureDefault()]);
     for (const result of defaults) if (result.status === "rejected") console.error("工作台默认任务规则准备失败：", result.reason instanceof Error ? result.reason.message : String(result.reason));
     try { await echoHooks!.prepareProviderAdapter(); }
@@ -389,6 +443,10 @@ export async function startLocalService(options: LocalServiceOptions) {
   const videoResources = options.managedCodex?.resourceRoot ?? options.applicationRoot;
   const videoSessions = nativeWorkflow?.createVideoModelSessions({ stateDir: path.join(options.appDataDir, 'video-model-sessions') });
   const videos = new VideoWorkspaceService({
+    ensureRuntime: components ? async () => {
+      await components.ensure('video');
+      if (!await verifyVideoRuntime(components.resourceRoot)) throw new Error('视频运行资源清单缺失');
+    } : undefined,
     getProject: id => svc.getProject(id),
     sessions: videoSessions,
     recoverModel: videoSessions?.recover.bind(videoSessions),
@@ -427,7 +485,29 @@ export async function startLocalService(options: LocalServiceOptions) {
     if (!accepting) return c.json({ error: "本地服务正在关闭" }, 503);
     await next();
   });
-  api.get("/codex/runtime", localSessionGuard(authorization), (c) => c.json({ managed: !!options.managedCodex, available: runtimeAvailable }));
+  api.route('/', createRuntimeComponentsRouter(components, authorization));
+  if (components) {
+    // 元数据和组件状态读取不触发下载；业务执行仍在本次请求内继续。
+    api.use('/knowledge/*', async (c, next) => {
+      const suffix = c.req.path.slice('/api/knowledge/'.length);
+      const metadata = /^(status|libraries(?:\/.*)?|register|remove|usage-rules|sort-preference|radar\/status|(?:intake|ingest)\/(?:list|run))$/.test(suffix);
+      if (!metadata) await assertKnowledgeResources();
+      await next();
+    });
+    api.use('/echo/*', async (c, next) => {
+      if (c.req.method !== 'GET') await prepareAi();
+      await next();
+    });
+    api.use('/conversations/*', async (c, next) => {
+      if (c.req.method === 'POST' && /\/(?:start|turns|resume|fork|mode)$/.test(c.req.path)) await prepareAi();
+      await next();
+    });
+    api.use('/conversations', async (c, next) => {
+      if (c.req.method === 'POST') await prepareAi();
+      await next();
+    });
+  }
+  api.get("/codex/runtime", localSessionGuard(authorization), (c) => c.json({ managed: !!options.managedCodex, available: components ? !!client?.runtime : runtimeAvailable }));
   if (options.managedCodex) {
     api.use("/conversations/*", localSessionGuard(authorization));
     api.use("/conversations", localSessionGuard(authorization));
@@ -449,7 +529,8 @@ export async function startLocalService(options: LocalServiceOptions) {
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,
     projectIds: async () => (await svc.listProjects()).map(project => project.id),
-    storagePython: options.managedCodex ? bundledEcho?.pythonCandidates[0] ?? null : undefined,
+    storagePython: options.managedCodex ? knowledgeInterpreter : undefined,
+    ...(components ? { prepareStorage: assertKnowledgeResources, canRunScheduled: () => !!bundledEcho } : {}),
     yixiaoer: new YixiaoerFeedbackClient({ credentials: () => credentials.zhifaYixiaoer() })
   });
   api.route("/", createOperationsFeedbackRouter(operationsFeedback, authorization));
@@ -462,13 +543,13 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   // 监听后会回填真实端口，路由保留同一授权对象；服务依赖独立注入。
   api.route("/", createConversationsRouter(conversations, svc, authorization, auxWorkers));
-  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { available: !!bundledEcho, version: bundledEcho?.version ?? null, capabilities: bundledEcho?.capabilities ?? [], ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
-  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, knowledgeInitializer, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { available: !!bundledEcho, reason: bundledEchoError } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance, knowledgeAttachments, pipelineReview, knowledgeRelations, knowledgeRadar));
+  api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { get available() { return !!bundledEcho; }, get version() { return bundledEcho?.version ?? null; }, get capabilities() { return bundledEcho?.capabilities ?? []; }, ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
+  api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, knowledgeInitializer, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { get available() { return !!bundledEcho; }, get reason() { return bundledEchoError; } } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance, knowledgeAttachments, pipelineReview, knowledgeRelations, knowledgeRadar));
   api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));
   api.route("/", createGitHubRouter(githubRepositories, authorization, projectBackups));
   api.route("/", createLarkRouter(larkConnection, authorization, larkDocuments));
   api.route("/", createWechatRouter(wechat, authorization));
-  if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization));
+  if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization, !!components));
   api.route('/', createAiProvidersRouter(aiProviders, authorization));
 
   app.route("/api", api);

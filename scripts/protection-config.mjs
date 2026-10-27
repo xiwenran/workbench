@@ -26,23 +26,29 @@ export const protectedFuses = Object.freeze({
 });
 export function desktopBuildMode(root, argv = process.argv.slice(2)) {
   const protectedMode = argv.includes("--protected");
+  const lightMode = argv.includes("--light");
+  const isolatedMode = protectedMode || lightMode;
+  const componentCatalog = argv.find(value => value.startsWith('--component-catalog='))?.slice(20);
   const positionals = argv.filter((value) => !value.startsWith("--"));
   const platform = positionals[0] ?? process.platform;
   const arch = positionals[1] ?? (platform === "win32" ? "x64" : process.arch);
+  if (lightMode && platform === 'darwin' && !protectedMode) throw new Error('macOS 轻量构建必须同时启用 --protected，以签名 ASAR 固定组件摘要');
   const sourceRoot = argv.find((value) => value.startsWith("--source-root="))?.slice(14);
   const sourceCommit = argv.find((value) => value.startsWith("--source-commit="))?.slice(16);
   const runId = argv.find((value) => value.startsWith("--run-id="))?.slice(9);
   const rongjingWorkerRoot = argv.find((value) => value.startsWith("--rongjing-worker-root="))?.slice(23);
   const echoRuntimeRoot = argv.find((value) => value.startsWith("--echo-runtime-root="))?.slice(20);
-  if (argv.some((value) => value.startsWith("--") && value !== "--protected" && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root=", "--echo-runtime-root="].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
-  if (!protectedMode && (runId || sourceRoot || sourceCommit)) throw new Error("--run-id 仅用于隔离保护构建");
-  if (protectedMode && (!runId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(runId))) throw new Error("保护构建须提供唯一 --run-id=<字母数字或连字符>");
+  if (argv.some((value) => value.startsWith("--") && !['--protected', '--light'].includes(value) && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root=", "--echo-runtime-root=", '--component-catalog='].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
+  if (!isolatedMode && (runId || sourceRoot || sourceCommit)) throw new Error("--run-id 仅用于隔离保护构建或轻量构建");
+  if (isolatedMode && (!runId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(runId))) throw new Error("隔离构建须提供唯一 --run-id=<字母数字或连字符>");
+  if (lightMode && (!componentCatalog || !path.isAbsolute(componentCatalog) || path.resolve(componentCatalog) !== componentCatalog)) throw new Error('轻量构建须提供 --component-catalog 规范绝对路径');
+  if (!lightMode && componentCatalog) throw new Error('组件目录仅用于轻量构建');
   if (rongjingWorkerRoot && (!path.isAbsolute(rongjingWorkerRoot) || path.resolve(rongjingWorkerRoot) !== rongjingWorkerRoot)) throw new Error("融景冻结资源须提供规范绝对路径");
   if (echoRuntimeRoot && (!path.isAbsolute(echoRuntimeRoot) || path.resolve(echoRuntimeRoot) !== echoRuntimeRoot)) throw new Error('Echo 冻结资源须提供规范绝对路径');
-  const directory = protectedMode ? path.join(root, ".tmp/protection", runId) : null;
+  const directory = isolatedMode ? path.join(root, ".tmp/protection", runId) : null;
   if (sourceRoot && (!path.isAbsolute(sourceRoot) || sourceRoot !== path.join(directory, "work/source"))) throw new Error("冻结源码入口必须位于本 run 的 work/source");
   if (sourceCommit && !/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error("冻结源码须提供完整 commit");
-  return { protectedMode, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot, echoRuntimeRoot,
+  return { protectedMode, lightMode, isolatedMode, componentCatalog, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot, echoRuntimeRoot,
     stage: directory && path.join(directory, "stage"),
     work: directory && path.join(directory, "work"),
     output: directory && path.join(directory, "dist"),

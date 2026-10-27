@@ -13,7 +13,6 @@ import { CodexAccountPanel } from "../CodexAccountPanel.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { validPreference } from "../../lib/codex-account-api.js";
 import { APP_VERSION } from "../../lib/app-version.js";
-import { EchoRulePanel } from "../EchoRulePanel.js";
 import { KnowledgeSettings } from "../KnowledgeSettings.js";
 import { ConversationDataSettings } from "../ConversationDataSettings.js";
 import { GitHubRepositoryPanel } from "../GitHubRepositoryPanel.js";
@@ -30,11 +29,10 @@ import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "echo" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products" | "research";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products" | "research";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
-  { id: "echo", name: "任务规则", desc: "创作规则与操作检查" },
   { id: "knowledge", name: "知识库", desc: "连接飞书或本地知识库" },
   { id: "data", name: "会话与数据", desc: "独立保存与主动导入" },
   { id: "connections", name: "外部连接", desc: "GitHub 与飞书账号连接" },
@@ -56,6 +54,7 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 }
 
 export function SettingsModule(props: {
+  preparationRequest?: string;
   onSkillConfigurationChanged?: () => void;
   initialIntegration?: "rongjing" | "zhifa" | "products";
   onImportedConversation?: (threadId: string, cwd: string) => void;
@@ -107,7 +106,7 @@ export function SettingsModule(props: {
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
-  const [navSection, setNavSection] = useState<SettingsNavSection>(props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
+  const [navSection, setNavSection] = useState<SettingsNavSection>(props.preparationRequest ? "workspace" : props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
   const [skillTab, setSkillTab] = useState<"skills" | "plugins">("skills");
   const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
   const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
@@ -125,6 +124,7 @@ export function SettingsModule(props: {
     return () => { active = false; };
   }, [navSection]);
   const prevActiveSection = useRef(props.activeSection);
+  useEffect(() => { if (props.preparationRequest) setNavSection("workspace"); }, [props.preparationRequest]);
   useEffect(() => {
     if (props.activeSection !== prevActiveSection.current) {
       prevActiveSection.current = props.activeSection;
@@ -228,8 +228,6 @@ export function SettingsModule(props: {
             <RongjingSettings onOpenSkills={() => setNavSection("skills")} />
           ) : navSection === "zhifa" ? (
             <ZhifaSettings projectId={props.selectedProjectId || null} onOpenSkills={() => setNavSection("skills")} />
-          ) : navSection === "echo" ? (
-            <EchoRulePanel />
           ) : navSection === "wechat" ? (
             <WechatSettings />
           ) : navSection === "knowledge" ? (

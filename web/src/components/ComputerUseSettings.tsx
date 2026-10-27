@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { ComputerUseStatus } from "@core/computer-use-types.js";
 import { getNativeBridge } from "../lib/native-bridge.js";
 import { SettingsActions, SettingsCard, SettingsFold, SettingsStatus } from "./SettingsKit.js";
+import { useRuntimeComponentsContext } from "./RuntimeComponents.js";
 
 export function ComputerUseSettings() {
+  const runtimeComponents = useRuntimeComponentsContext();
+  const component = runtimeComponents?.snapshot?.mode === "light" ? runtimeComponents.snapshot.components.find((item) => item.id === "computer-use") : undefined;
   const native = getNativeBridge();
   const supported = Boolean(native?.computerUseStatus && native.setComputerUseEnabled);
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
@@ -46,7 +49,7 @@ export function ComputerUseSettings() {
 
   const text = !supported ? "仅桌面版可用"
     : !status ? busy ? "正在读取状态…" : "状态待确认"
-    : !status.available ? "本安装包不含电脑操作组件"
+    : !status.available ? component ? component.state === "ready" ? "组件已准备，电脑操作连接状态待确认" : "电脑操作组件尚未准备，可在下方功能组件中准备" : "本安装包不含电脑操作组件"
     : status.state === "ready" ? "已接入，会话可按需调用"
     : status.state === "permission_required" ? "需要系统权限后才能操作应用"
     : status.state === "error" ? "电脑操作暂时不可用，请刷新状态后重试"

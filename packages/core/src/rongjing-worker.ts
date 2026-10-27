@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export interface RongjingTemplate { key: string; name: string; category?: string }
-export type RongjingWorkerOptions = { dataRoot: string; timeoutMs?: number } & (
+export type RongjingWorkerOptions = { dataRoot: string; timeoutMs?: number; beforeRun?: () => Promise<void> } & (
   { executable: string; python?: never; worker?: never } | { python: string; worker: string; executable?: never }
 );
 /** 安装版只从应用资源取冻结程序；开发版必须显式提供运行路径。 */
@@ -52,6 +52,7 @@ export class RongjingWorker {
   constructor(private options: RongjingWorkerOptions) {}
   get dataRoot() { return this.options.dataRoot; }
   async run(command: "list-templates" | "create-template" | "update-template" | "inspect-image" | "process" | "workspace", args: string[], signal?: AbortSignal, request?: {payload?: unknown; secrets?: unknown; onProgress?: (done:number,total:number)=>void}): Promise<any> {
+    await this.options.beforeRun?.();
     const { dataRoot } = this.options;
     const executable = this.options.executable ?? this.options.python;
     const prefix = this.options.executable ? [] : [this.options.worker!];

@@ -207,6 +207,14 @@ export class EchoRulePackageManager {
       try { await fs.stat(this.#settings); } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") exists = false; else throw cause; }
       if (!exists) return await this.#prepareSource("codex-rules", true);
       const state = await this.#state();
+      // 新发行版升级默认随包规则；旧会话仍按原 sha 读取不可变快照。
+      if (state.enabled && state.snapshotSha256 && this.resources) {
+        const previous = await this.readPackage(state.snapshotSha256);
+        const source = await this.#source();
+        if (source.bundled && previous.sourcePath === BUNDLED_SOURCE && sha(await this.#readSourceBytes(source)) !== previous.sha256) {
+          return await this.#prepareSource('codex-rules', true);
+        }
+      }
       // 同一不可变快照扩为完整 Codex 规则；已关闭配置和旧会话绑定不变。
       if (state.enabled && state.snapshotSha256 && state.ruleScope !== "codex-rules") {
         await this.readPackage(state.snapshotSha256);

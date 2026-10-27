@@ -56,7 +56,7 @@ export class CodexRpcError extends Error {
 }
 
 export class CodexConversationClient extends EventEmitter {
-  constructor(readonly runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; getWorkBuddyRuntime?:()=>Promise<{id:string;baseUrl:string;apiKey:string;catalogPath:string}> } = {}) { super(); }
+  constructor(public runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; resolveRuntime?:()=>Promise<CodexRuntimeDescription>; beforeRequest?:(method:string)=>Promise<void>; getWorkBuddyRuntime?:()=>Promise<{id:string;baseUrl:string;apiKey:string;catalogPath:string}> } = {}) { super(); }
   get connectionNonce(): string | undefined { return this.#connectionNonce; }
   #child?: ChildProcessWithoutNullStreams;
   #connecting?: Promise<void>;
@@ -78,6 +78,11 @@ export class CodexConversationClient extends EventEmitter {
 
   async #open(): Promise<void> {
     await this.launchOptions.beforeConnect?.();
+    if (this.launchOptions.resolveRuntime) {
+      const runtime = await this.launchOptions.resolveRuntime();
+      if (!runtime) throw new Error('内置 Codex 运行资源不可用');
+      this.runtime = runtime;
+    }
     const childEnv = { ...process.env };
     delete childEnv["TUYAN_SESSION_TOKEN"];
     const deepseekApiKey = await this.launchOptions.getDeepSeekKey?.();
@@ -164,6 +169,7 @@ export class CodexConversationClient extends EventEmitter {
 
   async request<T>(method: string, params: object | null = {}, timeoutMs = 120_000): Promise<T> {
     await this.connect();
+    await this.launchOptions.beforeRequest?.(method);
     return this.#requestRaw<T>(method, params, timeoutMs);
   }
 

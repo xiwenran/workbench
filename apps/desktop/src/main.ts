@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage, systemPreferences } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage, systemPreferences, net } from "electron";
 import { DesktopComputerUse } from './computer-use.js';
 import type { ComputerUseMcpConnection } from '../../../packages/core/src/computer-use-types.js';
 import { storageError } from '../../../packages/core/src/provider-storage-error.js';
@@ -18,6 +18,8 @@ import type { CollaborationConfirmInput, CollaborationPreview, CollaborationConf
 import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
 import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
 import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-publisher-install.js";
+import { loadDesktopComponents, dispatchRuntimeComponentRequest, prepareOptionalComputerUse } from './runtime-components.js';
+import type { RuntimeComponentManager } from '../../../packages/core/src/runtime-component-manager.js';
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 // 仅本工作台进程及其驱动关闭上游匿名统计，不改用户机器上的全局偏好。
@@ -33,6 +35,7 @@ let quitting = false;
 let startupTimer: NodeJS.Timeout | undefined;
 let microphoneAllowedUntil = 0;
 let computerUse: DesktopComputerUse | undefined;
+let runtimeComponents: RuntimeComponentManager | undefined;
 let computerUseReset: Promise<void> = Promise.resolve();
 let computerUseReady: Promise<void> = Promise.resolve();
 const computerUseRequests = new Map<string, { resolve(): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
@@ -73,9 +76,10 @@ async function prepareProtectionCheck(appPath: string, resourcesPath: string, ar
   return checkRoot;
 }
 const protectedPackage = app.isPackaged && app.getAppPath().endsWith(".asar");
+const buildInfo = app.isPackaged ? JSON.parse(await fs.readFile(path.join(app.getAppPath(), 'build-info.json'), 'utf8')) : undefined;
 const checkRoot = await prepareProtectionCheck(app.getAppPath(), process.resourcesPath, process.argv.find((value) => value.startsWith("--protection-check-root=")), protectedPackage);
 const desktopProfile = await prepareDesktopProfile({ isPackaged: app.isPackaged,
-  buildInfo: app.isPackaged ? JSON.parse(await fs.readFile(path.join(app.getAppPath(), 'build-info.json'), 'utf8')) : undefined,
+  buildInfo,
   home: os.homedir(), systemAppData: app.getPath('appData'), documents: app.getPath('documents'),
   platform: process.platform, protectionCheckRoot: checkRoot });
 applyDesktopProfile(app, desktopProfile);
@@ -210,9 +214,13 @@ ipcMain.handle("tuyan:request-microphone", async (event) => {
 ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender(event); shell.showItemInFolder(absoluteFilePath(filePath)); });
 
 async function start(): Promise<void> {
-  const resourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
+  const bundledResourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = desktopProfile.appData;
+  runtimeComponents = await loadDesktopComponents({ buildInfo, bundledResourceRoot, appDataDir: appData, fetch: (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
+    onChange: snapshot => { if (origin && window && !window.isDestroyed()) window.webContents.send('tuyan:runtime-components-changed', snapshot); }
+  });
+  const resourceRoot = runtimeComponents?.resourceRoot ?? bundledResourceRoot;
   computerUse = new DesktopComputerUse({ resourceRoot, bundleId: desktopProfile.appId, platform: process.platform, arch: process.arch,
     permissions: () => ({ accessibility: process.platform !== "darwin" || systemPreferences.isTrustedAccessibilityClient(false),
       screenRecording: process.platform !== "darwin" || systemPreferences.getMediaAccessStatus("screen") === "granted" }),
@@ -228,6 +236,7 @@ async function start(): Promise<void> {
   });
   ipcMain.handle("tuyan:computer-use-enabled", async (event, enabled: unknown, ...extra: unknown[]) => {
     assertSender(event); if (typeof enabled !== "boolean" || extra.length) throw new Error("电脑操作开关无效");
+    if (enabled && runtimeComponents) await runtimeComponents.ensure('computer-use');
     const state = await computerUse!.setEnabled(enabled);
     if (state.state !== "error") computerUseReady = Promise.resolve();
     return state;
@@ -299,6 +308,10 @@ async function start(): Promise<void> {
     CONTENT_WORKBENCH_PROJECTS_ROOT: desktopProfile.projectsRoot,
     CONTENT_WORKBENCH_WORKSPACE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_WEB_ROOT: webRoot,
+    ...(runtimeComponents ? {
+      CONTENT_WORKBENCH_COMPONENT_CATALOG: path.join(bundledResourceRoot, 'runtime-components/catalog.json'),
+      CONTENT_WORKBENCH_COMPONENT_CATALOG_SHA256: buildInfo.runtimeComponents.catalogSha256
+    } : {}),
   } });
   service.stdout?.on("data", (chunk) => console.log(String(chunk).trimEnd()));
   service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));
@@ -309,6 +322,18 @@ async function start(): Promise<void> {
       return;
     }
     if (quitting) return;
+    if (value?.type === 'runtime-component-request') {
+      const child = service;
+      void dispatchRuntimeComponentRequest(runtimeComponents, value, () => prepareOptionalComputerUse({
+        ensure: () => runtimeComponents!.ensure('computer-use'), prepare: () => computerUse!.prepare(),
+        revoke: () => configureComputerUse(null), report: () => console.error('电脑操作尚未就绪，普通 AI 可继续使用；请在设置中查看组件与权限状态。')
+      })).then(result => {
+        if (child && child === service && !serviceExited) child.postMessage({ type: 'runtime-component-result', id: value.id, value: result });
+      }, () => {
+        if (child && child === service && !serviceExited) child.postMessage({ type: 'runtime-component-result', id: value.id, error: true });
+      });
+      return;
+    }
     if (value?.type === "integration-runtime-credentials" && typeof value.id === "string" && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
       const action = Promise.resolve().then(() => {
@@ -342,8 +367,8 @@ async function start(): Promise<void> {
       const ready = readyMessage(value);
       origin = ready.origin; nonce = ready.sessionToken;
       // 每次启动清除上一轮的连接；运行中的旧会话不能恢复电脑控制能力。
-      computerUseReset = configureComputerUse(null);
-      computerUseReady = computerUseReset.then(async () => { await computerUse!.prepare(); });
+      computerUseReset = runtimeComponents ? Promise.resolve() : configureComputerUse(null);
+      computerUseReady = runtimeComponents ? Promise.resolve() : computerUseReset.then(async () => { await computerUse!.prepare(); });
       void computerUseReady.catch(error => console.error("电脑操作默认准备失败：", error.message));
       clearTimeout(startupTimer);
       const readyOrigin = origin;

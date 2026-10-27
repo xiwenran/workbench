@@ -22,6 +22,8 @@ test("clean install loads full default rules, all workflows and intake contracts
   const manager = new EchoRulePackageManager(path.join(f.temp, "app"), f.home, f.resources);
   const status = await manager.ensureDefault(); assert.equal(status.enabled, true); assert.equal(status.scope, "codex-rules");
   const instruction = await manager.instructionsForNew(); assert.ok(instruction?.developerInstructions.includes("# 二、Codex 端机制层"));
+  assert.ok(instruction?.developerInstructions.includes('模型与档位不改变主会话职责'));
+  assert.ok(!instruction?.developerInstructions.includes('Astra 负责实质业务规划与设计'));
   assert.ok(!instruction?.developerInstructions.includes("我是西里"));
   assert.equal((await manager.checkSynchronization()).consistent, true);
   const rules = new KnowledgeWorkflowRules(undefined, f.home, f.resources);
@@ -40,6 +42,23 @@ test("clean install loads full default rules, all workflows and intake contracts
   assert.equal(result.createdFiles.length, 3); assert.ok((await fs.readFile(path.join(result.target, "_templates/通用记录.md"), "utf8")).includes("title:"));
   await assert.rejects(fs.stat(path.join(f.home, "Echo")), { code: "ENOENT" });
   await assert.rejects(fs.stat(path.join(f.home, ".codex")), { code: "ENOENT" });
+});
+test('new bundled release updates defaults while old conversation bindings retain their rules', async () => {
+  const f = await fixture(); const appData = path.join(f.temp, 'app');
+  const manager = new EchoRulePackageManager(appData, f.home, f.resources);
+  const current = await manager.ensureDefault();
+  const pack = JSON.parse(await fs.readFile(path.join(appData, 'echo-rule-packages', `${current.snapshot!.sha256}.json`), 'utf8'));
+  pack.content += '\nprevious bundled release\n';
+  pack.sha256 = hash(Buffer.from(pack.content)); pack.bytes = Buffer.byteLength(pack.content);
+  pack.sections.desktopMechanism.endByte = pack.bytes;
+  await fs.writeFile(path.join(appData, 'echo-rule-packages', `${pack.sha256}.json`), JSON.stringify(pack));
+  await fs.writeFile(path.join(appData, 'echo-rule-settings.json'), JSON.stringify({ enabled: true, ruleScope: 'codex-rules', snapshotSha256: pack.sha256 }));
+  const oldBinding = (await manager.instructionsForNew())!.binding;
+  assert.ok((await manager.instructionsForBinding(oldBinding)).developerInstructions.includes('previous bundled release'));
+  const updated = await manager.ensureDefault();
+  assert.equal(updated.snapshot!.sha256, current.snapshot!.sha256);
+  assert.ok(!(await manager.instructionsForNew())!.developerInstructions.includes('previous bundled release'));
+  assert.ok((await manager.instructionsForBinding(oldBinding)).developerInstructions.includes('previous bundled release'));
 });
 test("missing or modified release resources fail explicitly and never fall back to home sources", async () => {
   const f = await fixture();

@@ -1,5 +1,6 @@
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
+  onRuntimeComponentsChanged?(listener: (snapshot: import("@core/runtime-component-types.js").RuntimeComponentsSnapshot) => void): () => void;
   computerUseStatus?(): Promise<import("@core/computer-use-types.js").ComputerUseStatus>;
   setComputerUseEnabled?(enabled: boolean): Promise<import("@core/computer-use-types.js").ComputerUseStatus>;
   openComputerUsePermissions?(kind: "accessibility" | "screen"): Promise<void>;

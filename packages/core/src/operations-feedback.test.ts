@@ -10,6 +10,18 @@ const input = (text: string, observedAt = '2026-10-23T12:00:00+08:00') => ({
   fileName: '反馈.csv', format: 'csv' as const, text, observedAt, basis: 'lifetime' as const,
   mapping: { postId: '作品编号', title: '标题', likes: '点赞', saves: '收藏' }
 });
+test('后台等待组件而不下载，实际反馈读取先准备且失败不写记录', async () => {
+  const { projectPath } = await setup();
+  let prepares = 0, listed = 0;
+  const service = new OperationsFeedbackService({ projectPath, projectIds: async () => { listed++; return ['owned']; }, canRunScheduled: () => false,
+    prepareStorage: async () => { prepares++; throw new Error('fixture runtime absent'); } });
+  try {
+    assert.deepEqual(await service.runDue(), { state: 'waiting-runtime' });
+    assert.equal(prepares, 0); assert.equal(listed, 0);
+    await assert.rejects(service.view('owned'), /fixture runtime absent/);
+    assert.equal(prepares, 1);
+  } finally { service.dispose(); }
+});
 test('反馈存储接受受信任的显式解释器并可重开回读', { skip: process.platform === 'win32' }, async () => {
   const { projectPath } = await setup();
   const python = '/usr/bin/python3';

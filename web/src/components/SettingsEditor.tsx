@@ -5,6 +5,7 @@ import type { SettingsSection } from "../lib/helpers.js";
 import { defaultImageProviderLabel, defaultProviderLabel, imageKindLabel, providerKindLabel } from "../lib/helpers.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { SettingsCard, SettingsFold, SettingsRow, SettingsStatus } from "./SettingsKit.js";
+import { RuntimeComponentsCard, useRuntimeComponentsContext } from "./RuntimeComponents.js";
 import {
   IMAGE_MODEL_OPTIONS_GENERIC,
   IMAGE_MODEL_OPTIONS_VOLCANO,
@@ -57,6 +58,7 @@ export function SettingsEditor(props: {
   onRemoveProvider: (index: number) => void;
   onRemoveImageProvider: (index: number) => void;
 }) {
+  const runtimeComponents = useRuntimeComponentsContext();
   return (
     <div className="settings-editor-inner">
       {props.activeSection === "workspace" ? (
@@ -72,9 +74,10 @@ export function SettingsEditor(props: {
               </div>
             </SettingsRow>
           </SettingsCard>
+          <RuntimeComponentsCard />
           <SettingsCard title="需要处理的问题">
             {!props.bootstrap ? <SettingsStatus tone="warn">准备情况尚未读取，请重新打开工作台。</SettingsStatus> : <>
-              {!props.bootstrap.environment.tools.node.installed && <p className="sc__alert" role="alert">运行组件尚未准备，请重新安装工作台。</p>}
+              {!props.bootstrap.environment.tools.node.installed && runtimeComponents?.snapshot?.mode !== "light" && <p className="sc__alert" role="alert">运行组件尚未准备，请重新安装工作台。</p>}
               {!props.bootstrap.environment.tools.chrome.installed && <p className="sc__alert" role="alert">网页读取需要浏览器，请安装 Chrome 后重新打开工作台。</p>}
               {props.bootstrap.environment.tools.node.installed && props.bootstrap.environment.tools.chrome.installed && <><SettingsStatus tone="ok">没有需要处理的问题</SettingsStatus><SettingsFold summary="查看准备状态"><p className="sc__hint">当前运行组件与浏览器已准备。</p></SettingsFold></>}
             </>}
