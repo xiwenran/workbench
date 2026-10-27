@@ -81,6 +81,34 @@ test("知发原账号范围在不同项目直接沿用，调度器仍拒绝范�
   } finally { await f.service.dispose(); }
 });
 
+test("迁入的空账号缓存补齐平台分组，保留已有映射和缓存", async () => {
+  const f = await fixture();
+  try {
+    for (const [id, cache] of [["p1", {}], ["p2", { douyin: { "dy-old": { aliases: ["旧账号"] } } }]] as const) {
+      const dir = path.join(f.root, id, ".zhifa/runtime");
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "account-mappings.json"), JSON.stringify({ accountMapping: { xiaohongshu: { "账号甲": "xhs-old" } }, yixiaoerAccountCache: cache }));
+      await f.service.accounts(id);
+      const runtimeConfig = f.state.configurations.at(-1)!;
+      const accountCache = runtimeConfig.yixiaoerAccountCache as Record<string, Record<string, unknown>>;
+      assert.deepEqual(accountCache.xiaohongshu, {});
+      assert.deepEqual(accountCache.douyin, "douyin" in cache ? cache.douyin : {});
+      assert.deepEqual(runtimeConfig.accountMapping, { xiaohongshu: { "账号甲": "xhs-old" } });
+      const runtime = runtimeModule.createZhifaRuntime({ root: dir, publishFactsRoot: path.join(f.root, "publish-facts"), config: runtimeConfig,
+        axiosAdapter: async (request: { url: string }) => {
+          assert.equal(request.url, "/v2/platform/accounts");
+          return { data: { data: { data: [{ id: "xhs-old", platformName: "小红书", platformAccountName: "账号甲" }], totalSize: 1 } }, status: 200, statusText: "OK", headers: {}, config: request };
+        } });
+      try {
+        await runtime.getScheduler().syncAccountMappingsForRecords([{ recordId: "fixture-row", xiaohongshuStatus: "待发布", xiaohongshuAccount: "账号甲" }]);
+        const persisted = JSON.parse(await fs.readFile(path.join(dir, "account-mappings.json"), "utf8"));
+        assert.ok(persisted.yixiaoerAccountCache.xiaohongshu["xhs-old"]);
+        assert.deepEqual(persisted.yixiaoerAccountCache.douyin, "douyin" in cache ? cache.douyin : {});
+      } finally { runtime.dispose(); }
+    }
+  } finally { await f.service.dispose(); }
+});
+
 test("迁入账号配置损坏时明确停止，不自动放开全部账号", async () => {
   const f = await fixture();
   try {

@@ -133,6 +133,15 @@ export class ZhifaIntegrationService {
   }
   async #createRuntime(dir: string, config: ZhifaRuntimeConfig) {
     const saved = await json<JsonObject>(path.join(dir, "account-mappings.json"), {});
+    const cache = saved.yixiaoerAccountCache ?? {};
+    if (typeof cache !== "object" || Array.isArray(cache)) fail("知发账号缓存格式无效，请检查迁入数据");
+    const accountCache = { ...cache } as JsonObject;
+    for (const selected of platforms) {
+      const entries = accountCache[selected];
+      if (entries !== undefined && (!entries || typeof entries !== "object" || Array.isArray(entries))) fail("知发账号缓存平台分组无效，请检查迁入数据");
+      accountCache[selected] = entries ?? {};
+    }
+    saved.yixiaoerAccountCache = accountCache;
     const runtimeOptions = { root: dir, publishFactsRoot: await this.#factsRoot(), config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, aiWriting: config.writing, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic }, generateWriting: this.options.generateWriting };
     let factory = this.options.runtimeFactory;
     if (!factory) {
