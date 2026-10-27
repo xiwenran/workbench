@@ -18562,7 +18562,7 @@ var require_publisher = __commonJS({
         data: Array.isArray(result?.data) ? result.data : (() => {
           throw new Error("\u8681\u5C0F\u4E8C\u4EFB\u52A1\u5217\u8868\u7ED3\u6784\u65E0\u6548");
         })(),
-        totalSize: result?.totalSize || 0,
+        totalSize: result?.totalSize ?? null,
         page: result?.page || params.page || 1,
         size: result?.size || params.size || 20
       };
@@ -18737,13 +18737,29 @@ var require_publisher = __commonJS({
     }
     async function getAllPublishTasks(yixiaoerConfig) {
       const tasks = [];
-      for (let page = 1; page <= 100; page++) {
+      const seenIds = new Set();
+      let expectedTotal = null;
+      for (let page = 1; ; page++) {
         const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 50 });
-        if (!Array.isArray(result.data)) throw new Error("\u8681\u5C0F\u4E8C\u4EFB\u52A1\u5206\u9875\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548");
+        if (!Array.isArray(result.data)) throw new Error("蚁小二任务分页返回格式无效");
+        if (result.totalSize !== null && result.totalSize !== undefined) {
+          const total = Number(result.totalSize);
+          if (!Number.isSafeInteger(total) || total < 0 || expectedTotal !== null && total !== expectedTotal) throw new Error("蚁小二任务总数无效或查询期间发生变化，本轮不提交");
+          expectedTotal = total;
+        }
+        for (const item of result.data) {
+          const id = String(item.id || item.taskSetId || "");
+          if (!id || seenIds.has(id)) throw new Error("蚁小二任务分页重复或编号缺失，未能完整读取，本轮不提交");
+          seenIds.add(id);
+        }
         tasks.push(...result.data);
-        if (result.data.length < 50) return tasks;
+        if (expectedTotal !== null && tasks.length > expectedTotal) throw new Error("蚁小二任务数量超过返回总数，本轮不提交");
+        if (result.data.length < 50) {
+          if (expectedTotal !== null && tasks.length !== expectedTotal) throw new Error("蚁小二任务分页提前结束，未能完整读取，本轮不提交");
+          return tasks;
+        }
+        if (expectedTotal !== null && tasks.length === expectedTotal) return tasks;
       }
-      throw new Error("\u8681\u5C0F\u4E8C\u4EFB\u52A1\u5206\u9875\u672A\u80FD\u5B8C\u6574\u8BFB\u53D6\uFF0C\u7981\u6B62\u8BA4\u5B9A\u67E5\u65E0\u4EFB\u52A1");
     }
     async function getTaskSetStatus(taskSetId) {
       if (!taskSetId) throw new Error("\u7F3A\u5C11\u672C\u8F6E\u7ED3\u6784\u5316\u4EFB\u52A1ID");

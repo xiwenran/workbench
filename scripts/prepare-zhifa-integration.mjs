@@ -8,6 +8,48 @@ import { build } from 'esbuild';
 
 export const sourceFiles = ['feishu.js','publisher.js','scheduler.js','import-preparation.js','scheduler-allocator.js','schedule-constraints.json','publish-attempts.js','publish-guard.js','async-utils.js','account-mapping.js','platform-reservations.js','ai-writer.js'];
 const hash = value => createHash('sha256').update(value).digest('hex');
+export function patchZhifaTaskPagination(code) {
+  const before = `      const tasks = [];
+      for (let page = 1; page <= 100; page++) {
+        const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 50 });
+        if (!Array.isArray(result.data)) throw new Error("\\u8681\\u5C0F\\u4E8C\\u4EFB\\u52A1\\u5206\\u9875\\u8FD4\\u56DE\\u683C\\u5F0F\\u65E0\\u6548");
+        tasks.push(...result.data);
+        if (result.data.length < 50) return tasks;
+      }
+      throw new Error("\\u8681\\u5C0F\\u4E8C\\u4EFB\\u52A1\\u5206\\u9875\\u672A\\u80FD\\u5B8C\\u6574\\u8BFB\\u53D6\\uFF0C\\u7981\\u6B62\\u8BA4\\u5B9A\\u67E5\\u65E0\\u4EFB\\u52A1");`;
+  const after = `      const tasks = [];
+      const seenIds = new Set();
+      let expectedTotal = null;
+      for (let page = 1; ; page++) {
+        const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 50 });
+        if (!Array.isArray(result.data)) throw new Error("蚁小二任务分页返回格式无效");
+        if (result.totalSize !== null && result.totalSize !== undefined) {
+          const total = Number(result.totalSize);
+          if (!Number.isSafeInteger(total) || total < 0 || expectedTotal !== null && total !== expectedTotal) throw new Error("蚁小二任务总数无效或查询期间发生变化，本轮不提交");
+          expectedTotal = total;
+        }
+        for (const item of result.data) {
+          const id = String(item.id || item.taskSetId || "");
+          if (!id || seenIds.has(id)) throw new Error("蚁小二任务分页重复或编号缺失，未能完整读取，本轮不提交");
+          seenIds.add(id);
+        }
+        tasks.push(...result.data);
+        if (expectedTotal !== null && tasks.length > expectedTotal) throw new Error("蚁小二任务数量超过返回总数，本轮不提交");
+        if (result.data.length < 50) {
+          if (expectedTotal !== null && tasks.length !== expectedTotal) throw new Error("蚁小二任务分页提前结束，未能完整读取，本轮不提交");
+          return tasks;
+        }
+        if (expectedTotal !== null && tasks.length === expectedTotal) return tasks;
+      }`;
+  if (code.split(before).length !== 2) throw new Error('知发任务分页修复的冻结输入不匹配');
+  const marker = '    async function getPublishRecordsApi(config, params = {}) {';
+  const start = code.indexOf(marker);
+  const end = code.indexOf('    async function getUploadUrlApi', start);
+  const metadata = code.slice(start, end);
+  if (start < 0 || end < 0 || !metadata.includes('totalSize: result?.totalSize || 0')) throw new Error('知发任务总数字段的冻结输入不匹配');
+  code = code.slice(0, start) + metadata.replace('totalSize: result?.totalSize || 0', 'totalSize: result?.totalSize ?? null') + code.slice(end);
+  return code.replace(before, after);
+}
 export async function prepareZhifaIntegration(sourceRoot, outputRoot) {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const sources = {};
@@ -40,7 +82,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot) {
     dependencyVersions[name] = pkg.version;
   }
   // 所有模块初始化都位于工厂内部，每项目独享provider登录与账本状态。
-  let code = result.outputFiles[0].text;
+  let code = patchZhifaTaskPagination(result.outputFiles[0].text);
   code = code.replaceAll(sourceRoot.replaceAll('\\','/'), 'zhifa-frozen-source').replaceAll(projectRoot.replaceAll('\\','/'), 'tuyan-integration');
   const output = `import { createRequire } from 'node:module';\nfunction createModule() {\nconst require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;\n${code}\nreturn module.exports;\n}\nexport function createZhifaRuntime(options) { return createModule().createRuntime(options); }\nexport function createZhifaPureHelpers() { return createModule().createPureHelpers(); }\nconst pureHelpers = createZhifaPureHelpers();\nexport const orderAttachmentsForDownload = pureHelpers.orderAttachmentsForDownload;\nexport const validateImportSchedule = pureHelpers.validateImportSchedule;\nexport const constraints = pureHelpers.constraints;\n`;
   await fs.mkdir(outputRoot, { recursive: true });
