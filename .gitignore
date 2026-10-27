@@ -12,6 +12,7 @@ coverage
 apps/desktop/src/renderer/lib/build-info.json
 web/dist
 .tmp/
+.publishing/
 vendor/codex/darwin-arm64/
 vendor/codex/win32-x64/
 vendor/codex/[0-9]*/

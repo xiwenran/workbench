@@ -19,12 +19,15 @@ export interface PublishingTask {
 }
 export interface PublishingPreview {
   accountId: string; title: string; content: string; imageCount: number; targetId: string; imageKeys: string[];
+  media?: { key: string; size: number; width: number; height: number; format: string }[];
 }
-export interface PublishingSubmissionReceipt {
-  postId: string; requestId: string; source: 'observed-create-response';
-}
+export type PublishingSubmissionReceipt =
+  { postId: string; requestId: string; source: 'observed-create-response' }
+  | { taskId: string; source: 'yixiaoer-create-response' };
 export type PublicationEvidence =
   | { status: 'published'; postId: string; url: string; accountId: string; title: string; content: string; imageCount: number; imageHashes: string[]; source: 'public-note' }
+  | { status: 'published'; taskId: string; accountId: string; source: 'yixiaoer-task'; providerStatus: 'allsuccessful' }
+  | { status: 'pending'; taskId: string; source: 'yixiaoer-task' }
   | { status: 'unknown' | 'failed'; reason: string };
 export interface PublishingAdapter {
   prepare(task: PublishingTask): Promise<PublishingPreview>;
@@ -50,7 +53,7 @@ export function validatePublishingTask(input: unknown): PublishingTask {
   if (Object.keys(value).some(key => !fields.includes(key))) throw new Error('发布任务包含未知字段，首版仅支持立即发布图文');
   taskId(value.taskId);
   if (value.schemaVersion !== 1) throw new Error('不支持该发布任务版本');
-  if (value.platform !== 'xiaohongshu' || value.channel !== 'bitbrowser') throw new Error('该平台或发布渠道尚未接入');
+  if (value.platform !== 'xiaohongshu' || !['bitbrowser', 'yixiaoer'].includes(value.channel as string)) throw new Error('该平台或发布渠道尚未接入');
   for (const key of ['profileId', 'accountId']) {
     if (typeof value[key] !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value[key] as string)) throw new Error('请提供明确的浏览器环境编号和小红书账号编号');
   }
@@ -99,7 +102,7 @@ function checkPreview(task: PublishingTask, preview: PublishingPreview, imageHas
   if (preview.accountId !== task.accountId || preview.title !== task.title || normal(preview.content) !== normal(task.content) || preview.imageCount !== task.images.length || !preview.targetId
     || !Array.isArray(preview.imageKeys) || preview.imageKeys.length !== task.images.length || preview.imageKeys.some(key => !/^[a-f0-9]{64}$/.test(key))
     || JSON.stringify(preview.imageKeys) !== JSON.stringify(imageHashes)
-    || (baseline && (preview.targetId !== baseline.targetId || JSON.stringify(preview.imageKeys) !== JSON.stringify(baseline.imageKeys)))) throw new Error('浏览器预览与任务的账号、内容或图片顺序不一致，已停止');
+    || (baseline && (preview.targetId !== baseline.targetId || JSON.stringify(preview.imageKeys) !== JSON.stringify(baseline.imageKeys) || JSON.stringify(preview.media) !== JSON.stringify(baseline.media)))) throw new Error('浏览器预览与任务的账号、内容或图片顺序不一致，已停止');
 }
 
 /** 业务核心供 Codex 命令行与后续工作台服务共用，浏览器细节通过 adapter 注入。 */
@@ -196,25 +199,50 @@ export class BrowserPublishingService {
       return this.verifyAndSave(record);
     });
   }
+  /** 仅在从未进入提交的原尝试上，人工解除暂停并确认原摘要后重新填写。 */
+  async retryPreparation(id: string, confirmedDigest: string) {
+    return this.withRecord(id, async record => {
+      const attempt = await this.owner(record);
+      if (!['preparing', 'failed', 'prepared'].includes(attempt.stage) || !['preparing', 'failed', 'prepared'].includes(record.status) || record.submissionReceipt) throw new Error('该任务已进入提交或结果未明，不能重新上传');
+      if (confirmedDigest !== record.digest) throw new Error('重新准备的确认摘要不符');
+      await this.ledger.assertAvailable(record.task.platform, record.task.accountId);
+      this.requireReview(record.task);
+      if (JSON.stringify((await inspectImages(record.task)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('原任务素材已变化，请保留原记录并建立新任务');
+      await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'preparing');
+      record.status = 'preparing'; delete record.preview; await this.save(record);
+      try {
+        const preview = await this.adapter.prepare(record.task); checkPreview(record.task, preview, record.imageHashes);
+        record.preview = preview; record.status = 'prepared'; await this.save(record);
+        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'prepared'); return record;
+      } catch (error) {
+        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'failed', error instanceof PublishingSafetyStop ? error.message : '重新准备失败，需人工检查原任务'); throw error;
+      }
+    });
+  }
   private async verifyAndSave(record: PublishingRecord) {
     let evidence: PublicationEvidence;
     try {
       const receipt = record.submissionReceipt;
-      evidence = receipt?.source === 'observed-create-response' && /^[a-f0-9]{24}$/.test(receipt.postId) && receipt.requestId
+      evidence = (record.task.channel === 'bitbrowser' && receipt?.source === 'observed-create-response' && /^[a-f0-9]{24}$/.test(receipt.postId) && receipt.requestId)
+        || (record.task.channel === 'yixiaoer' && receipt?.source === 'yixiaoer-create-response' && /^[A-Za-z0-9_-]{1,128}$/.test(receipt.taskId))
         ? await this.adapter.verify(record.task, record.preview!, receipt)
         : { status: 'unknown', reason: '未持久保存本次创建响应的作品编号，保留未知结果，请人工核验，勿重复发布' };
     }
     catch (error) { evidence = { status: 'unknown', reason: error instanceof PublishingSafetyStop ? error.message : '本次无法核验结果，请稍后只执行核验' }; }
-    if (evidence.status === 'published') {
+    if (evidence.status === 'pending') {
+      if (record.task.channel !== 'yixiaoer' || record.submissionReceipt?.source !== 'yixiaoer-create-response' || evidence.taskId !== record.submissionReceipt.taskId) evidence = { status: 'unknown', reason: '蚁小二等待中任务的创建回执不符' };
+    } else if (evidence.status === 'published' && evidence.source === 'yixiaoer-task') {
+      if (record.task.channel !== 'yixiaoer' || record.submissionReceipt?.source !== 'yixiaoer-create-response' || evidence.taskId !== record.submissionReceipt.taskId || evidence.accountId !== record.task.accountId || evidence.providerStatus !== 'allsuccessful') evidence = { status: 'unknown', reason: '蚁小二任务归属或最终状态不符' };
+    } else if (evidence.status === 'published') {
       let url: URL | undefined;
       try { url = new URL(evidence.url); } catch { /* 无效链接不能作为发布证据。 */ }
       const normal = (text: string) => text.replace(/\r\n/g, '\n').trim();
-      if (evidence.postId !== record.submissionReceipt?.postId || JSON.stringify(evidence.imageHashes) !== JSON.stringify(record.imageHashes)
+      if (record.task.channel !== 'bitbrowser' || record.submissionReceipt?.source !== 'observed-create-response' || evidence.postId !== record.submissionReceipt.postId || JSON.stringify(evidence.imageHashes) !== JSON.stringify(record.imageHashes)
         || evidence.accountId !== record.task.accountId || !/^[a-f0-9]{24}$/.test(evidence.postId) || url?.protocol !== 'https:' || url.hostname !== 'www.xiaohongshu.com' || url.pathname !== `/explore/${evidence.postId}` || url.search || url.hash
         || evidence.source !== 'public-note' || evidence.title !== record.task.title || typeof evidence.content !== 'string' || normal(evidence.content) !== normal(record.task.content) || evidence.imageCount !== record.task.images.length) evidence = { status: 'unknown', reason: '作品详情证据缺失，或账号、标题、正文、图片数量不符' };
     }
-    record.status = evidence.status; record.evidence = evidence;
-    await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, evidence.status, evidence.status === 'published' ? undefined : evidence.reason);
+    record.status = evidence.status === 'pending' ? 'submitting' : evidence.status; record.evidence = evidence;
+    await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, record.status, evidence.status === 'published' || evidence.status === 'pending' ? undefined : evidence.reason);
     await this.save(record); return record;
   }
   async verify(id: string) {

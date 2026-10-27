@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { PublishingWorkspaceService } from '../../../packages/core/src/publishing-workspace.js';
+import { PublishingLedger } from '../../../packages/core/src/publishing-ledger.js';
+import { createPublishingWorkspaceRouter } from './publishing-workspace.js';
+
+test('真实路由通过同一核心完成绑定、准备、授权和一次提交；跨来源、旧摘要及任意文件预览拒绝', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'publishing-router-')), project = path.join(root, 'project'); await mkdir(project);
+  const image = path.join(project, 'image.png'), bytes = Buffer.from('89504e470d0a1a0a', 'hex'); await writeFile(image, bytes);
+  const hash = createHash('sha256').update(bytes).digest('hex'); let submits = 0;
+  const service = new PublishingWorkspaceService({ projectRoot: async id => { if (id !== 'p1') throw new Error('项目不存在'); return project; }, ledger: new PublishingLedger(path.join(root, 'ledger')), adapter: () => ({ account: async () => ({ id: 'authorA', name: 'A' }), close() {}, prepare: async task => ({ accountId: task.accountId, title: task.title, content: task.content, imageCount: 1, imageKeys: [hash], targetId: 'tab' }), inspect: async (_task, preview) => preview, submit: async () => { submits++; }, verify: async () => ({ status: 'unknown', reason: '离线测试' }) }) });
+  const app = createPublishingWorkspaceRouter(service, { port: 48991, sessionToken: 'test-session' });
+  const base = 'http://localhost:48991/publishing/projects/p1';
+  const request = (suffix = '', body?: unknown, extra: Record<string, string> = {}) => app.request(base + suffix, { method: body === undefined ? 'GET' : 'POST', headers: { host: 'localhost:48991', 'x-tuyan-session': 'test-session', 'Content-Type': 'application/json', ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  assert.equal((await app.request(base, { headers: { host: 'localhost:48991' } })).status, 401);
+  assert.equal((await request('', undefined, { origin: 'https://attacker.example' })).status, 403);
+  let response = await request('/bindings', { revision: 0, name: '账号A', accountId: 'authorA', channel: 'bitbrowser', connectionId: 'windowA' }); assert.equal(response.status, 200);
+  let view = await response.json() as any; const bindingId = view.bindings[0].id;
+  view = await (await request(`/bindings/${bindingId}/verify`, { revision: view.revision })).json();
+  view = await (await request('/tasks', { revision: view.revision, bindingId, title: '标题', content: '正文', images: [image], scheduledAt: new Date().toISOString(), review: { rightsConfirmed: true, factsConfirmed: true, platformRulesConfirmed: true, aiGenerated: false, commercial: false } })).json();
+  const task = view.tasks[0]; assert.equal(submits, 0);
+  response = await request(`/tasks/${task.id}/media/0`); assert.equal(response.status, 200); assert.equal(response.headers.get('content-type'), 'image/png'); assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  assert.equal((await request(`/tasks/${task.id}/media/-1`)).status, 400);
+  assert.equal((await request(`/tasks/${task.id}/run`, { revision: view.revision })).status, 400);
+  view = await (await request(`/tasks/${task.id}/prepare`, { revision: view.revision })).json();
+  assert.equal((await request(`/tasks/${task.id}/approve`, { revision: view.revision, digest: 'old' })).status, 400);
+  view = await (await request(`/tasks/${task.id}/approve`, { revision: view.revision, digest: task.digest })).json();
+  view = await (await request(`/tasks/${task.id}/run`, { revision: view.revision })).json();
+  assert.equal(view.tasks[0].status, 'unknown'); assert.equal(submits, 1);
+  assert.equal((await request(`/tasks/${task.id}/run`, { revision: view.revision })).status, 400); assert.equal(submits, 1);
+  await service.dispose();
+});
+
+test('比特连接密钥仅内存保存、响应和项目文件无明文，非法远端地址拒绝', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'publishing-connection-'));
+  const service = new PublishingWorkspaceService({ projectRoot: async () => root, ledger: new PublishingLedger(path.join(root, 'ledger')), adapter: () => { throw new Error('本测试不应连接'); } });
+  let view = await service.view('p1');
+  view = await service.setConnection('p1', view.revision, { address: 'http://127.0.0.1:54346', apiKey: 'session-private-key' });
+  assert.equal(JSON.stringify(view).includes('session-private-key'), false); assert.equal(view.connection.apiKeyConfigured, true);
+  const { readFile } = await import('node:fs/promises');
+  assert.equal((await readFile(path.join(root, '.publishing/workspace.json'), 'utf8')).includes('session-private-key'), false);
+  await assert.rejects(service.setConnection('p1', view.revision, { address: 'https://external.example', apiKey: null }), /本机/);
+  const reopened = new PublishingWorkspaceService({ projectRoot: async () => root, ledger: service.ledger, adapter: () => { throw new Error('unexpected'); } });
+  assert.equal((await reopened.view('p1')).connection.apiKeyConfigured, false);
+  await service.dispose(); await reopened.dispose();
+});

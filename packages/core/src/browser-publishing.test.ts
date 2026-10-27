@@ -83,7 +83,7 @@ test('账号不一致、未知渠道、额外参数及非法任务编号在浏�
   const service = new BrowserPublishingService(f.root, { ...f.adapter, prepare: async () => {
     prepared++; return { accountId: 'other-author', title: f.task.title, content: f.task.content, imageCount: 1, targetId: 'tab', imageKeys: ['0'.repeat(64)] };
   } }, f.ledger);
-  await assert.rejects(service.prepare({ ...f.task, channel: 'yixiaoer' }), /尚未接入/);
+  await assert.rejects(service.prepare({ ...f.task, channel: 'unknown' }), /尚未接入/);
   await assert.rejects(service.prepare({ ...f.task, taskId: '../escape' }), /任务编号/);
   await assert.rejects(service.prepare({ ...f.task, scheduleAt: 'tomorrow' } as PublishingTask), /未知字段/);
   assert.equal(prepared, 0);
@@ -381,7 +381,22 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   const adapter=new XiaohongshuPublishingAdapter({} as BitBrowserClient);
   (adapter as any).connect=async()=>({page:async()=>page});
   const receipt=await adapter.submit(f.task,await f.adapter.prepare(f.task));
-  assert.equal(receipt?.requestId,'create-1');
+  assert.equal(receipt?.source === 'observed-create-response' && receipt.requestId,'create-1');
   assert.deepEqual(methods,['Network.enable','Network.getResponseBody']);
   assert.equal(removed,true);
+});
+
+test('准备失败可经人工解除暂停后重填原任务；提交后的任务不能借此重发', async () => {
+  const f = await fixture(), original = f.adapter.prepare;
+  f.adapter.prepare = async () => { throw new Error('准备阶段断线'); };
+  await assert.rejects(f.service.prepare(f.task), /准备阶段/);
+  const record = await f.service.read(f.task.taskId);
+  await assert.rejects(f.service.retryPreparation(f.task.taskId, record.digest), /暂停/);
+  const state = await f.ledger.status(f.task.platform, f.task.accountId);
+  await f.ledger.acknowledge(f.task.platform, f.task.accountId, state.digest, '已确认原任务从未点击发布');
+  f.adapter.prepare = original;
+  assert.equal((await f.service.retryPreparation(f.task.taskId, record.digest)).status, 'prepared');
+  await f.service.submit(f.task.taskId, record.digest);
+  await assert.rejects(f.service.retryPreparation(f.task.taskId, record.digest), /已进入提交/);
+  assert.equal(f.clicks(), 1);
 });

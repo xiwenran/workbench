@@ -29,6 +29,7 @@ export interface ZhifaRuntime {
   dispose(): void;
 }
 export interface ZhifaIntegrationOptions {
+  publishingWorkspaceManaged?: boolean;
   backupSettings?: ZhifaBackupSettings;
   dataRoot: string;
   getProjectRoot(projectId: string): Promise<string>;
@@ -187,7 +188,7 @@ export class ZhifaIntegrationService {
     // 上游错误日志可能带HTTP配置；向浏览器只提供已去掉秘密值的消息。
     const secrets = [c.config.feishu.appSecret, c.config.feishu.appToken, c.config.yixiaoer.apiKey, c.config.writing.apiKey, ...Object.values(c.config.feishu.tables || {}).map(t => t.appToken)].filter((s): s is string => Boolean(s));
     const clean = (value: string) => secrets.reduce((s, key) => s.split(key).join("[已隐藏]"), value);
-    return { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, writing: Boolean(this.options.generateWriting || configured(c.config, "writing")), schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: configured(c.config, "feishu"), yixiaoer: configured(c.config, "yixiaoer"), writing: configured(c.config, "writing") }, scheduler: { ...status, recentLogs: status.recentLogs.map(log => ({ ...log, message: clean(log.message) })) }, imports: [...this.#jobs.values()].filter(job => job.projectId === projectId).map(({ projectId: _, ...job }) => structuredClone(job)) };
+    return { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: !this.options.publishingWorkspaceManaged, musicValidation: true, writing: Boolean(this.options.generateWriting || configured(c.config, "writing")), schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: configured(c.config, "feishu"), yixiaoer: configured(c.config, "yixiaoer"), writing: configured(c.config, "writing") }, scheduler: { ...status, recentLogs: status.recentLogs.map(log => ({ ...log, message: clean(log.message) })) }, imports: [...this.#jobs.values()].filter(job => job.projectId === projectId).map(({ projectId: _, ...job }) => structuredClone(job)) };
   }
   async registerSource(projectId: string, relativePath: string): Promise<ZhifaSource> {
     return this.#locked(projectId, async () => {
@@ -500,6 +501,7 @@ export class ZhifaIntegrationService {
   }
   async scheduler(projectId: string, action: "start" | "stop" | "publish", input: { platforms?: string[]; recordId?: string } = {}) {
     text(projectId, "项目编号", 200);
+    if (this.options.publishingWorkspaceManaged && action !== 'stop') fail('发布已统一到「发布管理」，请在统一任务中选择比特浏览器或蚁小二渠道');
     this.#releaseIdleLease();
     if (action === "stop") {
       const owned = this.#publishLease?.projectId === projectId ? this.#publishLease : null;

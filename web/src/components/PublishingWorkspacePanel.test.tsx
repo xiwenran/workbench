@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { parseHTML } from 'linkedom';
+import { PublishingWorkspacePanel } from './PublishingWorkspacePanel.js';
+import { publishingWorkspaceApi as api, type PublishingWorkspaceView } from '../lib/publishing-workspace-api.js';
+import { getWorkbenchApi } from '../lib/workbench-api.js';
+
+function sample(projectId: string, status: 'draft' | 'unknown' | 'prepared' | 'queued' = 'draft'): PublishingWorkspaceView {
+  return { version: 1, projectId, projectRoot: '/tmp/project', revision: 1, schedulerRunning: false, accountStates: [],
+    bindings: [{ id: 'b1', name: '测试账号', platform: 'xiaohongshu', channel: 'bitbrowser', accountId: 'real-id', connectionId: 'window-id', enabled: true }],
+    tasks: [{ id: 't1', bindingId: 'b1', digest: 'digest', scheduledAt: '2026-01-01T12:00:00+08:00', status, updatedAt: '2026-01-01T00:00:00Z', task: { schemaVersion: 1, taskId: 't1', platform: 'xiaohongshu', channel: 'bitbrowser', profileId: 'window-id', accountId: 'real-id', title: `${projectId}任务`, content: '待发布正文', images: ['/tmp/project/a.png'] } }] };
+}
+
+function setup() {
+  const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, top: 10, bottom: 40, right: 200, height: 30, width: 190, x: 10, y: 10, toJSON: () => ({}) });
+  Object.defineProperty(window, 'innerWidth', { value: 1280 });
+  Object.defineProperty(window, 'innerHeight', { value: 900 });
+  const root = createRoot(document.getElementById('root')!);
+  const button = (text: string) => { const match = [...document.querySelectorAll('button')].find(item => item.textContent === text); assert.ok(match, text); return match as HTMLButtonElement; };
+  return { root, button };
+}
+
+test('上传须经明确确认，打开和关闭弹窗均不上传', async () => {
+  const original = { ...api }, { root, button } = setup();
+  const calls: string[] = [];
+  api.read = async () => sample('p1');
+  api.mutate = async (_id, path) => { calls.push(path); return sample('p1'); };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    await act(async () => button('上传并准备').click());
+    assert.ok(document.querySelector('[role="dialog"]'));
+    assert.deepEqual(calls, []);
+    await act(async () => button('返回检查').click());
+    assert.deepEqual(calls, []);
+    await act(async () => button('上传并准备').click());
+    await act(async () => button('确认继续').click());
+    assert.deepEqual(calls, ['/tasks/t1/prepare']);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('结果未明任务仅提供核验，不提供上传、重发、执行或取消', async () => {
+  const original = { ...api }, { root } = setup();
+  api.read = async () => sample('p1', 'unknown');
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    const detail = document.querySelector('.publishing-workspace__detail')!;
+    const labels = [...detail.querySelectorAll('button')].map(item => item.textContent);
+    assert.deepEqual(labels, ['核验发布结果']);
+    assert.equal(detail.querySelector('form[aria-label="修改排期"]'), null);
+    assert.match(detail.textContent!, /不要重复发布/);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('修改已授权排期后采用服务端待确认状态，旧发布授权不沿用', async () => {
+  const original = { ...api }, { root, button } = setup();
+  const calls: Array<{ path: string; body: object }> = [];
+  api.read = async () => sample('p1', 'queued');
+  api.mutate = async (_project, path, body) => {
+    calls.push({ path, body });
+    const next = sample('p1', 'prepared');
+    next.revision = 2; next.tasks[0]!.scheduledAt = (body as { scheduledAt: string }).scheduledAt;
+    return next;
+  };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    assert.ok(button('立即执行'));
+    const form = document.querySelector('form[aria-label="修改排期"]')!;
+    (form.querySelector('input') as HTMLInputElement).value = '2026-01-02T18:30';
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(calls, [{ path: '/tasks/t1/reschedule', body: { revision: 1, scheduledAt: '2026-01-02T18:30:00+08:00' } }]);
+    const detail = document.querySelector('.publishing-workspace__detail')!;
+    assert.ok(button('确认内容与排期'));
+    assert.ok(![...detail.querySelectorAll('button')].some(item => item.textContent === '立即执行'));
+    await act(async () => detail.querySelector('img')!.dispatchEvent(new window.Event('load')));
+    await act(async () => button('确认内容与排期').click());
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /2026\/1\/2 18:30:00/);
+    assert.equal(calls.length, 1);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('AI 和商业性质必须分别主动选择，明确选否后向服务端提交 false', async () => {
+  const original = { ...api }, { root, button } = setup();
+  const reviews: unknown[] = [];
+  api.read = async () => sample('p1');
+  api.mutate = async (_project, _path, body) => { reviews.push((body as { review: unknown }).review); return sample('p1'); };
+  async function select(label: string, value: string) {
+    await act(async () => (document.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement).click());
+    await act(async () => (document.querySelector(`[role="option"][data-value="${value}"]`) as HTMLButtonElement).click());
+  }
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('新建任务').click());
+    await select('发布账号', 'b1');
+    for (const checkbox of document.querySelectorAll('input[type="checkbox"]')) await act(async () => { (checkbox as HTMLInputElement).checked = true; checkbox.dispatchEvent(new window.Event('click', { bubbles: true })); });
+    const form = document.querySelector('form')!;
+    assert.equal(button('保存发布任务').disabled, true);
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(reviews, []);
+    await select('包含 AI 生成内容', 'no');
+    assert.equal(button('保存发布任务').disabled, true);
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(reviews, []);
+    await select('包含商业推广', 'no');
+    assert.equal(button('保存发布任务').disabled, false);
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(reviews, [{ rightsConfirmed: true, factsConfirmed: true, platformRulesConfirmed: true, aiGenerated: false, commercial: false }]);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('全部图片成功加载才可授权，换任务或内容变化不沿用加载状态与旧确认', async () => {
+  const original = { ...api }, { root, button } = setup();
+  let state = sample('p1', 'prepared');
+  const second = structuredClone(state.tasks[0]!); second.id = 't2'; second.task.title = '第二任务';
+  state.tasks.push(second);
+  api.read = async () => state;
+  const mutations: string[] = [];
+  api.mutate = async (_project, path) => { mutations.push(path); return state; };
+  const choose = async (index: number) => act(async () => (document.querySelectorAll('.publishing-workspace__list button')[index] as HTMLButtonElement).click());
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await choose(0);
+    assert.equal(button('确认内容与排期').disabled, true);
+    await act(async () => button('确认内容与排期').click());
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    await act(async () => document.querySelector('img')!.dispatchEvent(new window.Event('load')));
+    assert.equal(button('确认内容与排期').disabled, false);
+    await choose(1);
+    assert.equal(button('确认内容与排期').disabled, true);
+    await act(async () => document.querySelector('img')!.dispatchEvent(new window.Event('load')));
+    await act(async () => button('确认内容与排期').click());
+    assert.equal(button('确认继续').disabled, false);
+    state = structuredClone(state); state.revision++; state.tasks[1]!.digest = 'changed-digest';
+    await act(async () => button('刷新').click());
+    assert.equal(button('确认继续').disabled, true);
+    assert.equal(button('确认内容与排期').disabled, true);
+    await act(async () => document.querySelector('img')!.dispatchEvent(new window.Event('load')));
+    assert.equal(button('确认内容与排期').disabled, false);
+    assert.equal(button('确认继续').disabled, true);
+    await act(async () => button('确认继续').click());
+    assert.deepEqual(mutations, []);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('切换项目清空旧视图，较晚返回的旧项目请求不会污染新项目', async () => {
+  const original = { ...api }, { root } = setup();
+  let resolveOld!: (value: PublishingWorkspaceView) => void;
+  api.read = id => id === 'old' ? new Promise(resolve => { resolveOld = resolve; }) : Promise.resolve(sample(id));
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="old" onOpenSettings={() => {}} />));
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="new" onOpenSettings={() => {}} />));
+    assert.match(document.body.textContent!, /new任务/);
+    await act(async () => resolveOld(sample('old')));
+    assert.match(document.body.textContent!, /new任务/);
+    assert.doesNotMatch(document.body.textContent!, /old任务/);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('读取已保存知发草稿只填入表单，封面前置，不自动上传或创建任务', async () => {
+  const original = { ...api }, workbench = getWorkbenchApi();
+  const originalDrafts = { list: workbench.listLocalDrafts, read: workbench.readLocalDraft };
+  const { root, button } = setup();
+  let mutations = 0;
+  const saved = { schemaVersion: 1 as const, id: 'd1', projectId: 'p1', artifactId: 'a1', createdAt: '', title: '已存草稿', body: '草稿正文', coverIndex: 1, images: [0, 1].map(index => ({ artifactId: 'a1', imageIndex: index, path: `/tmp/project/${index}.png`, name: `${index}.png` })) };
+  api.read = async () => sample('p1'); api.mutate = async () => { mutations++; return sample('p1'); };
+  workbench.listLocalDrafts = async () => [saved]; workbench.readLocalDraft = async () => saved;
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('新建任务').click());
+    await act(async () => button('读取已保存知发草稿').click());
+    await act(async () => (document.querySelector('[aria-label="已保存知发草稿"]') as HTMLButtonElement).click());
+    await act(async () => (document.querySelector('[data-value="d1"]') as HTMLButtonElement).click());
+    assert.match(document.querySelector('form')!.textContent!, /草稿正文/);
+    const paths = [...document.querySelectorAll('textarea')].map(item => item.value);
+    assert.ok(paths.includes('/tmp/project/1.png\n/tmp/project/0.png'));
+    assert.equal(mutations, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); workbench.listLocalDrafts = originalDrafts.list; workbench.readLocalDraft = originalDrafts.read; }
+});
+
+test('核对登录账号须经确认，连接保存只向本机提交且空密钥明确清除', async () => {
+  const original = { ...api }, { root, button } = setup();
+  const calls: Array<{ path: string; body: object }> = [];
+  api.read = async () => ({ ...sample('p1'), connection: { address: 'http://127.0.0.1:54346', apiKeyConfigured: true, sessionOnly: true } });
+  api.mutate = async (_project, path, body) => { calls.push({ path, body }); return sample('p1'); };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('账号管理').click());
+    const password = document.querySelector('input[type="password"]') as HTMLInputElement;
+    assert.ok(password); assert.equal(password.value, ''); assert.equal(password.getAttribute('autocomplete') ?? password.getAttribute('autoComplete'), 'off');
+    assert.match(document.body.textContent!, /重启后需要重新填写/);
+    await act(async () => (document.querySelector('form') as HTMLFormElement).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(calls, [{ path: '/connection', body: { revision: 1, address: 'http://127.0.0.1:54346', apiKey: null } }]);
+    await act(async () => button('核对登录账号').click());
+    assert.equal(calls.length, 1);
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /将打开比特窗口 window-id/);
+    await act(async () => button('返回检查').click());
+    assert.equal(calls.length, 1);
+    await act(async () => button('核对登录账号').click());
+    await act(async () => button('确认继续').click());
+    assert.equal(calls[1]?.path, '/bindings/b1/verify');
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});

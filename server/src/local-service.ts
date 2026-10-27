@@ -87,6 +87,11 @@ import { createRongjingRouter } from "./routes/rongjing.js";
 import { createIntegrationRuntimeCredentials, IntegrationSettingsService, validateIntegrationSettings, type IntegrationKeyVault } from "../../packages/core/src/integration-settings.js";
 import { SettingsStore } from "../../packages/core/src/settings-store.js";
 import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integration.js";
+import { PublishingWorkspaceService } from '../../packages/core/src/publishing-workspace.js';
+import { BitBrowserClient } from '../../packages/core/src/publishing-bitbrowser.js';
+import { XiaohongshuPublishingAdapter } from '../../packages/core/src/publishing-xiaohongshu.js';
+import { YixiaoerPublishingAdapter } from '../../packages/core/src/publishing-yixiaoer.js';
+import { createPublishingWorkspaceRouter } from './routes/publishing-workspace.js';
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
@@ -322,7 +327,14 @@ export async function startLocalService(options: LocalServiceOptions) {
       }
     })
   });
+  const publishingWorkspace = new PublishingWorkspaceService({
+    projectRoot: async id => (await svc.getProject(id)).path,
+    adapter: (binding, connection) => binding.channel === 'bitbrowser'
+      ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }))
+      : new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() })
+  });
   const zhifaIntegration = new ZhifaIntegrationService({
+    publishingWorkspaceManaged: true,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
     dataRoot: path.join(options.appDataDir, "zhifa"),
@@ -528,6 +540,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createProjectsRouter(svc, new ProjectInitializer({ getProject: id => svc.getProject(id), appDataDir: options.appDataDir })));
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
+  api.route('/', createPublishingWorkspaceRouter(publishingWorkspace, authorization));
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,
@@ -619,6 +632,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     operationsFeedback.dispose();
     research.dispose(); researchEnvironment.dispose();
     wechat.dispose();
+    await publishingWorkspace.dispose();
     await zhifaIntegration.dispose();
     await projectBackups.dispose();
     await githubRepositories.dispose();
@@ -659,6 +673,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     operationsFeedback.dispose();
         research.dispose(); researchEnvironment.dispose();
         wechat.dispose();
+        await publishingWorkspace.dispose();
         await zhifaIntegration.dispose();
         const closed = new Promise<void>((resolve, reject) => {
           server.close((error) => error ? reject(error) : resolve());

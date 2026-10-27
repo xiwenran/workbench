@@ -41,6 +41,7 @@ test("知发原三级工作区可达，素材预览调序封面保存，计划�
   const button = (text: string) => { const result = [...document.querySelectorAll("button")].find((entry) => entry.textContent === text); assert.ok(result, text); return result as HTMLButtonElement; };
   try {
     await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => undefined} />));
+    await act(async () => button('素材与历史记录').click());
     assert.match(document.querySelector(".zf-workspace-main")!.textContent!, /运行总览/);
     assert.equal(document.querySelector(".zf-module-bar"), null);
     assert.equal(document.querySelectorAll('.zf-primary-rail [aria-label="发布排期页面"] button').length, 3);

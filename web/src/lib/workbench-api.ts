@@ -183,8 +183,8 @@ export const workbenchApi = {
   saveLocalDraft(projectId: string, input: DraftInput) {
     return api<LocalDraft>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-drafts`, input);
   },
-  listLocalDrafts(projectId: string, artifactId: string) {
-    return api<LocalDraft[]>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-drafts?artifactId=${encodeURIComponent(artifactId)}`);
+  listLocalDrafts(projectId: string, artifactId?: string) {
+    return api<LocalDraft[]>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-drafts${artifactId ? `?artifactId=${encodeURIComponent(artifactId)}` : ''}`);
   },
   readLocalDraft(projectId: string, draftId: string) {
     return api<LocalDraft>("GET", `/api/projects/${encodeURIComponent(projectId)}/local-drafts/${encodeURIComponent(draftId)}`);

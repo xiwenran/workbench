@@ -9,6 +9,7 @@ import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchFileField } from "../WorkbenchFileField.js";
 import { useZhifaWorkspaceState, type ZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
+import { PublishingWorkspacePanel } from '../PublishingWorkspacePanel.js';
 
 type Tab = "overview" | "publish" | "import";
 const pageCopy: Record<Tab, { label: string; icon: string; title: string; description: string }> = {
@@ -66,7 +67,11 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
   });
 }
 
-export function ZhifaModule({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
+export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void }) {
+  const [view, setView] = useState<'publishing' | 'materials'>('publishing');
+  return <div className="publishing-shell"><div className="publishing-shell__switch" role="group" aria-label="发布工作区"><button type="button" aria-pressed={view === 'publishing'} onClick={() => setView('publishing')}>发布管理</button><button type="button" aria-pressed={view === 'materials'} onClick={() => setView('materials')}>素材与历史记录</button></div><div className="publishing-shell__content"><div hidden={view !== 'publishing'} style={{ height: '100%', display: view === 'publishing' ? undefined : 'none' }}><PublishingWorkspacePanel {...props} /></div>{view === 'materials' && <LegacyZhifaModule {...props} />}</div></div>;
+}
+function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
   const api = getWorkbenchApi();
   const workspace = useZhifaWorkspaceState(projectId);
   function field<K extends keyof ZhifaWorkspaceState>(key: K) {
@@ -201,6 +206,7 @@ export function ZhifaModule({ projectId, onOpenSettings }: { projectId: string |
       {projectId && workspace.ready && <div className="zf-rail-footer"><span className="zf-workspace-save" role="status">{workspace.saving ? "正在保存项目工作草稿…" : workspace.error ? "工作草稿未保存" : "项目工作草稿已保存"}</span></div>}
     </aside>
     <div className="zf-content">
+    {remote.status?.capabilities.publisherControl === false && <p className="zf-feedback">素材导入与历史记录保留。发布请进入「发布管理」，选择比特浏览器或蚁小二渠道，并重新核对内容与排期。</p>}
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}
     {remote.feedback}
     {workspace.notice && <p className="zf-feedback" role="status">{workspace.notice}</p>}

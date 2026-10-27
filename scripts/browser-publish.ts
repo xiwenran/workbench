@@ -4,9 +4,10 @@ import { parseArgs } from 'node:util';
 import { BrowserPublishingService, inspectPublishingTask } from '../packages/core/src/browser-publishing.js';
 import { BitBrowserClient } from '../packages/core/src/publishing-bitbrowser.js';
 import { XiaohongshuPublishingAdapter } from '../packages/core/src/publishing-xiaohongshu.js';
+import { YixiaoerPublishingAdapter } from '../packages/core/src/publishing-yixiaoer.js';
 import { PublishingLedger, type PublishingPlatform } from '../packages/core/src/publishing-ledger.js';
 
-const help = `浏览器发布（首版：小红书图文，比特浏览器渠道）
+const help = `小红书图文发布（比特浏览器／蚁小二渠道）
 
 node --import tsx scripts/browser-publish.ts <命令> [参数]
 
@@ -32,6 +33,7 @@ node --import tsx scripts/browser-publish.ts <命令> [参数]
 
 连接参数：--address http://127.0.0.1:54345
 接口鉴权可由调用环境注入 BITBROWSER_API_KEY，不从个人配置文件读取。
+蚁小二渠道可注入 YIXIAOER_API_KEY、YIXIAOER_TEAM_ID、YIXIAOER_CLIENT_ID。
 真实发布须先确认 show 返回的账号、标题、正文、图片及 digest。
 `;
 async function main() {
@@ -53,8 +55,8 @@ async function main() {
   const required = (name: keyof typeof values) => { const value = values[name]; if (typeof value !== 'string' || !value) throw new Error(`缺少 --${name}`); return value; };
   if (command === 'capabilities') return {
     platforms: ['xiaohongshu', 'x'], channels: ['bitbrowser', 'yixiaoer'],
-    available: [{ platform: 'xiaohongshu', channel: 'bitbrowser', media: 'images', validation: 'offline-only' }],
-    pending: ['x', 'yixiaoer', 'video', 'schedule', 'workbench-ui'],
+    available: ['bitbrowser','yixiaoer'].map(channel => ({ platform: 'xiaohongshu', channel, media: 'images', validation: 'offline-only' })),
+    pending: ['x', 'video'], workspace: { accounts: true, tasks: true, schedule: true, workbenchUi: true },
   };
   if (command === 'validate') return { status: 'valid-local-input', ...await inspectPublishingTask(JSON.parse(await readFile(path.resolve(required('task')), 'utf8'))), browserConnected: false, filesUploaded: false };
   if (['account-status', 'recover-account', 'acknowledge-stop'].includes(command)) {
@@ -64,13 +66,19 @@ async function main() {
     return await ledger.acknowledge(platform, account, required('confirm'), required('reason'));
   }
   const browser = new BitBrowserClient({ address: values.address, apiKey: process.env.BITBROWSER_API_KEY });
-  const adapter = new XiaohongshuPublishingAdapter(browser);
+  let adapter: XiaohongshuPublishingAdapter | YixiaoerPublishingAdapter = new XiaohongshuPublishingAdapter(browser);
   try {
     if (command === 'health') return await browser.health();
     if (command === 'profiles') return await browser.profiles();
     if (command === 'account') return await adapter.account(required('profile'));
-    const service = new BrowserPublishingService(path.resolve(required('state')), adapter);
-    if (command === 'prepare') return await service.prepare(JSON.parse(await readFile(path.resolve(required('task')), 'utf8')));
+    const stateDir = path.resolve(required('state'));
+    const input = command === 'prepare' ? JSON.parse(await readFile(path.resolve(required('task')), 'utf8')) : (await new BrowserPublishingService(stateDir, adapter).read(required('id'))).task;
+    if (input.channel === 'yixiaoer') {
+      if (values.address) throw new Error('蚁小二任务不使用比特连接地址');
+      adapter.close(); adapter = new YixiaoerPublishingAdapter({ credentials: async () => ({ apiKey: process.env.YIXIAOER_API_KEY || null, teamId: process.env.YIXIAOER_TEAM_ID || '', clientId: process.env.YIXIAOER_CLIENT_ID || '' }) });
+    }
+    const service = new BrowserPublishingService(stateDir, adapter);
+    if (command === 'prepare') return await service.prepare(input);
     if (command === 'show') return await service.read(required('id'));
     if (command === 'submit') return await service.submit(required('id'), required('confirm'));
     return await service.verify(required('id'));

@@ -95,6 +95,11 @@ export class PublishingLedger {
     if (stopReason) data.stop = { reason: stopReason, at: now() };
     await this.save(data);
   }
+  /** 调用方持账号锁；没有提交尝试的身份检查也必须跨渠道停机。 */
+  async pause(platform: PublishingPlatform, accountId: string, reason: string) {
+    const data = await this.read(platform, accountId);
+    data.stop = { reason, at: now() }; await this.save(data);
+  }
   async status(platform: PublishingPlatform, accountId: string) {
     const data = await this.read(platform, accountId);
     const digest = sha(JSON.stringify(data));

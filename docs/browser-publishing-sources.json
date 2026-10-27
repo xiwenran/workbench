@@ -46,6 +46,14 @@
       "implementation": ["packages/core/src/publishing-xiaohongshu.ts#matchesPublishingCreateRequest"],
       "notAdopted": ["签名生成", "直接调用私有发布API", "上传许可及令牌处理"],
       "boundary": "旧协议仅作保守识别；响应解析尚未取得真实站点证据，未识别即保持未知，不补发"
+    },
+    {
+      "repository": "yixiaoer888/yixiaoer-skill",
+      "commit": "a2722c6095f57abf2e345dca637bdded44fa34df",
+      "references": ["internal/api/publish.go", "internal/api/accounts.go", "internal/api/query.go", "skills/yixiaoer/references/query-accounts.md"],
+      "adopted": ["官方图文任务创建与按编号核验", "platformAuthorId作为平台真实账号", "statusCode业务错误检查", "已受理与最终成功分开"],
+      "implementation": ["packages/core/src/publishing-yixiaoer.ts"],
+      "notAdopted": ["HTTP成功即标记已发布", "提交自动重试", "输出原始凭据或签名上传地址"]
     }
   ],
   "licenseBoundary": "择需参考和独立适配，不整体安装旧项目；没有复制项目2源码或宣称完成其上游集成",

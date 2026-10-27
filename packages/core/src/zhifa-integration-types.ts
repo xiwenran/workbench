@@ -21,7 +21,7 @@ export interface ZhifaRecord { recordId: string; title: string; description: str
 export interface ZhifaRecordPage { records: ZhifaRecord[]; nextCursor: string | null; hasMore: boolean }
 export interface ZhifaSchedulerStatus { running: boolean; activePlatforms: string[]; nextCheck: string | null; scheduledCount: number; scheduledTasks?: { recordId: string; title: string; publishTime: number; remainingMs: number }[]; schedule: unknown; recentLogs: { level: string; message: string; time?: string; timestamp?: string }[]; currentProgress: { active?: boolean; stage?: string; title?: string; detail?: string; recordId?: string; platform?: string; account?: string; updatedAt?: string | null } | null }
 export interface ZhifaIntegrationStatus {
-  capabilities: { sourceScan: true; remoteAccounts: true; remoteRecords: true; import: true; publisherControl: true; musicValidation: true; writing: boolean; schedulerPlatforms: ZhifaPlatform[] };
+  capabilities: { sourceScan: true; remoteAccounts: true; remoteRecords: true; import: true; publisherControl: boolean; musicValidation: true; writing: boolean; schedulerPlatforms: ZhifaPlatform[] };
   configured: { feishu: boolean; yixiaoer: boolean; writing: boolean };
   scheduler: ZhifaSchedulerStatus;
   imports: ZhifaImportJob[];

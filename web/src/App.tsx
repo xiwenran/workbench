@@ -69,6 +69,7 @@ import "./history.css";
 import "./settings.css";
 import "./components/rongjing.css";
 import "./components/zhifa.css";
+import './components/publishing-workspace.css';
 import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
 import {
   createDraftImageProviderId,

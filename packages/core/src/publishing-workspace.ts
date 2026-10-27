@@ -1,0 +1,331 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, open, rename, lstat, realpath, unlink, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { BrowserPublishingService, inspectPublishingTask, type PublishingTask, type PublishingAdapter, type PublishingRecord } from './browser-publishing.js';
+import { PublishingLedger } from './publishing-ledger.js';
+import { localEndpoint } from './publishing-bitbrowser.js';
+import { PublishingSafetyStop } from './publishing-safety.js';
+
+export interface PublishingBinding {
+  id: string; name: string; platform: 'xiaohongshu'; channel: 'bitbrowser' | 'yixiaoer';
+  accountId: string; connectionId: string; enabled: boolean; verifiedAt?: string;
+}
+export interface WorkspacePublication {
+  id: string; bindingId: string; task: PublishingTask; digest: string; scheduledAt: string;
+  status: 'draft' | 'preparing' | 'prepared' | 'queued' | 'submitting' | 'unknown' | 'published' | 'failed' | 'cancelled';
+  approvedDigest?: string; record?: PublishingRecord; message?: string; updatedAt: string;
+}
+export interface PublishingWorkspaceState {
+  version: 1; projectId: string; projectRoot: string; revision: number;
+  bindings: PublishingBinding[]; tasks: WorkspacePublication[];
+}
+export interface PublishingWorkspaceOptions {
+  projectRoot(id: string): Promise<string>;
+  adapter(binding: PublishingBinding, connection?: { address: string; apiKey?: string }): PublishingAdapter & { account(profile: string): Promise<{ id: string; name: string }>; close(): void };
+  ledger?: PublishingLedger;
+  now?: () => number;
+}
+const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const message = (error: unknown) => error instanceof Error && !['TypeError', 'SyntaxError'].includes(error.name) ? error.message : '发布操作未完成，请核对任务和运行环境';
+
+/** 账号、任务与排期真相源；界面和命令行使用相同入口。启动不会自动发布。 */
+export class PublishingWorkspaceService {
+  readonly ledger: PublishingLedger;
+  private running = new Map<string, { generation: string; timer?: ReturnType<typeof setInterval> }>();
+  private flights = new Map<string, Promise<unknown>>();
+  private operations = new Set<Promise<unknown>>();
+  private connections = new Map<string, { address: string; apiKey?: string }>();
+  private schedulerErrors = new Map<string, string>();
+  private closed = false;
+  constructor(private options: PublishingWorkspaceOptions) { this.ledger = options.ledger || new PublishingLedger(); }
+  private now() { return this.options.now?.() ?? Date.now(); }
+  private async context(projectId: string) {
+    if (!idPattern.test(projectId)) throw new Error('项目编号无效');
+    const root = await realpath(await this.options.projectRoot(projectId));
+    const dir = path.join(root, '.publishing');
+    try { await mkdir(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    return { root, dir };
+  }
+  private async directory(projectId: string) {
+    const context = await this.context(projectId), info = await lstat(context.dir);
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(context.dir) !== context.dir) throw new Error('发布数据目录包含异常链接');
+    return context;
+  }
+  private async load(projectId: string): Promise<PublishingWorkspaceState> {
+    const { root, dir } = await this.directory(projectId), file = path.join(dir, 'workspace.json');
+    try {
+      if ((await lstat(file)).isSymbolicLink()) throw new Error('发布记录包含异常链接');
+      const state = JSON.parse(await readFile(file, 'utf8')) as PublishingWorkspaceState;
+      if (state.version !== 1 || state.projectId !== projectId || state.projectRoot !== root || !Number.isSafeInteger(state.revision) || !Array.isArray(state.bindings) || !Array.isArray(state.tasks)) throw new Error('发布记录损坏或项目归属不符');
+      return state;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, projectId, projectRoot: root, revision: 0, bindings: [], tasks: [] };
+      if (error instanceof SyntaxError) throw new Error('发布记录损坏，已停止操作');
+      throw error;
+    }
+  }
+  private async save(state: PublishingWorkspaceState) {
+    const { dir } = await this.directory(state.projectId), file = path.join(dir, 'workspace.json');
+    const temp = `${file}.${randomUUID()}.tmp`, handle = await open(temp, 'wx', 0o600);
+    state.revision++;
+    try { await handle.writeFile(JSON.stringify(state, null, 2)); await handle.sync(); } finally { await handle.close(); }
+    await rename(temp, file);
+    const directory = await open(dir, 'r'); try { await directory.sync(); } finally { await directory.close(); }
+  }
+  private locked<T>(projectId: string, revision: number | undefined, action: (state: PublishingWorkspaceState) => Promise<T>): Promise<T> {
+    const operation = this.lockedOperation(projectId, revision, action);
+    this.operations.add(operation);
+    void operation.then(() => this.operations.delete(operation), () => this.operations.delete(operation));
+    return operation;
+  }
+  private async lockedOperation<T>(projectId: string, revision: number | undefined, action: (state: PublishingWorkspaceState) => Promise<T>) {
+    if (this.closed) throw new Error('发布服务正在关闭');
+    const { dir } = await this.directory(projectId), file = path.join(dir, 'workspace.lock');
+    try { await stat(path.join(dir, 'workspace.recovery')); throw new Error('项目正在恢复占用'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    let lock;
+    try { lock = await open(file, 'wx', 0o600); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('项目发布操作被占用；如进程曾退出，请先恢复项目占用'); throw error; }
+    try {
+      await lock.writeFile(JSON.stringify({ pid: process.pid })); await lock.sync();
+      const state = await this.load(projectId);
+      if (revision !== undefined && revision !== state.revision) throw new Error('发布数据已变化，请刷新后重新确认');
+      return await action(state);
+    } finally { await lock.close(); await unlink(file); }
+  }
+  private binding(state: PublishingWorkspaceState, id: string) {
+    const value = state.bindings.find(item => item.id === id);
+    if (!value) throw new Error('发布账号不存在');
+    if (!value.enabled) throw new Error('发布账号已停用');
+    return value;
+  }
+  private task(state: PublishingWorkspaceState, id: string) {
+    const value = state.tasks.find(item => item.id === id);
+    if (!value) throw new Error('发布任务不存在');
+    return value;
+  }
+  private async core(state: PublishingWorkspaceState, binding: PublishingBinding) {
+    const dir = path.join(state.projectRoot, '.publishing', 'attempts');
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (await realpath(dir) !== dir) throw new Error('发布尝试目录包含异常链接');
+    const adapter = this.options.adapter(binding, this.connections.get(state.projectId));
+    return { adapter, service: new BrowserPublishingService(dir, adapter, this.ledger) };
+  }
+  private async snapshot(state: PublishingWorkspaceState, task: PublishingTask) {
+    const inspection = await inspectPublishingTask(task);
+    for (const image of inspection.images) {
+      const actual = await realpath(image.path), relative = path.relative(state.projectRoot, actual);
+      if (!relative || relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) throw new Error('发布图片须位于当前项目内，外部素材请先导入项目');
+    }
+    return inspection;
+  }
+  async view(projectId: string) {
+    const state = await this.load(projectId);
+    const connection = this.connections.get(projectId);
+    return { ...state, connection: { address: connection?.address || 'http://127.0.0.1:54345', apiKeyConfigured: Boolean(connection?.apiKey), sessionOnly: true as const }, schedulerRunning: this.running.has(projectId), schedulerError: this.schedulerErrors.get(projectId), accountStates: await Promise.all(state.bindings.map(async binding => ({ bindingId: binding.id, ...await this.ledger.status(binding.platform, binding.accountId) }))) };
+  }
+  async media(projectId: string, taskId: string, index: number) {
+    const state = await this.load(projectId), item = this.task(state, taskId), file = item.task.images[index];
+    if (!Number.isSafeInteger(index) || index < 0 || !file) throw new Error('图片编号无效');
+    const actual = await realpath(file), relative = path.relative(state.projectRoot, actual);
+    if (!relative || relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) throw new Error('图片不属于当前项目');
+    const info = await stat(actual);
+    if (!info.isFile() || info.size > 50 * 1024 * 1024) throw new Error('图片大小无效');
+    const bytes = await readFile(actual);
+    if (bytes.length > 50 * 1024 * 1024 || createHash('sha256').update(bytes).digest('hex') !== item.record?.imageHashes[index]) throw new Error('图片已变化，不能作为当前任务预览');
+    return { bytes, contentType: path.extname(actual).toLowerCase() === '.png' ? 'image/png' : path.extname(actual).toLowerCase() === '.webp' ? 'image/webp' : 'image/jpeg' };
+  }
+  async setConnection(projectId: string, revision: number, input: { address: string; apiKey: string | null }) {
+    return this.locked(projectId, revision, async state => {
+      const address = localEndpoint(input.address, 'http:').toString();
+      if (input.apiKey !== null && (typeof input.apiKey !== 'string' || input.apiKey.length > 2000 || /[\r\n]/.test(input.apiKey))) throw new Error('比特接口密钥格式无效');
+      for (const binding of state.bindings) if (binding.channel === 'bitbrowser') delete binding.verifiedAt;
+      await this.save(state);
+      this.connections.set(projectId, { address, apiKey: input.apiKey || undefined });
+      return this.view(projectId);
+    });
+  }
+  async addBinding(projectId: string, revision: number, input: { name: string; channel: PublishingBinding['channel']; accountId: string; connectionId: string }) {
+    return this.locked(projectId, revision, async state => {
+      if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || !['bitbrowser', 'yixiaoer'].includes(input.channel) || !idPattern.test(input.accountId) || !idPattern.test(input.connectionId)) throw new Error('请填写账号名称、平台账号编号和渠道环境编号');
+      if (state.bindings.some(item => item.channel === input.channel && (item.accountId === input.accountId || item.connectionId === input.connectionId))) throw new Error('该账号或渠道环境已登记，请使用原绑定');
+      state.bindings.push({ id: randomUUID(), name: input.name.trim(), platform: 'xiaohongshu', channel: input.channel, accountId: input.accountId, connectionId: input.connectionId, enabled: true });
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async verifyBinding(projectId: string, revision: number, bindingId: string) {
+    return this.locked(projectId, revision, async state => {
+      const binding = this.binding(state, bindingId), adapter = this.options.adapter(binding, this.connections.get(state.projectId));
+      delete binding.verifiedAt;
+      try {
+        return await this.ledger.withAccount(binding.platform, binding.accountId, async () => {
+          try {
+            const observed = await adapter.account(binding.connectionId);
+            if (observed.id !== binding.accountId) throw new PublishingSafetyStop('identity');
+            binding.verifiedAt = new Date(this.now()).toISOString();
+            await this.save(state); return this.view(projectId);
+          } catch (error) {
+            await this.ledger.pause(binding.platform, binding.accountId, error instanceof PublishingSafetyStop ? error.message : '账号核对未完成，需人工检查登录状态');
+            throw error;
+          }
+        });
+      } catch (error) { await this.save(state); throw error; } finally { adapter.close(); }
+    });
+  }
+  async setBindingEnabled(projectId: string, revision: number, bindingId: string, enabled: boolean) {
+    return this.locked(projectId, revision, async state => {
+      const binding = state.bindings.find(item => item.id === bindingId);
+      if (!binding || typeof enabled !== 'boolean') throw new Error('账号状态无效');
+      binding.enabled = enabled; if (!enabled) delete binding.verifiedAt;
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async createTask(projectId: string, revision: number, input: { bindingId: string; title: string; content: string; images: string[]; scheduledAt: string; review: PublishingTask['review'] }) {
+    return this.locked(projectId, revision, async state => {
+      if (state.tasks.length >= 10000) throw new Error('当前项目任务已达 10000 条，请先归档项目');
+      const binding = this.binding(state, input.bindingId), id = randomUUID();
+      if (typeof input.scheduledAt !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error('排期须包含明确时区');
+      const task: PublishingTask = { schemaVersion: 1, taskId: id, platform: binding.platform, channel: binding.channel, accountId: binding.accountId, profileId: binding.connectionId, title: input.title, content: input.content, images: input.images, review: input.review };
+      const inspected = await this.snapshot(state, task);
+      if (inspected.reviewReport.issues.length) throw new Error(inspected.reviewReport.issues.join('；'));
+      // 内容指纹不含随机任务编号，列表和全局账本采用相同定义。
+      const { publicationContentKey } = await import('./publishing-ledger.js');
+      for (const existing of state.tasks.filter(item => item.status !== 'cancelled')) {
+        if (existing.record && publicationContentKey({ ...existing.task, imageHashes: existing.record.imageHashes }) === inspected.contentKey) throw new Error('相同内容已在任务列表中');
+      }
+      const record: PublishingRecord = { schemaVersion: 1, task: inspected.task, digest: inspected.digest, imageHashes: inspected.images.map(item => item.sha256), status: 'preparing', updatedAt: new Date(this.now()).toISOString() };
+      state.tasks.push({ id, bindingId: binding.id, task: inspected.task, digest: inspected.digest, scheduledAt: new Date(input.scheduledAt).toISOString(), status: 'draft', record, updatedAt: record.updatedAt });
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async prepare(projectId: string, revision: number, taskId: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (!binding.verifiedAt) throw new Error('请先核对该渠道实际登录账号');
+      if (item.status !== 'draft') throw new Error('该任务已开始准备，请核对原记录，不重复上传');
+      const snapshot = await this.snapshot(state, item.task);
+      if (snapshot.digest !== item.digest) throw new Error('素材已变化，请取消任务后重新建立');
+      const { adapter, service } = await this.core(state, binding);
+      item.status = 'preparing'; await this.save(state);
+      try { item.record = await service.prepare(item.task); item.status = 'prepared'; }
+      catch (error) { item.status = 'failed'; item.message = message(error); }
+      finally { adapter.close(); }
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
+    });
+  }
+  async approve(projectId: string, revision: number, taskId: string, digest: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId); this.binding(state, item.bindingId);
+      if (item.status !== 'prepared' || digest !== item.digest || item.record?.digest !== digest) throw new Error('任务或预览已变化，请重新检查');
+      item.approvedDigest = sha(JSON.stringify({ digest, scheduledAt: item.scheduledAt })); item.status = 'queued';
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async retryPreparation(projectId: string, revision: number, taskId: string, digest: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (item.status !== 'failed' || digest !== item.digest || !binding.verifiedAt) throw new Error('仅准备失败且已核对账号的原任务可重新准备');
+      const { adapter, service } = await this.core(state, binding);
+      try { item.record = await service.retryPreparation(item.id, digest); item.status = 'prepared'; item.message = undefined; }
+      finally { adapter.close(); }
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async cancel(projectId: string, revision: number, taskId: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId);
+      if (!['draft', 'prepared', 'queued'].includes(item.status)) throw new Error('任务已开始执行或结果未明，不能取消事实记录');
+      item.status = 'cancelled'; delete item.approvedDigest; await this.save(state); return this.view(projectId);
+    });
+  }
+  async reschedule(projectId: string, revision: number, taskId: string, scheduledAt: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId);
+      if (!['draft', 'prepared', 'queued'].includes(item.status) || !/(Z|[+-]\d\d:\d\d)$/.test(scheduledAt) || !Number.isFinite(Date.parse(scheduledAt))) throw new Error('当前状态或排期无效，提交后的任务不能改排期');
+      item.scheduledAt = new Date(scheduledAt).toISOString(); delete item.approvedDigest;
+      if (item.status === 'queued') item.status = 'prepared';
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
+    });
+  }
+  async run(projectId: string, revision: number | undefined, taskId: string, generation?: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (!binding.verifiedAt) throw new Error('请先重新核对该渠道登录账号');
+      if (generation && this.running.get(projectId)?.generation !== generation) return this.view(projectId);
+      if (item.status !== 'queued' || item.approvedDigest !== sha(JSON.stringify({ digest: item.digest, scheduledAt: item.scheduledAt }))) throw new Error('任务尚未获得当前内容与排期的明确发布授权');
+      const due = Date.parse(item.scheduledAt);
+      if (due > this.now()) throw new Error('尚未到排期时间');
+      if (generation && this.now() - due > 15 * 60_000) { item.status = 'prepared'; delete item.approvedDigest; item.message = '已错过排期超过 15 分钟，需人工重新确认后执行'; await this.save(state); return this.view(projectId); }
+      await this.ledger.assertAvailable(binding.platform, binding.accountId);
+      const { adapter, service } = await this.core(state, binding);
+      item.status = 'submitting'; await this.save(state);
+      try { item.record = await service.submit(item.id, item.digest); item.status = item.record.status as WorkspacePublication['status']; }
+      catch (error) { item.status = 'unknown'; item.message = message(error); }
+      finally { adapter.close(); }
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
+    });
+  }
+  async verify(projectId: string, revision: number | undefined, taskId: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (!['submitting', 'unknown', 'published'].includes(item.status)) throw new Error('该任务没有待核验的提交');
+      const { adapter, service } = await this.core(state, binding);
+      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = undefined; }
+      finally { adapter.close(); }
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async recoverProject(projectId: string) {
+    if (this.flights.has(projectId)) throw new Error('发布操作仍在进行，不能回收占用');
+    const { dir } = await this.directory(projectId), file = path.join(dir, 'workspace.lock'), gate = path.join(dir, 'workspace.recovery');
+    let handle;
+    try { handle = await open(gate, 'wx', 0o600); } catch { throw new Error('已有项目恢复操作'); }
+    try {
+      const lock = JSON.parse(await readFile(file, 'utf8'));
+      if (!Number.isSafeInteger(lock.pid) || lock.pid < 1) throw new Error('原进程信息无效，请保留现场');
+      try { process.kill(lock.pid, 0); throw new Error('原进程仍存在，不能恢复项目占用'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+      await unlink(file);
+    } finally { await handle.close(); await unlink(gate); }
+    return this.locked(projectId, undefined, async state => {
+      for (const item of state.tasks) if (['preparing', 'submitting'].includes(item.status)) { item.status = 'unknown'; item.message = '原进程退出，需核验原任务，不能重新发送'; }
+      await this.save(state); return this.view(projectId);
+    });
+  }
+  async start(projectId: string) {
+    if (this.closed) throw new Error('发布服务正在关闭');
+    await this.load(projectId);
+    if (this.running.has(projectId)) throw new Error('当前项目执行器已运行');
+    const generation = randomUUID(), owner = { generation, timer: undefined as ReturnType<typeof setInterval> | undefined };
+    this.schedulerErrors.delete(projectId);
+    this.running.set(projectId, owner);
+    owner.timer = setInterval(() => { void this.tick(projectId).catch(error => { this.schedulerErrors.set(projectId, message(error)); this.stop(projectId); }); }, 15_000); owner.timer.unref();
+    return this.view(projectId);
+  }
+  stop(projectId: string) { const owner = this.running.get(projectId); if (owner?.timer) clearInterval(owner.timer); this.running.delete(projectId); }
+  async tick(projectId: string) {
+    const owner = this.running.get(projectId);
+    if (!owner || this.flights.has(projectId)) return;
+    const flight = (async () => {
+      let state = await this.load(projectId);
+      for (const item of state.tasks.filter(item => item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
+        if (this.running.get(projectId)?.generation !== owner.generation) return;
+        state = await this.verify(projectId, undefined, item.id);
+        if (state.tasks.find(task => task.id === item.id)?.status === 'unknown') { this.stop(projectId); return; }
+      }
+      const blocked = new Set(state.tasks.filter(item => ['preparing', 'submitting', 'unknown'].includes(item.status)).map(item => item.task.accountId));
+      const due = state.tasks.filter(item => item.status === 'queued' && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      for (const item of due) {
+        if (this.running.get(projectId)?.generation !== owner.generation) break;
+        const result = await this.run(projectId, undefined, item.id, owner.generation);
+        const outcome = result.tasks.find(task => task.id === item.id)?.status;
+        if (outcome === 'unknown') { this.stop(projectId); break; }
+        if (outcome === 'submitting') break;
+      }
+    })();
+    this.flights.set(projectId, flight);
+    try { await flight; } finally { this.flights.delete(projectId); }
+  }
+  async dispose() { this.closed = true; for (const id of this.running.keys()) this.stop(id); await Promise.allSettled([...this.flights.values(), ...this.operations]); }
+}
