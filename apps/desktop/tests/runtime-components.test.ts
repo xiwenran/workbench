@@ -15,7 +15,7 @@ async function fixture() {
   const catalog = { schemaVersion: 1, release: 'fixture', target: `${process.platform}-${process.arch}`, sourceCommit: 'a'.repeat(40), baseFiles: {}, components: [] };
   const raw = Buffer.from(JSON.stringify(catalog)); const catalogPath = path.join(bundledResourceRoot, 'runtime-components/catalog.json');
   await fs.writeFile(catalogPath, raw);
-  const buildInfo = { sourceCommit: catalog.sourceCommit, channel: 'candidate', runtimeComponents: { schemaVersion: 1, catalogPath: 'runtime-components/catalog.json', catalogSha256: sha256(raw), target: catalog.target, channel: 'candidate' } };
+  const buildInfo = { sourceCommit: catalog.sourceCommit, channel: 'candidate', runtimeComponents: { schemaVersion: 1, sourceCommit: catalog.sourceCommit, catalogPath: 'runtime-components/catalog.json', catalogSha256: sha256(raw), target: catalog.target, channel: 'candidate' } };
   return { root, catalogPath, buildInfo, options: { buildInfo, bundledResourceRoot, appDataDir: path.join(root, 'app'), onChange() {} } };
 }
 
@@ -24,7 +24,8 @@ test('light host uses packaged digest and cache root; full packages stay unchang
   assert.ok(manager.resourceRoot.startsWith(f.options.appDataDir + path.sep));
   assert.deepEqual((await manager.status()).components.map(item => item.state), Array(6).fill('unsupported'));
   assert.equal(await loadDesktopComponents({ ...f.options, buildInfo: undefined }), undefined);
-  await assert.rejects(loadDesktopComponents({ ...f.options, buildInfo: { ...f.buildInfo, sourceCommit: 'b'.repeat(40) } }), /版本不匹配/);
+  assert.ok(await loadDesktopComponents({ ...f.options, appDataDir: path.join(f.root, 'new-app'), buildInfo: { ...f.buildInfo, sourceCommit: 'b'.repeat(40) } }));
+  await assert.rejects(loadDesktopComponents({ ...f.options, buildInfo: { ...f.buildInfo, runtimeComponents: { ...f.buildInfo.runtimeComponents, sourceCommit: 'b'.repeat(40) } } }), /版本不匹配/);
   await fs.appendFile(f.catalogPath, ' ');
   await assert.rejects(loadDesktopComponents(f.options), { code: 'CATALOG_HASH' });
 });

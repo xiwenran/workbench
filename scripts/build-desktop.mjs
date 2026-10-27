@@ -34,7 +34,7 @@ if (buildOutput && (!path.isAbsolute(buildOutput) || path.resolve(buildOutput) !
 const runtime = mode.isolatedMode ? mode.stage : buildOutput ?? desktopRuntimeDirectory(root, codexPlatform, codexArch);
 if (mode.isolatedMode) await requireFreshStage(mode);
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, 'resources');
-const runtimeComponents = mode.lightMode ? { ...await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, sourceCommit: mode.sourceCommit, verifyOnly: true }), channel } : undefined;
+const runtimeComponents = mode.lightMode ? { ...await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, verifyOnly: true }), channel } : undefined;
 for (const key of Object.keys(codexManifest.targets)) {
   if (key === `${codexPlatform}-${codexArch}`) continue;
   let existing = false;
@@ -63,7 +63,7 @@ await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], d
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 if (mode.lightMode) {
-  await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, sourceCommit: mode.sourceCommit });
+  await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}` });
 } else {
 await prepareWindowsGitRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform });
 await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });

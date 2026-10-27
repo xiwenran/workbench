@@ -14,13 +14,14 @@ export async function loadDesktopComponents(options: {
   const anchor = metadata as Record<string, unknown>;
   if (!anchor || anchor.schemaVersion !== 1 || anchor.catalogPath !== 'runtime-components/catalog.json' ||
       typeof anchor.catalogSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(anchor.catalogSha256) ||
+      typeof anchor.sourceCommit !== 'string' || !/^[a-f0-9]{40}$/.test(anchor.sourceCommit) ||
       anchor.target !== `${process.platform}-${process.arch}` || anchor.channel !== options.buildInfo?.channel) throw new Error('组件发行信息无效');
   const manager = new RuntimeComponentManager({
     catalogBytes: await fs.readFile(path.join(options.bundledResourceRoot, anchor.catalogPath)),
     expectedCatalogSha256: anchor.catalogSha256, bundledResourceRoot: options.bundledResourceRoot,
     appDataDir: options.appDataDir, onChange: options.onChange, fetch: options.fetch
   });
-  if (manager.catalog.sourceCommit !== options.buildInfo?.sourceCommit) throw new Error('组件与主程序版本不匹配');
+  if (manager.catalog.sourceCommit !== anchor.sourceCommit) throw new Error('组件与固定发行版本不匹配');
   await manager.initializeBase();
   return manager;
 }

@@ -77,8 +77,8 @@ export async function readComponentCatalog(file, { target, sourceCommit } = {}) 
 
 export async function verifyLightResources(resourceRoot, info) {
   const anchor = info.runtimeComponents;
-  if (info.distributionMode !== 'light' || anchor?.schemaVersion !== 1 || anchor.catalogPath !== catalogRelativePath || anchor.target !== info.codexTarget || anchor.channel !== info.channel) throw new Error('轻量构建身份或可信锚不符');
-  const result = await readComponentCatalog(path.join(resourceRoot, catalogRelativePath), { target: info.codexTarget, sourceCommit: info.sourceCommit });
+  if (info.distributionMode !== 'light' || anchor?.schemaVersion !== 1 || anchor.catalogPath !== catalogRelativePath || anchor.target !== info.codexTarget || anchor.channel !== info.channel || !/^[a-f0-9]{40}$/.test(anchor.sourceCommit)) throw new Error('轻量构建身份或可信锚不符');
+  const result = await readComponentCatalog(path.join(resourceRoot, catalogRelativePath), { target: info.codexTarget, sourceCommit: anchor.sourceCommit });
   if (result.sha256 !== anchor.catalogSha256) throw new Error('随包组件目录与编译摘要不符');
   const actualNames = [];
   async function walk(directory, prefix = '') {
@@ -107,8 +107,8 @@ export async function verifyLightResources(resourceRoot, info) {
   return { catalogSha256: result.sha256, target: result.catalog.target, components: result.catalog.components.length };
 }
 
-export async function copyCatalogBase({ catalogFile, destination, target, sourceCommit, verifyOnly = false }) {
-  const result = await readComponentCatalog(catalogFile, { target, sourceCommit });
+export async function copyCatalogBase({ catalogFile, destination, target, verifyOnly = false }) {
+  const result = await readComponentCatalog(catalogFile, { target });
   // catalog 与 base/ 共同构成构建输入；base 是可审阅的小型随包资源。
   const source = path.join(path.dirname(catalogFile), 'base');
   for (const [relative, entry] of Object.entries(result.catalog.baseFiles)) {
@@ -127,7 +127,7 @@ export async function copyCatalogBase({ catalogFile, destination, target, source
     const output = path.join(destination, catalogRelativePath); await fs.mkdir(path.dirname(output), { recursive: true });
     await fs.writeFile(output, result.bytes, { flag: 'wx' });
   }
-  return { schemaVersion: 1, catalogPath: catalogRelativePath, catalogSha256: result.sha256, target: result.catalog.target };
+  return { schemaVersion: 1, catalogPath: catalogRelativePath, catalogSha256: result.sha256, target: result.catalog.target, sourceCommit: result.catalog.sourceCommit };
 }
 
 // resourceRoot 须由调用者提供专属候选副本；签名会修改其中的原生字节和清单。

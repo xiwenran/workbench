@@ -499,6 +499,9 @@ export async function startLocalService(options: LocalServiceOptions) {
       await next();
     });
     api.use('/conversations/*', async (c, next) => {
+      if (c.req.method === 'GET' && !client?.connectionNonce && /^\/api\/conversations\/(?:modes|skills|approval-requirements)$/.test(c.req.path)) {
+        return c.json({ error: 'AI 组件尚未准备，请先连接 AI 或开始会话。', code: 'COMPONENT_NOT_PREPARED', componentId: 'codex' }, 503);
+      }
       if (c.req.method === 'POST' && /\/(?:start|turns|resume|fork|mode)$/.test(c.req.path)) await prepareAi();
       await next();
     });

@@ -13,6 +13,7 @@ test('空轻量组件启动保留本地项目与知识登记，状态读取不�
   const webRoot = path.join(root, 'web');
   await fs.mkdir(webRoot); await fs.writeFile(path.join(webRoot, 'index.html'), '<h1>fixture</h1>');
   const ensured: RuntimeComponentId[] = [], prepared: RuntimeComponentId[] = [];
+  const ensureTraces: Array<{ id: RuntimeComponentId; stack: string }> = [];
   const snapshot = (id: RuntimeComponentId): RuntimeComponentSnapshot => ({ id, label: id, supported: true, state: 'downloading', message: '准备中' });
   const host: RuntimeComponentHost = {
     mode: 'light', resourceRoot,
@@ -20,13 +21,31 @@ test('空轻量组件启动保留本地项目与知识登记，状态读取不�
     binding: (id, key) => path.join(resourceRoot, id, key),
     status: async () => ({ mode: 'light', components: [] }),
     prepare: async id => { prepared.push(id); return snapshot(id); },
-    ensure: async id => { ensured.push(id); throw new Error('fixture component absent'); },
+    ensure: async id => { ensured.push(id); const error = new Error('fixture component absent'); ensureTraces.push({ id, stack: error.stack ?? '' }); throw error; },
     prepareComputerUse: async () => { throw new Error('computer use must stay lazy'); }
   };
   const service = await startLocalService({ applicationRoot: root, webRoot, appDataDir: path.join(root, 'app'), projectsRoot: path.join(root, 'projects'), port: 0, managedCodex: { resourceRoot, codexHome: path.join(root, 'codex-home') }, runtimeComponents: host });
   const headers = { 'x-tuyan-session': service.sessionToken, 'content-type': 'application/json' };
   try {
     assert.deepEqual(ensured, []);
+    const initial = await Promise.all(['/bootstrap', '/conversations/directories'].map(async route => {
+      const response = await fetch(service.origin + '/api' + route, { headers, signal: AbortSignal.timeout(3000) });
+      assert.equal(response.status, 200, route);
+      assert.match(response.headers.get('content-type') ?? '', /application\/json/, route);
+      return response.json();
+    }));
+    assert.ok(Array.isArray(initial[0].projects));
+    assert.deepEqual(initial[1], { directories: [] });
+    assert.deepEqual(ensureTraces, []);
+    for (const route of ['/conversations/modes', '/conversations/client-state', '/conversations/skills?cwd=' + encodeURIComponent(root), '/conversations/approval-requirements', '/ai/providers']) {
+      const response = await fetch(service.origin + '/api' + route, { headers, signal: AbortSignal.timeout(3000) });
+      const runtimeMetadata = /\/(?:modes|skills|approval-requirements)(?:\?|$)/.test(route);
+      assert.equal(response.status, runtimeMetadata ? 503 : 200, route);
+      const body = await response.json();
+      if (runtimeMetadata) assert.equal(body.code, 'COMPONENT_NOT_PREPARED', route);
+      assert.deepEqual(ensureTraces, [], route);
+    }
+    assert.deepEqual(ensureTraces, []);
     for (const route of ['/runtime-components', '/knowledge/status', '/bootstrap', '/codex/runtime', '/codex/account/status']) {
       const response = await fetch(service.origin + '/api' + route, { headers });
       assert.equal(response.status, 200, route);

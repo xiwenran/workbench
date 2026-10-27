@@ -80,9 +80,12 @@ test('Windows六组件目录、轻包基文件和编译摘要一致；篡改、�
   assert.deepEqual(catalog.components.find(c => c.id === 'windows-git').bindings, { bash: 'git-runtime/win32-x64/usr/bin/bash.exe' });
   assert.deepEqual(catalog.components.find(c => c.id === 'codex').bindings, { executable: 'vendor/codex/win32-x64/bin/codex.exe' });
   const light = path.join(root, 'light');
-  const anchor = await copyCatalogBase({ catalogFile: packaged.catalogFile, destination: light, sourceCommit, target: 'win32-x64' });
-  const info = { distributionMode: 'light', codexTarget: 'win32-x64', sourceCommit, channel: 'candidate', runtimeComponents: { ...anchor, channel: 'candidate' } };
+  const anchor = await copyCatalogBase({ catalogFile: packaged.catalogFile, destination: light, target: 'win32-x64' });
+  assert.equal(anchor.sourceCommit, sourceCommit);
+  const info = { distributionMode: 'light', codexTarget: 'win32-x64', sourceCommit: 'b'.repeat(40), channel: 'candidate', runtimeComponents: { ...anchor, channel: 'candidate' } };
   await verifyLightResources(light, info);
+  await assert.rejects(verifyLightResources(light, { ...info, runtimeComponents: { ...info.runtimeComponents, sourceCommit: 'c'.repeat(40) } }), /源码提交/);
+  await assert.rejects(verifyLightResources(light, { ...info, runtimeComponents: { ...info.runtimeComponents, sourceCommit: undefined } }), /可信锚/);
   await assert.rejects(verifyLightResources(light, { ...info, runtimeComponents: { ...info.runtimeComponents, catalogSha256: '0'.repeat(64) } }), /摘要/);
   await assert.rejects(readComponentCatalog(packaged.catalogFile, { target: 'darwin-arm64' }), /平台/);
   const incomplete = path.join(root, 'incomplete.json'); await fs.writeFile(incomplete, JSON.stringify({ ...catalog, components: [] }));
@@ -90,7 +93,7 @@ test('Windows六组件目录、轻包基文件和编译摘要一致；篡改、�
   await write(light, 'vendor/codex/win32-x64/extra', 'unknown');
   await assert.rejects(verifyLightResources(light, info), /闭包/);
   await fs.writeFile(path.join(output, 'base/vendor/codex/NOTICE'), 'tampered');
-  await assert.rejects(copyCatalogBase({ catalogFile: packaged.catalogFile, destination: path.join(root, 'bad'), target: 'win32-x64', sourceCommit }), /摘要/);
+  await assert.rejects(copyCatalogBase({ catalogFile: packaged.catalogFile, destination: path.join(root, 'bad'), target: 'win32-x64' }), /摘要/);
   await write(resources, 'computer-use/darwin-arm64/leftover', 'other target');
   await assert.rejects(packageRuntimeComponents({ resourceRoot: resources, output: path.join(root, 'other-target'), target: 'win32-x64', sourceCommit, release: 'fixture', urls: Object.fromEntries(Object.keys(definitions).map(id => [id, `https://components.invalid/${id}.zip`])) }), /未声明/);
 });
