@@ -74,12 +74,13 @@ export class CodexAccountService {
       this.#status.state = this.#pending ? 'logging-in' : !a ? 'signed-out' : ['chatgpt', 'apiKey'].includes(String(a.type)) ? 'ready' : 'unsupported-account';
       this.#status.error = undefined;
       if (this.#status.state === 'ready') {
-        await this.listModels();
-        if(generation!==this.#generation)return this.readStatus();
+        this.#publish();
+        const models = this.listModels();
         if(a?.type==='chatgpt'){
-          try{await this.readRateLimits();}
-          catch{if(generation!==this.#generation)return this.readStatus();this.#status.rateLimits=[];this.#status.error=quotaUnavailable;}
-        }else this.#status.rateLimits=[];
+          const quota = this.readRateLimits().catch(() => { if(generation===this.#generation){this.#status.rateLimits=[];this.#status.error=quotaUnavailable;} });
+          await Promise.all([models, quota]);
+        }else { this.#status.rateLimits=[]; await models; }
+        if(generation!==this.#generation)return this.readStatus();
       }
       else { this.#status.models = []; this.#status.rateLimits = []; }
     } catch (error) {
