@@ -6,6 +6,7 @@ import { isBuiltin } from "node:module";
 import { FuseVersion, FuseV1Options } from "@electron/fuses";
 
 export const ownBundles = ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"];
+export const nodeEsmBanner = "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);";
 export const externalRuntimeRoots = ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects", "social-research/android", "scripts/video", "vendor/video", "video", "bin", "node_modules/@napi-rs", "computer-use"];
 export const obfuscationOptions = Object.freeze({
   compact: true, target: "node", seed: 20261014,

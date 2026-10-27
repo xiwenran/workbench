@@ -15,7 +15,7 @@ import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
 
-import { desktopBuildMode, requireFreshStage, ownBundles, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry, copyEchoHookSources } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, nodeEsmBanner, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry, copyEchoHookSources } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const channelOptions = desktopBuildChannel(process.argv.slice(2));
@@ -57,9 +57,9 @@ if (mode.isolatedMode) {
 }
 await fs.mkdir(path.join(runtime, "dist"), { recursive: true });
 const options = { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "info" };
-await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"] });
+await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"], banner: { js: nodeEsmBanner } });
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
-await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
+await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: nodeEsmBanner } });
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 if (mode.lightMode) {

@@ -3,10 +3,26 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { isBuiltin } from "node:module";
 import { tsImport } from 'tsx/esm/api';
+
+test('桌面 ESM 主进程实际支持组件 ZIP 的 Node 流式解包', async () => {
+  const { nodeEsmBanner } = await import('./protection-config.mjs');
+  const source = await fs.readFile(new URL('./build-desktop.mjs', import.meta.url), 'utf8');
+  assert.match(source.split('\n').find(line => line.includes('outfile: path.join(runtime, "dist/main.mjs")')), /banner: \{ js: nodeEsmBanner \}/);
+  const directory = await fs.mkdtemp(path.resolve('.tmp/zip-esm-regression-'));
+  const file = path.join(directory, 'main.mjs');
+  await build({ stdin: { contents: `import JSZip from 'jszip'; import { Readable } from 'node:stream';
+    const zip = new JSZip(); zip.file('check.txt', 'component payload');
+    const archive = await zip.generateAsync({type:'nodebuffer'});
+    const loaded = await JSZip.loadAsync(archive); const chunks = [];
+    for await (const chunk of new Readable().wrap(loaded.file('check.txt').nodeStream())) chunks.push(chunk);
+    export const payload = Buffer.concat(chunks).toString();`, resolveDir: process.cwd() },
+    bundle: true, platform: 'node', format: 'esm', outfile: file, banner: { js: nodeEsmBanner } });
+  assert.equal((await import(pathToFileURL(file).href)).payload, 'component payload');
+});
 
 test('构建实际写入固定通道与候选名称，并保持原保护参数可解析', async () => {
   const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
