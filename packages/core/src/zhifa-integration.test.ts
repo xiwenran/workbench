@@ -58,6 +58,30 @@ async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
   const input: ZhifaImportInput = { sourceId: source.sourceId, noteKey: note.noteKey, platform: "xiaohongshu", accountName: "账号甲", scheduledAt: "2026-11-01T09:00+08:00", title: "主题甲", body: "资料正文", tags: ["语文"] };
   return { source, scan, note, input };
 }
+
+test("知发原账号范围在不同项目直接沿用，调度器仍拒绝范围外账号", async () => {
+  const f = await fixture();
+  await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify({ xiaohongshu: { default: ["账号甲"] }, douyin: { default: [] } }));
+  try {
+    for (const id of ["p1", "p2"]) assert.deepEqual((await f.service.accounts(id)).authorization, { xiaohongshu: ["账号甲"], douyin: [] });
+    const cfg = config();
+    const runtime = runtimeModule.createZhifaRuntime({ root: path.join(f.root, "p1/.zhifa/runtime"), publishFactsRoot: path.join(f.root, "publish-facts"), config: { feishu: cfg.feishu, yixiaoer: cfg.yixiaoer, schedule: cfg.schedule } });
+    try {
+      const scheduler = runtime.getScheduler(); scheduler.activePlatforms = ["xiaohongshu"];
+      assert.equal(scheduler.isAutoPublishAllowed("xiaohongshu", "账号甲"), true);
+      assert.equal(scheduler.isAutoPublishAllowed("xiaohongshu", "范围外账号"), false);
+      assert.equal(scheduler.filterAutoPublishRecord({ xiaohongshuAccount: "账号甲", xiaohongshuStatus: "待处理" }), null);
+    } finally { runtime.dispose(); }
+    assert.equal(f.state.published, 0);
+  } finally { await f.service.dispose(); }
+});
+
+test("迁入账号配置损坏时明确停止，不自动放开全部账号", async () => {
+  const f = await fixture();
+  await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify({ xiaohongshu: { default: "错误类型" }, douyin: { default: [] } }));
+  try { await assert.rejects(f.service.accounts("p1"), /知发账号配置无效/); }
+  finally { await f.service.dispose(); }
+});
 async function finished(service: ZhifaIntegrationService, jobId: string) { for (let i = 0; i < 100; i++) { const job = await service.importJob("p1", jobId); if (job.state !== "running") return job; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error("mock导入没有结束"); }
 
 test("冻结原服务：预览只读、确认幂等、导入不自动设待发布", async () => {
@@ -211,13 +235,14 @@ test("发布租约：调度实例中的manual被stop后保留占用至实际idle
   await assert.rejects(f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }), /另一个项目/);
   gate.resolve(); await current; await f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }); await f.service.dispose();
 });
-test("发布租约：旧项目事实仅阻断发布，授权仍隔离，准备阶段同步占位", async () => {
+test("发布租约：旧项目事实仅阻断发布，启动沿用原调度逻辑，准备阶段同步占位", async () => {
   const f = await publishingFixture();
   await fs.writeFile(path.join(f.root, "p1/.zhifa/runtime/ledger.json"), JSON.stringify({ legacyRecord: "unknown" }));
   assert.equal((await f.service.status("p1")).scheduler.running, false);
   await assert.rejects(f.service.scheduler("p1", "publish", { recordId: "legacy-record" }), /旧发布事实/); assert.equal(f.submissions.length, 0);
   await fs.writeFile(path.join(f.root, "p2/.zhifa/runtime/authorization.json"), JSON.stringify({ xiaohongshu: [], douyin: [] }));
-  await assert.rejects(f.service.scheduler("p2", "publish", { recordId: "different-record" }), /明确授权/); assert.equal(f.submissions.length, 0);
+  await f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] });
+  await f.service.scheduler("p2", "stop"); assert.equal(f.submissions.length, 0);
   const first = f.service.scheduler("p1", "publish", { recordId: "anything" });
   const second = f.service.scheduler("p2", "publish", { recordId: "anything" });
   await assert.rejects(second, /另一个项目/); await assert.rejects(first, /旧发布事实/); await f.service.dispose();

@@ -44,6 +44,7 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   const button = (text: string) => { const result = [...document.querySelectorAll("button")].find((entry) => entry.textContent === text); assert.ok(result, text); return result as HTMLButtonElement; };
   try {
     await act(async () => root.render(<Harness projectId="p1" />));
+    assert.doesNotMatch(document.body.textContent!, /允许工作台使用此账号|保存所选账号授权/);
     assert.match(document.body.textContent!, /手动改过/);
     await act(async () => button("修改日期").click()); assert.equal(writes[0]?.projectId, "p1"); assert.equal(writes[0]?.revision, 4);
     await act(async () => button("校验并预览导入").click()); assert.equal(previewCalls, 0); assert.match(document.body.textContent!, /排期需审批/); assert.equal(confirmCalls, 0);

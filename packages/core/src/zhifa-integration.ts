@@ -138,9 +138,26 @@ export class ZhifaIntegrationService {
       const module = this.options.runtimeModulePath ? await import(pathToFileURL(this.options.runtimeModulePath).href) : await import("tuyan:zhifa-integration");
       factory = module.createZhifaRuntime as NonNullable<ZhifaIntegrationOptions["runtimeFactory"]>;
     }
-    return factory(runtimeOptions);
-  }
-  #releaseIdleLease() {
+    const runtime = factory(runtimeOptions);
+    const inherited = await json<Partial<Record<ZhifaPlatform, { default: string[] }>> | null>(path.join(this.options.dataRoot, "accounts.json"), null);
+    if (inherited) {
+      // 沿用原知发的一份账号配置；项目只保存素材和计划，不要求重复授权。
+      for (const selected of platforms) {
+        const names = inherited[selected]?.default;
+        if (!Array.isArray(names) || names.length > 200 || names.some(name => typeof name !== "string" || !name.trim())) {
+          runtime.dispose(); fail("知发账号配置无效，请检查迁入的原账号清单");
+        }
+      }
+      for (const selected of platforms) {
+        const names = [...new Set(inherited[selected]!.default)];
+        if (JSON.stringify(runtime.authorization()[selected] || []) !== JSON.stringify(names)) {
+          const accountMapping = saved.accountMapping as Partial<Record<ZhifaPlatform, Record<string, string>>> | undefined;
+          runtime.authorize(selected, names, accountMapping?.[selected] || {});
+        }
+      }
+    }
+    return runtime;
+  }  #releaseIdleLease() {
     const lease = this.#publishLease;
     if (!lease || lease.preparing || lease.manualInFlight) return;
     const activity = lease.runtime?.activity();
@@ -511,7 +528,6 @@ export class ZhifaIntegrationService {
         c.runtime.dispose(); c.runtime = fresh; lease.runtime = fresh;
       }
       const runtime = lease.runtime;
-      if (!runtime.authorization().xiaohongshu?.length) fail("请先明确授权小红书账号");
       lease.preparing = false;
       if (action === "start") {
         if (JSON.stringify(input.platforms) !== '["xiaohongshu"]') fail("当前调度仅支持小红书");
