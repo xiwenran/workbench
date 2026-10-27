@@ -34,6 +34,41 @@ test('prepares exact ZIP, singleflight, reuses verified cache across managers an
   await fs.writeFile(f.manager.binding('codex', 'executable'), 'tampered'); await assert.rejects(f.manager.ensure('codex'), { code: 'CACHE_MISMATCH' }); assert.equal(f.downloads(), 1);
 });
 test('two instances serialize installation without duplicate download', async () => { const f = await fixture(); await Promise.all([f.manager.ensure('codex'), new RuntimeComponentManager(f.init).ensure('codex')]); assert.equal(f.downloads(), 1); });
+test('two managers recover a stopped process lock and retain its nonempty quarantine', async t => {
+  const f = await fixture(); await f.manager.initializeBase();
+  const metadata = path.join(path.dirname(f.manager.resourceRoot), 'metadata');
+  const lock = path.join(metadata, 'codex.lock'); const owner = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  await fs.mkdir(lock); await fs.writeFile(path.join(lock, '.owner'), owner); await fs.writeFile(path.join(lock, '.process'), '2147483647');
+  const kill = process.kill.bind(process);
+  t.mock.method(process, 'kill', (pid: number, signal: any) => { if (pid === 2147483647) throw Object.assign(new Error('stopped'), { code: 'ESRCH' }); return kill(pid, signal); });
+  await Promise.all([f.manager.ensure('codex'), new RuntimeComponentManager(f.init).ensure('codex')]);
+  assert.equal(f.downloads(), 1);
+  assert.equal(await fs.readFile(path.join(metadata, `codex.abandoned-${owner}`, '.owner'), 'utf8'), owner);
+});
+test('interruption before atomic lock publication cannot block another manager', async () => {
+  const f = await fixture(); await f.manager.initializeBase();
+  const metadata = path.join(path.dirname(f.manager.resourceRoot), 'metadata');
+  for (const suffix of ['empty', 'owner-only']) {
+    const pending = path.join(metadata, `codex.pending-${suffix}`); await fs.mkdir(pending);
+    if (suffix === 'owner-only') await fs.writeFile(path.join(pending, '.owner'), 'interrupted');
+  }
+  await f.manager.ensure('codex'); assert.equal(f.downloads(), 1);
+  assert.ok((await fs.readdir(metadata)).includes('codex.pending-empty'));
+  assert.equal(await fs.readFile(path.join(metadata, 'codex.pending-owner-only/.owner'), 'utf8'), 'interrupted');
+});
+test('retries if another recovery moves the lock between identity and owner checks', async t => {
+  const f = await fixture(); await f.manager.initializeBase();
+  const metadata = path.join(path.dirname(f.manager.resourceRoot), 'metadata'); const lock = path.join(metadata, 'codex.lock');
+  const owner = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+  await fs.mkdir(lock); await fs.writeFile(path.join(lock, '.owner'), owner); await fs.writeFile(path.join(lock, '.process'), '2147483647');
+  const kill = process.kill.bind(process); t.mock.method(process, 'kill', (pid: number, signal: any) => { if (pid === 2147483647) throw Object.assign(new Error('stopped'), { code: 'ESRCH' }); return kill(pid, signal); });
+  const read = fs.readFile.bind(fs); let checks = 0;
+  t.mock.method(fs, 'readFile', (async (file: any, options: any) => {
+    if (file === path.join(lock, '.owner') && ++checks === 2) await fs.rename(lock, path.join(metadata, `codex.abandoned-${owner}`));
+    return read(file, options);
+  }) as typeof fs.readFile);
+  await f.manager.ensure('codex'); assert.equal(f.downloads(), 1);
+});
 for (const [label, opts, code] of [['wrong target', { target: 'win32-x64' }, 'MANIFEST_IDENTITY'], ['extra member', { extra: true }, 'EXTRA_MEMBER'], ['execute bits', { mode: 0o100644 }, 'MEMBER_MODE'], ['escaping link', { link: '../../../../escape' }, 'UNSAFE_PATH']] as const) test(`rejects ${label}`, async () => { const f = await fixture(opts); await assert.rejects(f.manager.ensure('codex'), { code }); });
 test('accepts declared internal symlink', async () => { const f = await fixture({ link: 'codex' }); await f.manager.ensure('codex'); assert.equal(await fs.readlink(path.join(f.manager.resourceRoot, 'vendor/codex/darwin-arm64/alias')), 'codex'); });
 test('rejects catalog hash, invalid paths and dependency cycles', async () => {

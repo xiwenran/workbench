@@ -34,14 +34,46 @@ export class RuntimeComponentManager {
   }
   private async locked<T>(name: string, operation: () => Promise<T>): Promise<T> {
     await this.directories(); const lock = path.join(this.metadataRoot, `${name}.lock`); const token = randomUUID(); let acquired = false;
-    for (let attempt = 0; attempt < 101; attempt++) { try { await fs.mkdir(lock); acquired = true; break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; const st = await fs.lstat(lock); if (!st.isDirectory() || st.isSymbolicLink()) componentFailure('UNSAFE_CACHE_PATH'); if (attempt < 100) await delay(100); } }
+    const pending = path.join(this.metadataRoot, `${name}.pending-${token}`);
+    await fs.mkdir(pending); const identity = await fs.lstat(pending);
+    await fs.writeFile(path.join(pending, '.owner'), token, { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(path.join(pending, '.process'), String(process.pid), { flag: 'wx', mode: 0o600 });
+    try {
+      for (let attempt = 0; attempt < 101; attempt++) {
+        try { await fs.rename(pending, lock); acquired = true; break; }
+        catch (e) {
+          if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+          let st; try { st = await fs.lstat(lock); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+          if (!st.isDirectory() || st.isSymbolicLink()) componentFailure('UNSAFE_CACHE_PATH');
+          if (await this.retireStoppedLock(lock, name, st)) continue;
+          if (attempt < 100) await delay(100);
+        }
+      }
+    } finally { if (!acquired) await this.cleanOwnedDirectory(pending, token, identity); }
     if (!acquired) throw new RuntimeComponentError('CACHE_BUSY', '组件正在由其他窗口准备，请稍后重试', true);
-    const identity = await fs.lstat(lock); await fs.writeFile(path.join(lock, '.owner'), token, { flag: 'wx', mode: 0o600 });
     try { return await operation(); } finally {
       const released = path.join(this.metadataRoot, `${name}.lock-${token}`); const current = await fs.lstat(lock);
       if (!current.isDirectory() || current.isSymbolicLink() || current.ino !== identity.ino || current.dev !== identity.dev || await fs.readFile(path.join(lock, '.owner'), 'utf8') !== token) componentFailure('LOCK_OWNERSHIP');
       await fs.rename(lock, released); await this.cleanOwnedDirectory(released, token, identity);
     }
+  }
+  private async retireStoppedLock(lock: string, name: string, identity: { ino: number; dev: number }): Promise<boolean> {
+    let owner: string; let pid: number;
+    try {
+      owner = await fs.readFile(path.join(lock, '.owner'), 'utf8');
+      pid = Number(await fs.readFile(path.join(lock, '.process'), 'utf8'));
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+    if (!/^[a-f0-9-]{36}$/.test(owner) || !Number.isSafeInteger(pid) || pid <= 0) componentFailure('LOCK_OWNERSHIP');
+    try { process.kill(pid, 0); return false; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false; }
+    let current;
+    try { current = await fs.lstat(lock); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true; throw error; }
+    if (current.ino !== identity.ino || current.dev !== identity.dev) return false;
+    try { if (await fs.readFile(path.join(lock, '.owner'), 'utf8') !== owner) return false; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true; throw error; }
+    // 保留非空的固定隔离目录，使并发恢复者不能把新锁移到同一目标；不删除中断现场。
+    try { await fs.rename(lock, path.join(this.metadataRoot, `${name}.abandoned-${owner}`)); return true; }
+    catch (error) { if (['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) return false; throw error; }
   }
   initializeBase(): Promise<void> {
     if (!this.baseTask) this.baseTask = this.locked('base', async () => {
