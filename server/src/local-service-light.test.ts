@@ -46,6 +46,24 @@ test('空轻量组件启动保留本地项目与知识登记，状态读取不�
       assert.deepEqual(ensureTraces, [], route);
     }
     assert.deepEqual(ensureTraces, []);
+    // 多个会话控件可同时读取权限目录；缺少组件时立即返回，不解析正文或准备资源。
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      const response = await fetch(service.origin + '/api/conversations/global/native/permissions', {
+        method: 'POST', headers, body: '{', signal: AbortSignal.timeout(3000)
+      });
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).code, 'COMPONENT_NOT_PREPARED');
+    }));
+    assert.deepEqual(ensureTraces, []);
+    const created = await fetch(service.origin + '/api/projects', {
+      method: 'POST', headers, body: JSON.stringify({ name: '权限目录隔离检查' }), signal: AbortSignal.timeout(3000)
+    });
+    assert.equal(created.status, 201);
+    const { project } = await created.json();
+    const assistance = await fetch(service.origin + '/api/publishing-assistance/projects/' + project.id, { headers, signal: AbortSignal.timeout(3000) });
+    assert.equal(assistance.status, 200);
+    assert.deepEqual(await assistance.json(), { proposals: [] });
+    assert.deepEqual(ensureTraces, []);
     for (const route of ['/runtime-components', '/knowledge/status', '/bootstrap', '/codex/runtime', '/codex/account/status']) {
       const response = await fetch(service.origin + '/api' + route, { headers });
       assert.equal(response.status, 200, route);
