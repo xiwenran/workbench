@@ -7,6 +7,25 @@ import { startLocalService } from './local-service.js';
 import type { RuntimeComponentHost } from '../../packages/core/src/runtime-component-host.js';
 import type { RuntimeComponentId, RuntimeComponentSnapshot } from '../../packages/core/src/runtime-component-types.js';
 
+test('知发移除独立写作后，读取状态不再依赖旧写作凭据', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'zhifa-no-writing-')));
+  const purposes: string[] = [];
+  const service = await startLocalService({ applicationRoot: root, appDataDir: path.join(root, 'app'), projectsRoot: path.join(root, 'projects'), port: 0,
+    integrationVault: { available: async () => true, has: async () => false, write: async () => { throw new Error('此检查不写凭据'); }, readRuntime: async (purpose: string) => {
+      purposes.push(purpose); if (purpose === 'zhifaWriting') throw new Error('旧写作凭据不可用');
+      return (purpose === 'zhifaFeishu' ? { appSecret: null, appToken: null, xiaohongshuAppToken: null, douyinAppToken: null } : { apiKey: null }) as any;
+    } }
+  });
+  const headers = { 'x-tuyan-session': service.sessionToken, 'content-type': 'application/json' };
+  try {
+    const created = await fetch(service.origin + '/api/projects', { method: 'POST', headers, body: JSON.stringify({ name: '状态检查' }) });
+    assert.equal(created.status, 201); const { project } = await created.json();
+    const response = await fetch(service.origin + '/api/zhifa/status?projectId=' + encodeURIComponent(project.id), { headers });
+    assert.equal(response.status, 200, await response.text());
+    assert.ok(purposes.includes('zhifaFeishu')); assert.ok(!purposes.includes('zhifaWriting'));
+  } finally { await service.stop(); }
+});
+
 test('空轻量组件启动保留本地项目与知识登记，状态读取不下载，prepare 不重启服务', async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'light-service-')));
   const resourceRoot = path.join(root, 'resources');

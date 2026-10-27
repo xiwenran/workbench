@@ -351,7 +351,8 @@ export async function startLocalService(options: LocalServiceOptions) {
     getProjectRoot: async projectId => (await svc.getProject(projectId)).path,
     getRuntimeConfig: async () => {
       const config = validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).zhifa;
-      const [feishu, writing, yixiaoer] = await Promise.all([credentials.zhifaFeishu(), credentials.zhifaWriting(), credentials.zhifaYixiaoer()]);
+      const [feishu, yixiaoer] = await Promise.all([credentials.zhifaFeishu(), credentials.zhifaYixiaoer()]);
+      const writing = { ...config.aiWriting, enabled: false, apiKey: null };
       return { feishu, writing, yixiaoer, schedule: config.schedule, defaultMusic: config.defaultMusic };
     }
   });

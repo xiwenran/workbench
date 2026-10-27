@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
 import { ZhifaIntegrationError, type ZhifaIntegrationService } from "../../../packages/core/src/zhifa-integration.js";
+import { IntegrationSettingsError } from '../../../packages/core/src/integration-settings.js';
 
 export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, options: LocalSessionOptions) {
   const app = new Hono();
@@ -11,7 +12,7 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   const uploadLimit = bodyLimit({ maxSize: 300 * 1024 * 1024 });
   const backupLimit = bodyLimit({ maxSize: 128 * 1024 * 1024 });
   app.use("/zhifa/*", (c, next) => c.req.method === "PUT" && c.req.path.endsWith("/zhifa/sources/upload") ? uploadLimit(c, next) : c.req.path.endsWith("/zhifa/backups/preview") ? backupLimit(c, next) : ordinaryLimit(c, next));
-  app.onError((error, c) => c.json({ error: error instanceof ZhifaIntegrationError ? error.message : error instanceof SyntaxError ? "请求格式无效" : "知发操作失败，请检查连接和运行记录" }, error instanceof ZhifaIntegrationError ? error.status : error instanceof HTTPException ? error.status : error instanceof SyntaxError ? 400 : 500));
+  app.onError((error, c) => c.json({ error: error instanceof ZhifaIntegrationError || error instanceof IntegrationSettingsError ? error.message : error instanceof SyntaxError ? "请求格式无效" : "知发操作失败，请检查连接和运行记录" }, error instanceof ZhifaIntegrationError ? error.status : error instanceof IntegrationSettingsError ? 503 : error instanceof HTTPException ? error.status : error instanceof SyntaxError ? 400 : 500));
   app.post("/zhifa/backups/export", async c => {
     if (!service.backup) return c.json({ error: "此环境未启用知发迁移备份" }, 503);
     try { const body = await c.req.json(); return c.json(await service.backup.export(body.projectId), 200, { "Cache-Control": "no-store" }); }
