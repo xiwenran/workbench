@@ -522,6 +522,16 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   api.route('/', createRuntimeComponentsRouter(components, authorization));
   if (components) {
+    let restoringCachedAi: Promise<void> | undefined;
+    const restoreCachedAi = () => restoringCachedAi ??= (async () => {
+      if (client?.connectionNonce) return;
+      const snapshot = await components.status();
+      const required = ['codex', 'echo-runtime', ...(components.catalog.components.some(item => item.id === 'computer-use') ? ['computer-use'] : []), ...(process.platform === 'win32' ? ['windows-git'] : [])];
+      if (!required.every(id => snapshot.components.some(item => item.id === id && item.state === 'ready'))) return;
+      await prepareAi();
+      await account?.refresh();
+    })().finally(() => { restoringCachedAi = undefined; });
+    api.use('/codex/account/status', async (_c, next) => { await restoreCachedAi(); await next(); });
     // 元数据和组件状态读取不触发下载；业务执行仍在本次请求内继续。
     api.use('/knowledge/*', async (c, next) => {
       const suffix = c.req.path.slice('/api/knowledge/'.length);
@@ -536,6 +546,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     api.use('/conversations/*', async (c, next) => {
       const readonlyMetadata = c.req.method === 'GET' && /^\/api\/conversations\/(?:modes|skills|approval-requirements)$/.test(c.req.path)
         || c.req.method === 'POST' && c.req.path === '/api/conversations/global/native/permissions';
+      if (readonlyMetadata && !client?.connectionNonce) await restoreCachedAi();
       if (readonlyMetadata && !client?.connectionNonce) {
         return c.json({ error: 'AI 组件尚未准备，请先连接 AI 或开始会话。', code: 'COMPONENT_NOT_PREPARED', componentId: 'codex' }, 503);
       }
