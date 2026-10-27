@@ -21,7 +21,7 @@ export function patchZhifaTaskPagination(code) {
       const seenIds = new Set();
       let expectedTotal = null;
       for (let page = 1; ; page++) {
-        const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 50 });
+        const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 200 });
         if (!Array.isArray(result.data)) throw new Error("蚁小二任务分页返回格式无效");
         if (result.totalSize !== null && result.totalSize !== undefined) {
           const total = Number(result.totalSize);
@@ -35,7 +35,7 @@ export function patchZhifaTaskPagination(code) {
         }
         tasks.push(...result.data);
         if (expectedTotal !== null && tasks.length > expectedTotal) throw new Error("蚁小二任务数量超过返回总数，本轮不提交");
-        if (result.data.length < 50) {
+        if (result.data.length < 200) {
           if (expectedTotal !== null && tasks.length !== expectedTotal) throw new Error("蚁小二任务分页提前结束，未能完整读取，本轮不提交");
           return tasks;
         }

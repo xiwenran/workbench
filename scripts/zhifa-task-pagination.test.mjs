@@ -14,14 +14,15 @@ async function queryTasks(mode) {
     if (request.url.includes('/teams')) data = { data: [{ id: 'fixture-team', name: 'fixture' }] };
     else {
       assert.equal(request.url, '/v2/taskSets');
+      assert.equal(request.params.size, 200);
       const page = request.params.page;
       pages.push(page);
       if (mode === 'error') throw new Error('fixture network unavailable');
       const current = mode === 'repeat' ? 1 : page;
-      const count = page > 101 ? 0 : mode === 'short' && page === 101 ? 10 : 50;
+      const count = page > 101 ? 0 : mode === 'short' && page === 101 ? 10 : 200;
       const rows = Array.from({ length: count }, (_, i) => ({ id: `task-${current}-${i}`, taskSetStatus: 'allsuccessful' }));
       if (mode === 'overlap' && page === 2) rows[0].id = 'task-1-0';
-      data = { data: { data: rows, totalSize: mode === 'zero-change' && page === 2 ? 0 : 5050 } };
+      data = { data: { data: rows, totalSize: mode === 'zero-change' && page === 2 ? 0 : 20200 } };
     }
     return { data, status: 200, statusText: 'OK', headers: {}, config: request };
   } });

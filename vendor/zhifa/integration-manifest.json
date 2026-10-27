@@ -16,7 +16,7 @@
     "ai-writer.js": "4be5765c2798abef6b7502ad5ad27462291ddb4ff4df323c9467385236a7cc46"
   },
   "adapterSources": {
-    "prepare-zhifa-integration.mjs": "3c83bc1327cd865459c74e1fe3e8f7a7fae574d0f22a032abb78c1886cdc0abd",
+    "prepare-zhifa-integration.mjs": "72162812f62e677321d9d9663c43eb72acff608485098f1bd25239cd7dec65a9",
     "zhifa-integration-entry.cjs": "ebeeff6bba89efe4f70ada2db83892347737666b9d54079632b2f5c4c84606bf",
     "zhifa-integration-config.cjs": "e4643412a9da8fbd0a311c044723efb101738393f06c0efb961f7f9f79290b75",
     "zhifa-integration-writing.cjs": "3ddbef583922558f8c400e9e923aa62dbbc3496a6c01e6a29b778c39123036cb"
@@ -135,7 +135,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "0f958c68e6bbf6ab595e2e079f68bff82d44f7a94aa19d806ced7b30363318b2",
+  "bundleSha256": "c8ac66ac6a5c7230bded9df390b13d82d84a20a60993c9c4914c6ca66a799802",
   "exclusions": [
     "server",
     "config-store",
