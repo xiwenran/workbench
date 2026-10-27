@@ -5,21 +5,23 @@ import { SettingsActions, SettingsCard, SettingsFold, SettingsStatus } from "./S
 import { WorkbenchModal } from "./WorkbenchModal.js";
 
 const Context = createContext<RuntimeComponentsController | null>(null);
+const componentLabels = { codex: 'AI 引擎', 'echo-runtime': '任务规则与知识库', 'windows-git': 'Windows 执行工具', rongjing: '图文合成', video: '视频制作', 'computer-use': '电脑操作' };
 export const useRuntimeComponentsContext = () => useContext(Context);
 
 function bytes(value: number) {
   return value < 1048576 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1048576).toFixed(1)} MB`;
 }
 function ComponentStatus({ item, controller }: { item: RuntimeComponentSnapshot; controller: RuntimeComponentsController }) {
+  const label = componentLabels[item.id];
   const busy = controller.pending.includes(item.id) || runtimePreparing(item.state);
   const downloaded = item.downloadedBytes;
   const total = item.totalBytes;
   const measured = typeof downloaded === "number" && Number.isFinite(downloaded) && downloaded >= 0;
   const knownTotal = typeof total === "number" && Number.isFinite(total) && total > 0;
   return <div className="runtime-component" data-component-id={item.id}>
-    <strong>{item.label}</strong>
+    <strong>{label}</strong>
     <SettingsStatus tone={item.state === "ready" ? "ok" : item.state === "failed" ? "warn" : "off"}>{item.message}</SettingsStatus>
-    {item.state === "downloading" && <><progress aria-label={`${item.label}下载进度`} {...(measured && knownTotal ? { max: total, value: Math.min(downloaded, total) } : {})} />{measured && <p className="sc__hint">{bytes(downloaded)}{knownTotal ? ` / ${bytes(total)}` : ""}</p>}</>}
+    {item.state === "downloading" && <><progress aria-label={`${label}下载进度`} {...(measured && knownTotal ? { max: total, value: Math.min(downloaded, total) } : {})} />{measured && <p className="sc__hint">{bytes(downloaded)}{knownTotal ? ` / ${bytes(total)}` : ""}</p>}</>}
     {item.error && <p role="alert" className="sc__alert">{item.error.message}</p>}
     {item.supported && (item.state === "not_prepared" || (item.state === "failed" && item.error?.retryable)) && <SettingsActions><button type="button" className="ghost-button" disabled={busy} onClick={() => void controller.prepare(item.id)}>{busy ? "正在准备…" : item.state === "failed" ? "重试准备" : "准备组件"}</button></SettingsActions>}
     {item.version && <SettingsFold summary="版本信息"><p>{item.version}</p></SettingsFold>}

@@ -10,6 +10,7 @@ import { tsImport } from 'tsx/esm/api';
 
 const { parseRuntimeComponentCatalog, validateFiles, safeRelative, inMount } = await tsImport('../packages/core/src/runtime-component-catalog.ts', import.meta.url);
 export const catalogRelativePath = 'runtime-components/catalog.json';
+export const componentLabels = Object.freeze({ codex: 'AI 引擎', 'echo-runtime': '任务规则与知识库', 'windows-git': 'Windows 执行工具', rongjing: '图文合成', video: '视频制作', 'computer-use': '电脑操作' });
 export const componentMounts = target => ({ codex: [`vendor/codex/${target}`], 'echo-runtime': [`echo/runtime/${target}`], 'windows-git': ['git-runtime/win32-x64'], rongjing: [`rongjing/${target}`], video: ['scripts/video', 'vendor/video', 'video', 'bin', 'node_modules/@napi-rs'], 'computer-use': [`computer-use/${target}`] });
 export const baseResourcePaths = ['wechat', 'echo/workflow-sources', 'echo/pipeline-sources', 'echo/hook-sources', 'echo/echo-hook-runner.py', 'vendor/codex/manifest.json', 'vendor/codex/LICENSE', 'vendor/codex/NOTICE', 'animation-effects', 'social-research/android', 'product-workspace', 'mobile-douyin'];
 export const canonicalBytes = value => Buffer.from(JSON.stringify(value) + '\n');
@@ -158,19 +159,75 @@ export async function verifyRuntimeComponentSources({ resourceRoot, target, sign
   if (!manifest.targets[target]) throw new Error('不支持的组件平台');
   await verifyCodexResources(path.join(resourceRoot, 'vendor/codex', target), manifest.targets[target]);
   await verifyComputerUseRuntime(path.join(resourceRoot, 'computer-use', target), target);
-  await resolveEchoRuntimeBundle(resourceRoot, platform, arch);
-  await verifyVideoRuntime(resourceRoot);
   if (target === 'win32-x64') {
+    await verifyWindowsEchoSources(resourceRoot);
+    await verifyWindowsVideoSources(resourceRoot);
     const { verifyWindowsGitRuntime } = await import('./prepare-windows-git-runtime.mjs');
     const { verifyWindowsRongjingWorker } = await import('./windows-rongjing-runtime.mjs');
     await verifyWindowsGitRuntime(path.join(resourceRoot, 'git-runtime', target));
     await verifyWindowsRongjingWorker(path.join(resourceRoot, 'rongjing', target), target);
   } else {
+    await resolveEchoRuntimeBundle(resourceRoot, platform, arch);
+    await verifyVideoRuntime(resourceRoot);
     const { verifyRongjingWorker } = await import('./protection-config.mjs');
     const { verifyVideoSigning } = await import('./check-protected.mjs');
     await verifyRongjingWorker(path.join(resourceRoot, 'rongjing', target), target, signingAnchors.rongjing);
     await verifyVideoSigning(resourceRoot, signingAnchors.video);
   }
+}
+
+async function readPlainManifest(root, relative, maximumBytes) {
+  const file = path.join(root, relative), stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maximumBytes || await fs.realpath(file) !== file) throw new Error('构建资源清单路径或大小无效');
+  const bytes = await fs.readFile(file);
+  return { bytes, manifest: JSON.parse(bytes.toString('utf8')) };
+}
+
+export async function verifyWindowsEchoSources(resourceRoot, expectedManifestSha256) {
+  const { ECHO_RUNTIME_MANIFEST_PINS } = await tsImport('../packages/core/src/echo-runtime-pins.ts', import.meta.url);
+  const target = 'win32-x64', mount = `echo/runtime/${target}`, root = path.join(resourceRoot, mount);
+  const { bytes, manifest: m } = await readPlainManifest(root, 'manifest.json', 4 * 1024 * 1024);
+  if (digestBytes(bytes) !== (expectedManifestSha256 ?? ECHO_RUNTIME_MANIFEST_PINS[target])) throw new Error('Echo 运行资源清单不属于当前已核验版本');
+  if (m.schemaVersion !== 1 || m.platform !== target || typeof m.version !== 'string' || !m.version || !Array.isArray(m.capabilities) || !m.capabilities.every(c => typeof c === 'string' && /^[a-z][a-z0-9-]*$/.test(c)) || !m.files || typeof m.files !== 'object' || Array.isArray(m.files)) throw new Error('Echo 运行资源清单或平台不兼容');
+  const python = safeRelative(m.python), source = safeRelative(m.source), names = Object.keys(m.files);
+  if (!Object.hasOwn(m.files, python) || !names.some(name => name.startsWith(`${source}/`)) || names.length > 20000) throw new Error('Echo 运行资源路径未进入清单');
+  const inventory = await inventoryResources(resourceRoot, [mount], target);
+  const actualNames = Object.keys(inventory).map(name => name.slice(mount.length + 1)).filter(name => name !== 'manifest.json').sort();
+  if (JSON.stringify(actualNames) !== JSON.stringify(names.sort())) throw new Error('Echo 运行资源清单与实际文件不一致');
+  for (const name of names) {
+    safeRelative(name); const actual = inventory[`${mount}/${name}`], entry = m.files[name];
+    if (!entry || typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) || actual.kind !== 'file' || actual.bytes > 160 * 1024 * 1024 || actual.sha256 !== entry.sha256) throw new Error('Echo 运行资源内容校验失败');
+  }
+  if (!(await fs.stat(path.join(root, source))).isDirectory() || !(await fs.stat(path.join(root, python))).isFile()) throw new Error('Echo 运行入口类型无效');
+  // 构建机只核对 Windows PE 文件，不在 macOS 对它做 Unix 可执行位判断。
+  await fs.access(path.join(root, python), fs.constants.F_OK);
+  return digestBytes(bytes);
+}
+
+export async function verifyWindowsVideoSources(resourceRoot) {
+  const { videoSourceFiles, verifyVideoSources } = await import('./prepare-video-runtime.mjs');
+  const sourceLock = new URL('../vendor/video/runtime-lock.json', import.meta.url);
+  const lock = JSON.parse(await fs.readFile(sourceLock, 'utf8'));
+  const configuration = lock.targets['win32-x64'];
+  const { bytes, manifest: m } = await readPlainManifest(resourceRoot, 'video/runtime-manifest.json', 8 * 1024 * 1024);
+  if (m.version !== 1 || m.target !== 'win32-x64' || m.available !== true || m.python !== configuration.pythonSource || m.lockSha256 !== digestBytes(Buffer.from(JSON.stringify(lock))) || !m.files || typeof m.files !== 'object' || Array.isArray(m.files)) throw new Error('Windows 视频清单身份或固定依赖不符');
+  const bundledLock = JSON.parse(await fs.readFile(path.join(resourceRoot, 'vendor/video/runtime-lock.json'), 'utf8'));
+  if (JSON.stringify(bundledLock) !== JSON.stringify(lock)) throw new Error('Windows 视频随包依赖锁不符');
+  await verifyVideoSources(resourceRoot);
+  const inventory = await inventoryResources(resourceRoot, componentMounts('win32-x64').video, 'win32-x64');
+  const actualNames = Object.keys(inventory).filter(name => name !== 'video/runtime-manifest.json').sort();
+  if (JSON.stringify(actualNames) !== JSON.stringify(Object.keys(m.files).sort())) throw new Error('Windows 视频文件闭包不符');
+  for (const [name, expected] of Object.entries(m.files)) {
+    safeRelative(name); const actual = inventory[name];
+    if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected) || actual.kind !== 'file' || actual.sha256 !== expected) throw new Error(`Windows 视频资源摘要不符：${name}`);
+  }
+  for (const name of [...videoSourceFiles, 'video/ffmpeg-LICENSE.txt', 'video/ffprobe-LICENSE.txt']) if (!m.files[name]) throw new Error('Windows 视频固定资源缺项');
+  for (const [name, tool] of Object.entries(configuration.tools)) if (m.files[`bin/${name}.exe`] !== tool.binarySha256) throw new Error('Windows 视频程序与固定发行版不符');
+  const canvas = JSON.parse(await fs.readFile(path.join(resourceRoot, 'node_modules/@napi-rs/canvas/package.json'), 'utf8'));
+  if (canvas.version !== lock.canvasVersion) throw new Error('Windows Canvas 固定版本不符');
+  const python = safeRelative(m.python);
+  if (!(await fs.stat(path.join(resourceRoot, python))).isFile() || await fs.realpath(path.join(resourceRoot, python)) !== path.join(resourceRoot, python)) throw new Error('Windows 视频解释器路径无效');
+  return digestBytes(bytes);
 }
 
 export async function runtimeComponentBindings(resourceRoot, target) {
@@ -243,7 +300,7 @@ export async function packageRuntimeComponents({ resourceRoot, output, target, s
   for (const [id, mounts] of Object.entries(definitions)) {
     const archive = path.join(output, `${id}-${target}.zip`);
     const packaged = await archiveRuntimeComponent({ resourceRoot, mounts, id, target, sourceCommit, archive });
-    components.push({ id, label: id, version: release, requires: id === 'video' ? ['echo-runtime'] : [], mounts, ...(bindings[id] ? { bindings: bindings[id] } : {}), archive: { url: urls[id], ...packaged.archive }, manifestSha256: packaged.manifestSha256 });
+    components.push({ id, label: componentLabels[id], version: release, requires: id === 'video' ? ['echo-runtime'] : [], mounts, ...(bindings[id] ? { bindings: bindings[id] } : {}), archive: { url: urls[id], ...packaged.archive }, manifestSha256: packaged.manifestSha256 });
   }
   const catalog = { schemaVersion: 1, release, target, sourceCommit, baseFiles, components };
   const bytes = canonicalBytes(catalog); parseRuntimeComponentCatalog(bytes, digestBytes(bytes));

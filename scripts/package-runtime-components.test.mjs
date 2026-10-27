@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { createHash } from 'node:crypto';
 import { desktopBuildMode } from './protection-config.mjs';
 import { validateLightPackageProtection } from './package-desktop.mjs';
-import { archiveRuntimeComponent, inventoryResources, packageRuntimeComponents, copyCatalogBase, componentMounts, baseResourcePaths, runtimeComponentBindings, verifyLightResources, digestBytes, readComponentCatalog } from './package-runtime-components.mjs';
+import { archiveRuntimeComponent, inventoryResources, packageRuntimeComponents, copyCatalogBase, componentMounts, baseResourcePaths, runtimeComponentBindings, verifyWindowsEchoSources, verifyWindowsVideoSources, verifyLightResources, digestBytes, readComponentCatalog } from './package-runtime-components.mjs';
 
 const qa = path.resolve('.tmp/light-share-20261027/build/qa');
 async function fixture() { await fs.mkdir(qa, { recursive: true }); return fs.mkdtemp(path.join(qa, 'fixture-')); }
@@ -73,6 +73,7 @@ test('Windows六组件目录、轻包基文件和编译摘要一致；篡改、�
   const packaged = await packageRuntimeComponents({ resourceRoot: resources, output, target: 'win32-x64', sourceCommit, release: 'fixture', urls: Object.fromEntries(Object.keys(definitions).map(id => [id, `https://components.invalid/${id}.zip`])) });
   const { catalog } = await readComponentCatalog(packaged.catalogFile);
   assert.equal(catalog.components.length, 6); assert.deepEqual(catalog.components.find(c => c.id === 'video').requires, ['echo-runtime']);
+  assert.deepEqual(Object.fromEntries(catalog.components.map(c => [c.id, c.label])), { codex: 'AI 引擎', 'echo-runtime': '任务规则与知识库', 'windows-git': 'Windows 执行工具', rongjing: '图文合成', video: '视频制作', 'computer-use': '电脑操作' });
   assert.equal(Object.keys(catalog.baseFiles).length, baseResourcePaths.length);
   assert.deepEqual(catalog.components.find(c => c.id === 'echo-runtime').bindings, { python: 'echo/runtime/win32-x64/python/python.exe', source: 'echo/runtime/win32-x64/source' });
   assert.deepEqual(catalog.components.find(c => c.id === 'rongjing').bindings, { executable: 'rongjing/win32-x64/tuyan-rongjing-worker.exe' });
@@ -103,4 +104,29 @@ test('Mac绑定从实际manifest读取，缺失入口立即失败', async () => 
   });
   await fs.rename(path.join(root, 'rongjing/darwin-arm64/tuyan-rongjing-worker'), path.join(root, 'rongjing/darwin-arm64/missing-worker'));
   await assert.rejects(runtimeComponentBindings(root, 'darwin-arm64'), { code: 'ENOENT' });
+});
+
+test('Windows Echo构建校验在Mac读取无Unix执行位PE，仍拒绝摘要漂移与额外文件', async () => {
+  const root = await fixture(), mount = 'echo/runtime/win32-x64';
+  const python = Buffer.from('PE fixture'), source = Buffer.from('source fixture');
+  await write(root, `${mount}/python/python.exe`, python, 0o644);
+  await write(root, `${mount}/source/entry.py`, source);
+  const manifest = { schemaVersion: 1, platform: 'win32-x64', version: 'fixture', python: 'python/python.exe', source: 'source', capabilities: ['knowledge-current'], files: { 'python/python.exe': { sha256: digestBytes(python) }, 'source/entry.py': { sha256: digestBytes(source) } } };
+  const bytes = Buffer.from(JSON.stringify(manifest)); await write(root, `${mount}/manifest.json`, bytes);
+  const expected = digestBytes(bytes);
+  assert.equal(await verifyWindowsEchoSources(root, expected), expected);
+  await assert.rejects(verifyWindowsEchoSources(root, '0'.repeat(64)), /已核验版本/);
+  await fs.writeFile(path.join(root, mount, 'source/entry.py'), 'tampered');
+  await assert.rejects(verifyWindowsEchoSources(root, expected), /内容校验/);
+  await fs.writeFile(path.join(root, mount, 'source/entry.py'), source);
+  await write(root, `${mount}/extra.py`, 'extra');
+  await assert.rejects(verifyWindowsEchoSources(root, expected), /实际文件/);
+});
+
+test('Windows视频构建校验拒绝目标错配和固定lock摘要漂移', async () => {
+  const root = await fixture();
+  await write(root, 'video/runtime-manifest.json', JSON.stringify({ version: 1, target: 'darwin-arm64', available: true, files: {} }));
+  await assert.rejects(verifyWindowsVideoSources(root), /固定依赖/);
+  await fs.writeFile(path.join(root, 'video/runtime-manifest.json'), JSON.stringify({ version: 1, target: 'win32-x64', available: true, lockSha256: '0'.repeat(64), files: {} }));
+  await assert.rejects(verifyWindowsVideoSources(root), /固定依赖/);
 });
