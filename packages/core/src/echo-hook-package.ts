@@ -293,17 +293,20 @@ export class EchoHookPackageManager {
     if (await fs.realpath(runtime.codexHome) !== this.managedHome) throw new Error("内置引擎目录发生重定向");
     return client;
   }
-  async #package(sha: string): Promise<Manifest> {
+  async #package(sha: string, requireRuntime = true): Promise<Manifest> {
     if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error("运行包绑定无效");
     const directory = path.join(this.root, sha), raw = await read(path.join(directory, "manifest.json"));
     if (hash(raw) !== sha) throw new Error("运行包 manifest 损坏");
     const manifest = JSON.parse(raw.toString()) as Manifest;
     if (![1, 2].includes(manifest.adapterVersion) || !isSupportedCodexEngineVersion(manifest.engineVersion) || JSON.stringify(manifest.checks) !== JSON.stringify(checksFor(manifest.adapterVersion)) || !isKnownEchoHookSourceSet(manifest.adapterVersion, manifest.sources)) throw new Error("运行包契约不匹配");
     if (typeof manifest.pythonPath !== "string" || !path.isAbsolute(manifest.pythonPath) || manifest.pythonPath.includes("\0")) throw new Error("运行包解释器路径无效");
-    await read(manifest.pythonPath);
+    if (requireRuntime) await read(manifest.pythonPath);
     if ((this.options.platform ?? process.platform) === "win32") {
-      if (!this.options.bashPath || manifest.bashPath !== this.options.bashPath) throw new Error("运行包 Bash 路径不匹配");
-      await read(manifest.bashPath);
+      if (typeof manifest.bashPath !== 'string' || !path.isAbsolute(manifest.bashPath) || manifest.bashPath.includes('\0')) throw new Error("运行包 Bash 路径无效");
+      if (requireRuntime) {
+        if (!this.options.bashPath || manifest.bashPath !== this.options.bashPath) throw new Error("运行包 Bash 路径不匹配");
+        await read(manifest.bashPath);
+      }
     }
     const required = ["runner.py", "bin/python3", ...Object.keys(manifest.sources).flatMap(relative => [`source/${relative}`, `adapted/${relative}`])].sort();
     if (!manifest.files || JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(required)) throw new Error("运行包文件清单不完整");
@@ -318,7 +321,7 @@ export class EchoHookPackageManager {
     let selectedChecks = checks;
     let engineVersion: CodexEngineVersion = CODEX_ENGINE_VERSION;
     if (settings.selectedSha256) {
-      const selected = await this.#package(settings.selectedSha256);
+      const selected = await this.#package(settings.selectedSha256, false);
       selectedChecks = selected.checks;
       engineVersion = selected.engineVersion;
       const registered = JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString());
@@ -341,7 +344,7 @@ export class EchoHookPackageManager {
   async checkSource(): Promise<EchoHookSourceCheck> {
     const settings = await this.#settings();
     if (!settings.selectedSha256) throw new EchoHookPackageError("请先导入执行检查，再核对来源");
-    const manifest = await this.#package(settings.selectedSha256);
+    const manifest = await this.#package(settings.selectedSha256, false);
     const sourceRoot = this.options.sourceRoot ?? path.join(os.homedir(), "Echo");
     const files = await Promise.all(Object.entries(manifest.sources).map(async ([relative, expectedSha256]) => {
       const actualSha256 = hash(await read(path.join(sourceRoot, relative)));
@@ -412,8 +415,9 @@ export class EchoHookPackageManager {
       if (!(await optional(this.settingsPath))) return await this.#prepareBundle(2, true);
       const settings = await this.#settings();
       if (settings.selectedSha256) {
-        const selected = await this.#package(settings.selectedSha256);
+        const selected = await this.#package(settings.selectedSha256, false);
         if (settings.enabled && selected.engineVersion !== CODEX_ENGINE_VERSION) return await this.#prepareBundle(selected.adapterVersion, true);
+        if (settings.enabled) await this.#deriveAdapter(settings.selectedSha256, selected, settings);
       }
       return await this.status();
     } catch (cause) { this.#initializationError = cause instanceof Error ? cause : new Error(String(cause)); throw this.#initializationError; }
@@ -476,13 +480,14 @@ export class EchoHookPackageManager {
     let settings = await this.#settings();
     if (enabled) {
       if (!settings.selectedSha256) throw new Error("请先导入固定运行包");
-      const selected = await this.#package(settings.selectedSha256);
+      const selected = await this.#package(settings.selectedSha256, false);
       if (selected.engineVersion !== CODEX_ENGINE_VERSION) {
         await this.#prepareBundle(selected.adapterVersion);
         settings = await this.#settings();
       } else {
         await this.#client();
         const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+        await this.#deriveAdapter(settings.selectedSha256, selected, settings);
       }
     }
     settings.enabled = enabled; await this.#save(settings); return this.status();
@@ -490,28 +495,38 @@ export class EchoHookPackageManager {
   async configForNew(cwd: string) {
     if (this.#initializationError) throw this.#initializationError;
     const settings = await this.#settings();
-    const selected = settings.enabled && settings.selectedSha256 ? await this.#package(settings.selectedSha256) : undefined;
+    const selected = settings.enabled && settings.selectedSha256 ? await this.#package(settings.selectedSha256, false) : undefined;
     const binding: EchoHookBinding | undefined = selected ? { sha256: settings.selectedSha256!, adapterVersion: selected.adapterVersion, engineVersion: selected.engineVersion } : undefined;
     const adapted = this.#providerAdapter && this.#providerAdapter.selected === settings.selectedSha256 ? this.#providerAdapter.binding : undefined;
     return this.configForBinding(binding ? adapted ?? binding : undefined, cwd);
   }
-  /** Startup-only adapter: preserve the selected rules and all prior bindings. */
-  prepareProviderAdapter(): Promise<void> { return this.#serial(async () => {
-    this.#providerAdapter = undefined;
-    const settings = await this.#settings();
-    if (!settings.enabled || !settings.selectedSha256) return;
-    const selected = settings.selectedSha256, original = await this.#package(selected);
-    const runner = await read(this.options.adapterSourcePath);
+  /** Derivation preserves source/check bytes and logical bindings; only execution paths
+   * move to explicitly supplied, verified resources. The original package stays immutable. */
+  async #deriveAdapter(selected: string, original: Manifest, settings: Settings, updateApplication = false): Promise<EchoHookBinding> {
+    const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+    const pythonPath = this.options.pythonPath === undefined ? original.pythonPath : this.options.pythonPath ? await fs.realpath(this.options.pythonPath) : null;
+    if (!pythonPath) throw new EchoHookPackageError('随包 Python 运行资源不可用，请更新工作台');
+    await read(pythonPath);
+    const runtimeMoved = pythonPath !== original.pythonPath || (this.options.platform ?? process.platform) === 'win32' && original.bashPath !== this.options.bashPath;
     const bytes: Record<string, Buffer> = {};
     const selfClaim = 'scripts/shared/precheck-self-claim.sh';
     for (const relative of Object.keys(original.files)) {
-      bytes[relative] = relative === 'runner.py' ? runner
-        : relative === `adapted/${selfClaim}` ? Buffer.from(adapt(selfClaim, (await read(path.join(this.root, selected, 'source', selfClaim))).toString()))
+      bytes[relative] = updateApplication && relative === 'runner.py' ? await read(this.options.adapterSourcePath)
+        : runtimeMoved && relative === 'bin/python3' ? Buffer.from(`#!/bin/sh\nexec ${quote((this.options.platform ?? process.platform) === 'win32' ? bashPath(pythonPath) : pythonPath)} -I -S -B${(this.options.platform ?? process.platform) === 'win32' ? ' -X utf8' : ''} "$@"\n`)
+        : updateApplication && relative === `adapted/${selfClaim}` && original.files[`source/${selfClaim}`] ? Buffer.from(adapt(selfClaim, (await read(path.join(this.root, selected, 'source', selfClaim))).toString()))
         : await read(path.join(this.root, selected, relative));
+      if (runtimeMoved && relative === 'runner.py') {
+        // The execution bundle has its own content SHA, while persisted sessions
+        // retain the exact original binding. Accept only that immediate original.
+        const runner = bytes[relative]!.toString();
+        const relocated = runner.replace(/((?:hook_)?binding\.get\("sha256"\)) (?:!= sha|not in \(sha, "[a-f0-9]{64}"\))/g, `$1 not in (sha, "${selected}")`);
+        if (original.adapterVersion === 2 && relocated === runner && !runner.includes(`not in (sha, "${selected}")`)) throw new Error('运行包绑定适配位置无法核对');
+        bytes[relative] = Buffer.from(relocated);
+      }
     }
     let sha = selected;
-    if (Object.entries(bytes).some(([relative, value]) => original.files[relative] !== hash(value))) {
-      const manifest: Manifest = { ...original, derivedFrom: selected, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])) };
+    if (runtimeMoved || Object.entries(bytes).some(([relative, value]) => original.files[relative] !== hash(value))) {
+      const manifest: Manifest = { ...original, pythonPath, ...((this.options.platform ?? process.platform) === 'win32' ? { bashPath: this.options.bashPath! } : {}), derivedFrom: selected, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])) };
       const raw = Buffer.from(JSON.stringify(manifest, null, 2)); sha = hash(raw);
       const directory = path.join(this.root, sha); await safePath(directory, true);
       if (!await optional(path.join(directory, 'manifest.json'))) {
@@ -525,7 +540,16 @@ export class EchoHookPackageManager {
       }
       await this.#package(sha); await this.#register(sha, settings); await this.#save(settings);
     }
-    this.#providerAdapter = { selected, binding: { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: original.engineVersion } };
+    else await this.#package(sha);
+    return { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: original.engineVersion };
+  }
+  /** Startup-only adapter: preserve the selected rules and all prior bindings. */
+  prepareProviderAdapter(): Promise<void> { return this.#serial(async () => {
+    this.#providerAdapter = undefined;
+    const settings = await this.#settings();
+    if (!settings.enabled || !settings.selectedSha256) return;
+    const selected = settings.selectedSha256, original = await this.#package(selected, false);
+    this.#providerAdapter = { selected, binding: await this.#deriveAdapter(selected, original, settings, true) };
   }); }
   async configForProviderNew(provider: import('./ai-provider-types.js').AiProviderId, cwd: string) {
     if (provider === 'openai') return this.configForNew(cwd);
@@ -538,22 +562,27 @@ export class EchoHookPackageManager {
   async validateBinding(binding: EchoHookBinding, cwd: string): Promise<void> {
     if (![1, 2].includes(binding.adapterVersion) || !isSupportedCodexEngineVersion(binding.engineVersion)) throw new Error("会话运行包版本不支持");
     if (!path.isAbsolute(cwd) || cwd.includes("\0") || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
-    const manifest = await this.#package(binding.sha256);
+    const manifest = await this.#package(binding.sha256, false);
     if (manifest.adapterVersion !== binding.adapterVersion || manifest.engineVersion !== binding.engineVersion) throw new Error("会话运行包版本不支持");
     const settings = await this.#settings();
     if (settings.owned.filter(owned => owned.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
     this.#verifyOwned(JSON.parse((await read(path.join(this.managedHome, "hooks.json"))).toString()), settings);
-    const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
+    await this.#serial(async () => {
+      await this.#deriveAdapter(binding.sha256, await this.#package(binding.sha256, false), await this.#settings());
+    });
   }
   async configForBinding(binding: EchoHookBinding | undefined, cwd: string): Promise<{ binding?: EchoHookBinding; config: Record<string, unknown> }> {
-    const settings = await this.#settings();
+    let settings = await this.#settings();
+    let execution = binding;
     if (!settings.owned.length && !binding) return { config: {} };
     if (binding) {
       if (![1, 2].includes(binding.adapterVersion) || !isSupportedCodexEngineVersion(binding.engineVersion)) throw new Error("会话运行包版本不支持");
-      const manifest = await this.#package(binding.sha256);
+      const manifest = await this.#package(binding.sha256, false);
       if (manifest.adapterVersion !== binding.adapterVersion || manifest.engineVersion !== binding.engineVersion) throw new Error("会话运行包版本不支持");
       const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
       if (settings.owned.filter(o => o.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
+      execution = await this.#serial(async () => this.#deriveAdapter(binding.sha256, await this.#package(binding.sha256, false), await this.#settings()));
+      settings = await this.#settings();
     }
     if (!path.isAbsolute(cwd) || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");
     const client = await this.#client(), target = path.join(this.managedHome, "hooks.json"), tree = JSON.parse((await read(target)).toString());
@@ -567,7 +596,7 @@ export class EchoHookPackageManager {
       const key = `${target}:${normalized}:${owned.index}:0`;
       const found = entry.hooks.filter((hook: any) => hook.key === key);
       if (found.length !== 1 || found[0].sourcePath !== target || found[0].command !== owned.command || !/^sha256:[a-f0-9]{64}$/.test(found[0].currentHash)) throw new Error("原生定义与受控注册不匹配");
-      states[key] = owned.sha256 === binding?.sha256 ? { enabled: true, trusted_hash: found[0].currentHash } : { enabled: false };
+      states[key] = owned.sha256 === execution?.sha256 ? { enabled: true, trusted_hash: found[0].currentHash } : { enabled: false };
     }
     return { ...(binding ? { binding } : {}), config: { ...(binding ? { "features.hooks": true } : {}), "hooks.state": states } };
   }

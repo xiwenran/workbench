@@ -377,6 +377,101 @@ test('服务适配只更新应用runner和派发适配，保留冻结来源、�
   await manager.setEnabled(false); assert.equal((await manager.configForNew(f.cwd)).binding,undefined); await manager.prepareProviderAdapter(); assert.equal((await manager.configForProviderNew('deepseek', f.cwd)).binding, undefined);
   assert.equal((await manager.status()).enabled, false);
 });
+async function missingLegacyRuntime(enabled = true, windows = false) {
+  const f = await fixture();
+  const initial = await f.manager.ensureDefault(), previous = initial.selectedSha256!;
+  const packages = path.join(f.appData, 'echo-hook-packages'), original = path.join(packages, previous);
+  const manifest = JSON.parse(await fs.readFile(path.join(original, 'manifest.json'), 'utf8'));
+  const oldPython = path.join(f.root, 'removed-full-app', 'echo', 'runtime', 'python3');
+  const oldLauncher = Buffer.from(`#!/bin/sh\nexec '${oldPython}' -I -S -B "$@"\n`);
+  const previousPython = manifest.pythonPath;
+  manifest.pythonPath = oldPython;
+  if (windows) manifest.bashPath = path.join(f.root, 'removed-full-app', 'git', 'bash.exe');
+  manifest.files['bin/python3'] = createHash('sha256').update(oldLauncher).digest('hex');
+  const raw = Buffer.from(JSON.stringify(manifest, null, 2)), selected = createHash('sha256').update(raw).digest('hex');
+  const legacy = path.join(packages, selected);
+  await fs.cp(original, legacy, { recursive: true });
+  for (const name of ['manifest.json', 'bin/python3']) await fs.chmod(path.join(legacy, name), 0o600);
+  await fs.writeFile(path.join(legacy, 'manifest.json'), raw);
+  await fs.writeFile(path.join(legacy, 'bin/python3'), oldLauncher, { mode: 0o500 });
+  const settings = JSON.parse(await fs.readFile(f.manager.settingsPath, 'utf8'));
+  const hooks = JSON.parse(await fs.readFile(f.target, 'utf8'));
+  settings.enabled = enabled; settings.selectedSha256 = selected;
+  for (const owned of settings.owned) {
+    const group = hooks.hooks[owned.event][owned.index];
+    group.hooks[0].command = group.hooks[0].command.replaceAll(previous, selected).replaceAll(previousPython, oldPython);
+    owned.sha256 = selected; owned.command = group.hooks[0].command;
+    owned.definitionSha256 = createHash('sha256').update(JSON.stringify(group)).digest('hex');
+  }
+  await fs.writeFile(f.manager.settingsPath, JSON.stringify(settings)); await fs.writeFile(f.target, JSON.stringify(hooks));
+  const before = new Map<string, Buffer>();
+  for (const name of ['manifest.json', ...Object.keys(manifest.files)]) before.set(name, await fs.readFile(path.join(legacy, name)));
+  const binding: EchoHookBinding = { sha256: selected, adapterVersion: manifest.adapterVersion, engineVersion: manifest.engineVersion };
+  const manager = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot, pythonPath: '/usr/bin/python3', ...(windows ? { platform: 'win32', bashPath: '/bin/bash' } : {}), getClient: () => f.client });
+  return { ...f, manager, legacy, before, binding, manifest, oldPython };
+}
+test('完整包升级轻包保留旧绑定与冻结包，派生解释器真实运行并拒绝无关身份', frozen, async () => {
+  const f = await missingLegacyRuntime();
+  const status = await f.manager.ensureDefault();
+  assert.equal(status.enabled, true); assert.equal(status.selectedSha256, f.binding.sha256); assert.equal(status.registeredChecks, 11);
+  await f.manager.prepareProviderAdapter();
+  const fresh = await f.manager.configForNew(f.cwd), old = await f.manager.configForBinding(f.binding, f.cwd);
+  assert.deepEqual(old.binding, f.binding); assert.notEqual(fresh.binding!.sha256, f.binding.sha256);
+  await f.manager.validateBinding(f.binding, f.cwd);
+  const settings = JSON.parse(await fs.readFile(f.manager.settingsPath, 'utf8'));
+  const selected = fresh.binding!.sha256, directory = path.join(f.appData, 'echo-hook-packages', selected);
+  const execution = JSON.parse(await fs.readFile(path.join(directory, 'manifest.json'), 'utf8'));
+  assert.equal(execution.derivedFrom, f.binding.sha256); assert.equal(execution.pythonPath, await fs.realpath('/usr/bin/python3'));
+  assert.deepEqual(execution.sources, f.manifest.sources); assert.deepEqual(execution.checks, f.manifest.checks);
+  const changed = Object.keys(f.manifest.files).filter(name => f.manifest.files[name] !== execution.files[name]).sort();
+  assert.deepEqual(changed, ['bin/python3', 'runner.py']);
+  assert.match(await fs.readFile(path.join(directory, 'bin/python3'), 'utf8'), new RegExp(execution.pythonPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  for (const config of [old.config, fresh.config]) {
+    const active = settings.owned.filter((owned: any) => (config['hooks.state'] as any)[`${f.target}:${({ PreToolUse: 'pre_tool_use', UserPromptSubmit: 'user_prompt_submit', Stop: 'stop' } as any)[owned.event]}:${owned.index}:0`]?.enabled);
+    assert.equal(active.length, 11); assert.ok(active.every((owned: any) => owned.sha256 === selected));
+  }
+  const sid = 'migrated-thread', turn = 'migrated-turn';
+  const transcript = path.join(f.appData, 'codex', 'sessions', `${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, [{ type: 'session_meta', payload: { id: sid, model_provider: 'openai' } }, { type: 'turn_context', payload: { turn_id: turn, cwd: f.cwd } }].map(value => JSON.stringify(value)).join('\n') + '\n');
+  const command = settings.owned.filter((owned: any) => owned.sha256 === selected)[execution.checks.findIndex((check: any) => check.id === 'self-claim')].command;
+  const run = async (binding: EchoHookBinding) => {
+    await fs.writeFile(path.join(f.appData, 'codex-managed-conversation-links.json'), JSON.stringify([{ threadId: sid, cwd: f.cwd, provider: 'openai', echoHooks: binding }]));
+    return new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+      const child = execFile('/bin/sh', ['-c', command], { cwd: f.cwd, timeout: 10000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+      child.stdin!.end(JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, turn_id: turn, cwd: f.cwd, transcript_path: transcript, tool_name: 'Bash', tool_input: { command: 'python3 -c "print(3+5)"' } }));
+    });
+  };
+  for (const binding of [f.binding, fresh.binding!]) { const result = await run(binding); assert.equal(result.code, 0, result.stderr); }
+  const unrelated = await run({ ...f.binding, sha256: 'f'.repeat(64) });
+  assert.equal(unrelated.code, 2); assert.match(unrelated.stderr, /hook binding mismatch/);
+  for (const [name, bytes] of f.before) assert.deepEqual(await fs.readFile(path.join(f.legacy, name)), bytes, name);
+  const registered = await fs.readFile(f.target, 'utf8'); await f.manager.ensureDefault(); await f.manager.prepareProviderAdapter();
+  assert.equal(await fs.readFile(f.target, 'utf8'), registered);
+});
+test('轻包迁移关闭的旧检查保持关闭，缺当前资源与损坏冻结内容仍拒绝', frozen, async () => {
+  const disabled = await missingLegacyRuntime(false), before = await fs.readFile(disabled.target, 'utf8');
+  assert.equal((await disabled.manager.ensureDefault()).enabled, false); await disabled.manager.prepareProviderAdapter();
+  assert.equal((await disabled.manager.configForNew(disabled.cwd)).binding, undefined);
+  assert.equal(await fs.readFile(disabled.target, 'utf8'), before);
+  for (const name of ['runner.py', 'source/scripts/shared/pretool-cross-project-check.sh']) {
+    const f = await missingLegacyRuntime();
+    await fs.chmod(path.join(f.legacy, name), 0o600); await fs.writeFile(path.join(f.legacy, name), 'corrupted');
+    await assert.rejects(f.manager.ensureDefault(), /运行包文件损坏/);
+    await assert.rejects(f.manager.configForBinding(f.binding, f.cwd), /运行包文件损坏/);
+  }
+  const f = await missingLegacyRuntime();
+  const unavailable = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, pythonPath: null, getClient: () => f.client });
+  await assert.rejects(unavailable.ensureDefault(), /Python/);
+});
+test('轻包派生执行包同时重定位Windows随包Bash而不改旧注册', frozen, async () => {
+  const f = await missingLegacyRuntime(true, true); await f.manager.ensureDefault();
+  const config = await f.manager.configForBinding(f.binding, f.cwd), settings = JSON.parse(await fs.readFile(f.manager.settingsPath, 'utf8'));
+  const active = settings.owned.find((owned: any) => owned.sha256 !== f.binding.sha256);
+  const manifest = JSON.parse(await fs.readFile(path.join(f.appData, 'echo-hook-packages', active.sha256, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.bashPath, '/bin/bash'); assert.equal(manifest.derivedFrom, f.binding.sha256);
+  assert.deepEqual(config.binding, f.binding);
+  for (const [name, bytes] of f.before) assert.deepEqual(await fs.readFile(path.join(f.legacy, name)), bytes);
+});
 test("默认检查首次失败后，同进程重试可恢复，失败期间新会话被阻止", frozen, async () => {
   const f = await fixture(); let ready = false;
   const manager = new EchoHookPackageManager({ appDataDir: f.appData, adapterSourcePath, sourceRoot, getClient: () => { if (!ready) throw new Error("示例引擎尚未准备"); return f.client; } });
