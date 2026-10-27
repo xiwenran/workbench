@@ -49,8 +49,8 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
 }
 
 export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
-  const [view, setView] = useState<'publishing' | 'materials'>('publishing');
-  return <div className="publishing-shell"><div className="publishing-shell__switch" role="group" aria-label="发布工作区"><button type="button" aria-pressed={view === 'publishing'} onClick={() => setView('publishing')}>发布管理</button><button type="button" aria-pressed={view === 'materials'} onClick={() => setView('materials')}>素材与历史记录</button></div><div className="publishing-shell__content"><div hidden={view !== 'publishing'} style={{ height: '100%', display: view === 'publishing' ? undefined : 'none' }}><PublishingWorkspacePanel {...props} /></div>{view === 'materials' && <LegacyZhifaModule {...props} onOpenSettings={props.onOpenLegacySettings || props.onOpenSettings} />}</div></div>;
+  const [view, setView] = useState<'publishing' | 'materials'>('materials');
+  return <div className="publishing-shell"><div className="publishing-shell__switch" role="group" aria-label="发布工作区"><button type="button" aria-pressed={view === 'materials'} onClick={() => setView('materials')}>知发调度</button><button type="button" aria-pressed={view === 'publishing'} onClick={() => setView('publishing')}>发布管理</button></div><div className="publishing-shell__content">{view === 'publishing' ? <PublishingWorkspacePanel {...props} /> : <LegacyZhifaModule {...props} onOpenSettings={props.onOpenLegacySettings || props.onOpenSettings} />}</div></div>;
 }
 export function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
   const workspace = useZhifaWorkspaceState(projectId);

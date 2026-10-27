@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { LegacyZhifaModule, groupZhifaEntries, zhifaTimeSlots } from "./ZhifaModule.js";
+import { ZhifaModule, groupZhifaEntries, zhifaTimeSlots } from "./ZhifaModule.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
 
 test("时间窗口跨日分配按北京时间，拒绝无效窗口", () => {
@@ -23,7 +23,9 @@ test("发布页沿用账号列表与右侧预览，额外计划和项目作品�
   const root = createRoot(document.getElementById("root")!); let settings = 0;
   const button = (name: string) => [...document.querySelectorAll("button")].find(button => button.textContent === name)!;
   try {
-    await act(async () => root.render(<LegacyZhifaModule projectId="p1" onOpenSettings={() => settings++} />));
+    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => settings++} />));
+    assert.equal(button("知发调度").getAttribute("aria-pressed"), "true");
+    assert.equal(button("发布管理").getAttribute("aria-pressed"), "false");
     await act(async () => button("发布").click());
     assert.match(document.body.textContent!, /飞书发布记录/);
     assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON/);
