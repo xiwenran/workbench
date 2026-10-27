@@ -222,7 +222,7 @@ export async function startLocalService(options: LocalServiceOptions) {
         }
         return resolveBundledCodexRuntime(options.managedCodex!);
       } : undefined;
-      const beforeRequest = components ? async (method: string) => { if (!method.startsWith('config/')) await prepareAi(); } : undefined;
+      const beforeRequest = components ? async (method: string) => { if (!method.startsWith('config/') && !['account/read', 'account/rateLimits/read', 'model/list', 'collaborationMode/list', 'permissionProfile/list', 'configRequirements/read'].includes(method)) await prepareAi(); } : undefined;
       client = new CodexConversationClient(runtime, { resolveRuntime, beforeRequest });
       const deepseek = new CodexConversationClient(runtime,{deepseekCatalogPath:deepseekCatalogPath(options.appDataDir),
         resolveRuntime, beforeRequest, beforeConnect:async()=>{await client!.connect();await aiProviders!.prepare();},getDeepSeekKey:()=>options.providerVault?.read()??Promise.resolve(null)});
@@ -527,9 +527,9 @@ export async function startLocalService(options: LocalServiceOptions) {
     const restoreCachedAi = () => restoringCachedAi ??= (async () => {
       if (client?.connectionNonce) return;
       const snapshot = await components.status();
-      const required = ['codex', 'echo-runtime', ...(components.catalog.components.some(item => item.id === 'computer-use') ? ['computer-use'] : []), ...(process.platform === 'win32' ? ['windows-git'] : [])];
+      const required = ['codex', 'echo-runtime', ...(process.platform === 'win32' ? ['windows-git'] : [])];
       if (!required.every(id => snapshot.components.some(item => item.id === id && item.state === 'ready'))) return;
-      await prepareAi();
+      await client?.connect();
       await account?.refresh();
     })().finally(() => { restoringCachedAi = undefined; });
     api.use('/codex/account/status', async (_c, next) => { await restoreCachedAi(); await next(); });
