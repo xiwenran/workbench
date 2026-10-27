@@ -1,4 +1,7 @@
 export * from "./artifact-store.js";
+export * from "./browser-publishing.js";
+export * from "./publishing-bitbrowser.js";
+export * from "./publishing-xiaohongshu.js";
 export * from "./content-workflows.js";
 export { CodexRuntimeUnavailableError, resolveBundledCodexRuntime, codexChildEnv,
   spawnBundledCodexAppServer, stopBundledCodexChild } from "./codex-runtime.js";

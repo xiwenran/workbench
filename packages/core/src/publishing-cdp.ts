@@ -1,0 +1,108 @@
+import { localEndpoint } from './publishing-bitbrowser.js';
+
+type Result = Record<string, any>;
+/** 仅通过标准 CDP 连接用户选定的环境，不修改指纹、登录态或网页脚本。 */
+export class PublishingCdp {
+  private nextId = 0;
+  private pending = new Map<number, { resolve: (value: Result) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private constructor(private socket: WebSocket) {
+    socket.addEventListener('message', event => {
+      let message;
+      try { message = JSON.parse(String(event.data)); } catch { this.fail(); return; }
+      const request = this.pending.get(message.id);
+      if (!request) return;
+      clearTimeout(request.timer); this.pending.delete(message.id);
+      if (message.error) request.reject(new Error('浏览器操作未成功，请检查页面状态'));
+      else request.resolve(message.result || {});
+    });
+    socket.addEventListener('close', () => this.fail());
+    socket.addEventListener('error', () => this.fail());
+  }
+  private fail() {
+    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error('浏览器连接中断，当前操作结果未知')); }
+    this.pending.clear();
+  }
+  static async connect(address: string) {
+    localEndpoint(address, 'ws:');
+    const socket = new WebSocket(address);
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => { socket.close(); reject(new Error('浏览器连接超时')); }, 10_000);
+      socket.addEventListener('open', () => { clearTimeout(timeout); resolve(); }, { once: true });
+      socket.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('浏览器连接失败')); }, { once: true });
+    });
+    return new PublishingCdp(socket);
+  }
+  send(method: string, params: Result = {}, sessionId?: string): Promise<Result> {
+    return new Promise((resolve, reject) => {
+      if (this.socket.readyState !== WebSocket.OPEN) { reject(new Error('浏览器连接未打开')); return; }
+      const id = ++this.nextId;
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('浏览器操作超时')); }, 30_000);
+      this.pending.set(id, { resolve, reject, timer });
+      try { this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
+      catch { clearTimeout(timer); this.pending.delete(id); reject(new Error('浏览器命令发送失败')); }
+    });
+  }
+  async page(targetId?: string) {
+    const id = targetId || (await this.send('Target.createTarget', { url: 'about:blank' })).targetId;
+    if (typeof id !== 'string') throw new Error('浏览器未返回页面编号');
+    const { sessionId } = await this.send('Target.attachToTarget', { targetId: id, flatten: true });
+    if (typeof sessionId !== 'string') throw new Error('无法连接指定发布页，请保留原页面');
+    return new PublishingPage(this, id, sessionId);
+  }
+  close() { this.fail(); this.socket.close(); }
+}
+export class PublishingPage {
+  constructor(private cdp: PublishingCdp, readonly targetId: string, private sessionId: string) {}
+  send(method: string, params: Result = {}) { return this.cdp.send(method, params, this.sessionId); }
+  async evaluate<T>(expression: string): Promise<T> {
+    const result = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails || result.result?.subtype === 'error') throw new Error('无法读取发布页面，页面结构可能已变化');
+    return result.result?.value as T;
+  }
+  async navigate(url: string) {
+    const address = new URL(url);
+    if (address.protocol !== 'https:' || !['www.xiaohongshu.com', 'creator.xiaohongshu.com'].includes(address.hostname) || address.username || address.password) throw new Error('仅允许导航至小红书页面');
+    const result = await this.send('Page.navigate', { url });
+    if (result.errorText) throw new Error('小红书页面未能打开');
+    await this.wait<string>(`location.href.startsWith(${JSON.stringify(address.origin)}) && document.readyState !== 'loading' ? location.href : ''`, 30_000);
+  }
+  async wait<T>(expression: string, timeout = 15_000): Promise<T> {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const value = await this.evaluate<T>(expression);
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error('等待页面元素超时，请检查登录、验证提示或页面变化');
+  }
+  async click(expression: string) {
+    // 只点击实际可见且未被遮挡的元素，不派发页面内部的发布事件。
+    const point = await this.evaluate<{ x: number; y: number } | null>(`(() => {
+      const element = (${expression}); if (!element || element.disabled) return null;
+      element.scrollIntoView({block:'center'});
+      const r = element.getBoundingClientRect(), style = getComputedStyle(element);
+      if (r.width <= 0 || r.height <= 0 || style.visibility !== 'visible' || Number(style.opacity) < 0.1) return null;
+      const x=r.x+r.width/2, y=r.y+r.height/2, hit=document.elementFromPoint(x,y);
+      return hit && (hit === element || element.contains(hit)) ? {x,y} : null;
+    })()`);
+    if (!point) throw new Error('操作目标不可见、被遮挡或不可点击，已停止');
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+  }
+  async type(expression: string, text: string) {
+    await this.click(expression);
+    // 首次填写不覆盖页面中已有的用户内容。
+    const empty = await this.evaluate<boolean>(`(() => { const e=(${expression}); return e && !(e.value ?? e.innerText ?? '').trim(); })()`);
+    if (!empty) throw new Error('编辑器已有内容，保留原内容并停止填写');
+    await this.send('Input.insertText', { text });
+  }
+  async files(expression: string, files: string[]) {
+    const result = await this.send('Runtime.evaluate', { expression, returnByValue: false });
+    const objectId = result.result?.objectId;
+    if (!objectId) throw new Error('未找到图片上传入口');
+    try { await this.send('DOM.setFileInputFiles', { files, objectId }); }
+    finally { await this.send('Runtime.releaseObject', { objectId }); }
+  }
+  async closeOwnTab() { await this.cdp.send('Target.closeTarget', { targetId: this.targetId }); }
+}

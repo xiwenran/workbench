@@ -1,0 +1,70 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { BrowserPublishingService, validatePublishingTask } from '../packages/core/src/browser-publishing.js';
+import { BitBrowserClient } from '../packages/core/src/publishing-bitbrowser.js';
+import { XiaohongshuPublishingAdapter } from '../packages/core/src/publishing-xiaohongshu.js';
+
+const help = `浏览器发布（首版：小红书图文，比特浏览器渠道）
+
+node --import tsx scripts/browser-publish.ts <命令> [参数]
+
+  capabilities                  查看平台与渠道支持情况，不连接浏览器
+  validate --task 文件          检查任务格式，不连接浏览器或上传素材
+  health                        检查比特本地接口
+  profiles                      读取浏览器环境列表，不打开窗口
+  account --profile 环境编号    打开指定环境，只读核对登录账号
+  prepare --task 文件 --state 目录
+                                上传并填写到独立发布页，保留页面供预览，不发布
+  show --id 任务编号 --state 目录
+                                读取本地记录，不连接浏览器
+  submit --id 任务编号 --confirm 确认摘要 --state 目录
+                                确认指定内容后提交一次，结果不明不重发
+  verify --id 任务编号 --state 目录
+                                只核验既有提交结果
+
+连接参数：--address http://127.0.0.1:54345
+接口鉴权可由调用环境注入 BITBROWSER_API_KEY，不从个人配置文件读取。
+真实发布须先确认 show 返回的账号、标题、正文、图片及 digest。
+`;
+async function main() {
+  const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
+    address: { type: 'string' }, profile: { type: 'string' }, task: { type: 'string' },
+    state: { type: 'string' }, id: { type: 'string' }, confirm: { type: 'string' }, help: { type: 'boolean' },
+  } });
+  if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
+  if (positionals.length !== 1) throw new Error('一次只能执行一个命令');
+  const command = positionals[0]!;
+  const commands: Record<string, string[]> = {
+    capabilities: [], validate: ['task'], health: ['address'], profiles: ['address'], account: ['address', 'profile'],
+    prepare: ['address', 'task', 'state'], show: ['id', 'state'], submit: ['address', 'id', 'confirm', 'state'], verify: ['address', 'id', 'state'],
+  };
+  if (!Object.hasOwn(commands, command)) throw new Error('未知命令，使用 --help 查看调用方式');
+  if (Object.keys(values).some(key => !commands[command]!.includes(key))) throw new Error('该命令包含不适用的参数');
+  const required = (name: keyof typeof values) => { const value = values[name]; if (typeof value !== 'string' || !value) throw new Error(`缺少 --${name}`); return value; };
+  if (command === 'capabilities') return {
+    platforms: ['xiaohongshu', 'x'], channels: ['bitbrowser', 'yixiaoer'],
+    available: [{ platform: 'xiaohongshu', channel: 'bitbrowser', media: 'images', validation: 'offline-only' }],
+    pending: ['x', 'yixiaoer', 'video', 'schedule', 'workbench-ui'],
+  };
+  if (command === 'validate') return { status: 'valid-format', task: validatePublishingTask(JSON.parse(await readFile(path.resolve(required('task')), 'utf8'))), browserConnected: false, filesUploaded: false };
+  const browser = new BitBrowserClient({ address: values.address, apiKey: process.env.BITBROWSER_API_KEY });
+  const adapter = new XiaohongshuPublishingAdapter(browser);
+  try {
+    if (command === 'health') return await browser.health();
+    if (command === 'profiles') return await browser.profiles();
+    if (command === 'account') return await adapter.account(required('profile'));
+    const service = new BrowserPublishingService(path.resolve(required('state')), adapter);
+    if (command === 'prepare') return await service.prepare(JSON.parse(await readFile(path.resolve(required('task')), 'utf8')));
+    if (command === 'show') return await service.read(required('id'));
+    if (command === 'submit') return await service.submit(required('id'), required('confirm'));
+    return await service.verify(required('id'));
+  } finally { adapter.close(); }
+}
+main().then(result => {
+  if (result !== undefined) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+}).catch(error => {
+  // 不透出网络响应、页面异常、接口密钥或浏览器连接地址。
+  process.stderr.write(JSON.stringify({ status: 'error', message: error instanceof Error && !['SyntaxError', 'TypeError'].includes(error.name) ? error.message : '输入或运行环境不符合要求，请查看 --help' }) + '\n');
+  process.exitCode = 1;
+});
