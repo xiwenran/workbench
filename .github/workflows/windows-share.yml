@@ -2,7 +2,7 @@ name: Windows 私有候选构建与验收
 on:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   windows:
     runs-on: windows-latest
@@ -11,10 +11,9 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 61b82fe49edbaad7b2b11795cf91d9d46ae51ff4
       - name: 核对冻结输入原始字节
         run: |
           $source = Join-Path $env:GITHUB_WORKSPACE 'resources/rongjing-windows-build'
@@ -24,13 +23,13 @@ jobs:
             $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $source $entry.Name)).Hash.ToLower()
             if ($actual -ne $entry.Value) { throw ('冻结输入字节变化：' + $entry.Name) }
           }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '24.13.0'
           cache: npm
       - name: 安装项目依赖
         run: npm ci
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
           architecture: x64
@@ -74,19 +73,17 @@ jobs:
           node scripts/package-desktop.mjs win32 x64 --channel=production
           if ($LASTEXITCODE -ne 0) { throw 'Windows 打包失败' }
       - name: 核对最终工作台 ZIP 并计算摘要
-        id: zip
         run: |
           $zips = @(Get-ChildItem -LiteralPath 'dist/electron' -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Filter '工作台-win32-x64.zip' })
           if ($zips.Count -ne 1) { throw 'Windows ZIP 归属不明确' }
           $zips | ForEach-Object { $h = Get-FileHash -Algorithm SHA256 $_.FullName; $h.Hash.ToLower() + '  ' + $_.Name } | Out-File .tmp/windows-acceptance/SHA256SUMS.txt -Encoding utf8
       - name: 启动打包后的正式工作台
-        id: app_smoke
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: |
           node scripts/windows-acceptance.app-smoke.mjs
           if ($LASTEXITCODE -ne 0) { throw '打包工作台原生启动验收失败' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ false }}
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: workbench-windows-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
@@ -97,20 +94,6 @@ jobs:
             .tmp/windows-acceptance/SHA256SUMS.txt
             .tmp/windows-acceptance/app-smoke.json
             .tmp/windows-acceptance/app-smoke.log
-      - name: 上传已验收包至本次私有草稿
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && steps.package.outcome == 'success' && steps.zip.outcome == 'success' && steps.app_smoke.outcome == 'success' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $zips = @(Get-ChildItem -LiteralPath 'dist/electron' -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Filter '工作台-win32-x64.zip' })
-          if ($zips.Count -ne 1) { throw 'Windows ZIP 归属不明确' }
-          $releaseOutput = gh release view workbench-private-win-20261027-61b82fe --repo xiwenran/xhsbj --json isDraft,targetCommitish,assets
-          if ($LASTEXITCODE -ne 0) { throw '上传前无法核对本次私有草稿' }
-          $release = $releaseOutput | ConvertFrom-Json -ErrorAction Stop
-          if ($release.isDraft -isnot [bool] -or $release.isDraft -ne $true -or $release.targetCommitish -cne '61b82fe49edbaad7b2b11795cf91d9d46ae51ff4' -or $null -eq $release.assets -or @($release.assets).Count -ne 0) { throw '草稿状态、固定提交或空资产条件已变化，拒绝上传' }
-          Write-Host '上传前已核对私有草稿状态、固定提交与空资产'
-          gh release upload workbench-private-win-20261027-61b82fe $zips[0].FullName .tmp/windows-acceptance/SHA256SUMS.txt --repo xiwenran/xhsbj
-          if ($LASTEXITCODE -ne 0) { throw '本次私有草稿上传未完成，先核对远端状态再决定重试' }
       - name: 保留运行验收的最终失败结果
         if: always()
         env:
