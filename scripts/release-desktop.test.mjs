@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { git, sha, hashFile, freezeSource, hashTree, createOwnedRun, cleanupOwnedRun, reacquireOwnedRun, validReceipt, runStage, sampleVolumeUsage } from './release-desktop-state.mjs';
+import { git, sha, hashFile, freezeSource, hashTree, createOwnedRun, cleanupOwnedRun, reacquireOwnedRun, validReceipt, runStage, sampleVolumeUsage, inputFingerprint, releaseBuildEnvironment } from './release-desktop-state.mjs';
 import { releaseOptions, assertBaseCompatible, readAcceptance, restoreBase, acceptAndClean } from './release-desktop.mjs';
 import { verifyFrozenSource } from './protection-config.mjs';
 import { componentMounts } from './package-runtime-components.mjs';
@@ -61,6 +61,28 @@ test('实际依赖字节和执行权限改变会改变指纹，外部链接内�
   assert.notEqual(await hashTree(root), first);
   const second = await hashTree(root); await fs.chmod(file, 0o755);
   assert.notEqual(await hashTree(root), second);
+});
+test('两次工具调用ID变化保持同一输入key；真实构建环境变化必须改变key', async () => {
+  const { root, commit } = await repository();
+  for (const relative of ['scripts', 'packages/core/src', 'apps/desktop/src', 'node_modules']) await fs.mkdir(path.join(root, relative), { recursive: true });
+  const originalCall = process.env.CODEX_TOOL_CALL_ID, originalBuild = process.env.VITE_RELEASE_TEST_INPUT;
+  try {
+    process.env.CODEX_TOOL_CALL_ID = 'first-call'; process.env.VITE_RELEASE_TEST_INPUT = 'one';
+    const first = await inputFingerprint(root, { commit });
+    process.env.CODEX_TOOL_CALL_ID = 'second-call';
+    assert.equal(await inputFingerprint(root, { commit }), first);
+    process.env.VITE_RELEASE_TEST_INPUT = 'two';
+    assert.notEqual(await inputFingerprint(root, { commit }), first);
+  } finally {
+    if (originalCall === undefined) delete process.env.CODEX_TOOL_CALL_ID; else process.env.CODEX_TOOL_CALL_ID = originalCall;
+    if (originalBuild === undefined) delete process.env.VITE_RELEASE_TEST_INPUT; else process.env.VITE_RELEASE_TEST_INPUT = originalBuild;
+  }
+});
+test('实际阶段子进程收到的环境与指纹使用的规范化环境逐项一致', async () => {
+  const root = await temporary(), measurements = [], expected = sha(JSON.stringify(Object.entries(releaseBuildEnvironment()).sort()));
+  const program = `const {createHash}=require('node:crypto'); const e=Object.entries(process.env).sort(); console.log(JSON.stringify({digest:createHash('sha256').update(JSON.stringify(e)).digest('hex'), hasCallId:Object.hasOwn(process.env,'CODEX_TOOL_CALL_ID')}));`;
+  const result = JSON.parse((await runStage('environment-check', ['-e', program], { root, measurements })).trim());
+  assert.equal(result.digest, expected); assert.equal(result.hasCallId, false);
 });
 test('自有临时层持原锁清理；相邻历史目录与最终文件保留', async () => {
   const parent = await temporary(), historic = path.join(parent, 'historical'), final = path.join(parent, 'final.zip');

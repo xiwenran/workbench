@@ -5,6 +5,12 @@ import { createReadStream } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 
 export const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+// Codex tool-call identity is observation metadata, not a build input. Preserve every other variable.
+export function releaseBuildEnvironment(environment = process.env) {
+  const buildEnvironment = { ...environment };
+  delete buildEnvironment.CODEX_TOOL_CALL_ID;
+  return buildEnvironment;
+}
 export async function hashFile(file) {
   const hash = createHash('sha256');
   for await (const bytes of createReadStream(file)) hash.update(bytes);
@@ -91,7 +97,7 @@ export async function inputFingerprint(root, options) {
   return sha(JSON.stringify({ schema: 1, options, tracked, scripts: await hashTree(path.join(root, 'scripts')),
     executionSources: await hashTree(path.join(root, 'packages/core/src')), desktopSources: await hashTree(path.join(root, 'apps/desktop/src')),
     dependencies: await hashTree(path.join(root, 'node_modules')), node: await hashFile(process.execPath),
-    nodeVersion: process.version, host: [process.platform, process.arch], environmentDigest: sha(JSON.stringify(Object.entries(process.env).sort())),
+    nodeVersion: process.version, host: [process.platform, process.arch], environmentDigest: sha(JSON.stringify(Object.entries(releaseBuildEnvironment()).sort())),
     systemTools: process.platform === 'darwin' ? [execFileSync('/usr/bin/sw_vers', [], { encoding: 'utf8' }), ...await Promise.all(['/usr/bin/codesign', '/usr/libexec/PlistBuddy', '/usr/bin/security', '/bin/cp', '/usr/bin/unzip'].map(hashFile))] : process.version }));
 }
 
@@ -166,7 +172,7 @@ export async function diskUsage(directory) {
   return { logicalBytes, allocatedBytes, note: 'allocatedBytes 含 APFS 共享块重复计数；实际释放量以同卷 statfs 前后差值为准' };
 }
 export async function runStage(name, args, { root, measurements, owner }) {
-  const started = performance.now(), samples = [], child = spawn(process.execPath, args, { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+  const started = performance.now(), samples = [], child = spawn(process.execPath, args, { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: releaseBuildEnvironment() });
   let stdout = '', stderr = '';
   child.stdout.on('data', bytes => { stdout += bytes; process.stdout.write(bytes); });
   child.stderr.on('data', bytes => { stderr += bytes; process.stderr.write(bytes); });
