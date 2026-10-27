@@ -138,26 +138,34 @@ export class ZhifaIntegrationService {
       const module = this.options.runtimeModulePath ? await import(pathToFileURL(this.options.runtimeModulePath).href) : await import("tuyan:zhifa-integration");
       factory = module.createZhifaRuntime as NonNullable<ZhifaIntegrationOptions["runtimeFactory"]>;
     }
-    const runtime = factory(runtimeOptions);
-    const inherited = await json<Partial<Record<ZhifaPlatform, { default: string[] }>> | null>(path.join(this.options.dataRoot, "accounts.json"), null);
-    if (inherited) {
-      // 沿用原知发的一份账号配置；项目只保存素材和计划，不要求重复授权。
+    const inherited = await json<Partial<Record<ZhifaPlatform, { default: string[] }>> | undefined>(path.join(this.options.dataRoot, "accounts.json"), undefined);
+    if (inherited !== undefined) {
+      if (!inherited || typeof inherited !== "object" || Array.isArray(inherited)) fail("知发账号配置无效，请检查迁入的原账号清单");
       for (const selected of platforms) {
         const names = inherited[selected]?.default;
         if (!Array.isArray(names) || names.length > 200 || names.some(name => typeof name !== "string" || !name.trim())) {
-          runtime.dispose(); fail("知发账号配置无效，请检查迁入的原账号清单");
-        }
-      }
-      for (const selected of platforms) {
-        const names = [...new Set(inherited[selected]!.default)];
-        if (JSON.stringify(runtime.authorization()[selected] || []) !== JSON.stringify(names)) {
-          const accountMapping = saved.accountMapping as Partial<Record<ZhifaPlatform, Record<string, string>>> | undefined;
-          runtime.authorize(selected, names, accountMapping?.[selected] || {});
+          fail("知发账号配置无效，请检查迁入的原账号清单");
         }
       }
     }
-    return runtime;
-  }  #releaseIdleLease() {
+    const runtime = factory(runtimeOptions);
+    // 全部读取与校验在创建前结束，同步沿用原配置；工厂为每个项目生成独立模块实例。
+    try {
+      if (inherited !== undefined) {
+        for (const selected of platforms) {
+          const names = [...new Set(inherited[selected]!.default)];
+          if (JSON.stringify(runtime.authorization()[selected] || []) !== JSON.stringify(names)) {
+            const accountMapping = saved.accountMapping as Partial<Record<ZhifaPlatform, Record<string, string>>> | undefined;
+            runtime.authorize(selected, names, accountMapping?.[selected] || {});
+          }
+        }
+      }
+      return runtime;
+    } catch (error) {
+      runtime.dispose(); throw error;
+    }
+  }
+  #releaseIdleLease() {
     const lease = this.#publishLease;
     if (!lease || lease.preparing || lease.manualInFlight) return;
     const activity = lease.runtime?.activity();

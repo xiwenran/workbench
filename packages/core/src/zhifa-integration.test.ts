@@ -63,7 +63,12 @@ test("知发原账号范围在不同项目直接沿用，调度器仍拒绝范�
   const f = await fixture();
   await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify({ xiaohongshu: { default: ["账号甲"] }, douyin: { default: [] } }));
   try {
-    for (const id of ["p1", "p2"]) assert.deepEqual((await f.service.accounts(id)).authorization, { xiaohongshu: ["账号甲"], douyin: [] });
+    for (const id of ["p1", "p2"]) {
+      await fs.mkdir(path.join(f.root, id, ".zhifa/runtime"), { recursive: true });
+      await fs.writeFile(path.join(f.root, id, ".zhifa/runtime/account-mappings.json"), JSON.stringify({ accountMapping: { xiaohongshu: { "账号甲": id } } }));
+    }
+    for (const result of await Promise.all([f.service.accounts("p1"), f.service.accounts("p2")])) assert.deepEqual(result.authorization, { xiaohongshu: ["账号甲"], douyin: [] });
+    for (const id of ["p1", "p2"]) assert.equal(JSON.parse(await fs.readFile(path.join(f.root, id, ".zhifa/runtime/account-mappings.json"), "utf8")).accountMapping.xiaohongshu["账号甲"], id);
     const cfg = config();
     const runtime = runtimeModule.createZhifaRuntime({ root: path.join(f.root, "p1/.zhifa/runtime"), publishFactsRoot: path.join(f.root, "publish-facts"), config: { feishu: cfg.feishu, yixiaoer: cfg.yixiaoer, schedule: cfg.schedule } });
     try {
@@ -78,8 +83,12 @@ test("知发原账号范围在不同项目直接沿用，调度器仍拒绝范�
 
 test("迁入账号配置损坏时明确停止，不自动放开全部账号", async () => {
   const f = await fixture();
-  await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify({ xiaohongshu: { default: "错误类型" }, douyin: { default: [] } }));
-  try { await assert.rejects(f.service.accounts("p1"), /知发账号配置无效/); }
+  try {
+    for (const malformed of [null, false, 0, "", { xiaohongshu: { default: "错误类型" }, douyin: { default: [] } }]) {
+      await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify(malformed));
+      await assert.rejects(f.service.accounts("p1"), /知发账号配置无效/);
+    }
+  }
   finally { await f.service.dispose(); }
 });
 async function finished(service: ZhifaIntegrationService, jobId: string) { for (let i = 0; i < 100; i++) { const job = await service.importJob("p1", jobId); if (job.state !== "running") return job; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error("mock导入没有结束"); }
