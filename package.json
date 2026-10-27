@@ -28,6 +28,7 @@
     "package:desktop:production:mac": "npm run build:web && node scripts/build-desktop.mjs --channel=production && node scripts/package-desktop.mjs darwin --channel=production",
     "package:desktop:production:win": "npm run build:web && node scripts/build-desktop.mjs win32 x64 --channel=production && node scripts/package-desktop.mjs win32 x64 --channel=production",
     "share:desktop": "node scripts/share-desktop.mjs",
+    "release:desktop": "node scripts/release-desktop.mjs",
     "prepare:codex:mac": "node scripts/prepare-codex-runtime.mjs darwin arm64",
     "prepare:codex:win": "node scripts/prepare-codex-runtime.mjs win32 x64",
     "build:desktop:protected": "node scripts/build-desktop.mjs --protected",

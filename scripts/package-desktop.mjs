@@ -165,7 +165,8 @@ export async function signRongjingWorker(directory, target, preSignPath) {
 
 async function main() {
   const channelOptions = desktopBuildChannel(process.argv.slice(2));
-  const mode = desktopBuildMode(root, channelOptions.argv);
+  const skipArchive = channelOptions.argv.includes('--no-archive');
+  const mode = desktopBuildMode(root, channelOptions.argv.filter(value => value !== '--no-archive'));
   validateLightPackageProtection(mode);
   const { platform, arch } = mode;
   const macSigningIdentity = platform === 'darwin' ? signingIdentityForChannel(channelOptions.channel, process.env.WORKBENCH_MAC_SIGNING_IDENTITY) : '';
@@ -224,8 +225,10 @@ async function main() {
     await verifyComputerUseRuntime(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources', 'computer-use', `${platform}-${arch}`), `${platform}-${arch}`);
     if(platform==='darwin')await verifyVideoRuntime(path.join(packagedResources,mode.protectedMode?'runtime-resources':'app/resources'));
     }
-    await archiveDirectory(packagePath, archive);
-    archives.push(archive);
+    if (!skipArchive) {
+      await archiveDirectory(packagePath, archive);
+      archives.push(archive);
+    }
   }
   console.log(JSON.stringify({ platform, arch, channel: identity.channel, packagePaths, archives, signing: platform === "darwin" ? macSigningIdentity ? "identity-verified" : "adhoc-verified" : "unsigned", upgradeAuthorizationValidation: 'not-run', notarized: false, installer: false, protection: mode.protectedMode ? "phase1" : "none", runtimeValidation: "not-run" }));
 }

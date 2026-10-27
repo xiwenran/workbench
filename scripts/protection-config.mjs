@@ -110,17 +110,30 @@ export async function verifyFrozenSource(repositoryRoot, mode) {
   if (!mode.sourceRoot || !mode.sourceCommit) throw new Error("保护构建须提供 --source-root 与 --source-commit 的 Git 冻结输入");
   if (await fs.realpath(mode.sourceRoot) !== mode.sourceRoot) throw new Error("冻结源码根不能通过链接指向其他目录");
   const tree = execFileSync("git", ["ls-tree", "-rz", mode.sourceCommit], { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const expected = new Set();
   let count = 0;
   for (const item of tree.split("\0").filter(Boolean)) {
     const [metadata, relative] = item.split("\t");
     const [fileMode, type, objectHash] = metadata.split(" ");
     if (type !== "blob") throw new Error(`冻结输入不支持子模块：${relative}`);
     const file = path.join(mode.sourceRoot, relative);
+    expected.add(relative);
+    const stat = await fs.lstat(file);
+    if (fileMode === '120000') throw new Error(`冻结源码拒绝可读外部链接：${relative}`);
+    if (!stat.isFile() || await fs.realpath(file) !== file || Boolean(stat.mode & 0o111) !== (fileMode === '100755')) throw new Error(`冻结源码类型或执行权限不一致：${relative}`);
     const bytes = fileMode === "120000" ? Buffer.from(await fs.readlink(file)) : await fs.readFile(file);
     const hash = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
     if (hash !== objectHash) throw new Error(`冻结源码与 commit 不一致：${relative}`);
     count++;
   }
+  async function checkClosed(directory, prefix = '') {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await checkClosed(path.join(directory, entry.name), relative);
+      else if (!expected.has(relative)) throw new Error(`冻结源码含额外可读输入：${relative}`);
+    }
+  }
+  await checkClosed(mode.sourceRoot);
   return { commit: mode.sourceCommit, trackedFiles: count };
 }
 
