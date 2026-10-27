@@ -4,6 +4,8 @@ import { WorkbenchSelect } from './WorkbenchSelect.js';
 import { WorkbenchModal } from './WorkbenchModal.js';
 import { getWorkbenchApi } from '../lib/workbench-api.js';
 import type { LocalDraft } from '@core/zhifa-preparation.js';
+import { PublishingConversation, type PublishingConversationProps } from './PublishingConversation.js';
+import { assistanceApi } from '../lib/publishing-assistance-api.js';
 
 const statusLabels = { draft: '待准备', preparing: '正在上传', prepared: '待确认', queued: '等待排期', submitting: '正在提交', unknown: '结果未明', published: '已发布', failed: '失败', cancelled: '已取消' };
 const reviewLabels = { rightsConfirmed: '已确认图片与文字使用授权', factsConfirmed: '已核对内容事实', platformRulesConfirmed: '已核对平台规则', aiGenerated: '包含 AI 生成内容', commercial: '包含商业推广' };
@@ -12,16 +14,26 @@ const imageKey = (id: string, digest: string, image: string, index: number) => J
 const timeLabel = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 type Confirmation = { title: string; text: string; path: string; body: object };
 
-export function PublishingWorkspacePanel({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
+type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps };
+type Proposal = { id: string; kind: 'task' | 'account' | 'settings'; value: Record<string, unknown>; digest: string; createdAt: string; applied?: boolean; dismissed?: boolean };
+
+export function PublishingWorkspacePanel({ projectId, onOpenSettings, conversation }: WorkspaceProps) {
   // 每个项目独立挂载；旧项目的表单、弹窗与异步回包不会进入新项目。
   if (!projectId) return <div className="publishing-workspace"><p>请先到项目管理新建或登记项目文件夹。</p></div>;
-  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} />;
+  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} />;
 }
 
-function ProjectWorkspace({ projectId, onOpenSettings }: { projectId: string; onOpenSettings: () => void }) {
+export function PublishingAccountSettings({ projectId, onOpenSettings, conversation }: WorkspaceProps) {
+  if (!projectId) return <p>请先到项目管理新建或登记项目文件夹。</p>;
+  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} accountSettings />;
+}
+
+function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSettings = false }: WorkspaceProps & { projectId: string; accountSettings?: boolean }) {
   const [view, setView] = useState<PublishingWorkspaceView | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [section, setSection] = useState('tasks');
+  const [section, setSection] = useState(accountSettings ? 'accounts' : 'create');
+  const [advanced, setAdvanced] = useState(false), [proposals, setProposals] = useState<Proposal[]>([]), [proposalError, setProposalError] = useState('');
+  const proposalRequest = useRef(0);
   const [selected, setSelected] = useState(''), [filterStatus, setFilterStatus] = useState(''), [filterAccount, setFilterAccount] = useState('');
   const [binding, setBinding] = useState({ name: '', channel: 'bitbrowser', accountId: '', connectionId: '' });
   const [connection, setConnection] = useState({ address: 'http://127.0.0.1:54345', apiKey: '' });
@@ -35,6 +47,30 @@ function ProjectWorkspace({ projectId, onOpenSettings }: { projectId: string; on
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [imageStates, setImageStates] = useState<Record<string, 'loaded' | 'error'>>({});
   const active = useRef(true), pending = useRef(false), generation = useRef(0);
+  async function refreshProposals() {
+    const current = ++proposalRequest.current;
+    try { const next = await assistanceApi.read(projectId); if (active.current && current === proposalRequest.current) { setProposals(next.proposals.filter(value => !value.applied && !value.dismissed) as Proposal[]); setProposalError(''); } }
+    catch (e) { if (active.current && current === proposalRequest.current) setProposalError(e instanceof Error ? e.message : '建议读取未完成'); }
+  }
+  function turnCompleted() { conversation?.onTurnCompleted?.(); void refreshProposals(); void refresh(); }
+  async function dismissProposal(proposal: Proposal) {
+    if (pending.current) return;
+    pending.current = true; const current = ++proposalRequest.current; setBusy(true);
+    try { const next = await assistanceApi.dismiss(projectId, proposal.id, proposal.digest); if (active.current && current === proposalRequest.current) { setProposals(next.proposals.filter(value => !value.applied && !value.dismissed)); setProposalError(''); } }
+    catch (error) { if (active.current) setProposalError(error instanceof Error ? error.message : '建议尚未忽略'); }
+    finally { pending.current = false; if (active.current) setBusy(false); }
+  }
+  function loadProposal(proposal: Proposal) {
+    const value = proposal.value;
+    if (accountSettings && proposal.kind === 'account') {
+      setBinding({ name: typeof value.name === 'string' ? value.name : '', channel: value.channel === 'yixiaoer' ? 'yixiaoer' : 'bitbrowser', accountId: typeof value.accountId === 'string' ? value.accountId : '', connectionId: typeof value.connectionId === 'string' ? value.connectionId : '' });
+    } else if (!accountSettings && proposal.kind === 'task') {
+      ++draftRequest.current; setDraftLoading(false); setLocalDraftId('');
+      const scheduled = typeof value.scheduledAt === 'string' && Number.isFinite(Date.parse(value.scheduledAt)) ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value.scheduledAt)).replace(' ', 'T') : '';
+      setDraft({ bindingId: typeof value.bindingId === 'string' ? value.bindingId : '', title: typeof value.title === 'string' ? value.title : '', content: typeof value.content === 'string' ? value.content : '', images: Array.isArray(value.images) ? value.images.filter((image): image is string => typeof image === 'string').join('\n') : '', scheduledAt: scheduled });
+      setReview(emptyReview()); setAdvanced(true); setSection('create');
+    }
+  }
   useEffect(() => {
     if (view?.connection && !connectionEdited.current) setConnection(previous => ({ ...previous, address: view.connection!.address }));
   }, [view?.connection?.address]);
@@ -47,9 +83,9 @@ function ProjectWorkspace({ projectId, onOpenSettings }: { projectId: string; on
     } catch (e) { if (active.current && current === generation.current) setError(e instanceof Error ? e.message : '读取未完成'); }
   }
   useEffect(() => {
-    active.current = true; void refresh();
-    const timer = setInterval(() => { void refresh(); }, 15000);
-    return () => { active.current = false; ++generation.current; clearInterval(timer); };
+    active.current = true; void refresh(); void refreshProposals();
+    const timer = setInterval(() => { void refresh(); void refreshProposals(); }, 15000);
+    return () => { active.current = false; ++generation.current; ++proposalRequest.current; clearInterval(timer); };
   }, [projectId]);
   async function mutate(path: string, body: object) {
     if (!view || pending.current) return;
@@ -91,17 +127,20 @@ function ProjectWorkspace({ projectId, onOpenSettings }: { projectId: string; on
   }
   const button = (label: string, action: () => void, disabled = false) => <button type="button" disabled={busy || (!view && label !== '刷新') || disabled} onClick={action}>{label}</button>;
   return <div className="publishing-workspace">
-    <nav className="publishing-workspace__nav" aria-label="发布管理">
+    {!accountSettings && <nav className="publishing-workspace__nav" aria-label="发布管理">
       <strong>发布管理</strong>
-      {[['tasks', '发布任务'], ['create', '新建任务'], ['accounts', '账号管理']].map(([id, label]) => <button type="button" key={id} aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id!)}>{label}</button>)}
+      {[['create', 'AI安排'], ['tasks', '发布任务']].map(([id, label]) => <button type="button" key={id} aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id!)}>{label}</button>)}
       <small>当前项目独立保存</small>
-    </nav>
+    </nav>}
     <main className="publishing-workspace__main">
-      <header className="publishing-workspace__toolbar"><strong>小红书发布</strong><span>{view ? view.schedulerRunning ? '排期执行中' : '排期已停止' : '正在读取'}</span>{button('刷新', () => { void refresh(); })}{button(view?.schedulerRunning ? '停止排期' : '启动排期', () => view?.schedulerRunning ? void mutate('/scheduler/stop', {}) : setConfirmation({ title: '启动已确认排期', text: '执行器将按北京时间自动发布已经明确授权的任务。请确认账号与排期无误。', path: '/scheduler/start', body: {} }))}</header>
+      {accountSettings ? <header className="publishing-workspace__toolbar"><strong>发布账号</strong>{button('刷新', () => { void refresh(); void refreshProposals(); })}</header> : <header className="publishing-workspace__toolbar"><strong>小红书发布</strong><span>{view ? view.schedulerRunning ? '排期执行中' : '排期已停止' : '正在读取'}</span><button type="button" onClick={onOpenSettings}>发布账号设置</button>{button('刷新', () => { void refresh(); void refreshProposals(); })}{button(view?.schedulerRunning ? '停止排期' : '启动排期', () => view?.schedulerRunning ? void mutate('/scheduler/stop', {}) : setConfirmation({ title: '启动已确认排期', text: '执行器将按北京时间自动发布已经明确授权的任务。请确认账号与排期无误。', path: '/scheduler/start', body: {} }))}</header>}
       {error && <p role="alert" className="publishing-workspace__error">{error}</p>}
       {view?.schedulerError && <p role="alert" className="publishing-workspace__error">排期已停止：{view.schedulerError}</p>}
       {!view ? <p>正在读取当前项目发布记录。</p> : <>
-        {section === 'accounts' && <section className="publishing-workspace__body">
+        {accountSettings && <section className="publishing-workspace__body">
+          {conversation ? <PublishingConversation {...conversation} purpose="account" onTurnCompleted={turnCompleted} /> : <p>可在工作台 AI 对话中描述要登记的账号，再载入账号草稿核对；也可以手工填写。</p>}
+          {proposalError && <p role="alert">{proposalError}</p>}
+          {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => loadProposal(item)}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
           <h3>比特连接</h3><p>连接仅本次工作台运行有效，重启后需要重新填写。接口密钥只发送到本机服务，保存后不回显；留空保存将清除当前密钥。</p>
           <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => {
             if (await mutate('/connection', { revision: view.revision, address: connection.address, apiKey: connection.apiKey || null })) {
@@ -133,7 +172,12 @@ function ProjectWorkspace({ projectId, onOpenSettings }: { projectId: string; on
             </div></>}
           </article>; })}
         </section>}
-        {section === 'create' && <section className="publishing-workspace__body"><h3>新建发布任务</h3><p>图片须已保存在当前项目内。创建任务只保存本地记录，上传和公开发布分别确认。</p>
+        {!accountSettings && section === 'create' && <section className="publishing-workspace__body publishing-workspace__arrange"><h3>AI安排</h3>
+          {view.bindings.length === 0 && <p>尚未登记发布账号，请先到「设置 → 发布账号」完成登记与登录核对。</p>}
+          {conversation ? <PublishingConversation {...conversation} purpose="task" onTurnCompleted={turnCompleted} /> : <p>请进入工作台的 AI 对话描述发布内容、账号和时间；AI 草稿载入后仍需逐项核对。</p>}
+          {proposalError && <p role="alert">{proposalError}</p>}
+          {proposals.filter(item => item.kind === 'task' && !item.applied && !item.dismissed).map(item => <article className="publishing-workspace__proposal" key={item.id}><strong>{typeof item.value.title === 'string' ? item.value.title : '待核对发布草稿'}</strong><button type="button" onClick={() => loadProposal(item)}>载入AI草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
+          <details open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}><summary>手工核对与高级编辑</summary><p>图片须已保存在当前项目内。创建任务只保存本地记录，上传和公开发布分别确认。</p>
           <div className="publishing-workspace__actions"><button type="button" disabled={draftLoading} onClick={() => { void loadDrafts(); }}>{draftLoading ? '正在读取草稿' : '读取已保存知发草稿'}</button><WorkbenchSelect label="已保存知发草稿" value={localDraftId} disabled={draftLoading} options={[{ value: '', label: '选择草稿填入表单' }, ...localDrafts.map(item => ({ value: item.id, label: item.title || '未命名草稿' }))]} onChange={id => { void selectDraft(id); }} /></div>
           <form className="publishing-workspace__form" onSubmit={createTask}>
             <label>发布账号<WorkbenchSelect label="发布账号" value={draft.bindingId} options={accountOptions} onChange={bindingId => setDraft({ ...draft, bindingId })} /></label>
@@ -144,8 +188,9 @@ function ProjectWorkspace({ projectId, onOpenSettings }: { projectId: string; on
             <fieldset><legend>内容核对</legend>{(['rightsConfirmed', 'factsConfirmed', 'platformRulesConfirmed'] as const).map(key => <label className="publishing-workspace__check" key={key}><input type="checkbox" checked={review[key]} onChange={e => setReview({ ...review, [key]: e.target.checked })} />{reviewLabels[key]}</label>)}{(['aiGenerated', 'commercial'] as const).map(key => <label key={key}>{reviewLabels[key]}<WorkbenchSelect label={reviewLabels[key]} value={review[key]} options={[{ value: '', label: '请选择' }, { value: 'yes', label: '是' }, { value: 'no', label: '否' }]} onChange={value => setReview({ ...review, [key]: value as '' | 'yes' | 'no' })} /></label>)}</fieldset>
             <button className="publishing-workspace__primary" disabled={busy || !draft.bindingId || !review.rightsConfirmed || !review.factsConfirmed || !review.platformRulesConfirmed || !review.aiGenerated || !review.commercial}>保存发布任务</button>
           </form>
+          </details>
         </section>}
-        {section === 'tasks' && <section className="publishing-workspace__body"><div className="publishing-workspace__actions"><WorkbenchSelect label="状态筛选" value={filterStatus} options={[{ value: '', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} onChange={setFilterStatus} /><WorkbenchSelect label="账号筛选" value={filterAccount} options={[{ value: '', label: '全部账号' }, ...view.bindings.map(item => ({ value: item.id, label: item.name }))]} onChange={setFilterAccount} /></div>
+        {!accountSettings && section === 'tasks' && <section className="publishing-workspace__body"><div className="publishing-workspace__actions"><WorkbenchSelect label="状态筛选" value={filterStatus} options={[{ value: '', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} onChange={setFilterStatus} /><WorkbenchSelect label="账号筛选" value={filterAccount} options={[{ value: '', label: '全部账号' }, ...view.bindings.map(item => ({ value: item.id, label: item.name }))]} onChange={setFilterAccount} /></div>
           <div className="publishing-workspace__task-layout"><div className="publishing-workspace__list">{view.tasks.filter(item => (!filterStatus || item.status === filterStatus) && (!filterAccount || item.bindingId === filterAccount)).map(item => <button key={item.id} type="button" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}><strong>{item.task.title}</strong><span>{view.bindings.find(account => account.id === item.bindingId)?.name} · {statusLabels[item.status]}</span><small>{timeLabel(item.scheduledAt)}（北京时间）</small></button>)}{view.tasks.length === 0 && <p>尚无发布任务。</p>}</div>
           <article className="publishing-workspace__detail">{task ? <><h3>{task.task.title}</h3><p>{statusLabels[task.status]} · {timeLabel(task.scheduledAt)}（北京时间）</p><p>发布账号：{task.task.accountId}</p><p className="publishing-workspace__content">{task.task.content}</p><ol className="publishing-workspace__images">{task.task.images.map((image, index) => {
             const key = imageKey(task.id, task.digest, image, index);

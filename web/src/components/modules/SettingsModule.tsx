@@ -1,6 +1,6 @@
 import { AuxWorkerConnectionPanel } from "../AuxWorkerConnectionPanel.js";
 import { CredentialMigrationNotice } from '../CredentialMigrationNotice.js';
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, SetStateAction, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
@@ -27,9 +27,11 @@ import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
+import { PublishingAccountSettings } from '../PublishingWorkspacePanel.js';
+import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "products" | "research";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
@@ -43,6 +45,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
   { id: "rongjing", name: "融景", desc: "图片服务与缓存偏好" },
   { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" },
+  { id: "publishing", name: "发布账号", desc: "发布账号、比特连接与登录核对" },
   { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
   { id: "products", name: "小红书商品", desc: "百度网盘、千帆与商品资料" }
 ];
@@ -56,7 +59,10 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 export function SettingsModule(props: {
   preparationRequest?: string;
   onSkillConfigurationChanged?: () => void;
-  initialIntegration?: "rongjing" | "zhifa" | "products";
+  initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products";
+  conversation?: PublishingConversationProps;
+  settingsAssistant?: ReactNode;
+  assistedSettingsRevision?: number;
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
   bootstrap: BootstrapState | null;
@@ -180,7 +186,7 @@ export function SettingsModule(props: {
               aria-current={active ? "page" : undefined}
               onClick={() => handleNavSelect(item.id)}
             >
-              <SettingsNavIcon kind={item.id as Exclude<SettingsNavSection, "github" | "lark">} />
+              <SettingsNavIcon kind={(item.id === 'publishing' ? 'zhifa' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing">} />
               <span className="studio-settings-nav__text">
                 <span className="studio-settings-nav__name">{item.name}</span>
                 <span className="studio-settings-nav__desc">{desc}</span>
@@ -201,6 +207,7 @@ export function SettingsModule(props: {
 
         <div className="studio-settings-main__body">
           <CredentialMigrationNotice />
+          {navSection !== 'publishing' && props.settingsAssistant}
           {navSection === "project" ? (
             <ProjectSelector
               bootstrap={props.bootstrap}
@@ -228,9 +235,11 @@ export function SettingsModule(props: {
           ) : navSection === "research" ? (
             <ResearchEnvironmentSettings />
           ) : navSection === "rongjing" ? (
-            <RongjingSettings onOpenSkills={() => setNavSection("skills")} />
+            <RongjingSettings key={props.assistedSettingsRevision ?? 0} onOpenSkills={() => setNavSection("skills")} />
+          ) : navSection === "publishing" ? (
+            <PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setNavSection('zhifa')} conversation={props.conversation} />
           ) : navSection === "zhifa" ? (
-            <ZhifaSettings projectId={integrationProjectId || null} onOpenSkills={() => setNavSection("skills")} />
+            <ZhifaSettings key={props.assistedSettingsRevision ?? 0} projectId={integrationProjectId || null} onOpenSkills={() => setNavSection("skills")} />
           ) : navSection === "wechat" ? (
             <WechatSettings />
           ) : navSection === "knowledge" ? (

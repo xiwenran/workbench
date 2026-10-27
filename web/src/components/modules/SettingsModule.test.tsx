@@ -44,3 +44,33 @@ test("知发设置沿用工作区项目，明确选择优先，无可用项目�
     await render("", []); assert.equal(check().disabled, true); assert.match(host.textContent!, /先在工作台选择项目/);
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.settings; workbenchApi.testZhifaConnection = original.check; hook.deregister(); }
 });
+
+test('发布账号在设置中登记，核对账号保留明确确认', async () => {
+  const hook = registerHooks({ load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context); } });
+  const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  const { SettingsModule } = await import('./SettingsModule.js');
+  const { publishingWorkspaceApi } = await import('../../lib/publishing-workspace-api.js');
+  const { assistanceApi } = await import('../../lib/publishing-assistance-api.js');
+  const { createRoot } = await import('react-dom/client');
+  const original = { ...publishingWorkspaceApi }, originalRead = assistanceApi.read;
+  const account = { id: 'b1', name: '测试账号', platform: 'xiaohongshu' as const, channel: 'bitbrowser' as const, accountId: 'uid', connectionId: 'window', enabled: true };
+  const view = { version: 1 as const, projectId: 'p1', projectRoot: '/project', revision: 1, bindings: [account], tasks: [], accountStates: [], schedulerRunning: false };
+  publishingWorkspaceApi.read = async () => view; assistanceApi.read = async () => ({ proposals: [] });
+  const calls: string[] = [];
+  publishingWorkspaceApi.mutate = async (_project, route) => { calls.push(route); return view; };
+  const root = createRoot(document.getElementById('root')!);
+  const props = { initialIntegration: 'publishing', selectedProjectId: 'p1', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS, bootstrap: { settings: EMPTY_SETTINGS, projects: [{ id: 'p1', name: '项目', path: '/project', status: 'active' }], tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
+  const button = (text: string) => { const found = [...document.querySelectorAll('button')].find(item => item.textContent === text); assert.ok(found, text); return found as HTMLButtonElement; };
+  try {
+    await act(async () => root.render(<SettingsModule {...props} />));
+    assert.equal(document.querySelector('.studio-settings-nav__item[aria-current="page"] .studio-settings-nav__name')?.textContent, '发布账号');
+    assert.ok(button('登记账号'));
+    await act(async () => document.querySelectorAll('.publishing-workspace form')[1]!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(calls, ['/bindings']);
+    await act(async () => button('核对登录账号').click());
+    assert.deepEqual(calls, ['/bindings']);
+    await act(async () => button('确认继续').click());
+    assert.deepEqual(calls, ['/bindings', '/bindings/b1/verify']);
+  } finally { await act(async () => root.unmount()); Object.assign(publishingWorkspaceApi, original); assistanceApi.read = originalRead; hook.deregister(); }
+});

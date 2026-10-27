@@ -4,6 +4,7 @@ export * from "./publishing-ledger.js";
 export * from "./publishing-safety.js";
 export * from "./publishing-workspace.js";
 export * from "./publishing-yixiaoer.js";
+export * from './publishing-assistance.js';
 export * from "./publishing-bitbrowser.js";
 export * from "./publishing-xiaohongshu.js";
 export * from "./content-workflows.js";

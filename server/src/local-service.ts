@@ -92,6 +92,8 @@ import { BitBrowserClient } from '../../packages/core/src/publishing-bitbrowser.
 import { XiaohongshuPublishingAdapter } from '../../packages/core/src/publishing-xiaohongshu.js';
 import { YixiaoerPublishingAdapter } from '../../packages/core/src/publishing-yixiaoer.js';
 import { createPublishingWorkspaceRouter } from './routes/publishing-workspace.js';
+import { PublishingAssistanceService } from '../../packages/core/src/publishing-assistance.js';
+import { createPublishingAssistanceRouter } from './routes/publishing-assistance.js';
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
@@ -333,6 +335,14 @@ export async function startLocalService(options: LocalServiceOptions) {
       ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }))
       : new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() })
   });
+  const publishingAssistance = new PublishingAssistanceService({
+    dataRoot: options.appDataDir,
+    projectRoot: async id => (await svc.getProject(id)).path,
+    publishing: publishingWorkspace,
+    readSettings: async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}),
+    applySettings: (target, patch, expected) => integrationSettings.applyAssisted(target, patch, expected),
+    drafts: id => svc.listLocalDrafts(id, '')
+  });
   const zhifaIntegration = new ZhifaIntegrationService({
     publishingWorkspaceManaged: true,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
@@ -359,6 +369,19 @@ export async function startLocalService(options: LocalServiceOptions) {
     registerRestored: directory => conversations.registerDirectory(directory)
   });
   conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
+    publishingAssistance: { execute: async (cwd, operation, raw) => {
+      const canonical = await fs.realpath(cwd);
+      const projects = await svc.listProjects();
+      let projectId: string | undefined;
+      for (const project of projects) if (project.status !== 'missing' && await fs.realpath(project.path) === canonical) { projectId = project.id; break; }
+      if (!projectId) throw new Error('请先将 AI 对话目录登记为工作台项目，再整理填写建议');
+      const args = raw as Record<string, unknown>;
+      if (operation === 'context') return publishingAssistance.context(projectId);
+      if (operation === 'suggest_task') return publishingAssistance.suggest(projectId, 'task', args.value);
+      if (operation === 'suggest_account') return publishingAssistance.suggest(projectId, 'account', args.value);
+      if (operation === 'suggest_settings') return publishingAssistance.suggest(projectId, 'settings', args.value, args.target as 'rongjing' | 'zhifa');
+      throw new Error('该 AI 填写操作不在允许范围内');
+    } },
     researchWorkspace: { execute: async (cwd, operation, args) => {
       const canonical = await fs.realpath(cwd);
       for (const project of await svc.listProjects()) {
@@ -541,6 +564,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route('/', createPublishingWorkspaceRouter(publishingWorkspace, authorization));
+  api.route('/', createPublishingAssistanceRouter(publishingAssistance, authorization));
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,

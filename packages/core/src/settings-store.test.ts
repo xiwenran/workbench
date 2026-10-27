@@ -6,6 +6,22 @@ import path from "node:path";
 
 import { SettingsStore } from "./settings-store.js";
 
+test('SettingsStore 按实际文件路径跨实例串行更新，失败不阻塞后续更新', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'settings-shared-queue-'));
+  const a = new SettingsStore({ appDataDir: root }), b = new SettingsStore({ appDataDir: path.join(root, '.') });
+  let entered!: () => void, release!: () => void;
+  const inside = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { release = resolve; });
+  const one = a.update(async current => { entered(); await gate; return { ...current, workspaceName: 'first' }; });
+  await inside;
+  let observed = false;
+  const two = b.update(current => { observed = true; assert.equal(current.workspaceName, 'first'); return { ...current, autoPublish: true }; });
+  assert.equal(observed, false); release(); await Promise.all([one, two]);
+  assert.equal((await a.load()).workspaceName, 'first'); assert.equal((await a.load()).autoPublish, true);
+  await assert.rejects(a.update(() => { throw new Error('fixture rejection'); }));
+  await b.update(current => ({ ...current, workspaceName: 'after failure' }));
+  assert.equal((await a.load()).workspaceName, 'after failure');
+});
+
 test("SettingsStore persists provider setup and extension endpoints", async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-settings-"));
   const store = new SettingsStore({ appDataDir: tempRoot });

@@ -20,12 +20,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultImageProviderId: "image-provider-codex",
   extensions: []
 };
+// All store instances addressing the same real file share one read/modify/write boundary.
+const updateQueues = new Map<string, Promise<unknown>>();
 
 export class SettingsStore {
   #settingsPath: string;
 
   constructor(options: SettingsStoreOptions) {
-    this.#settingsPath = path.join(options.appDataDir, "state", "settings.json");
+    this.#settingsPath = path.resolve(options.appDataDir, "state", "settings.json");
   }
 
   async load(): Promise<AppSettings> {
@@ -46,20 +48,35 @@ export class SettingsStore {
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return DEFAULT_SETTINGS;
+        return structuredClone(DEFAULT_SETTINGS);
       }
 
       throw error;
     }
   }
 
-  async save(input: AppSettings): Promise<AppSettings> {
+  async update(change: (current: AppSettings) => AppSettings | Promise<AppSettings>): Promise<AppSettings> {
+    await fs.mkdir(path.dirname(this.#settingsPath), { recursive: true });
+    const key = path.join(await fs.realpath(path.dirname(this.#settingsPath)), path.basename(this.#settingsPath));
+    const job = (updateQueues.get(key) ?? Promise.resolve()).then(async () => {
+      const current = await this.load();
+      return this.#write(await change(current), current);
+    });
+    const tail = job.catch(() => undefined);
+    updateQueues.set(key, tail);
+    void tail.then(() => { if (updateQueues.get(key) === tail) updateQueues.delete(key); });
+    return job;
+  }
+
+  save(input: AppSettings): Promise<AppSettings> { return this.update(() => input); }
+
+  async #write(input: AppSettings, current: AppSettings): Promise<AppSettings> {
     const settings: AppSettings = {
       workspaceName: input.workspaceName?.trim() || DEFAULT_WORKSPACE_NAME,
       projectRoot: input.projectRoot, providers: input.providers, imageProviders: input.imageProviders,
       defaultImageProviderId: input.defaultImageProviderId, visualPresetPrefs: input.visualPresetPrefs,
       extensions: input.extensions, skillsRepoUrl: input.skillsRepoUrl, autoPublish: input.autoPublish,
-      integrations: input.integrations ? validateIntegrationSettings(input.integrations) : (await this.load()).integrations
+      integrations: input.integrations ? validateIntegrationSettings(input.integrations) : current.integrations
     };
     await fs.mkdir(path.dirname(this.#settingsPath), { recursive: true });
     const temporary = `${this.#settingsPath}.${randomUUID()}.tmp`;

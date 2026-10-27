@@ -2,6 +2,7 @@ import type { SettingsStore } from "./settings-store.js";
 import { createHash } from "node:crypto";
 import type { IntegrationConnectionResult, IntegrationSettings, IntegrationSecretName, RongjingSettings, ZhifaSettings, ProductConfig, ProductSettings } from "./integration-settings-types.js";
 import {rongjingPreferencesSHA,type RongjingBackupPreferences} from './rongjing-backup.js';
+import { allowedSettingsView, normalizeAssistedSettingsPatch, settingsAssistanceHash, type AssistedSettingsTarget } from './settings-assistance-schema.js';
 
 export class IntegrationSettingsError extends Error {}
 const productDefaults: ProductConfig = {
@@ -114,11 +115,12 @@ export class IntegrationSettingsService {
   }
   update(kind: "rongjing" | "zhifa", patch: unknown): Promise<RongjingSettings | ZhifaSettings> {
     const job = this.#queue.then(async () => {
-      const settings = await this.store.load();
+      const saved = await this.store.update(settings => {
       const integrations = validateIntegrationSettings(settings.integrations ?? {});
       const next = merge(integrations, { [kind]: patch }) as IntegrationSettings;
-      await this.store.save({ ...settings, integrations: next });
-      if (kind === 'zhifa' && !next.zhifa.schedule.isMasterPublisher) this.options.onZhifaPublisherDisabled?.();
+      return { ...settings, integrations: next };
+      });
+      if (kind === 'zhifa' && !saved.integrations!.zhifa.schedule.isMasterPublisher) this.options.onZhifaPublisherDisabled?.();
       return kind === "rongjing" ? this.read("rongjing") : this.read("zhifa");
     });
     this.#queue = job.catch(() => undefined);
@@ -128,24 +130,43 @@ export class IntegrationSettingsService {
     const value=validateIntegrationSettings((await this.store.load()).integrations??{}).rongjing;
     return {cache:{autoCleanup:value.cache.autoCleanup,retentionDays:value.cache.retentionDays},ai:{model:value.ai.model}};
   }
+  /** Local user confirmation only; shares the ordinary settings queue and never accesses credentials. */
+  applyAssisted(kind: AssistedSettingsTarget, patch: unknown, expectedBaseHash: string): Promise<Record<string, unknown>> {
+    const job = this.#queue.then(async () => {
+      const normalized = normalizeAssistedSettingsPatch(kind, patch);
+      const saved = await this.store.update(settings => {
+      const integrations = validateIntegrationSettings(settings.integrations ?? {});
+      if (settingsAssistanceHash(allowedSettingsView(kind, integrations[kind])) !== expectedBaseHash) throw new IntegrationSettingsError('设置已变化，请重新生成建议并确认');
+      const next = validateIntegrationSettings(merge(integrations, { [kind]: normalized }));
+      return { ...settings, integrations: next };
+      });
+      return allowedSettingsView(kind, saved.integrations![kind]);
+    });
+    this.#queue = job.catch(() => undefined);
+    return job;
+  }
   async readZhifaBackupSettings() { return validateIntegrationSettings((await this.store.load()).integrations ?? {}).zhifa; }
   applyZhifaBackupSettings(expected: string, value: import("./integration-settings-types.js").ZhifaConfig): Promise<void> {
     const job = this.#queue.then(async () => {
-      const settings = await this.store.load(), integrations = validateIntegrationSettings(settings.integrations ?? {});
+      await this.store.update(settings => {
+      const integrations = validateIntegrationSettings(settings.integrations ?? {});
       if (createHash("sha256").update(JSON.stringify(integrations.zhifa)).digest("hex") !== expected) throw new IntegrationSettingsError("连接设置已变化，请重新预览");
       const next = validateIntegrationSettings({ ...integrations, zhifa: value });
-      await this.store.save({ ...settings, integrations: next });
+      return { ...settings, integrations: next };
+      });
     });
     this.#queue = job.catch(() => undefined); return job;
   }
   applyRongjingBackupPreferences(expectedSha256:string,value:RongjingBackupPreferences):Promise<void>{
     const job=this.#queue.then(async()=>{
-      const settings=await this.store.load(),integrations=validateIntegrationSettings(settings.integrations??{});
+      await this.store.update(settings=>{
+      const integrations=validateIntegrationSettings(settings.integrations??{});
       const before:RongjingBackupPreferences={cache:integrations.rongjing.cache,ai:{model:integrations.rongjing.ai.model}};
       if(rongjingPreferencesSHA(before)!==expectedSha256)throw new IntegrationSettingsError('偏好设置在预览后发生变化，请重新预览恢复');
       if(!value||Object.keys(value).sort().join(',')!=='ai,cache'||Object.keys(value.ai??{}).join(',')!=='model'||Object.keys(value.cache??{}).sort().join(',')!=='autoCleanup,retentionDays')throw new IntegrationSettingsError('恢复偏好字段无效');
       const next=merge(integrations,{rongjing:{cache:value.cache,ai:{model:value.ai.model}}}) as IntegrationSettings;
-      await this.store.save({...settings,integrations:next});
+      return {...settings,integrations:next};
+      });
     });
     this.#queue=job.catch(()=>undefined);return job;
   }
@@ -353,11 +374,13 @@ export function createProductSettingsAdapter(store: SettingsStore, vault?: Integ
     },
     update(patch: unknown): Promise<ProductSettings> {
       const job = queue.then(async () => {
-        const current = await store.load(), integrations = validateIntegrationSettings(current.integrations ?? {});
+        await store.update(async current => {
+        const integrations = validateIntegrationSettings(current.integrations ?? {});
         const products = productConfig(patch, integrations.products!);
         // Public fields must not become an alternate path for any already configured secret.
         if (vault?.readRuntime && await vault.available("product")) { const secrets = await runtime(); const publicJson = JSON.stringify(products); if (Object.values(secrets).some(value => value && publicJson.includes(value))) invalid(); }
-        await store.save({ ...current, integrations: { ...integrations, products } }); return adapter.read();
+        return { ...current, integrations: { ...integrations, products } };
+        }); return adapter.read();
       }); queue = job.catch(() => {}); return job.catch(() => { throw new IntegrationSettingsError("商品设置字段或取值无效，未保存。 ".trim()); });
     },
     async setSecret(input: unknown, value?: unknown): Promise<ProductSettings> {

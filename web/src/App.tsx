@@ -36,6 +36,7 @@ import { validPreference } from "./lib/codex-account-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { RongjingModule } from "./components/modules/RongjingModule.js";
 import { ZhifaModule } from "./components/modules/ZhifaModule.js";
+import { SettingsAssistancePanel } from './components/SettingsAssistancePanel.js';
 import { ImportModule } from "./components/modules/ImportModule.js";
 import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
@@ -126,7 +127,8 @@ export function App() {
   const [knowledgeVisited, setKnowledgeVisited] = useState(false);
   useEffect(() => { if (activeModule === 'knowledge') setKnowledgeVisited(true); }, [activeModule]);
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
-  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | undefined>();
+  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | 'publishing' | undefined>();
+  const [assistedSettingsRevision, setAssistedSettingsRevision] = useState(0);
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
   const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
   const [videoVisited, setVideoVisited] = useState(false);
@@ -996,7 +998,7 @@ export function App() {
         </div>
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={workProjectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
-        {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={workProjectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }} /></div>}
+        {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={workProjectId || null} conversation={{ bootstrap, workspaceDirectories, selectedProjectId: workProjectId, skillConfigurationRevision, active: activeModule === 'zhifa', onSelectProject: setSelectedProjectId, onAddWorkspaceDirectory: addPickedWorkspaceDirectory }} onOpenLegacySettings={() => { setIntegrationSettingsRequested('zhifa'); setActiveModule('settings'); }} onOpenSettings={() => { setIntegrationSettingsRequested('publishing'); setActiveModule('settings'); }} /></div>}
         {videoVisited && <div className="main-stage__content" hidden={activeModule !== 'video'} style={{ display: activeModule === 'video' ? undefined : 'none' }}><VideoModule projectId={workProjectId} active={activeModule === 'video'} conversationContext={{bootstrap,workspaceDirectories,skillConfigurationRevision,onSelectProject:setSelectedProjectId,onResearch:()=>{setResearchVisited(true);setActiveModule('research');}}} /></div>}
         {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={bootstrap.projects} projectId={workProjectId} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
         {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
@@ -1072,6 +1074,9 @@ export function App() {
               preparationRequest={preparationRequest}
               onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)}
               initialIntegration={integrationSettingsRequested}
+              assistedSettingsRevision={assistedSettingsRevision}
+              conversation={{ bootstrap, workspaceDirectories, selectedProjectId: workProjectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: setSelectedProjectId, onAddWorkspaceDirectory: addPickedWorkspaceDirectory }}
+              settingsAssistant={<SettingsAssistancePanel projectId={workProjectId} conversation={{ bootstrap, workspaceDirectories, selectedProjectId: workProjectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: setSelectedProjectId, onAddWorkspaceDirectory: addPickedWorkspaceDirectory }} onApplied={() => setAssistedSettingsRevision(value => value + 1)} />}
               initialKnowledge={knowledgeSettingsRequested}
               onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
               accountStatus={codexAccount.status}

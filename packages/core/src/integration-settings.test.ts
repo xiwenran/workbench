@@ -6,6 +6,22 @@ import os from "node:os";
 import { SettingsStore } from "./settings-store.js";
 import { createIntegrationRuntimeCredentials, createProductSettingsAdapter, IntegrationSettingsService, type IntegrationRuntimeSecrets, type IntegrationKeyVault } from "./integration-settings.js";
 import type { IntegrationSecretName } from "./integration-settings-types.js";
+import { allowedSettingsView, settingsAssistanceHash } from './settings-assistance-schema.js';
+import { WorkbenchService } from './workbench-service.js';
+
+test('AI 确认设置在原队列执行 CAS，保留其他字段且不读密钥', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'assisted-settings-'));
+  const store = new SettingsStore({ appDataDir: root });
+  const vault = { available: async () => { throw new Error('禁止触碰凭据'); }, has: async () => false, write: async () => {} };
+  const service = new IntegrationSettingsService(store, vault);
+  const initial = await import('./integration-settings.js').then(m => m.validateIntegrationSettings({}));
+  const base = settingsAssistanceHash(allowedSettingsView('rongjing', initial.rongjing));
+  const result = await service.applyAssisted('rongjing', { ai: { model: 'assisted' } }, base);
+  assert.equal((result.ai as { model: string }).model, 'assisted');
+  assert.equal((await store.load()).integrations?.rongjing.cache.retentionDays, 30);
+  await assert.rejects(service.applyAssisted('rongjing', { cache: { retentionDays: 5 } }, base), /已变化/);
+  await assert.rejects(service.applyAssisted('zhifa', { schedule: { isMasterPublisher: true } }, base));
+});
 
 test("关闭工作台发布主机保存成功后撤回发布，开启仅保存偏好", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-publisher-role-"));
@@ -134,7 +150,11 @@ test("secret interface writes only allowlisted slots and returns configured flag
 
 function productFixture() {
   let saved: Record<string, unknown> = {};
-  const store = { load: async () => structuredClone(saved), save: async (value: Record<string, unknown>) => { saved = structuredClone(value); } } as unknown as SettingsStore;
+  let queue: Promise<unknown> = Promise.resolve();
+  const store = { load: async () => structuredClone(saved), update: (change: (value: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>) => {
+    const job = queue.then(async () => { saved = structuredClone(await change(structuredClone(saved))); return structuredClone(saved); });
+    queue = job.catch(() => undefined); return job;
+  } } as unknown as SettingsStore;
   const secrets = new Map<IntegrationSecretName, string>();
   const vault: IntegrationKeyVault = {
     available: async () => true, has: async name => secrets.has(name), write: async (name, value) => { if (value === null) secrets.delete(name); else secrets.set(name, value); },
@@ -145,6 +165,45 @@ function productFixture() {
   };
   return { store, vault, secrets, saved: () => saved };
 }
+
+test('商品事务与另实例 AI 确认并发，保留双方字段并拒绝同目标旧摘要', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'settings-product-cas-'));
+  const first = new SettingsStore({ appDataDir: root }), second = new SettingsStore({ appDataDir: path.join(root, '.') });
+  const ai = new IntegrationSettingsService(second);
+  const current = await import('./integration-settings.js').then(m => m.validateIntegrationSettings({}));
+  const base = settingsAssistanceHash(allowedSettingsView('rongjing', current.rongjing));
+  let entered!: () => void, release!: () => void;
+  const inside = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { release = resolve; });
+  const product = createProductSettingsAdapter(first, { available: async () => { entered(); await gate; return false; }, has: async () => false, write: async () => {}, readRuntime: async () => { throw new Error('不得读取密钥'); } });
+  const productSave = product.update({ upload: { clientId: 'concurrent-product' } });
+  await inside;
+  const aiSave = ai.applyAssisted('rongjing', { ai: { model: 'concurrent-ai' } }, base);
+  release(); await Promise.all([productSave, aiSave]);
+  const saved = await first.load();
+  assert.equal(saved.integrations?.products?.upload.clientId, 'concurrent-product');
+  assert.equal(saved.integrations?.rongjing.ai.model, 'concurrent-ai');
+  await assert.rejects(new IntegrationSettingsService(first).applyAssisted('rongjing', { ai: { model: 'stale' } }, base), /已变化/);
+});
+
+test('普通设置与 AI 设置共用文件事务，旧全局表单不覆盖集成配置', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'settings-global-cas-'));
+  const store = new SettingsStore({ appDataDir: root });
+  const workbench = new WorkbenchService({ appDataDir: root, projectsRoot: path.join(root, 'projects') });
+  const staleForm = { ...await store.load(), projectRoot: path.join(root, 'projects'), workspaceName: '并发工作区' };
+  const current = await import('./integration-settings.js').then(m => m.validateIntegrationSettings({}));
+  const base = settingsAssistanceHash(allowedSettingsView('rongjing', current.rongjing));
+  let entered!: () => void, release!: () => void;
+  const inside = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { release = resolve; });
+  const held = store.update(async value => { entered(); await gate; return value; });
+  await inside;
+  const ai = new IntegrationSettingsService(new SettingsStore({ appDataDir: root }));
+  const aiSave = ai.applyAssisted('rongjing', { cache: { retentionDays: 79 } }, base);
+  const generalSave = workbench.saveSettings(staleForm);
+  release(); await Promise.all([held, aiSave, generalSave]);
+  const saved = await store.load();
+  assert.equal(saved.workspaceName, '并发工作区');
+  assert.equal(saved.integrations?.rongjing.cache.retentionDays, 79);
+});
 function sseFixture(mode: "good" | "foreign" | "wrong-id" | "tool-error" = "good") {
   const calls: Array<{ url: URL; init?: RequestInit }> = [];
   let stream!: ReadableStreamDefaultController<Uint8Array>;

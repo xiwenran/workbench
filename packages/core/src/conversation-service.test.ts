@@ -94,6 +94,28 @@ test("product dynamic tool registers only with configured managed namespace and 
     } finally { await f.service.dispose(); }
   }
 });
+test('AI填写工具只准备候选，不能应用设置或越过会话目录', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'publishing-ai-conversation-')));
+  const fake = new FakeClient(); fake.cwd = root;
+  const calls: Array<{cwd: string; operation: string; args: unknown}> = [];
+  const service = new ConversationService(path.join(root, 'appData'), fake as unknown as CodexConversationClient, undefined, {
+    namespace: 'codex-managed', publishingAssistance: { execute: async (cwd, operation, args) => { calls.push({cwd,operation,args}); return {id:'proposal'}; } }
+  });
+  try {
+    await service.start({cwd:root});
+    const tools = fake.calls.find(call => call.method === 'thread/start')!.params.dynamicTools as Array<{name:string;inputSchema:any}>;
+    const tool = tools.find(tool => tool.name === 'tuyan_publishing'); assert.ok(tool);
+    assert.deepEqual(tool.inputSchema.properties.operation.enum,['context','suggest_task','suggest_account','suggest_settings']);
+    await service.runTool('thread-1','tuyan_publishing',{operation:'suggest_account',arguments:{value:{name:'发布账号'}}});
+    assert.equal(calls.length,1);assert.equal(calls[0]!.cwd,root);
+    for (const operation of ['apply','publish','prepare','verify_account','start','acknowledge']) await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation,arguments:{}}),/允许范围/);
+    await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation:'suggest_task',arguments:{projectId:'other',value:{title:'标题'}}}),/参数|支持/);
+    fake.cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'publishing-other-')));
+    await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation:'context',arguments:{}}),/目录不一致/);
+    assert.equal(calls.length,1);
+  } finally { await service.dispose(); }
+});
+
 test("内容雷达只在本机创作会话暴露，操作绑定原生工作目录", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-research-conversation-")));
   const fake = new FakeClient(); fake.cwd = root;

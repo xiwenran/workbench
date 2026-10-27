@@ -414,7 +414,7 @@ export class WorkbenchService {
 
   async saveSettings(input: AppSettings): Promise<AppSettings> {
     // Integration preferences are owned by their authenticated, schema-checked routes.
-    const prior = await this.#settingsStore.load();
+    const saved = await this.#settingsStore.update(prior => {
     let persist = { ...input, integrations: prior.integrations };
     if (this.#nativeWorkflow) {
       if ([...input.providers, ...input.imageProviders].some((entry) => entry.apiKey || entry.endpoint)) {
@@ -423,7 +423,8 @@ export class WorkbenchService {
       persist = { ...persist, providers: prior.providers, imageProviders: prior.imageProviders,
         defaultImageProviderId: prior.defaultImageProviderId };
     }
-    const saved = await this.#settingsStore.save(persist);
+    return persist;
+    });
     await this.#resolveProjectStore(saved.projectRoot);
     return this.#nativeWorkflow ? this.loadSettings() : saved;
   }

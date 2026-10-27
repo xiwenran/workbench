@@ -10,6 +10,7 @@ import { WorkbenchFileField } from "../WorkbenchFileField.js";
 import { useZhifaWorkspaceState, type ZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 import { PublishingWorkspacePanel } from '../PublishingWorkspacePanel.js';
+import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 type Tab = "overview" | "publish" | "import";
 const pageCopy: Record<Tab, { label: string; icon: string; title: string; description: string }> = {
@@ -67,9 +68,9 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
   });
 }
 
-export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void }) {
+export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
   const [view, setView] = useState<'publishing' | 'materials'>('publishing');
-  return <div className="publishing-shell"><div className="publishing-shell__switch" role="group" aria-label="发布工作区"><button type="button" aria-pressed={view === 'publishing'} onClick={() => setView('publishing')}>发布管理</button><button type="button" aria-pressed={view === 'materials'} onClick={() => setView('materials')}>素材与历史记录</button></div><div className="publishing-shell__content"><div hidden={view !== 'publishing'} style={{ height: '100%', display: view === 'publishing' ? undefined : 'none' }}><PublishingWorkspacePanel {...props} /></div>{view === 'materials' && <LegacyZhifaModule {...props} />}</div></div>;
+  return <div className="publishing-shell"><div className="publishing-shell__switch" role="group" aria-label="发布工作区"><button type="button" aria-pressed={view === 'publishing'} onClick={() => setView('publishing')}>发布管理</button><button type="button" aria-pressed={view === 'materials'} onClick={() => setView('materials')}>素材与历史记录</button></div><div className="publishing-shell__content"><div hidden={view !== 'publishing'} style={{ height: '100%', display: view === 'publishing' ? undefined : 'none' }}><PublishingWorkspacePanel {...props} /></div>{view === 'materials' && <LegacyZhifaModule {...props} onOpenSettings={props.onOpenLegacySettings || props.onOpenSettings} />}</div></div>;
 }
 function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
   const api = getWorkbenchApi();
