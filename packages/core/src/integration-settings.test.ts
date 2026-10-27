@@ -151,7 +151,9 @@ function sseFixture(mode: "good" | "foreign" | "wrong-id" | "tool-error" = "good
   const emit = (event: string, data: unknown) => stream.enqueue(new TextEncoder().encode(`event: ${event}\r\ndata: ${typeof data === "string" ? data : JSON.stringify(data)}\r\n\r\n`));
   const mockFetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input)); calls.push({ url, init });
-    assert.equal(init?.redirect, "error"); assert.equal(url.searchParams.get("access_token"), "private-mcp-token");
+    assert.equal(init?.redirect, "error");
+    // Baidu authenticates the SSE session. Use its message URL without appending credentials.
+    assert.equal(url.searchParams.get("access_token"), init?.method === "GET" ? "private-mcp-token" : null);
     if (init?.method === "GET") {
       return new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; emit("endpoint", mode === "foreign" ? "https://foreign.test/messages?session_id=one" : "/messages?session_id=one"); } }), { headers: { "content-type": "text/event-stream" } });
     }

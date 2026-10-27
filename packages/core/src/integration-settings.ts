@@ -289,7 +289,7 @@ async function productSseCall(endpoint: string, token: string, tool: string, arg
               if (messageUrl || !data) throw productFailure();
               const target = new URL(data, endpoint);
               if (target.origin !== new URL(endpoint).origin || target.username || target.password || target.hash || target.searchParams.has("access_token") && target.searchParams.get("access_token") !== token) throw productFailure();
-              target.searchParams.set("access_token", token); messageUrl = target; endpointResolve();
+              messageUrl = target; endpointResolve();
             } else if ((!event || event === "message") && data) {
               const message = object(JSON.parse(data));
               if (message.jsonrpc !== "2.0") throw productFailure();
