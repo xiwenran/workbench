@@ -1,7 +1,7 @@
 /* 知发 public/index.html 的工作区、批量配置、素材表格与预览结构；所有规则限于本模块。 */
 .zhifa-module, .zhifa-settings { --zf-panel:var(--t-bg-raised); --zf-input:var(--t-bg-subtle); --zf-muted:var(--t-text-secondary); --zf-ink:var(--t-text-primary); --zf-accent:var(--t-accent-solid); --zf-soft:var(--t-accent-tint); color:var(--zf-ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:13px; line-height:1.6; }
 .zhifa-module { --zf-app-bg:#F7F7F7; --zf-side:#EFEFEF; height:100%; min-height:0; display:flex; gap:14px; padding:14px; box-sizing:border-box; overflow:hidden; background:var(--zf-app-bg); }
-.zhifa-module .zf-primary-rail { flex:0 0 160px; min-width:0; min-height:0; display:flex; flex-direction:column; gap:24px; padding:24px 14px; box-sizing:border-box; border-radius:16px; background:var(--zf-side); box-shadow:0 2px 12px #00000006; overflow:auto; }
+.zhifa-module .zf-primary-rail { flex:0 0 136px; min-width:0; min-height:0; display:flex; flex-direction:column; gap:24px; padding:20px 10px; box-sizing:border-box; border-radius:16px; background:var(--zf-side); box-shadow:0 2px 12px #00000006; overflow:auto; }
 .zhifa-module .zf-primary-rail nav { display:flex; flex-direction:column; gap:12px; }
 .zhifa-module .zf-primary-nav-btn { display:flex; align-items:center; justify-content:flex-start; gap:12px; min-height:44px; width:100%; padding:12px 16px; border-radius:10px; background:transparent; color:var(--zf-muted); text-align:left; font-size:13px; font-weight:500; }
 .zhifa-module .zf-primary-nav-btn.active, .zhifa-module .zf-primary-nav-btn.active:hover { background:var(--zf-accent); color:#fff; font-weight:600; }
@@ -23,20 +23,26 @@
 .zhifa-module .zf-intro, .zhifa-settings .zf-intro, .zhifa-module .zf-muted, .zhifa-settings .zf-muted { font-size:12px; color:var(--zf-muted); }
 .zhifa-module .zf-actions, .zhifa-settings .zf-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--zf-soft); color:#067d42; }
-.zhifa-module .zf-shell { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:minmax(420px,1.25fr) minmax(260px,.85fr); gap:14px; overflow:hidden; }
+.zhifa-module .zf-shell { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:minmax(260px,300px) minmax(0,1fr); gap:14px; overflow:hidden; }
 .zhifa-module .zf-workspace-main, .zhifa-module .zf-workspace-preview { min-height:0; min-width:0; background:var(--zf-app-bg); border-radius:16px; box-shadow:0 2px 12px #00000006; }
 .zhifa-module .zf-workspace-main { display:flex; flex-direction:column; overflow:hidden; }
-.zhifa-module .zf-workspace-scroll { padding:24px; overflow:auto; flex:1; min-height:0; }
-.zhifa-module .zf-workspace-preview { padding:24px; overflow:auto; }
+.zhifa-module .zf-workspace-scroll { padding:18px 16px; overflow:auto; flex:1; min-height:0; }
+.zhifa-module .zf-workspace-preview { padding:20px 24px; overflow:auto; }
 .zhifa-module .zf-card { background:transparent; }
 .zhifa-module .zf-workspace-main .zf-card>h3, .zhifa-module .zf-workspace-main .zf-card>.zf-intro { text-align:center; }
 .zhifa-module .zf-workspace-controls { margin:12px 0 16px; display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; }
-.zhifa-module .zf-toolbar-status { display:flex; gap:6px; font-size:12px; color:var(--zf-muted); }
+.zhifa-module .zf-toolbar-status { display:grid; grid-template-columns:1fr 1fr; width:100%; gap:6px; font-size:12px; color:var(--zf-muted); }
+.zhifa-module .zf-toolbar-status>span:last-child { grid-column:1/-1; white-space:normal; }
 .zhifa-module .zf-toolbar-status span { padding:4px 10px; border-radius:10px; background:var(--zf-input); text-align:center; white-space:nowrap; }
 .zhifa-module .zf-toolbar-status span[data-running="false"] { color:#d94841; }
 .zhifa-module .zf-toolbar-status span[data-running="true"] { color:#06ad56; }
 .zhifa-module .zf-toolbar-actions { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; }
 .zhifa-module .zf-toolbar-actions button { min-height:34px; padding:6px 14px; border-radius:18px; }
+.zhifa-module .zf-queue-list { margin:12px 0 0; padding:0; list-style:none; }
+.zhifa-module .zf-queue-item { padding:14px 0; border-bottom:1px solid var(--t-line-hairline); }
+.zhifa-module .zf-queue-item:first-child { padding-top:0; }
+.zhifa-module .zf-queue-title { font-weight:500; overflow-wrap:anywhere; }
+.zhifa-module .zf-queue-meta { display:flex; justify-content:space-between; gap:8px 20px; flex-wrap:wrap; margin-top:5px; color:var(--zf-muted); font-size:12px; }
 .zhifa-module .zf-nav-list { display:flex; flex-direction:column; gap:6px; margin-top:16px; }
 .zhifa-module .zf-nav-list>button { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:10px 12px; border-radius:10px; background:transparent; text-align:left; }
 .zhifa-module .zf-nav-list>button span:last-child { color:var(--zf-muted); font-size:12px; flex-shrink:0; }
@@ -145,6 +151,8 @@
 .zhifa-settings .zf-period-row>.workbench-select { align-self:flex-end; margin-bottom:1px; }
 .zhifa-settings .zf-check { display:flex; align-items:center; gap:8px; margin:14px 0; }
 .zhifa-settings .zf-check input { accent-color:var(--zf-accent); }
-@media(max-width:1130px) { .zhifa-module .zf-shell, .zhifa-module .zf-shell--import { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
+.zhifa-settings .zf-music-picker { margin-top:20px; padding-top:16px; border-top:1px solid var(--t-line-subtle); }
+@media(max-width:1130px) { .zhifa-module .zf-shell--import { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
+@media(max-width:960px) { .zhifa-module .zf-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
 @media(max-width:850px) { .zhifa-module { gap:10px; padding:10px; } .zhifa-module .zf-primary-rail { flex-basis:132px; padding:16px 8px; } .zhifa-module .zf-workspace-scroll, .zhifa-module .zf-workspace-preview { padding:16px; } .zhifa-settings .zf-config-grid { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { .zhifa-module button, .zhifa-settings button { transition:none; } }

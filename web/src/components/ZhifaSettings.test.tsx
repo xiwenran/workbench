@@ -67,6 +67,7 @@ test("设置连接检查只用已保存配置，选音乐先验证再由用户�
     await act(async () => button("检查飞书连接").click()); assert.deepEqual(checks, ["feishu"]);
     await act(async () => button("账号授权").click()); await act(async () => button("检查蚁小二连接").click()); assert.deepEqual(checks, ["feishu", "yixiaoer"]);
     await act(async () => button("默认音乐").click()); await act(async () => button("选择背景音乐").click());
+    assert.ok(document.querySelector('[aria-label="音乐选择"]')); assert.equal(document.querySelector('[role="dialog"]'), null);
     await act(async () => button("选择账号").click()); await act(async () => button("抖音测试号").click());
     await act(async () => button("搜索与浏览").click()); await act(async () => button("使用这首").click());
     assert.equal(validations, 1); assert.equal(saved, undefined);
@@ -157,7 +158,7 @@ test("热门榜取消/模式账号项目切换隔离晚响应，分页不能跨�
   workbenchApi.getZhifaMusicCategories = (_project, _account, signal) => { categorySignal = signal; return new Promise(resolve => { resolveCategories = resolve; }); };
   workbenchApi.getZhifaMusicLibrary = async () => { libraryCalls++; return { list: [{ id: "stale", text: "旧歌" }], nextPage: "old-page" }; };
   try {
-    await f.open(); await f.click("查看热门榜"); await f.click("取消"); assert.equal(categorySignal?.aborted, true);
+    await f.open(); await f.click("查看热门榜"); await f.click("收起音乐选择"); assert.equal(categorySignal?.aborted, true);
     await act(async () => resolveCategories([{ yixiaoerId: "hot", yixiaoerName: "热门榜" }])); assert.equal(libraryCalls, 0); assert.doesNotMatch(document.body.textContent!, /旧歌/);
     workbenchApi.getZhifaMusicCategories = async () => [{ yixiaoerId: "hot", yixiaoerName: "热门榜" }];
     let resolveLibrary!: (value: ZhifaMusicLibrary) => void; let librarySignal: AbortSignal | undefined;
@@ -171,7 +172,7 @@ test("热门榜取消/模式账号项目切换隔离晚响应，分页不能跨�
     workbenchApi.getZhifaMusicLibrary = async () => ({ list: [{ id: "candidate", text: "待校验音乐" }], nextPage: null });
     let resolveValidation!: (value: { valid: boolean }) => void; let validationSignal: AbortSignal | undefined;
     workbenchApi.validateZhifaMusic = (_project, _account, _music, signal) => { validationSignal = signal; return new Promise(resolve => { resolveValidation = resolve; }); };
-    await f.open(); await f.click("查看热门榜"); await f.click("使用这首"); await f.click("取消"); assert.equal(validationSignal?.aborted, true);
+    await f.open(); await f.click("查看热门榜"); await f.click("使用这首"); await f.click("收起音乐选择"); assert.equal(validationSignal?.aborted, true);
     await act(async () => resolveValidation({ valid: true })); assert.equal(f.button("保存默认配乐").disabled, true);
   } finally { await f.close(); }
 });
