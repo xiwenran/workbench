@@ -20,6 +20,7 @@ import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
 import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-publisher-install.js";
 import { loadDesktopComponents, dispatchRuntimeComponentRequest, prepareOptionalComputerUse } from './runtime-components.js';
 import type { RuntimeComponentManager } from '../../../packages/core/src/runtime-component-manager.js';
+import { createComponentFetch } from './component-fetch.js';
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 // 仅本工作台进程及其驱动关闭上游匿名统计，不改用户机器上的全局偏好。
@@ -217,7 +218,7 @@ async function start(): Promise<void> {
   const bundledResourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = desktopProfile.appData;
-  runtimeComponents = await loadDesktopComponents({ buildInfo, bundledResourceRoot, appDataDir: appData, fetch: (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
+  runtimeComponents = await loadDesktopComponents({ buildInfo, bundledResourceRoot, appDataDir: appData, fetch: createComponentFetch(net),
     onChange: snapshot => { if (origin && window && !window.isDestroyed()) window.webContents.send('tuyan:runtime-components-changed', snapshot); }
   });
   const resourceRoot = runtimeComponents?.resourceRoot ?? bundledResourceRoot;
