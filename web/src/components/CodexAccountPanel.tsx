@@ -75,7 +75,8 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
           : `${index === 0 ? "主要" : "次要"}额度暂不可用`}</p>)}
       </article>) : <p className="sc__hint">当前额度暂不可用。</p>}
     </>}
-    <p className="sc__hint">生成图片：{status?.imageGeneration === "available" ? "可用" : status?.imageGeneration === "failed" ? "最近一次生成未成功" : "状态待确认"}</p>
+    <p className="sc__hint">生成图片：使用 GPT 内置出图，沿用 ChatGPT 账号，无需单独配置出图服务。</p>
+    {connected && status?.imageGeneration === "failed" && <p className="sc__alert" role="alert">最近一次图片生成未成功，请在生成任务中查看原因并重试。</p>}
   </SettingsCard></>;
 }
 
@@ -108,7 +109,7 @@ function AiProviderPanel() {
   const selected = status?.models.find(entry => entry.model === model);
   const tone: SettingsTone = status?.state === "ready" ? "ok" : status?.state === "error" || status?.state === "unavailable" ? "warn" : "off";
   return <>
-    <SettingsCard title="新聊天默认服务" label="AI 服务" description="已有会话继续使用原服务。生成图片使用 OpenAI。">
+    <SettingsCard title="新聊天默认服务" label="AI 服务" description="已有会话继续使用原服务。生成图片统一使用 GPT 内置出图。">
       <SettingsRow label="默认服务"><WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }, { value: "workbuddy", label: "WorkBuddy" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek" | "workbuddy"))} /></SettingsRow>
     </SettingsCard>
     <SettingsCard title="DeepSeek" description="按 API 用量计费，与 ChatGPT 套餐额度分开。">

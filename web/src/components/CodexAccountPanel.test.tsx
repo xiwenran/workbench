@@ -13,14 +13,17 @@ function status(state: CodexAccountStatus["state"]): CodexAccountStatus {
     account: null, requiresOpenaiAuth: true, models: [], preference: null, rateLimits: [], imageGeneration: "unverified" };
 }
 
-test("已登录仍提示选择模型与出图未验证，多桶保留名称与ID", () => {
+test("已登录提示选择模型，出图默认使用 GPT 内置服务，多桶保留名称与ID", () => {
   globalThis.React = React;
   const ready = status("ready");
   ready.rateLimits = [{ limitId: "codex", limitName: "Codex", primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: null }, secondary: null },
     { limitId: "work", limitName: "Work", primary: { usedPercent: null, windowDurationMins: null, resetsAt: null }, secondary: null }];
   const html = renderToStaticMarkup(<CodexAccountPanel status={ready} disconnected={false} refresh={async () => {}} />);
   assert.match(html, /没有有效模型选择/);
-  assert.match(html, /状态待确认/); assert.match(html, /5 小时额度 · 剩余 80%/); assert.match(html, /Work/); assert.match(html, /暂不可用/);
+  assert.match(html, /使用 GPT 内置出图/); assert.match(html, /5 小时额度 · 剩余 80%/); assert.match(html, /Work/); assert.match(html, /暂不可用/);
+  assert.doesNotMatch(html, /状态待确认|最近一次图片生成未成功/);
+  ready.imageGeneration = "failed";
+  assert.match(renderToStaticMarkup(<CodexAccountPanel status={ready} disconnected={false} refresh={async () => {}} />), /查看原因并重试/);
   assert.doesNotMatch(html, /使用本机/);
 });
 

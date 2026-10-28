@@ -166,7 +166,8 @@ export function SettingsModule(props: {
   function navItemDesc(id: SettingsNavSection, fallback: string): string {
     if (id === "project") return currentProjectName || "未选择项目";
     if (id === "ai") {
-      return `文字 ${draftLlmReady ? "已连接" : managed ? "请登录并选择模型" : "未配置"} · 出图 ${draftImageReady ? "可用" : managed ? "状态待确认" : "未配置"}`;
+      if (managed) return `文字 ${draftLlmReady ? "已连接" : "请登录并选择模型"} · 使用 GPT 内置出图`;
+      return `文字 ${draftLlmReady ? "已连接" : "未配置"} · 出图 ${draftImageReady ? "可用" : "未配置"}`;
     }
     return fallback;
   }
