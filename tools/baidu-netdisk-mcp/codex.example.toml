@@ -1,0 +1,9 @@
+# 仅包含非敏感连接设置。访问凭据由用户在本机 MCP 设置中填写。
+[mcp_servers.baidu-netdisk-direct]
+command = "<项目目录>/tools/baidu-netdisk-mcp/.venv/bin/python"
+args = ["<项目目录>/tools/baidu-netdisk-mcp/server.py"]
+startup_timeout_sec = 60
+tool_timeout_sec = 90
+
+[mcp_servers.baidu-netdisk-direct.env]
+BAIDU_NETDISK_ACCESS_TOKEN = ""
