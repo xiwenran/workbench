@@ -811,3 +811,23 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-toolbar-status span { background: transparent; box-shadow: none; padding: 0; text-align: left; }
 :root .zhifa-module .zf-toolbar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 :root .zhifa-module .zf-toolbar-actions button { min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
+
+/* ===== 商品管理页对照原型（依据真实界面截图）：顶部标签条；模板改为左侧竖排列表（236 宽），对话在右 ===== */
+:root .xhs-product { position: relative; grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); background: transparent; }
+:root .xhs-product__sidebar { flex-direction: row; align-items: center; padding: 12px 24px; border: 0; background: transparent; }
+:root .xhs-product__sidebar > h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; min-height: 0; }
+:root .xhs-product__sidebar nav { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .xhs-product__sidebar nav button { height: 28px; min-width: 84px; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; }
+:root .xhs-product__sidebar nav button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); font-weight: 400; }
+:root .xhs-product__header { position: absolute; top: 14px; right: 24px; min-height: 0; padding: 0; border: 0; }
+:root .xhs-product__header h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
+:root .xhs-product__main:has(.xhs-product__templates) { display: grid; grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+:root .xhs-product__main:has(.xhs-product__templates) > :is(.xhs-product__header, .xhs-product__notice) { grid-column: 1 / -1; }
+:root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__templates { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding: 12px; border: 0; }
+:root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__conversation { grid-column: 2; grid-row: 2; }
+:root .xhs-product__templates .xhs-product__template-heading h3 { font-size: 14px; }
+:root .xhs-product__templates .xhs-product__template-list { display: flex; flex-direction: column; gap: 8px; grid-auto-flow: row; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; padding: 0; }
+:root .xhs-product__template { flex-direction: row; align-items: center; gap: 10px; min-height: 74px; padding: 8px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); flex-shrink: 0; }
+:root .xhs-product__template img { width: 44px; height: 58px; flex: none; border-radius: 6px; }
+:root .xhs-product__template > span:not(.xhs-product__check) { white-space: normal; padding: 0; width: auto; flex: 1; }
+:root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: var(--sh3); border: 0; }
