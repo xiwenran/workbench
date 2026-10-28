@@ -12,11 +12,11 @@ export class BitBrowserClient {
     this.address = localEndpoint(options.address || 'http://127.0.0.1:54345', 'http:');
     this.request = options.fetch || fetch;
   }
-  private async call(endpoint: string, body: object = {}) {
+  private async call(endpoint: string, body: object = {}, timeoutMs = 30_000) {
     let response: Response;
     try { response = await this.request(new URL(endpoint, this.address), {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...(this.options.apiKey ? { 'x-api-key': this.options.apiKey } : {}) },
-      body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     }); } catch { throw new Error('比特接口连接失败或超时，请核对应用和本地接口设置'); }
     if (!response.ok) throw new Error(`比特接口未成功响应（HTTP ${response.status}），请检查本地接口授权`);
     let data;
@@ -42,7 +42,23 @@ export class BitBrowserClient {
   }
   async open(profileId: string) {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(profileId)) throw new Error('浏览器环境编号无效');
-    const data = await this.call('/browser/open', { id: profileId });
+    // 官方已打开窗口端口接口；复用指定窗口，不重复发送启动请求。
+    const ports = await this.call('/browser/ports');
+    if (!ports || typeof ports !== 'object' || Array.isArray(ports)) throw new Error('比特已打开窗口端口结构未知');
+    if (Object.hasOwn(ports, profileId)) {
+      const port = String(ports[profileId]);
+      if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('比特返回的窗口端口无效');
+      let response: Response, data;
+      try {
+        response = await this.request(`http://127.0.0.1:${port}/json/version`, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000) });
+        if (!response.ok) throw new Error();
+        data = await response.json();
+      } catch { throw new Error('指定比特窗口的调试连接未就绪，请检查窗口状态'); }
+      const address = localEndpoint(data?.webSocketDebuggerUrl, 'ws:');
+      if (Number(address.port) !== Number(port)) throw new Error('比特窗口与调试端口不一致，已停止');
+      return address.toString();
+    }
+    const data = await this.call('/browser/open', { id: profileId }, 120_000);
     if (typeof data?.ws !== 'string') throw new Error('比特未返回浏览器连接地址');
     return localEndpoint(data.ws, 'ws:').toString();
   }

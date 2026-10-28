@@ -53,6 +53,7 @@ export class PublishingCdp {
   async page(targetId?: string) {
     const id = targetId || (await this.send('Target.createTarget', { url: 'about:blank' })).targetId;
     if (typeof id !== 'string') throw new Error('浏览器未返回页面编号');
+    await this.send('Target.activateTarget', { targetId: id });
     const { sessionId } = await this.send('Target.attachToTarget', { targetId: id, flatten: true });
     if (typeof sessionId !== 'string') throw new Error('无法连接指定发布页，请保留原页面');
     return new PublishingPage(this, id, sessionId);

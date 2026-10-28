@@ -6,13 +6,54 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import {runInNewContext} from 'node:vm';
 import { BrowserPublishingService, inspectPublishingTask, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
-import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt } from './publishing-xiaohongshu.js';
+import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount } from './publishing-xiaohongshu.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 const imageHash = createHash('sha256').update(Buffer.from('89504e470d0a1a0a', 'hex')).digest('hex');
+
+test('创作者站点读取当前 Vue 账号 UID，来源冲突或缺少身份时停止',()=>{
+ const uid='a'.repeat(24),other='b'.repeat(24);
+ const read=(old:unknown,current:unknown)=>runInNewContext(creatorAccount,{
+   location:{origin:'https://creator.xiaohongshu.com'},window:{__INITIAL_STATE__:{user:{userInfo:old}}},
+   document:{querySelectorAll:(s:string)=>s.includes('[data-v-app]')?[{__vue_app__:{config:{globalProperties:{$store:{state:{Auth:{userInfo:current}}}}}}}]:[]},URL
+ });
+ assert.equal(read(undefined,{userId:uid}),uid);
+ assert.equal(read({userId:uid},{userId:uid}),uid);
+ assert.equal(read({userId:other},{userId:uid}),'');
+ assert.equal(read(undefined,{userId:'nickname-only'}),'');
+ assert.equal(read(undefined,undefined),'');
+});
+
+test('页面先切到前台再绑定会话，避免休眠标签页读取挂起',async()=>{
+ const calls:string[]=[];
+ const fake={send:async(method:string)=>{calls.push(method);return method==='Target.attachToTarget'?{sessionId:'s'}:{};}};
+ const page=await PublishingCdp.prototype.page.call(fake as unknown as PublishingCdp,'t');
+ assert.equal(page.targetId,'t');
+ assert.deepEqual(calls,['Target.activateTarget','Target.attachToTarget']);
+});
+
+test('已打开的比特窗口通过官方端口接口复用，连接异常不另开窗口',async()=>{
+ const calls:{url:string,options?:RequestInit}[]=[];
+ let endpoint='ws://127.0.0.1:12345/devtools/browser/test';
+ const client=new BitBrowserClient({apiKey:'fixture-only',fetch:async(input,options)=>{
+   const url=String(input);calls.push({url,options});
+   if(url.endsWith('/browser/ports'))return Response.json({success:true,data:{profile:12345}});
+   if(url==='http://127.0.0.1:12345/json/version')return Response.json({webSocketDebuggerUrl:endpoint});
+   throw Error('不应调用启动或其他接口');
+ }});
+ assert.equal(await client.open('profile'),endpoint);
+ assert.equal(calls.some(c=>c.url.endsWith('/browser/open')),false);
+ assert.equal(calls[1]?.options?.headers,undefined);
+ endpoint='ws://127.0.0.1:54321/devtools/browser/other';
+ await assert.rejects(client.open('profile'),/端口不一致/);
+ endpoint='ws://external.example:12345/devtools/browser/other';
+ await assert.rejects(client.open('profile'),/本机/);
+ assert.equal(calls.some(c=>c.url.endsWith('/browser/open')),false);
+});
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'browser-publishing-'));

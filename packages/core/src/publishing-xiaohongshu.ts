@@ -47,11 +47,14 @@ const currentAccount = `(() => {
   if (!info || info.guest || !(info.userId || info.user_id)) return null;
   return {id: String(info.userId || info.user_id), name: String(info.nickname || '')};
 })()`;
-const creatorAccount = `(() => {
+export const creatorAccount = `(() => {
   if(location.origin !== 'https://creator.xiaohongshu.com') return '';
   const raw=window.__INITIAL_STATE__?.user?.userInfo, info=raw?.value===undefined?raw:raw.value;
   const ids=new Set();
-  if(info && !info.guest && (info.userId||info.user_id)) ids.add(String(info.userId||info.user_id));
+  const add=user=>{const id=user&&!user.guest&&(user.userId||user.user_id);if(typeof id==='string'&&/^[a-f0-9]{24}$/.test(id))ids.add(id);};
+  add(info);
+  // 当前创作者站点的已登录账号公开信息；只读取 UID，不读取登录凭据。
+  for(const root of document.querySelectorAll('#app,#root,[data-v-app]')) add(root.__vue_app__?.config?.globalProperties?.$store?.state?.Auth?.userInfo);
   for(const a of document.querySelectorAll('header a[href*="/user/profile/"], .user-info a[href*="/user/profile/"], .creator-header a[href*="/user/profile/"]')) {
     try {const u=new URL(a.href), match=u.pathname.match(/^\\/user\\/profile\\/([a-f0-9]{24})$/);if(u.protocol==='https:'&&u.hostname==='www.xiaohongshu.com'&&match)ids.add(match[1]);} catch {}
   }
