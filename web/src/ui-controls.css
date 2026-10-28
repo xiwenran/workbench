@@ -1060,3 +1060,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 处理历史：右上角小链接，不再是整行长条 */
 :root .rj-workspace .rj-history { align-self: flex-end; }
 :root .rj-workspace .rj-batch-main { margin: 0 18px 18px 0; padding: 14px 16px 16px; border-radius: 16px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+
+/* ===== 设置左栏：照原型改为线条图标（无彩色方块），图标 18、二级色，选中项图标用强调色 ===== */
+:root .settings-nav-icon { width: 22px; height: 22px; border-radius: 0; background: transparent !important; color: var(--l2); box-shadow: none; }
+:root .settings-nav-icon svg { width: 18px; height: 18px; }
+:root .studio-settings-nav__item.is-active .settings-nav-icon { color: var(--ac); }
