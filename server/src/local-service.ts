@@ -543,11 +543,13 @@ export async function startLocalService(options: LocalServiceOptions) {
       await account?.refresh();
     })().finally(() => { restoringCachedAi = undefined; });
     api.use('/codex/account/status', async (_c, next) => { await restoreCachedAi(); await next(); });
-    // 元数据和组件状态读取不触发下载；业务执行仍在本次请求内继续。
+    // 原库浏览走本地文件服务；需要安全读取运行资源的平台在实际读取处准备。
+    // 写入、整理与执行仍在本次请求内核验组件。
     api.use('/knowledge/*', async (c, next) => {
       const suffix = c.req.path.slice('/api/knowledge/'.length);
       const metadata = /^(status|libraries(?:\/.*)?|register|remove|usage-rules|sort-preference|radar\/status|(?:intake|ingest)\/(?:list|run))$/.test(suffix);
-      if (!metadata) await assertKnowledgeResources();
+      const localRead = c.req.method === 'GET' && /^(directory|list|search|read|asset|reader\/document)$/.test(suffix);
+      if (!metadata && !localRead) await assertKnowledgeResources();
       await next();
     });
     api.use('/echo/*', async (c, next) => {
