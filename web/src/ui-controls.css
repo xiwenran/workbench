@@ -953,3 +953,13 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .settings-account-switch { display: inline-flex; padding: 3px; margin: 0 0 14px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .settings-account-switch button { height: 28px; min-width: 92px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--l2); font-size: 12px; cursor: pointer; }
 :root .settings-account-switch button.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+
+/* ===== 归档记录：多选、全选、彻底删除（列表内上下滑动，原型第五轮 14） ===== */
+:root .archived-conversations__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 4px; }
+:root .archived-conversations__all { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--l2); }
+:root .archived-conversations__list { max-height: 360px; overflow-y: auto; display: grid; gap: 8px; padding-right: 4px; }
+:root .archived-conversations__list article { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); }
+:root .archived-conversations__list article > div { flex: 1; min-width: 0; display: grid; }
+:root .archived-conversations__titles { max-height: 200px; overflow-y: auto; margin: 10px 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--l1); }
+:root .archived-conversations__actions { display: flex; justify-content: flex-end; gap: 8px; }
+:root .sc__danger.primary-button { background: #E5484D; color: #fff; box-shadow: 0 4px 12px rgba(229,72,77,.28); }
