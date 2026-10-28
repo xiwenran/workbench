@@ -993,3 +993,45 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .video-chat-composer button { border: 0; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: var(--grad); color: #fff; }
 :root .video-chat-composer button:disabled { background: rgba(90,124,255,.25); color: #fff; }
 :root .video-chat-composer textarea, :root .video-chat-composer textarea:hover, :root .video-chat-composer textarea:focus { background: transparent; box-shadow: none; border: 0; padding: 4px 2px; }
+
+/* ===== 图文合成配置栏，照原型：标签在左（76 宽、13 号二级色）、控件在右；区块标题居中 15/600；并排按钮等分；不用分隔线 ===== */
+:root .rj-workspace .rj-parameter-scroll { gap: 10px; padding: 4px 2px 12px; }
+:root .rj-workspace .rj-parameter-scroll > hr { display: none; }
+:root .rj-workspace .rj-parameters h3 { margin: 10px 0 2px; font-size: 15px; font-weight: 600; text-align: center; color: var(--l1); }
+:root .rj-workspace .rj-parameter-scroll > label:not(.rj-check), :root .rj-workspace .rj-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; color: var(--l2); }
+:root .rj-workspace .rj-row__label { font-size: 13px; color: var(--l2); }
+:root .rj-workspace .rj-indent { margin-left: 84px; width: calc(100% - 84px); }
+:root .rj-workspace .rj-actions--fill { display: flex; gap: 8px; flex-wrap: nowrap; }
+:root .rj-workspace .rj-actions--fill > * { flex: 1 1 0; min-width: 0; }
+:root .rj-workspace .rj-actions--fill .wb-file, :root .rj-workspace .rj-actions--fill .wb-file__row, :root .rj-workspace .rj-actions--fill .wb-file__button { width: 100%; }
+:root .rj-workspace .rj-actions--fill > button:last-child:first-child { flex: 1; }
+:root .rj-workspace .rj-row-head { display: flex; align-items: center; justify-content: space-between; }
+:root .rj-workspace .rj-row-head h3 { margin: 0; text-align: left; }
+:root .rj-workspace .rj-link { border: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--ac-tx) !important; font-size: 12px; padding: 0 4px !important; height: auto !important; min-height: 0 !important; }
+:root .rj-workspace .rj-template-select { flex: 2 1 0 !important; }
+:root .rj-workspace .rj-template-select p { margin: 0; font-size: 12px; color: var(--l3); line-height: 34px; text-align: center; }
+:root .rj-workspace .rj-corners { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+:root .rj-workspace .rj-corners span, :root .rj-workspace .rj-corners button { height: 30px; display: grid; place-items: center; border-radius: 8px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); font-size: 12px; font-weight: 600; color: var(--l3); }
+:root .rj-workspace .rj-corners span.is-set { background: var(--t-bg-raised); color: var(--ac-tx); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .rj-workspace .rj-corners button { font-weight: 400; color: var(--l2); padding: 0; }
+:root .rj-workspace .rj-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
+:root .rj-workspace .rj-seg button { height: 26px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 12px; color: var(--l2); }
+:root .rj-workspace .rj-seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+/* 处理模式：三张高卡改成一行分段 */
+:root .rj-workspace .rj-mode-header { padding: 0 0 6px; border: 0; }
+:root .rj-workspace .rj-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
+:root .rj-workspace .rj-modes button { height: 28px; min-height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 12px; color: var(--l2); }
+:root .rj-workspace .rj-modes button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+/* 画布区：白卡片，顶部「画布」标题 */
+:root .rj-workspace .rj-canvas-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 0 18px 18px 0; padding: 14px 16px 16px; border-radius: 16px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .rj-workspace .rj-canvas-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+:root .rj-workspace .rj-canvas-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+:root .rj-workspace .rj-canvas-tip { font-size: 12px; color: var(--l3); }
+:root .rj-workspace .rj-canvas-main .rj-canvas { margin: 0; box-shadow: none; border-radius: 10px; background: rgba(240,242,250,.6); }
+/* 资料导出：左配置右进度 */
+:root .rj-workspace .rj-parameters--office { width: 300px; padding: 18px; border: 0; background: transparent; display: flex; flex-direction: column; }
+:root .rj-workspace .rj-bottom { border-top: 0; padding: 10px 0 0; }
+:root .rj-workspace .rj-office-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+:root .rj-workspace .rj-office-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 4px; font-size: 13px; color: var(--l1); }
+:root .rj-workspace .rj-office-list small { font-size: 12px; color: var(--l3); }
+:root .rj-workspace .rj-preview-empty { flex: 1; display: grid; place-items: center; font-size: 13px; color: var(--l3); }
