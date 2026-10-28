@@ -10,10 +10,23 @@ import {runInNewContext} from 'node:vm';
 import { BrowserPublishingService, inspectPublishingTask, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
-import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic } from './publishing-xiaohongshu.js';
+import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic,clickPublishingButton } from './publishing-xiaohongshu.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 const imageHash = createHash('sha256').update(Buffer.from('89504e470d0a1a0a', 'hex')).digest('hex');
+
+test('新版封闭发布组件精确定位发布按钮，遮挡或多目标时零鼠标事件',async()=>{
+ const events:string[]=[];let point:unknown={x:700,y:900},duplicate=false;
+ const fake={assertSafe:async()=>{},evaluate:async()=>true,send:async(method:string,params:any)=>{
+   if(method==='Accessibility.getFullAXTree')return {nodes:[{role:{value:'button'},name:{value:'暂存离开'},backendDOMNodeId:1},{role:{value:'button'},name:{value:'发布'},backendDOMNodeId:2},...(duplicate?[{role:{value:'button'},name:{value:'发布'},backendDOMNodeId:3}]:[])]};
+   if(method==='DOM.resolveNode'){assert.equal(params.backendNodeId,2);return {object:{objectId:'publish'}};}
+   if(method==='Runtime.callFunctionOn')return {result:{value:point}};
+   if(method==='Input.dispatchMouseEvent')events.push(params.type);return {};
+ }};
+ await clickPublishingButton(fake as unknown as PublishingPage);assert.deepEqual(events,['mouseMoved','mousePressed','mouseReleased']);
+ events.length=0;point=null;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage),/未点击/);assert.equal(events.length,0);
+ duplicate=true;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage),/不唯一/);assert.equal(events.length,0);
+});
 
 test('话题必须精确选择联想名称，近似、不可见字符后缀都不误选',()=>{
  const item=(name:string)=>({querySelector:()=>({textContent:name})});
@@ -33,6 +46,11 @@ test('真实话题读取编号与名称并仅排除已知平台标记，伪造�
  assert.equal(runInNewContext(publishingContentText,context),'#职场成长');
  assert.equal(JSON.stringify(runInNewContext(publishingTopics,context)),JSON.stringify([metadata]));
  marker.textContent='隐藏的其他正文';assert.throws(()=>runInNewContext(publishingContentText,context),/话题结构/);marker.textContent='[话题]#';
+ const separator={nodeType:1,tagName:'IMG',className:'ProseMirror-separator',getAttribute:()=>'',attributes:[{name:'class'},{name:'alt'}]};
+ const trailing={nodeType:1,tagName:'BR',className:'ProseMirror-trailingBreak'};
+ editor.childNodes[0]!.childNodes.push(separator as any,trailing as any);
+ assert.equal(runInNewContext(publishingContentText,context),'#职场成长');
+ separator.attributes.push({name:'src'});assert.throws(()=>runInNewContext(publishingContentText,context),/嵌入结构/);
  metadata.id='invalid';assert.throws(()=>runInNewContext(publishingTopics,context),/绑定/);
 });
 

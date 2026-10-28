@@ -59,12 +59,44 @@ export const publishingContentText = `(() => {
       visible(n);return n.tagName==='BR'?'\\n':Array.from(n.childNodes).map(inline).join('');
     };
     if(!nodes.every(n=>n.nodeType===1&&n.tagName==='P'))throw Error('正文段落结构无法核对');
-    return nodes.map(p=>{visible(p);return p.textContent===''&&Array.from(p.childNodes).every(n=>n.nodeType===1&&n.tagName==='BR')?'':Array.from(p.childNodes).map(inline).join('');}).join('\\n');
+    return nodes.map(p=>{
+      visible(p);let children=Array.from(p.childNodes);
+      const last=children.at(-1),separator=children.at(-2);
+      // 草稿恢复后的 ProseMirror 光标占位，不是用户插入的图片或正文换行。
+      if(last?.nodeType===1&&last.tagName==='BR'&&last.className==='ProseMirror-trailingBreak'&&separator?.nodeType===1&&separator.tagName==='IMG'&&separator.className==='ProseMirror-separator'&&separator.getAttribute('alt')===''&&separator.attributes.length===2&&Array.from(separator.attributes).every(a=>a.name==='class'||a.name==='alt'))children=children.slice(0,-2);
+      return p.textContent===''&&children.every(n=>n.nodeType===1&&n.tagName==='BR')?'':children.map(inline).join('');
+    }).join('\\n');
   }
   return editor.innerText||'';
 })()`;
 const imageCount = `document.querySelectorAll('.img-preview-area .pr, .image-item').length`;
 const publishButton = `Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim() === '发布')`;
+/** 新版发布按钮在封闭组件内；通过浏览器实际可访问节点定位，仍发送普通鼠标事件。 */
+export async function clickPublishingButton(page: PublishingPage) {
+  await page.assertSafe();
+  if(await page.evaluate(`Boolean(document.querySelector('xhs-publish-btn'))`)!==true)return page.click(publishButton);
+  const tree=await page.send('Accessibility.getFullAXTree');
+  const buttons=(tree.nodes||[]).filter((n:any)=>!n.ignored&&n.role?.value==='button'&&n.name?.value==='发布'&&n.backendDOMNodeId);
+  if(buttons.length!==1)throw new Error('发布按钮不唯一或不可访问，未点击');
+  const {object}=await page.send('DOM.resolveNode',{backendNodeId:buttons[0].backendDOMNodeId});
+  if(!object?.objectId)throw new Error('发布按钮无法核对，未点击');
+  let point;
+  try{
+    const result=await page.send('Runtime.callFunctionOn',{objectId:object.objectId,returnByValue:true,functionDeclaration:`function(){
+      const host=this.getRootNode().host,root=this.getRootNode();
+      if(location.origin!=='https://creator.xiaohongshu.com'||location.pathname!=='/publish/publish'||this.tagName!=='BUTTON'||this.textContent.trim()!=='发布'||this.disabled||this.getAttribute('aria-disabled')==='true'||host?.tagName!=='XHS-PUBLISH-BTN'||host.getAttribute('is-publish')==='false'||host.getAttribute('submit-disabled')==='true'||host.getAttribute('submit-loading')==='true')return null;
+      for(let n=this;n;n=n.parentElement||n.getRootNode().host){const s=getComputedStyle(n);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)<0.1)return null;}
+      const r=this.getBoundingClientRect();if(r.width<=0||r.height<=0)return null;const x=r.x+r.width/2,y=r.y+r.height/2;
+      const hit=root.elementFromPoint(x,y);return document.elementFromPoint(x,y)===host&&hit&&(hit===this||this.contains(hit))?{x,y}:null;
+    }`});
+    if(!result.exceptionDetails)point=result.result?.value;
+  }finally{await page.send('Runtime.releaseObject',{objectId:object.objectId});}
+  if(!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))throw new Error('发布按钮被遮挡或不可点击，未点击');
+  await page.assertSafe();
+  await page.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  await page.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+  await page.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+}
 export const publishingImageInput = `Array.from(document.querySelectorAll('input[type="file"]')).find(e => /(?:^|,)(?:image\\/[^,]*|\\.(?:png|jpe?g|webp))(?:,|$)/i.test(e.accept.replace(/\\s/g,'')))`;
 export const publishingImageTab = `Array.from(document.querySelectorAll('div.creator-tab')).find(e => {
   const r=e.getBoundingClientRect();if(e.textContent.trim()!=='上传图文'||r.x<0||r.y<0||r.width<=0||r.height<=0)return false;
@@ -231,7 +263,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
       }
       if(method==='Network.loadingFailed')resolve(undefined);
     });
-    try {armed=true;await page.click(publishButton);return await result;}
+    try {armed=true;await clickPublishingButton(page);return await result;}
     finally {off();clearTimeout(timeout);}
   }
   async verify(task: PublishingTask, preview: PublishingPreview, receipt?: PublishingSubmissionReceipt): Promise<PublicationEvidence> {

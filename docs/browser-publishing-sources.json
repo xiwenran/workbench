@@ -25,7 +25,7 @@
       "repository": "xpzouying/xiaohongshu-mcp",
       "commit": "8eae4eb22ca1135e53f3e2da6c449fdfe5b492ff",
       "references": ["xiaohongshu/publish.go"],
-      "adopted": ["发布前建立创作者中心会话", "逐张上传并等待各自预览", "按可见性及遮挡检查操作目标"],
+      "adopted": ["发布前建立创作者中心会话", "逐张上传并等待各自预览", "按可见性及遮挡检查操作目标", "话题联想选择并精确回读绑定", "新版xhs-publish-btn与旧版按钮分开处理；新版按实际可访问发布按钮定位"],
       "implementation": ["packages/core/src/publishing-xiaohongshu.ts", "packages/core/src/publishing-cdp.ts"],
       "notAdopted": ["移除页面遮挡节点", "随机动作作为账号安全保证", "自动重复尝试提交"]
     },
@@ -57,5 +57,5 @@
     }
   ],
   "licenseBoundary": "择需参考和独立适配，不整体安装旧项目；没有复制项目2源码或宣称完成其上游集成",
-  "runtimeBoundary": "比特已完成单账号4图真实上传填写及逐张字节预览回验，公开提交、X与视频尚未验收；不代表持续发布稳定或不被平台识别"
+  "runtimeBoundary": "比特已完成单账号4图真实上传填写及逐张字节预览回验，授权提交尝试未取得可靠回执并保持unknown；新版发布组件已补只读定位，未重发；公开发布结果、X与视频尚未验收，不代表持续稳定或不被平台识别"
 }
