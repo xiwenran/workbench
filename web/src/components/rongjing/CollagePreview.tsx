@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { RongjingCollageTemplate } from '@core/rongjing-workspace.js';
 import { collageGroups, collageLayout, fitInside } from '@core/collage-layout.js';
 import type { SelectedImage } from './ProjectImages.js';
+import { TEACHER_COVER_NAME, teacherCoverStyle, teacherCoverLines } from '@core/teacher-cover-template.js';
 
 export type CollageAppearance = { background: 'auto' | 'color' | 'image'; backgroundUrl?: string; blur: number; text: string; textColor: string; textSize: number };
 function canvas(width: number, height: number) {
@@ -43,9 +44,29 @@ export async function renderCollage(images: SelectedImage[], template: RongjingC
     ctx.save(); ctx.filter = `blur(${appearance.blur * scale}px)`;
     ctx.drawImage(backdrop, (width - backdrop.width * factor) / 2, (height - backdrop.height * factor) / 2, backdrop.width * factor, backdrop.height * factor); ctx.restore();
   }
-  const inset = appearance.background === 'color' ? 0 : Math.round(width * .045);
+  const teacherCover = template.name === TEACHER_COVER_NAME;
+  const inset = appearance.background === 'color' ? 0 : Math.round(width * (teacherCover ? teacherCoverStyle.insetRatio : .045));
   drawContain(ctx, content, inset, inset, width - inset * 2, height - inset * 2);
-  if (appearance.text.trim()) {
+  if (teacherCover && appearance.text.trim()) {
+    await document.fonts.ready;
+    ctx.save(); ctx.translate(width / 2, height * (1275 / 2560));
+    ctx.rotate(teacherCoverStyle.angle * Math.PI / 180);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    teacherCoverLines(appearance.text).forEach((text, i) => {
+      let size = (i === 0 ? 108 : 92) * scale;
+      ctx.font = `900 ${size}px ${teacherCoverStyle.font}`;
+      const allowedWidth = width * .88;
+      if (ctx.measureText(text).width + 65 * scale > allowedWidth) {
+        size *= allowedWidth / (ctx.measureText(text).width + 65 * scale);
+        ctx.font = `900 ${size}px ${teacherCoverStyle.font}`;
+      }
+      const stripWidth = ctx.measureText(text).width + 65 * scale;
+      const y = (i === 0 ? -92 : 64) * scale;
+      ctx.fillStyle = '#FFFF00'; ctx.fillRect(-stripWidth / 2, y - size * .58, stripWidth, size * 1.16);
+      ctx.fillStyle = '#080808'; ctx.fillText(text, 0, y);
+    });
+    ctx.restore();
+  } else if (appearance.text.trim()) {
     await document.fonts.ready;
     const size = appearance.textSize * scale;
     ctx.font = `600 ${size}px "PingFang SC", "Microsoft YaHei", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
