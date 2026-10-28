@@ -163,12 +163,22 @@ test('创作者站点读取当前 Vue 账号 UID，来源冲突或缺少身份�
  assert.equal(read(undefined,undefined),'');
 });
 
-test('页面先切到前台再绑定会话，避免休眠标签页读取挂起',async()=>{
- const calls:string[]=[];
- const fake={send:async(method:string)=>{calls.push(method);return method==='Target.attachToTarget'?{sessionId:'s'}:{};}};
- const page=await PublishingCdp.prototype.page.call(fake as unknown as PublishingCdp,'t');
- assert.equal(page.targetId,'t');
- assert.deepEqual(calls,['Target.activateTarget','Target.attachToTarget']);
+test('新建与复用发布页均后台绑定，不发送激活命令',async()=>{
+ for(const targetId of [undefined,'existing']){
+  const calls:{method:string;params:unknown}[]=[];
+  const fake={send:async(method:string,params:unknown)=>{
+   calls.push({method,params});
+   if(method==='Target.createTarget')return {targetId:'created'};
+   if(method==='Target.attachToTarget')return {sessionId:'s'};
+   throw Error(`不应发送的命令：${method}`);
+  }};
+  const page=await PublishingCdp.prototype.page.call(fake as unknown as PublishingCdp,targetId);
+  assert.equal(page.targetId,targetId??'created');
+  assert.deepEqual(calls,[
+   ...(!targetId?[{method:'Target.createTarget',params:{url:'about:blank',background:true}}]:[]),
+   {method:'Target.attachToTarget',params:{targetId:targetId??'created',flatten:true}}
+  ]);
+ }
 });
 
 test('已打开的比特窗口通过官方端口接口复用，连接异常不另开窗口',async()=>{

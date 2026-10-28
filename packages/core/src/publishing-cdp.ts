@@ -51,9 +51,9 @@ export class PublishingCdp {
     });
   }
   async page(targetId?: string) {
-    const id = targetId || (await this.send('Target.createTarget', { url: 'about:blank' })).targetId;
+    // 后台新建或直接连接已有页面，保留用户当前窗口与标签页的选择。
+    const id = targetId || (await this.send('Target.createTarget', { url: 'about:blank', background: true })).targetId;
     if (typeof id !== 'string') throw new Error('浏览器未返回页面编号');
-    await this.send('Target.activateTarget', { targetId: id });
     const { sessionId } = await this.send('Target.attachToTarget', { targetId: id, flatten: true });
     if (typeof sessionId !== 'string') throw new Error('无法连接指定发布页，请保留原页面');
     return new PublishingPage(this, id, sessionId);
