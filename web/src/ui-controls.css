@@ -793,3 +793,10 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 风格卡片：页数标签（原型没有，页数在「查看整套」里能看到）隐藏；选中卡片右上角对勾 */
 :root .native-workflow__page-count { display: none; }
 :root .native-workflow__references article.is-selected::before { content: "✓"; position: absolute; top: 12px; right: 14px; z-index: 2; color: var(--ac); font-size: 14px; font-weight: 600; }
+
+/* 矮窗口（高度不足 760）：导航项收到 34 高、组间 6，保证 11 项加设置全部可见 */
+@media (max-height: 760px) {
+  :root .nav-rail .nav-rail__group-btn { min-height: 34px; height: 34px; padding-top: 0; padding-bottom: 0; }
+  :root .nav-rail__groups { row-gap: 6px; gap: 2px; padding-top: 4px; }
+  :root .nav-rail__footer { padding-bottom: 8px; }
+}
