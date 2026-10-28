@@ -8,19 +8,37 @@
 :root {
   color-scheme: light;
 
-  /* ── 主强调色：系统绿 ───────────────────────────── */
-  --t-accent: #07c160;          /* 品牌纯色：微信绿 */
-  --t-accent-solid: #07c160;    /* 实心底 */
-  --t-accent-hover: #06ad56;
-  --t-accent-active: #059748;
+  /* 第 79 版：蓝紫强调、三级文字与白色填充。历史变量继续映射。 */
+  --l1: rgba(24,26,52,.9);
+  --l2: rgba(54,58,96,.66);
+  --l3: rgba(54,58,96,.4);
+  --f1: rgba(255,255,255,.72);
+  --f2: rgba(255,255,255,.5);
+  --f3: rgba(120,130,190,.16);
+  --ac: #5A7CFF;
+  --ac-t: #F1F3FF;
+  --ac-tx: #2F6FE0;
+  --grad: linear-gradient(135deg, #6B97FF, #9A74FF);
+  --sh1: 0 1px 2px rgba(60,70,130,.07), 0 2px 8px rgba(60,70,130,.08);
+  --sh2: 0 2px 4px rgba(60,70,130,.09), 0 6px 16px rgba(60,70,130,.11);
+  --sh3: 0 2px 5px rgba(60,70,130,.14), 0 10px 24px rgba(60,70,130,.18);
+  --shc: 0 1px 2px rgba(60,70,130,.07), 0 5px 16px rgba(60,70,130,.08);
+  --shch: 0 2px 4px rgba(60,70,130,.09), 0 8px 22px rgba(60,70,130,.12);
+  --t-shadow-popup: 0 16px 44px rgba(60,70,150,.26), 0 2px 8px rgba(60,70,150,.10);
+  --t-shadow-composer: 0 1px 2px rgba(70,90,170,.05), 0 8px 20px rgba(70,90,170,.06), 0 24px 48px rgba(70,90,170,.07);
+  --t-shadow-primary: 0 4px 12px rgba(110,100,255,.28);
+  --t-accent: var(--ac);
+  --t-accent-solid: var(--ac);
+  --t-accent-hover: var(--ac);
+  --t-accent-active: var(--ac-tx);
   --t-accent-on: #ffffff;
-  --t-accent-tint: #eaf8f0;
-  --t-accent-tint-strong: #d5f2e2;
-  --t-accent-line: #a6e4c3;
-  --t-accent-text: #05823f;
-  --t-accent-ring: rgba(7, 193, 96, 0.18);
-  --t-accent-gradient: linear-gradient(135deg, #2bd47d 0%, #07c160 100%);
-  --t-accent-gradient-soft: linear-gradient(135deg, #f0fbf5 0%, #e1f6ea 100%);
+  --t-accent-tint: var(--ac-t);
+  --t-accent-tint-strong: var(--ac-t);
+  --t-accent-line: transparent;
+  --t-accent-text: var(--ac-tx);
+  --t-accent-ring: transparent;
+  --t-accent-gradient: var(--grad);
+  --t-accent-gradient-soft: var(--f1);
 
   /* ── 中性色阶 ───────────────────────────────────── */
   --t-gray-1: #8e8e93;
@@ -31,36 +49,36 @@
   --t-gray-6: #f2f2f7;
 
   /* ── 表面与背景 ─────────────────────────────────── */
-  --t-bg-app: #ffffff;
-  --t-bg-rail: #f3f3f5;
-  --t-bg-sidebar: #fafafa;
-  --t-bg-subtle: #f7f8fa;
+  --t-bg-app: #FDFDFF;
+  --t-bg-rail: linear-gradient(90deg, rgba(255,255,255,.7), rgba(255,255,255,.4));
+  --t-bg-sidebar: linear-gradient(90deg, rgba(255,255,255,.3), rgba(255,255,255,0));
+  --t-bg-subtle: var(--f1);
   --t-bg-raised: #ffffff;
-  --t-bg-sunken: #f2f2f5;
-  --t-bg-scrim: rgba(0, 0, 0, 0.22);
-  --t-bg-gradient-stage: linear-gradient(180deg, #ffffff 0%, #fcfcfd 100%);
-  --t-bg-gradient-rail: linear-gradient(180deg, #f5f5f7 0%, #f1f1f4 100%);
+  --t-bg-sunken: var(--f2);
+  --t-bg-scrim: rgba(40,44,90,.28);
+  --t-bg-gradient-stage: transparent;
+  --t-bg-gradient-rail: var(--t-bg-rail);
 
   /* ── 毛玻璃 ─────────────────────────────────────── */
   --t-glass-bg: rgba(255, 255, 255, 0.72);
-  --t-glass-bg-strong: rgba(255, 255, 255, 0.86);
-  --t-glass-filter: saturate(180%) blur(20px);
-  --t-glass-line: rgba(0, 0, 0, 0.06);
+  --t-glass-bg-strong: rgba(255,255,255,.94);
+  --t-glass-filter: saturate(1.6) blur(28px);
+  --t-glass-line: transparent;
 
   /* ── 文字 ───────────────────────────────────────── */
-  --t-text-primary: #1c1c1e;
-  --t-text-secondary: #6e6e73;
-  --t-text-tertiary: #8e8e93;
-  --t-text-disabled: #b6b6bb;
+  --t-text-primary: var(--l1);
+  --t-text-secondary: var(--l2);
+  --t-text-tertiary: var(--l3);
+  --t-text-disabled: var(--l3);
   --t-text-on-accent: #ffffff;
 
   /* ── 描边 ───────────────────────────────────────── */
-  --t-line-hairline: rgba(0, 0, 0, 0.06);
-  --t-line-subtle: rgba(0, 0, 0, 0.09);
-  --t-line-strong: rgba(0, 0, 0, 0.14);
+  --t-line-hairline: transparent;
+  --t-line-subtle: transparent;
+  --t-line-strong: transparent;
 
   /* ── 语义色 ─────────────────────────────────────── */
-  --t-success: #07c160;
+  --t-success: #34C759;
   --t-success-tint: #eaf8f0;
   --t-warning: #ff9500;
   --t-warning-tint: #fff4e5;
@@ -91,7 +109,7 @@
   --t-radius-xs: 6px;
   --t-radius-sm: 10px;
   --t-radius-md: 14px;
-  --t-radius-lg: 20px;
+  --t-radius-lg: 18px;
   --t-radius-pill: 999px;
 
   /* ── 间距（4px 基准栅格）───────────────────────── */
@@ -103,11 +121,11 @@
   --t-space-6: 32px;
 
   /* ── 层次阴影 ───────────────────────────────────── */
-  --t-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.03);
-  --t-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --t-shadow-3: 0 12px 32px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.05);
-  --t-shadow-ring: 0 0 0 3px var(--t-accent-ring);
-  --t-shadow-selected: 0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.05);
+  --t-shadow-1: var(--sh1);
+  --t-shadow-2: var(--sh2);
+  --t-shadow-3: var(--sh3);
+  --t-shadow-ring: var(--sh2);
+  --t-shadow-selected: var(--sh3);
 
   /* ── 动效 ───────────────────────────────────────── */
   --t-dur-1: 120ms;  /* 悬停、按压 */
@@ -136,12 +154,14 @@
   --ui-white: var(--t-bg-raised);
   --ui-ink: var(--t-text-primary);
   --ui-muted: var(--t-text-secondary);
+  --ui-divider: transparent;
+  --ui-input: var(--t-bg-raised);
   --ui-hover: var(--t-bg-subtle);
-  --ui-shadow-card: var(--t-shadow-1);
-  --ui-shadow-selected: var(--t-shadow-1);
-  --ui-shadow-input: var(--t-shadow-2);
+  --ui-shadow-card: var(--shc);
+  --ui-shadow-selected: var(--sh3);
+  --ui-shadow-input: var(--t-shadow-composer);
   --ui-shadow-focus: var(--t-shadow-ring);
-  --ui-shadow-menu: var(--t-shadow-3);
+  --ui-shadow-menu: var(--t-shadow-popup);
 
   --bg: var(--t-bg-app);
   --bg-body: var(--t-bg-app);
@@ -284,20 +304,20 @@ body {
 
 /* 统一滚动条 */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.14);
-  border: 3px solid transparent;
+  background: rgba(96,106,180,.26);
+  border: 0;
   background-clip: padding-box;
   border-radius: var(--t-radius-pill);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.24);
+  background: rgba(96,106,180,.4);
   background-clip: padding-box;
 }
 

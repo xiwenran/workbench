@@ -32,15 +32,15 @@
 
 .nav-rail__group-btn:hover,
 .nav-rail__settings-btn:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--f1);
   color: var(--t-text-primary);
 }
 
 .nav-rail__group-btn.is-active,
 .nav-rail__settings-btn.is-active {
-  background: var(--t-bg-raised);
-  box-shadow: var(--t-shadow-selected);
-  color: var(--t-text-primary);
+  background: var(--grad);
+  box-shadow: var(--t-shadow-primary);
+  color: var(--t-accent-on);
   font-weight: var(--t-weight-semibold);
 }
 
@@ -50,7 +50,7 @@
     0 2px 6px rgba(0, 0, 0, 0.12);
 }
 
-/* 选中态不再放大图标，改用底色与描边表达 */
+/* 选中图标保持原尺寸。 */
 .nav-rail__group-btn.is-active .nav-rail__group-icon {
   transform: none;
 }
@@ -149,7 +149,7 @@
 }
 
 .conversation__nav-project-toggle:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--f1);
 }
 
 .conversation__nav-project-toggle.is-current {
@@ -164,7 +164,7 @@
 
 .conversation__nav-thread:hover,
 .conversation__nav-thread:focus-within {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--f1);
 }
 
 .conversation__nav-thread-main {
@@ -387,9 +387,7 @@
   color: var(--t-accent-on);
   border: 0;
   border-radius: var(--t-radius-xs);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 1px 3px rgba(7, 193, 96, 0.26);
+  box-shadow: var(--t-shadow-primary);
   font-size: var(--t-font-13);
   font-weight: var(--t-weight-medium);
 }
@@ -400,7 +398,8 @@
 
 .ghost-button,
 .studio-settings-main__body .ghost-button {
-  background: var(--t-bg-subtle);
+  background: var(--t-bg-raised);
+  box-shadow: var(--sh1);
   color: var(--t-text-primary);
   border: 0;
   border-radius: var(--t-radius-xs);
@@ -408,7 +407,8 @@
 }
 
 .ghost-button:hover:not(:disabled) {
-  background: var(--t-gray-6);
+  background: var(--t-bg-raised);
+  box-shadow: var(--sh2);
 }
 
 button:disabled,
@@ -626,8 +626,8 @@ input[type="radio"] {
 }
 
 .native-workflow__ratios button[aria-pressed="true"] {
-  background: var(--t-accent-tint);
-  box-shadow: inset 0 0 0 1px var(--t-accent-line);
+  background: var(--t-bg-raised);
+  box-shadow: var(--sh3);
   color: var(--t-accent-text);
   font-weight: var(--t-weight-medium);
 }
@@ -646,8 +646,8 @@ input[type="radio"] {
 }
 
 .native-workflow__references article.is-selected {
-  background: var(--t-accent-tint);
-  box-shadow: inset 0 0 0 1px var(--t-accent), var(--t-shadow-1);
+  background: var(--t-bg-raised);
+  box-shadow: var(--sh3);
 }
 
 .native-workflow__reference-name {
@@ -694,7 +694,7 @@ input[type="radio"] {
 .wb-color__label { font-size: var(--t-font-13); color: var(--t-text-secondary); }
 .wb-color__swatches { display: flex; flex-wrap: wrap; gap: var(--t-space-2); }
 .wb-color__swatch { width: 28px; height: 28px; padding: 0; border: 1px solid var(--t-line-subtle); border-radius: var(--t-radius-xs); cursor: pointer; transition: box-shadow 0.15s ease, transform 0.15s ease; }
-.wb-color__swatch:hover:not(:disabled) { transform: scale(1.08); }
+.wb-color__swatch:hover:not(:disabled) { transform: translateY(-1px); }
 .wb-color__swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--t-bg-raised), 0 0 0 4px var(--t-accent); }
 .wb-color__swatch:disabled { cursor: not-allowed; opacity: 0.5; }
 .wb-color__swatch--custom { display: flex; align-items: center; justify-content: center; font-size: var(--t-font-15); color: var(--t-text-secondary); mix-blend-mode: difference; }

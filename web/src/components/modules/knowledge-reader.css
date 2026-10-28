@@ -7,7 +7,8 @@
 .knowledge-reader__nav input { width:100%; border:1px solid #e5e5e5; border-radius:7px; padding:8px 10px; background:#fff; font-size:13px; }
 .knowledge-tree { flex:1; overflow:auto; font-size:13px; min-height:0; }
 .knowledge-tree button { display:block; width:100%; text-align:left; border:0; background:transparent; border-radius:5px; color:inherit; padding:7px 9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.knowledge-tree button:hover { background:#efefef; }.knowledge-tree button.is-active { background:#e4f6e9; color:#087d3b; }
+.knowledge-tree button:hover { background:var(--f1); box-shadow:var(--shc); }
+.knowledge-tree button.is-active,.knowledge-tree button.is-active:hover { position:relative; background:var(--t-bg-raised); color:var(--l1); box-shadow:var(--sh3); }
 .knowledge-tree__directory>button { font-weight:550; }.knowledge-tree__directory>button>span { display:inline-block; width:18px; }
 .knowledge-tree__children { margin-left:12px; padding-left:4px; }
 .knowledge-tree small { display:block; color:#888; font-size:12px; }
@@ -55,6 +56,38 @@
 .knowledge-reader__chat .conversation__composer { flex-shrink:0; width:min(100%,840px); margin:0 auto; pointer-events:auto; }
 .knowledge-reader__chat .conversation__composer textarea { min-height:40px; max-height:clamp(40px, 7vh, 80px); overflow:auto; resize:none; }
 .conversation__knowledge-reference { margin:0 0 8px; padding:8px 12px; border-left:3px solid #07c160; border-radius:4px; background:#f1f7f3; font-size:12px; }.conversation__knowledge-reference>div { display:flex; justify-content:space-between; align-items:center; color:#50815e; }.conversation__knowledge-reference button { border:0; background:none; font-size:17px; }.conversation__knowledge-reference blockquote { margin:5px 0 0; color:#666; max-height:65px; overflow:auto; white-space:pre-wrap; }
+/* 第 79 版：阅读布局沿用，目录行共用选中柔光环。 */
+:root :is(.knowledge-reader, .knowledge-reader__main, .knowledge-reader__chat-dock,
+  .knowledge-reader__chat .conversation__messages, .knowledge-reader__chat .conversation__header) { background: transparent; }
+:root .knowledge-reader__nav { background: var(--t-bg-sidebar); }
+:root :is(.knowledge-reader__nav input, .knowledge-editor textarea) {
+  border: 0; border-radius: 10px; background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1);
+}
+:root :is(.knowledge-reader__nav input, .knowledge-editor textarea):hover { box-shadow: var(--sh2); }
+:root :is(.knowledge-page__toolbar, .knowledge-notes, .knowledge-notes__item,
+  .knowledge-page__outline, .knowledge-reader__article blockquote,
+  .knowledge-reader__article th, .knowledge-reader__article td, .conversation__knowledge-reference) { border: 0; }
+:root :is(.knowledge-selection, .knowledge-page__outline) {
+  border: 0; background: var(--t-glass-bg-strong); box-shadow: var(--t-shadow-popup);
+  backdrop-filter: var(--t-glass-filter);
+}
+:root :is(.knowledge-tree small, .knowledge-page__toolbar small, .knowledge-editor p,
+  .knowledge-editor footer, .knowledge-selection span, .knowledge-page__outline button,
+  .knowledge-reader__article blockquote, .conversation__knowledge-reference blockquote) { color: var(--l2); }
+:root :is(.knowledge-reader__article a, .conversation__knowledge-reference > div) { color: var(--ac-tx); }
+:root :is(.knowledge-reader__article pre, .knowledge-reader__article th,
+  .knowledge-save-preview pre, .conversation__knowledge-reference) { background: var(--f2); }
+:root :is(.knowledge-selection button, .knowledge-page__outline button):hover { background: var(--f1); color: var(--l1); }
+:root .knowledge-tree button.is-active::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
+  background: conic-gradient(from var(--rot), transparent 0 55%, #7BB4FF 72%, #9C86FF 86%, #7FE0CF 96%, transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude; animation: workbench-ring-spin 3.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .knowledge-tree button.is-active::after { animation: none !important; }
+}
 @media(max-width:1000px) { .knowledge-reader__nav { width:190px; }.knowledge-reader__article { padding:24px; }.knowledge-notes { width:190px; } }
 @media(max-width:1000px) { .knowledge-page__outline { width:170px; }.knowledge-page:has(.knowledge-page__outline[open]) .knowledge-page__columns { margin-right:170px; }.knowledge-reader__chat-dock { padding-inline:12px; } }
 @media(max-width:720px) { .knowledge-reader__nav { width:155px; padding:14px 7px; }.knowledge-notes { position:absolute; right:0; top:58px; bottom:0; background:white; box-shadow:-4px 0 12px #0001; z-index:2; }.knowledge-reader__article { padding:20px; }.knowledge-page__toolbar { padding:8px; flex-wrap:wrap; height:auto; }.knowledge-save-preview { grid-template-columns:1fr; } }

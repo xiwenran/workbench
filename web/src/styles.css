@@ -5331,11 +5331,16 @@ details pre {
    ========================================================= */
 
 .app-shell-v2 {
+  /* 第 79 版窗口色晕：与窗口一起固定，内容层保持透明。 */
+  background:
+    radial-gradient(600px 420px at 90% -8%, rgba(112,178,255,.34), rgba(112,178,255,.22) 22%, rgba(112,178,255,.10) 46%, rgba(112,178,255,.03) 70%, transparent 90%),
+    radial-gradient(520px 380px at -6% 108%, rgba(120,226,208,.28), rgba(120,226,208,.18) 22%, rgba(120,226,208,.08) 46%, rgba(120,226,208,.02) 70%, transparent 90%),
+    radial-gradient(560px 400px at 108% 106%, rgba(176,150,255,.24), rgba(176,150,255,.15) 22%, rgba(176,150,255,.07) 46%, rgba(176,150,255,.02) 70%, transparent 90%),
+    #FDFDFF;
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
-  background: var(--studio-bg-app);
 }
 
 /* ── 左侧导航轨道 ── */

@@ -10,8 +10,8 @@
   --c-ink: var(--t-text-primary);
   --c-muted: var(--t-text-secondary);
   --c-line: var(--t-line-hairline);
-  --c-field: var(--t-bg-sunken);
-  --c-field-hover: var(--t-gray-5);
+  --c-field: var(--t-bg-raised);
+  --c-field-hover: var(--t-bg-raised);
   --c-card: var(--t-bg-raised);
   --c-accent: var(--t-accent);
   --c-accent-hover: var(--t-accent-hover);
@@ -21,12 +21,12 @@
   --c-danger-tint: #ffeceb;
   --c-warn-tint: #fff4e5;
   --c-warn-ink: #8a4b00;
-  --c-disabled-bg: #eceef1;
-  --c-disabled-fg: #6b7075;
-  --c-disabled-accent-bg: #cdebdb;
-  --c-disabled-accent-fg: #1f6b45;
-  --c-radius-control: 8px;
-  --c-radius-card: 14px;
+  --c-disabled-bg: var(--f2);
+  --c-disabled-fg: var(--l3);
+  --c-disabled-accent-bg: var(--f2);
+  --c-disabled-accent-fg: var(--l3);
+  --c-radius-control: 10px;
+  --c-radius-card: 12px;
   --c-control-h: 36px;
   --c-ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);   /* easeOutCubic */
   --c-ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1); /* easeInOutCubic */
@@ -37,7 +37,7 @@
 }
 
 /* ── 文字清晰度：占位文字、禁用态不再靠透明度变淡 ───────── */
-::placeholder { color: #8a8f95; opacity: 1; }
+::placeholder { color: var(--l3); opacity: 1; }
 .studio-settings-main__body button:disabled, .zhifa-module button:disabled, .zhifa-settings button:disabled, .rj-workspace button:disabled, .rj-settings button:disabled,
 .sc button:disabled, .ghost-button:disabled, .primary-button:disabled, .native-workflow__options button:disabled {
   opacity: 1; background: var(--c-disabled-bg); color: var(--c-disabled-fg); cursor: not-allowed; box-shadow: none;
@@ -71,7 +71,7 @@
 .studio-settings-nav__item { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 56px; padding: 10px 12px; border-radius: 10px; color: var(--c-ink); text-align: left; font-size: var(--t-font-13); transition: background-color 120ms var(--c-ease-out), box-shadow 120ms; }
 .knowledge-content-nav .studio-settings-nav__item { grid-template-columns: minmax(0, 1fr); }
 .studio-settings-nav__item:hover { background: rgba(0, 0, 0, 0.045); }
-.studio-settings-nav__item.is-active { background: var(--t-accent-tint); box-shadow: inset 0 0 0 1px var(--t-accent-line); }
+.studio-settings-nav__item.is-active { background: var(--t-bg-raised); box-shadow: var(--sh3); }
 .studio-settings-nav__text { display: grid; gap: 2px; min-width: 0; }
 .studio-settings-nav__name { font-size: var(--t-font-13); line-height: 18px; font-weight: 500; color: var(--c-ink); }
 .studio-settings-nav__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-font-12); line-height: 17px; color: var(--c-muted); }
@@ -185,11 +185,11 @@
 .workbench-select { transition: background-color 120ms var(--c-ease-out), box-shadow 120ms; }
 .workbench-select__chevron { transition: transform var(--c-dur-popup) var(--c-ease-out); }
 .workbench-select[aria-expanded="true"] .workbench-select__chevron { transform: rotate(180deg); }
-.workbench-select[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--c-accent); }
+.workbench-select[aria-expanded="true"] { box-shadow: var(--sh2); }
 .workbench-choice--anchored { animation: c-drop-in var(--c-dur-popup) var(--c-ease-out); transform-origin: top center; }
 .workbench-choice--anchored[style*="top: auto"] { animation-name: c-rise-in; }
 .workbench-choice__option { transition: background-color 100ms; }
-.workbench-choice__option[aria-selected="true"] { background: var(--t-accent-tint); color: var(--t-accent-text); box-shadow: inset 0 0 0 1px var(--t-accent-line); }
+.workbench-choice__option[aria-selected="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh3); }
 .workbench-choice__option:hover:not(:disabled):not([aria-selected="true"]) { background: var(--c-field); }
 @keyframes c-drop-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes c-rise-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -213,7 +213,7 @@
   transition: transform var(--c-dur-lift) var(--c-ease-out), box-shadow var(--c-dur-lift) var(--c-ease-out), border-color 150ms, background-color 150ms;
 }
 .animation-gallery__card:hover, .zf-nav-list button:hover:not(:disabled), .rj-template-list button:hover:not([aria-selected="true"]), .native-workflow__references article:not(.is-selected):hover, .xhs-product__template:hover:not(:disabled), .mobile-douyin__song:hover:not(:disabled) {
-  transform: translateY(-2px); box-shadow: var(--t-shadow-2);
+  transform: translateY(-1px); box-shadow: var(--shch);
 }
 
 @media (max-width: 760px) {
@@ -335,7 +335,7 @@
 .settings-service-card details, .wechat-settings__card details,
 .echo-rule-panel__card details { border-top: 0; }
 
-/* 选中项与背景共用同一组中性表面、浅绿反馈。 */
+/* 选中项沿用现有状态标记，纯白与投影表达层级。 */
 .rj-nav button[aria-current="page"], .research-nav__items button.is-active,
 .rj-workspace button[aria-pressed="true"],
 .rj-workspace .rj-template-list button[aria-selected="true"],
@@ -349,14 +349,14 @@
 .publishing-workspace__nav button[aria-current="page"],
 .history-workspace__filters button.is-active,
 .history-workspace .history-row.is-selected {
-  color: var(--t-accent-text); background: var(--t-accent-tint);
-  box-shadow: inset 0 0 0 1px var(--t-accent-line);
+  color: var(--l1); background: var(--t-bg-raised);
+  box-shadow: var(--sh3);
 }
 .zhifa-module .zf-nav-list > button.selected span:last-child { color: var(--t-accent-text); }
 .zhifa-module { --zf-app-bg: var(--t-bg-subtle); --zf-side: var(--t-bg-rail); }
 .native-workflow__references article.is-selected:hover {
   transform: none;
-  box-shadow: inset 0 0 0 1px var(--t-accent), var(--t-shadow-1);
+  box-shadow: var(--sh3);
 }
 .xhs-product__template-list { padding: 4px 4px 8px; }
 .research-header, .xhs-product__header, .video-toolbar { border-bottom: 0; }
@@ -368,3 +368,401 @@
   .sc__fold[open] > .sc__fold-body, .conversation__timeline-detail,
   .native-workflow__image-preview, .video-card details[open] > :not(summary) { animation: none; }
 }
+
+/* 第 79 版共享控件；提高到根层以覆盖旧模块的局部样式。 */
+:root :is(.field-input, .field-select, .field-textarea, .workbench-select,
+  input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])), textarea, select,
+  .studio-settings-main input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),
+  .studio-settings-main select, .studio-settings-main textarea,
+  .rj-workspace input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),
+  .rj-workspace select, .rj-workspace textarea,
+  .ghost-button, .wb-file__button, .rj-workspace button, .native-workflow__ratios button) {
+  border: 0; border-radius: var(--c-radius-control);
+  background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1);
+}
+:root :is(.field-input, .field-select, .field-textarea, .workbench-select,
+  input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])), textarea, select,
+  .studio-settings-main input, .studio-settings-main select, .studio-settings-main textarea,
+  .rj-workspace input, .rj-workspace select, .rj-workspace textarea,
+  .ghost-button, .wb-file__button, .rj-workspace button, .native-workflow__ratios button):hover:not(:disabled) {
+  background: var(--t-bg-raised); box-shadow: var(--sh2); transform: none;
+}
+:root :is(.field-input, .field-select, .field-textarea, .workbench-select,
+  .studio-settings-main input, .studio-settings-main select, .studio-settings-main textarea):focus {
+  outline: 0; border-color: transparent; box-shadow: var(--sh2);
+}
+:root :is(.primary-button, .rj-workspace .rj-primary, .rj-settings .rj-primary, .zf-primary):not(:disabled),
+:root :is(.primary-button, .rj-workspace .rj-primary, .rj-settings .rj-primary, .zf-primary):not(:disabled):hover {
+  background: var(--grad); color: var(--t-accent-on); box-shadow: var(--t-shadow-primary);
+}
+:root :is(.sc, .settings-service-card, .echo-rule-panel__card, .wechat-settings__card,
+  .knowledge-settings > section, .rj-settings .settings-card, .zhifa-settings .zf-settings-card,
+  .xhs-product-settings .settings-card, .native-skills-panel__card, .preset-manager,
+  .archived-conversations) { border: 0; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root :is(.sc__divider, .sc__fold, .preset-manager__section-title) { border: 0; }
+
+/* 原有开关保留开关语义；普通复选框为白底柔影。 */
+:root input[type="checkbox"]:not(.sc-switch input):not(.credential-remember input):not(.rj-settings .rj-check input):not(.echo-rule-panel__toggle input) {
+  appearance: none; position: relative; flex: none; width: 18px; height: 18px;
+  padding: 0; border: 0; border-radius: 5px; background: var(--t-bg-raised); box-shadow: var(--sh1);
+}
+:root input[type="checkbox"]:not(.sc-switch input):not(.credential-remember input):not(.rj-settings .rj-check input):not(.echo-rule-panel__toggle input):hover:not(:disabled) { box-shadow: var(--sh2); }
+:root input[type="checkbox"]:not(.sc-switch input):not(.credential-remember input):not(.rj-settings .rj-check input):not(.echo-rule-panel__toggle input):checked { background: var(--grad); }
+:root input[type="checkbox"]:not(.sc-switch input):not(.credential-remember input):not(.rj-settings .rj-check input):not(.echo-rule-panel__toggle input):checked::after {
+  content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: white; font-size: 13px;
+}
+:root .sc-switch__track { background: var(--f3); }
+:root .sc-switch input:checked + .sc-switch__track,
+:root :is(.credential-remember, .rj-settings label.rj-check, .echo-rule-panel__toggle) input:checked { background: var(--grad); }
+:root .sc-switch input:focus-visible + .sc-switch__track { box-shadow: var(--sh2); }
+
+/* 小选项不加环；分段轨道内凹，选中块浮起。 */
+:root :is(.native-workflow__options, .rj-modes) {
+  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(60,70,130,.14);
+  border-radius: 10px; padding: 4px;
+}
+:root :is(.native-workflow__options button.is-selected, .native-workflow__ratios button[aria-pressed="true"],
+  .workbench-choice__option[aria-selected="true"], .conversation__efforts button[aria-pressed="true"],
+  .animation-gallery__packs button.is-active, .history-workspace__filters button.is-active) {
+  border: 0; background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh3); transform: none;
+}
+:root :is(.native-workflow__options button.is-selected, .native-workflow__ratios button[aria-pressed="true"],
+  .workbench-choice__option[aria-selected="true"], .conversation__efforts button[aria-pressed="true"]):hover {
+  background: var(--t-bg-raised); box-shadow: var(--sh3); transform: none;
+}
+
+/* 顶部标签轨道凸起；沿用每组现有状态，不改变选择行为。 */
+:root :is(.studio-settings-tabs, .knowledge-settings__tabs, .zf-topic-tabs,
+  .zhifa-settings .zf-settings-tabs, .rj-nav) {
+  border: 0; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1);
+}
+:root :is(.studio-settings-tabs button, .knowledge-settings__tabs button, .zf-topic-tabs button,
+  .zhifa-settings .zf-settings-tabs button) { border-radius: 10px; }
+:root :is(.studio-settings-tabs button, .knowledge-settings__tabs button,
+  .zf-topic-tabs button, .zhifa-settings .zf-settings-tabs button)::after { content: none; }
+
+/* 大选项：纯白选中 + 柔光环，选中悬停保持同一层级。 */
+:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
+  .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
+  .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
+  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
+  .research-nav__items button.is-active, .video-template-list button[aria-pressed="true"],
+  .zf-nav-list > button.selected, .history-row.is-selected,
+  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
+  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active),
+:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
+  .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
+  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
+  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
+  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active):hover {
+  position: relative; border: 0; border-radius: 10px; background: var(--t-bg-raised);
+  color: var(--l1); box-shadow: var(--sh3); transform: none;
+}
+:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
+  .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
+  .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
+  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
+  .research-nav__items button.is-active, .video-template-list button[aria-pressed="true"],
+  .zf-nav-list > button.selected, .history-row.is-selected,
+  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
+  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active)::after {
+  content: ""; position: absolute; inset: 0; width: auto; height: auto; margin: 0;
+  border: 0; border-radius: inherit; padding: 2px; pointer-events: none; transform: none;
+  background: conic-gradient(from var(--rot), transparent 0 55%, #7BB4FF 72%, #9C86FF 86%, #7FE0CF 96%, transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: workbench-ring-spin 3.2s linear infinite;
+}
+:root :is(.workbench-modal, .workbench-choice) :is([aria-selected="true"], .is-selected)::after { content: none; }
+:root .conversation__nav-thread-main.is-active {
+  background: var(--t-bg-raised); color: var(--l1); box-shadow: none;
+}
+:root :is(.native-workflow__references article, .rj-template-list button, .animation-gallery__card,
+  .xhs-product__template, .mobile-douyin__song):hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shch); }
+:root .native-workflow__references article.is-selected:hover { transform: none; box-shadow: var(--sh3); }
+:root :is(.native-workflow__options button.is-selected, .rj-modes button[aria-pressed="true"]) {
+  background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l1);
+}
+:root :is(.native-workflow__references article, .conversation__nav-thread) { box-shadow: var(--shc); }
+:root .conversation__nav-thread:has(.is-active),
+:root .conversation__nav-thread:has(.is-active):hover { box-shadow: var(--sh3); }
+:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active,
+:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active:hover {
+  background: var(--grad); color: var(--t-accent-on); box-shadow: var(--t-shadow-primary);
+}
+:root .nav-rail .module-icon { background: transparent; color: var(--ac); box-shadow: none; }
+:root .nav-rail .is-active .module-icon { color: var(--t-accent-on); }
+:root .conversation .conversation__composer textarea,
+:root .conversation .conversation__composer textarea:is(:focus, :hover) {
+  border: 0; background: transparent; box-shadow: none;
+}
+
+/* 共享浮层保留原来的定位和开关逻辑。 */
+:root :is(.workbench-choice, .workbench-context-menu, .conversation__cwd-menu,
+  .conversation__skill-menu, .conversation__controls .conversation__input-menu > div) {
+  border: 0; background: var(--t-glass-bg-strong); backdrop-filter: var(--t-glass-filter);
+  -webkit-backdrop-filter: var(--t-glass-filter); box-shadow: var(--t-shadow-popup);
+}
+:root :is(.workbench-context-menu button, .workbench-choice__option):hover:not(:disabled):not([aria-selected="true"]) {
+  background: var(--f1); box-shadow: var(--sh1);
+}
+:root .conversation .conversation__controls .workbench-select--toolbar {
+  border: 0; background: transparent; color: var(--l2); box-shadow: none;
+}
+:root .conversation .conversation__controls .workbench-select--toolbar:hover:not(:disabled) {
+  background: var(--t-bg-raised); box-shadow: var(--sh1);
+}
+:root :is(.workbench-select, .ghost-button, .primary-button, .native-workflow__ratios button):disabled {
+  background: var(--f2); color: var(--l3); box-shadow: none; transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root *::after { animation: none !important; }
+  :root :is(.native-workflow__references article, .rj-template-list button, .animation-gallery__card,
+    .xhs-product__template, .mobile-douyin__song):hover { transform: none; }
+}
+
+/* 第二阶段样板：左侧导航。五组之间比项间距额外多 4px。 */
+:root .nav-rail__groups { gap: 4px; min-height: 0; padding: 12px 8px; }
+:root .nav-rail__group { display: flex; flex: none; flex-direction: column; gap: 4px; min-width: 0; }
+:root .nav-rail__groups { row-gap: 12px; }
+:root .nav-rail__group > .cc-sidebar__section { min-width: 0; padding: 0; }
+:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn) {
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+  height: 40px; min-height: 40px; padding: 0 12px; border-radius: 10px;
+  font-size: var(--t-font-14); font-weight: 400; color: var(--l1);
+}
+:root .nav-rail .nav-rail__group-label { color: inherit; font-size: inherit; line-height: 20px; }
+:root .nav-rail .nav-rail__group-btn.is-active { font-weight: 500; }
+:root .nav-rail .module-icon { flex: none; width: 20px; height: 20px; border-radius: 0; }
+:root .nav-rail .module-icon svg { width: 20px; height: 20px; stroke-width: 1.7; }
+:root .nav-rail__footer { flex: none; margin-top: auto; padding: 8px; border: 0; }
+/* 保留原标签文本供辅助技术读取，视觉上不占据分组空间。 */
+:root .nav-rail__section-label {
+  display: block; position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* 会话中栏：只对样板标记生效，目录缩进由文件夹层级表达。 */
+:root .conversation__nav--sample { padding-inline: 0; padding-bottom: 12px; }
+:root .conversation__nav--sample .conversation__nav-project-threads { padding-left: 0; }
+:root .conversation__nav--sample .conversation__nav-thread {
+  position: relative; margin: 0 12px 6px; border: 0; border-radius: 10px;
+  background: rgba(255,255,255,.7); box-shadow: var(--shc); color: var(--l1);
+  transform: none;
+}
+:root .conversation__nav--sample .conversation__nav-thread:hover {
+  background: rgba(255,255,255,.92); box-shadow: var(--shc); transform: none;
+}
+:root .conversation__nav--sample .conversation__nav-thread:has(.is-active),
+:root .conversation__nav--sample .conversation__nav-thread:has(.is-active):hover {
+  background: var(--t-bg-raised); box-shadow: var(--sh3);
+}
+/* 选中环沿用第一阶段的 ::after、--rot 与减少动态效果规则。 */
+:root .conversation__nav--sample .conversation__nav-thread-main,
+:root .conversation__nav--sample .conversation__nav-thread-main:is(:hover, .is-active) {
+  order: 0; padding: 9px 12px; border: 0; background: transparent; box-shadow: none;
+  border-radius: 10px; color: var(--l1); font-size: var(--t-font-13); font-weight: 400;
+}
+:root .conversation__nav--sample .conversation__pinned-indicator { order: 1; flex: none; margin-left: auto; }
+:root .conversation__nav--sample .conversation__collaboration-related { order: 2; }
+:root .conversation__nav--sample .conversation__nav-heading {
+  min-height: 0; margin: 18px 12px 8px; padding: 0 8px;
+  font-size: var(--t-font-12); font-weight: 600; color: var(--l3);
+}
+:root .conversation__nav--sample .conversation__nav-project-toggle {
+  width: calc(100% - 24px); margin: 0 12px 6px; padding: 7px 8px; gap: 8px;
+}
+:root .conversation__nav--sample .conversation__project-name { font-weight: 600; font-size: var(--t-font-13); }
+:root .conversation__nav--sample .conversation__project-folder { width: 18px; height: 18px; color: var(--ac); }
+:root .conversation__nav--sample .conversation__project-folder path {
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+:root .conversation__nav--sample .conversation__project-folder path + path { display: none; }
+:root .conversation__nav--sample .conversation__search { margin: 0 12px; padding: 0; gap: 6px; }
+:root .conversation__nav--sample .conversation__search :is(input, button),
+:root .conversation__nav--sample .conversation__new-chat {
+  height: 34px; min-height: 34px; border: 0; border-radius: 10px;
+  background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l1); font-size: var(--t-font-13);
+}
+:root .conversation__nav--sample .conversation__search button { min-width: 34px; padding: 4px 8px; }
+:root .conversation__nav--sample .conversation__new-chat { width: calc(100% - 24px); margin: 8px 12px 0; }
+:root .conversation__nav--sample .conversation__search :is(input, button):hover:not(:disabled),
+:root .conversation__nav--sample .conversation__new-chat:hover:not(:disabled) { background: var(--t-bg-raised); box-shadow: var(--sh2); }
+
+/* AI 对话工具条：仅处理表面和文字，所有按钮、状态文案继续由原组件渲染。 */
+:root .conversation:not(.conversation--embedded) .conversation__composer-footer--sample .conversation__controls {
+  background: transparent; color: var(--l2); font-size: var(--t-font-13);
+}
+:root .conversation:not(.conversation--embedded) .conversation__composer-footer--sample :is(
+  .conversation__controls > .workbench-select, .conversation__status-group > .workbench-select,
+  .conversation__input-menu > summary, .conversation__context > summary,
+  .conversation__voice > button, .conversation__controls > small > button) {
+  border: 0; background: transparent; box-shadow: none; color: var(--l2);
+  font-size: var(--t-font-13); transform: none;
+}
+:root .conversation:not(.conversation--embedded) .conversation__composer-footer--sample :is(
+  .conversation__controls > .workbench-select, .conversation__status-group > .workbench-select,
+  .conversation__input-menu > summary, .conversation__context > summary,
+  .conversation__voice > button, .conversation__controls > small > button):hover:not(:disabled) {
+  background: var(--f1); box-shadow: none; color: var(--l2); transform: none;
+}
+:root .conversation:not(.conversation--embedded) .conversation__composer-footer--sample .conversation__controls > small {
+  color: var(--l2); font-size: var(--t-font-13); line-height: 1.55;
+}
+
+/* 第三阶段（验收后接手）：对照真实界面截图逐项收口。只做表现层，不改任何逻辑。 */
+/* 页面顶栏标题靠左，17 号 600，和原型的页头一致 */
+:root .conversation__header-title { align-items: flex-start; text-align: left; }
+:root .conversation__header-title > strong { font-size: var(--t-font-17); font-weight: 600; color: var(--l1); }
+/* 图片创作：风格参考的小标题去掉（视觉隐藏，保留给读屏），「查看整套」做成小按钮，描述收紧 */
+:root .native-workflow__reference-title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root .native-workflow__references .native-workflow__reference-preview {
+  height: 28px; line-height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised);
+  box-shadow: var(--sh1); color: var(--l1); font-size: var(--t-font-12, 12px);
+}
+:root .native-workflow__references .native-workflow__reference-preview:hover { background: var(--t-bg-raised); box-shadow: var(--sh2); }
+:root .native-workflow__reference-description { color: var(--l2); font-size: 12px; line-height: 18px; }
+:root .native-workflow__reference-name { color: var(--l1); }
+/* 画幅、内容密度这类互斥选项：每个选项自己是分段小块——未选中略下凹，选中浮起；小标题单独占一行，不进选项的底 */
+:root .native-workflow__ratios {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 0; background: transparent; box-shadow: none; border-radius: 0;
+}
+:root .native-workflow__ratios > span { grid-column: 1 / -1; margin: 2px 0 0; color: var(--l2); font-size: 12px; line-height: 18px; text-align: left; }
+:root .native-workflow__ratios button {
+  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(60,70,130,.14); color: var(--l2); border-radius: 10px; transform: none;
+}
+:root .native-workflow__ratios button:hover:not(:disabled) { background: rgba(255,255,255,.8); box-shadow: inset 0 1px 4px rgba(60,70,130,.14); transform: none; }
+:root .native-workflow__ratios button[aria-pressed="true"],
+:root .native-workflow__ratios button[aria-pressed="true"]:hover { background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1); }
+
+/* 项目文件夹只是分组标题，不是可选中的条目：任何状态都不做白底、投影和光圈，当前项目只用强调色文字标出（选择器加权，盖过上面通用的「大选项」规则） */
+html:root .conversation__nav [class].conversation__nav-project-toggle,
+html:root .conversation__nav [class].conversation__nav-project-toggle.is-current,
+html:root .conversation__nav [class].conversation__nav-project-toggle.is-current:hover { background: transparent; box-shadow: none; border-radius: 10px; }
+html:root .conversation__nav [class].conversation__nav-project-toggle::after,
+html:root .conversation__nav [class].conversation__nav-project-toggle.is-current::after { content: none; display: none; }
+html:root .conversation__nav [class].conversation__nav-project-toggle:hover { background: rgba(255,255,255,.7); }
+html:root .conversation__nav [class].conversation__nav-project-toggle.is-current .conversation__project-name { color: var(--ac-tx); }
+/* 项目分组的层次：组与组之间拉开（比条目间距大一倍多），文件夹标题和自己的会话条之间靠近，会话条整体缩进，读成「项目 > 会话」 */
+:root .conversation__nav--sample .conversation__nav-project + .conversation__nav-project { margin-top: 14px; }
+:root .conversation__nav--sample .conversation__nav-project-toggle { margin-bottom: 4px; }
+:root .conversation__nav--sample .conversation__nav-project-threads { padding-left: 14px; }
+/* 内容密度三项排成一行（三列），画幅两项两列 */
+:root .native-workflow__ratios.native-workflow__ratios--density { grid-template-columns: repeat(3, 1fr); }
+:root .native-workflow__ratios.native-workflow__ratios--two { grid-template-columns: repeat(2, 1fr); }
+
+/* ===== AI 对话页，对照定稿原型的实测数值（窗口 1280×780：导航 128、中栏 240、页头 56）逐项一比一 ===== */
+:root .conversation { grid-template-columns: 240px minmax(0, 1fr); }
+/* 搜索：整行 216×30，白 72% 底，圆角 8，12 号；放大镜在框里，提交按钮视觉隐藏（回车照常提交） */
+:root .conversation__nav--sample .conversation__search { position: relative; display: block; margin: 14px 12px 0; padding: 0; }
+:root .conversation__nav--sample .conversation__search input {
+  width: 100%; height: 30px; padding: 0 12px 0 32px; border: 0; border-radius: 8px; font-size: 12px; box-sizing: border-box;
+  background: rgba(255,255,255,.72) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E") no-repeat 11px center;
+  box-shadow: none;
+}
+:root .conversation__nav--sample .conversation__search button { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); opacity: 0; }
+/* 新聊天：216×34，白底，强调字，居中 */
+:root .conversation__nav--sample .conversation__new-chat {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: calc(100% - 24px); height: 34px; min-height: 34px; margin: 8px 12px 0;
+  padding: 0; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--ac-tx); font-size: 13px; font-weight: 500;
+}
+/* 分组小标题：12 号 600 三级色，左边距 18 */
+:root .conversation__nav--sample .conversation__nav-heading { margin: 16px 18px 6px; padding: 0; color: var(--l3); font-size: 12px; font-weight: 600; line-height: 19px; }
+/* 项目文件夹按原型的分组标题处理：不要文件夹图标，名字就是分组小标题，展开箭头（功能保留）放在右端；会话条不缩进 */
+:root .conversation__nav--sample .conversation__nav-project + .conversation__nav-project { margin-top: 0; }
+html:root .conversation__nav [class].conversation__nav-project-toggle {
+  display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: center; width: calc(100% - 24px);
+  min-height: 19px; margin: 16px 12px 6px; padding: 0 6px 0 6px; color: var(--l3); font-size: 12px; font-weight: 600; background: transparent; box-shadow: none;
+}
+html:root .conversation__nav [class].conversation__nav-project-toggle .conversation__project-name { color: var(--l3); font-size: 12px; font-weight: 600; }
+html:root .conversation__nav [class].conversation__nav-project-toggle .conversation__project-folder { display: none; }
+html:root .conversation__nav [class].conversation__nav-project-toggle.is-current .conversation__project-name { color: var(--l3); }
+:root .conversation__nav--sample .conversation__nav-project-threads { padding-left: 0; }
+/* 会话条：216×36，13 号，左右 12、间距 6 */
+:root .conversation__nav--sample .conversation__nav-thread { height: 36px; min-height: 36px; margin: 0 12px 6px; display: flex; align-items: center; }
+:root .conversation__nav--sample .conversation__nav-thread-main { padding: 0 12px; font-size: 13px; line-height: 36px; }
+:root .conversation__nav--sample .conversation__search input { height: 30px; min-height: 30px; }
+/* 与原型的间距对齐：新聊天到第一个分组标题 22；「项目」这个总标题原型里没有（文件夹名本身就是分组标题），视觉隐藏 */
+:root .conversation__nav--sample .conversation__new-chat + .conversation__nav-heading { margin-top: 22px; }
+:root .conversation__nav--sample .conversation__nav-heading:has(+ .conversation__nav-project) { display: none; }
+
+/* ===== 左侧导航对照原型：条目 104×40 左右各 12，组间 12，设置距底 16 ===== */
+:root .nav-rail__toolbar { height: 36px; }
+:root .nav-rail__group { margin-left: 4px; margin-right: 4px; }
+:root .nav-rail__groups { row-gap: 12px; }
+:root .nav-rail__footer { padding-bottom: 16px; }
+:root .nav-rail__footer :is(.nav-rail__settings-btn) { margin-left: 4px; margin-right: 4px; width: calc(100% - 8px); }
+/* ===== 页头：高 56，左右 24；AI 对话页的标题从主区起点（中栏右边）开始，不压在中栏上方 ===== */
+:root .app-shell-v2 .conversation__header { min-height: 56px; height: 56px; padding: 8px 24px; }
+:root .app-shell-v2 .conversation:not(.conversation--embedded) .conversation__header { left: 240px; }
+:root .conversation__header--new .conversation__header-title { position: static; left: auto; width: auto; transform: none; text-align: left; pointer-events: auto; }
+/* 输入框：左右各 24、底 20，宽度铺满主区，内边距 12×14，投影用原型的三层 */
+:root .conversation:not(.conversation--embedded) .conversation__main .conversation__composer {
+  width: auto; max-width: none; margin: 0 24px 20px; padding: 12px 14px; border-radius: 14px; background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-composer);
+}
+/* 输入框内部：项目选择那一行（功能保留）压成一行小字，重复的「新聊天保存到此项目」提示隐藏；文本区 40 高无内边距；工具条按钮 30 高 */
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__workspace { min-height: 24px; padding: 0 0 4px; gap: 6px; }
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__cwd-status { display: none; }
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__cwd-trigger { height: 24px; padding: 0 6px; font-size: 12px; color: var(--l2); }
+:root .conversation:not(.conversation--embedded) .conversation__composer textarea { min-height: 40px; padding: 0; margin: 0; line-height: 20px; }
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__controls { padding: 0; gap: 6px; }
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__controls :is(.conversation__input-menu > summary, .workbench-select) { min-height: 30px; height: 30px; }
+
+/* ===== 图片创作页，对照原型实测：左栏 268，设置在上、风格卡片在下，卡片 232×126，缩略图 72×96，说明两行，「查看整套」固定在文字列底部 ===== */
+:root .native-workflow, :root .native-workflow--visual { grid-template-columns: 268px minmax(0, 1fr); }
+:root .native-workflow__settings { padding: 54px 14px 14px; }
+:root .native-workflow__settings > section, :root .native-workflow--visual .native-workflow__settings > section { max-width: none; width: 100%; }
+:root .native-workflow__controls { order: -1; margin-bottom: 14px; }
+:root .native-workflow__styles { order: 1; }
+:root .native-workflow__references { gap: 10px; }
+:root .native-workflow__references article { min-height: 126px; border-radius: 12px; background: var(--t-bg-raised); }
+:root .native-workflow__references .native-workflow__style-choice { grid-template-columns: 72px minmax(0, 1fr); gap: 18px; align-items: start; min-height: 126px; padding: 14px; }
+:root .native-workflow__thumbnail { width: 72px; height: 96px; border-radius: 6px; }
+:root .native-workflow__references article.is-selected .native-workflow__reference-description { display: -webkit-box; overflow: hidden; }
+:root .native-workflow__references .native-workflow__reference-preview { position: absolute; left: 104px; bottom: 14px; margin: 0; }
+/* 导航条目 104 宽时文字不能被截断：右内边距收到 4，文字不省略；展开箭头靠右小标 */
+:root .nav-rail .nav-rail__group-btn { padding-right: 4px; gap: 10px; }
+:root .nav-rail .nav-rail__group-label { overflow: visible; text-overflow: clip; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+
+/* ===== 各页面左栏宽度对照原型：视频制作 216、抖音草稿 252、商品管理 236 ===== */
+:root .video-workspace { grid-template-columns: 216px minmax(0, 1fr); }
+:root .video-sidebar { padding: 0 12px 16px; }
+:root .mobile-douyin { grid-template-columns: 252px minmax(0, 1fr); }
+:root .xhs-product { grid-template-columns: 236px minmax(0, 1fr); }
+
+/* ===== 图文合成页对照原型：左侧竖排导航改成顶部分段标签条（高 58），参数栏 300，标题字去掉 ===== */
+:root .rj-workspace { flex-direction: column; }
+:root .rj-workspace > .rj-nav {
+  width: auto; height: 58px; flex-direction: row; align-items: center; gap: 0; padding: 12px 24px; border: 0; flex-shrink: 0;
+}
+:root .rj-workspace > .rj-nav > strong { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; }
+:root .rj-workspace > .rj-nav { display: flex; }
+:root .rj-workspace > .rj-nav > button:not(.rj-settings-link) {
+  height: 28px; min-width: 84px; padding: 0 12px; margin: 3px 0; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; flex-shrink: 0;
+}
+:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .rj-workspace > .rj-nav > .rj-settings-link { margin: 0 0 0 auto; }
+:root .rj-workspace .rj-parameters--editor, :root .rj-workspace .rj-parameters--batch,
+:root .rj-workspace .rj-parameters--collage, :root .rj-workspace .rj-parameters--watermark { width: 300px; padding: 18px; border: 0; background: transparent; }
+/* 标签条整条是一块凸起的白色圆角条（自身宽度），预览画布改成白卡片，和原型一致 */
+:root .rj-workspace > .rj-nav { width: fit-content; height: 34px; margin: 12px 24px; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .rj-workspace > .rj-nav > button:not(.rj-settings-link) { margin: 0; }
+:root .rj-workspace .rj-canvas { background: var(--t-bg-raised); color: var(--l3); border-radius: 12px; margin: 0 18px 18px 0; box-shadow: var(--shc); }
+:root .rj-workspace .rj-page { margin-top: -12px; }
+
+/* ===== 其余页面对照原型：栏宽与顶部标签条（未能渲染快照的页面，按源码结构与原型实测数值改） ===== */
+/* 内容雷达、扩展技能：左竖栏改为顶部分段标签条 */
+:root .research-module { grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); background: transparent; }
+:root .research-nav { flex-direction: row; align-items: center; gap: 0; padding: 12px 24px; border: 0; background: transparent; }
+:root .research-nav h2, :root .research-nav__note, :root .research-project { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; }
+:root .research-nav__items { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .research-nav__items button { height: 28px; min-width: 84px; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; background: transparent; color: var(--l2); box-shadow: none; }
+:root .research-nav__items button.is-active, :root .research-nav__items button.is-active:hover:not(:disabled) { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+/* 发布排期：中栏 260，去掉外层灰底与内边距 */
+:root .zhifa-module { background: transparent; padding: 0; gap: 0; --zf-app-bg: transparent; --zf-side: transparent; }
+:root .zhifa-module .zf-shell { grid-template-columns: 260px minmax(0, 1fr); gap: 0; }
+/* 创作记录：左栏 320；知识库目录 268 */
+:root .history-workspace__panes { grid-template-columns: 320px minmax(0, 1fr); gap: 0; }
+:root .knowledge-reader__nav { width: 268px; background: transparent; }

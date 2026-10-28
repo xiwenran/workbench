@@ -40,4 +40,18 @@
 @media (max-height: 680px) { .animation-gallery { flex-basis: 62%; min-height: 348px; } }
 
 .third-party-skills:has(.conversation__empty) .animation-gallery { flex: 1 1 auto; min-height: 0; max-height: none; }
+
+/* 第 79 版：大选项共用角度动画，遮罩只露出 2px 柔光环。 */
+@property --rot {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes workbench-ring-spin { to { --rot: 360deg; } }
+:root :is(.animation-gallery__packs button.is-active) {
+  background: var(--t-bg-raised); color: var(--t-text-primary);
+  border: 0; box-shadow: var(--sh3);
+}
+:root .animation-gallery__card { border: 0; box-shadow: var(--shc); }
+:root .animation-gallery__card:hover { transform: translateY(-1px); box-shadow: var(--shch); }
 @media (min-height: 850px) { .third-party-skills:has(.conversation__empty) .animation-gallery__cards { grid-template-rows: repeat(3, minmax(0, 1fr)); } }

@@ -356,7 +356,7 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .conversation__controls { border: 0; }
 .conversation__preview { box-shadow: -12px 0 32px #00000008; }
 .studio-settings-nav__item.is-active, .knowledge-settings__tabs [aria-selected="true"] { background: var(--ui-white); box-shadow: var(--ui-shadow-selected); color: var(--ui-ink); }
-.workbench-choice__option[aria-selected="true"], .native-workflow__options button.is-selected, .native-workflow__references article.is-selected { background: var(--green-bg); border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); color: var(--ui-ink); }
+.workbench-choice__option[aria-selected="true"], .native-workflow__options button.is-selected, .native-workflow__references article.is-selected { background: var(--ui-white); border: 0; box-shadow: var(--sh3); color: var(--ui-ink); }
 .workbench-context-menu, .workbench-choice, .workbench-modal, .conversation__cwd-menu, .conversation__skill-menu, .conversation__input-menu > div { box-shadow: var(--ui-shadow-menu); animation: workbench-surface-in 180ms ease-out; }
 .workbench-context-menu button, .workbench-choice__option, .workbench-select { font-family: var(--font-title); }
 .settings-service-card, .echo-rule-panel__card, .wechat-settings__card, .native-skills-panel__card, .studio-settings-ai-block, .knowledge-content-empty { box-shadow: var(--ui-shadow-card); }
@@ -485,3 +485,21 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .zhifa-plan-panel ul { padding-left: 20px; }
 .zhifa-plan-panel li { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
 .zhifa-plan-panel__actions { display: flex; gap: 12px; flex-wrap: wrap; }
+
+/* 第 79 版：布局与字阶沿用，表面向窗口色晕融入。 */
+:root :is(.main-stage, .main-stage__content, .conversation, .conversation__main,
+  .studio-settings-main, .studio-settings-main__header, .studio-settings-footer,
+  .native-workflow, .rj-workspace, .rj-batch-main, .rj-content) {
+  background: transparent;
+}
+:root .nav-rail { background: var(--t-bg-rail); }
+:root :is(.conversation__nav, .studio-settings-nav, .native-workflow__settings,
+  .rj-sidebar, .rj-nav) { background: var(--t-bg-sidebar); border: 0; }
+:root :is(.conversation__header, .nav-rail__toolbar) { background: transparent; }
+:root .conversation__composer {
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-composer);
+  border-radius: var(--t-radius-md);
+}
+:root :is(.native-workflow__settings-title, .workbench-choice__footer,
+  .conversation__efforts + .conversation__efforts) { border: 0; }
