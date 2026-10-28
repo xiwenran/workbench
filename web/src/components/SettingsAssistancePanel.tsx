@@ -40,7 +40,7 @@ function ProjectSettingsAssistance({ projectId, conversation, onApplied }: { pro
     catch (error) { if (live.current) setError(error instanceof Error ? error.message : '建议尚未忽略'); }
     finally { pending.current = false; if (live.current) setBusy(false); }
   }
-  return <section className="settings-assistance" aria-label="AI 填写设置"><details open><summary>让 AI 帮忙填写设置</summary><p>描述要调整的服务、模型、缓存或发布时间窗，AI 会整理成建议。核对后才保存；密钥、登录授权与发布主机开关仍在安全入口操作。</p>
+  return <section className="settings-assistance" aria-label="AI 填写设置"><details><summary>让 AI 帮忙填写设置</summary><p>描述要调整的服务、模型、缓存或发布时间窗，AI 会整理成建议。核对后才保存；密钥、登录授权与发布主机开关仍在安全入口操作。</p>
     {conversation ? <PublishingConversation {...conversation} purpose="settings" onTurnCompleted={() => { conversation.onTurnCompleted?.(); void refresh(); }} /> : <p>连接 AI 对话后可生成设置建议。</p>}
     <button type="button" disabled={busy} onClick={() => { void refresh(); }}>刷新填写建议</button>
     {error && <p role="alert">{error}</p>}
