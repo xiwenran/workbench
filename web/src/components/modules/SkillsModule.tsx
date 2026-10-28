@@ -34,7 +34,7 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
     </nav>
     <main className="studio-settings-main"><header className="studio-settings-main__header"><h2>{selected.name}</h2></header><div className="studio-settings-main__body third-party-skills__body">
       {selected.gallery ? <AnimationEffectsGallery onChoose={(effect) => setInsertTextRequest({ requestId: crypto.randomUUID(), text: `请使用动画效果 #${effect.id}「${effect.name["zh-Hans"]}」制作或修改画面：` })} /> : <p className="third-party-skills__empty">来源：{selected.source}</p>}
-      <div className="third-party-skills__conversation"><ConversationModule key={selected.id} embedded active bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} pinnedSkill={selected.pinnedSkill} insertTextRequest={insertTextRequest} composerPlaceholder={selected.gallery ? "从上方预览卡挑选效果，选中的编号会带入会话。描述要制作或修改的画面…" : `描述要让「${selected.name}」完成的内容…`} /></div>
+      {selected.gallery && <div className="third-party-skills__conversation"><ConversationModule key={selected.id} embedded active bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} pinnedSkill={selected.pinnedSkill} insertTextRequest={insertTextRequest} composerPlaceholder={selected.gallery ? "从上方预览卡挑选效果，选中的编号会带入会话。描述要制作或修改的画面…" : `描述要让「${selected.name}」完成的内容…`} /></div>}
     </div></main>
   </div>;
 }
