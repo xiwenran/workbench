@@ -768,3 +768,15 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .knowledge-reader__nav { width: 268px; background: transparent; }
 /* 设置页：左栏 252（对照原型实测） */
 :root .studio-settings-shell { grid-template-columns: 252px minmax(0, 1fr); }
+/* 输入框工具条按钮统一 30 高，发送 30×30（原型） */
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__send { width: 30px; height: 30px; min-width: 30px; }
+:root .conversation:not(.conversation--embedded) .conversation__composer .conversation__voice { height: 30px; }
+
+/* ===== 视频制作页对照原型：侧栏标题 15、头 50；新建按钮 34 高渐变；分组标题 12/600 三级色；主区页头 56、按钮 30 ===== */
+:root .video-sidebar header { height: 50px; padding: 0 6px; }
+:root .video-sidebar header strong { font-size: 15px; font-weight: 600; }
+:root .video-sidebar header button, :root .video-toolbar .video-view-actions button { height: 30px; min-height: 30px; padding: 0 12px; font-size: 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l1); }
+:root .video-sidebar .video-new-chat { height: 34px; min-height: 34px; padding: 0; border: 0; border-radius: 10px; background: var(--grad); color: #fff; box-shadow: var(--t-shadow-primary); font-size: 13px; font-weight: 500; }
+:root .video-sidebar :is(.video-template-list h2, .video-list-heading) { margin: 14px 6px 6px; color: var(--l3); font-size: 12px; font-weight: 600; line-height: 19px; }
+:root .video-toolbar { height: 56px; padding: 0 24px; }
+:root .video-toolbar .video-toolbar-title strong { font-size: 17px; font-weight: 600; color: var(--l1); }
