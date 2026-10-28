@@ -100,6 +100,7 @@ import { PublishingAssistanceService } from '../../packages/core/src/publishing-
 import { createPublishingAssistanceRouter } from './routes/publishing-assistance.js';
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
+import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
 import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
 import { YixiaoerFeedbackClient } from "../../packages/core/src/operations-feedback-yixiaoer.js";
@@ -107,7 +108,6 @@ import { createOperationsFeedbackRouter } from "./routes/operations-feedback.js"
 import { VideoWorkspaceService } from '../../packages/core/src/video-workspace.js';
 import { createVideosRouter } from './routes/videos.js';
 
-import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 import type { RuntimeComponentHost } from '../../packages/core/src/runtime-component-host.js';
 import { createRuntimeComponentsRouter } from './routes/runtime-components.js';
 import { verifyVideoRuntime } from '../../packages/core/src/video-runtime.js';
