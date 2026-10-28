@@ -1,5 +1,6 @@
 """飞书分项更新：默认只读计划，--apply 才修改表单并保存。"""
 import argparse
+from copy import deepcopy
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -13,6 +14,8 @@ from delivery_shares import prepare_deliveries
 from product_state import ProductLock, atomic_json, fingerprints, money, selected_values
 from main_assets import MAIN_OPERATIONS, main_contract, verify_main_contract, merge_main_resources
 from main_assets import attachment_summary, validate_main_change
+from operation_control import operation
+from audit_log import record as audit_record
 
 SECTIONS = ('price', 'main', 'detail', 'delivery', 'name')
 
@@ -261,14 +264,17 @@ def execute_update(data, sections, adapter, run, apply=False, writeback=None):
     if callable(guard): guard(data,changed,current)
     # 实际适配器返回目标图片资源ID，以重开后的平台资源ID复核。
     if not isinstance(expected,dict): expected={s:plan['expected'][s] for s in changed}
-    checkpoint.update(stage='save_attempted',expected=expected)
-    atomic_json(run/'checkpoint.json',checkpoint)
-    adapter.save()
-    adapter.reopen()
-    if normalize_readback(adapter.read(changed),changed) != expected:
-        raise RuntimeError('保存后重新打开的分项结果不符；保留断点，不重复保存')
-    checkpoint['stage']='platform_saved'
-    atomic_json(run/'checkpoint.json',checkpoint)
+    with operation('write', 'save_product', count=1):
+        checkpoint.update(stage='save_attempted',expected=expected)
+        atomic_json(run/'checkpoint.json',checkpoint)
+        adapter.save()
+        with operation('read', 'verify_saved_product', recovery=True):
+            adapter.reopen()
+            if normalize_readback(adapter.read(changed),changed) != expected:
+                raise RuntimeError('保存后重新打开的分项结果不符；保留断点，不重复保存')
+        checkpoint['stage']='platform_saved'
+        atomic_json(run/'checkpoint.json',checkpoint)
+        audit_record('product_save_verified', count=1)
     if writeback:
         writeback(checkpoint)
         checkpoint['stage']='writeback_done'
@@ -280,16 +286,19 @@ def resume_writeback(path, adapter, writeback=None):
     checkpoint=json.loads(Path(path).read_text(encoding='utf-8'))
     if checkpoint['stage'] not in ('save_attempted','platform_saved','writeback_done'):
         raise RuntimeError('结果尚未核验，先人工检查平台；不自动重试保存')
-    adapter.reopen()
-    current=normalize_readback(adapter.read(checkpoint['sections']),checkpoint['sections'])
+    with operation('read', 'verify_saved_product', recovery=True):
+        adapter.reopen()
+        current=normalize_readback(adapter.read(checkpoint['sections']),checkpoint['sections'])
     if current != checkpoint['expected']:
         raise RuntimeError('平台当前结果与断点不符，禁止补回写')
     input_path=Path(path).parent/'input.json'
     if 'main' in checkpoint['sections'] and input_path.exists():
         data=json.loads(input_path.read_text(encoding='utf-8'))
         verify_current_main_approval(data,checkpoint.get('approved_main'))
-        guard=getattr(adapter,'before_commit',None)
-        if callable(guard): guard(data,checkpoint['sections'],checkpoint['expected'])
+        guard=getattr(adapter,'verify_saved_source',None) or getattr(adapter,'before_commit',None)
+        if callable(guard):
+            with operation('read','verify_saved_product_source',recovery=True):
+                guard(data,checkpoint['sections'],checkpoint['expected'])
     if checkpoint['stage']=='save_attempted':
         checkpoint['stage']='platform_saved'; atomic_json(path,checkpoint)
     if checkpoint['stage']=='platform_saved' and writeback:
@@ -319,7 +328,7 @@ def load_bindings(config, path=None):
 
 class BrowserAdapter:
     def __init__(self,browser,page,config,run,bindings=None,bindings_path=None):
-        self.browser=browser; self.page=page; self.config=config; self.run=run; self.bindings=bindings
+        self.browser=browser; self.page=page; self.config=config; self.run=run; self.bindings=deepcopy(bindings)
         self.cache={}; self.items=[]; self.url=page.url
         self.formal=bool(config.get('product_id') or config.get('submitted_product_id'))
         self.commit_mode='submit_review' if config.get('_submit_review') else 'save'
@@ -327,6 +336,8 @@ class BrowserAdapter:
             raise ValueError('提交审核模式只允许明确正式商品ID')
         self.bindings_path=bindings_path
         self.cache=ui.load_material_cache(config)
+        self._baseline_bindings=None
+        self._fresh_readback=False; self._recovery_readback=False
 
     def persist_materials(self):
         ui.persist_material_cache(self.config,self.cache)
@@ -348,7 +359,7 @@ class BrowserAdapter:
             items=[i for i in ui.manifest(image_data,self.config['product_record']) if i['kind']==section]
             targets=[]
             for item in items:
-                cached=self.cache.get(item['name'],{})
+                cached=ui.cached_material(item,self.cache) or {}
                 resource=cached.get('image_id')
                 # 当前表单真的引用该资源且预览可加载，才把旧关联作为可比值。
                 if cached.get('sha256')==item['sha256'] and resource in current[section]:
@@ -362,7 +373,7 @@ class BrowserAdapter:
                 values[section]=merge_main_resources(current['main'],targets,data.get('main_operation'))
         return values
 
-    def before_commit(self,data,sections,previous):
+    def before_commit(self,data,sections,previous,recovery=False):
         """独立页面回读持久状态，避免拿编辑表单中新图冒充服务器旧图。"""
         self.check_identity()
         if any(s in sections for s in ('main','detail')):
@@ -381,32 +392,58 @@ class BrowserAdapter:
                 observed,_=image_snapshot(fresh,mapping,section)
                 if any(observed[k]!=snapshot[k] for k in observed):
                     raise RuntimeError('提交前素材源版本变化：'+section)
-        if 'main' in sections:
-            persisted=ui.read_persisted_product(self.page,self.config)
-            if persisted['main']!=previous['main']:
-                raise RuntimeError('提交前服务器旧主图变化，禁止覆盖')
-            if persisted['seller_id']!=self.cache.get('_seller_id'):
-                raise RuntimeError('提交前平台店铺身份变化')
+        fresh=self.fresh_fields(sections,recovery=recovery)
+        if normalize_readback(fresh,sections)!=normalize_readback(previous,sections):
+            raise RuntimeError('提交前服务器原字段变化或身份无法核实，禁止覆盖')
+
+    def fresh_fields(self,sections,recovery=False):
+        from browser_pages import managed_page
+        bindings=self.bindings if recovery else self._baseline_bindings
+        if any(s in sections for s in ('price','delivery','name')) and bindings is None:
+            raise RuntimeError('提交前缺少编辑前的规格recordID绑定快照')
+        with operation('read','read_fresh_product_fields',recovery=recovery):
+            with managed_page(self.browser.contexts[0],'product',self.run) as page:
+                ui.observe_product_reads(page,self.config)
+                page.goto(self.url)
+                fresh=BrowserAdapter(self.browser,page,self.config,self.run,bindings=deepcopy(bindings),bindings_path=self.bindings_path)
+                fresh.cache=deepcopy(self.cache)
+                fresh._baseline_bindings=deepcopy(bindings)
+                result=fresh.read(sections,fresh=True,recovery=recovery)
+                if 'main' in sections:
+                    result['main']=fresh._last_persisted_product['main']
+                return result
+
+    def verify_saved_source(self,data,sections,expected):
+        return self.before_commit(data,sections,expected,recovery=True)
 
     def check_identity(self):
-        if not ui.guarded_editor(self.page.url,self.config): raise RuntimeError('当前页面不是指定商品')
+        if not ui.guarded_editor(self.page.url,self.config):
+            ui.invalidate_persisted_product(self.page)
+            raise RuntimeError('当前页面不是指定商品')
         expect(self.page.get_by_text(self.config['shop_name'],exact=True)).to_be_visible()
         expect(self.page.get_by_placeholder(ui.TITLE,exact=True)).to_be_visible()
 
-    def read(self,sections):
+    def read(self,sections,fresh=False,recovery=False):
         self.check_identity(); result={}
-        if any(s in sections for s in ('main','detail')):
-            persisted=ui.read_persisted_product(self.page,self.config)
+        if sections:
+            force=fresh or self._fresh_readback
+            recover=recovery or self._recovery_readback
+            persisted=ui.read_persisted_product(self.page,self.config,fresh=force,recovery=recover)
+            self._fresh_readback=False;self._recovery_readback=False
             seller=persisted.get('seller_id')
             if not seller: raise RuntimeError('平台商品未返回可验证店铺身份')
             if self.cache.get('_seller_id') not in (None,seller):
                 raise RuntimeError('素材缓存与当前商品店铺身份不符')
             self.cache['_seller_id']=seller
+            self._last_persisted_product=deepcopy(persisted)
         if any(s in sections for s in ('price','delivery','name')):
             if self.bindings is None: self.bindings=load_bindings(self.config,self.bindings_path)
             ids=self.config['sku_records']
             if set(ids)!=set(self.bindings) or len(set(self.bindings.values()))!=len(ids):
                 raise RuntimeError('规格绑定集合不符或平台名称重复')
+            if self._baseline_bindings is None:
+                self._baseline_bindings=deepcopy(self.bindings)
+                atomic_json(self.run/'bindings-before.json',self._baseline_bindings)
             for section in sections:
                 if section not in ('price','delivery','name'): continue
                 result[section]={}
@@ -502,13 +539,20 @@ class BrowserAdapter:
         # 只点击已预检的界面按钮；不猜测或调用私有写 API。
         self.page._product_progress={'step':'submit','submit_clicked':True,
                                      'commit_mode':self.commit_mode,'expected_product':self.config['product_record']}
-        self.save_button().click()
-        # 等待页面明确的成功反馈；没反馈视为结果未知，禁止自动补点。
-        expect(self.page.get_by_text('商品发布成功' if self.commit_mode=='submit_review' else '保存成功',exact=True)).to_be_visible(timeout=30000)
+        ui.invalidate_persisted_product(self.page)
+        try:
+            self.save_button().click()
+            # 等待页面明确的成功反馈；没反馈视为结果未知，禁止自动补点。
+            expect(self.page.get_by_text('商品发布成功' if self.commit_mode=='submit_review' else '保存成功',exact=True)).to_be_visible(timeout=30000)
+        finally:
+            ui.invalidate_persisted_product(self.page)
 
     def reopen(self):
-        self.page.goto(self.url)
-        self.check_identity()
+        ui.invalidate_persisted_product(self.page)
+        with operation('read','reopen_saved_product',recovery=True):
+            self.page.goto(self.url)
+            self.check_identity()
+            self._fresh_readback=True;self._recovery_readback=True
 
 
 @contextmanager

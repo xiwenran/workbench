@@ -1,13 +1,14 @@
 """按素材唯一名选择图片、批量填共用值；仅创建／修改草稿，不提交商品。"""
 import argparse
+from copy import deepcopy
 from collections import Counter
-import errno
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
-import shutil
+import stat
 import time
 import urllib.parse
 import urllib.request
@@ -16,6 +17,8 @@ import uuid
 from playwright.sync_api import sync_playwright, expect
 from uploader import ROOT, bit_json, close_upload_drawers, field, log, prepare, price_text
 from product_state import atomic_json, ProductLock, assert_no_terminal
+from operation_control import operation
+from audit_log import record as audit_record
 
 BOXES = '[id^="anchor-cell-variantValue"][id$="-value"]'
 TITLE = '系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。'
@@ -73,7 +76,7 @@ def probe_materials(page, opener, items, cache, evidence):
             _select_material_batch(page,opener,[item],cache,evidence,resolve_only=True)
         except MaterialNotFound:
             close_upload_drawers(page)
-            if item['name'] in cache:
+            if item['name'] in cache or material_candidate(item, cache, allow_unresolved=True):
                 raise RuntimeError('已上传素材尚未唯一查到，保留断点，禁止重复上传：' + item['name'])
             cache.pop(item['name'],None)
 
@@ -97,7 +100,9 @@ def observe_product_reads(page, config):
                 and parsed.path.endswith('/product/publish_render') and request.method in ('GET', 'POST')):
             # 不把会话凭据、请求头或请求体写入任何回执或磁盘。
             payload = response.json()
-            parsed_product(payload, product_id)
+            product = parsed_product(payload, product_id)
+            invalidate_persisted_product(page)
+            page._product_observed_seller = product['seller_id']
             page._product_read_request = request
     page.on('response', observed)
 
@@ -125,9 +130,19 @@ def parsed_product(payload, product_id):
     return {'main': main, 'seller_id': item['sellerId']}
 
 
-def read_persisted_product(page, config):
+def invalidate_persisted_product(page, reason='fresh-required'):
+    cached = getattr(page, '_product_persisted_cache', None)
+    if cached:
+        audit_record('product_read_cache_invalidated', reason_code=reason, cache_hit=False,
+                     cache_age_seconds=round(max(0, time.monotonic() - cached['at']), 3),
+                     product_id=cached['key'][2], seller_id=cached['key'][3])
+    page._product_persisted_cache = None
+
+
+def read_persisted_product(page, config, fresh=False, recovery=False):
     """重放已观察的官方只读请求，保持当前编辑表单与导航位置。"""
     if not guarded_editor(page.url, config):
+        invalidate_persisted_product(page, 'identity-changed')
         raise RuntimeError('只读回验页面不是指定商品')
     request = getattr(page, '_product_read_request', None)
     if request is None:
@@ -136,14 +151,33 @@ def read_persisted_product(page, config):
     if (parsed.scheme != 'https' or parsed.hostname != 'ark.xiaohongshu.com'
             or not parsed.path.endswith('/product/publish_render') or request.method not in ('GET', 'POST')):
         raise RuntimeError('商品只读请求身份异常')
-    response = page.context.request.fetch(request, timeout=30000, max_redirects=0)
-    try:
-        if not response.ok:
-            raise RuntimeError('官方商品只读请求失败，保留当前表单')
-        return parsed_product(response.json(), config.get('product_id') or
-                              config.get('submitted_product_id') or config.get('draft_id'))
-    finally:
-        response.dispose()
+    product_id = config.get('product_id') or config.get('submitted_product_id') or config.get('draft_id')
+    seller = config.get('seller_id') or getattr(page, '_product_observed_seller', None)
+    key = (config['shop_name'], config['window_id'], product_id, seller)
+    cached = getattr(page, '_product_persisted_cache', None)
+    age = round(max(0, time.monotonic() - cached['at']), 3) if cached else None
+    if not fresh and cached and cached['key'] == key and time.monotonic() - cached['at'] < 60:
+        audit_record('product_read_cache', cache_hit=True, cache_age_seconds=age,
+                     product_id=product_id, seller_id=seller, reason_code='cache-valid')
+        return deepcopy(cached['value'])
+    reason = 'fresh-required' if fresh else 'not-cached' if not cached else 'identity-changed' if cached['key'] != key else 'expired'
+    audit_record('product_read_cache', cache_hit=False, cache_age_seconds=age,
+                 product_id=product_id, seller_id=seller, reason_code=reason)
+    invalidate_persisted_product(page, reason)
+    with operation('read', 'read_persisted_product', recovery=recovery):
+        response = page.context.request.fetch(request, timeout=30000, max_redirects=0)
+        try:
+            if not response.ok:
+                raise RuntimeError('官方商品只读请求失败，保留当前表单')
+            result = parsed_product(response.json(), product_id)
+            if config.get('seller_id') and result['seller_id'] != config['seller_id']:
+                raise RuntimeError('官方商品卖家身份与当前店铺不符')
+            page._product_observed_seller = result['seller_id']
+            page._product_persisted_cache = {'key': (config['shop_name'], config['window_id'], product_id, result['seller_id']),
+                                             'at': time.monotonic(), 'value': deepcopy(result)}
+            return result
+        finally:
+            response.dispose()
 
 
 def manifest(data, product_id):
@@ -294,24 +328,88 @@ def upload_materials(browser, config, items, cache, evidence):
                 if cached.get('sha256') != item['sha256']:
                     raise RuntimeError('素材断点SHA冲突')
                 cache[item['name']] = cached
+    for item in items:
+        candidate = material_candidate(item, cache, allow_unresolved=True)
+        if candidate and item['name'] not in cache:
+            raise RuntimeError('同内容素材已有历史关联，先按原平台名称实时回验，禁止重复上传')
     missing = [i for i in items if i['name'] not in cache]
     unresolved = [i for i in items if i['name'] in cache and not cache[i['name']].get('image_id')]
     if unresolved:
         raise RuntimeError('已有上传断点尚未解析资源ID，先在原编辑页只读查询，禁止再次上传')
     if not missing:
         return
+    representatives, aliases, by_identity = [], {}, {}
+    for item in missing:
+        identity = material_file_identity(item)
+        if identity in by_identity:
+            aliases[item['name']] = by_identity[identity]
+        else:
+            by_identity[identity] = item['name']
+            representatives.append(item)
     from browser_pages import managed_page
     with managed_page(browser.contexts[0], 'product', evidence) as page:
-        page.goto('https://ark.xiaohongshu.com/app-system/pictureSpace')
-        _upload_missing(page, config, missing, cache, evidence)
+        with operation('read', 'open_picture_space'):
+            page.goto('https://ark.xiaohongshu.com/app-system/pictureSpace')
+        _upload_missing(page, config, representatives, cache, evidence)
     editors = [p for p in browser.contexts[0].pages if not p.is_closed() and guarded_editor(p.url, config)]
     if len(editors) != 1:
         raise RuntimeError('上传成功，但原编辑页不唯一；保留断点先只读核对')
-    for item in missing:
+    for item in representatives:
         editor = editors[0]
         _select_material_batch(editor, image_field(editor, item['kind'] if item['kind'] != 'sku' else 'main')
                                .locator('.upload-anchor:visible').last, [item], cache, evidence, resolve_only=True)
         persist_material_cache(config, cache)
+    for item in missing:
+        if item['name'] in aliases:
+            cache[item['name']] = {**cache[aliases[item['name']]], 'key': item['key']}
+    persist_material_cache(config, cache)
+
+
+def transfer_fingerprint(file):
+    descriptor = os.open(file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+    with os.fdopen(descriptor, 'rb') as source:
+        before = os.fstat(source.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_mode & 0o222:
+            raise RuntimeError('上传传输副本不是独立只读文件')
+        data = source.read(50 * 1024 * 1024 + 1)
+        after = os.fstat(source.fileno())
+    if (len(data) != before.st_size or len(data) > 50 * 1024 * 1024 or
+            (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) !=
+            (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)):
+        raise RuntimeError('上传传输副本读取时变化')
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as image:
+        width, height = image.size
+    return {'sha256': hashlib.sha256(data).hexdigest(), 'width': width, 'height': height,
+            'bytes': len(data), 'dev': before.st_dev, 'ino': before.st_ino}
+
+
+def stage_material_file(item, staging):
+    name = item['name']
+    if Path(name).name != name:
+        raise RuntimeError('上传副本名称无效')
+    staging = Path(staging)
+    if staging.is_symlink():
+        raise RuntimeError('上传副本目录不能为链接')
+    staging.mkdir(exist_ok=True)
+    destination = staging / name
+    if not destination.exists() and not destination.is_symlink():
+        data = Path(item['path']).read_bytes()
+        if hashlib.sha256(data).hexdigest() != item['sha256']:
+            raise RuntimeError('素材文件SHA变化，未建立传输副本')
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as image:
+            dimensions = image.size
+        descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(descriptor, 'wb') as output:
+            output.write(data); output.flush(); os.fsync(output.fileno())
+        destination.chmod(0o400)
+    else:
+        dimensions = None
+    fingerprint = transfer_fingerprint(destination)
+    if fingerprint['sha256'] != item['sha256'] or dimensions and dimensions != (fingerprint['width'], fingerprint['height']):
+        raise RuntimeError('上传传输副本SHA或尺寸不符')
+    return str(destination), fingerprint
 
 
 def _upload_missing(page, config, missing, cache, evidence):
@@ -323,41 +421,44 @@ def _upload_missing(page, config, missing, cache, evidence):
     if not upload.count():
         page.get_by_role('button', name='上传本地图片', exact=True).click()
     expect(upload).to_be_visible()
-    staging = evidence / 'upload-files'; staging.mkdir(exist_ok=True)
+    staging = evidence / 'upload-files'
     files = []
+    transfers = {}
     for item in missing:
-        path = staging / item['name']
-        if not path.exists():
-            try:
-                os.link(item['path'], path)
-            except OSError as error:
-                if error.errno not in (errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP):
-                    raise
-                shutil.copyfile(item['path'], path)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
-            raise RuntimeError('待上传素材内容与清单不一致')
-        files.append(str(path))
+        file, fingerprint = stage_material_file(item, staging)
+        files.append(file); transfers[file] = fingerprint
     automatic_close = upload.locator('input[type=checkbox]')
     if automatic_close.count() == 1:
         automatic_close.uncheck()
     completed = 0
     by_name = {i['name']: i for i in missing}
     for batch in file_batches(files):
-        for path in batch:
-            item = by_name[Path(path).name]
-            cache[item['name']] = {'sha256': item['sha256'], 'key': item['key'], 'upload_state': 'started'}
-        write_json(evidence / 'material-cache.json', cache)
-        persist_material_cache(config, cache)
-        page._product_progress = {'step': 'upload', 'submit_clicked': False,
-                                  'materials': {i['name']: cache[i['name']] for i in missing if i['name'] in cache}}
-        upload.locator('input[type=file]').set_input_files(batch)
-        completed += len(batch)
-        expect(upload.get_by_text(re.compile(rf'本次共成功上传\s*{completed}\s*个文件'))).to_be_visible(timeout=1800000)
-        for path in batch:
-            item = by_name[Path(path).name]
-            cache[item['name']].update(upload_state='uploaded')
-        write_json(evidence / 'material-cache.json', cache)
-        persist_material_cache(config, cache)
+        with operation('upload', 'upload_material_batch', count=len(batch)):
+            batch_id = uuid.uuid4().hex
+            for path in batch:
+                item = by_name[Path(path).name]
+                current = transfer_fingerprint(path)
+                if current != transfers[path]:
+                    raise RuntimeError('上传前传输副本身份变化')
+                cache[item['name']] = {'sha256': item['sha256'], 'key': item['key'], 'upload_state': 'started',
+                                       'seller_id': cache['_seller_id'], 'width': current['width'], 'height': current['height'],
+                                       'platform_name': item['name']}
+            write_json(evidence / 'material-cache.json', cache)
+            persist_material_cache(config, cache)
+            page._product_progress = {'step': 'upload', 'submit_clicked': False,
+                                      'materials': {i['name']: cache[i['name']] for i in missing if i['name'] in cache}}
+            upload.locator('input[type=file]').set_input_files(batch)
+            completed += len(batch)
+            expect(upload.get_by_text(re.compile(rf'本次共成功上传\s*{completed}\s*个文件'))).to_be_visible(timeout=1800000)
+            for path in batch:
+                item = by_name[Path(path).name]
+                if transfer_fingerprint(path) != transfers[path]:
+                    raise RuntimeError('上传完成时传输副本身份变化，结果待核验')
+                cache[item['name']].update(upload_state='uploaded', upload_receipt={
+                    'schema_version': 1, 'result': 'completed', 'batch_id': batch_id,
+                    'seller_id': cache['_seller_id'], 'platform_name': item['name'], 'transfer': transfers[path]})
+            write_json(evidence / 'material-cache.json', cache)
+            persist_material_cache(config, cache)
         log('material_upload_batch_verified', uploaded=completed, total=len(files))
     for item in missing:
         row = upload.locator('tbody tr').filter(has=page.get_by_text(item['name'], exact=True))
@@ -379,7 +480,7 @@ def select_materials(page, opener, items, cache, evidence):
     return chosen
 
 
-def verified_material(payload, item, cache, resource=None):
+def verified_material(payload, item, cache, resource=None, platform_name=None):
     rows = payload.get('data', {}).get('directoryManageables', [])
     if payload.get('success') is not True or payload.get('data', {}).get('total') != 1 or len(rows) != 1:
         raise RuntimeError('素材查询不是唯一一张：' + item['name'])
@@ -388,7 +489,7 @@ def verified_material(payload, item, cache, resource=None):
     if not seller or row.get('sellerId') != seller:
         raise RuntimeError('素材seller归属未核实或不匹配')
     name = row.get('name', '') + meta.get('extension', '')
-    if not platform_name_pattern(item['name']).fullmatch(name):
+    if not platform_name_pattern(platform_name or item['name']).fullmatch(name):
         raise RuntimeError('素材名称与SHA映射不符')
     from PIL import Image
     with Image.open(item['path']) as image:
@@ -398,28 +499,149 @@ def verified_material(payload, item, cache, resource=None):
     if hashlib.sha256(Path(item['path']).read_bytes()).hexdigest() != item['sha256']:
         raise RuntimeError('素材文件SHA变化')
     actual = image_id(meta.get('link', ''))
+    if resource is not None and actual != resource:
+        raise RuntimeError('素材卡片与目录资源ID不一致')
+    prior_proof = material_candidate(item, cache, allow_unresolved=True)
+    if prior_proof and prior_proof.get('image_id') not in (None, actual):
+        raise RuntimeError('已核实素材的资源ID变化')
+    proof = {}
+    if (prior_proof and prior_proof.get('upload_state') in ('uploaded', 'resolved') and
+            trusted_upload_receipt(prior_proof, item['sha256'], dimensions, seller, platform_name or item['name'])):
+        proof['upload_receipt'] = deepcopy(prior_proof['upload_receipt'])
+    elif prior_proof and trusted_resource_evidence(prior_proof, item['sha256'], dimensions, seller, actual):
+        proof['resource_bytes_verified'] = deepcopy(prior_proof['resource_bytes_verified'])
+    else:
+        observed = fetch_resource_fingerprint(meta.get('link', ''))
+        if observed['sha256'] != item['sha256'] or (observed['width'], observed['height']) != dimensions:
+            raise RuntimeError('已有平台素材原字节SHA或尺寸不符，保留停止，不自动重传')
+        proof['resource_bytes_verified'] = {'schema_version': 1, 'source': 'resource-bytes-verified',
+            'seller_id': seller, 'image_id': actual, **observed}
+        audit_record('material_resource_bytes_verified', image_id=actual, seller_id=seller, sha256=observed['sha256'],
+                     width=observed['width'], height=observed['height'], bytes=observed['bytes'], reason_code='resource-bytes-verified')
     prior = cache.get(item['name'], {})
     if prior.get('sha256') not in (None, item['sha256']) or prior.get('image_id') not in (None, actual):
         raise RuntimeError('素材缓存指纹或资源ID冲突')
-    if resource is not None and actual != resource:
-        raise RuntimeError('素材卡片与目录资源ID不一致')
     return {'sha256': item['sha256'], 'key': item['key'], 'image_id': actual,
             'seller_id': seller, 'width': dimensions[0], 'height': dimensions[1],
-            'platform_name': name, 'upload_state': 'resolved'}
+            'platform_name': name, 'upload_state': 'resolved', **proof}
+
+
+def fetch_resource_fingerprint(url):
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        host = (parsed.hostname or '').lower()
+        valid = (parsed.scheme == 'https' and parsed.username is None and parsed.password is None and parsed.port in (None, 443)
+                 and re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:xhscdn|xiaohongshu)\.com', host)
+                 and parsed.path.startswith('/arkgoods/') and not any(part in ('.', '..') for part in urllib.parse.unquote(parsed.path).split('/')))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError('平台素材原字节地址未通过官方HTTPS边界，保留待核验')
+    # Query/fragment may contain access-bearing values; anonymous reads never transmit them.
+    target = urllib.parse.urlunsplit(('https', host, parsed.path, '', ''))
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with operation('read', 'verify_material_resource_bytes'):
+            with opener.open(urllib.request.Request(target, method='GET'), timeout=30) as response:
+                if response.status != 200 or response.geturl() != target:
+                    raise RuntimeError('素材匿名读取未取得原地址成功响应')
+                length = response.headers.get('Content-Length')
+                if length is not None and (not str(length).isdigit() or int(length) > 50 * 1024 * 1024):
+                    raise RuntimeError('素材原字节大小无效')
+                content = bytearray()
+                while True:
+                    part = response.read(min(64 * 1024, 50 * 1024 * 1024 + 1 - len(content)))
+                    if not part:
+                        break
+                    content.extend(part)
+                    if len(content) > 50 * 1024 * 1024:
+                        raise RuntimeError('素材原字节超过限制')
+                if not content or length is not None and len(content) != int(length):
+                    raise RuntimeError('素材原字节响应不完整')
+                from PIL import Image
+                with Image.open(io.BytesIO(content)) as image:
+                    width, height = image.size
+                return {'sha256': hashlib.sha256(content).hexdigest(), 'width': width, 'height': height, 'bytes': len(content)}
+    except Exception:
+        raise RuntimeError('无法匿名核对平台素材原字节，保留待核验，不自动重传') from None
+
+
+def trusted_resource_evidence(entry, digest, dimensions, seller, resource):
+    proof = entry.get('resource_bytes_verified')
+    return (isinstance(proof, dict) and proof.get('schema_version') == 1
+            and proof.get('source') == 'resource-bytes-verified' and proof.get('seller_id') == seller
+            and proof.get('image_id') == resource and proof.get('sha256') == digest
+            and (proof.get('width'), proof.get('height')) == dimensions
+            and type(proof.get('bytes')) is int and 0 < proof['bytes'] <= 50 * 1024 * 1024)
+
+
+def trusted_upload_receipt(entry, digest, dimensions, seller, platform_name):
+    receipt = entry.get('upload_receipt')
+    if not isinstance(receipt, dict):
+        return False
+    transfer = receipt.get('transfer')
+    return (receipt.get('schema_version') == 1 and receipt.get('result') == 'completed'
+            and isinstance(receipt.get('batch_id'), str) and re.fullmatch(r'[a-f0-9]{32}', receipt['batch_id']) is not None
+            and receipt.get('seller_id') == seller and isinstance(receipt.get('platform_name'), str)
+            and platform_name_pattern(receipt['platform_name']).fullmatch(platform_name) is not None
+            and isinstance(transfer, dict) and transfer.get('sha256') == digest
+            and (transfer.get('width'), transfer.get('height')) == dimensions
+            and all(type(transfer.get(key)) is int and transfer[key] >= (1 if key == 'bytes' else 0) for key in ('bytes', 'dev', 'ino')))
+
+
+def material_file_identity(item):
+    from PIL import Image
+    digest = hashlib.sha256(Path(item['path']).read_bytes()).hexdigest()
+    if digest != item['sha256']:
+        raise RuntimeError('素材文件SHA变化')
+    with Image.open(item['path']) as image:
+        width, height = image.size
+    return digest, width, height
+
+
+def material_candidate(item, cache, allow_unresolved=False):
+    digest, width, height = material_file_identity(item)
+    direct = cache.get(item['name'])
+    if direct is not None and (not isinstance(direct, dict) or direct.get('sha256') != digest):
+        raise RuntimeError('同名素材缓存SHA冲突')
+    matches = [(name, entry) for name, entry in cache.items()
+               if not name.startswith('_') and isinstance(entry, dict) and entry.get('sha256') == digest]
+    if not matches:
+        return None
+    resources = set()
+    for name, entry in matches:
+        if entry.get('seller_id') not in (None, cache.get('_seller_id')):
+            raise RuntimeError('同内容素材卖家身份冲突')
+        if entry.get('width') not in (None, width) or entry.get('height') not in (None, height):
+            raise RuntimeError('同内容素材尺寸冲突')
+        if entry.get('image_id'):
+            if (not cache.get('_seller_id') or entry.get('seller_id') != cache['_seller_id']
+                    or (entry.get('width'), entry.get('height')) != (width, height)
+                    or image_id(entry['image_id']) != entry['image_id']):
+                raise RuntimeError('已有素材资源身份未确认')
+            resources.add(entry['image_id'])
+    if len(resources) > 1:
+        raise RuntimeError('同内容素材存在冲突资源ID，禁止自动选择或重传')
+    unresolved = [(name, entry) for name, entry in matches if entry.get('upload_state') != 'resolved' or not entry.get('image_id')]
+    if unresolved and not allow_unresolved:
+        raise RuntimeError('同内容素材上传断点尚未解析，禁止当作缺失重新上传')
+    # Unfinished uploads must first be resolved under their actual historical platform name.
+    name, entry = sorted(unresolved or matches, key=lambda pair: pair[0])[0]
+    return {**entry, 'key': item['key'], 'platform_name': entry.get('platform_name') or name,
+            '_expected_resource': next(iter(resources)) if resources else None}
 
 
 def cached_material(item, cache):
-    entry = cache.get(item['name'], {})
-    if (entry.get('image_id') and entry.get('seller_id') == cache.get('_seller_id')
-            and entry.get('seller_id') and entry.get('sha256') == item['sha256']
-            and entry.get('width') and entry.get('height')):
-        from PIL import Image
-        with Image.open(item['path']) as image:
-            if image.size != (entry['width'], entry['height']):
-                raise RuntimeError('缓存素材尺寸变化')
-        if hashlib.sha256(Path(item['path']).read_bytes()).hexdigest() != item['sha256']:
-            raise RuntimeError('缓存素材SHA变化')
-        return entry
+    candidate = material_candidate(item, cache)
+    if not candidate:
+        return None
+    dimensions = (candidate.get('width'), candidate.get('height'))
+    if (trusted_upload_receipt(candidate, item['sha256'], dimensions, cache.get('_seller_id'), candidate['platform_name'])
+            or trusted_resource_evidence(candidate, item['sha256'], dimensions, cache.get('_seller_id'), candidate.get('image_id'))):
+        return candidate
     return None
 
 
@@ -428,10 +650,11 @@ def _select_material_batch(page, opener, items, cache, evidence, resolve_only=Fa
                               'submit_clicked': False, 'materials': {
                                   i.get('name') or i.get('image_id'): cache.get(i.get('name'), {}) for i in items}}
     close_upload_drawers(page)
-    opener.click()
-    drawer = page.locator('.material-space-drawer:visible')
-    expect(drawer).to_be_visible()
-    expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
+    with operation('read', 'open_material_library'):
+        opener.click()
+        drawer = page.locator('.material-space-drawer:visible')
+        expect(drawer).to_be_visible()
+        expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
     banner = drawer.locator('.selected-banner')
     if not resolve_only:
         expect(banner).to_contain_text(re.compile(rf'已选择\s*{initial_count}(?!\d)'))
@@ -450,40 +673,31 @@ def _select_material_batch(page, opener, items, cache, evidence, resolve_only=Fa
                 expect(banner).to_contain_text(re.compile(rf'已选择\s*{initial_count + n}(?!\d)'))
             chosen[item['key']] = item['image_id']
             continue
-        cached = cached_material(item, cache)
-        if resolve_only and cached:
-            chosen[item['key']] = cached['image_id']
-            continue
-        if cached:
-            candidate = drawer.locator('.material-image-card').filter(has=page.locator(
-                'img[src$="' + cached['image_id'] + '"],img[data-src$="' + cached['image_id'] + '"]'))
-            if candidate.count() == 1:
-                if cached['image_id'] in chosen.values():
-                    raise RuntimeError('不同素材返回同一图片资源，停止分配')
-                candidate.click()
-                expect(banner).to_contain_text(re.compile(rf'已选择\s*{initial_count + n}(?!\d)'))
-                chosen[item['key']] = cached['image_id']
-                continue
+        cached = material_candidate(item, cache, allow_unresolved=True)
+        platform_name = cached['platform_name'] if cached else item['name']
         # 平台检索字段存储不带扩展名的名称；带 .png 搜索会返回零条。
-        keyword = Path(item['name']).stem
+        keyword = Path(platform_name).stem
         drawer.get_by_placeholder('输入关键词', exact=True).fill(keyword)
         def is_search(response):
             if not urllib.parse.urlsplit(response.url).path.endswith('/search_directory_manageable'):
                 return False
             request = json.loads(response.request.post_data or '{}')
             return request.get('filter', {}).get('keyword') == keyword
-        with page.expect_response(is_search, timeout=20000) as response:
-            drawer.get_by_role('button', name='搜索', exact=True).click()
-        payload = response.value.json()
+        with operation('read', 'search_material'):
+            with page.expect_response(is_search, timeout=20000) as response:
+                drawer.get_by_role('button', name='搜索', exact=True).click()
+            payload = response.value.json()
         if payload.get('success') and payload.get('data', {}).get('total') == 0:
             raise MaterialNotFound('平台素材已不存在：' + item['name'])
         if not payload.get('success') or payload.get('data', {}).get('total') != 1:
             raise RuntimeError('素材搜索结果不是唯一一张：' + item['name'])
         expect(drawer.locator('.d-v-loading:visible')).to_have_count(0)
-        card = drawer.locator('.material-image-card').filter(has=page.get_by_text(platform_name_pattern(item['name'])))
+        card = drawer.locator('.material-image-card').filter(has=page.get_by_text(platform_name_pattern(platform_name)))
         expect(card).to_have_count(1)
         url = card.locator('img').get_attribute('data-src') or card.locator('img').get_attribute('src')
         resource = image_id(url)
+        if cached and (cached.get('image_id') or cached.get('_expected_resource')) not in (None, resource):
+            raise RuntimeError('历史平台素材资源ID已变化，禁止改用另一资源或重传')
         if item['name'] in cache and cache[item['name']].get('sha256') != item['sha256']:
             raise RuntimeError('同一素材唯一名与缓存字节指纹冲突')
         if resource in chosen.values():
@@ -492,7 +706,15 @@ def _select_material_batch(page, opener, items, cache, evidence, resolve_only=Fa
             card.click()
             expect(banner).to_contain_text(re.compile(rf'已选择\s*{initial_count + n}(?!\d)'))
         chosen[item['key']] = resource
-        cache[item['name']] = verified_material(payload, item, cache, resource)
+        resolved = verified_material(payload, item, cache, resource, platform_name=platform_name)
+        for alias, entry in list(cache.items()):
+            if isinstance(entry, dict) and entry.get('sha256') == item['sha256'] and entry.get('platform_name', alias) == platform_name:
+                cache[alias] = {**resolved, 'key': entry.get('key')}
+        cache[item['name']] = resolved
+        audit_record('material_reuse_verified', count=1, cache_hit=bool(cached), image_id=resolved['image_id'],
+                     sha256=resolved['sha256'], width=resolved['width'], height=resolved['height'],
+                     seller_id=resolved['seller_id'], reference_sha256=hashlib.sha256(platform_name.encode()).hexdigest(),
+                     reason_code='content-alias' if cached and platform_name != item['name'] else 'exact-name' if cached else 'platform-search')
         if n % 10 == 0 or n == len(items):
             log('materials_selected_by_name', done=n, total=len(items))
     write_json(evidence / 'material-cache.json', cache)
@@ -546,8 +768,8 @@ def sync_main_images(page, container, targets, cache, evidence):
 def spec_bindings(items, chosen, boxes):
     result = {}
     for item in items:
-        matches = [b for b in boxes if b['images'] == [chosen[item['key']]]]
-        if len(matches) != 1 or matches[0]['name']:
+        matches = [b for b in boxes if b['images'] == [chosen[item['key']]] and not b['name']]
+        if len(matches) != 1:
             raise RuntimeError('规格图未唯一对应到新建空白规格：' + item['key'])
         result[item['key']] = matches[0]['id']
     return result
@@ -564,13 +786,36 @@ def assign_missing_specs(page, data, items, cache, evidence):
         return
     missing_ids = {s['record_id'] for s in missing}
     batch = [i for i in items if i['kind'] == 'sku' and i['owner'] in missing_ids]
+    # One resource can create only one blank SKU per picker confirmation.
+    # Finish naming each group before opening the same card for another SKU.
+    for group in distinct_resource_batches(batch, cache):
+        _assign_spec_group(page, data, group, cache, evidence)
+    log('spec_images_assigned_by_id', count=len(batch))
+
+
+def distinct_resource_batches(items, cache):
+    groups = []
+    for item in items:
+        resource = cached_material(item, cache)
+        if not resource or not resource.get('image_id'):
+            raise RuntimeError('规格素材尚未实时解析，禁止重复点击未确认卡片')
+        image = resource['image_id']
+        for group, images in groups:
+            if len(group) < 50 and image not in images:
+                group.append(item); images.add(image); break
+        else:
+            groups.append(([item], {image}))
+    return [group for group, _ in groups]
+
+
+def _assign_spec_group(page, data, batch, cache, evidence):
     chosen = select_materials(page, page.get_by_text('批量上传规格图', exact=True), batch, cache, evidence)
     # 用真实资源 ID 找到新建空白规格，再填名称；不使用位置或上传完成顺序。
     snapshot = page.locator(BOXES).evaluate_all('''es=>es.map(e=>({id:e.id,
         name:e.querySelector('input')?.value,
         images:[...e.querySelectorAll('.upload-image img')].map(i=>new URL(i.getAttribute('data-src')||i.src).pathname)}))''')
     bindings = spec_bindings(batch, chosen, snapshot)
-    expected = {s['record_id']: s['name'] for s in missing}
+    expected = {s['record_id']: s['name'] for s in data['skus']}
     for item in batch:
         box = page.locator('[id=' + json.dumps(bindings[item['key']], ensure_ascii=False) + ']')
         target = box.get_by_placeholder('请输入规格值', exact=True)
@@ -579,7 +824,6 @@ def assign_missing_specs(page, data, items, cache, evidence):
         target.fill(expected[item['owner']])
         target.blur()
         sku_row(page, expected[item['owner']])
-    log('spec_images_assigned_by_id', count=len(batch))
 
 
 def sync_images(page, container, items, cache, evidence):
@@ -774,6 +1018,17 @@ def verify(page, data, items, cache):
 
 
 def save_draft(page, config, config_path, data, items, cache, evidence, report):
+    with operation('write', 'save_product_draft', count=1):
+        report.update(save_attempted=True)
+        invalidate_persisted_product(page)
+        try:
+            started = _save_draft(page, config, config_path, data, items, cache, evidence, report)
+        finally:
+            invalidate_persisted_product(page)
+        reopen_saved_draft(page, config, data, items, cache, evidence, report, started)
+
+
+def _save_draft(page, config, config_path, data, items, cache, evidence, report):
     ledger_path = draft_ledger(config)
     identity = {'product_record': config['product_record'], 'window_id': config['window_id']}
     write_json(ledger_path, {**identity, 'status': 'save_attempted', 'editor_url': page.url,
@@ -806,11 +1061,17 @@ def save_draft(page, config, config_path, data, items, cache, evidence, report):
     write_json(ledger_path, {**identity, 'status': 'saved_needs_readback', 'draft_id': draft_id,
                              'run_id': report['run_id']})
     report.update(draft_id=draft_id, save_seconds=round(time.monotonic() - started, 2))
-    reopen_saved_draft(page, config, data, items, cache, evidence, report, started)
+    return started
 
 
 def reopen_saved_draft(page, config, data, items, cache, evidence, report, started=None):
+    with operation('read', 'verify_saved_draft', recovery=True):
+        return _reopen_saved_draft(page, config, data, items, cache, evidence, report, started)
+
+
+def _reopen_saved_draft(page, config, data, items, cache, evidence, report, started=None):
     started = started if started is not None else time.monotonic()
+    invalidate_persisted_product(page)
     draft_id = config['draft_id']
     identity = {'product_record': config['product_record'], 'window_id': config['window_id']}
     # 重新从后台打开草稿，回验服务端保存结果。
@@ -820,6 +1081,10 @@ def reopen_saved_draft(page, config, data, items, cache, evidence, report, start
     payload = rendered.value.json()
     if not payload.get('success'):
         raise RuntimeError('后台草稿读取失败')
+    page._product_read_request = rendered.value.request
+    persisted = read_persisted_product(page, config, fresh=True, recovery=True)
+    if cache.get('_seller_id') and persisted['seller_id'] != cache['_seller_id']:
+        raise RuntimeError('保存后平台卖家身份变化')
     render_data = json.loads(payload['data']) if isinstance(payload['data'], str) else payload['data']
     if data.get('settings', {}).get('seven_day_returns') is False:
         stored = render_data['product']['productDetail']['item']['freeReturn']
@@ -931,7 +1196,6 @@ def _legacy_main():
             report['editor_url'] = page.url
             write_json(report_path, report)
             if args.save_draft:
-                report.update(save_attempted=True)
                 write_json(report_path, report)
                 save_draft(page, config, config_path, data, items, cache, evidence, report)
             report['elapsed_seconds'] = round(time.monotonic() - started, 2)
@@ -939,10 +1203,11 @@ def _legacy_main():
             write_json(evidence / 'latest.json', report)
             log('optimized_finished', report=str(report_path), fill_seconds=report['fill_seconds'], submitted=False)
         except Exception as error:
-            report['error'] = str(error)
+            report['error'] = 'product-step-result-unknown'
+            report['error_class'] = type(error).__name__ if type(error).__name__ in ('RuntimeError', 'ValueError', 'TimeoutError', 'ControlStop') else 'OperationError'
             write_json(report_path, report)
             from browser_pages import capture_failure
-            capture_failure(page, evidence, error)
+            capture_failure(page, evidence, RuntimeError('商品步骤未完成，请核对断点'))
             raise
 
 

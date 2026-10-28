@@ -2,8 +2,12 @@
 import re
 import time
 import math
+from copy import deepcopy
+from hashlib import sha256
 from datetime import datetime
 from urllib.parse import urlsplit
+from audit_log import record
+from operation_control import operation
 
 DEFAULT_NOTE_TEMPLATE = '提取码：{extraction_code}。打开商品提供的百度网盘链接，输入提取码即可获取资料。'
 
@@ -12,7 +16,9 @@ def prepare_deliveries(config, rows, read_set):
     """一次分页批量读取本轮分享，解析过程仅消费冻结缓存。"""
     if not rows: return {}
     table = config.get('share_table') or config.get('share_table_id')
-    if not table: raise ValueError('配置缺少 share_table')
+    if not table:
+        record('delivery_registry_rejected', stage='configuration', reason='share_table_missing')
+        raise ValueError('配置缺少 share_table')
     ids = []
     for rid, sku in rows.items():
         try:
@@ -20,12 +26,17 @@ def prepare_deliveries(config, rows, read_set):
             if len(refs) != 1: raise ValueError('需要唯一发货分享记录')
             ids.extend(refs)
         except ValueError as error:
+            _share_log('delivery_share_rejected', rid, None, None, None,
+                       stage='share_reference', reason='validation_failed')
             raise ValueError('SKU ' + rid + '：' + str(error)) from error
-    cached = read_set(config, table, list(dict.fromkeys(ids)))
+    unique_ids = list(dict.fromkeys(ids))
+    record('delivery_registry_read_started', count=len(unique_ids), stage='batch_read')
+    with operation('read', 'share_registry_read', count=len(unique_ids)):
+        cached = deepcopy(read_set(config, table, unique_ids))
+    record('delivery_registry_frozen', count=len(unique_ids), reason='same_run_only')
     frozen_config = dict(config)
     if 'delivery_note_template' not in frozen_config:
         frozen_config['delivery_note_template'] = DEFAULT_NOTE_TEMPLATE
-        frozen_config['delivery_note_confirmed'] = True
     return resolve_deliveries(frozen_config, rows, lambda cfg, selected_table, rid: cached[rid])
 
 
@@ -41,8 +52,9 @@ def linked_ids(value):
 def resolve_deliveries(config, rows, fetch):
     """fetch 使用现有 record(config, table, id)，仅读取本轮 SKU 关联记录。"""
     from uploader import delivery_share
-    result = {}; urls = {}
+    result = {}; urls = {}; records = {}
     for rid, sku in rows.items():
+        stage = 'configuration'; share_id = None; share = None; url = None
         try:
             table = config.get('share_table') or config.get('share_table_id')
             if not table:
@@ -50,26 +62,36 @@ def resolve_deliveries(config, rows, fetch):
             if (config.get('share_table') and config.get('share_table_id')
                     and config['share_table'] != config['share_table_id']):
                 raise ValueError('分享表配置冲突')
+            stage = 'product_identity'
             if sku.get('商品记录ID') != config['product_record']:
                 raise ValueError('规格属于其他商品')
+            stage = 'share_reference'
             refs = linked_ids(sku.get('发货分享记录'))
             if len(refs) != 1:
                 raise ValueError('需要唯一发货分享记录')
-            share = fetch(config, table, refs[0])
+            share_id = refs[0]
+            hit = share_id in records
+            if not hit:
+                records[share_id] = deepcopy(fetch(config, table, share_id))
+            share = records[share_id]
+            stage = 'share_status'
             status = share.get('分享状态')
             if isinstance(status, list):
                 status = status[0] if len(status) == 1 else None
             if status != '有效':
                 raise ValueError('分享状态不是有效')
+            stage = 'share_owner'
             if linked_ids(share.get('关联商品')) != [config['product_record']]:
                 raise ValueError('分享记录商品归属冲突')
             if linked_ids(share.get('关联规格')) != [rid]:
                 raise ValueError('分享记录规格归属冲突')
+            stage = 'netdisk_identity'
             for field in ('网盘账号标识', '网盘对象ID', '网盘完整路径'):
                 expected = sku.get(field)
                 if (isinstance(expected, bool) or not isinstance(expected, (str, int))
                         or not str(expected).strip() or str(share.get(field)) != str(expected)):
                     raise ValueError('分享记录与规格的' + field + '缺失或冲突')
+            stage = 'expiry'
             period = share.get('有效天数')
             if isinstance(period, bool) or not isinstance(period, (int, float)) or not math.isfinite(period) or period < 0:
                 raise ValueError('分享有效天数缺失或无效')
@@ -85,16 +107,20 @@ def resolve_deliveries(config, rows, fetch):
                 if (isinstance(expiry, bool) or not isinstance(expiry, (int, float))
                         or not math.isfinite(expiry) or expiry <= time.time() * 1000):
                     raise ValueError('分享到期时间无效或已过期')
+            stage = 'private_access'
             code = share.get('提取码')
             if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9]{4}', code):
                 raise ValueError('分享登记缺少独立四位提取码')
+            stage = 'share_url'
             url = share.get('分享链接')
             parsed = delivery_share(url, code)
             # 登记必须是纯完整 URL，防止剪贴板说明被塞进发货链接字段。
             if not url or url != parsed['delivery_url'] or urlsplit(url).hostname != 'pan.baidu.com':
                 raise ValueError('分享登记必须提供百度网盘完整纯URL')
+            stage = 'unique_sku_link'
             if url in urls:
                 raise ValueError('与规格 ' + urls[url] + ' 重复使用同一发货链接')
+            stage = 'confirmed_note'
             if config.get('delivery_note_confirmed') is not True:
                 raise ValueError('发货说明尚未由用户确认')
             template = config.get('delivery_note_template')
@@ -114,6 +140,22 @@ def resolve_deliveries(config, rows, fetch):
                 raise ValueError('发货说明提取码冲突')
             result[rid] = {'link': url, 'note': note}
             urls[url] = rid
+            _share_log('delivery_share_reused', rid, share_id, share, url,
+                       stage='verified', cache='same_run_record' if hit else 'registry_record',
+                       reason='identity_expiry_and_private_access_verified')
         except (ValueError, KeyError, TypeError, IndexError, RuntimeError) as exc:
+            _share_log('delivery_share_rejected', rid, share_id, share, url,
+                       stage=stage, reason='validation_failed')
             raise ValueError('SKU ' + rid + '：' + str(exc)) from exc
     return result
+
+
+def _share_log(event, sku_id, share_id, share, url, **fields):
+    # 只记录安全 ID 与链接摘要，完整路径、链接和提取码留在交付数据中。
+    for key, value in (('sku_id', sku_id), ('share_record_id', share_id),
+                       ('netdisk_object_id', share.get('网盘对象ID') if isinstance(share, dict) else None)):
+        if isinstance(value, (str, int)) and not isinstance(value, bool) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', str(value)):
+            fields[key] = str(value)
+    if isinstance(url, str):
+        fields['link_sha256'] = sha256(url.encode('utf-8')).hexdigest()
+    record(event, **fields)

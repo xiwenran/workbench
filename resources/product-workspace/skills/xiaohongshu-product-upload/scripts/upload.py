@@ -12,14 +12,17 @@ PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = PACKAGE / 'runtime'
 MODULES = ('uploader', 'optimized_uploader', 'product_updates', 'sku_updates', 'promotions',
            'promotion_browser', 'promotion_results', 'promotion_rules', 'product_state',
-           'browser_pages', 'sku_order', 'delivery_shares', 'local_assets', 'main_assets')
+           'browser_pages', 'sku_order', 'delivery_shares', 'local_assets', 'main_assets',
+           'audit_log', 'operation_control')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['doctor', 'create', 'update', 'sku', 'promotion', 'prepare-main-change'])
+    parser.add_argument('command', choices=['doctor', 'create', 'update', 'sku', 'promotion', 'prepare-main-change', 'control-status', 'acknowledge-stop'])
     parser.add_argument('--workdir', help='运行数据目录，不得位于Skill目录内')
     parser.add_argument('--config', help='本机配置，位于工作目录内；不含认证凭据')
+    parser.add_argument('--confirm', help='仅解除停机时绑定刚核对的控制状态摘要')
+    parser.add_argument('--reason', help='仅解除停机时填写人工核对说明，不写分享链接或凭据')
     parser.add_argument('--sync-result', help='已获授权的上游成功同步结果；本命令不执行同步')
     parser.add_argument('--output', help='本地输出回执，须位于工作目录内')
     args, rest = parser.parse_known_args(argv)
@@ -31,14 +34,16 @@ def main(argv=None):
     if args.command == 'doctor':
         result = {'python_3_10_or_later':python_ok, 'runtime_missing':missing,
                   'playwright_installed':playwright_ok, 'pillow_installed':pillow_ok, 'lark_cli_on_path':lark_ok,
+                  'durable_control_supported':os.name == 'posix',
                   'real_connections_checked':False,
                   'connection_steps':['飞书授权及表权限', '比特本机API与指定店铺窗口', '千帆店铺登录', '百度网盘Skill的独立MCP授权']}
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if python_ok and not missing and playwright_ok and pillow_ok and lark_ok else 2
+        return 0 if python_ok and not missing and playwright_ok and pillow_ok and lark_ok and os.name == 'posix' else 2
     local_change = args.command == 'prepare-main-change'
+    control_command = args.command in ('control-status', 'acknowledge-stop')
     if not local_change and (args.sync_result or args.output):
         raise ValueError('--sync-result和--output仅用于prepare-main-change')
-    if missing or not python_ok or (not local_change and (not playwright_ok or not pillow_ok or not lark_ok)):
+    if missing or not python_ok or (not (local_change or control_command) and (not playwright_ok or not pillow_ok or not lark_ok)):
         raise ValueError('本机依赖不完整，先运行 doctor')
     if not args.workdir or not args.config: raise ValueError('需显式 --workdir 和 --config')
     work = Path(args.workdir).expanduser().resolve()
@@ -48,7 +53,7 @@ def main(argv=None):
     config_path = config_path.resolve()
     if not config_path.is_relative_to(work): raise ValueError('配置必须位于本次工作目录内')
     config = json.loads(config_path.read_text(encoding='utf-8'))
-    required = ('base_id','product_table','product_record') if local_change else (
+    required = ('shop_name','window_id','product_record') if control_command else ('base_id','product_table','product_record') if local_change else (
         'base_id','product_table','sku_table','product_record','shop_name','source_shop','window_id','bit_api')
     for key in required:
         value = config.get(key)
@@ -60,6 +65,16 @@ def main(argv=None):
     os.environ['PYTHONUTF8'] = '1'
     work.mkdir(parents=True, exist_ok=True)
     os.chdir(work); sys.path.insert(0, str(RUNTIME))
+    if control_command:
+        if rest: raise ValueError('控制命令包含不适用参数')
+        if args.command == 'control-status' and (args.confirm or args.reason):
+            raise ValueError('状态读取不接受解除停机参数')
+        from operation_control import control_status, acknowledge_stop
+        result = (control_status(work,config) if args.command == 'control-status'
+                  else acknowledge_stop(work,config,args.confirm,args.reason))
+        print(json.dumps(result,ensure_ascii=False));return result
+    if args.confirm or args.reason:
+        raise ValueError('confirm/reason仅用于解除停机')
     if local_change:
         if rest or not args.sync_result or not args.output:
             raise ValueError('prepare-main-change需明确--sync-result和--output，不执行外部操作')
@@ -92,18 +107,22 @@ def main(argv=None):
                 'remote_writes':0}
         print(json.dumps(result,ensure_ascii=False));return result
     call_args = ['--config',str(config_path),*rest]
-    if args.command == 'create':
-        import optimized_uploader
-        sys.argv = ['optimized_uploader.py', *rest, '--config',str(config_path)]
-        return optimized_uploader._legacy_main()
-    if args.command == 'update':
-        import product_updates
-        return product_updates.main(call_args)
-    if args.command == 'sku':
-        import sku_updates
-        return sku_updates.main(call_args)
-    import promotions
-    return promotions.main(call_args)
+    from operation_control import ProductRun
+    recovery = args.command == 'update' and any(value == '--resume' or value.startswith('--resume=') for value in rest)
+    allow_result_writeback = recovery and '--apply' in rest and '--writeback' in rest
+    with ProductRun(config,work,args.command,recovery=recovery,allow_result_writeback=allow_result_writeback):
+        if args.command == 'create':
+            import optimized_uploader
+            sys.argv = ['optimized_uploader.py', *rest, '--config',str(config_path)]
+            return optimized_uploader._legacy_main()
+        if args.command == 'update':
+            import product_updates
+            return product_updates.main(call_args)
+        if args.command == 'sku':
+            import sku_updates
+            return sku_updates.main(call_args)
+        import promotions
+        return promotions.main(call_args)
 
 
 if __name__ == '__main__':
@@ -111,5 +130,10 @@ if __name__ == '__main__':
         result = main()
         sys.exit(result if isinstance(result,int) else 0)
     except (ValueError, OSError, RuntimeError) as error:
-        print(json.dumps({'status':'blocked','error':str(error)}, ensure_ascii=False), file=sys.stderr)
+        # Raw exceptions can contain platform request URLs or pasted delivery values.
+        code = getattr(error, 'code', None)
+        if code not in ('previous-result-needs-review', 'cooldown', 'clock-changed', 'continuous-budget', 'recovery-is-readonly'):
+            code = 'validation-failed' if isinstance(error, ValueError) else 'io-failed' if isinstance(error, OSError) else 'operation-unconfirmed'
+        print(json.dumps({'status':'blocked','error_code':code,'error_type':type(error).__name__,
+                          'message':'商品步骤未完成，请根据本轮审计事件及原断点核对，不自动重试'}, ensure_ascii=False), file=sys.stderr)
         sys.exit(2)

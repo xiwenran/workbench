@@ -11,6 +11,9 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+from functools import wraps
+from audit_log import record as audit_record
+from operation_control import operation, ACTIVE as ACTIVE_CONTROL
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -18,7 +21,45 @@ ROOT = Path(os.environ.get('XHS_PRODUCT_WORKDIR') or Path(__file__).resolve().pa
 
 
 def log(event, **data):
-    print(json.dumps({"event": event, **data}, ensure_ascii=False), flush=True)
+    # 原有调用中的标题、规格名、价格及页面内容不进入任何新日志。
+    allowed = {}
+    for key, value in data.items():
+        if key in ('record_id', 'sku_id', 'share_record_id', 'netdisk_object_id'):
+            if isinstance(value, (str, int)) and not isinstance(value, bool) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', str(value)):
+                allowed[key] = str(value)
+        elif key in ('sha256', 'link_sha256'):
+            if isinstance(value, str) and re.fullmatch(r'[a-f0-9]{64}', value):
+                allowed[key] = value
+        elif key in ('count', 'size', 'attempt', 'duration_ms'):
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+                allowed[key] = value
+        elif key in ('cache', 'reason', 'stage'):
+            if isinstance(value, str) and re.fullmatch(r'[a-z][a-z0-9_]{0,63}', value):
+                allowed[key] = value
+    payload = audit_record(event, **allowed)
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def controlled(kind, name):
+    def decorate(function):
+        @wraps(function)
+        def call(*args, **kwargs):
+            if kind == 'local':
+                if ACTIVE_CONTROL.get() is None:
+                    raise RuntimeError('商品表单步骤必须通过 scripts/upload.py 统一入口执行')
+                started = time.monotonic()
+                log('local_step_started', stage=name)
+                try:
+                    result = function(*args, **kwargs)
+                except BaseException:
+                    log('local_step_failed', stage=name, reason='local_step_failed', duration_ms=round((time.monotonic() - started) * 1000))
+                    raise
+                log('local_step_complete', stage=name, duration_ms=round((time.monotonic() - started) * 1000))
+                return result
+            with operation(kind, name):
+                return function(*args, **kwargs)
+        return call
+    return decorate
 
 
 def share_url(value):
@@ -90,6 +131,33 @@ def attachment_path(folder, attachment):
 
 
 def lark(args, cwd=ROOT, binary=False):
+    if args[:2] in (['base', '+record-get'], ['base', '+record-list'], ['base', '+field-list']):
+        kind = 'read'
+    elif args[:2] == ['base', '+record-upsert']:
+        kind = 'write'
+        # 恢复救济只允许既有处理结果回写；其他字段仍走普通写入闸门。
+        if args.count('--json') == 1:
+            position = args.index('--json') + 1
+            try:
+                fields = json.loads(args[position])
+            except (IndexError, TypeError, ValueError):
+                fields = None
+            if isinstance(fields, dict) and set(fields) == {'处理结果'}:
+                kind = 'writeback'
+    elif len(args) >= 3 and args[0] == 'api' and args[1] in ('GET', 'POST', 'PATCH', 'PUT', 'DELETE'):
+        kind = 'read' if args[1] == 'GET' else 'write'
+    else:
+        raise ValueError('未登记的飞书操作类型，停止执行')
+    fields = {'action': args[1].lstrip('+').replace('-', '_') if args[0] == 'base' else 'api_' + args[1].lower()}
+    for flag, key in (('--table-id', 'table_id'), ('--record-id', 'record_id')):
+        matches = [args[index + 1] for index, value in enumerate(args[:-1]) if value == flag]
+        if len(matches) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', matches[0]):
+            fields[key] = matches[0]
+    with operation(kind, 'lark_request', **fields):
+        return _lark(args, cwd, binary)
+
+
+def _lark(args, cwd, binary):
     executable = shutil.which("lark-cli")
     if not executable:
         raise RuntimeError("未找到已配置的 lark-cli")
@@ -143,6 +211,7 @@ def download(attachment, folder, legacy_folder=None, identity='bot'):
             if (old_path.stat().st_size == attachment.get('size')
                     and proof.get('resource') == attachment['file_token']
                     and proof.get('sha256') == hashlib.sha256(old_path.read_bytes()).hexdigest()):
+                log('asset_cache_checked', cache='legacy_hit', reason='identity_and_bytes_verified', size=old_path.stat().st_size, sha256=proof['sha256'])
                 return str(old_path)
     path = attachment_path(folder, attachment)
     size = attachment.get("size")
@@ -154,9 +223,12 @@ def download(attachment, folder, legacy_folder=None, identity='bot'):
              and proof.get("resource") == attachment["file_token"]
              and proof.get("sha256") == hashlib.sha256(path.read_bytes()).hexdigest())
     if not valid:
+        log('asset_cache_checked', cache='miss', reason='identity_or_bytes_changed', size=size)
         resource_id = urllib.parse.quote(attachment["file_token"], safe="")
         lark(["api", "GET", f"/open-apis/drive/v1/medias/{resource_id}/download",
               "--as", identity, "--output", "./" + path.name], cwd=folder, binary=True)
+    else:
+        log('asset_cache_checked', cache='hit', reason='identity_and_bytes_verified', size=size, sha256=proof['sha256'])
     if not path.exists() or path.stat().st_size != size:
         raise RuntimeError("下载文件大小与飞书附件不符")
     proof_path.write_text(json.dumps({"resource": attachment["file_token"],
@@ -171,6 +243,7 @@ def owned_download(attachment, assets, owner, config=None):
     from local_assets import local_asset_path
     local = local_asset_path(attachment, owner, config or {})
     if local is not None:
+        log('asset_cache_checked', cache='local_asset', reason='registered_local_identity_verified')
         return local
     resource = hashlib.sha256(attachment['file_token'].encode()).hexdigest()[:16]
     folder = assets / owner / resource
@@ -230,12 +303,14 @@ def prepare(config, output=None, assets=None):
         raise ValueError("规格记录数量不符或名称重复")
     from product_state import atomic_json
     atomic_json(Path(output) if output is not None else ROOT / 'prepared.json', data)
-    log("prepared", title=data["title"], sku_count=len(names),
-        images=len(data["main"]) + len(data["details"]) + len(names))
+    log("prepared", record_id=config['product_record'], count=len(names), stage='assets_and_deliveries_verified')
     return data
 
 
+@controlled('read', 'bitbrowser_ports_read')
 def bit_json(config, route):
+    if route != '/browser/ports':
+        raise ValueError('未登记的比特读取路径')
     origin = urllib.parse.urlsplit(config["bit_api"])
     if origin.hostname not in ("localhost", "127.0.0.1") or origin.scheme != "http":
         raise ValueError("比特接口必须是本机地址")
@@ -248,6 +323,7 @@ def bit_json(config, route):
     return result.get("data")
 
 
+@controlled('read', 'browser_connection_read')
 def existing_page(playwright, config):
     ports = bit_json(config, "/browser/ports")
     port = ports.get(config["window_id"])
@@ -273,6 +349,7 @@ def field(page, label):
     return page.locator(".FormItemLine").filter(has=page.get_by_text(label, exact=True))
 
 
+@controlled('local', 'specs_fill')
 def ensure_specs(page, data):
     area = page.locator(".goods-variants")
     if not area.locator(".variant-info").count():
@@ -294,14 +371,16 @@ def ensure_specs(page, data):
         inputs.nth(target).fill(sku["name"])
         inputs.nth(target).blur()
         expect(row).to_have_count(1, timeout=10000)
-    log("specs_ready", names=[sku["name"] for sku in data["skus"]])
+    log("specs_ready", count=len(data['skus']))
 
 
+@controlled('local', 'image_preview_read')
 def preview_ids(container):
     urls = container.locator(".upload-image img").evaluate_all("es=>es.map(e=>e.getAttribute('data-src')||e.src)")
     return [urllib.parse.urlsplit(url).path for url in urls]
 
 
+@controlled('local', 'upload_drawer_close')
 def close_upload_drawers(page):
     settle_upload_modal(page)
     for selector in (".material-upload-drawer:visible", ".material-space-drawer:visible"):
@@ -321,6 +400,7 @@ def close_upload_drawers(page):
                     raise
 
 
+@controlled('local', 'upload_notification_close')
 def settle_upload_modal(page):
     """仅关闭可识别的上传完成通知；选择取消绝不转为确认。"""
     masks = page.locator('.d-modal-mask:visible')
@@ -345,8 +425,13 @@ def upload_into(page, container, paths, state, key):
     signature = hashlib.sha256("".join(hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in paths).encode()).hexdigest()
     prior = state.get(key)
     if prior and prior["signature"] == signature and all(image in current for image in prior["images"]):
-        log("upload_reused", field=key, count=len(paths))
+        log("upload_reused", sha256=signature, count=len(paths), cache='hit', reason='signature_and_preview_verified')
         return
+    with operation('upload', 'image_upload', count=len(paths), sha256=signature):
+        _upload_into(page, container, paths, state, key, current, signature)
+
+
+def _upload_into(page, container, paths, state, key, current, signature):
     close_upload_drawers(page)
     container.locator(".upload-anchor:not(.upload-disabled)").last.click()
     drawer = page.locator(".material-space-drawer:visible")
@@ -355,7 +440,7 @@ def upload_into(page, container, paths, state, key):
     upload_window = page.locator(".material-upload-drawer:visible")
     expect(upload_window).to_be_visible()
     upload_window.locator("input[type=file]").set_input_files(paths)
-    log("upload_started", field=key, count=len(paths))
+    log("upload_started", sha256=signature, count=len(paths))
     expect(upload_window.get_by_text("上传成功", exact=True)).to_have_count(len(paths), timeout=60000)
     # 上传窗口确认仅选择素材，商品的保存／提交按钮从不被调用。
     upload_window.get_by_role("button", name="确认", exact=True).click()
@@ -369,9 +454,10 @@ def upload_into(page, container, paths, state, key):
         raise RuntimeError("上传后素材数量不符，停止重复上传")
     state[key] = {"signature": signature, "images": added}
     (ROOT / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding='utf-8')
-    log("upload_verified", field=key, count=len(added))
+    log("upload_verified", sha256=signature, count=len(added))
 
 
+@controlled('local', 'sku_fields_fill')
 def fill_rows(page, data):
     pending = []
     for sku in data["skus"]:
@@ -396,10 +482,11 @@ def fill_rows(page, data):
             note.press("Tab")
         else:
             pending.append({"spec": sku["name"], "field": "发货说明"})
-        log("sku_filled", name=sku["name"], price=amount.input_value(), delivery_filled=bool(sku["link"]))
+        log("sku_filled", record_id=sku.get('record_id'), stage='fields_verified')
     return pending
 
 
+@controlled('local', 'page_range_fill')
 def set_page_range(page, data):
     value = f"{min(s['pages'] for s in data['skus'])}-{max(s['pages'] for s in data['skus'])}页"
     area = field(page, "页数范围").last
