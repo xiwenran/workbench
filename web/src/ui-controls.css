@@ -948,3 +948,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .knowledge-settings__tabs { position: absolute; top: 14px; right: 18px; z-index: 2; margin: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .knowledge-settings__tabs button { height: 26px; min-width: 0; padding: 0 12px; font-size: 12px; border-radius: 8px; }
 :root .knowledge-settings > .settings-service-card:first-of-type { padding-top: 18px; }
+
+/* ===== 设置·AI 服务顶部账号切换（ChatGPT／DeepSeek）：选谁就显示谁的现有设置，DeepSeek 这类 API 接入不显示上下文与额度 ===== */
+:root .settings-account-switch { display: inline-flex; padding: 3px; margin: 0 0 14px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .settings-account-switch button { height: 28px; min-width: 92px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--l2); font-size: 12px; cursor: pointer; }
+:root .settings-account-switch button.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }

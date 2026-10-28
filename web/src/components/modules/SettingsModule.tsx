@@ -116,6 +116,7 @@ export function SettingsModule(props: {
   const [navSection, setNavSection] = useState<SettingsNavSection>(props.preparationRequest ? "workspace" : props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
   const [skillTab, setSkillTab] = useState<"skills" | "plugins">("skills");
   const [guideOpen, setGuideOpen] = useState(false);
+  const [aiAccount, setAiAccount] = useState<"chatgpt" | "deepseek">("chatgpt");
   const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
   const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
   const [directoryError, setDirectoryError] = useState("");
@@ -285,7 +286,13 @@ export function SettingsModule(props: {
             <div className="settings-page-stack"><div className="settings-service-card"><div className="studio-settings-tabs"><button type="button" className={skillTab === "skills" ? "is-active" : ""} onClick={() => setSkillTab("skills")}>技能</button><button type="button" className={skillTab === "plugins" ? "is-active" : ""} onClick={() => setSkillTab("plugins")}>插件</button></div></div>{skillTab === "skills" ? <NativeSkillsPanel bootstrap={props.bootstrap} workspaceDirectories={props.workspaceDirectories} onConfigurationChanged={props.onSkillConfigurationChanged} /> : <ConversationNativePanel threadId="" initialAction="plugins" groups={["插件"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={props.onSkillConfigurationChanged ?? (() => {})} onReview={async () => {}} />}</div>
           ) : (
             <>
-              {managed && <CodexAccountPanel status={props.accountStatus ?? null} disconnected={Boolean(props.accountDisconnected)} refresh={props.onRefreshAccount} />}
+              {managed && <>
+                <div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
+                  <button type="button" role="tab" aria-selected={aiAccount === "chatgpt"} className={aiAccount === "chatgpt" ? "is-active" : ""} onClick={() => setAiAccount("chatgpt")}>ChatGPT</button>
+                  <button type="button" role="tab" aria-selected={aiAccount === "deepseek"} className={aiAccount === "deepseek" ? "is-active" : ""} onClick={() => setAiAccount("deepseek")}>DeepSeek</button>
+                </div>
+                {aiAccount === "chatgpt" ? <CodexAccountPanel status={props.accountStatus ?? null} disconnected={Boolean(props.accountDisconnected)} refresh={props.onRefreshAccount} /> : <AuxWorkerConnectionPanel />}
+              </>}
               {!managed && <>
               {/* 文字引擎 */}
               <section className="studio-settings-ai-block">
