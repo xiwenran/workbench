@@ -213,11 +213,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [syncAudit, setSyncAudit] = useState<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(null);
   useEffect(() => { setSyncAudit(null); }, [threadId]);
   const preparation = threadLink?.threadId === threadId ? threadLink.preparation : undefined;
+  const chatAnalysis = threadLink?.threadId === threadId ? threadLink.chatAnalysis : undefined;
   const [collaborationRevision, setCollaborationRevision] = useState(0);
   const ordinaryHostTask = threadLink?.threadId === threadId && Boolean(threadLink.hostTask);
   const controllerContinuation = threadLink?.threadId === threadId ? threadLink.controllerContinuation : undefined;
   const controllerUnavailable = Boolean(controllerContinuation && controllerContinuation.state !== "active");
-  const collaboration = useCollaboration(threadId, !preparation && !ordinaryHostTask, collaborationRevision);
+  const collaboration = useCollaboration(threadId, !preparation && !chatAnalysis && !ordinaryHostTask, collaborationRevision);
   const independentExecutor = Boolean((threadLink?.threadId === threadId && threadLink.collaboration?.role === "executor") || collaborationExecutor(collaboration.snapshot.tasks, threadId));
   const consumedPreparations = useRef(new Set<string>());
   const [turns, setTurns] = useState<CodexTurn[]>([]);
@@ -341,7 +342,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [selectedSkills, setSelectedSkills] = useState<Array<{ name: string; path: string }>>([]);
   const pinnedSkillMatch = pinnedSkill ? skills.filter((skill) => skill.name === pinnedSkill.name && (!pinnedSkill.path || skill.path === pinnedSkill.path) && skill.enabled !== false) : [];
   const pinnedSkillAvailable = !pinnedSkill || pinnedSkillMatch.length === 1;
-  const effectiveSkills = pinnedSkill && pinnedSkillAvailable
+  const effectiveSkills = chatAnalysis ? [] : pinnedSkill && pinnedSkillAvailable
     ? [...selectedSkills.filter((skill) => skill.name !== pinnedSkill.name), { name: pinnedSkill.name, path: pinnedSkillMatch[0]!.path }]
     : selectedSkills;
   useEffect(() => { if (pinnedSkill) setSkillsRequested(true); }, [pinnedSkill?.name, pinnedSkill?.path]);
@@ -689,7 +690,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const previous=draftSource.current.text===draft?draftSource.current:{text:draft,mask:"0".repeat(draft.length)};
     draftSource.current=editComposerDraft(previous,value,true);
     setDraftState(value);
-    if (preparation||controlledWorkflow) return;
+    if (preparation||chatAnalysis||controlledWorkflow) return;
     const match = /(?:^|\s)\/([^\s/]*)$/.exec(value);
     if (!match) { setSkillMenuOpen(false); setSlashStart(null); return; }
     setSlashStart(value.length - match[1].length - 1);
@@ -699,6 +700,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   function chooseSkill(selected: NativeSkill) {
+    if (chatAnalysis) return;
     if (pinnedSkill?.name === selected.name) return;
     if (skillsPending || skillsError || selected.enabled === false || !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)) return;
     if (slashStart !== null) setDraft((current) => current.slice(0, slashStart).trimEnd() + (current.slice(0, slashStart).trimEnd() ? " " : ""));
@@ -928,6 +930,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   function workflowInput(text: string) {
+    if (chatAnalysis) return { text };
     if (!workflow || preparation) return { text, attachments };
     if (threadId && sentWorkflowByThread.current[threadId] === JSON.stringify(workflow)) return { text, attachments };
     const context = conversationWorkflowContext(workflow, Boolean(threadId));
@@ -975,7 +978,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }
       pending = { threadId: id, text: messageWithKnowledgeReference(text, referenceSnapshot) };
       session.dispatch({ type: "begin", pending });
-      const sourceHint = selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
+      const sourceHint = selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const input: ConversationTurnInput = {
         ...controls,
         ...workflowInput(text + sourceHint),
@@ -985,7 +988,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       };
       input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
-      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
+      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
       if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
       session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
@@ -1035,7 +1038,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     const snapshot = draft, epoch = threadEpoch.current, referenceSnapshot = messageReference;
-    const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), skillPaths: effectiveSkills };
+    const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), skillPaths: effectiveSkills };
     const action = (productTemplate || researchAuthorizationPending) && inputAction === "steer" ? "queue" : inputAction;
     setWorking(true); setError("");
     try {
@@ -1044,9 +1047,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         await onValidateReference(referenceSnapshot);
         input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
       }
-      if (action === "steer") await conversationApi.steer(id, controllerContinuation ? { expectedTurnId: turnId, text: input.text, composerSource:input.composerSource } : { expectedTurnId: turnId, text: input.text, composerSource:input.composerSource, skillPaths: input.skillPaths, attachments: input.attachments });
+      if (action === "steer") await conversationApi.steer(id, controllerContinuation || chatAnalysis ? { expectedTurnId: turnId, text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : { expectedTurnId: turnId, text: input.text, composerSource:input.composerSource, skillPaths: input.skillPaths, attachments: input.attachments });
       else {
-        await conversationApi.queue(id, turnId, controllerContinuation ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
+        await conversationApi.queue(id, turnId, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
         if (epoch === threadEpoch.current) setQueuedMessage(input);
         if (action === "switch") {
           try { await conversationApi.interrupt(id, turnId); }
@@ -1064,6 +1067,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     finally { setWorking(false); }
   }
   function addAttachments(files: NonNullable<ConversationTurnInput["attachments"]>): boolean {
+    if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return false; }
     const current = attachmentsRef.current;
     const known = new Set(current.map((file) => file.path));
     const additions = files.filter((file) => { if (known.has(file.path)) return false; known.add(file.path); return true; });
@@ -1079,6 +1083,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setAttachments(next);
   }
   async function chooseAttachments(kind: "files" | "folders" = "files") {
+    if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return; }
     const epoch = threadEpoch.current;
     try {
       const bridge = getNativeBridge();
@@ -1095,6 +1100,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     await attachIncomingFiles(files);
   }
   async function attachIncomingFiles(files: File[]) {
+    if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return; }
     if (preparation) { setError("只读准备会话请通过原资料入口选择内容。"); return; }
     if (pasteBusyRef.current) { setError("请等待上一批粘贴附件完成。"); return; }
     if (attachmentsRef.current.length + files.length > attachmentLimit) { setError(`一条消息最多可附加 ${attachmentLimit} 个文件。`); return; }
@@ -1116,6 +1122,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     }
   }
   async function attachVisual(dataUrl: string, kind: "sketch" | "snapshot", isActive: () => boolean) {
+    if (chatAnalysis) throw new Error("微信聊天分析仅接受文字补充。");
     const epoch = threadEpoch.current;
     if (preparation) throw new Error("只读准备会话保持原资料入口。");
     const bridge = getNativeBridge(); if (!bridge?.saveConversationImage) throw new Error("当前入口无法保存草图或快照，请使用桌面版。");
@@ -1317,7 +1324,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     { id: "fork", label: "创建分支", separatorBefore: true },
     ...(conversationMenu.header ? [{ id: "goal-set", label: "持续目标", disabled: !!preparation || running }, { id: "review", label: "代码审查", disabled: !!preparation || running }] : []),
     { id: "archive", label: "归档", separatorBefore: true }
-  ].filter(action => !independentExecutor || conversationMenu.id !== threadId || !["fork", "goal-set", "review"].includes(action.id)) : [];
+  ].filter(action => (!chatAnalysis || conversationMenu.id !== threadId || action.id === "pin") && (!independentExecutor || conversationMenu.id !== threadId || !["fork", "goal-set", "review"].includes(action.id))) : [];
   const rightPanelOpen = previewOpen || subtaskView?.parentId === threadId;
   useEffect(() => {
     const node = messagesRef.current;
@@ -1383,7 +1390,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {larkMessages.map((message, index) => <LarkDocumentMessage key={message.request?.id ?? index} value={message} threadId={threadId ?? ""} />)}
         {researchAuthorizationMessage && <div className="conversation__notice" role="status" aria-label="内容雷达操作确认">{researchAuthorizationMessage}</div>}
         {approvals.filter(approval => !((independentExecutor || collaboration.snapshot.questions.some(question => question.origin.requestId === approval.requestId && question.origin.connectionNonce === approval.connectionNonce)) && approval.method === "item/tool/requestUserInput")).map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
-        {threadId && !preparation && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
+        {threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
         {(running || status || activeTurn?.threadId === threadId) && <div className="conversation__running">{status || "正在处理"}</div>}
       </div>
       </div>
@@ -1391,9 +1398,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {controllerUnavailable && <p role="status">本会话已交出主控或交接仍待核实，请从协作卡片打开接续会话。</p>}
       {!independentExecutor && !controllerUnavailable && <div className="conversation__composer">
         <div className="conversation__workspace" ref={directoryAnchor}>
-          <button type="button" className="conversation__cwd-trigger" title={cwd} aria-haspopup="menu" aria-expanded={directoryMenuOpen} disabled={!!preparation} onClick={() => { mainRef.current?.querySelectorAll(".conversation__composer details[open]").forEach(node => node.removeAttribute("open")); setDirectoryMenuOpen(!directoryMenuOpen); setSkillMenuOpen(false); setConversationMenu(null); }}><span aria-hidden="true">▱</span><span>{directoryLabel(cwd) || "选择项目"}</span><span aria-hidden="true">⌄</span></button>
-          <small className="conversation__cwd-status">{threadId ? "当前会话目录" : "新聊天保存到此项目"}</small>
-        {directoryMenuOpen && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
+          <button type="button" className="conversation__cwd-trigger" title={cwd} aria-haspopup="menu" aria-expanded={directoryMenuOpen} disabled={embedded || !!preparation || !!chatAnalysis} onClick={() => { mainRef.current?.querySelectorAll(".conversation__composer details[open]").forEach(node => node.removeAttribute("open")); setDirectoryMenuOpen(!directoryMenuOpen); setSkillMenuOpen(false); setConversationMenu(null); }}><span aria-hidden="true">▱</span><span>{directoryLabel(cwd) || "选择项目"}</span><span aria-hidden="true">⌄</span></button>
+          <small className="conversation__cwd-status">{embedded ? "本功能的保存位置" : threadId ? "当前会话目录" : "新聊天保存到此项目"}</small>
+        {directoryMenuOpen && !chatAnalysis && !embedded && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
           {directories.map((directory) => {
             const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
             return <button key={directory} title={unavailable?.error || directory} disabled={Boolean(unavailable)} className={cwd === directory ? "is-current" : ""} onClick={() => applyCwd(directory)}>{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</button>;
@@ -1417,7 +1424,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             : skill?.dependencies?.tools.length ? skill.dependencies.tools.map((dependency, index) => <p key={index}>{dependency.value}：{skill.dependencyChecks?.[index]?.reason ?? "依赖声明，尚未核验"}</p>)
             : <p>未声明运行依赖；技能整体可用性尚未核验。</p>}</div>;
         })}</div>}
-        {skillMenuOpen && <div className="conversation__skill-menu" role="listbox" aria-label="选择操作或技能">
+        {skillMenuOpen && !chatAnalysis && <div className="conversation__skill-menu" role="listbox" aria-label="选择操作或技能">
           {commands.length>0&&<div role="group" aria-label="会话操作"><p>会话操作</p>{commands.map((command,index)=><button type="button" key={command.id} role="option" aria-selected={skillFocus===index} className={skillFocus===index?'is-focused':''} onMouseDown={event=>event.preventDefault()} onClick={()=>chooseCommand(index)}><span>{command.label}</span><small>{command.description}</small></button>)}</div>}
           {skillsLoading && <p role="status">正在读取技能…</p>}
           {skillsError && <p role="alert">技能读取失败：{skillsError}<button onClick={() => setSkillReloadKey((value) => value + 1)}>重试</button></p>}
@@ -1433,16 +1440,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {messageReference && <div className="conversation__knowledge-reference"><div><span>引用 · {messageReference.title}</span><button type="button" aria-label="移除知识库引用" onClick={onClearMessageReference}>×</button></div><blockquote>{messageReference.text}</blockquote></div>}
         <textarea ref={composerTextarea} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
           if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (skillMenuOpen) {
+          if (skillMenuOpen && !chatAnalysis) {
             if (event.key === "Escape") { event.preventDefault(); setSkillMenuOpen(false); return; }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setSkillFocus((current) => Math.max(0, Math.min(commandCount + selectableSkillChoices.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))); return; }
             if (event.key === "Enter" && !event.shiftKey && commandCount+selectableSkillChoices.length>0) { event.preventDefault(); if(skillFocus<commandCount)chooseCommand(skillFocus);else if(selectableSkillChoices[skillFocus-commandCount]?.path)chooseSkill(selectableSkillChoices[skillFocus-commandCount]);return; }
           }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
-        }} placeholder={composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
+        }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer">
-<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?null:<>
+<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}

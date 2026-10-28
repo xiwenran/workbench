@@ -5,6 +5,7 @@ import { wechatApi } from "../lib/wechat-api.js";
 import { conversationApi } from "../lib/conversation-api.js";
 import { sessionTitle } from "../lib/conversation-session-state.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { WechatChatImportSettings } from './WechatChatImportSettings.js';
 
 const loginLabels: Record<string, string> = { wait: "使用微信扫码绑定", scaned: "请在微信中确认绑定", confirmed: "微信已绑定", expired: "二维码已过期，请重新获取" };
 export function WechatSettings() {
@@ -70,6 +71,7 @@ export function WechatSettings() {
   }
   const available = status?.available === true;
   return <div className="wechat-settings" aria-label="微信会话连接">
+    <WechatChatImportSettings />
     {error && <p role="alert">{error}</p>}
     {status?.error && <p role="alert">{status.error}</p>}
     <section className="studio-settings-ai-block wechat-settings__card">

@@ -303,6 +303,9 @@ async function start(): Promise<void> {
   service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "工作台本地服务", stdio: "pipe", env: {
     ...desktopServiceEnvironment(desktopProfile, process.env), CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
+    CONTENT_WORKBENCH_DESKTOP_BUNDLE_ID: desktopProfile.appId,
+    CONTENT_WORKBENCH_WECHAT_SHARE_AVAILABLE: process.platform === 'darwin' && app.isPackaged &&
+      await fs.stat(path.join(process.resourcesPath, '../PlugIns/ShareWorkbench.appex/Contents/Info.plist')).then(s => s.isFile(), () => false) ? '1' : '0',
     CONTENT_WORKBENCH_COLLABORATION_PUBLIC_KEY: collaborationConsent.publicKey,
     CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_CODEX_HOME: desktopProfile.codexHome,
@@ -375,7 +378,7 @@ async function start(): Promise<void> {
       const readyOrigin = origin;
       void computerUseReady.then(() => window?.webContents.session.cookies.set({ url: readyOrigin, name: `tuyan_session_${new URL(readyOrigin).port}`, value: nonce, httpOnly: true, sameSite: "strict", secure: false, path: "/" }))
         .then(() => window?.loadURL(readyOrigin))
-        .then(() => { window?.show(); console.log("TUYAN_DESKTOP_READY", readyOrigin); })
+        .then(() => { if (!process.argv.includes('--wechat-import-background')) window?.show(); console.log("TUYAN_DESKTOP_READY", readyOrigin); })
         .catch((error) => errorPage(`界面加载失败：${error.message}`));
     } catch (error) { errorPage(String(error)); }
   });
@@ -395,4 +398,5 @@ app.on("before-quit", (event) => {
     .then(() => service && !serviceExited ? stopService(service) : Promise.resolve()).finally(() => app.quit());
 });
 app.on("window-all-closed", () => app.quit());
+app.on('activate', () => { window?.show(); });
 void app.whenReady().then(start).catch((error) => { if (window) errorPage(String(error)); else { dialog.showErrorBox("工作台无法启动", String(error)); app.quit(); } });

@@ -79,6 +79,8 @@ import { LarkConnectionService } from "../../packages/core/src/lark-connection-s
 import { createLarkRouter } from "./routes/lark.js";
 import { WechatService } from "../../packages/core/src/wechat-service.js";
 import { createWechatRouter } from "./routes/wechat.js";
+import { WechatChatImportService } from '../../packages/core/src/wechat-chat-import-service.js';
+import { createWechatChatImportRouter } from './routes/wechat-chat-import.js';
 import { AiProviderService, deepseekCatalogPath, type ProviderKeyVault } from '../../packages/core/src/ai-provider-service.js';
 import { ProviderConversationClient } from '../../packages/core/src/provider-conversation-client.js';
 import { createAiProvidersRouter } from './routes/ai-providers.js';
@@ -116,6 +118,8 @@ export interface LocalServiceOptions {
   port?: number;
   sessionToken?: string;
   managedCodex?: { resourceRoot: string; codexHome: string };
+  desktopBundleId?: string;
+  wechatChatImportAvailable?: boolean;
   runtimeComponents?: RuntimeComponentHost;
   providerVault?: ProviderKeyVault;
   workbuddyVault?: ProviderKeyVault;
@@ -443,6 +447,11 @@ export async function startLocalService(options: LocalServiceOptions) {
   }
   const wechat = new WechatService(options.appDataDir, conversations, options.managedCodex && runtimeAvailable
     ? path.join(options.managedCodex.resourceRoot, "wechat/worker.mjs") : undefined);
+  const wechatChatImport = new WechatChatImportService(options.appDataDir, conversations, {
+    bundleId: options.desktopBundleId,
+    accountReady: () => account?.readStatus().state === 'ready',
+    supported: process.platform === 'darwin' && !!options.managedCodex && runtimeAvailable && options.wechatChatImportAvailable === true
+  });
   knowledgeIngest = new KnowledgeIngestService(knowledgeLibrary, knowledgeSaver, (id) => svc.getProject(id), {
     startPreparation: async ({ projectId, runId, cwd }) => {
       if (!options.managedCodex || !runtimeAvailable) throw new KnowledgeIngestError("需要已连接的内置 Codex 引擎", "CODEX_RUNTIME_UNAVAILABLE", 500);
@@ -603,6 +612,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createGitHubRouter(githubRepositories, authorization, projectBackups));
   api.route("/", createLarkRouter(larkConnection, authorization, larkDocuments));
   api.route("/", createWechatRouter(wechat, authorization));
+  api.route('/', createWechatChatImportRouter(wechatChatImport, authorization));
   if (options.managedCodex) api.route("/", createCodexAccountRouter(account, authorization, !!components));
   api.route('/', createAiProvidersRouter(aiProviders, authorization));
 
@@ -670,6 +680,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     operationsFeedback.dispose();
     research.dispose(); researchEnvironment.dispose();
     wechat.dispose();
+    wechatChatImport.dispose();
     await publishingWorkspace.dispose();
     await zhifaIntegration.dispose();
     await projectBackups.dispose();
@@ -711,6 +722,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     operationsFeedback.dispose();
         research.dispose(); researchEnvironment.dispose();
         wechat.dispose();
+        wechatChatImport.dispose();
         await publishingWorkspace.dispose();
         await zhifaIntegration.dispose();
         const closed = new Promise<void>((resolve, reject) => {

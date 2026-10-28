@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID, createHash } from 'node:crypto';
+import { verifyWechatChatShare } from './prepare-wechat-chat-share.mjs';
+test('分享组件及权限使用同一冻结输入，拒绝替换的权限文件和额外文件', async () => {
+  const root = path.resolve('.tmp/wechat-package-tests', randomUUID());
+  const component = path.join(root, 'ShareWorkbench.appex'); await fs.mkdir(component, { recursive: true });
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  await fs.writeFile(path.join(component, 'test.bin'), 'component');
+  const entitlement = path.join(root, 'Share.entitlements'); await fs.writeFile(entitlement, '<sandbox>true</sandbox>');
+  const expected = { bundleId: 'com.xili.contentworkbench.candidate', files: { 'test.bin': digest('component') }, entitlementsSha256: digest('<sandbox>true</sandbox>') };
+  await verifyWechatChatShare(component, expected, entitlement);
+  await fs.writeFile(entitlement, '<sandbox>false</sandbox>');
+  await assert.rejects(verifyWechatChatShare(component, expected, entitlement), /权限/);
+  await fs.writeFile(entitlement, '<sandbox>true</sandbox>');
+  await fs.writeFile(path.join(component, 'extra.bin'), 'extra');
+  await assert.rejects(verifyWechatChatShare(component, expected, entitlement), /冻结/);
+});

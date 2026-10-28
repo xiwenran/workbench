@@ -32,6 +32,8 @@ export function localServiceOptionsFromEnvironment(env: NodeJS.ProcessEnv = proc
     applicationRoot: root,
     webRoot: webRoot ?? path.join(root, "web", "dist"),
     appDataDir: env["CONTENT_WORKBENCH_APP_DATA_DIR"] ?? defaultAppDataDir(),
+    ...(env.CONTENT_WORKBENCH_DESKTOP_BUNDLE_ID ? { desktopBundleId: env.CONTENT_WORKBENCH_DESKTOP_BUNDLE_ID } : {}),
+    wechatChatImportAvailable: desktop && env.CONTENT_WORKBENCH_WECHAT_SHARE_AVAILABLE === '1',
     projectsRoot: env["CONTENT_WORKBENCH_PROJECTS_ROOT"] ?? path.join(os.homedir(), "Documents", "内容工作台"),
     port,
     ...(desktop ? { managedCodex: {

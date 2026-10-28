@@ -1,5 +1,6 @@
 /** 工作台只持有会话关联；正文与工具记录始终以 Codex 原生 thread 为准。 */
 export interface ConversationLink {
+  chatAnalysis?: { batchId: string };
   /** 副作用执行前落盘；仅在拿到已知结果并保存后解除。 */
   researchUnresolvedOperations?: import("./research-chat-authorization.js").ResearchUnresolvedOperation[];
   collaborationIntents?: CollaborationIntentRecord[];
@@ -199,6 +200,7 @@ export interface ConversationPageResult extends ConversationReadResult {
 }
 
 export interface ConversationStartInput {
+  chatAnalysis?: { batchId: string };
   provider?: import('./ai-provider-types.js').AiProviderId;
   effort?: string;
   mode?: "knowledgePreparation";

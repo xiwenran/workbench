@@ -72,3 +72,6 @@
 .lark-connection-panel__help[open] > p { margin-top: 12px; }
 .lark-connection-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: var(--studio-radius-md); background: var(--surface-alt, #f3f4f6); }
 .lark-connection-panel [role="alert"] { color: var(--danger, #b42318); overflow-wrap: anywhere; }
+.wechat-chat-import-notice { position: fixed; right: 24px; bottom: 24px; z-index: 100; max-width: min(360px, calc(100vw - 48px)); padding: 16px; border-radius: var(--studio-radius-md); background: var(--ui-white); box-shadow: var(--ui-shadow-menu); }
+.wechat-chat-import-notice p { margin: 0 0 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.wechat-chat-import-notice button + button { margin-left: 8px; }

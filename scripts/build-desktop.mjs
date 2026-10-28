@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
+import { prepareWechatChatShare } from './prepare-wechat-chat-share.mjs';
 import { copyCatalogBase } from './package-runtime-components.mjs';
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
@@ -59,7 +60,8 @@ await fs.mkdir(path.join(runtime, "dist"), { recursive: true });
 const options = { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "info" };
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"], banner: { js: nodeEsmBanner } });
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
-await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined" }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: nodeEsmBanner } });
+const wechatRules = await fs.readFile(path.join(root, 'skills/wechat-chat-analysis/SKILL.md'), 'utf8') + '\n' + await fs.readFile(path.join(root, 'skills/wechat-chat-analysis/references/workflow.md'), 'utf8');
+await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined", 'process.env.WORKBENCH_WECHAT_RULES': JSON.stringify(wechatRules) }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: nodeEsmBanner } });
 const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 if (mode.lightMode) {
@@ -140,9 +142,14 @@ for (const file of ["manifest.json", "LICENSE", "NOTICE"]) {
 
 const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
 const commit = mode.isolatedMode ? mode.sourceCommit.slice(0, 7) : execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+if (codexPlatform === 'darwin' && codexArch !== 'arm64') throw new Error('微信聊天分享组件当前只支持 Apple Silicon 构建');
+const wechatChatImport = await prepareWechatChatShare({ sourceRoot: root, work: mode.work ?? path.dirname(runtime), bundleId: identity.appId, revision: commit, platform: codexPlatform });
 await fs.writeFile(path.join(runtime, "package.json"), JSON.stringify({ name: channel === 'production' ? 'tuyan' : 'tuyan-candidate', productName: identity.name, version: pkg.version, description: pkg.description, author: pkg.author, type: "module", main: "dist/main.mjs" }, null, 2));
 const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 };
 await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, channel, ...(mode.isolatedMode ? { runId: mode.runId, sourceCommit: frozenSource.commit, sourceTrackedFiles: frozenSource.trackedFiles } : {}), ...(runtimeComponents ? { runtimeComponents, distributionMode: 'light' } : {}), codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
+const infoFile = path.join(runtime, 'build-info.json');
+const info = JSON.parse(await fs.readFile(infoFile, 'utf8')); info.wechatChatImport = wechatChatImport;
+await fs.writeFile(infoFile, JSON.stringify(info, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
   const files = ownBundles.map((file) => path.join(runtime, file));

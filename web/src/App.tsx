@@ -34,6 +34,7 @@ import { aiProviderApi } from './lib/ai-provider-client.js';
 import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
 import { validPreference } from "./lib/codex-account-api.js";
 import { SettingsModule } from "./components/modules/SettingsModule.js";
+import { WechatChatImportNotice } from './components/WechatChatImportNotice.js';
 import { RongjingModule } from "./components/modules/RongjingModule.js";
 import { ZhifaModule } from "./components/modules/ZhifaModule.js";
 import { SettingsAssistancePanel } from './components/SettingsAssistancePanel.js';
@@ -976,6 +977,7 @@ export function App() {
       <main className="main-stage">
         {/* 全局提示 */}
         {toast && <div className="toast-message">{toast}</div>}
+        <WechatChatImportNotice onOpen={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule('conversation'); }} />
         {busyLabel && <div className="busy-banner">{busyLabel}</div>}
         {error && (
           <div className="error-banner">

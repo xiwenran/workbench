@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { wechatSharePath, wechatShareEntitlements, verifyWechatChatShare } from './prepare-wechat-chat-share.mjs';
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -88,7 +89,7 @@ export function assertMacSigningIdentityAvailable(identity, listing) {
   if (!found) throw new Error("钥匙串中没有可用的固定代码签名身份，请先创建或导入证书，再重新打包。");
 }
 
-export function macSigningOptions(appPath, identity) {
+export function macSigningOptions(appPath, identity, shareEntitlements) {
   const signingIdentity = identity ? requiredMacSigningIdentity(identity) : "-";
   const nativeResources = ["app/resources/vendor/codex", "runtime-resources/vendor/codex", "runtime-resources/rongjing", "app/resources/rongjing", "app/resources/echo/runtime", "runtime-resources/echo/runtime",...['app/resources','runtime-resources'].flatMap(root=>['video','node_modules','bin','computer-use'].map(name=>`${root}/${name}`))].map((relative) => path.join(appPath, "Contents/Resources", relative));
   return {
@@ -96,7 +97,9 @@ export function macSigningOptions(appPath, identity) {
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
     // 官方引擎及其动态库保留原签名；Electron 内层先签，最后封外层应用。
     ignore: [(filePath) => nativeResources.some((directory) => filePath === directory || filePath.startsWith(directory + path.sep))],
-    optionsForFile: () => ({ timestamp: "none", hardenedRuntime: false }),
+    optionsForFile: (file = '') => ({ timestamp: "none", hardenedRuntime: false,
+      ...(file.includes(`${path.sep}ShareWorkbench.appex${path.sep}`) || file.endsWith(`${path.sep}ShareWorkbench.appex`)
+        ? { entitlements: shareEntitlements ?? (() => { throw new Error('分享扩展缺少已冻结权限文件'); })() } : {}) }),
   };
 }
 
@@ -122,12 +125,12 @@ export async function signVideoRuntime(directory,preSignPath){
   await verifyVideoSigning(directory,preSignPath);return manifest;
 }
 
-export async function finalizeMacBundle(appPath, identity, channel = 'candidate') {
+export async function finalizeMacBundle(appPath, identity, channel = 'candidate', shareEntitlements) {
   signingIdentityForChannel(channel, identity);
   if (process.platform !== "darwin") throw new Error("macOS 个人构建须在 Mac 上签名");
   execFileSync("/usr/libexec/PlistBuddy", ["-c", `Set :CFBundleDisplayName ${desktopIdentity(channel).name}`, path.join(appPath, "Contents/Info.plist")]);
   // 证书和私钥留在系统钥匙串；这里只使用公开的签名身份指纹。
-  await sign(macSigningOptions(appPath, identity));
+  await sign(macSigningOptions(appPath, identity, shareEntitlements));
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], { stdio: "inherit" });
   const requirement = readDesignatedRequirement(appPath);
   if (identity && requirement.startsWith("cdhash ")) {
@@ -210,11 +213,18 @@ async function main() {
   for (const packagePath of packagePaths) {
     const archive = `${packagePath}.zip`;
     const appPath = path.join(packagePath, `${identity.name}.app`);
+    if (platform === 'darwin') {
+      const share = wechatSharePath(mode.work ?? path.dirname(runtime));
+      if (buildInfo.wechatChatImport?.bundleId !== identity.appId) throw new Error('微信分享组件与应用通道不一致');
+      await verifyWechatChatShare(share, buildInfo.wechatChatImport, wechatShareEntitlements(mode.work ?? path.dirname(runtime)));
+      await fs.mkdir(path.join(appPath, 'Contents/PlugIns'), { recursive: true });
+      await fs.cp(share, path.join(appPath, 'Contents/PlugIns/ShareWorkbench.appex'), { recursive: true });
+    }
     if (mode.protectedMode) await flipFuses(appPath, protectedFuses);
     if (mode.protectedMode && !mode.lightMode) await signRongjingWorker(path.join(appPath, "Contents/Resources/runtime-resources/rongjing", `${platform}-${arch}`), `${platform}-${arch}`, path.join(mode.work, "rongjing-pre-sign-manifest.json"));
     const videoPreSignPath=path.join(mode.protectedMode?mode.work:runtime,`video-pre-sign-${mode.protectedMode?'manifest':runId}.json`);
     if(platform==='darwin' && !mode.lightMode)await signVideoRuntime(path.join(appPath,'Contents/Resources',mode.protectedMode?'runtime-resources':'app/resources'),videoPreSignPath);
-    if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity, identity.channel);
+    if (platform === "darwin") await finalizeMacBundle(appPath, macSigningIdentity, identity.channel, wechatShareEntitlements(mode.work ?? path.dirname(runtime)));
     if (mode.protectedMode) await inspectProtectedPackage(appPath, path.join(mode.work, "rongjing-pre-sign-manifest.json"),videoPreSignPath);
     // 签名完成后再次核对固定资源，防止重签修改官方引擎文件。
     const packagedResources = platform === "darwin" ? path.join(appPath, "Contents/Resources") : path.join(packagePath, "resources");

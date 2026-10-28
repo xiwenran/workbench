@@ -24,6 +24,7 @@ import { readSkillMcpConnections, type SkillMcpSnapshot } from "./skill-mcp-conn
 import { listProjectContents, saveProjectIntakeDraft } from "./project-content-store.js";
 import { SourceCodexSessionStore, SourceCodexSessionError } from "./source-codex-session-store.js";
 import { nativeActions, nativeParams, publicNativeResult, isPrivateNativeField } from "./conversation-native-actions.js";
+import { assertChatAnalysisBinding, assertChatAnalysisTurn, WECHAT_ANALYSIS_INSTRUCTIONS } from "./wechat-analysis-policy.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalRequirements } from "./conversation-permissions.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
 import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
@@ -497,7 +498,7 @@ export class ConversationService {
       parent: async (threadId, turnId, nonce) => {
         await this.#loadLinks();
         const link = this.#links.get(threadId);
-        if (!link || link.hostTask || link.collaboration || link.preparation || link.controllerContinuation && link.controllerContinuation.state !== "active" || this.#disposed || !nonce || nonce !== client.connectionNonce || this.#ownTurns.get(threadId) !== turnId) throw new Error("派发父会话、活动回合或连接已失效");
+        if (!link || link.hostTask || link.collaboration || link.preparation || link.chatAnalysis || link.controllerContinuation && link.controllerContinuation.state !== "active" || this.#disposed || !nonce || nonce !== client.connectionNonce || this.#ownTurns.get(threadId) !== turnId) throw new Error("派发父会话、活动回合或连接已失效");
         return structuredClone(link);
       },
       links: async () => { await this.#loadLinks(); return [...this.#links.values()].map((link) => structuredClone(link)); },
@@ -683,7 +684,7 @@ export class ConversationService {
 
   async #collaborationAccess(threadId: string, controller = false, historical = false): Promise<ConversationLink> {
     await this.#loadLinks(); const link = this.#links.get(threadId);
-    if (this.#disposed || this.options.namespace !== "codex-managed" || !this.#hostTasks || !link || link.hostTask || link.preparation || controller && link.collaboration) throw new CollaborationError("当前会话没有独立协作入口", 403);
+    if (this.#disposed || this.options.namespace !== "codex-managed" || !this.#hostTasks || !link || link.hostTask || link.preparation || link.chatAnalysis || controller && link.collaboration) throw new CollaborationError("当前会话没有独立协作入口", 403);
     if (!historical && link.controllerContinuation && link.controllerContinuation.state !== "active") throw new CollaborationError("主控交接尚未核实或本会话已经交出责任", 403);
     const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
     if (thread.id !== threadId || thread.cwd !== link.cwd || await fs.realpath(link.cwd) !== link.cwd) throw new CollaborationError("会话目录或归属已变化", 403);
@@ -1389,6 +1390,7 @@ export class ConversationService {
     }
   }
   #hostMetadata(thread: CodexThread): CodexThread {
+    if (this.#links.get(thread.id)?.chatAnalysis && !(typeof thread.name === "string" && thread.name.trim())) return { ...thread, name: "微信聊天分析" };
     const task = this.#links.get(thread.id)?.hostTask;
     return task ? { ...thread, tuyanHostTask: { kind: "tuyan-host", parentThreadId: task.parentThreadId, taskId: task.id, name: task.name } } : thread;
   }
@@ -1462,7 +1464,7 @@ export class ConversationService {
         nextCursor = response.nextCursor ?? null;
         if (!managed || !nextCursor || threads.length >= 30) break;
       }
-      return { threads, nextCursor };
+      return { threads: threads.map(thread => this.#hostMetadata(thread)), nextCursor };
     })();
     this.#listRequests.set(key, request);
     try { return await request; }
@@ -1514,7 +1516,7 @@ export class ConversationService {
     await this.#loadLinks();
     if (this.#links.get(threadId)?.controllerContinuation) throw new Error("接续主控保持已确认权限，不独立启动语音回合");
     if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("执行末端不能独立启动语音回合");
-    if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation) throw new Error("语音会话只供工作台普通会话使用");
+    if (!this.options.managedCodexHome || this.#links.get(threadId)?.preparation || this.#links.get(threadId)?.chatAnalysis) throw new Error("语音会话只供工作台普通会话使用");
     const page = await this.readPage(threadId);
     const home = await fs.realpath(this.options.managedCodexHome);
     const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
@@ -1555,6 +1557,7 @@ export class ConversationService {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("会话操作参数无效");
     const params = nativeParams(action, input, threadId);
     const mutates = !/\/(?:list|get|read|installed|search)$/.test(action.method);
+    if (this.#links.get(threadId)?.chatAnalysis && mutates) throw new Error("微信分析会话不能执行原生写操作或变更策略");
     if (mutates && !this.options.managedCodexHome) throw new Error("此管理操作仅供工作台独立引擎使用，不修改本机其他 Codex 数据");
     if (actionId === "apps-read") params.includeTools = true;
     if (actionId === "plugins" || actionId === "plugins-refresh") params.marketplaceKinds = ["local"];
@@ -1637,7 +1640,7 @@ export class ConversationService {
     const page = await this.readPage(threadId);
     if (page.turns.at(-1)?.status === "inProgress" || nativeStatus(page.thread) === "active") throw new Error("请先等待本轮完成");
     await this.#loadLinks();
-    if (this.#links.get(threadId)?.preparation) throw new Error("只读知识准备会话不用于代码审查");
+    if (this.#links.get(threadId)?.preparation || this.#links.get(threadId)?.chatAnalysis) throw new Error("只读分析会话不用于代码审查");
     if (this.options.managedCodexHome) {
       const home = await fs.realpath(this.options.managedCodexHome);
       const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
@@ -1686,7 +1689,7 @@ export class ConversationService {
       if (!execution) throw new SourceCodexSessionError("当前账户执行设置不可用", 503);
       await this.#loadLinks();
       return await this.#sourceStore.withSnapshot(sourceKey, input.revision, this.#sourceTemporaryRoot, async (snapshot) => {
-        if (this.#links.get(snapshot.source.threadId)?.preparation || this.#links.get(snapshot.source.threadId)?.collaboration || this.#links.get(snapshot.source.threadId)?.controllerContinuation) throw new SourceCodexSessionError("只读准备、独立执行或接续主控会话不能通过来源导入丢弃限制", 409);
+        if (this.#links.get(snapshot.source.threadId)?.preparation || this.#links.get(snapshot.source.threadId)?.chatAnalysis || this.#links.get(snapshot.source.threadId)?.collaboration || this.#links.get(snapshot.source.threadId)?.controllerContinuation) throw new SourceCodexSessionError("只读准备、独立执行或接续主控会话不能通过来源导入丢弃限制", 409);
         const existing = [...this.#links.values()].find((link) => link.source?.threadId === snapshot.source.threadId &&
           link.source.sha256 === snapshot.sha256 && link.cwd === cwd);
         if (existing) throw new SourceCodexSessionError("此版本的来源已经导入到当前目录，请从工作台会话列表继续", 409);
@@ -1822,6 +1825,11 @@ export class ConversationService {
   }
   hasActiveWork(): boolean { return [...this.#links.values()].some(l => l.controllerContinuation && ["candidate", "source"].includes(l.controllerContinuation.state)) || this.#activeCollaborations.size > 0 || this.#pendingStarts > 0 || this.#ownTurns.size > 0 || this.#startingTurns.size > 0 || this.#queuedTurns.size > 0 || this.#goalThreads.size > 0 || this.#realtimeThreads.size > 0 || this.#liveHostTasks.size > 0 || Boolean(this.#hostTasks?.hasPendingStarts()); }
   async #startValidated(input: ConversationStartInput): Promise<{ thread: CodexThread; link: ConversationLink }> {
+    if (input.chatAnalysis !== undefined) {
+      assertChatAnalysisBinding(input.chatAnalysis);
+      if (input.mode !== undefined || input.preparation !== undefined) throw new Error("微信分析绑定不能混用知识准备模式");
+      if (input.provider !== undefined && input.provider !== "openai") throw new Error("微信分析仅支持固定版本内置 Codex");
+    }
     if (input.mode !== undefined && input.mode !== "knowledgePreparation") throw new Error("未知会话模式");
     if (!input.mode && input.preparation) throw new Error("准备绑定需指定只读准备模式");
     if (input.mode) {
@@ -1933,6 +1941,8 @@ export class ConversationService {
     let preparation: ConversationLink["preparation"];
     let preparationDocument: (Awaited<ReturnType<KnowledgeWorkflowRules["read"]>> & { companion: KnowledgeRuleCompanionDocument; ingest?: KnowledgeIngestContext; intake?: KnowledgeIntakeContext }) | undefined;
     let constraints: Record<string, unknown> | undefined;
+    const chatAnalysis = input.chatAnalysis;
+    if (chatAnalysis) constraints = { ...await this.#preparationConfig(input.cwd), "features.hooks": false, "features.codex_hooks": false };
     if (input.mode === "knowledgePreparation") {
       await this.#assertPreparationCwd(input.cwd);
       const candidate = input.preparation;
@@ -1977,15 +1987,15 @@ export class ConversationService {
       preparationDocument = await this.#validatePreparation(preparation, input.cwd);
       constraints = await this.#preparationConfig(input.cwd);
     }
-    const provider = input.provider ?? await this.options.getDefaultProvider?.() ?? 'openai';
+    const provider = chatAnalysis ? 'openai' : input.provider ?? await this.options.getDefaultProvider?.() ?? 'openai';
     const execution = await this.options.getExecutionConfig?.(input.model && input.effort ? { model: input.model, effort: input.effort } : undefined, provider);
     if (execution && input.model && input.model !== execution.model) throw new Error("请选择当前服务支持的模型与思考强度");
     const providerConfig = await this.options.providerConfig?.(provider);
-    const echo = await this.options.echoRulePackages?.instructionsForNew();
-    const hooks = await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, input.cwd) : this.options.echoHooks?.configForNew(input.cwd));
-    const knowledge = await this.options.knowledgeLibrary?.status();
+    const echo = chatAnalysis ? undefined : await this.options.echoRulePackages?.instructionsForNew();
+    const hooks = chatAnalysis ? undefined : await (this.options.echoHooks?.configForProviderNew ? this.options.echoHooks.configForProviderNew(provider, input.cwd) : this.options.echoHooks?.configForNew(input.cwd));
+    const knowledge = chatAnalysis ? undefined : await this.options.knowledgeLibrary?.status();
     const knowledgeRules = knowledge?.configured && knowledge.connection?.enabled && knowledge.health.ok ? await this.options.knowledgeLibrary?.usageRules() : "";
-    const developerInstructions = preparation && preparationDocument
+    const developerInstructions = chatAnalysis ? WECHAT_ANALYSIS_INSTRUCTIONS : preparation && preparationDocument
       ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
           ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
           ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : [echo?.developerInstructions, this.#hostTasks && echo ? ECHO_TASK_INSTRUCTIONS : "", knowledgeRules ? `用户配置的知识库使用规则：\n${knowledgeRules}\n知识库：${knowledge!.connection!.root}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。` : ""].filter(Boolean).join("\n\n") || undefined;
@@ -2000,19 +2010,21 @@ export class ConversationService {
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : []), ...(this.#hostTasks && echo ? ECHO_TASK_TOOL_SPECS : [])];
     if (preparation?.ingest) await this.#ingestContext(preparation);
     if (preparation?.intake) await this.#intakeContext(preparation);
-    const response = await this.client.request<{ thread: CodexThread }>("thread/start", {
+    const response = await this.client.request<{ thread: CodexThread; sandbox?: unknown; approvalPolicy?: unknown; approvalsReviewer?: unknown }>("thread/start", {
       ...(developerInstructions ? { developerInstructions } : {}),
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
       historyMode: "paginated", modelProvider: provider,
-      ...(preparation ? { ...PREPARATION_POLICY, environments: [] } : { sandbox: "workspace-write", approvalPolicy: "on-request" }),
+      ...(preparation || chatAnalysis ? { ...PREPARATION_POLICY, environments: [] } : { sandbox: "workspace-write", approvalPolicy: "on-request" }),
       config: { ...providerConfig, model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config, ...constraints },
-      ...(dynamicTools.length ? { dynamicTools } : {})
+      ...(!chatAnalysis && dynamicTools.length ? { dynamicTools } : {})
     });
     if (preparation) assertEmptyEnvironments(response.thread);
+    if (chatAnalysis) { assertEmptyEnvironments(response.thread); assertPreparationPolicy(response); }
     const link: ConversationLink = {
       ...(preparation ? { preparation } : {}),
-      ...(!preparation && this.#hostTasks && echo ? { hostTaskTools: 1 as const } : {}),
+      ...(chatAnalysis ? { chatAnalysis: structuredClone(chatAnalysis) } : {}),
+      ...(!preparation && !chatAnalysis && this.#hostTasks && echo ? { hostTaskTools: 1 as const } : {}),
       ...(echo ? { echo: echo.binding } : {}),
       ...(hooks?.binding ? { echoHooks: hooks.binding } : {}),
       threadId: response.thread.id, provider,
@@ -2140,7 +2152,7 @@ export class ConversationService {
     await this.#loadLinks();
     const turns = (await this.#fillImportedText(response.thread, response.thread.turns ?? [])).map((turn) => publicValue(turn) as CodexTurn);
     const { turns: _nativeTurns, ...metadata } = response.thread;
-    return { thread: { ...publicValue(metadata) as CodexThread, turns }, turns, link: this.#links.get(threadId) };
+    return { thread: { ...this.#hostMetadata(publicValue(metadata) as CodexThread), turns }, turns, link: this.#links.get(threadId) };
   }
   async readFilePreview(threadId:string,filePath:string){
     await this.#loadLinks();const link=this.#links.get(threadId);
@@ -2181,13 +2193,13 @@ export class ConversationService {
     if (typeof response.thread.cwd === "string" && path.isAbsolute(response.thread.cwd)) this.#threadCwds.set(threadId, response.thread.cwd);
     await this.#loadLinks();
     const newThread = this.#newThreads.get(threadId);
-    if (this.#links.get(threadId)?.preparation && newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0) {
+    if ((this.#links.get(threadId)?.preparation || this.#links.get(threadId)?.chatAnalysis) && newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0) {
       if (cursor) throw new Error("尚未首发的准备会话没有历史分页游标");
       assertEmptyEnvironments(response.thread);
       // thread/start 已真实返回空历史；首轮前 pending metadata 尚未物化，官方分页列表会拒绝。
       // startTurn 在真正发送前移除该缓存，后续分页失败正常传播。
       const { turns: _turns, ...metadata } = response.thread;
-      return { thread: publicValue(metadata) as CodexThread, turns: [], link: this.#links.get(threadId),
+      return { thread: this.#hostMetadata(publicValue(metadata) as CodexThread), turns: [], link: this.#links.get(threadId),
         nextCursor: null, historyMode: "native", eventCursor, eventEpoch: this.#epoch };
     }
     const page = await this.client.request<{ data: CodexTurn[]; nextCursor?: string | null }>("thread/turns/list", {
@@ -2630,6 +2642,8 @@ export class ConversationService {
     return this.#controlTurn(threadId, "compact", { text: "" }) as Promise<{ ok: true }>;
   }
   async queue(threadId: string, expectedTurnId: string, input: ConversationTurnInput) {
+    await this.#loadLinks();
+    if (this.#links.get(threadId)?.chatAnalysis) assertChatAnalysisTurn(input);
     if (!expectedTurnId || typeof input?.text !== "string" || !input.text.trim()) throw new Error("请填写下一轮消息并确认当前回合");
     if (this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("当前回合已变化或不属于工作台，请重新确认后发送");
     if (!this.#turnMetadata.has(threadId)) {
@@ -2645,6 +2659,13 @@ export class ConversationService {
 
   async #controlTurn(threadId: string, action: "start" | "steer" | "compact", input: ConversationTurnInput, expectedTurnId?: string, expectedPreviousTurnId?: string): Promise<ConversationTurnResult | { ok: true }> {
     await this.#loadLinks();
+    const chatAnalysis = this.#links.get(threadId)?.chatAnalysis;
+    if (chatAnalysis !== undefined) {
+      assertChatAnalysisBinding(chatAnalysis);
+      assertChatAnalysisTurn(input);
+      const link = this.#links.get(threadId)!;
+      if (link.preparation || link.hostTask || link.hostTaskTools || link.echo || link.echoHooks || link.collaboration || link.controllerContinuation || link.provider !== "openai") throw new Error("微信分析会话绑定混入其他执行权限，已拒绝发送");
+    }
     if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("宿主执行末端不能由普通发送入口续发或提升权限");
     if (this.#disposed) throw new Error("会话服务已关闭");
       if (action !== "compact" && (typeof input?.text !== "string" || !input.text.trim())) throw new Error("请输入消息");
@@ -2684,7 +2705,7 @@ export class ConversationService {
       }
       let naturalContext: string | undefined;
       let naturalIntent: NaturalIntent | undefined;
-      if (input.composerText !== undefined) {
+      if (input.composerText !== undefined && !chatAnalysis) {
         if (typeof input.composerText !== "string" || !input.composerText.trim() || !(input.composerSource || input.text.startsWith(input.composerText))) throw new CollaborationError("本人输入来源与发送内容不一致", 400);
         const naturalAction = naturalCollaborationAction(input.composerText);
         if (naturalAction && action === "steer") throw new CollaborationError("请等待本轮结束，再发送创建或交接要求", 409);
@@ -2697,10 +2718,10 @@ export class ConversationService {
           naturalContext = collaborationSuggestionContext(naturalIntent, (await this.readCollaboration(threadId)).tasks);
         }
       }
-      const taskRulesContext = input.composerText && preparationLink?.echo && this.options.echoTaskRuleDiscovery
+      const taskRulesContext = !chatAnalysis && input.composerText && preparationLink?.echo && this.options.echoTaskRuleDiscovery
         ? await this.options.echoTaskRuleDiscovery.context(input.composerText, "composerText", preparationLink.cwd) : undefined;
       const registerNatural = async (turnId: string) => {
-        if (action === "start" && input.composerSource && input.composerText && !preparationLink?.hostTask && !preparationLink?.collaboration && !preparationLink?.preparation) {
+        if (!chatAnalysis && action === "start" && input.composerSource && input.composerText && !preparationLink?.hostTask && !preparationLink?.collaboration && !preparationLink?.preparation) {
           try {
             await this.options.auxWorkerInput?.(threadId, turnId, input.composerText);
             this.#eventHandler({method: "conversation/auxWorkerInput", params: {threadId, turnId}});
@@ -2739,7 +2760,7 @@ export class ConversationService {
       if (preparation && input.approvalMode !== undefined) throw new Error("只读准备会话不可更改审批方式");
       const preparationDocument = preparation ? await this.#validatePreparation(preparation, preparationLink.cwd, true) : undefined;
       const supplementPreparation = preparation && !this.#preparationSupplemented.has(threadId);
-      const constraints = preparation ? await this.#preparationConfig(preparationLink!.cwd) : undefined;
+      const constraints = chatAnalysis ? { ...await this.#preparationConfig(preparationLink!.cwd), "features.hooks": false, "features.codex_hooks": false } : preparation ? await this.#preparationConfig(preparationLink!.cwd) : undefined;
       const newThread = this.#newThreads.get(threadId);
       const liveMetadata = action === "steer" && this.#ownTurns.get(threadId) === expectedTurnId ? this.#turnMetadata.get(threadId) : undefined;
       const newStatus = newThread?.status;
@@ -2748,12 +2769,15 @@ export class ConversationService {
       const current: ConversationReadResult = liveMetadata ? { thread: liveMetadata, turns: [] } : isNewIdleThread
         ? { thread: newThread, turns: [] }
         : await this.readPage(threadId);
-      if (!preparation && Array.isArray(current.thread.environments) && current.thread.environments.length === 0) {
+      if (!preparation && !chatAnalysis && Array.isArray(current.thread.environments) && current.thread.environments.length === 0) {
         throw new Error("空执行环境会话缺少有效的只读准备绑定，无法恢复业务约束，已拒绝发送");
       }
       if (preparation && current.thread.cwd !== preparationLink!.cwd) throw new Error("准备会话原生目录与绑定不一致");
+      if (chatAnalysis) {
+        if (current.thread.id !== threadId || current.thread.cwd !== preparationLink!.cwd) throw new Error("微信分析会话原生目录或身份与绑定不一致");
+      }
       let pipelineContext: string | undefined;
-      if (input.composerText && preparationLink?.projectId && !preparationLink.preparation && !preparationLink.controllerContinuation && this.#workbench && this.options.echoContentPipeline?.context) {
+      if (!chatAnalysis && input.composerText && preparationLink?.projectId && !preparationLink.preparation && !preparationLink.controllerContinuation && this.#workbench && this.options.echoContentPipeline?.context) {
         const status = await this.options.knowledgeLibrary?.status();
         if (status?.connection?.enabled && status.connection.readonly && status.health.ok) {
           const project = await this.#workbench.getProject(preparationLink.projectId), cwd = await fs.realpath(project.path);
@@ -2814,7 +2838,7 @@ export class ConversationService {
         ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
       if (naturalContext) nativeInput.push({type:"text", text:naturalContext});
       if (taskRulesContext) nativeInput.push({ type: "text", text: taskRulesContext });
-      if (this.options.larkDocuments && !preparation && action === "start" && this.client.connectionNonce && !preparationLink?.hostTask && !preparationLink?.collaboration) {
+      if (this.options.larkDocuments && !preparation && !chatAnalysis && action === "start" && this.client.connectionNonce && !preparationLink?.hostTask && !preparationLink?.collaboration) {
         const cwd = current.thread.cwd;
         if (typeof cwd === "string" && path.isAbsolute(cwd)) {
           const nonce = this.client.connectionNonce, context = this.options.larkDocuments.suggestionContext(input, nonce);
@@ -2851,7 +2875,7 @@ export class ConversationService {
         if(!this.options.mobileDouyin||!preparationLink||typeof current.thread.cwd!=='string'||await fs.realpath(current.thread.cwd)!==await fs.realpath(preparationLink.cwd))throw new Error('手机抖音素材缺少有效的项目绑定。');
         await this.options.mobileDouyin.execute(current.thread.cwd,'prepare_input',{text:input.text,attachments});
       }
-      if (!this.#loadedThreads.has(threadId) || (preparation && !isNewIdleThread)) {
+      if (chatAnalysis || !this.#loadedThreads.has(threadId) || (preparation && !isNewIdleThread)) {
         await this.#loadLinks();
         const binding = this.#links.get(threadId)?.echo;
         if (binding && !this.options.echoRulePackages) throw new Error("会话绑定 Echo 版本但版本服务不可用，拒绝无规则续接");
@@ -2860,11 +2884,11 @@ export class ConversationService {
         if (hookBinding && !this.options.echoHooks) throw new Error("会话绑定 Hook 版本但版本服务不可用，拒绝无检查续接");
         const cwd = current.thread.cwd;
         if (this.options.echoHooks && (typeof cwd !== "string" || !path.isAbsolute(cwd))) throw new Error("无法确认会话工作目录，拒绝加载 Hook 配置");
-        const hooks = await this.options.echoHooks?.configForBinding(hookBinding, cwd as string);
+        const hooks = chatAnalysis ? undefined : await this.options.echoHooks?.configForBinding(hookBinding, cwd as string);
         const knownWorkflow = this.options.namespace === "codex-managed" && preparationLink &&
           ["text", "image"].includes(preparationLink.workflowKind ?? "") && typeof preparationLink.taskId === "string" &&
           !!preparationLink.taskId.trim() && preparationLink.cwd === current.thread.cwd;
-        const developerInstructions = preparation
+        const developerInstructions = chatAnalysis ? WECHAT_ANALYSIS_INSTRUCTIONS : preparation
           ? supplementPreparation && preparationDocument ? [preparationInstructions(preparation, preparationDocument.content, preparationDocument.companion.content, echo?.developerInstructions),
               ...(preparationDocument.ingest ? [ingestInstructions(preparationDocument.ingest)] : []),
               ...(preparationDocument.intake ? [intakeInstructions(preparationDocument.intake)] : [])].join("\n\n") : undefined
@@ -2873,12 +2897,13 @@ export class ConversationService {
         if (current.thread.modelProvider && current.thread.modelProvider !== provider) throw new Error('会话服务归属不一致，已拒绝继续。');
         const providerConfig = await this.options.providerConfig?.(provider);
         const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, modelProvider: provider, ...(developerInstructions ? { developerInstructions } : {}),
-          ...(preparation ? { ...PREPARATION_POLICY, excludeTurns: true } : {}),
-          ...(!preparation && !knownWorkflow ? { excludeTurns: true } : {}),
+          ...(preparation || chatAnalysis ? { ...PREPARATION_POLICY, environments: [], excludeTurns: true } : {}),
+          ...(!preparation && !chatAnalysis && !knownWorkflow ? { excludeTurns: true } : {}),
           ...(hooks || constraints || providerConfig ? { config: { ...providerConfig, ...hooks?.config, ...constraints } } : {}) });
         if (preparation) assertPreparationPolicy(resumed);
+        if (chatAnalysis) { assertPreparationPolicy(resumed); assertEmptyEnvironments(resumed.thread); }
         if (preparation && supplementPreparation) this.#preparationSupplemented.add(threadId);
-        if (!preparation && !knownWorkflow && resumed.sandbox?.type === "readOnly" && resumed.approvalPolicy === "never") {
+        if (!preparation && !chatAnalysis && !knownWorkflow && resumed.sandbox?.type === "readOnly" && resumed.approvalPolicy === "never") {
           throw new Error("原生只读会话缺少有效的准备绑定或已登记工作流，无法恢复业务约束，已拒绝发送");
         }
         this.#loadedThreads.add(threadId);
@@ -2912,7 +2937,7 @@ export class ConversationService {
       }
       this.#startingTurns.add(threadId);
       try {
-        if (this.options.researchWorkspace && preparationLink) this.#researchAuthorization.beginTurn(threadId, await fs.realpath(preparationLink.cwd), preparationLink.projectId, input, this.client.connectionNonce, event => this.#eventHandler(event));
+        if (!chatAnalysis && this.options.researchWorkspace && preparationLink) this.#researchAuthorization.beginTurn(threadId, await fs.realpath(preparationLink.cwd), preparationLink.projectId, input, this.client.connectionNonce, event => this.#eventHandler(event));
 
         const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
         if ((input as unknown as { provider?: unknown }).provider !== undefined && (input as unknown as { provider?: unknown }).provider !== provider) throw new Error('已有会话不能切换 AI 服务，请新建聊天。');
@@ -2937,7 +2962,7 @@ export class ConversationService {
         if (naturalIntent) this.#naturalIntents.set(threadId, naturalIntent);
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
           threadId,
-          ...(preparation ? { environments: [], approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } } : {}),
+          ...(preparation || chatAnalysis ? { environments: [], approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } } : {}),
           ...(execution ? { model: execution.model, effort: execution.effort } : {}),
           ...(input.mode && execution ? { collaborationMode: { mode: input.mode, settings: {
             model: execution.model, reasoning_effort: execution.effort, developer_instructions: null
@@ -2953,6 +2978,8 @@ export class ConversationService {
           input: nativeInput
         });
         const turnId = response.turn.id;
+        if (chatAnalysis && (typeof turnId !== "string" || !turnId.trim())) throw new Error("微信分析回合编号未确认，不能登记本人回答");
+        if (chatAnalysis) this.#eventHandler({ method: "conversation/chatAnalysisAnswer", params: { threadId, turnId, text: input.text } });
         const lark = this.#larkIntents.get(threadId); if (lark && !lark.turnId) lark.turnId = turnId;
         await registerNatural(turnId);
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#ownTurns.set(threadId, turnId);
@@ -3146,6 +3173,7 @@ export class ConversationService {
     if (["suggest_capture_record", "knowledge_read_current", ...KNOWLEDGE_MAINTENANCE_TOOLS.map(value => value.name)].includes(tool)) throw new Error("记录建议与当前读取只接受原生所属回合的动态请求");
     await this.#loadLinks();
     const preparationLink = this.#links.get(threadId);
+    if (preparationLink?.chatAnalysis) throw new Error("微信分析会话没有宿主工具执行入口");
     if (preparationLink?.controllerContinuation) throw new Error("接续主控的宿主子任务只通过当前原生回合调用，外部业务服务关闭");
     const preparation = preparationLink?.preparation;
     if (preparationLink?.hostTask || preparationLink?.collaboration) throw new Error("宿主执行末端没有工作台业务或派发工具入口");
@@ -3358,6 +3386,8 @@ export class ConversationService {
 
   async #handleToolCall(requestId: string, connectionNonce: string | undefined, request: DynamicToolRequest): Promise<void> {
     try {
+      await this.#loadLinks();
+      if (this.#links.get(request.threadId)?.chatAnalysis) throw new Error("微信分析会话没有动态工具执行入口");
       let result: unknown;
       if (KNOWLEDGE_MAINTENANCE_TOOLS.some(tool => tool.name === request.tool)) {
         await this.#loadLinks(); const link = this.#links.get(request.threadId), binding = link?.preparation;
@@ -3439,6 +3469,7 @@ export class ConversationService {
 
   async approve(threadId: string, requestId: string, input: ConversationApprovalInput): Promise<void> {
     await this.#loadLinks();
+    if (this.#links.get(threadId)?.chatAnalysis && (!input.answers || Object.keys(input).some(key => key !== "answers" && key !== "connectionNonce"))) throw new Error("微信分析会话只接受文本答案，不能通过审批提升权限");
     if (this.#links.get(threadId)?.controllerContinuation && (this.#links.get(threadId)!.controllerContinuation!.state !== "active" || !input.answers || input.permissions || input.scope || input.action || input.decision)) throw new Error("接续主控不能提升已确认的项目权限");
     if (this.#links.get(threadId)?.collaboration) throw new CollaborationError("独立协作问题使用统一答复入口", 403);
     if (this.#links.get(threadId)?.hostTask && !input.answers) throw new Error("宿主子任务不允许提升权限，修改合同须回父会话");
