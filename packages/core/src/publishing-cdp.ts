@@ -85,7 +85,7 @@ export class PublishingPage {
       const frame = frameTree?.frame;
       // 同一站点的旧文档也可能处于 complete，必须先核对本次导航的 loader。
       if (frame?.id === result.frameId && (!result.loaderId || frame.loaderId === result.loaderId)) {
-        const ready = await this.evaluate<boolean>(`location.href === ${JSON.stringify(frame.url)} && location.origin === ${JSON.stringify(address.origin)} && document.readyState !== 'loading'`);
+        const ready = await this.evaluate<boolean>(`location.href === ${JSON.stringify(frame.url)} && location.origin === ${JSON.stringify(address.origin)} && document.readyState === 'complete'`);
         if (ready) { await this.assertSafe(); return; }
       }
       await new Promise(resolve => setTimeout(resolve, 250));

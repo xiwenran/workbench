@@ -55,7 +55,7 @@ async function main() {
   const required = (name: keyof typeof values) => { const value = values[name]; if (typeof value !== 'string' || !value) throw new Error(`缺少 --${name}`); return value; };
   if (command === 'capabilities') return {
     platforms: ['xiaohongshu', 'x'], channels: ['bitbrowser', 'yixiaoer'],
-    available: ['bitbrowser','yixiaoer'].map(channel => ({ platform: 'xiaohongshu', channel, media: 'images', validation: 'offline-only' })),
+    available: ['bitbrowser','yixiaoer'].map(channel => ({ platform: 'xiaohongshu', channel, media: 'images', validation: channel === 'bitbrowser' ? 'live-preview-single-account' : 'offline-only' })),
     pending: ['x', 'video'], workspace: { accounts: true, tasks: true, schedule: true, workbenchUi: true },
   };
   if (command === 'validate') return { status: 'valid-local-input', ...await inspectPublishingTask(JSON.parse(await readFile(path.resolve(required('task')), 'utf8'))), browserConnected: false, filesUploaded: false };

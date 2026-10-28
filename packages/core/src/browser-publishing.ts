@@ -20,6 +20,7 @@ export interface PublishingTask {
 export interface PublishingPreview {
   accountId: string; title: string; content: string; imageCount: number; targetId: string; imageKeys: string[];
   media?: { key: string; size: number; width: number; height: number; format: string }[];
+  topics?: {id:string;name:string}[];
 }
 export type PublishingSubmissionReceipt =
   { postId: string; requestId: string; source: 'observed-create-response' }
@@ -102,7 +103,7 @@ function checkPreview(task: PublishingTask, preview: PublishingPreview, imageHas
   if (preview.accountId !== task.accountId || preview.title !== task.title || normal(preview.content) !== normal(task.content) || preview.imageCount !== task.images.length || !preview.targetId
     || !Array.isArray(preview.imageKeys) || preview.imageKeys.length !== task.images.length || preview.imageKeys.some(key => !/^[a-f0-9]{64}$/.test(key))
     || JSON.stringify(preview.imageKeys) !== JSON.stringify(imageHashes)
-    || (baseline && (preview.targetId !== baseline.targetId || JSON.stringify(preview.imageKeys) !== JSON.stringify(baseline.imageKeys) || JSON.stringify(preview.media) !== JSON.stringify(baseline.media)))) throw new Error('浏览器预览与任务的账号、内容或图片顺序不一致，已停止');
+    || (baseline && (preview.targetId !== baseline.targetId || JSON.stringify(preview.imageKeys) !== JSON.stringify(baseline.imageKeys) || JSON.stringify(preview.media) !== JSON.stringify(baseline.media) || JSON.stringify(preview.topics)!==JSON.stringify(baseline.topics)))) throw new Error('浏览器预览与任务的账号、内容或图片顺序不一致，已停止');
 }
 
 /** 业务核心供 Codex 命令行与后续工作台服务共用，浏览器细节通过 adapter 注入。 */
@@ -200,7 +201,8 @@ export class BrowserPublishingService {
     });
   }
   /** 仅在从未进入提交的原尝试上，人工解除暂停并确认原摘要后重新填写。 */
-  async retryPreparation(id: string, confirmedDigest: string) {
+  async retryPreparation(id: string, confirmedDigest: string, existingPreview?: PublishingPreview) {
+    const baseline = existingPreview ? structuredClone(existingPreview) : undefined;
     return this.withRecord(id, async record => {
       const attempt = await this.owner(record);
       if (!['preparing', 'failed', 'prepared'].includes(attempt.stage) || !['preparing', 'failed', 'prepared'].includes(record.status) || record.submissionReceipt) throw new Error('该任务已进入提交或结果未明，不能重新上传');
@@ -208,10 +210,13 @@ export class BrowserPublishingService {
       await this.ledger.assertAvailable(record.task.platform, record.task.accountId);
       this.requireReview(record.task);
       if (JSON.stringify((await inspectImages(record.task)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('原任务素材已变化，请保留原记录并建立新任务');
+      if (baseline) checkPreview(record.task, baseline, record.imageHashes);
       await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'preparing');
       record.status = 'preparing'; delete record.preview; await this.save(record);
       try {
-        const preview = await this.adapter.prepare(record.task); checkPreview(record.task, preview, record.imageHashes);
+        // 已经上传且经操作者核对的页面只读回验，不再次上传。
+        const preview = baseline ? await this.adapter.inspect(record.task, baseline) : await this.adapter.prepare(record.task);
+        checkPreview(record.task, preview, record.imageHashes, baseline);
         record.preview = preview; record.status = 'prepared'; await this.save(record);
         await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'prepared'); return record;
       } catch (error) {

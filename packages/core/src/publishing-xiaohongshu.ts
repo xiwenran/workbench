@@ -5,8 +5,83 @@ import { PublishingSafetyStop } from './publishing-safety.js';
 
 const titleInput = `document.querySelector('input[placeholder*="标题"]')`;
 const contentInput = `document.querySelector('[contenteditable="true"][role="textbox"], .tiptap[contenteditable="true"], .ql-editor[contenteditable="true"]')`;
+export const publishingTopics = `(() => Array.from((${contentInput})?.querySelectorAll('a.tiptap-topic')||[]).map(e=>{
+  const topic=JSON.parse(e.getAttribute('data-topic')||'null');
+  if(!topic||!/^[a-f0-9]{24}$/.test(topic.id)||typeof topic.name!=='string'||!topic.name||e.getAttribute('contenteditable')!=='false'||e.firstChild?.nodeValue!=='#'+topic.name)throw Error('话题绑定无法核对');
+  return {id:topic.id,name:topic.name};
+}))()`;
+export function publishingTopicNames(content: string) {
+  return Array.from(content.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu),m=>m[1]!);
+}
+export function publishingTopicOption(name: string) {
+  return `Array.from(document.querySelectorAll('#creator-editor-topic-container .item')).find(e=>e.querySelector('.name')?.textContent===${JSON.stringify('#'+name)})`;
+}
+/** 使用联想列表绑定现有普通标签，绝不把普通文字或近似名称当作成功。 */
+export async function bindPublishingTopic(page: PublishingPage, name: string) {
+  const bound=await page.evaluate<{id:string;name:string}[]>(publishingTopics);
+  if(bound.some(t=>t.name===name))return;
+  await page.click(contentInput);
+  const selected=await page.evaluate<boolean>(`(()=>{
+    const editor=(${contentInput}),walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT),matches=[];let n;
+    const tag=${JSON.stringify('#'+name)};
+    while(n=walker.nextNode()){if(n.parentElement.closest('a.tiptap-topic'))continue;let start=0,i;while((i=n.nodeValue.indexOf(tag,start))>=0){
+      const before=n.nodeValue.slice(0,i),after=n.nodeValue.slice(i+tag.length);
+      if((!before||/\\s$/.test(before))&&(!after||/^\\s/.test(after)))matches.push({n,i});start=i+tag.length;
+    }}
+    if(matches.length!==1)return false;const {n:node,i}=matches[0],r=document.createRange();r.setStart(node,i);r.setEnd(node,i+tag.length);
+    const s=getSelection();s.removeAllRanges();s.addRange(r);return s.toString()===tag;
+  })()`);
+  if(!selected)throw new Error(`话题「${name}」缺失或重复，保留页面并停止`);
+  await page.assertSafe();await page.send('Input.insertText',{text:'#'});
+  await page.send('Input.insertText',{text:name});
+  try {await page.wait(`Boolean(${publishingTopicOption(name)})`,8000);}
+  catch(error){await page.assertSafe();throw new Error(`未找到精确话题「${name}」，保留页面供核对`,{cause:error});}
+  await page.click(publishingTopicOption(name));
+  await page.wait(`(${publishingTopics}).some(t=>t.name===${JSON.stringify(name)})`);
+  // 平台选中后自动补一个不换行空格；保留原任务已有的分隔符。
+  const autoSpace=await page.evaluate<boolean>(`(()=>{const s=getSelection();return s?.isCollapsed&&s.anchorNode?.nodeType===3&&s.anchorOffset>0&&s.anchorNode.nodeValue[s.anchorOffset-1]==='\\u00a0';})()`);
+  if(autoSpace){await page.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8});await page.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8});}
+}
+export const publishingContentText = `(() => {
+  const editor=(${contentInput});if(!editor)return '';
+  const nodes=Array.from(editor.childNodes);
+  if(editor.classList.contains('tiptap')) {
+    const visible=n=>{const s=getComputedStyle(n);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)<0.1)throw Error('正文含不可核对的隐藏内容');};
+    const inline=n=>{
+      if(n.nodeType===3)return n.nodeValue||'';
+      if(n.nodeType===1&&n.tagName==='A'&&n.classList.contains('tiptap-topic')){
+        const t=JSON.parse(n.getAttribute('data-topic')||'null');visible(n);
+        if(!t||!/^[a-f0-9]{24}$/.test(t.id)||typeof t.name!=='string'||n.getAttribute('contenteditable')!=='false'||n.firstChild?.nodeValue!=='#'+t.name)throw Error('话题绑定无法核对');
+        const children=Array.from(n.childNodes);if(children.length!==2||children[1].nodeType!==1||children[1].tagName!=='SPAN'||children[1].className!=='content-hide'||children[1].textContent!=='[话题]#')throw Error('话题结构无法核对');
+        return '#'+t.name;
+      }
+      if(n.nodeType!==1||!['SPAN','STRONG','B','EM','I','U','S','BR'].includes(n.tagName))throw Error('正文含未支持的嵌入结构');
+      visible(n);return n.tagName==='BR'?'\\n':Array.from(n.childNodes).map(inline).join('');
+    };
+    if(!nodes.every(n=>n.nodeType===1&&n.tagName==='P'))throw Error('正文段落结构无法核对');
+    return nodes.map(p=>{visible(p);return p.textContent===''&&Array.from(p.childNodes).every(n=>n.nodeType===1&&n.tagName==='BR')?'':Array.from(p.childNodes).map(inline).join('');}).join('\\n');
+  }
+  return editor.innerText||'';
+})()`;
 const imageCount = `document.querySelectorAll('.img-preview-area .pr, .image-item').length`;
 const publishButton = `Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim() === '发布')`;
+export const publishingImageInput = `Array.from(document.querySelectorAll('input[type="file"]')).find(e => /(?:^|,)(?:image\\/[^,]*|\\.(?:png|jpe?g|webp))(?:,|$)/i.test(e.accept.replace(/\\s/g,'')))`;
+export const publishingImageTab = `Array.from(document.querySelectorAll('div.creator-tab')).find(e => {
+  const r=e.getBoundingClientRect();if(e.textContent.trim()!=='上传图文'||r.x<0||r.y<0||r.width<=0||r.height<=0)return false;
+  for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n);if(s.visibility!=='visible'||s.display==='none'||Number(s.opacity)<0.1)return false;}
+  const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit&&(hit===e||e.contains(hit));
+})`;
+export const publishingImageGuideButton = `Array.from(document.querySelectorAll('button.feature-guide__btn')).find(e=>{
+  if(!/^(?:我知道了|知道了|关闭提示|完成引导|跳过引导)$/.test(e.textContent.trim()))return false;
+  let known=false,n=e.parentElement;
+  for(let i=0;n&&i<6&&n.tagName!=='BODY'&&n.tagName!=='HTML';i++,n=n.parentElement){
+    if(typeof n.className==='string'&&n.className.split(' ').some(c=>c==='feature-guide'||c.startsWith('feature-guide__'))&&n.innerText.includes('图片可以编辑啦，快来试试吧')&&n.innerText.includes('支持裁剪图片大小、选择模版或滤镜、添加贴纸和文字')){known=true;break;}
+  }
+  if(!known)return false;
+  const r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;
+  for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n);if(s.visibility!=='visible'||s.display==='none'||Number(s.opacity)<0.1)return false;}
+  const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit&&(hit===e||e.contains(hit));
+})`;
 // 读取实际显示图片的字节，URL 的稳定性或图片数量不能作为素材一致的证据。
 const hashImages = `async sources => {
   const hashes=[];
@@ -89,41 +164,42 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
   }
   private async readForm(page: PublishingPage, task: PublishingTask) {
     await page.assertSafe();
-    const form = await page.evaluate<{ accountId: string; title: string; content: string; imageCount: number; imageKeys: string[]; creator: boolean }>(`(async () => {
+    const form = await page.evaluate<{ accountId: string; title: string; content: string; topics: {id:string;name:string}[]; imageCount: number; imageKeys: string[]; creator: boolean }>(`(async () => {
       const items = Array.from(document.querySelectorAll('.img-preview-area .pr, .image-item'));
       const sources = items.map(e=>e.querySelector('img')?.currentSrc || e.querySelector('img')?.src || '');
       const imageKeys = sources.every(Boolean) ? await (${hashImages})(sources) : [];
-      return { accountId: (${creatorAccount}), title: (${titleInput})?.value || '', content: (${contentInput})?.innerText || '',
+      return { accountId: (${creatorAccount}), title: (${titleInput})?.value || '', content: (${publishingContentText}), topics: (${publishingTopics}),
       imageCount: items.length, imageKeys, creator: location.origin === 'https://creator.xiaohongshu.com' && location.pathname === '/publish/publish' };
     })()`);
     if (!form.creator) throw new PublishingSafetyStop('page-changed');
     if (form.accountId !== task.accountId) throw new PublishingSafetyStop('identity');
-    return { accountId: form.accountId, title: form.title, content: form.content, imageCount: form.imageCount, targetId: page.targetId, imageKeys: form.imageKeys };
+    if(JSON.stringify(form.topics.map(t=>t.name))!==JSON.stringify(publishingTopicNames(task.content)))throw new Error('话题未完整绑定或与任务不一致，保留页面并停止');
+    return { accountId: form.accountId, title: form.title, content: form.content, topics:form.topics, imageCount: form.imageCount, targetId: page.targetId, imageKeys: form.imageKeys };
   }
   async prepare(task: PublishingTask): Promise<PublishingPreview> {
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
     const page = await cdp.page(); // 新开独立页面，不挪用用户正在编辑的标签页。
-    await page.navigate('https://creator.xiaohongshu.com/');
     await page.navigate('https://creator.xiaohongshu.com/publish/publish?source=official');
     if (await page.wait<string>(creatorAccount) !== task.accountId) throw new PublishingSafetyStop('identity');
-    const tab = `Array.from(document.querySelectorAll('div.creator-tab')).find(e => {
-      const r=e.getBoundingClientRect(); return e.textContent.trim()==='上传图文' && r.x>=0 && r.y>=0 && r.width>0 && r.height>0;
-    })`;
+    const tab = publishingImageTab;
     await page.wait(`Boolean(${tab})`);
     await page.click(tab);
-    await page.wait(`Boolean(document.querySelector('input[type="file"][accept*="image"]'))`);
+    await page.wait(`Boolean(${publishingImageInput})`);
     const existing = await page.evaluate<number>(imageCount);
     if (existing) throw new Error('发布页已有图片，保留页面并停止');
     // 参考维护较新的上游，逐张提交并等预览出现，避免并行上传改变图片顺序。
     for (let index = 0; index < task.images.length; index++) {
-      await page.wait(`Boolean(document.querySelector('input[type="file"][accept*="image"]'))`);
-      await page.files(`document.querySelector('input[type="file"][accept*="image"]')`, [task.images[index]!]);
+      await page.wait(`Boolean(${publishingImageInput})`);
+      await page.files(publishingImageInput, [task.images[index]!]);
       await page.wait(`(${imageCount}) === ${index + 1}`, 120_000);
     }
     await page.wait(`Boolean(${titleInput}) && Boolean(${contentInput})`);
+    for (let i=0;i<2 && await page.evaluate(`Boolean(${publishingImageGuideButton})`);i++) await page.click(publishingImageGuideButton);
     await page.type(titleInput, task.title);
     await page.type(contentInput, task.content);
+    for(const name of publishingTopicNames(task.content))await bindPublishingTopic(page,name);
+    await page.click(titleInput); // 正常切换焦点，收起正文话题联想等输入区外浮层。
     return this.readForm(page, task);
   }
   async inspect(task: PublishingTask, preview: PublishingPreview) {
@@ -135,7 +211,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     const cdp = await this.connect(task.profileId);
     const page = await cdp.page(preview.targetId);
     const final = await this.readForm(page, task);
-    if (final.title !== preview.title || final.content.trim() !== preview.content.trim() || JSON.stringify(final.imageKeys) !== JSON.stringify(preview.imageKeys)) throw new PublishingSafetyStop('page-changed');
+    if (final.title !== preview.title || final.content.trim() !== preview.content.trim() || JSON.stringify(final.imageKeys) !== JSON.stringify(preview.imageKeys) || JSON.stringify(final.topics)!==JSON.stringify(preview.topics)) throw new PublishingSafetyStop('page-changed');
     // 只读监听本次普通点击产生的创建响应，不构造发布请求，也不保存请求头、正文或令牌。
     await page.send('Network.enable', { maxResourceBufferSize: 1024 * 1024, maxTotalBufferSize: 2 * 1024 * 1024 });
     let armed=false, requestId='', responseOK=false;

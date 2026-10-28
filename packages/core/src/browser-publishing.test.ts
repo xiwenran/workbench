@@ -10,10 +10,89 @@ import {runInNewContext} from 'node:vm';
 import { BrowserPublishingService, inspectPublishingTask, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
-import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount } from './publishing-xiaohongshu.js';
+import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic } from './publishing-xiaohongshu.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 const imageHash = createHash('sha256').update(Buffer.from('89504e470d0a1a0a', 'hex')).digest('hex');
+
+test('话题必须精确选择联想名称，近似、不可见字符后缀都不误选',()=>{
+ const item=(name:string)=>({querySelector:()=>({textContent:name})});
+ const wrong=item('#职场成长记'),invisible=item('#职场成长\u200b'),exact=item('#职场成长');
+ const select=(items:unknown[])=>runInNewContext(publishingTopicOption('职场成长'),{document:{querySelectorAll:()=>items}});
+ assert.equal(select([wrong,invisible]),undefined);assert.equal(select([wrong,exact]),exact);
+ assert.deepEqual(publishingTopicNames('正文\n\n#i人职场 #职场成长 #能力积累'),['i人职场','职场成长','能力积累']);
+});
+
+test('真实话题读取编号与名称并仅排除已知平台标记，伪造或额外内容拒绝',()=>{
+ const metadata={id:'a'.repeat(24),name:'职场成长'};
+ const text={nodeType:3,nodeValue:'#职场成长'};
+ const marker={nodeType:1,tagName:'SPAN',className:'content-hide',textContent:'[话题]#'};
+ const anchor={nodeType:1,tagName:'A',classList:{contains:()=>true},firstChild:text,childNodes:[text,marker],getAttribute:(key:string)=>key==='data-topic'?JSON.stringify(metadata):'false'};
+ const editor={classList:{contains:()=>true},childNodes:[{nodeType:1,tagName:'P',textContent:'#职场成长[话题]#',childNodes:[anchor]}],querySelectorAll:()=>[anchor]};
+ const context={document:{querySelector:()=>editor},getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})};
+ assert.equal(runInNewContext(publishingContentText,context),'#职场成长');
+ assert.equal(JSON.stringify(runInNewContext(publishingTopics,context)),JSON.stringify([metadata]));
+ marker.textContent='隐藏的其他正文';assert.throws(()=>runInNewContext(publishingContentText,context),/话题结构/);marker.textContent='[话题]#';
+ metadata.id='invalid';assert.throws(()=>runInNewContext(publishingTopics,context),/绑定/);
+});
+
+test('找不到精确话题时保留页面停止，已绑定话题不重复输入',async()=>{
+ let clicks=0,inserts=0;
+ const fake={evaluate:async(expression:string)=>expression===publishingTopics?[]:true,click:async()=>{clicks++;},assertSafe:async()=>{},send:async()=>{inserts++;},wait:async()=>{throw Error('没有精确项');}};
+ await assert.rejects(bindPublishingTopic(fake as unknown as PublishingPage,'职场成长'),/未找到精确话题/);
+ assert.equal(clicks,1);assert.equal(inserts,2);
+ fake.evaluate=async()=>[{id:'a'.repeat(24),name:'职场成长'}] as any;
+ await bindPublishingTopic(fake as unknown as PublishingPage,'职场成长');assert.equal(clicks,1);assert.equal(inserts,2);
+});
+
+test('当前正文按真实段落读取空行，保留文字变化，未知嵌入与隐藏内容明确拒绝',()=>{
+ const text=(v:string)=>({nodeType:3,nodeValue:v});
+ const first={nodeType:1,tagName:'P',textContent:'正文',innerText:'正文',childNodes:[text('正文')]};
+ const empty={nodeType:1,tagName:'P',textContent:'',innerText:'\n',childNodes:[{nodeType:1,tagName:'BR'}]};
+ const last={nodeType:1,tagName:'P',textContent:'#话题',innerText:'#话题',childNodes:[text('#话题')]};
+ const editor={classList:{contains:()=>true},childNodes:[first,empty,last],innerText:'正文\n\n\n\n\n#话题'};
+ const read=()=>runInNewContext(publishingContentText,{document:{querySelector:()=>editor},getComputedStyle:(n:any)=>({display:n.hidden?'none':'block',visibility:'visible',opacity:'1'})});
+ assert.equal(read(),'正文\n\n#话题');
+ last.childNodes=[text('不同正文')];assert.equal(read(),'正文\n\n不同正文');
+ last.tagName='DIV';assert.throws(read,/段落结构/);last.tagName='P';
+ last.childNodes=[{nodeType:1,tagName:'IMG',nodeValue:''} as any];assert.throws(read,/嵌入结构/);
+ last.childNodes=[{nodeType:1,tagName:'SPAN',hidden:true,childNodes:[text('隐藏文字')]} as any];assert.throws(read,/隐藏内容/);
+});
+
+test('普通编辑引导只选可见关闭按钮，不点隐藏占位或协议同意按钮',()=>{
+ const panel={tagName:'DIV',className:'feature-guide',innerText:'图片可以编辑啦，快来试试吧 支持裁剪图片大小、选择模版或滤镜、添加贴纸和文字',parentElement:null};
+ const make=(text:string,parent=panel)=>({textContent:text,parentElement:parent,getBoundingClientRect:()=>({x:10,y:10,width:80,height:30}),contains:()=>true});
+ const hidden=make('我知道了'),agreement=make('我知道了',{...panel,innerText:'请阅读协议并确认'}),close=make('关闭提示');
+ const actual=runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[hidden,agreement,close],elementFromPoint:()=>close},getComputedStyle:(e:unknown)=>({visibility:'visible',display:'block',opacity:e===hidden?'0':'1'})});
+ assert.equal(actual,close);
+ assert.equal(runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[agreement]}}),undefined);
+});
+
+test('上传入口跳过透明占位标签，并识别当前扩展名形式的图片输入',()=>{
+ const placeholder={textContent:'上传图文',parentElement:null,getBoundingClientRect:()=>({x:10,y:10,width:96,height:40}),contains:()=>false};
+ const real={...placeholder,contains:()=>true};const hit={};
+ const context={document:{querySelectorAll:()=>[placeholder,real],elementFromPoint:()=>hit},getComputedStyle:(e:unknown)=>({visibility:'visible',display:'flex',opacity:e===placeholder?'0.00001':'1'})};
+ assert.equal(runInNewContext(publishingImageTab,context),real);
+ const video={accept:'.mp4,.mov'},wrong={accept:'.jpg.exe'},images={accept:'.jpg,.jpeg,.png,.webp'};
+ assert.equal(runInNewContext(publishingImageInput,{document:{querySelectorAll:()=>[video,wrong,images]}}),images);
+});
+
+test('上传后中断可在解除暂停后只读复核原页面，内容或提交状态不符仍拒绝',async()=>{
+ const f=await fixture();let prepares=0;
+ f.adapter.prepare=async()=>{prepares++;throw Error('上传后提示遮挡');};
+ await assert.rejects(f.service.prepare(f.task),/提示遮挡/);
+ const record=await f.service.read('sample');
+ const page=await f.adapter.inspect(f.task,{} as any);
+ await assert.rejects(f.service.retryPreparation('sample',record.digest,page),/暂停/);
+ const status=await f.ledger.status(f.task.platform,f.task.accountId);
+ await f.ledger.acknowledge(f.task.platform,f.task.accountId,status.digest,'核对原页面及未提交状态');
+ const resumed=await f.service.retryPreparation('sample',record.digest,page);
+ assert.equal(resumed.status,'prepared');assert.equal(prepares,1);assert.equal(f.clicks(),0);
+ f.edit();
+ await assert.rejects(f.service.retryPreparation('sample',record.digest,page),/预览/);
+ const g=await fixture(),ready=await g.service.prepare(g.task);g.fail();await g.service.submit('sample',ready.digest);
+ await assert.rejects(g.service.retryPreparation('sample',ready.digest,ready.preview),/提交|结果未明/);
+});
 
 test('创作者站点读取当前 Vue 账号 UID，来源冲突或缺少身份时停止',()=>{
  const uid='a'.repeat(24),other='b'.repeat(24);
@@ -198,10 +277,10 @@ test('小红书适配器完整填写路径使用新页面，填写阶段零次�
     navigate: async (url: string) => { events.push(new URL(url).pathname); },
     closeOwnTab: async () => { events.push('close-account-probe'); },
     wait: async (expression: string) => expression.includes('const ids=new Set') ? accountId : expression.includes('__INITIAL_STATE__') ? { id: accountId, name: '测试账号' } : true,
-    click: async (expression: string) => { events.push(expression.includes('上传图文') ? 'image-tab' : 'publish'); },
+    click: async (expression: string) => { events.push(expression.includes('上传图文') ? 'image-tab' : expression.includes('发布') ? 'publish' : 'focus-title'); },
     files: async () => { events.push('upload'); },
     type: async () => { events.push('input'); },
-    evaluate: async (expression: string) => expression.includes('creator:') ? { accountId, title: f.task.title, content: f.task.content, imageCount: 1, imageKeys: ['0'.repeat(64)], creator: true } : 0,
+    evaluate: async (expression: string) => expression.includes('creator:') ? { accountId, title: f.task.title, content: f.task.content, topics:[], imageCount: 1, imageKeys: ['0'.repeat(64)], creator: true } : 0,
   };
   t.mock.method(PublishingCdp, 'connect', async () => ({ page: async () => page, close: () => {} }));
   const browser = new BitBrowserClient();
@@ -211,6 +290,8 @@ test('小红书适配器完整填写路径使用新页面，填写阶段零次�
   assert.equal(events.includes('upload'), true);
   assert.equal(events.includes('publish'), false);
   assert.equal(events.filter(e => e === 'input').length, 2);
+  assert.equal(events.includes('focus-title'),true);
+  assert.equal(events.includes('/'),false,'直达发布页，避免首页冷启动与第二次导航交错');
   accountId = 'other'; events.length = 0;
   await assert.rejects(adapter.prepare(f.task), /账号.*不一致/);
   assert.equal(events.includes('upload'), false);
@@ -260,6 +341,7 @@ test('同域导航等待本次文档加载，不读取旧页就绪状态', async
       if (params?.expression?.includes('const visible')) return { result: { value: null } };
       documentReads++;
       assert.equal(frameReads >= 2, true, '新文档加载前不得读取旧页并判为完成');
+      assert.ok(params.expression?.includes("document.readyState === 'complete'"));
       return { result: { value: true } };
     }
     throw new Error(`unexpected ${method}`);
@@ -408,7 +490,7 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   const methods:string[]=[];
   const page={
     targetId:'tab-test',assertSafe:async()=>{},
-    evaluate:async()=>({accountId:f.task.accountId,title:f.task.title,content:f.task.content,imageCount:1,imageKeys:[imageHash],creator:true}),
+    evaluate:async()=>({accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[imageHash],creator:true}),
     send:async(method:string)=>{methods.push(method);return method==='Network.getResponseBody'?{body:JSON.stringify({success:true,code:0,data:{note_id:'a'.repeat(24)}}),base64Encoded:false}:{};},
     observe:(value:typeof listener)=>{listener=value;return()=>{removed=true;};},
     click:async()=>{
@@ -421,7 +503,7 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   };
   const adapter=new XiaohongshuPublishingAdapter({} as BitBrowserClient);
   (adapter as any).connect=async()=>({page:async()=>page});
-  const receipt=await adapter.submit(f.task,await f.adapter.prepare(f.task));
+  const receipt=await adapter.submit(f.task,{...await f.adapter.prepare(f.task),topics:[]});
   assert.equal(receipt?.source === 'observed-create-response' && receipt.requestId,'create-1');
   assert.deepEqual(methods,['Network.enable','Network.getResponseBody']);
   assert.equal(removed,true);
