@@ -122,3 +122,84 @@ test("历史页删除沿用已有确认和废纸篓接口", async () => {
     workbenchApi.listProjectArtifacts = originalArtifacts; workbenchApi.trashProjectArtifact = originalTrash;
   }
 });
+
+test("全局记录按来源区分同名编号，切换会话项目不重读，操作沿用源归属", async context => {
+  const first = { id: "p1", name: "会话资料", path: "/tmp/one", status: "active" };
+  const second = { id: "p2", name: "内容雷达", path: "/tmp/two", status: "active" };
+  const state = { projects: [first, second], businessWorkspaces: { research: second } } as unknown as BootstrapState;
+  const listCalls: string[] = [], confirmCalls: string[] = [], trashCalls: string[] = [];
+  const confirmed = new Set<string>(), deleted = new Set<string>();
+  context.mock.method(projectContentApi, "list", async (projectId: string) => {
+    listCalls.push(projectId);
+    return deleted.has(projectId) ? [] : [{ ...items[0]!, title: projectId, path: `/${projectId}.png`, preview: `/${projectId}.png`, status: confirmed.has(projectId) ? "confirmed" : "draft" }];
+  });
+  context.mock.method(workbenchApi, "listProjectArtifacts", async (projectId: string) => deleted.has(projectId) ? [] : [{ ...artifact, imagePaths: [`/${projectId}.png`] }]);
+  context.mock.method(projectContentApi, "confirm", async (projectId: string) => {
+    confirmCalls.push(projectId); confirmed.add(projectId); return { ...items[0]!, title: projectId, status: "confirmed" as const };
+  });
+  context.mock.method(workbenchApi, "trashProjectArtifact", async (input: { projectId: string; paths: string[] }) => {
+    trashCalls.push(input.projectId); deleted.add(input.projectId); return { trashed: input.paths, failed: [] };
+  });
+  const composeOwners: string[] = [], draftOwners: string[] = [];
+  context.mock.method(workbenchApi, "listRongjingTemplates", async (projectId: string) => {
+    composeOwners.push(projectId); return { available: false, templates: [], message: "资源尚未准备" };
+  });
+  context.mock.method(workbenchApi, "previewLocalDraft", async (projectId: string) => {
+    draftOwners.push(projectId); return { images: [] };
+  });
+  context.mock.method(workbenchApi, "listLocalDrafts", async () => []);
+  const { window, host } = setupDom();
+  const root = createRoot(host);
+  const continued: string[] = [], mobile: string[] = [];
+  const render = (selectedProjectId: string) => <HistoryModule bootstrap={state} selectedProjectId={selectedProjectId}
+    onShowToast={() => undefined} onError={error => assert.fail(error)}
+    onContinueEditing={item => continued.push(item.projectId)} onMobileDouyin={(_name, paths, projectId) => mobile.push(`${projectId}:${paths[0]}`)} />;
+  try {
+    await act(async () => root.render(render("p1")));
+    assert.deepEqual(listCalls.sort(), ["p1", "p2"]);
+    assert.equal(host.querySelectorAll(".history-row").length, 2);
+    await act(async () => root.render(render("unrelated")));
+    assert.equal(listCalls.length, 2);
+    assert.equal(host.querySelectorAll(".history-row").length, 2);
+    await act(async () => (host.querySelector('[aria-label="查看 p2"]') as HTMLElement).dispatchEvent(new window.Event("click", { bubbles: true })));
+    await act(async () => button(host, "继续编辑").click());
+    await act(async () => button(host, "存入抖音草稿").click());
+    assert.deepEqual(continued, ["p2"]);
+    assert.deepEqual(mobile, ["p2:/p2.png"]);
+    await act(async () => button(host, "融景合成").click());
+    assert.deepEqual(composeOwners, ["p2"]);
+    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLElement).click());
+    await act(async () => button(host, "整理草稿").click());
+    assert.deepEqual(draftOwners, ["p2"]);
+    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLElement).click());
+    await act(async () => button(host, "确认成品").click());
+    assert.deepEqual(confirmCalls, ["p2"]);
+    assert.match(host.querySelector('[aria-label="查看 p1"]')?.textContent ?? "", /草稿/);
+    await act(async () => button(host, "删除").click());
+    await act(async () => (document.querySelector(".studio-btn-danger-lg") as HTMLElement).click());
+    assert.deepEqual(trashCalls, ["p2"]);
+    assert.equal(host.querySelectorAll(".history-row").length, 1);
+    assert.ok(host.querySelector('[aria-label="查看 p1"]'));
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("全局记录展示来源读取失败并保留其他来源，正文读取使用源编号", async context => {
+  const state = { projects: [{ id: "p1", name: "正常来源", path: "/one" }, { id: "bad", name: "不可读来源", path: "/bad" }] } as BootstrapState;
+  context.mock.method(projectContentApi, "list", async (projectId: string) => {
+    if (projectId === "bad") throw new Error("目录不可读");
+    return [items[1]!];
+  });
+  context.mock.method(workbenchApi, "listProjectArtifacts", async () => []);
+  const readOwners: string[] = [], editedOwners: string[] = [];
+  context.mock.method(projectContentApi, "get", async (projectId: string) => { readOwners.push(projectId); return { item: items[1]!, text: "正文" }; });
+  const { host } = setupDom();
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<HistoryModule bootstrap={state} selectedProjectId="" onShowToast={() => undefined} onError={() => undefined} onContinueContentEditing={item => editedOwners.push(item.projectId)} />));
+    assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /不可读来源：目录不可读/);
+    assert.deepEqual(readOwners, ["p1"]);
+    await act(async () => button(host, "继续编辑").click());
+    assert.deepEqual(editedOwners, ["p1"]);
+    assert.equal(host.querySelectorAll(".history-row").length, 1);
+  } finally { await act(async () => root.unmount()); }
+});

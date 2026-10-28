@@ -227,7 +227,7 @@ export function OperationsFeedbackPanel({ projectId }: { projectId: string }) {
   return <section className="ops-feedback" aria-label="我的发布数据">
     <div className="ops-feedback__toolbar"><p>保存本人已发布作品的反馈，累计数据按最新记录展示。</p><button className="ghost-button" disabled={busy||loading} onClick={()=>setRevision(x=>x+1)}>刷新</button></div>
     {error && <p role="alert" className="research-error">{error}</p>}{notice && <p role="status" className="research-notice">{notice}</p>}
-    {loading && <p role="status">正在读取当前项目的数据…</p>}
+    {loading && <p role="status">正在读取运营数据…</p>}
     {data && dataProject===projectId && <FeedbackAnalytics key={projectId} view={data} projectId={projectId} onSaved={()=>setRevision(value=>value+1)}/>}
     <details className="ops-feedback__management"><summary>导入与账号管理</summary>
     <details open={!accounts.length}><summary>登记自己的账号</summary><form className="ops-feedback__form" onSubmit={addAccount}>
@@ -284,7 +284,7 @@ export function OperationsFeedbackPanel({ projectId }: { projectId: string }) {
       {displayedPreview && <section className="ops-feedback__preview" aria-label="导入预览"><h4>{previewIsRemote?'蚁小二回收':displayedPreview.fileName} · {displayedPreview.rows.length} 篇作品</h4><p>{account?.name} · {displayedPreview.basis==='lifetime'?'累计数据':'期间数据'} · {date(displayedPreview.observedAt)}</p>
         <div className="research-table-scroll"><table><thead><tr><th>作品</th><th>点赞</th><th>收藏</th><th>阅读／播放</th></tr></thead><tbody>{displayedPreview.rows.slice(0,8).map(row=><tr key={row.platformPostId}><td>{row.title}<small>{row.platformPostId}</small></td><td>{metric(row.metrics.likes)}</td><td>{metric(row.metrics.saves)}</td><td>{metric(row.metrics.views)}</td></tr>)}</tbody></table></div>
         <p>{displayedPreview.duplicate?'相同数据和字段映射已经导入，本次会跳过。':`预览前 ${Math.min(8,displayedPreview.rows.length)} 篇，确认后保存全部 ${displayedPreview.rows.length} 篇。`}</p>
-        <button className="primary-button" disabled={busy||loading||!account||displayedPreview.accountId!==accountId} onClick={confirmPreview}>确认导入当前项目</button>
+        <button className="primary-button" disabled={busy||loading||!account||displayedPreview.accountId!==accountId} onClick={confirmPreview}>确认导入运营数据</button>
       </section>}
       <section aria-label="作品反馈明细"><div className="ops-feedback__toolbar"><h3>作品明细</h3><button className="ghost-button" disabled={busy||!publications.length} onClick={()=>void copyAnalysis()}>复制复盘材料</button></div>
         {!publications.length?<p className="research-muted">当前账号还没有发布记录，登记作品或导入数据后会显示在这里。</p>:<div className="research-table-scroll"><table><thead><tr><th>作品</th><th>阅读／播放</th><th>曝光</th><th>点赞</th><th>收藏</th><th>评论</th><th>历史</th></tr></thead><tbody>{publications.map(p=><tr key={p.id}><td>{p.url?<a href={p.url} target="_blank" rel="noreferrer noopener">{p.title}</a>:p.title}<small>{p.topic||'未标记选题'} · {p.platformPostId}</small></td>{(['views','impressions','likes','saves','comments'] as MetricKey[]).map(k=><td key={k}>{metric(p.latest?.metrics[k])}</td>)}<td><button className="ghost-button" onClick={()=>setSelected(p.id)}>{p.history.length} 次记录</button></td></tr>)}</tbody></table></div>}

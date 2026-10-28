@@ -11,6 +11,88 @@ import { workbenchApi } from "./lib/workbench-api.js";
 import { EMPTY_SETTINGS } from "./lib/presets.js";
 import { knowledgeApi } from "./lib/knowledge-api.js";
 import { projectContentApi } from "./lib/project-content-api.js";
+import { socialResearchApi } from "./lib/social-research-api.js";
+import { operationsFeedbackApi } from "./lib/operations-feedback-api.js";
+
+test("业务空间集成：切换已登记和普通 AI 目录后运营反馈仍读取固定来源", async context => {
+  const cssHook = registerHooks({ load(url, hookContext, nextLoad) {
+    return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : nextLoad(url, hookContext);
+  } });
+  const { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement,
+    HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement,
+    Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+    localStorage: { getItem: () => null, setItem() {} } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const project = (id: string, path: string) => ({ id, name: id, path, status: "active", primaryLanguage: "zh-CN", createdAt: "2026-10-28T00:00:00Z", updatedAt: "2026-10-28T00:00:00Z", lastOpenedAt: "2026-10-28T00:00:00Z" });
+  const registered = project("registered", "/fixture/registered");
+  const keys = ["research", "feedback", "video", "rongjing", "products", "mobile", "publishing", "knowledge", "creation"];
+  const businessWorkspaces = Object.fromEntries(keys.map(key => [key, project(`business-${key}`, `/fixture/business/${key}`)]));
+  const state = { managedCodex: false, settings: { ...EMPTY_SETTINGS, projectRoot: registered.path },
+    projects: [registered], businessWorkspaces, groups: [], extensions: [], tasks: [],
+    environment: { providers: { items: [] }, imageProviders: { items: [] } } } as unknown as BootstrapState;
+  context.mock.method(workbenchApi, "bootstrap", async () => state);
+  context.mock.method(workbenchApi, "listWorkspaceDirectories", async () => [{ cwd: "/fixture/unregistered", name: "普通目录", status: "available" }]);
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
+  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, "savePreferences", async input => input);
+  context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "saveClientState", async () => ({}));
+  const radarReads: string[] = [], feedbackReads: string[] = [];
+  context.mock.method(socialResearchApi, "accounts", async (id: string) => { radarReads.push(id); return []; });
+  context.mock.method(socialResearchApi, "list", async () => []);
+  context.mock.method(operationsFeedbackApi, "view", async (id: string) => {
+    feedbackReads.push(id); return { accounts: [], publications: [], summaries: [], snapshotCount: 0, collectionPlans: [] };
+  });
+  const intakeOwners: string[] = [];
+  context.mock.method(knowledgeApi, "intakeList", async (id: string) => { intakeOwners.push(id); return []; });
+  context.mock.method(knowledgeApi, "status", async () => ({ connection: null, health: { ok: false, error: "测试未连接知识库" } }));
+  const { App } = await import("./App.js");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const click = async (selector: string, label: string) => {
+    const button = [...host.querySelectorAll<HTMLButtonElement>(selector)].find(node => node.textContent?.includes(label));
+    assert.ok(button, label); await act(async () => button.click());
+  };
+  const mainConversation = () => host.querySelector('.conversation:not(.conversation--embedded)')!;
+  try {
+    await act(async () => root.render(<App />));
+    await click(".nav-rail__group-btn", "内容雷达");
+    await click(".research-nav__items button", "我的数据");
+    assert.deepEqual(feedbackReads, ["business-feedback"]);
+    assert.deepEqual(radarReads, ["business-research"]);
+    for (const directory of ["/fixture/unregistered", registered.path]) {
+      await click(".nav-rail__group-btn", "AI 对话");
+      const choose = mainConversation().querySelector<HTMLButtonElement>(`.conversation__nav-project-toggle[title="${directory}"]`);
+      assert.ok(choose, directory); await act(async () => choose.click());
+      assert.equal(mainConversation().querySelector('.conversation__cwd-trigger')?.getAttribute("title"), directory);
+      await click(".nav-rail__group-btn", "内容雷达");
+      assert.ok(host.querySelector(".ops-feedback"));
+      await click(".ops-feedback button", "刷新");
+      assert.equal(feedbackReads.at(-1), "business-feedback");
+    }
+    assert.deepEqual(feedbackReads, ["business-feedback", "business-feedback", "business-feedback"]);
+    assert.ok(radarReads.every(id => id === "business-research"));
+    // 业务知识目录未登记在 projects 中，主会话仍应识别其归属并打开对应资料入口。
+    await click(".nav-rail__group-btn", "AI 对话");
+    await act(async () => mainConversation().querySelector<HTMLButtonElement>('.conversation__cwd-trigger')!.click());
+    const pathInput = mainConversation().querySelector<HTMLInputElement>('[aria-label="本机目录绝对路径"]');
+    assert.ok(pathInput); pathInput.value = businessWorkspaces.knowledge!.path;
+    await click('[aria-label="切换工作目录"] button', "切换");
+    assert.equal(mainConversation().querySelector('.conversation__cwd-trigger')?.getAttribute("title"), businessWorkspaces.knowledge!.path);
+    const organize = mainConversation().querySelector<HTMLButtonElement>('[aria-label="整理资料"]');
+    assert.ok(organize); assert.equal(organize.disabled, false);
+    await act(async () => organize.click());
+    assert.deepEqual(intakeOwners, ["business-knowledge"]);
+    const intakePanel = document.querySelector('[aria-label="本地资料分流"]');
+    assert.ok(intakePanel);
+    assert.doesNotMatch(intakePanel.textContent ?? "", /请先选择一个工作台项目|项目已切换/);
+  } finally { await act(async () => root.unmount()); cssHook.deregister(); }
+});
 
 test("首次启动成功不提交无法连接帧，真正读取失败仍可重试恢复", async () => {
   const cssHook = registerHooks({ load(url, context, nextLoad) {

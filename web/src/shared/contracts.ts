@@ -9,6 +9,7 @@ import type {
   ProjectArtifactEntry
 } from "@core/index.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
+import type { BusinessWorkspaces } from "@core/business-workspaces.js";
 import type { SkillRunProgress, WorkbenchSkill } from "@core/skill-types.js";
 
 export interface BootstrapState {
@@ -17,6 +18,8 @@ export interface BootstrapState {
   settings: AppSettings;
   environment: EnvironmentSnapshot;
   projects: ProjectRecord[];
+  businessWorkspaces?: BusinessWorkspaces;
+  businessWorkspaceError?: string;
   groups: ProjectGroup[];
   tasks: TaskRecord[];
   extensions: Array<ExtensionManifest & { url: string }>;

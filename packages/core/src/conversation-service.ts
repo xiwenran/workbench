@@ -289,7 +289,7 @@ function preferences(value: unknown): ConversationPreferences {
   return { pinnedThreads, collapsedCwds, hiddenCwds };
 }
 type ToolWorkbench = Pick<WorkbenchService,
-  "getProject" | "listProjects" | "loadSettings" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages">;
+  "getProject" | "listProjects" | "loadSettings" | "listProjectArtifacts" | "listVisualCatalogs" | "runCatalogVisualSkill" | "generateAiImages"> & Partial<Pick<WorkbenchService, "getBusinessWorkspaces">>;
 type DynamicToolRequest = { threadId: string; turnId?: string; callId?: string; tool: string; arguments: unknown };
 type PendingCaptureSuggestion = { threadId: string; turnId: string; callId: string; connectionNonce: string; suggestion: import("./conversation-types.js").CaptureRecordSuggestion };
 type PendingMaintenance = { threadId: string; turnId: string; connectionNonce: string; maintenance?: { callId: string; workflow: "publication" | "profile"; previewId: string; previewHash: string }; sync?: { callId: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string } };
@@ -1855,6 +1855,8 @@ export class ConversationService {
       const [settings, projects] = await Promise.all([this.#workbench.loadSettings(), this.#workbench.listProjects()]);
       if (settings.projectRoot) candidates.push(settings.projectRoot);
       candidates.push(...projects.map(project => project.path));
+      const business = await this.#workbench.getBusinessWorkspaces?.();
+      candidates.push(...Object.values(business ?? {}).map(project => project.path));
     }
     for (const candidate of new Set(candidates)) {
       if ((await directoryStatus(candidate)).status === "available" && await fs.realpath(candidate) === canonical) return;
@@ -2548,7 +2550,7 @@ export class ConversationService {
     const turn = thread.turns?.find(t => t.id === source.turnId), item = turn?.items?.find(i => i.id === source.itemId);
     if (thread.id !== source.threadId || thread.cwd !== link.cwd || turn?.status !== 'completed' || !item || item.truncated || item.historyTextTruncated) throw new Error('请选择已完成回合中的完整管线结果');
     const cwd = await fs.realpath(link.cwd);
-    const projects = await this.#workbench.listProjects();
+    const projects = [...await this.#workbench.listProjects(), ...Object.values(await this.#workbench.getBusinessWorkspaces?.() ?? {})];
     const project = projects.find(p => p.path === cwd && p.status !== 'missing');
     if (!project) throw new Error('此会话没有有效的当前项目');
     let raw: string;

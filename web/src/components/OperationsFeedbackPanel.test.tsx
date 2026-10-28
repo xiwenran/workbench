@@ -73,7 +73,7 @@ test('CSV/JSON 先读取再预览，修改时间使确认失效，确认明确�
   context.mock.method(api, 'confirm', async (project, token) => { confirmations.push({ project, token }); return { imported: 1, duplicate: false }; });
   const ui = await mount();
   try {
-    assert.equal(ui.button('确认导入当前项目'), undefined);
+    assert.equal(ui.button('确认导入运营数据'), undefined);
     let day = 24;
     for (const name of ['反馈.csv', '反馈.json']) {
       await ui.upload(name);
@@ -85,7 +85,7 @@ test('CSV/JSON 先读取再预览，修改时间使确认失效，确认明确�
       assert.equal(ui.host.querySelector('[aria-label="导入预览"]'), null);
     }
     await act(async () => ui.button('预览导入').click());
-    await act(async () => ui.button('确认导入当前项目').click());
+    await act(async () => ui.button('确认导入运营数据').click());
     assert.deepEqual(confirmations, [{ project: 'owned', token: 'preview-owned' }]);
     assert.match(ui.host.textContent!, /已保存 1 条反馈/);
     assert.deepEqual(inspections.map(value => value.input.format), ['csv', 'json']);
@@ -131,7 +131,7 @@ test('项目卸载重建后丢弃旧项目迟到的导入预览', async context 
     await ui.render('other');
     await act(async () => release(preview()));
     assert.equal(ui.host.querySelector('[aria-label="导入预览"]'), null);
-    assert.equal(ui.button('确认导入当前项目'), undefined);
+    assert.equal(ui.button('确认导入运营数据'), undefined);
     assert.equal(ui.button('预览导入'), undefined);
   } finally { await act(async () => ui.root.unmount()); }
 });
@@ -156,7 +156,7 @@ test('蚁小二取数使用独立映射，明确确认累计口径后才预览�
     assert.equal(ui.button('预览蚁小二数据').disabled, false);
     await act(async () => ui.button('预览蚁小二数据').click());
     assert.match(ui.host.querySelector('[aria-label="导入预览"]')!.textContent!, /蚁小二回收/);
-    await act(async () => ui.button('确认导入当前项目').click());
+    await act(async () => ui.button('确认导入运营数据').click());
     assert.deepEqual(calls, [{ project: 'owned', accountId: 'account' }, { project: 'owned', token: 'remote-token', mapping: { postId: 'remote-id', likes: 'remote-likes' } }]);
     assert.ok(reads >= 2);
     assert.equal(ui.button('保存回收设置').disabled, false);

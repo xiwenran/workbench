@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { businessWorkspaceContext, keepBusinessWorkspace } from './lib/business-workspace-context.js';
 import type { KnowledgeSaveHandoff } from "./components/KnowledgeSavePanel.js";
 import { KnowledgeCapturePanel } from "./components/KnowledgeCapturePanel.js";
 import type { KnowledgeIngestHandoff } from "./components/KnowledgeIngestPanel.js";
@@ -116,13 +117,21 @@ export function App() {
   );
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [selectedCwd, setSelectedCwd] = useState("");
-  const workProjectId = selectedProjectId
-    || bootstrap?.projects.find((project) => project.path === bootstrap.settings.projectRoot && project.status !== "missing")?.id
-    || bootstrap?.projects.find((project) => project.status !== "missing")?.id || "";
+  const business = useMemo(() => ({
+    creation: businessWorkspaceContext(bootstrap, 'creation'),
+    research: businessWorkspaceContext(bootstrap, 'research'),
+    feedback: businessWorkspaceContext(bootstrap, 'feedback'),
+    rongjing: businessWorkspaceContext(bootstrap, 'rongjing'),
+    publishing: businessWorkspaceContext(bootstrap, 'publishing'),
+    video: businessWorkspaceContext(bootstrap, 'video'),
+    products: businessWorkspaceContext(bootstrap, 'products'),
+    mobile: businessWorkspaceContext(bootstrap, 'mobile'),
+    knowledge: businessWorkspaceContext(bootstrap, 'knowledge')
+  }), [bootstrap]);
   const onConversationCwdChange = useCallback((cwd: string) => {
     setSelectedCwd(cwd);
-    setSelectedProjectId(bootstrap?.projects.find((project) => project.path === cwd && project.status !== "missing")?.id ?? "");
-  }, [bootstrap?.projects]);
+    setSelectedProjectId([...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.path === cwd && project.status !== "missing")?.id ?? "");
+  }, [bootstrap?.projects, bootstrap?.businessWorkspaces]);
   const [activeModule, setActiveModule] = useState<AppModule>("conversation");
   const [researchVisited, setResearchVisited] = useState(false);
   const [knowledgeVisited, setKnowledgeVisited] = useState(false);
@@ -304,11 +313,11 @@ export function App() {
     setSelectedProjectId(id);
   }
 
-  function openVisualHistory(item: VisualArtifactGroup) {
-    const projectId = item.edit?.projectId ?? selectedProjectId;
+  function openVisualHistory(item: VisualArtifactGroup & { projectId?: string }) {
+    const projectId = item.projectId ?? item.edit?.projectId;
     const kind = CONTENT_CREATION_TOOLS.find((tool) => tool.skillName === item.skillName)?.kind;
     if (!kind) return;
-    const historyProject = bootstrap?.projects.find((project) => project.id === projectId && project.status !== "missing");
+    const historyProject = [...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === projectId && project.status !== "missing");
     if (!historyProject) { setError("原项目不可用，请先恢复项目目录。"); return; }
     setWorkflowHistory({ requestId: crypto.randomUUID(), tool: kind, cwd: historyProject.path,
       text: [item.edit?.sourceText, item.edit?.extraRequirements, "继续编辑所附历史成品；在消息中补充具体修改要求。"].filter(Boolean).join("\n\n"),
@@ -316,7 +325,6 @@ export function App() {
       attachments: [...item.imagePaths.map((path) => ({ type: "localImage" as const, path, name: path.split(/[\\/]/).at(-1) || "历史图片" })), ...item.pptxPaths.map((path) => ({ type: "mention" as const, path, name: path.split(/[\\/]/).at(-1) || "历史幻灯片" }))] });
     ++previewRequestId.current;
     pinnedHistory.current = { projectId, skillName: item.skillName };
-    setSelectedProjectId(projectId);
     setVisualKind(kind);
     setActiveModule("content-creation");
     setVisualImagePaths(item.imagePaths);
@@ -966,15 +974,16 @@ export function App() {
 
       {knowledgeDialog && <WorkbenchModal label={knowledgeDialog === "capture" ? "记录信息" : knowledgeDialog === "save" ? "保存到知识库" : "审阅知识整理建议"} onClose={() => { setKnowledgeDialog(null); setKnowledgeMaintenanceHandoff(null); }}>
         {knowledgeDialog === "capture" && <KnowledgeCapturePanel key={outcomeCapture?.id ?? "manual"} initialText={outcomeCapture?.markdown} initialSource={outcomeCapture ? `任务 ${outcomeCapture.taskId}，执行轮次 ${outcomeCapture.generation}，成品 ${outcomeCapture.contentId}` : undefined} initialCwd={outcomeCapture?.cwd} directories={[...new Set([...workspaceDirectories.map(value => value.cwd), ...(bootstrap?.projects.filter(value => value.status !== "missing").map(value => value.path) ?? [])])]} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "intake" && <KnowledgeIntakePanel projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? ""} handoff={knowledgeIntakeHandoff} onHandoffConsumed={() => setKnowledgeIntakeHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} onContinueSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} />}
-        {knowledgeDialog === "ingest" && <KnowledgeIngestPanel projectId={selectedProjectId} cwd={bootstrap?.projects.find((project) => project.id === selectedProjectId)?.path ?? ""} handoff={knowledgeIngestHandoff} onHandoffConsumed={() => setKnowledgeIngestHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "publication" && <KnowledgePublicationPanel projectId={selectedProjectId} preparedPreview={knowledgeMaintenanceHandoff?.projectId === selectedProjectId ? knowledgeMaintenanceHandoff.preview : undefined} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "profile" && <KnowledgeProfilePanel projectId={selectedProjectId} preparedPreview={knowledgeMaintenanceHandoff?.projectId === selectedProjectId ? knowledgeMaintenanceHandoff.preview : undefined} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "save" && <KnowledgeSavePanel projectId={selectedProjectId} handoff={knowledgeSaveHandoff} onHandoffConsumed={() => setKnowledgeSaveHandoff(null)} />}
+        {knowledgeDialog === "intake" && <KnowledgeIntakePanel projectId={(knowledgeIntakeHandoff?.projectId ?? business.knowledge.projectId)} cwd={[...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === (knowledgeIntakeHandoff?.projectId ?? business.knowledge.projectId))?.path ?? ""} handoff={knowledgeIntakeHandoff} onHandoffConsumed={() => setKnowledgeIntakeHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} onContinueSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} />}
+        {knowledgeDialog === "ingest" && <KnowledgeIngestPanel projectId={(knowledgeIngestHandoff?.projectId ?? business.knowledge.projectId)} cwd={[...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === (knowledgeIngestHandoff?.projectId ?? business.knowledge.projectId))?.path ?? ""} handoff={knowledgeIngestHandoff} onHandoffConsumed={() => setKnowledgeIngestHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
+        {knowledgeDialog === "publication" && <KnowledgePublicationPanel projectId={knowledgeMaintenanceHandoff?.projectId ?? business.knowledge.projectId} preparedPreview={knowledgeMaintenanceHandoff?.preview} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
+        {knowledgeDialog === "profile" && <KnowledgeProfilePanel projectId={knowledgeMaintenanceHandoff?.projectId ?? business.knowledge.projectId} preparedPreview={knowledgeMaintenanceHandoff?.preview} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
+        {knowledgeDialog === "save" && <KnowledgeSavePanel projectId={knowledgeSaveHandoff?.projectId ?? business.knowledge.projectId} handoff={knowledgeSaveHandoff} onHandoffConsumed={() => setKnowledgeSaveHandoff(null)} />}
       </WorkbenchModal>}
 
       {/* ── 主内容区 ── */}
       <main className="main-stage">
+        {bootstrap.businessWorkspaceError && activeModule !== "conversation" && <p className="research-notice" role="alert">业务资料暂不可用：{bootstrap.businessWorkspaceError}。AI 会话仍可使用。</p>}
         {/* 全局提示 */}
         {toast && <div className="toast-message">{toast}</div>}
         <WechatChatImportNotice onOpen={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule('conversation'); }} />
@@ -998,16 +1007,16 @@ export function App() {
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
           <ConversationModule onReviewPipelineTopic={value => { setPipelineKnowledgeDraft(value); setKnowledgeVisited(true); setActiveModule("knowledge"); }} onCaptureOutcome={record => { setOutcomeCapture(record); setKnowledgeDialog("capture"); }} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} insertTextRequest={sourceInsertRequest} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} onCwdChange={onConversationCwdChange} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
-        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} active={activeModule === "content-creation"} /></div>
-        {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={workProjectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
-        {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={workProjectId || null} conversation={{ bootstrap, workspaceDirectories, selectedProjectId: workProjectId, skillConfigurationRevision, active: activeModule === 'zhifa', onSelectProject: setSelectedProjectId, onAddWorkspaceDirectory: addPickedWorkspaceDirectory }} onOpenLegacySettings={() => { setIntegrationSettingsRequested('zhifa'); setActiveModule('settings'); }} onOpenSettings={() => { setIntegrationSettingsRequested('publishing'); setActiveModule('settings'); }} /></div>}
-        {videoVisited && <div className="main-stage__content" hidden={activeModule !== 'video'} style={{ display: activeModule === 'video' ? undefined : 'none' }}><VideoModule projectId={workProjectId} active={activeModule === 'video'} conversationContext={{bootstrap,workspaceDirectories,skillConfigurationRevision,onSelectProject:setSelectedProjectId,onResearch:()=>{setResearchVisited(true);setActiveModule('research');}}} /></div>}
-        {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={bootstrap.projects} projectId={workProjectId} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
-        {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
-        {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} incoming={mobileDouyinIncoming} onIncomingConsumed={()=>setMobileDouyinIncoming(null)} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory}/></div>}
-        {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule onRadarPreparation={value => { setSelectedProjectId(workProjectId); setKnowledgePreparation(value); setActiveModule("conversation"); }} pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onSourceHandoff={prepareSourceHandoff} onCapture={() => { setOutcomeCapture(null); setKnowledgeDialog('capture'); }} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule('settings'); }} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={workProjectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={setSelectedProjectId} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} /></div>}
+        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} active={activeModule === "content-creation"} /></div>
+        {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={business.rongjing.projectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
+        {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={business.publishing.projectId || null} conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'zhifa', onSelectProject: keepBusinessWorkspace }} onOpenLegacySettings={() => { setIntegrationSettingsRequested('zhifa'); setActiveModule('settings'); }} onOpenSettings={() => { setIntegrationSettingsRequested('publishing'); setActiveModule('settings'); }} /></div>}
+        {videoVisited && <div className="main-stage__content" hidden={activeModule !== 'video'} style={{ display: activeModule === 'video' ? undefined : 'none' }}><VideoModule projectId={business.video.projectId} active={activeModule === 'video'} conversationContext={{bootstrap:business.video.bootstrap,workspaceDirectories:business.video.workspaceDirectories,skillConfigurationRevision,onSelectProject:keepBusinessWorkspace,onResearch:()=>{setResearchVisited(true);setActiveModule('research');}}} /></div>}
+        {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={business.research.bootstrap?.projects ?? []} projectId={business.research.projectId} feedbackProjectId={business.feedback.projectId} bootstrap={business.research.bootstrap!} workspaceDirectories={business.research.workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={keepBusinessWorkspace} /></div>}
+        {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={business.products.bootstrap} workspaceDirectories={business.products.workspaceDirectories} selectedProjectId={business.products.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={keepBusinessWorkspace} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
+        {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={business.mobile.bootstrap} workspaceDirectories={business.mobile.workspaceDirectories} selectedProjectId={business.mobile.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} incoming={mobileDouyinIncoming} onIncomingConsumed={()=>setMobileDouyinIncoming(null)} onSelectProject={keepBusinessWorkspace}/></div>}
+        {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule onRadarPreparation={value => { setKnowledgePreparation(value); setActiveModule("conversation"); }} pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onSourceHandoff={prepareSourceHandoff} onCapture={() => { setOutcomeCapture(null); setKnowledgeDialog('capture'); }} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule('settings'); }} bootstrap={business.knowledge.bootstrap} workspaceDirectories={business.knowledge.workspaceDirectories} selectedProjectId={business.knowledge.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={keepBusinessWorkspace} /></div>}
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "video", "rongjing", "zhifa", "research", "products", "mobile-douyin", "knowledge"].includes(activeModule) ? "none" : undefined }}>
-          {activeModule === "skills" && <SkillsModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} />}
+          {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
           {activeModule === "ingest" && (
@@ -1038,10 +1047,13 @@ export function App() {
               onError={(msg) => setError(humanizeErrorMessage(msg))}
               onContinueEditing={openVisualHistory}
               onMobileDouyin={(name,imagePaths)=>{
-                setMobileDouyinIncoming({requestId:crypto.randomUUID(),projectId:selectedProjectId,name,imagePaths});
+                setMobileDouyinIncoming({requestId:crypto.randomUUID(),projectId:business.mobile.projectId,name,imagePaths});
                 setMobileDouyinVisited(true);setActiveModule('mobile-douyin');
               }}
               onContinueContentEditing={(item) => {
+                const source = [...bootstrap.projects, ...Object.values(bootstrap.businessWorkspaces ?? {})].find(project => project.id === item.projectId && project.status !== "missing");
+                if (!source) { setError("这份成品的保存目录暂不可用，请先恢复目录。"); return; }
+                setOpenConversation({ requestId: crypto.randomUUID(), threadId: "", cwd: source.path });
                 setConversationSourcePath(item.path);
                 setActiveModule("conversation");
               }}
@@ -1077,8 +1089,8 @@ export function App() {
               onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)}
               initialIntegration={integrationSettingsRequested}
               assistedSettingsRevision={assistedSettingsRevision}
-              conversation={{ bootstrap, workspaceDirectories, selectedProjectId: workProjectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: setSelectedProjectId, onAddWorkspaceDirectory: addPickedWorkspaceDirectory }}
-              settingsAssistant={<SettingsAssistancePanel projectId={workProjectId} conversation={{ bootstrap, workspaceDirectories, selectedProjectId: workProjectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: setSelectedProjectId, onAddWorkspaceDirectory: addPickedWorkspaceDirectory }} onApplied={() => setAssistedSettingsRevision(value => value + 1)} />}
+              conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: keepBusinessWorkspace }}
+              settingsAssistant={<SettingsAssistancePanel projectId={business.publishing.projectId} conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: keepBusinessWorkspace }} onApplied={() => setAssistedSettingsRevision(value => value + 1)} />}
               initialKnowledge={knowledgeSettingsRequested}
               onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
               accountStatus={codexAccount.status}

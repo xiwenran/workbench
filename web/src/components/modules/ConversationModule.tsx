@@ -176,7 +176,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => { onCwdChange?.(cwd); }, [cwd, onCwdChange]);
   const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null);
   const project = projects.find((entry) => entry.id === linkedProjectId && entry.status !== "missing")
-    ?? projects.find((entry) => entry.path === cwd && entry.status !== "missing");
+    ?? projects.find((entry) => entry.path === cwd && entry.status !== "missing")
+    ?? Object.values(bootstrap?.businessWorkspaces ?? {}).find(entry => entry.path === cwd && entry.status !== "missing");
   const [threads, setThreads] = useState<CodexThread[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");

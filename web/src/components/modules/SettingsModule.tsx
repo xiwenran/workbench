@@ -109,9 +109,7 @@ export function SettingsModule(props: {
   onOpenImageSettings: () => void;
   onOpenLlmSettings: () => void;
 }) {
-  const integrationProjectId = props.selectedProjectId
-    || props.bootstrap?.projects.find(project => project.path === props.bootstrap?.settings.projectRoot && project.status !== "missing")?.id
-    || props.bootstrap?.projects.find(project => project.status !== "missing")?.id || "";
+  const integrationProjectId = props.bootstrap?.businessWorkspaces?.publishing.id || "";
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。

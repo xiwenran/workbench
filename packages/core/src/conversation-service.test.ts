@@ -1298,6 +1298,11 @@ test("准备cwd只接受既有工作台来源或正常登记目录；未登记�
     loadSettings: async () => ({ projectRoot: "" }), listProjects: async () => [{ path: f.cwd }]
   } as unknown as WorkbenchService, f.options);
   assert.equal((await projectAllowed.start(f.input)).link.preparation?.mode, "knowledgePreparation");
+  const businessAllowed = new ConversationService(f.appData, f.fake as unknown as CodexConversationClient, {
+    loadSettings: async () => ({ projectRoot: "" }), listProjects: async () => [],
+    getBusinessWorkspaces: async () => ({ knowledge: { id: "knowledge", path: f.cwd } })
+  } as unknown as WorkbenchService, f.options);
+  assert.equal((await businessAllowed.start(f.input)).link.preparation?.mode, "knowledgePreparation");
   const arbitrary = path.join(f.root, "arbitrary"); await fs.mkdir(arbitrary);
   await assert.rejects(allowed.start({ ...f.input, cwd: arbitrary, preparation: { ...f.input.preparation!, requestId: "another-request" } }), /目录未在工作台登记/);
   const ordinary = new ConversationService(path.join(f.root, "ordinaryData"), f.fake as unknown as CodexConversationClient);

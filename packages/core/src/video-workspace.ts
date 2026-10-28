@@ -113,6 +113,7 @@ interface Options {
   readUsage?: (threadId:string)=>Promise<import('./conversation-usage.js').ConversationUsageSnapshot>;
   currentReader?: Pick<import('./knowledge-current-reader.js').KnowledgeCurrentReader,'read'>;
   research?:Pick<import('./social-research/workspace.js').SocialResearchWorkspace,'list'|'get'>;
+  researchProjectId?: () => Promise<string>;
   knowledge?: KnowledgeLibrary;
   render?: (input: VideoRenderInput, signal?: AbortSignal) => Promise<VideoRenderResult>;
   fonts?: { hand: string; caption: string };
@@ -304,13 +305,13 @@ export class VideoWorkspaceService {
   async topics(projectId:string){
     await this.options.getProject(projectId);
     if(!this.options.research)return {items:[],reason:'当前入口尚未连接内容雷达，可手动加入资料。'};
-    const jobs=await this.options.research.list(projectId);
+    const jobs=await this.options.research.list(await this.options.researchProjectId?.() ?? projectId);
     return {items:jobs.flatMap(job=>job.items.map((item,index)=>({jobId:job.id,index,title:item.title,author:item.author??null,url:item.url,observedAt:job.createdAt,hasText:!!item.text.trim()}))).slice(0,200)};
   }
   async addTopic(projectId:string,id:string,revision:number,jobId:string,index:number){
     if(!this.options.research)return fail('内容雷达尚未连接。');
     if(!idPattern.test(jobId)||!Number.isSafeInteger(index)||index<0)return fail('选题编号无效。');
-    const job=await this.options.research.get(projectId,jobId),item=job.items[index];
+    const job=await this.options.research.get(await this.options.researchProjectId?.() ?? projectId,jobId),item=job.items[index];
     if(!item?.text.trim())return fail('该采集记录尚未取得正文，请补充原文后使用。');
     return this.addSource(projectId,id,{revision,title:item.title,text:`来源作者：${item.author??'未取得'}\n采集时间：${job.createdAt}\n\n${item.text}`,...(item.url?{url:item.url}:{})});
   }

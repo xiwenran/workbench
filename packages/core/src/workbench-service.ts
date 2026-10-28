@@ -18,6 +18,7 @@ import { createImageProvider } from "./image-provider-factory.js";
 import { createChatProvider } from "./provider-factory.js";
 import { CodexNativeWorkflow } from "./codex-native-workflow.js";
 import { ProjectStore } from "./project-store.js";
+import { BusinessWorkspaceStore, type BusinessWorkspaces } from "./business-workspaces.js";
 import { shellQuote } from "./skill-cli-runner.js";
 import { listVisualCatalogs as listVisualCatalogDescriptors } from "./skill-catalog-registry.js";
 import { SettingsStore } from "./settings-store.js";
@@ -247,6 +248,7 @@ export class WorkbenchService {
   #rongjing?: RongjingWorker;
   readonly rongjingWorkspace: RongjingWorkspace;
   #projectStore: ProjectStore;
+  #businessWorkspaceStore: BusinessWorkspaceStore;
   #appDataDir: string;
   #defaultProjectsRoot: string;
   #projectStoreRoot: string;
@@ -290,6 +292,7 @@ export class WorkbenchService {
       appDataDir: this.#appDataDir,
       projectsRoot: this.#projectStoreRoot
     });
+    this.#businessWorkspaceStore = new BusinessWorkspaceStore({ appDataDir: options.appDataDir, projectsRoot: options.projectsRoot, listProjects: () => this.#projectStore.listProjects() });
     this.#settingsStore = new SettingsStore({
       appDataDir: options.appDataDir
     });
@@ -388,7 +391,13 @@ export class WorkbenchService {
   }
 
   async getProject(projectId: string): Promise<ProjectRecord> {
+    const project = await this.#businessWorkspaceStore.findBoundProject(projectId);
+    if (project) return project;
     return this.#projectStore.getProject(projectId);
+  }
+
+  getBusinessWorkspaces(): Promise<BusinessWorkspaces> {
+    return this.#businessWorkspaceStore.getBusinessWorkspaces();
   }
 
   async refreshProject(projectId: string): Promise<ProjectRecord> {
@@ -1116,11 +1125,15 @@ export class WorkbenchService {
   }
 
   async getBootstrapState() {
-    const [settings, environment, projects, groups] = await Promise.all([
+    const [settings, environment, projects, groups, businessState] = await Promise.all([
       this.loadSettings(),
       this.inspectEnvironment(),
       this.listProjects(),
-      this.listProjectGroups()
+      this.listProjectGroups(),
+      this.getBusinessWorkspaces().then(
+        businessWorkspaces => ({ businessWorkspaces, businessWorkspaceError: undefined }),
+        (error: unknown) => ({ businessWorkspaces: undefined, businessWorkspaceError: error instanceof Error ? error.message : String(error) })
+      )
     ]);
 
     return {
@@ -1130,6 +1143,7 @@ export class WorkbenchService {
       environment,
       projects,
       groups,
+      ...businessState,
       tasks: this.listTasks(),
       extensions: this.listExtensions()
     };

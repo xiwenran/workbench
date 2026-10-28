@@ -348,7 +348,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     drafts: id => svc.listLocalDrafts(id, '')
   });
   const zhifaIntegration = new ZhifaIntegrationService({
-    publishingWorkspaceManaged: true,
+    publishingWorkspaceManaged: false,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
     dataRoot: path.join(options.appDataDir, "zhifa"),
@@ -499,6 +499,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     readUsage: options.managedCodex ? id => conversations.readUsage(id) : undefined,
     currentReader: knowledgeCurrentReader,
     research,
+    researchProjectId: async () => (await svc.getBusinessWorkspaces()).research.id,
     runtimeRoot: videoResources,
     knowledge: knowledgeLibrary,
     fonts: { hand: path.join(videoResources, 'vendor/video/fonts/LXGWWenKai-Regular.ttf'), caption: path.join(videoResources, 'vendor/video/fonts/NotoSansSC-Regular.ttf') }
@@ -591,7 +592,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,
-    projectIds: async () => (await svc.listProjects()).map(project => project.id),
+    projectIds: async () => [(await svc.getBusinessWorkspaces()).feedback.id],
     storagePython: options.managedCodex ? knowledgeInterpreter : undefined,
     ...(components ? { prepareStorage: assertKnowledgeResources, canRunScheduled: () => !!bundledEcho } : {}),
     yixiaoer: new YixiaoerFeedbackClient({ credentials: () => credentials.zhifaYixiaoer() })

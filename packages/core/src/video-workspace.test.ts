@@ -12,6 +12,16 @@ async function fixture(){
   const shot={id:randomUUID(),narration:'检索资料再回答',imagePrompt:'语义图',seconds:8};
   return {service,d,shot};
 }
+test('视频选题读取固定雷达空间，不把视频保存空间当作雷达来源', async () => {
+  const calls: string[] = [];
+  const service = new VideoWorkspaceService({ getProject: async () => ({ path: '/unused' }),
+    researchProjectId: async () => 'research-space',
+    research: { list: async id => { calls.push(id); return []; }, get: async id => { calls.push(id); throw new Error('source checked'); } }
+  });
+  assert.deepEqual(await service.topics('video-space'), { items: [] });
+  await assert.rejects(service.addTopic('video-space', 'video', 1, randomUUID(), 0), /source checked/);
+  assert.deepEqual(calls, ['research-space', 'research-space']);
+});
 test('角色分层保存真实姿态、素材裁区和本幕动作；拒绝越界与可执行字段',async()=>{
   const {service,d,shot}=await fixture();
   const layer={type:'image' as const,assetId:'sheet',x:10,y:20,w:200,crop:{x:0,y:0,w:1/3,h:1/3},keys:[{t:0,angle:-.1},{t:6,angle:.1}]};

@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-test("知发设置沿用工作区项目，明确选择优先，无可用项目时保留提示", async () => {
+test("知发设置使用固定业务空间，不随会话项目选择切换", async () => {
   const hook = registerHooks({ load(url, context, next) {
     return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context);
   } });
@@ -32,7 +32,7 @@ test("知发设置沿用工作区项目，明确选择优先，无可用项目�
   const projects = [{ id: "other", name: "其他项目", path: "/other", status: "active" }, { id: "current", name: "当前工作区", path: "/current", status: "active" }];
   const render = async (selectedProjectId: string, available = projects) => {
     const props = { initialIntegration: "zhifa", activeSection: "workspace", selectedProjectId, workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS,
-      bootstrap: { settings: { ...EMPTY_SETTINGS, projectRoot: "/current" }, projects: available, tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
+      bootstrap: { settings: { ...EMPTY_SETTINGS, projectRoot: "/current" }, projects: available, tasks: [], groups: [], businessWorkspaces: { publishing: projects[1] } } } as unknown as React.ComponentProps<typeof SettingsModule>;
     await act(async () => root.render(<SettingsModule {...props} />));
   };
   const check = () => { const button = [...host.querySelectorAll("button")].find(button => button.textContent === "检查飞书连接"); assert.ok(button); return button; };
@@ -40,8 +40,8 @@ test("知发设置沿用工作区项目，明确选择优先，无可用项目�
     await render(""); assert.equal(check().disabled, false);
     assert.doesNotMatch(host.textContent!, /先在工作台选择项目/);
     await act(async () => check().click()); assert.deepEqual(checked, ["current"]);
-    await render("other"); await act(async () => check().click()); assert.deepEqual(checked, ["current", "other"]);
-    await render("", []); assert.equal(check().disabled, true); assert.match(host.textContent!, /先在工作台选择项目/);
+    await render("other"); await act(async () => check().click()); assert.deepEqual(checked, ["current", "current"]);
+    await render("", []); assert.equal(check().disabled, false);
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.settings; workbenchApi.testZhifaConnection = original.check; hook.deregister(); }
 });
 
@@ -60,7 +60,8 @@ test('发布账号在设置中登记，核对账号保留明确确认', async ()
   const calls: string[] = [];
   publishingWorkspaceApi.mutate = async (_project, route) => { calls.push(route); return view; };
   const root = createRoot(document.getElementById('root')!);
-  const props = { initialIntegration: 'publishing', selectedProjectId: 'p1', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS, bootstrap: { settings: EMPTY_SETTINGS, projects: [{ id: 'p1', name: '项目', path: '/project', status: 'active' }], tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
+  const project = { id: 'p1', name: '发布管理', path: '/project', status: 'active' };
+  const props = { initialIntegration: 'publishing', selectedProjectId: 'p1', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS, bootstrap: { settings: EMPTY_SETTINGS, projects: [project], businessWorkspaces: { publishing: project }, tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
   const button = (text: string) => { const found = [...document.querySelectorAll('button')].find(item => item.textContent === text); assert.ok(found, text); return found as HTMLButtonElement; };
   try {
     await act(async () => root.render(<SettingsModule {...props} />));

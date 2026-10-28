@@ -9,7 +9,7 @@ const entries: Array<{ id: ProductEntry; label: string; placeholder: string }> =
   { id: "upload", label: "商品上传", placeholder: "发送商品资料，告诉我要上传或修改的内容…" }
 ];
 export function createTemplateDraft(outputDirectory: string): string {
-  return `我要创建一个可复用的商品图片模板。我会通过附件添加参考图，并补充风格和版式要求。请结合参考确认模板需求，在会话中展示真实图片结果，支持继续修改。确认后将模板保存在当前项目并登记，商品图片默认保存到${outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
+  return `我要创建一个可复用的商品图片模板。我会通过附件添加参考图，并补充风格和版式要求。请结合参考确认模板需求，在会话中展示真实图片结果，支持继续修改。确认后将模板保存在商品模板库并登记，商品图片默认保存到${outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
 }
 
 export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, active = true, onSelectProject, onAddWorkspaceDirectory, onOpenSettings }: {
@@ -50,7 +50,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
     </aside>
     <main className="xhs-product__main">
       <header className="xhs-product__header"><h2>{current.label}</h2><button type="button" onClick={onOpenSettings}>去设置</button></header>
-      {!project && <p className="xhs-product__notice">请在设置中添加项目文件夹。</p>}
+      {!project && <p className="xhs-product__notice">商品保存位置尚未准备，请刷新工作台。</p>}
       {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {project && !data && !error && <p className="xhs-product__notice">正在读取商品工作区…</p>}
       {data && entry === "templates" && <section className="xhs-product__templates" aria-label="商品模板">
