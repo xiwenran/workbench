@@ -36,10 +36,17 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     catch (cause) { setError(cause instanceof Error ? cause.message : "账户操作失败，请重试。"); }
     finally { await refresh(); locked.current = false; setPending(""); }
   }
+  const [account, setAccount] = useState<"openai" | "deepseek" | "workbuddy">("openai");
   const selected = status?.models.find((item) => item.model === model);
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
-  return <><AiProviderPanel /><WorkBuddyPanel /><SettingsCard title="ChatGPT 账号" description="在系统浏览器登录个人账号。本地导入、格式转换与历史记录可继续使用。">
+  return <><div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
+    {([["openai", "ChatGPT"], ["deepseek", "DeepSeek"], ["workbuddy", "WorkBuddy"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => setAccount(id)}>{name}</button>)}
+  </div>
+  <AiProviderPanel section="default" />
+  {account === "deepseek" && <AiProviderPanel section="deepseek" />}
+  {account === "workbuddy" && <WorkBuddyPanel />}
+  {account === "openai" && <SettingsCard title="ChatGPT 账号" description="在系统浏览器登录个人账号。本地导入、格式转换与历史记录可继续使用。">
     <SettingsStatus tone={disconnected || status?.state === "unavailable" || status?.state === "unsupported-account" ? "warn" : connected ? "ok" : "off"}>{disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</SettingsStatus>
     {status?.account?.email && <SettingsRow label="登录账号"><span className="sc-row__value">{status.account.email}{status.account.planType ? ` · ${status.account.planType}` : ""}</span></SettingsRow>}
     <SettingsActions>
@@ -77,10 +84,10 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     </>}
     <p className="sc__hint">生成图片：使用 GPT 内置出图，沿用 ChatGPT 账号，无需单独配置出图服务。</p>
     {connected && status?.imageGeneration === "failed" && <p className="sc__alert" role="alert">最近一次图片生成未成功，请在生成任务中查看原因并重试。</p>}
-  </SettingsCard></>;
+  </SettingsCard>}</>;
 }
 
-function AiProviderPanel() {
+function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
   const [snapshot, setSnapshot] = useState<AiProvidersSnapshot | null>(null);
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
@@ -109,10 +116,10 @@ function AiProviderPanel() {
   const selected = status?.models.find(entry => entry.model === model);
   const tone: SettingsTone = status?.state === "ready" ? "ok" : status?.state === "error" || status?.state === "unavailable" ? "warn" : "off";
   return <>
-    <SettingsCard title="新聊天默认服务" label="AI 服务" description="已有会话继续使用原服务。生成图片统一使用 GPT 内置出图。">
+    {section === "default" && <SettingsCard title="新聊天默认服务" label="AI 服务" description="已有会话继续使用原服务。生成图片统一使用 GPT 内置出图。">
       <SettingsRow label="默认服务"><WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }, { value: "workbuddy", label: "WorkBuddy" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek" | "workbuddy"))} /></SettingsRow>
-    </SettingsCard>
-    <SettingsCard title="DeepSeek" description="按 API 用量计费，与 ChatGPT 套餐额度分开。">
+    </SettingsCard>}
+    {section === "deepseek" && <SettingsCard title="DeepSeek" description="按 API 用量计费，与 ChatGPT 套餐额度分开。">
       <SettingsStatus tone={tone}>{providerStateLabel(status)}</SettingsStatus>
       <SettingsFold summary="如何获取密钥"><ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol></SettingsFold>
       <SettingsRow label="DeepSeek API 密钥"><input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" placeholder={status?.configured ? "已保存，输入新密钥可替换" : "粘贴 API 密钥"} value={key} onChange={event => setKey(event.target.value)} /></SettingsRow>
@@ -127,6 +134,6 @@ function AiProviderPanel() {
       <SettingsRow label="思考强度"><WorkbenchSelect label="DeepSeek 思考强度" value={effort} disabled={pending || !selected} options={selected?.supportedReasoningEfforts.map(value => ({ value, label: ({none:'关闭',low:'轻量',high:'深入',max:'最高'} as Record<string,string>)[value]??value })) ?? []} onChange={setEffort} /></SettingsRow>
       <SettingsActions><button className="ghost-button" disabled={pending || !selected?.supportedReasoningEfforts.includes(effort)} onClick={() => void act(() => aiProviderApi.preference("deepseek", model, effort))}>保存 DeepSeek 模型选择</button></SettingsActions>
       {error && <p className="sc__alert" role="alert">{error}</p>}
-    </SettingsCard>
+    </SettingsCard>}
   </>;
 }

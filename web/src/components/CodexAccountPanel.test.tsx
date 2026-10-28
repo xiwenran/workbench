@@ -95,10 +95,12 @@ test('存储失败可重试恢复，WorkBuddy 当前地区与倍率分开显示�
  const button=(text:string)=>Array.from(host.querySelectorAll('button')).find(b=>b.textContent===text)!;
  try{
   await act(async()=>root.render(<CodexAccountPanel status={status('signed-out')} disconnected={false} refresh={async()=>{}}/>));
-  assert.match(host.textContent!,/当前已连接：国际版/);assert.match(host.textContent!,/Auto · 0.79x/);
+  await act(async()=>button('DeepSeek').click());
   assert.ok(button('重试验证连接'));assert.equal(button('重试验证连接').disabled,false);assert.equal(keyTests,0);
   await act(async()=>button('重试验证连接').click());assert.equal(keyTests,1);
   assert.doesNotMatch(host.textContent!,/系统未允许访问钥匙串|重试验证连接/);
+  await act(async()=>button('WorkBuddy').click());
+  assert.match(host.textContent!,/当前已连接：国际版/);assert.match(host.textContent!,/Auto · 0.79x/);
   await act(async()=>button('刷新模型列表').click());assert.equal(refreshes,1);assert.equal(tests,0);assert.ok(reads>=2);
  }finally{await act(async()=>root.unmount());}
 });
