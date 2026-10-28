@@ -9,7 +9,7 @@
    1. 左导航
    ───────────────────────────────────────────────────────── */
 .nav-rail {
-  background: var(--t-bg-gradient-rail);
+  background: var(--t-bg-rail);
   border-right: 0;
 }
 
@@ -227,7 +227,7 @@
 }
 
 .conversation__header strong {
-  font-size: var(--t-font-15);
+  font-size: var(--t-font-17);
   font-weight: var(--t-weight-semibold);
   letter-spacing: -0.01em;
 }
@@ -270,7 +270,7 @@
 
 .conversation__empty h2 {
   margin: var(--t-space-5) 0 var(--t-space-2);
-  font-size: var(--t-font-28);
+  font-size: var(--t-font-17);
   font-weight: var(--t-weight-semibold);
   letter-spacing: -0.02em;
   color: var(--t-text-primary);
@@ -278,7 +278,7 @@
 
 .conversation__empty p {
   color: var(--t-text-secondary);
-  font-size: var(--t-font-15);
+  font-size: var(--t-font-13);
   line-height: var(--t-leading-relaxed);
 }
 
@@ -314,7 +314,7 @@
 
 .conversation__prose,
 .conversation__item-text {
-  font-size: var(--t-font-15);
+  font-size: var(--t-font-13);
   line-height: var(--t-leading-relaxed);
   color: var(--t-text-primary);
 }
@@ -335,7 +335,7 @@
 }
 
 .conversation__composer textarea {
-  font-size: var(--t-font-15);
+  font-size: var(--t-font-13);
   line-height: var(--t-leading-relaxed);
   color: var(--t-text-primary);
 }
@@ -545,14 +545,14 @@ button:disabled,
 
 .studio-settings-main__header h2,
 .studio-settings-main__header h3 {
-  font-size: var(--t-font-15);
+  font-size: var(--t-font-17);
   font-weight: var(--t-weight-semibold);
   letter-spacing: -0.01em;
 }
 
 .studio-settings-main__body h3,
 .studio-settings-main__body h4 {
-  font-size: var(--t-font-17);
+  font-size: var(--t-font-15);
   font-weight: var(--t-weight-semibold);
   line-height: var(--t-leading-tight);
 }
@@ -607,7 +607,7 @@ input[type="radio"] {
 }
 
 .native-workflow__settings h3 {
-  font-size: var(--t-font-13);
+  font-size: var(--t-font-14);
   font-weight: var(--t-weight-semibold);
   color: var(--t-text-secondary);
 }
@@ -622,13 +622,13 @@ input[type="radio"] {
   border: 0;
   border-radius: var(--t-radius-xs);
   background: var(--t-bg-subtle);
-  font-size: var(--t-font-12);
+  font-size: var(--t-font-13);
 }
 
 .native-workflow__ratios button[aria-pressed="true"] {
-  background: var(--t-bg-raised);
-  box-shadow: var(--t-shadow-selected);
-  color: var(--t-text-primary);
+  background: var(--t-accent-tint);
+  box-shadow: inset 0 0 0 1px var(--t-accent-line);
+  color: var(--t-accent-text);
   font-weight: var(--t-weight-medium);
 }
 
@@ -646,7 +646,8 @@ input[type="radio"] {
 }
 
 .native-workflow__references article.is-selected {
-  box-shadow: 0 0 0 2px var(--t-accent), var(--t-shadow-2);
+  background: var(--t-accent-tint);
+  box-shadow: inset 0 0 0 1px var(--t-accent), var(--t-shadow-1);
 }
 
 .native-workflow__reference-name {

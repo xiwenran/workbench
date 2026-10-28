@@ -34,7 +34,7 @@
   --t-bg-app: #ffffff;
   --t-bg-rail: #f3f3f5;
   --t-bg-sidebar: #fafafa;
-  --t-bg-subtle: #f7f7f9;
+  --t-bg-subtle: #f7f8fa;
   --t-bg-raised: #ffffff;
   --t-bg-sunken: #f2f2f5;
   --t-bg-scrim: rgba(0, 0, 0, 0.22);
@@ -72,9 +72,10 @@
   /* ── 字阶（对齐 SF 文本样式）───────────────────── */
   --t-font-11: 11px;  /* caption2：角标、页数 */
   --t-font-12: 12px;  /* caption：辅助说明 */
-  --t-font-13: 13px;  /* footnote：次级正文、控件 */
-  --t-font-15: 15px;  /* body：正文、列表项 */
-  --t-font-17: 17px;  /* headline：区块标题 */
+  --t-font-13: 13px;  /* 正文与控件 */
+  --t-font-14: 14px;  /* 导航与紧凑分区标题 */
+  --t-font-15: 15px;  /* 分区标题 */
+  --t-font-17: 17px;  /* 页面标题 */
   --t-font-20: 20px;  /* title3：页面标题 */
   --t-font-28: 28px;  /* title1：空状态主标题 */
 
