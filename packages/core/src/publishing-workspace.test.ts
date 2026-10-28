@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { PublishingWorkspaceService } from './publishing-workspace.js';
 import { PublishingLedger } from './publishing-ledger.js';
-import type { PublishingTask, PublishingPreview } from './browser-publishing.js';
+import { BrowserPublishingService, type PublishingTask, type PublishingPreview } from './browser-publishing.js';
 import {PublishingBeforeClickError} from './publishing-submission.js';
 
 async function fixture() {
@@ -137,4 +137,58 @@ test('蚁小二等待期间只查原任务，同账号下一篇等待终态，�
   final = true; await service.tick('p1'); assert.equal(submits, 2);
   assert.equal((await service.view('p1')).tasks.every(task => task.status === 'published'), true);
   await service.dispose();
+});
+
+test('人工登记保留原自动历史与账号暂停，比特等待不会后台开页，显式核验不发布', async () => {
+  const f = await fixture(); let observes = 0, available = false;
+  const service = new PublishingWorkspaceService({ ...f.options, adapter: () => ({ ...f.options.adapter(), observeManualPublication: async (task, postId) => {
+    observes++;
+    return available ? { status: 'available' as const, postId, accountId: task.accountId, title: task.title, content: task.content, imageCount: task.images.length, url: `https://www.xiaohongshu.com/explore/${postId}` } : { status: 'pending' as const, postId };
+  } }) });
+  let view = await prepared({ ...f, service }); const item = view.tasks[0]!, postId = 'a'.repeat(24);
+  await service.ledger.pause('xiaohongshu', 'authorA', '等待人工核对');
+  await assert.rejects(service.registerManual('p1', view.revision, item.id, 'old', { reference: postId, confirmed: true }), /重新核对/);
+  await assert.rejects(service.registerManual('p1', view.revision, item.id, item.digest, { reference: postId, confirmed: false } as never), /明确确认/);
+  view = await service.registerManual('p1', view.revision, item.id, item.digest, { reference: postId, confirmed: true });
+  assert.equal(view.tasks[0]!.status, 'submitting'); assert.equal(view.tasks[0]!.record?.evidence?.status, 'pending');
+  assert.equal(view.tasks[0]!.record?.manualPublication?.originalAutomatic.status, 'prepared');
+  assert.equal(view.tasks[0]!.record?.manualPublication?.postId, postId); assert.equal(view.tasks[0]!.approvedDigest, undefined);
+  assert.equal((await service.ledger.status('xiaohongshu', 'authorA')).stop?.reason, '等待人工核对');
+  assert.equal(observes, 1); assert.equal(f.submits(), 0);
+  await assert.rejects(service.run('p1', view.revision, item.id), /人工提交/);
+  await assert.rejects(service.retryPreparation('p1', view.revision, item.id, item.digest), /人工提交/);
+  await service.start('p1'); await service.tick('p1'); await service.tick('p1'); assert.equal(observes, 1);
+  available = true; const verified = await service.verify('p1', view.revision, item.id);
+  assert.equal(verified.tasks[0]!.status, 'published');
+  const evidence = verified.tasks[0]!.record?.evidence; assert.ok(evidence?.status === 'published'); assert.equal(evidence.source, 'manual-user-confirmation');
+  assert.equal(observes, 2); assert.equal(f.submits(), 0); assert.equal(f.prepares(), 1);
+  assert.equal((await service.ledger.status('xiaohongshu', 'authorA')).stop?.reason, '等待人工核对');
+  await service.dispose(); await f.service.dispose();
+});
+
+test('上传副本清理只开放已发布任务，未知回执不再重试且账号暂停不清除（清理副作用stub）', async () => {
+  const f = await fixture();
+  const directory = path.join(f.root, 'p1', '.publishing', 'upload-snapshots', 'isolated');
+  const service = new PublishingWorkspaceService({ ...f.options, adapter: () => ({ ...f.options.adapter(), prepare: async task => ({ ...await f.options.adapter().prepare(task), uploadSnapshot: { directory, files: [path.join(directory, '0.png')] } }), observeManualPublication: async (task, postId) => ({ status: 'available' as const, postId, accountId: task.accountId, title: task.title, content: task.content, imageCount: 1, url: `https://www.xiaohongshu.com/explore/${postId}` }) }) });
+  const originalPreview = BrowserPublishingService.prototype.previewSnapshotCleanup, originalCleanup = BrowserPublishingService.prototype.cleanupSnapshot;
+  let previews = 0, cleans = 0;
+  BrowserPublishingService.prototype.previewSnapshotCleanup = async function (id) {
+    previews++; const record = await this.read(id);
+    return { digest: 'c'.repeat(64), taskId: id, taskDigest: record.digest, directory, files: [{ path: path.join(directory, '0.png'), bytes: 8, sha256: 'a'.repeat(64) }], totalBytes: 8, destination: 'trash' };
+  };
+  BrowserPublishingService.prototype.cleanupSnapshot = async (_id, planDigest) => { cleans++; return { status: 'unknown', at: new Date().toISOString(), planDigest, bytes: 8, originalDirectory: directory, code: 'trash-failed' }; };
+  try {
+    const before = await prepared({ ...f, service }), item = before.tasks[0]!;
+    await assert.rejects(service.previewSnapshotCleanup('p1', before.revision, item.id), /仅已确认发布/); assert.equal(previews, 0);
+    await service.ledger.pause('xiaohongshu', 'authorA', '清理不解除暂停');
+    let view = await service.registerManual('p1', before.revision, item.id, item.digest, { reference: 'a'.repeat(24), confirmed: true });
+    assert.equal(view.tasks[0]!.status, 'published');
+    const plan = await service.previewSnapshotCleanup('p1', view.revision, item.id); assert.equal(plan.totalBytes, 8); assert.equal(previews, 1);
+    await assert.rejects(service.cleanupSnapshot('p1', view.revision, item.id, 'old'), /预览并明确确认/); assert.equal(cleans, 0);
+    view = await service.cleanupSnapshot('p1', view.revision, item.id, plan.digest);
+    assert.equal(view.tasks[0]!.record?.snapshotCleanup?.status, 'unknown'); assert.equal(cleans, 1);
+    await assert.rejects(service.previewSnapshotCleanup('p1', view.revision, item.id), /仅已确认发布/);
+    await assert.rejects(service.cleanupSnapshot('p1', view.revision, item.id, plan.digest), /不再重试/); assert.equal(cleans, 1);
+    assert.equal((await service.ledger.status('xiaohongshu', 'authorA')).stop?.reason, '清理不解除暂停');
+  } finally { BrowserPublishingService.prototype.previewSnapshotCleanup = originalPreview; BrowserPublishingService.prototype.cleanupSnapshot = originalCleanup; await service.dispose(); await f.service.dispose(); }
 });

@@ -10,6 +10,7 @@ import { PublishingBeforeClickError, submissionFailureCode, type PublishingSubmi
 import {publishingPageState,publishingPageStateReady,assertPublishingPageState,configurePublishingDeclarations,type PublishingPageState} from './publishing-page-state.js';
 import {publishingImageEvidence,assertStaticPublishingImage,type PublishingImageIdentity} from './publishing-image-evidence.js';
 import {publishingContentsEqual} from './publishing-text-evidence.js';
+import {normalizeManualPublicationReference,type ManualPublicationObservation} from './publishing-manual.js';
 
 const titleInput = `document.querySelector('input[placeholder*="标题"]')`;
 const contentInput = `document.querySelector('[contenteditable="true"][role="textbox"], .tiptap[contenteditable="true"], .ql-editor[contenteditable="true"]')`;
@@ -312,11 +313,22 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
   }
   async verify(task: PublishingTask, preview: PublishingPreview, receipt?: PublishingSubmissionReceipt): Promise<PublicationEvidence> {
     if(!receipt || receipt.source!=='observed-create-response' || !/^[a-f0-9]{24}$/.test(receipt.postId))return {status:'unknown',reason:'缺少本次创建响应，不能用旧作品链接补报成功'};
+    const observed=await this.readPublicNote(task,receipt.postId,true);
+    if(observed.status==='pending')return {status:'pending',taskId:receipt.postId,accountId:task.accountId,source:'xiaohongshu-create-response',providerStatus:'accepted'};
+    return {status:'published',...observed.note,imageHashes:observed.imageHashes,imageIdentities:observed.imageIdentities,source:'public-note'};
+  }
+  async observeManualPublication(task:PublishingTask,reference:string):Promise<ManualPublicationObservation> {
+    const postId=normalizeManualPublicationReference(reference);
+    const observed=await this.readPublicNote(task,postId,false);
+    return observed.status==='pending'?{status:'pending',postId}:{status:'available',...observed.note};
+  }
+  private async readPublicNote(task:PublishingTask,postId:string,withImages:boolean) {
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
     // 已持久保存的本次创建回执限定唯一作品；页面跳转或普通成功提示都不能替代它。
-    const postId = receipt.postId, url = `https://www.xiaohongshu.com/explore/${postId}`;
+    const url = `https://www.xiaohongshu.com/explore/${postId}`;
     const detail = await cdp.page();
+    let preserve=false;
     try {
     await detail.navigate(url);
     const evidence = await detail.wait<{ postId: string; accountId: string; title: string; content: string; imageCount: number; imageHashes: string[];imageIdentities:PublishingImageIdentity[] }>(`(async () => {
@@ -324,16 +336,18 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
       if(!note || (note.noteId || note.note_id) !== ${JSON.stringify(postId)} || !note.user || !Array.isArray(note.imageList)) return null;
       if(typeof note.title !== 'string' || typeof note.desc !== 'string') return null;
       const basic={postId:String(note.noteId||note.note_id),accountId:String(note.user.userId||note.user.user_id||''),title:note.title,content:note.desc,imageCount:note.imageList.length};
+      if(!${withImages})return {...basic,imageHashes:[],imageIdentities:[]};
       if(basic.accountId!==${JSON.stringify(task.accountId)}||basic.title!==${JSON.stringify(task.title)}||basic.imageCount!==${task.images.length})return {...basic,imageHashes:[],imageIdentities:[]};
       const sources=note.imageList.map(image=>image.urlDefault || image.url || '');
       if(!sources.every(Boolean))return null;
       const imageIdentities=await (${publishingImageEvidence})(sources),imageHashes=imageIdentities.map(i=>i.sha256);
       return {...basic,imageHashes,imageIdentities};
     })()`, 15_000);
-    return { status: 'published', ...evidence, url, source: 'public-note' };
+    const {imageHashes,imageIdentities,...note}=evidence;
+    return {status:'available' as const,note:{...note,url},imageHashes,imageIdentities};
     }catch(error){
-      if(error instanceof PublishingSafetyStop)throw error;
-      return {status:'pending',taskId:postId,accountId:task.accountId,source:'xiaohongshu-create-response',providerStatus:'accepted'};
-    }finally{await detail.closeOwnTab();}
+      if(error instanceof PublishingSafetyStop){preserve=true;throw error;}
+      return {status:'pending' as const};
+    }finally{if(!preserve)await detail.closeOwnTab();}
   }
 }

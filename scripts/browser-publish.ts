@@ -6,6 +6,7 @@ import { BitBrowserClient } from '../packages/core/src/publishing-bitbrowser.js'
 import { XiaohongshuPublishingAdapter } from '../packages/core/src/publishing-xiaohongshu.js';
 import { YixiaoerPublishingAdapter } from '../packages/core/src/publishing-yixiaoer.js';
 import { PublishingLedger, type PublishingPlatform } from '../packages/core/src/publishing-ledger.js';
+import {publishingAcceptance} from '../packages/core/src/publishing-acceptance.js';
 
 const help = `小红书图文发布（比特浏览器／蚁小二渠道）
 
@@ -24,6 +25,14 @@ node --import tsx scripts/browser-publish.ts <命令> [参数]
                                 确认指定内容后提交一次，结果不明不重发
   verify --id 任务编号 --state 目录
                                 只核验既有提交结果
+  manual-publication --id 任务编号 --note 作品编号或官方链接 --confirm 任务摘要 --reviewed --state 目录
+                                本人核对账号、正文、图片、公开范围并手动提交后登记，绝不代点发布
+  acceptance --id 任务编号 --state 目录
+                                只读检查自动提交到公开作品的完整证据，不连接浏览器
+  cleanup-plan --id 任务编号 --state 目录
+                                列出已完成任务的上传副本路径、字节与清理摘要
+  cleanup --id 任务编号 --confirm 清理摘要 --state 目录
+                                将指定上传副本移入废纸篓，保留原素材与发布记录
   account-status --account 账号编号 --platform xiaohongshu
                                 读取统一账本中的暂停、占用和历史状态
   recover-account --account 账号编号 --platform xiaohongshu
@@ -41,6 +50,7 @@ async function main() {
     address: { type: 'string' }, profile: { type: 'string' }, task: { type: 'string' },
     state: { type: 'string' }, id: { type: 'string' }, confirm: { type: 'string' }, help: { type: 'boolean' },
     account: { type: 'string' }, platform: { type: 'string' }, reason: { type: 'string' },
+    note:{type:'string'},reviewed:{type:'boolean'},
   } });
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   if (positionals.length !== 1) throw new Error('一次只能执行一个命令');
@@ -48,6 +58,7 @@ async function main() {
   const commands: Record<string, string[]> = {
     capabilities: [], validate: ['task'], health: ['address'], profiles: ['address'], account: ['address', 'profile'],
     prepare: ['address', 'task', 'state'], show: ['id', 'state'], submit: ['address', 'id', 'confirm', 'state'], verify: ['address', 'id', 'state'],
+    'manual-publication':['address','id','note','confirm','reviewed','state'],acceptance:['id','state'],'cleanup-plan':['id','state'],cleanup:['id','state','confirm'],
     'account-status': ['account', 'platform'], 'recover-account': ['account', 'platform'], 'acknowledge-stop': ['account', 'platform', 'confirm', 'reason'],
   };
   if (!Object.hasOwn(commands, command)) throw new Error('未知命令，使用 --help 查看调用方式');
@@ -80,6 +91,13 @@ async function main() {
     const service = new BrowserPublishingService(stateDir, adapter);
     if (command === 'prepare') return await service.prepare(input);
     if (command === 'show') return await service.read(required('id'));
+    if(command==='acceptance')return publishingAcceptance(await service.read(required('id')));
+    if(command==='cleanup-plan')return await service.previewSnapshotCleanup(required('id'));
+    if(command==='cleanup')return await service.cleanupSnapshot(required('id'),required('confirm'));
+    if(command==='manual-publication'){
+      if(values.reviewed!==true)throw new Error('须以 --reviewed 明确确认本人已核对账号、正文、图片和公开范围，并已手动提交');
+      return await service.registerManualPublication(required('id'),required('confirm'),{reference:required('note'),confirmed:true});
+    }
     if (command === 'submit') return await service.submit(required('id'), required('confirm'));
     return await service.verify(required('id'));
   } finally { adapter.close(); }

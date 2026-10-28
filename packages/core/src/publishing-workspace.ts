@@ -29,6 +29,7 @@ export interface PublishingWorkspaceOptions {
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const message = (error: unknown) => error instanceof Error && !['TypeError', 'SyntaxError'].includes(error.name) ? error.message : '发布操作未完成，请核对任务和运行环境';
+const manualMessage = (record: PublishingRecord) => record.status === 'published' ? '人工发布已确认。' : record.evidence?.status === 'pending' ? '人工提交，待公开核验。请稍后手动核验，不会自动打开网页或再次提交。' : `人工登记结果待核对：${record.evidence && 'reason' in record.evidence ? record.evidence.reason : '请检查已登记作品与本次内容是否一致。'}`;
 
 /** 账号、任务与排期真相源；界面和命令行使用相同入口。启动不会自动发布。 */
 export class PublishingWorkspaceService {
@@ -226,6 +227,7 @@ export class PublishingWorkspaceService {
   async retryPreparation(projectId: string, revision: number, taskId: string, digest: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能重新准备或自动发布');
       if (item.status !== 'failed' || digest !== item.digest || !binding.verifiedAt) throw new Error('仅准备失败且已核对账号的原任务可重新准备');
       const { adapter, service } = await this.core(state, binding);
       try { item.record = await service.retryPreparation(item.id, digest); item.status = 'prepared'; item.message = undefined; }
@@ -252,6 +254,7 @@ export class PublishingWorkspaceService {
   async run(projectId: string, revision: number | undefined, taskId: string, generation?: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能自动发布');
       if (!binding.verifiedAt) throw new Error('请先重新核对该渠道登录账号');
       if (generation && this.running.get(projectId)?.generation !== generation) return this.view(projectId);
       if (item.status !== 'queued' || item.approvedDigest !== sha(JSON.stringify({ digest: item.digest, scheduledAt: item.scheduledAt }))) throw new Error('任务尚未获得当前内容与排期的明确发布授权');
@@ -280,9 +283,50 @@ export class PublishingWorkspaceService {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (!['submitting', 'unknown', 'published'].includes(item.status)) throw new Error('该任务没有待核验的提交');
       const { adapter, service } = await this.core(state, binding);
-      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请稍后手动核验，不会重复提交。':undefined; }
+      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = item.record.manualPublication ? manualMessage(item.record) : item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请稍后手动核验，不会重复提交。':undefined; }
       finally { adapter.close(); }
       await this.save(state); return this.view(projectId);
+    });
+  }
+  async registerManual(projectId: string, revision: number, taskId: string, digest: string, input: { reference: string; confirmed: true }) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      if (binding.channel !== 'bitbrowser' || item.task.channel !== 'bitbrowser' || !['prepared', 'unknown', 'submitting'].includes(item.status) || !item.record?.preview || item.digest !== digest || item.record.digest !== digest) throw new Error('仅当前已准备或待核验的比特任务可登记人工提交，请重新核对任务');
+      if (!input || typeof input.reference !== 'string' || input.confirmed !== true) throw new Error('请明确确认已在平台核对并由本人手动提交');
+      const { adapter, service } = await this.core(state, binding);
+      try {
+        item.record = await service.registerManualPublication(item.id, digest, input);
+        item.status = item.record.status as WorkspacePublication['status'];
+        item.message = manualMessage(item.record);
+        delete item.approvedDigest;
+      } finally { adapter.close(); }
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
+    });
+  }
+  async previewSnapshotCleanup(projectId: string, revision: number, taskId: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = state.bindings.find(value => value.id === item.bindingId);
+      if (!binding || item.status !== 'published' || item.record?.status !== 'published' || item.record.digest !== item.digest || !item.record.preview?.uploadSnapshot || item.record.snapshotCleanup) throw new Error('仅已确认发布且尚未清理的上传副本可以预览清理计划');
+      const { adapter, service } = await this.core(state, binding);
+      try {
+        const plan = await service.previewSnapshotCleanup(item.id);
+        if (plan.taskId !== item.id || plan.taskDigest !== item.digest) throw new Error('任务或上传副本已变化，请重新核对');
+        return plan;
+      } finally { adapter.close(); }
+    });
+  }
+  async cleanupSnapshot(projectId: string, revision: number, taskId: string, planDigest: string) {
+    return this.locked(projectId, revision, async state => {
+      const item = this.task(state, taskId), binding = state.bindings.find(value => value.id === item.bindingId);
+      if (!binding || item.status !== 'published' || item.record?.status !== 'published' || item.record.digest !== item.digest || !item.record.preview?.uploadSnapshot || item.record.snapshotCleanup) throw new Error('当前上传副本不可清理，已有清理回执或结果未明时不再重试');
+      if (typeof planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(planDigest)) throw new Error('请先预览并明确确认当前清理计划');
+      const { adapter, service } = await this.core(state, binding);
+      try {
+        const receipt = await service.cleanupSnapshot(item.id, planDigest);
+        item.record.snapshotCleanup = receipt;
+        item.message = receipt.status === 'trashed' ? '已将本次上传副本移入废纸篓，原素材保留。' : '上传副本清理结果未明，请保留现场，不再重试；原素材不在本次清理范围内。';
+      } finally { adapter.close(); }
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
     });
   }
   async recoverProject(projectId: string) {
@@ -318,7 +362,7 @@ export class PublishingWorkspaceService {
     if (!owner || this.flights.has(projectId)) return;
     const flight = (async () => {
       let state = await this.load(projectId);
-      for (const item of state.tasks.filter(item => item.status === 'submitting' && item.record?.evidence?.status === 'pending'&&item.record.evidence.source!=='xiaohongshu-create-response')) {
+      for (const item of state.tasks.filter(item => item.task.channel === 'yixiaoer' && item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
         if (state.tasks.find(task => task.id === item.id)?.status === 'unknown') { this.stop(projectId); return; }

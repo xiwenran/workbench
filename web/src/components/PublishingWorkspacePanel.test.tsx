@@ -8,10 +8,23 @@ import { assistanceApi } from '../lib/publishing-assistance-api.js';
 import { publishingWorkspaceApi as api, type PublishingWorkspaceView } from '../lib/publishing-workspace-api.js';
 import { getWorkbenchApi } from '../lib/workbench-api.js';
 
-function sample(projectId: string, status: 'draft' | 'unknown' | 'prepared' | 'queued' = 'draft'): PublishingWorkspaceView {
+function sample(projectId: string, status: PublishingWorkspaceView['tasks'][number]['status'] = 'draft'): PublishingWorkspaceView {
   return { version: 1, projectId, projectRoot: '/tmp/project', revision: 1, schedulerRunning: false, accountStates: [],
     bindings: [{ id: 'b1', name: '测试账号', platform: 'xiaohongshu', channel: 'bitbrowser', accountId: 'real-id', connectionId: 'window-id', enabled: true }],
     tasks: [{ id: 't1', bindingId: 'b1', digest: 'digest', scheduledAt: '2026-01-01T12:00:00+08:00', status, updatedAt: '2026-01-01T00:00:00Z', task: { schemaVersion: 1, taskId: 't1', platform: 'xiaohongshu', channel: 'bitbrowser', profileId: 'window-id', accountId: 'real-id', title: `${projectId}任务`, content: '待发布正文', images: ['/tmp/project/a.png'] } }] };
+}
+
+function preparedSample(): PublishingWorkspaceView {
+  const state = sample('p1', 'prepared'), item = state.tasks[0]!;
+  item.record = { schemaVersion: 1, task: item.task, digest: item.digest, imageHashes: ['a'.repeat(64)], status: 'prepared', updatedAt: item.updatedAt, preview: { accountId: item.task.accountId, title: item.task.title, content: item.task.content, imageCount: 1, imageKeys: ['a'.repeat(64)], targetId: 'offline' } };
+  return state;
+}
+
+function publishedSample(): PublishingWorkspaceView {
+  const state = preparedSample(), item = state.tasks[0]!;
+  item.status = 'published'; item.record!.status = 'published';
+  item.record!.preview!.uploadSnapshot = { directory: '/tmp/project/.publishing/uploads/t1', files: ['/tmp/project/.publishing/uploads/t1/0.png'] };
+  return state;
 }
 
 function setup() {
@@ -256,4 +269,104 @@ test('账号设置载入 AI 账号草稿后须主动保存，核对登录仍须�
     assert.equal(calls.length, 1);
     assert.ok(document.querySelector('[role="dialog"]'));
   } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('人工提交先主动确认再完整弹窗，取消不登记；pending只核验且人工作品不冒称自动核验', async () => {
+  const original = { ...api }, { root, button } = setup();
+  let state = preparedSample(); const calls: Array<{ path: string; body: object }> = [];
+  api.read = async () => state;
+  api.mutate = async (_project, path, body) => {
+    calls.push({ path, body }); state = structuredClone(state); state.revision++;
+    const item = state.tasks[0]!, record = item.record!;
+    if (path.endsWith('/manual-publication')) {
+      item.status = 'submitting'; record.status = 'submitting';
+      record.manualPublication = { postId: 'a'.repeat(24), confirmedAt: item.updatedAt, confirmation: { account: true, content: true, images: true, visibility: true }, originalAutomatic: { status: 'prepared' } };
+      record.evidence = { status: 'pending', taskId: 'a'.repeat(24), source: 'manual-user-confirmation' };
+    } else {
+      item.status = 'published'; record.status = 'published'; record.evidence = { status: 'published', source: 'manual-user-confirmation', postId: 'a'.repeat(24), url: `https://www.xiaohongshu.com/explore/${'a'.repeat(24)}`, accountId: item.task.accountId, title: item.task.title, content: item.task.content, imageCount: 1, imagesConfirmedByUser: true, visibilityConfirmedByUser: true };
+    }
+    return state;
+  };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    const form = document.querySelector('form[aria-label="登记人工提交"]')!;
+    const field = form.querySelector('input:not([type="checkbox"])') as HTMLInputElement;
+    await act(async () => { field.value = 'a'.repeat(24); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    assert.equal(button('核对并登记人工提交').disabled, true);
+    const check = form.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    await act(async () => { check.checked = true; check.dispatchEvent(new window.Event('click', { bubbles: true })); });
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /本人手动提交/); assert.deepEqual(calls, []);
+    await act(async () => button('返回检查').click()); assert.deepEqual(calls, []);
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    await act(async () => button('确认继续').click());
+    assert.deepEqual(calls, [{ path: '/tasks/t1/manual-publication', body: { revision: 1, digest: 'digest', reference: 'a'.repeat(24), confirmed: true } }]);
+    const detail = document.querySelector('.publishing-workspace__detail')!;
+    assert.match(detail.textContent!, /人工提交，待公开核验/);
+    assert.equal(detail.querySelector('a')?.textContent, '查看已登记作品');
+    assert.deepEqual([...detail.querySelectorAll('button')].map(item => item.textContent), ['核验发布结果']);
+    await act(async () => button('核验发布结果').click());
+    assert.match(detail.textContent!, /人工发布已确认/); assert.doesNotMatch(detail.textContent!, /查看已核验作品/);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('人工核验不一致的 unknown 明确显示待核对并保留具体原因，不冒充等待审核', async () => {
+  const original = { ...api }, { root, button } = setup(), state = preparedSample(), item = state.tasks[0]!;
+  item.status = 'unknown'; item.record!.status = 'unknown'; item.message = '人工登记结果待核对：正文不一致';
+  item.record!.manualPublication = { postId: 'a'.repeat(24), confirmedAt: item.updatedAt, confirmation: { account: true, content: true, images: true, visibility: true }, originalAutomatic: { status: 'prepared' } };
+  item.record!.evidence = { status: 'unknown', reason: '正文不一致' }; api.read = async () => state;
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    const detail = document.querySelector('.publishing-workspace__detail')!;
+    assert.match(detail.textContent!, /人工登记结果待核对/); assert.match(detail.textContent!, /正文不一致/); assert.doesNotMatch(detail.textContent!, /人工提交，待公开核验/);
+    assert.deepEqual([...detail.querySelectorAll('button')].map(item => item.textContent), ['核验发布结果']);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('清理先显示精确计划、取消零执行，明确确认后 unknown 回执不提供重试', async () => {
+  const original = { ...api }, originalFetch = globalThis.fetch, { root, button } = setup();
+  let state = publishedSample(); const calls: Array<{ path: string; body: object }> = [];
+  const plan = { digest: 'c'.repeat(64), taskId: 't1', taskDigest: 'digest', directory: '/tmp/project/.publishing/uploads/t1', files: [{ path: '/tmp/project/.publishing/uploads/t1/0.png', bytes: 12345, sha256: 'a'.repeat(64) }], totalBytes: 12345, destination: 'trash' };
+  api.read = async () => state;
+  globalThis.fetch = async (url, init) => { assert.match(String(url), /snapshot-cleanup-plan$/); assert.equal(init?.method, 'POST'); assert.equal(init?.credentials, 'same-origin'); return new Response(JSON.stringify(plan), { headers: { 'content-type': 'application/json' } }); };
+  api.mutate = async (_project, path, body) => { calls.push({ path, body }); state = structuredClone(state); state.revision++; state.tasks[0]!.record!.snapshotCleanup = { status: 'unknown', at: '', planDigest: plan.digest, bytes: plan.totalBytes, originalDirectory: plan.directory, code: 'trash-failed' }; return state; };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    await act(async () => button('预览上传副本清理计划').click());
+    const shown = document.querySelector('[aria-label="上传副本清理计划"]')!;
+    assert.match(shown.textContent!, /12345 字节/); assert.match(shown.textContent!, /保留原素材/); assert.match(shown.textContent!, /\/tmp\/project\/\.publishing\/uploads\/t1\/0.png/);
+    await act(async () => button('核对并移入废纸篓').click()); assert.deepEqual(calls, []);
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /12345 字节/);
+    await act(async () => button('返回检查').click()); assert.deepEqual(calls, []);
+    await act(async () => button('核对并移入废纸篓').click());
+    await act(async () => button('确认继续').click());
+    assert.deepEqual(calls, [{ path: '/tasks/t1/snapshot-cleanup', body: { revision: 1, planDigest: plan.digest } }]);
+    assert.match(document.querySelector('.publishing-workspace__detail')!.textContent!, /清理结果未明/);
+    assert.ok(![...document.querySelectorAll('button')].some(item => item.textContent === '预览上传副本清理计划'));
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); globalThis.fetch = originalFetch; }
+});
+
+test('任务摘要变化清空旧清理计划，并阻止仍打开的旧计划确认', async () => {
+  const original = { ...api }, originalFetch = globalThis.fetch, { root, button } = setup();
+  let state = publishedSample(), mutations = 0;
+  const plan = { digest: 'c'.repeat(64), taskId: 't1', taskDigest: 'digest', directory: '/tmp/snapshot', files: [{ path: '/tmp/snapshot/0.png', bytes: 1, sha256: 'a'.repeat(64) }], totalBytes: 1, destination: 'trash' };
+  api.read = async () => state; globalThis.fetch = async () => new Response(JSON.stringify(plan)); api.mutate = async () => { mutations++; return state; };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    await act(async () => button('预览上传副本清理计划').click());
+    await act(async () => button('核对并移入废纸篓').click());
+    state = structuredClone(state); state.revision++; state.tasks[0]!.digest = 'changed'; state.tasks[0]!.record!.digest = 'changed';
+    await act(async () => button('刷新').click());
+    assert.equal(document.querySelector('[aria-label="上传副本清理计划"]'), null);
+    assert.equal(button('确认继续').disabled, true);
+    await act(async () => button('确认继续').click()); assert.equal(mutations, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); globalThis.fetch = originalFetch; }
 });

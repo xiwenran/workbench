@@ -7,6 +7,8 @@ import { reviewPublishingContent, PublishingSafetyStop, type PublishingReview } 
 import { MAX_SUBMISSION_LOG_ENTRIES, PublishingBeforeClickError, normalizeSubmissionProgress, submissionFailureCode, submissionFailureMessage, type PublishingSubmissionProgress, type PublishingSubmissionLogEntry, type PublishingSubmissionFailure, type PublishingSubmissionStage } from './publishing-submission.js';
 import {samePublishingImages,type PublishingImageIdentity} from './publishing-image-evidence.js';
 import {publishingContentsEqual} from './publishing-text-evidence.js';
+import { automaticPublicationIds, normalizeManualPublicationReference, snapshotAutomaticPublication, type ManualPublicationObservation, type ManualPublicationReceipt, type ManualPublicationEvidence } from './publishing-manual.js';
+import { assertPublishingCleanupPlatform, executePublishingSnapshotCleanup, previewPublishingSnapshotCleanup, type PublishingSnapshotCleanupOptions, type PublishingSnapshotCleanupPlan, type PublishingSnapshotCleanupReceipt } from './publishing-snapshot-cleanup.js';
 
 export interface PublishingTask {
   schemaVersion: 1;
@@ -32,6 +34,7 @@ export type PublishingSubmissionReceipt =
   { postId: string; requestId: string; source: 'observed-create-response' }
   | { taskId: string; source: 'yixiaoer-create-response' };
 export type PublicationEvidence =
+  | ManualPublicationEvidence
   | { status: 'published'; postId: string; url: string; accountId: string; title: string; content: string; imageCount: number; imageHashes: string[]; imageIdentities?: PublishingImageIdentity[]; source: 'public-note' }
   | { status: 'published'; taskId: string; accountId: string; source: 'yixiaoer-task'; providerStatus: 'allsuccessful' }
   | { status: 'pending'; taskId: string; source: 'yixiaoer-task' }
@@ -42,6 +45,7 @@ export interface PublishingAdapter {
   inspect(task: PublishingTask, preview: PublishingPreview): Promise<PublishingPreview>;
   submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress) => Promise<void>): Promise<PublishingSubmissionReceipt | void>;
   verify(task: PublishingTask, preview: PublishingPreview, receipt?: PublishingSubmissionReceipt): Promise<PublicationEvidence>;
+  observeManualPublication?(task: PublishingTask, postId: string): Promise<ManualPublicationObservation>;
 }
 export interface PublishingRecord {
   schemaVersion: 1; task: PublishingTask; digest: string; imageHashes: string[];
@@ -50,6 +54,8 @@ export interface PublishingRecord {
   submissionReceipt?: PublishingSubmissionReceipt;
   submissionLog?: PublishingSubmissionLogEntry[];
   submissionFailure?: PublishingSubmissionFailure;
+  manualPublication?: ManualPublicationReceipt;
+  snapshotCleanup?: PublishingSnapshotCleanupReceipt;
   attemptId?: string; contentKey?: string; reviewReport?: ReturnType<typeof reviewPublishingContent>;
 }
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -118,7 +124,7 @@ function checkPreview(task: PublishingTask, preview: PublishingPreview, imageHas
 
 /** 业务核心供 Codex 命令行与后续工作台服务共用，浏览器细节通过 adapter 注入。 */
 export class BrowserPublishingService {
-  constructor(readonly stateDir: string, private adapter: PublishingAdapter, readonly ledger = new PublishingLedger()) {}
+  constructor(readonly stateDir: string, private adapter: PublishingAdapter, readonly ledger = new PublishingLedger(), private cleanupOptions: PublishingSnapshotCleanupOptions = {}) {}
   private file(id: string) { taskId(id); return path.join(this.stateDir, `${id}.json`); }
   async read(id: string): Promise<PublishingRecord> {
     const record = JSON.parse(await readFile(this.file(id), 'utf8')) as PublishingRecord;
@@ -283,16 +289,21 @@ export class BrowserPublishingService {
     }
     catch (error) { evidence = { status: 'unknown', reason: error instanceof PublishingSafetyStop ? error.message : '本次无法核验结果，请稍后只执行核验' }; }
     if (evidence.status === 'pending') {
-      if(evidence.source==='xiaohongshu-create-response') {
+      if (evidence.source === 'manual-user-confirmation') evidence = { status: 'unknown', reason: '人工确认结果须由独立登记流程核验' };
+      else if(evidence.source==='xiaohongshu-create-response') {
         if(record.task.channel!=='bitbrowser'||record.submissionReceipt?.source!=='observed-create-response'||evidence.taskId!==record.submissionReceipt.postId||evidence.accountId!==record.task.accountId||evidence.providerStatus!=='accepted')evidence={status:'unknown',reason:'小红书受理回执与本次任务不符'};
       }else if (record.task.channel !== 'yixiaoer' || record.submissionReceipt?.source !== 'yixiaoer-create-response' || evidence.taskId !== record.submissionReceipt.taskId) evidence = { status: 'unknown', reason: '蚁小二等待中任务的创建回执不符' };
+    } else if (evidence.status === 'published' && evidence.source === 'manual-user-confirmation') {
+      evidence = { status: 'unknown', reason: '人工确认结果须由独立登记流程核验' };
     } else if (evidence.status === 'published' && evidence.source === 'yixiaoer-task') {
       if (record.task.channel !== 'yixiaoer' || record.submissionReceipt?.source !== 'yixiaoer-create-response' || evidence.taskId !== record.submissionReceipt.taskId || evidence.accountId !== record.task.accountId || evidence.providerStatus !== 'allsuccessful') evidence = { status: 'unknown', reason: '蚁小二任务归属或最终状态不符' };
     } else if (evidence.status === 'published') {
       let url: URL | undefined;
       try { url = new URL(evidence.url); } catch { /* 无效链接不能作为发布证据。 */ }
-      const exactBytes=JSON.stringify(evidence.imageHashes)===JSON.stringify(record.imageHashes);
-      const exactPixels=Array.isArray(record.preview?.imageIdentities)&&JSON.stringify(record.preview.imageIdentities.map(i=>i.sha256))===JSON.stringify(record.imageHashes)&&Array.isArray(evidence.imageIdentities)&&JSON.stringify(evidence.imageIdentities.map(i=>i.sha256))===JSON.stringify(evidence.imageHashes)&&samePublishingImages(record.preview.imageIdentities,evidence.imageIdentities);
+      const validHashes=(values:unknown):values is string[]=>Array.isArray(values)&&values.length===record.task.images.length&&values.every(value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value));
+      const completeHashes=validHashes(record.imageHashes)&&validHashes(evidence.imageHashes);
+      const exactBytes=completeHashes&&JSON.stringify(evidence.imageHashes)===JSON.stringify(record.imageHashes);
+      const exactPixels=completeHashes&&Array.isArray(record.preview?.imageIdentities)&&record.preview.imageIdentities.length===record.task.images.length&&JSON.stringify(record.preview.imageIdentities.map(i=>i.sha256))===JSON.stringify(record.imageHashes)&&Array.isArray(evidence.imageIdentities)&&evidence.imageIdentities.length===record.task.images.length&&JSON.stringify(evidence.imageIdentities.map(i=>i.sha256))===JSON.stringify(evidence.imageHashes)&&samePublishingImages(record.preview.imageIdentities,evidence.imageIdentities);
       if (record.task.channel !== 'bitbrowser' || record.submissionReceipt?.source !== 'observed-create-response' || evidence.postId !== record.submissionReceipt.postId || (!exactBytes&&!exactPixels)
         || evidence.accountId !== record.task.accountId || !/^[a-f0-9]{24}$/.test(evidence.postId) || url?.protocol !== 'https:' || url.hostname !== 'www.xiaohongshu.com' || url.pathname !== `/explore/${evidence.postId}` || url.search || url.hash
         || evidence.source !== 'public-note' || evidence.title !== record.task.title || !publishingContentsEqual(record.task.content,evidence.content) || evidence.imageCount !== record.task.images.length) evidence = { status: 'unknown', reason: '作品详情证据缺失，或账号、标题、正文、图片数量不符' };
@@ -305,8 +316,76 @@ export class BrowserPublishingService {
     return this.withRecord(id, async record => {
       const attempt = await this.owner(record);
       if (record.status === 'published') return record;
+      if (record.manualPublication) return this.verifyManualAndSave(record);
       if (!record.preview || !['submitting', 'unknown'].includes(attempt.stage)) throw new Error('该任务尚未提交，不能核验为已发布');
       return this.verifyAndSave(record);
+    });
+  }
+  /** User-confirmed registration only. It never prepares, uploads, submits or clears an account pause. */
+  async registerManualPublication(id: string, confirmedDigest: string, input: { reference: unknown; confirmed: true }) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).sort().join(',') !== 'confirmed,reference' || input.confirmed !== true) throw new Error('请先明确确认已在平台核对账号、正文、图片与公开范围');
+    const postId = normalizeManualPublicationReference(input.reference);
+    return this.withRecord(id, async record => {
+      const attempt = await this.owner(record);
+      if (confirmedDigest !== record.digest) throw new Error('人工登记确认摘要不匹配');
+      if (record.task.channel !== 'bitbrowser' || !record.preview) throw new Error('人工登记仅适用于已保留预览的浏览器发布任务');
+      if (record.manualPublication) {
+        if (record.manualPublication.postId !== postId) throw new Error('人工登记已绑定作品编号，不能更换');
+        return record;
+      }
+      if (!['prepared', 'unknown', 'submitting'].includes(record.status) || !['prepared', 'unknown', 'submitting'].includes(attempt.stage)) throw new Error('该任务状态不允许人工登记，已有发布事实保持不变');
+      if (automaticPublicationIds(record).some(id => id !== postId)) throw new Error('人工作品编号与已保存的自动受理回执不一致');
+      record.manualPublication = { postId, confirmedAt: new Date().toISOString(), confirmation: { account: true, content: true, images: true, visibility: true }, originalAutomatic: snapshotAutomaticPublication(record) };
+      record.status = 'submitting';
+      await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'submitting');
+      await this.save(record);
+      return this.verifyManualAndSave(record);
+    });
+  }
+  private async verifyManualAndSave(record: PublishingRecord) {
+    const manual = record.manualPublication!;
+    let evidence: PublicationEvidence;
+    try {
+      if (!this.adapter.observeManualPublication) throw new Error('manual observer unavailable');
+      const observed = await this.adapter.observeManualPublication(record.task, manual.postId);
+      if (!observed || observed.postId !== manual.postId) throw new Error('manual identity mismatch');
+      if (observed.status === 'pending') evidence = { status: 'pending', taskId: manual.postId, source: 'manual-user-confirmation' };
+      else if (observed.status === 'available' && normalizeManualPublicationReference(observed.url) === manual.postId
+        && observed.accountId === record.task.accountId && observed.title === record.task.title
+        && publishingContentsEqual(record.task.content, observed.content) && observed.imageCount === record.task.images.length) {
+        evidence = { status: 'published', postId: manual.postId, url: `https://www.xiaohongshu.com/explore/${manual.postId}`, accountId: record.task.accountId, title: record.task.title, content: record.task.content, imageCount: record.task.images.length, source: 'manual-user-confirmation', imagesConfirmedByUser: true, visibilityConfirmedByUser: true };
+      } else throw new Error('manual observation mismatch');
+    } catch { evidence = { status: 'unknown', reason: '人工登记的公开作品尚未通过编号、账号、标题、完整正文与图片数量核验，请保留原任务并人工检查' }; }
+    record.evidence = evidence; record.status = evidence.status === 'pending' ? 'submitting' : evidence.status;
+    await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, record.status, evidence.status === 'unknown' || evidence.status === 'failed' ? evidence.reason : undefined);
+    await this.save(record); return record;
+  }
+  async previewSnapshotCleanup(id: string): Promise<PublishingSnapshotCleanupPlan> {
+    return this.withRecord(id, async record => {
+      const attempt = await this.owner(record);
+      if (attempt.stage !== 'published') throw new Error('统一账本尚未确认发布完成，不能清理上传副本');
+      return previewPublishingSnapshotCleanup(record, this.cleanupOptions);
+    });
+  }
+  async cleanupSnapshot(id: string, planDigest: string): Promise<PublishingSnapshotCleanupReceipt> {
+    return this.withRecord(id, async record => {
+      const attempt = await this.owner(record);
+      if (attempt.stage !== 'published') throw new Error('统一账本尚未确认发布完成，不能清理上传副本');
+      assertPublishingCleanupPlatform(this.cleanupOptions);
+      const plan = await previewPublishingSnapshotCleanup(record, this.cleanupOptions);
+      if (plan.digest !== planDigest) throw new Error('上传副本或清理计划已变化，请重新预览确认');
+      const frozen = structuredClone(record);
+      record.snapshotCleanup = { status: 'unknown', at: new Date().toISOString(), planDigest, bytes: plan.totalBytes, originalDirectory: plan.directory, code: 'cleanup-started' };
+      // Persist before moving anything: a crash cannot turn an uncertain cleanup into an automatic retry.
+      await this.save(record);
+      record.snapshotCleanup = await executePublishingSnapshotCleanup(frozen, planDigest, {
+        ...this.cleanupOptions,
+        onQuarantine: async directory => {
+          record.snapshotCleanup!.quarantineDirectory = directory;
+          await this.save(record);
+        }
+      });
+      await this.save(record); return record.snapshotCleanup;
     });
   }
 }

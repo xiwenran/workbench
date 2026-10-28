@@ -4,6 +4,7 @@ import { WorkbenchSelect } from './WorkbenchSelect.js';
 import { WorkbenchModal } from './WorkbenchModal.js';
 import { getWorkbenchApi } from '../lib/workbench-api.js';
 import type { LocalDraft } from '@core/zhifa-preparation.js';
+import type { PublishingSnapshotCleanupPlan } from '@core/publishing-snapshot-cleanup.js';
 import { PublishingConversation, type PublishingConversationProps } from './PublishingConversation.js';
 import { assistanceApi } from '../lib/publishing-assistance-api.js';
 
@@ -12,7 +13,8 @@ const reviewLabels = { rightsConfirmed: '已确认图片与文字使用授权', 
 const emptyReview = () => ({ rightsConfirmed: false, factsConfirmed: false, platformRulesConfirmed: false, aiGenerated: '' as '' | 'yes' | 'no', commercial: '' as '' | 'yes' | 'no' });
 const imageKey = (id: string, digest: string, image: string, index: number) => JSON.stringify([id, digest, image, index]);
 const timeLabel = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-type Confirmation = { title: string; text: string; path: string; body: object };
+const publicationLabel = (item: PublishingWorkspaceView['tasks'][number]) => item.record?.manualPublication ? item.record.evidence?.status === 'published' && item.record.evidence.source === 'manual-user-confirmation' ? '人工发布已确认' : item.record.evidence?.status === 'pending' ? '人工提交，待公开核验' : '人工登记结果待核对' : statusLabels[item.status];
+type Confirmation = { title: string; text: string; path: string; body: object; cleanup?: PublishingSnapshotCleanupPlan };
 
 type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps };
 type Proposal = { id: string; kind: 'task' | 'account' | 'settings'; value: Record<string, unknown>; digest: string; createdAt: string; applied?: boolean; dismissed?: boolean };
@@ -45,6 +47,8 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
   const draftRequest = useRef(0);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [cleanupPlan, setCleanupPlan] = useState<{ identity: string; plan: PublishingSnapshotCleanupPlan } | null>(null);
+  const cleanupIdentityRef = useRef('');
   const [imageStates, setImageStates] = useState<Record<string, 'loaded' | 'error'>>({});
   const active = useRef(true), pending = useRef(false), generation = useRef(0);
   async function refreshProposals() {
@@ -95,8 +99,29 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
     finally { pending.current = false; if (active.current) setBusy(false); }
   }
   const task = view?.tasks.find(item => item.id === selected);
+  const manual = Boolean(task?.record?.manualPublication);
   const imagesLoaded = Boolean(task?.task.images.length && task.task.images.every((image, index) => imageStates[imageKey(task.id, task.digest, image, index)] === 'loaded'));
   const approvalCurrent = !confirmation?.path.endsWith('/approve') || Boolean(task && view && imagesLoaded && task.status === 'prepared' && confirmation.path === `/tasks/${task.id}/approve` && (confirmation.body as { revision?: number }).revision === view.revision && (confirmation.body as { digest?: string }).digest === task.digest);
+  const manualCurrent = !confirmation?.path.endsWith('/manual-publication') || Boolean(task && view && task.task.channel === 'bitbrowser' && ['prepared', 'unknown', 'submitting'].includes(task.status) && task.record?.preview && confirmation.path === `/tasks/${task.id}/manual-publication` && (confirmation.body as { revision?: number }).revision === view.revision && (confirmation.body as { digest?: string }).digest === task.digest);
+  const cleanupIdentity = task && view ? JSON.stringify([task.id, task.digest, view.revision]) : '';
+  cleanupIdentityRef.current = cleanupIdentity;
+  const canCleanup = Boolean(task?.status === 'published' && task.record?.status === 'published' && task.record.preview?.uploadSnapshot && !task.record.snapshotCleanup);
+  const visibleCleanup = canCleanup && cleanupPlan?.identity === cleanupIdentity ? cleanupPlan.plan : null;
+  const cleanupCurrent = !confirmation?.path.endsWith('/snapshot-cleanup') || Boolean(task && view && visibleCleanup && confirmation.path === `/tasks/${task.id}/snapshot-cleanup` && (confirmation.body as { revision?: number }).revision === view.revision && (confirmation.body as { planDigest?: string }).planDigest === visibleCleanup.digest);
+  useEffect(() => { setCleanupPlan(null); }, [cleanupIdentity]);
+  async function previewCleanup() {
+    if (!task || !view || !canCleanup || pending.current) return;
+    const identity = cleanupIdentity;
+    pending.current = true; ++generation.current; setBusy(true); setError(''); setCleanupPlan(null);
+    try {
+      const response = await fetch(`/api/publishing/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(task.id)}/snapshot-cleanup-plan`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: view.revision }) });
+      const plan = await response.json() as PublishingSnapshotCleanupPlan & { error?: string };
+      if (!response.ok) throw new Error(typeof plan.error === 'string' ? plan.error : '清理计划读取失败');
+      if (plan.taskId !== task.id || plan.taskDigest !== task.digest || plan.destination !== 'trash' || !/^[a-f0-9]{64}$/.test(plan.digest) || !Array.isArray(plan.files)) throw new Error('清理计划与当前任务不符，请重新核对');
+      if (active.current && cleanupIdentityRef.current === identity) setCleanupPlan({ identity, plan });
+    } catch (e) { if (active.current) setError(e instanceof Error ? e.message : '清理计划读取失败'); }
+    finally { pending.current = false; if (active.current) setBusy(false); }
+  }
   async function loadDrafts() {
     const requestId = ++draftRequest.current;
     setDraftLoading(true);
@@ -191,27 +216,42 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           </details>
         </section>}
         {!accountSettings && section === 'tasks' && <section className="publishing-workspace__body"><div className="publishing-workspace__actions"><WorkbenchSelect label="状态筛选" value={filterStatus} options={[{ value: '', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} onChange={setFilterStatus} /><WorkbenchSelect label="账号筛选" value={filterAccount} options={[{ value: '', label: '全部账号' }, ...view.bindings.map(item => ({ value: item.id, label: item.name }))]} onChange={setFilterAccount} /></div>
-          <div className="publishing-workspace__task-layout"><div className="publishing-workspace__list">{view.tasks.filter(item => (!filterStatus || item.status === filterStatus) && (!filterAccount || item.bindingId === filterAccount)).map(item => <button key={item.id} type="button" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}><strong>{item.task.title}</strong><span>{view.bindings.find(account => account.id === item.bindingId)?.name} · {statusLabels[item.status]}</span><small>{timeLabel(item.scheduledAt)}（北京时间）</small></button>)}{view.tasks.length === 0 && <p>尚无发布任务。</p>}</div>
-          <article className="publishing-workspace__detail">{task ? <><h3>{task.task.title}</h3><p>{statusLabels[task.status]} · {timeLabel(task.scheduledAt)}（北京时间）</p><p>发布账号：{task.task.accountId}</p><p className="publishing-workspace__content">{task.task.content}</p><ol className="publishing-workspace__images">{task.task.images.map((image, index) => {
+          <div className="publishing-workspace__task-layout"><div className="publishing-workspace__list">{view.tasks.filter(item => (!filterStatus || item.status === filterStatus) && (!filterAccount || item.bindingId === filterAccount)).map(item => <button key={item.id} type="button" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}><strong>{item.task.title}</strong><span>{view.bindings.find(account => account.id === item.bindingId)?.name} · {publicationLabel(item)}</span><small>{timeLabel(item.scheduledAt)}（北京时间）</small></button>)}{view.tasks.length === 0 && <p>尚无发布任务。</p>}</div>
+          <article className="publishing-workspace__detail">{task ? <><h3>{task.task.title}</h3><p>{publicationLabel(task)} · {timeLabel(task.scheduledAt)}（北京时间）</p><p>发布账号：{task.task.accountId}</p><p className="publishing-workspace__content">{task.task.content}</p><ol className="publishing-workspace__images">{task.task.images.map((image, index) => {
             const key = imageKey(task.id, task.digest, image, index);
             return <li key={key}><span>第 {index + 1} 张</span><img loading="lazy" src={`/api/publishing/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(task.id)}/media/${index}?digest=${encodeURIComponent(task.digest)}`} alt={`第 ${index + 1} 张`} onError={() => setImageStates(previous => ({ ...previous, [key]: 'error' }))} onLoad={() => setImageStates(previous => ({ ...previous, [key]: 'loaded' }))} /><code>{image}</code>{imageStates[key] === 'error' ? <p role="alert" className="publishing-workspace__image-error">图片无法核对，请检查原素材，在能够确认全部图片前不要授权发布。</p> : imageStates[key] !== 'loaded' && <p role="status">图片待加载，加载完成后才能授权发布。</p>}</li>;
           })}</ol><p>内容核对：{Object.entries(reviewLabels).map(([key, label]) => `${label}：${task.task.review?.[key as keyof typeof review] ? '是' : '否'}`).join('；')}</p>{task.message && <p role="status">{task.message}</p>}{task.status === 'unknown' && <p role="status">提交结果未明，请核验原任务或人工检查平台作品记录，不要重复发布。</p>}
             <div className="publishing-workspace__actions">
-              {task.status === 'draft' && button('上传并准备', () => setConfirmation({ title: '上传并准备', text: `将向账号 ${task.task.accountId} 上传「${task.task.title}」的 ${task.task.images.length} 张图片并填入正文，此步骤不公开发布。`, path: `/tasks/${task.id}/prepare`, body: { revision: view.revision } }))}
-              {task.status === 'failed' && button('重新准备原任务', () => setConfirmation({ title: '重新准备原任务', text: '仅限此前准备失败、从未进入提交的原任务。须先在账号管理中核对并解除暂停；本次将重新上传原素材，之后仍需重新确认公开发布。已提交或结果未明的任务会被拒绝。', path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest } }))}
-              {task.status === 'prepared' && button('确认内容与排期', () => setConfirmation({ title: '授权公开发布', text: `确认已检查本页正文和图片顺序，授权账号 ${task.task.accountId} 在 ${timeLabel(task.scheduledAt)}（北京时间）公开发布「${task.task.title}」。授权仅适用于当前内容与排期。`, path: `/tasks/${task.id}/approve`, body: { revision: view.revision, digest: task.digest } }), !imagesLoaded)}
-              {task.status === 'queued' && button('立即执行', () => setConfirmation({ title: '立即执行已授权任务', text: `将按已确认内容向账号 ${task.task.accountId} 公开发布「${task.task.title}」。仅在排期已到时执行，发布时间为 ${timeLabel(task.scheduledAt)}（北京时间）。`, path: `/tasks/${task.id}/run`, body: { revision: view.revision } }), Date.parse(task.scheduledAt) > Date.now())}
+              {!manual && task.status === 'draft' && button('上传并准备', () => setConfirmation({ title: '上传并准备', text: `将向账号 ${task.task.accountId} 上传「${task.task.title}」的 ${task.task.images.length} 张图片并填入正文，此步骤不公开发布。`, path: `/tasks/${task.id}/prepare`, body: { revision: view.revision } }))}
+              {!manual && task.status === 'failed' && button('重新准备原任务', () => setConfirmation({ title: '重新准备原任务', text: '仅限此前准备失败、从未进入提交的原任务。须先在账号管理中核对并解除暂停；本次将重新上传原素材，之后仍需重新确认公开发布。已提交或结果未明的任务会被拒绝。', path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest } }))}
+              {!manual && task.status === 'prepared' && button('确认内容与排期', () => setConfirmation({ title: '授权公开发布', text: `确认已检查本页正文和图片顺序，授权账号 ${task.task.accountId} 在 ${timeLabel(task.scheduledAt)}（北京时间）公开发布「${task.task.title}」。授权仅适用于当前内容与排期。`, path: `/tasks/${task.id}/approve`, body: { revision: view.revision, digest: task.digest } }), !imagesLoaded)}
+              {!manual && task.status === 'queued' && button('立即执行', () => setConfirmation({ title: '立即执行已授权任务', text: `将按已确认内容向账号 ${task.task.accountId} 公开发布「${task.task.title}」。仅在排期已到时执行，发布时间为 ${timeLabel(task.scheduledAt)}（北京时间）。`, path: `/tasks/${task.id}/run`, body: { revision: view.revision } }), Date.parse(task.scheduledAt) > Date.now())}
               {['unknown', 'submitting', 'published'].includes(task.status) && button('核验发布结果', () => { void mutate(`/tasks/${task.id}/verify`, { revision: view.revision }); })}
-              {['draft', 'prepared', 'queued'].includes(task.status) && button('取消任务', () => { void mutate(`/tasks/${task.id}/cancel`, { revision: view.revision }); })}
+              {!manual && ['draft', 'prepared', 'queued'].includes(task.status) && button('取消任务', () => { void mutate(`/tasks/${task.id}/cancel`, { revision: view.revision }); })}
             </div>
-            {['draft', 'prepared', 'queued'].includes(task.status) && <RescheduleForm key={`${task.id}:${task.scheduledAt}`} scheduledAt={task.scheduledAt} busy={busy} onSave={scheduledAt => { setConfirmation(null); void mutate(`/tasks/${task.id}/reschedule`, { revision: view.revision, scheduledAt }); }} />}
-            {task.record?.evidence?.status === 'published' && ('url' in task.record.evidence ? <p><a href={task.record.evidence.url} target="_blank" rel="noreferrer">查看已核验作品</a></p> : <p>渠道已确认发布完成。</p>)}
+            {!manual && ['draft', 'prepared', 'queued'].includes(task.status) && <RescheduleForm key={`${task.id}:${task.scheduledAt}`} scheduledAt={task.scheduledAt} busy={busy} onSave={scheduledAt => { setConfirmation(null); void mutate(`/tasks/${task.id}/reschedule`, { revision: view.revision, scheduledAt }); }} />}
+            {!manual && task.task.channel === 'bitbrowser' && ['prepared', 'unknown', 'submitting'].includes(task.status) && task.record?.preview && <ManualPublicationForm key={`${task.id}:${task.digest}`} busy={busy} onConfirm={reference => setConfirmation({ title: '确认登记本人手动提交', text: `账号：${task.task.accountId}。标题：${task.task.title}。作品编号或完整链接：${reference}。确认已在平台核对账号、正文、图片和公开范围，且本人手动提交。此处只登记结果，不会发布，也不会解除账号暂停；原自动执行记录保留。`, path: `/tasks/${task.id}/manual-publication`, body: { revision: view.revision, digest: task.digest, reference, confirmed: true } })} />}
+            {task.record?.manualPublication && <p>已登记作品编号：{task.record.manualPublication.postId}。原自动执行记录已保留。<a href={`https://www.xiaohongshu.com/explore/${encodeURIComponent(task.record.manualPublication.postId)}`} target="_blank" rel="noreferrer">查看已登记作品</a></p>}
+            {!manual && task.record?.evidence?.status === 'published' && ('url' in task.record.evidence ? <p><a href={task.record.evidence.url} target="_blank" rel="noreferrer">查看已核验作品</a></p> : <p>渠道已确认发布完成。</p>)}
+            {canCleanup && button('预览上传副本清理计划', () => { void previewCleanup(); })}
+            {visibleCleanup && <section aria-label="上传副本清理计划"><h4>上传副本清理计划</h4><p>只将以下上传副本移入废纸篓，保留原素材，不永久删除。目录：<code>{visibleCleanup.directory}</code></p><ol>{visibleCleanup.files.map(file => <li key={file.path}><code>{file.path}</code><span>{file.bytes} 字节</span></li>)}</ol><p>合计：{visibleCleanup.totalBytes} 字节。目标：废纸篓。</p>{button('核对并移入废纸篓', () => setConfirmation({ title: '确认移入废纸篓', text: '仅处理当前列出的上传副本，原素材保留。请再次核对精确路径与字节数；任务或计划变化后须重新预览。', path: `/tasks/${task.id}/snapshot-cleanup`, body: { revision: view.revision, planDigest: visibleCleanup.digest }, cleanup: visibleCleanup }))}</section>}
+            {task.record?.snapshotCleanup && <p role="status">{task.record.snapshotCleanup.status === 'trashed' ? '本次上传副本已移入废纸篓，原素材保留。' : '上传副本清理结果未明，请保留现场，不再重试。原素材不在本次清理范围内。'}</p>}
           </> : <p>选择任务查看完整内容与发布操作。</p>}</article></div>
         </section>}
       </>}
     </main>
-    {confirmation && <WorkbenchModal label={confirmation.title} onClose={() => setConfirmation(null)} compact><p>{confirmation.text}</p>{!approvalCurrent && <p role="alert">图片尚未全部加载，或任务内容与排期已变化，请返回重新核对。</p>}<div className="publishing-workspace__actions"><button type="button" onClick={() => setConfirmation(null)}>返回检查</button><button type="button" disabled={busy || !approvalCurrent} onClick={() => { if (!approvalCurrent) return; const chosen = confirmation; setConfirmation(null); void mutate(chosen.path, chosen.body); }}>确认继续</button></div></WorkbenchModal>}
+    {confirmation && <WorkbenchModal label={confirmation.title} onClose={() => setConfirmation(null)} compact><p>{confirmation.text}</p>{confirmation.cleanup && <><p>目录：{confirmation.cleanup.directory}</p><ol>{confirmation.cleanup.files.map(file => <li key={file.path}>{file.path}（{file.bytes} 字节）</li>)}</ol><p>合计：{confirmation.cleanup.totalBytes} 字节，移入废纸篓。</p></>}{(!approvalCurrent || !manualCurrent || !cleanupCurrent) && <p role="alert">图片尚未全部加载，或任务、清理计划等核对依据已变化，请返回重新检查。</p>}<div className="publishing-workspace__actions"><button type="button" onClick={() => setConfirmation(null)}>返回检查</button><button type="button" disabled={busy || !approvalCurrent || !manualCurrent || !cleanupCurrent} onClick={() => { if (!approvalCurrent || !manualCurrent || !cleanupCurrent) return; const chosen = confirmation; setConfirmation(null); if (chosen.cleanup) setCleanupPlan(null); void mutate(chosen.path, chosen.body); }}>确认继续</button></div></WorkbenchModal>}
   </div>;
+}
+
+function ManualPublicationForm({ busy, onConfirm }: { busy: boolean; onConfirm: (reference: string) => void }) {
+  const [reference, setReference] = useState(''), [confirmed, setConfirmed] = useState(false);
+  return <form className="publishing-workspace__form" aria-label="登记人工提交" onSubmit={event => { event.preventDefault(); if (!busy && confirmed && reference.trim()) onConfirm(reference.trim()); }}>
+    <h4>已在平台手动提交</h4><p>本人在平台完成提交后，可登记作品编号或完整链接。登记不等于自动核验成功，也不会再次发布。</p>
+    <label>作品编号或完整链接<input required value={reference} disabled={busy} onInput={event => setReference(event.currentTarget.value)} /></label>
+    <label className="publishing-workspace__check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />已在平台核对账号、正文、图片和公开范围，且本人手动提交</label>
+    <button type="submit" disabled={busy || !confirmed || !reference.trim()}>核对并登记人工提交</button>
+  </form>;
 }
 
 function RescheduleForm({ scheduledAt, busy, onSave }: { scheduledAt: string; busy: boolean; onSave: (value: string) => void }) {

@@ -32,6 +32,9 @@ export function createPublishingWorkspaceRouter(service: PublishingWorkspaceServ
     const b = payload(await c.req.json(), ['revision']); return c.json(await service[action](project(c), revision(b.revision), entry(c)));
   });
   app.post(base + '/tasks/:id/approve', async c => { const b = payload(await c.req.json(), ['revision', 'digest']); return c.json(await service.approve(project(c), revision(b.revision), entry(c), b.digest)); });
+  app.post(base + '/tasks/:id/manual-publication', async c => { const b = payload(await c.req.json(), ['revision', 'digest', 'reference', 'confirmed']); return c.json(await service.registerManual(project(c), revision(b.revision), entry(c), b.digest, { reference: b.reference, confirmed: b.confirmed })); });
+  app.post(base + '/tasks/:id/snapshot-cleanup-plan', async c => { const b = payload(await c.req.json(), ['revision']); return c.json(await service.previewSnapshotCleanup(project(c), revision(b.revision), entry(c))); });
+  app.post(base + '/tasks/:id/snapshot-cleanup', async c => { const b = payload(await c.req.json(), ['revision', 'planDigest']); return c.json(await service.cleanupSnapshot(project(c), revision(b.revision), entry(c), b.planDigest)); });
   app.post(base + '/tasks/:id/retry-preparation', async c => { const b = payload(await c.req.json(), ['revision', 'digest']); return c.json(await service.retryPreparation(project(c), revision(b.revision), entry(c), b.digest)); });
   app.post(base + '/tasks/:id/reschedule', async c => { const b = payload(await c.req.json(), ['revision', 'scheduledAt']); return c.json(await service.reschedule(project(c), revision(b.revision), entry(c), b.scheduledAt)); });
   app.post(base + '/tasks/:id/run', async c => { const b = payload(await c.req.json(), ['revision']); return c.json(await service.run(project(c), revision(b.revision), entry(c))); });
