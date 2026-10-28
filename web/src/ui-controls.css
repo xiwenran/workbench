@@ -933,3 +933,18 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .mobile-douyin__default.is-default { color: #FF9500; }
 :root .mobile-douyin__picked { display: flex; align-items: center; justify-content: space-between; margin: 8px 12px 0; padding: 8px 12px; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; color: var(--l2); }
 :root .mobile-douyin__picked button { height: 26px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--grad); color: #fff; font-size: 12px; cursor: pointer; }
+
+/* ===== 外部连接「设置指南」固定浮窗：固定在窗口右下，宽 320，不点叉一直在最前（原型 .guide） ===== */
+:root .settings-guide-entry { display: flex; justify-content: flex-end; }
+:root .settings-guide { position: fixed; right: 24px; bottom: 24px; z-index: 60; width: 320px; padding: 16px 18px; border-radius: 14px; background: rgba(255,255,255,.94); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--t-shadow-popup); }
+:root .settings-guide h5 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--l1); }
+:root .settings-guide__close { border: 0; background: transparent; color: var(--l2); font-size: 14px; cursor: pointer; padding: 2px 6px; }
+:root .settings-guide ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--l1); }
+:root .settings-guide p { margin: 8px 0 0; font-size: 12px; color: var(--l2); }
+
+/* ===== 设置：保存按钮靠右；知识库「Obsidian／飞书」来源切换并入卡片右上角，不单独占一行（第六轮 14） ===== */
+:root .studio-settings-save { float: right; margin-left: auto; }
+:root .knowledge-settings { position: relative; }
+:root .knowledge-settings__tabs { position: absolute; top: 14px; right: 18px; z-index: 2; margin: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .knowledge-settings__tabs button { height: 26px; min-width: 0; padding: 0 12px; font-size: 12px; border-radius: 8px; }
+:root .knowledge-settings > .settings-service-card:first-of-type { padding-top: 18px; }
