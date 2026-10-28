@@ -913,3 +913,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .settings-assistance button { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
 :root .settings-assistance article { background: rgba(255,255,255,.7); box-shadow: var(--shc); }
 :root .studio-settings-main__header h3 { font-size: 17px; font-weight: 600; }
+
+/* ===== 规范第五章：弹窗（圆角 18、白 94% 加模糊、内边距 22×24、浮层阴影）与下拉列表（圆角 14、内边距 6、选项 34 高居中） ===== */
+:root .workbench-modal { border-radius: 18px; padding: 22px 24px; background: rgba(255,255,255,.94); backdrop-filter: blur(28px) saturate(1.6); -webkit-backdrop-filter: blur(28px) saturate(1.6); box-shadow: var(--t-shadow-popup); }
+:root .workbench-choice { border-radius: 14px; padding: 6px; background: rgba(255,255,255,.94); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--t-shadow-popup); }
+:root .workbench-choice__option { min-height: 34px; border-radius: 10px; justify-content: center; text-align: center; }
+:root .workbench-modal-backdrop, :root .workbench-choice-backdrop { background: rgba(40,44,90,.28); }
