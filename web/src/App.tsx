@@ -319,7 +319,9 @@ export function App() {
     if (!kind) return;
     const historyProject = [...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === projectId && project.status !== "missing");
     if (!historyProject) { setError("原项目不可用，请先恢复项目目录。"); return; }
-    setWorkflowHistory({ requestId: crypto.randomUUID(), tool: kind, cwd: historyProject.path,
+    const creationDirectory = business.creation.bootstrap?.settings.projectRoot;
+    if (!creationDirectory) { setError("内容创作保存位置尚未准备，请刷新工作台。"); return; }
+    setWorkflowHistory({ requestId: crypto.randomUUID(), tool: kind, cwd: creationDirectory,
       text: [item.edit?.sourceText, item.edit?.extraRequirements, "继续编辑所附历史成品；在消息中补充具体修改要求。"].filter(Boolean).join("\n\n"),
       dimensions: item.edit?.dimensions, aspectRatio: item.edit?.aspectRatio,
       attachments: [...item.imagePaths.map((path) => ({ type: "localImage" as const, path, name: path.split(/[\\/]/).at(-1) || "历史图片" })), ...item.pptxPaths.map((path) => ({ type: "mention" as const, path, name: path.split(/[\\/]/).at(-1) || "历史幻灯片" }))] });
