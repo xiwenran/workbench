@@ -1,7 +1,15 @@
 import type { PublishingAdapter, PublishingTask, PublishingPreview, PublicationEvidence, PublishingSubmissionReceipt } from './browser-publishing.js';
+import {open,mkdtemp,writeFile,chmod} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, type PublishingPage } from './publishing-cdp.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
+import { PublishingBeforeClickError, submissionFailureCode, type PublishingSubmissionProgress } from './publishing-submission.js';
+import {publishingPageState,publishingPageStateReady,assertPublishingPageState,configurePublishingDeclarations,type PublishingPageState} from './publishing-page-state.js';
+import {publishingImageEvidence,assertStaticPublishingImage,type PublishingImageIdentity} from './publishing-image-evidence.js';
+import {publishingContentsEqual} from './publishing-text-evidence.js';
 
 const titleInput = `document.querySelector('input[placeholder*="标题"]')`;
 const contentInput = `document.querySelector('[contenteditable="true"][role="textbox"], .tiptap[contenteditable="true"], .ql-editor[contenteditable="true"]')`;
@@ -70,11 +78,14 @@ export const publishingContentText = `(() => {
   return editor.innerText||'';
 })()`;
 const imageCount = `document.querySelectorAll('.img-preview-area .pr, .image-item').length`;
-const publishButton = `Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim() === '发布')`;
+const publishButton = `(() => {const buttons=Array.from(document.querySelectorAll('.publish-page-publish-btn button.bg-red')).filter(e=>e.textContent.trim()==='发布');return buttons.length===1?buttons[0]:null;})()`;
 /** 新版发布按钮在封闭组件内；通过浏览器实际可访问节点定位，仍发送普通鼠标事件。 */
-export async function clickPublishingButton(page: PublishingPage) {
+export async function clickPublishingButton(page: PublishingPage, onProgress?: (event: PublishingSubmissionProgress) => Promise<void>) {
+  let inputStarted=false;
+  const intent=async()=>{await onProgress?.({stage:'pointer-intent',code:'pointer-dispatch-intent'});inputStarted=true;};
+  try {
   await page.assertSafe();
-  if(await page.evaluate(`Boolean(document.querySelector('xhs-publish-btn'))`)!==true)return page.click(publishButton);
+  if(await page.evaluate(`Boolean(document.querySelector('xhs-publish-btn'))`)!==true){await page.click(publishButton,intent);await onProgress?.({stage:'pointer-released',code:'pointer-release-completed'});return;}
   const tree=await page.send('Accessibility.getFullAXTree');
   const buttons=(tree.nodes||[]).filter((n:any)=>!n.ignored&&n.role?.value==='button'&&n.name?.value==='发布'&&n.backendDOMNodeId);
   if(buttons.length!==1)throw new Error('发布按钮不唯一或不可访问，未点击');
@@ -93,9 +104,15 @@ export async function clickPublishingButton(page: PublishingPage) {
   }finally{await page.send('Runtime.releaseObject',{objectId:object.objectId});}
   if(!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))throw new Error('发布按钮被遮挡或不可点击，未点击');
   await page.assertSafe();
+  await intent();
   await page.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
   await page.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
   await page.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+  await onProgress?.({stage:'pointer-released',code:'pointer-release-completed'});
+  } catch(error) {
+    if(!inputStarted)throw new PublishingBeforeClickError(error instanceof PublishingSafetyStop?submissionFailureCode(error):'target-unavailable');
+    throw error;
+  }
 }
 export const publishingImageInput = `Array.from(document.querySelectorAll('input[type="file"]')).find(e => /(?:^|,)(?:image\\/[^,]*|\\.(?:png|jpe?g|webp))(?:,|$)/i.test(e.accept.replace(/\\s/g,'')))`;
 export const publishingImageTab = `Array.from(document.querySelectorAll('div.creator-tab')).find(e => {
@@ -114,30 +131,13 @@ export const publishingImageGuideButton = `Array.from(document.querySelectorAll(
   for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n);if(s.visibility!=='visible'||s.display==='none'||Number(s.opacity)<0.1)return false;}
   const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit&&(hit===e||e.contains(hit));
 })`;
-// 读取实际显示图片的字节，URL 的稳定性或图片数量不能作为素材一致的证据。
-const hashImages = `async sources => {
-  const hashes=[];
-  for(const source of sources) {
-    const u=new URL(source,location.href);
-    if(!((u.protocol==='blob:' && u.origin===location.origin) || (u.protocol==='data:' && source.startsWith('data:image/')) || (u.protocol==='https:' && /(^|\\.)xhscdn\\.com$/.test(u.hostname)))) throw Error('图片来源无法核对');
-    const response=await fetch(u.href,{signal:AbortSignal.timeout(15000)});
-    if(!response.ok) throw Error('图片不可读取');
-    const reader=response.body.getReader(), chunks=[]; let size=0;
-    try { while(true) {const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>50*1024*1024)throw Error('图片过大');chunks.push(value);} }
-    finally {await reader.cancel();}
-    if(!size)throw Error('图片为空');
-    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-    hashes.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join(''));
-  }
-  return hashes;
-}`;
 /** 只识别有公开源码依据的创建请求；未知协议、编辑旧笔记均保留未知。 */
 export function matchesPublishingCreateRequest(request: { url?: string; method?: string; postData?: string }, task: PublishingTask) {
   try {
     const u=new URL(request.url || '');
     if(u.origin!=='https://edith.xiaohongshu.com' || u.pathname!=='/web_api/sns/v2/note' || u.search || request.method!=='POST' || !request.postData || request.postData.length>1024*1024)return false;
     const data=JSON.parse(request.postData);
-    return data.common?.note_id==='' && data.common?.title===task.title && data.common?.desc===task.content;
+    return data.common?.note_id==='' && data.common?.title===task.title && publishingContentsEqual(task.content,data.common?.desc);
   } catch {return false;}
 }
 export function publishingCreateReceipt(body: string, requestId: string): PublishingSubmissionReceipt | undefined {
@@ -196,19 +196,43 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
   }
   private async readForm(page: PublishingPage, task: PublishingTask) {
     await page.assertSafe();
-    const form = await page.evaluate<{ accountId: string; title: string; content: string; topics: {id:string;name:string}[]; imageCount: number; imageKeys: string[]; creator: boolean }>(`(async () => {
+    const form = await page.evaluate<{ accountId: string; title: string; content: string; topics: {id:string;name:string}[]; imageCount: number; imageKeys: string[]; imageIdentities:PublishingImageIdentity[]; creator: boolean }>(`(async () => {
+      const accountId=(${creatorAccount}),creator=location.origin==='https://creator.xiaohongshu.com'&&location.pathname==='/publish/publish';
+      if(!creator||accountId!==${JSON.stringify(task.accountId)})return {accountId,creator:creator,title:'',content:'',topics:[],imageCount:0,imageKeys:[],imageIdentities:[]};
       const items = Array.from(document.querySelectorAll('.img-preview-area .pr, .image-item'));
       const sources = items.map(e=>e.querySelector('img')?.currentSrc || e.querySelector('img')?.src || '');
-      const imageKeys = sources.every(Boolean) ? await (${hashImages})(sources) : [];
-      return { accountId: (${creatorAccount}), title: (${titleInput})?.value || '', content: (${publishingContentText}), topics: (${publishingTopics}),
-      imageCount: items.length, imageKeys, creator: location.origin === 'https://creator.xiaohongshu.com' && location.pathname === '/publish/publish' };
+      const imageIdentities = sources.every(Boolean) ? await (${publishingImageEvidence})(sources) : [];
+      const imageKeys=imageIdentities.map(i=>i.sha256);
+      return { accountId, title: (${titleInput})?.value || '', content: (${publishingContentText}), topics: (${publishingTopics}),
+      imageCount: items.length, imageKeys, imageIdentities, creator:creator };
     })()`);
     if (!form.creator) throw new PublishingSafetyStop('page-changed');
     if (form.accountId !== task.accountId) throw new PublishingSafetyStop('identity');
     if(JSON.stringify(form.topics.map(t=>t.name))!==JSON.stringify(publishingTopicNames(task.content)))throw new Error('话题未完整绑定或与任务不一致，保留页面并停止');
-    return { accountId: form.accountId, title: form.title, content: form.content, topics:form.topics, imageCount: form.imageCount, targetId: page.targetId, imageKeys: form.imageKeys };
+    await page.wait(publishingPageStateReady,3000);
+    const pageSettings=await page.evaluate<PublishingPageState>(publishingPageState);assertPublishingPageState(task,pageSettings);
+    return { accountId: form.accountId, title: form.title, content: form.content, topics:form.topics, pageSettings, imageCount: form.imageCount, targetId: page.targetId, imageKeys: form.imageKeys,imageIdentities:form.imageIdentities };
   }
-  async prepare(task: PublishingTask): Promise<PublishingPreview> {
+  async prepare(task: PublishingTask, imageHashes?:readonly string[]): Promise<PublishingPreview> {
+    if(task.review?.aiGenerated&&task.review?.commercial)throw new Error('AI 与商业同时为是时，平台单项声明尚需人工核对，未上传或发布');
+    if(imageHashes&&(imageHashes.length!==task.images.length||imageHashes.some(h=>!/^[a-f0-9]{64}$/.test(h))))throw new Error('原图摘要不完整，未连接账号或上传');
+    // 逐张、限额读取；不让伪装扩展名或多帧素材先上传后才被核验拒绝。
+    let snapshotDirectory='';const uploadFiles:string[]=[];
+    for(const source of task.images){
+      const file=await open(source,'r');
+      try{
+        const info=await file.stat();if(!info.isFile()||info.size<1||info.size>50*1024*1024)throw new Error('图片须为非空文件且不超过 50 MiB');
+        let size=0;const chunks:Buffer[]=[];
+        for await(const chunk of file.createReadStream({autoClose:false})){size+=chunk.length;if(size>50*1024*1024)throw new Error('素材读取时超过 50 MiB，未连接账号或上传');chunks.push(chunk);}
+        const bytes=Buffer.concat(chunks,size);assertStaticPublishingImage(bytes);
+        if(imageHashes&&createHash('sha256').update(bytes).digest('hex')!==imageHashes[uploadFiles.length])throw new Error('素材在准备期间发生变化，未连接账号或上传');
+        if(!snapshotDirectory)snapshotDirectory=await mkdtemp(path.join(tmpdir(),'publishing-upload-'));
+        const destination=path.join(snapshotDirectory,`${uploadFiles.length+1}${path.extname(source).toLowerCase()}`);
+        await writeFile(destination,bytes,{flag:'wx',mode:0o400});uploadFiles.push(destination);
+      }finally{await file.close();}
+    }
+    await writeFile(path.join(snapshotDirectory,'manifest.json'),JSON.stringify({taskId:task.taskId,files:uploadFiles.map(f=>path.basename(f)),purpose:'validated-upload-source'},null,2),{flag:'wx',mode:0o400});
+    await chmod(snapshotDirectory,0o500);
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
     const page = await cdp.page(); // 新开独立页面，不挪用用户正在编辑的标签页。
@@ -223,7 +247,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     // 参考维护较新的上游，逐张提交并等预览出现，避免并行上传改变图片顺序。
     for (let index = 0; index < task.images.length; index++) {
       await page.wait(`Boolean(${publishingImageInput})`);
-      await page.files(publishingImageInput, [task.images[index]!]);
+      await page.files(publishingImageInput, [uploadFiles[index]!]);
       await page.wait(`(${imageCount}) === ${index + 1}`, 120_000);
     }
     await page.wait(`Boolean(${titleInput}) && Boolean(${contentInput})`);
@@ -231,70 +255,85 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     await page.type(titleInput, task.title);
     await page.type(contentInput, task.content);
     for(const name of publishingTopicNames(task.content))await bindPublishingTopic(page,name);
+    await configurePublishingDeclarations(page,task);
     await page.click(titleInput); // 正常切换焦点，收起正文话题联想等输入区外浮层。
-    return this.readForm(page, task);
+    return {...await this.readForm(page, task),uploadSnapshot:{directory:snapshotDirectory,files:uploadFiles}};
   }
   async inspect(task: PublishingTask, preview: PublishingPreview) {
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
     return this.readForm(await cdp.page(preview.targetId), task);
   }
-  async submit(task: PublishingTask, preview: PublishingPreview) {
+  async submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress)=>Promise<void>) {
+    let pointerIntent=false;
+    const progress=async(event:PublishingSubmissionProgress)=>{await onProgress?.(event);if(event.stage==='pointer-intent')pointerIntent=true;};
+    try {
     const cdp = await this.connect(task.profileId);
     const page = await cdp.page(preview.targetId);
     const final = await this.readForm(page, task);
-    if (final.title !== preview.title || final.content.trim() !== preview.content.trim() || JSON.stringify(final.imageKeys) !== JSON.stringify(preview.imageKeys) || JSON.stringify(final.topics)!==JSON.stringify(preview.topics)) throw new PublishingSafetyStop('page-changed');
+    if (final.title !== preview.title || final.content !== preview.content || JSON.stringify(final.imageKeys) !== JSON.stringify(preview.imageKeys) || JSON.stringify(final.topics)!==JSON.stringify(preview.topics)||JSON.stringify(final.pageSettings)!==JSON.stringify(preview.pageSettings)||JSON.stringify(final.imageIdentities)!==JSON.stringify(preview.imageIdentities)) throw new PublishingSafetyStop('page-changed');
+    await progress({stage:'validated',code:'validation-passed'});
     // 只读监听本次普通点击产生的创建响应，不构造发布请求，也不保存请求头、正文或令牌。
     await page.send('Network.enable', { maxResourceBufferSize: 1024 * 1024, maxTotalBufferSize: 2 * 1024 * 1024 });
-    let armed=false, requestId='', responseOK=false;
+    let armed=false, requestId='', responseOK=false,receiptRead=false;
+    let observations=Promise.resolve();
     let resolve!: (value: PublishingSubmissionReceipt | undefined) => void;
     const result=new Promise<PublishingSubmissionReceipt | undefined>(r=>{resolve=r;});
     const timeout=setTimeout(()=>resolve(undefined),30_000);
     const off=page.observe((method,params)=>{
       if(!armed)return;
       if(method==='Network.requestWillBeSent' && matchesPublishingCreateRequest(params.request,task)) {
-        if(requestId) {requestId='ambiguous';resolve(undefined);} else requestId=params.requestId;
+        if(requestId) {requestId='ambiguous';resolve(undefined);} else {
+          requestId=params.requestId;
+          observations=observations.then(()=>progress({stage:'create-request-observed',code:'create-request-seen'}));
+          void observations.catch(()=>resolve(undefined));
+        }
       }
       if(params.requestId!==requestId || requestId==='ambiguous')return;
       if(method==='Network.responseReceived') responseOK=params.response?.status===200;
-      if(method==='Network.loadingFinished' && responseOK) {
+      if(method==='Network.loadingFinished' && responseOK&&!receiptRead) {
+        receiptRead=true;
         const id=requestId;
-        void page.send('Network.getResponseBody',{requestId:id}).then(value=>resolve(!value.base64Encoded && typeof value.body==='string' ? publishingCreateReceipt(value.body,id) : undefined),()=>resolve(undefined));
+        observations=observations.then(async()=>{
+          const value=await page.send('Network.getResponseBody',{requestId:id});
+          const receipt=!value.base64Encoded&&typeof value.body==='string'?publishingCreateReceipt(value.body,id):undefined;
+          if(receipt)await progress({stage:'create-receipt-observed',code:'create-receipt-seen'});
+          resolve(receipt);
+        });void observations.catch(()=>resolve(undefined));
       }
       if(method==='Network.loadingFailed')resolve(undefined);
     });
-    try {armed=true;await clickPublishingButton(page);return await result;}
+    try {armed=true;await clickPublishingButton(page,progress);return await result;}
     finally {off();clearTimeout(timeout);}
+    }catch(error){
+      if(!pointerIntent)throw new PublishingBeforeClickError(error instanceof PublishingSafetyStop?submissionFailureCode(error):error instanceof PublishingBeforeClickError?error.code:'preflight-failed');
+      throw error;
+    }
   }
   async verify(task: PublishingTask, preview: PublishingPreview, receipt?: PublishingSubmissionReceipt): Promise<PublicationEvidence> {
     if(!receipt || receipt.source!=='observed-create-response' || !/^[a-f0-9]{24}$/.test(receipt.postId))return {status:'unknown',reason:'缺少本次创建响应，不能用旧作品链接补报成功'};
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
-    const page = await cdp.page(preview.targetId);
-    await page.assertSafe();
-    // 提示与链接只提供候选编号，公开作品详情核对后才返回已发布。
-    const result = await page.evaluate<{ postId?: string }>(`(() => {
-      if (location.origin !== 'https://creator.xiaohongshu.com') return {};
-      if (!/发布成功/.test(document.body.innerText)) return {};
-      const ids = new Set(Array.from(document.querySelectorAll('a[href]')).map(a => {
-        try { const u=new URL(a.href); return u.hostname === 'www.xiaohongshu.com' && u.protocol === 'https:' ? u.pathname.match(/^\\/(?:explore|discovery\\/item)\\/([a-f0-9]{24})$/)?.[1] : null; } catch { return null; }
-      }).filter(Boolean));
-      return ids.size === 1 ? {postId: Array.from(ids)[0]} : {};
-    })()`);
-    if (!result.postId || result.postId!==receipt.postId) return { status: 'unknown', reason: '页面作品链接与本次创建响应不符，请人工核对创作者中心，勿重复发布' };
-    const postId = result.postId, url = `https://www.xiaohongshu.com/explore/${postId}`;
+    // 已持久保存的本次创建回执限定唯一作品；页面跳转或普通成功提示都不能替代它。
+    const postId = receipt.postId, url = `https://www.xiaohongshu.com/explore/${postId}`;
     const detail = await cdp.page();
+    try {
     await detail.navigate(url);
-    const evidence = await detail.wait<{ postId: string; accountId: string; title: string; content: string; imageCount: number; imageHashes: string[] }>(`(async () => {
+    const evidence = await detail.wait<{ postId: string; accountId: string; title: string; content: string; imageCount: number; imageHashes: string[];imageIdentities:PublishingImageIdentity[] }>(`(async () => {
       const note = window.__INITIAL_STATE__?.note?.noteDetailMap?.[${JSON.stringify(postId)}]?.note;
       if(!note || (note.noteId || note.note_id) !== ${JSON.stringify(postId)} || !note.user || !Array.isArray(note.imageList)) return null;
       if(typeof note.title !== 'string' || typeof note.desc !== 'string') return null;
+      const basic={postId:String(note.noteId||note.note_id),accountId:String(note.user.userId||note.user.user_id||''),title:note.title,content:note.desc,imageCount:note.imageList.length};
+      if(basic.accountId!==${JSON.stringify(task.accountId)}||basic.title!==${JSON.stringify(task.title)}||basic.imageCount!==${task.images.length})return {...basic,imageHashes:[],imageIdentities:[]};
       const sources=note.imageList.map(image=>image.urlDefault || image.url || '');
       if(!sources.every(Boolean))return null;
-      const imageHashes=await (${hashImages})(sources);
-      return {postId: String(note.noteId || note.note_id), accountId: String(note.user.userId || note.user.user_id || ''), title: note.title, content: note.desc, imageCount: note.imageList.length,imageHashes};
+      const imageIdentities=await (${publishingImageEvidence})(sources),imageHashes=imageIdentities.map(i=>i.sha256);
+      return {...basic,imageHashes,imageIdentities};
     })()`, 15_000);
-    await detail.closeOwnTab();
     return { status: 'published', ...evidence, url, source: 'public-note' };
+    }catch(error){
+      if(error instanceof PublishingSafetyStop)throw error;
+      return {status:'pending',taskId:postId,accountId:task.accountId,source:'xiaohongshu-create-response',providerStatus:'accepted'};
+    }finally{await detail.closeOwnTab();}
   }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir,stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,9 @@ import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
 import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic,clickPublishingButton } from './publishing-xiaohongshu.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
+import {publishingPageState} from './publishing-page-state.js';
+import {assertStaticPublishingImage} from './publishing-image-evidence.js';
+const safePageSettings={titleCount:4,titleLimit:20,contentCount:4,contentLimit:1000,visibility:'公开可见',scheduled:false,original:false,declarations:[]};
 const imageHash = createHash('sha256').update(Buffer.from('89504e470d0a1a0a', 'hex')).digest('hex');
 
 test('新版封闭发布组件精确定位发布按钮，遮挡或多目标时零鼠标事件',async()=>{
@@ -24,8 +27,43 @@ test('新版封闭发布组件精确定位发布按钮，遮挡或多目标时�
    if(method==='Input.dispatchMouseEvent')events.push(params.type);return {};
  }};
  await clickPublishingButton(fake as unknown as PublishingPage);assert.deepEqual(events,['mouseMoved','mousePressed','mouseReleased']);
- events.length=0;point=null;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage),/未点击/);assert.equal(events.length,0);
- duplicate=true;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage),/不唯一/);assert.equal(events.length,0);
+ events.length=0;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage,async()=>{throw Error('checkpoint failed');}),/尚未发送鼠标/);assert.equal(events.length,0);
+ events.length=0;point=null;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage),/尚未发送鼠标/);assert.equal(events.length,0);
+ duplicate=true;await assert.rejects(clickPublishingButton(fake as unknown as PublishingPage),/尚未发送鼠标/);assert.equal(events.length,0);
+});
+
+test('普通点击在点位校验后先持久化检查点，检查点失败零输入',async()=>{
+ const input:string[]=[];
+ const fake={assertSafe:async()=>{},evaluate:async()=>({x:20,y:30}),send:async(method:string)=>{input.push(method);}};
+ await assert.rejects(PublishingPage.prototype.click.call(fake as unknown as PublishingPage,'target',async()=>{throw Error('disk full');}),/disk full/);
+ assert.deepEqual(input,[]);
+});
+test('提交前正文首尾空白变化也拒绝，不以trim放过编辑',async()=>{
+ const f=await fixture(),ready=await f.service.prepare(f.task),old=f.adapter.inspect;
+ f.adapter.inspect=async(t,p)=>({...await old(t,p),content:t.content+'\n'});
+ await assert.rejects(f.service.submit(f.task.taskId,ready.digest),/预览/);assert.equal(f.clicks(),0);
+});
+
+test('可靠创建回执只记已受理，公开未核验时持续占用原尝试且不允许再次提交',async()=>{
+ const f=await fixture();f.adapter.verify=async()=>({status:'pending',source:'xiaohongshu-create-response',taskId:'a'.repeat(24),accountId:f.task.accountId,providerStatus:'accepted'});
+ const prepared=await f.service.prepare(f.task),pending=await f.service.submit(f.task.taskId,prepared.digest);
+ assert.equal(pending.status,'submitting');assert.equal(pending.evidence?.status,'pending');assert.equal(f.clicks(),1);
+ await assert.rejects(f.service.submit(f.task.taskId,prepared.digest),/不可再次/);assert.equal(f.clicks(),1);
+ f.adapter.verify=async()=>({status:'pending',source:'xiaohongshu-create-response',taskId:'b'.repeat(24),accountId:'wrong',providerStatus:'accepted'});
+ assert.equal((await f.service.verify(f.task.taskId)).status,'unknown');
+});
+
+test('公开图片仅无损重新编码可用完整像素证据核验，一像素差异仍未知',async()=>{
+ for(const equal of [true,false]){
+  const f=await fixture(),original=f.adapter.prepare;
+  const identity={sha256:imageHash,width:2,height:2,pixelSha256:'c'.repeat(64)};
+  f.adapter.prepare=async t=>({...await original(t),imageIdentities:[identity]});
+  f.adapter.inspect=async(t,p)=>({...await original(t),imageIdentities:[identity]});
+  const changed='d'.repeat(64);
+  f.adapter.verify=async()=>({status:'published',source:'public-note',postId:'a'.repeat(24),url:'https://www.xiaohongshu.com/explore/'+'a'.repeat(24),accountId:f.task.accountId,title:f.task.title,content:f.task.content,imageCount:1,imageHashes:[changed],imageIdentities:[{...identity,sha256:changed,pixelSha256:equal?identity.pixelSha256:'e'.repeat(64)}]});
+  const r=await f.service.prepare(f.task),result=await f.service.submit(f.task.taskId,r.digest);
+  assert.equal(result.status,equal?'published':'unknown');
+ }
 });
 
 test('话题必须精确选择联想名称，近似、不可见字符后缀都不误选',()=>{
@@ -287,6 +325,7 @@ test('图片通过浏览器文件入口上传，释放页面对象且保留原�
 
 test('小红书适配器完整填写路径使用新页面，填写阶段零次发布，账号错配在上传前停止', async t => {
   const f = await fixture();
+  const {createCanvas}=await import('@napi-rs/canvas');const imageBytes=createCanvas(1,1).toBuffer('image/png');await writeFile(f.task.images[0]!,imageBytes);
   const events: string[] = [];
   let accountId = f.task.accountId;
   const page = {
@@ -296,24 +335,39 @@ test('小红书适配器完整填写路径使用新页面，填写阶段零次�
     closeOwnTab: async () => { events.push('close-account-probe'); },
     wait: async (expression: string) => expression.includes('const ids=new Set') ? accountId : expression.includes('__INITIAL_STATE__') ? { id: accountId, name: '测试账号' } : true,
     click: async (expression: string) => { events.push(expression.includes('上传图文') ? 'image-tab' : expression.includes('发布') ? 'publish' : 'focus-title'); },
-    files: async () => { events.push('upload'); },
+    files: async (_expression:string,files:string[]) => {assert.notEqual(files[0],f.task.images[0]);const actual=await readFile(files[0]!);assert.deepEqual(actual,imageBytes);assert.doesNotThrow(()=>assertStaticPublishingImage(actual));events.push('upload'); },
     type: async () => { events.push('input'); },
-    evaluate: async (expression: string) => expression.includes('creator:') ? { accountId, title: f.task.title, content: f.task.content, topics:[], imageCount: 1, imageKeys: ['0'.repeat(64)], creator: true } : 0,
+    evaluate: async (expression: string) => expression===publishingPageState?safePageSettings:expression.includes('creator:') ? { accountId, title: f.task.title, content: f.task.content, topics:[], imageCount: 1, imageKeys: ['0'.repeat(64)], creator: true } : 0,
   };
   t.mock.method(PublishingCdp, 'connect', async () => ({ page: async () => page, close: () => {} }));
   const browser = new BitBrowserClient();
-  t.mock.method(browser, 'open', async () => 'ws://127.0.0.1:12345/devtools/browser/fixture');
+  t.mock.method(browser, 'open', async () => {await writeFile(f.task.images[0]!,Buffer.from('GIF89a'));return 'ws://127.0.0.1:12345/devtools/browser/fixture';});
   const adapter = new XiaohongshuPublishingAdapter(browser);
-  assert.equal((await adapter.prepare(f.task)).targetId, 'new-owned-tab');
+  const ready=await adapter.prepare(f.task);assert.equal(ready.targetId,'new-owned-tab');
+  assert.ok(ready.uploadSnapshot);
+  if(process.platform!=='win32'){assert.equal((await stat(ready.uploadSnapshot.directory)).mode&0o777,0o500);assert.equal((await stat(ready.uploadSnapshot.files[0]!)).mode&0o777,0o400);}
   assert.equal(events.includes('upload'), true);
   assert.equal(events.includes('publish'), false);
   assert.equal(events.filter(e => e === 'input').length, 2);
   assert.equal(events.includes('focus-title'),true);
   assert.equal(events.includes('/'),false,'直达发布页，避免首页冷启动与第二次导航交错');
-  accountId = 'other'; events.length = 0;
+  accountId = 'other'; events.length = 0;await writeFile(f.task.images[0]!,imageBytes);
   await assert.rejects(adapter.prepare(f.task), /账号.*不一致/);
   assert.equal(events.includes('upload'), false);
   adapter.close();
+});
+test('伪装扩展名的非静态图片在打开浏览器之前拒绝',async()=>{
+ const f=await fixture();await writeFile(f.task.images[0]!,Buffer.from('GIF89a'));
+ let opens=0;const browser=new BitBrowserClient();browser.open=async()=>{opens++;throw Error('不应打开');};
+ const adapter=new XiaohongshuPublishingAdapter(browser);
+ await assert.rejects(adapter.prepare(f.task),/静态|格式|未知/);assert.equal(opens,0);
+});
+test('源图在核心预检后被替换时，即使仍为静态图也在打开账号前拒绝',async()=>{
+ const f=await fixture(),{createCanvas}=await import('@napi-rs/canvas');
+ const canvas=createCanvas(1,1),context=canvas.getContext('2d');context.fillStyle='red';context.fillRect(0,0,1,1);const first=canvas.toBuffer('image/png');
+ context.fillStyle='blue';context.fillRect(0,0,1,1);await writeFile(f.task.images[0]!,canvas.toBuffer('image/png'));
+ let opens=0;const browser=new BitBrowserClient();browser.open=async()=>{opens++;throw Error('不应打开');};
+ await assert.rejects(new XiaohongshuPublishingAdapter(browser).prepare(f.task,[createHash('sha256').update(first).digest('hex')]),/准备期间发生变化/);assert.equal(opens,0);
 });
 
 test('填写失败保留 preparing，重启后同一任务不重新上传', async () => {
@@ -507,8 +561,8 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   const f=await fixture();let listener:(method:string,params:any)=>void=()=>{}, removed=false;
   const methods:string[]=[];
   const page={
-    targetId:'tab-test',assertSafe:async()=>{},
-    evaluate:async()=>({accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[imageHash],creator:true}),
+    targetId:'tab-test',assertSafe:async()=>{},wait:async()=>true,
+    evaluate:async(expression:string)=>expression===publishingPageState?safePageSettings:({accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[imageHash],creator:true}),
     send:async(method:string)=>{methods.push(method);return method==='Network.getResponseBody'?{body:JSON.stringify({success:true,code:0,data:{note_id:'a'.repeat(24)}}),base64Encoded:false}:{};},
     observe:(value:typeof listener)=>{listener=value;return()=>{removed=true;};},
     click:async()=>{
@@ -521,7 +575,7 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   };
   const adapter=new XiaohongshuPublishingAdapter({} as BitBrowserClient);
   (adapter as any).connect=async()=>({page:async()=>page});
-  const receipt=await adapter.submit(f.task,{...await f.adapter.prepare(f.task),topics:[]});
+  const receipt=await adapter.submit(f.task,{...await f.adapter.prepare(f.task),topics:[],pageSettings:safePageSettings});
   assert.equal(receipt?.source === 'observed-create-response' && receipt.requestId,'create-1');
   assert.deepEqual(methods,['Network.enable','Network.getResponseBody']);
   assert.equal(removed,true);

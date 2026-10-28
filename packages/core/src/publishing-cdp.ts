@@ -102,7 +102,7 @@ export class PublishingPage {
     }
     throw new Error('等待页面元素超时，请检查登录、验证提示或页面变化');
   }
-  async click(expression: string) {
+  async click(expression: string, beforeInput?: () => Promise<void>) {
     await this.assertSafe();
     // 只点击实际可见且未被遮挡的元素，不派发页面内部的发布事件。
     const point = await this.evaluate<{ x: number; y: number } | null>(`(() => {
@@ -114,6 +114,7 @@ export class PublishingPage {
       return hit && (hit === element || element.contains(hit)) ? {x,y} : null;
     })()`);
     if (!point) throw new Error('操作目标不可见、被遮挡或不可点击，已停止');
+    await beforeInput?.();
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
     await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
     await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });

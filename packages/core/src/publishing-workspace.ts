@@ -5,6 +5,7 @@ import { BrowserPublishingService, inspectPublishingTask, type PublishingTask, t
 import { PublishingLedger } from './publishing-ledger.js';
 import { localEndpoint } from './publishing-bitbrowser.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
+import {submissionFailureMessage} from './publishing-submission.js';
 
 export interface PublishingBinding {
   id: string; name: string; platform: 'xiaohongshu'; channel: 'bitbrowser' | 'yixiaoer';
@@ -260,8 +261,16 @@ export class PublishingWorkspaceService {
       await this.ledger.assertAvailable(binding.platform, binding.accountId);
       const { adapter, service } = await this.core(state, binding);
       item.status = 'submitting'; await this.save(state);
-      try { item.record = await service.submit(item.id, item.digest); item.status = item.record.status as WorkspacePublication['status']; }
-      catch (error) { item.status = 'unknown'; item.message = message(error); }
+      try {
+        item.record = await service.submit(item.id, item.digest); item.status = item.record.status as WorkspacePublication['status'];
+        item.message=item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请点击「核验发布结果」，系统不会自动刷新网页或重复提交。':item.record.submissionFailure?submissionFailureMessage(item.record.submissionFailure.code):undefined;
+        if(item.status==='prepared')delete item.approvedDigest;
+      }
+      catch (error) {
+        item.status = 'unknown'; item.message = message(error);
+        const current=await service.read(item.id);
+        if(current.status==='prepared'&&current.submissionFailure?.noPointerInput===true&&!current.submissionReceipt){item.record=current;item.status='prepared';delete item.approvedDigest;item.message=submissionFailureMessage(current.submissionFailure.code);}
+      }
       finally { adapter.close(); }
       item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
     });
@@ -271,7 +280,7 @@ export class PublishingWorkspaceService {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (!['submitting', 'unknown', 'published'].includes(item.status)) throw new Error('该任务没有待核验的提交');
       const { adapter, service } = await this.core(state, binding);
-      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = undefined; }
+      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请稍后手动核验，不会重复提交。':undefined; }
       finally { adapter.close(); }
       await this.save(state); return this.view(projectId);
     });
@@ -309,7 +318,7 @@ export class PublishingWorkspaceService {
     if (!owner || this.flights.has(projectId)) return;
     const flight = (async () => {
       let state = await this.load(projectId);
-      for (const item of state.tasks.filter(item => item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
+      for (const item of state.tasks.filter(item => item.status === 'submitting' && item.record?.evidence?.status === 'pending'&&item.record.evidence.source!=='xiaohongshu-create-response')) {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
         if (state.tasks.find(task => task.id === item.id)?.status === 'unknown') { this.stop(projectId); return; }

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { PublishingWorkspaceService } from './publishing-workspace.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import type { PublishingTask, PublishingPreview } from './browser-publishing.js';
+import {PublishingBeforeClickError} from './publishing-submission.js';
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'publishing-workspace-'));
@@ -27,6 +28,33 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('比特已受理后调度器不反复打开网页，显式核验也不再提交',async()=>{
+ const f=await fixture();let submits=0,verifies=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:binding=>({...f.options.adapter(),submit:async()=>{submits++;return {source:'observed-create-response' as const,postId:'a'.repeat(24),requestId:'request'};},verify:async()=>{verifies++;return {status:'pending' as const,source:'xiaohongshu-create-response' as const,taskId:'a'.repeat(24),accountId:binding.accountId,providerStatus:'accepted' as const};}})});
+ let view=await service.verifyBinding('p1',1,f.bindingId);view=await service.createTask('p1',view.revision,f.input);const item=view.tasks[0]!;
+ view=await service.prepare('p1',view.revision,item.id);view=await service.approve('p1',view.revision,item.id,item.digest);
+ await service.start('p1');await service.tick('p1');assert.equal(submits,1);assert.equal(verifies,1);
+ await service.tick('p1');await service.tick('p1');assert.equal(verifies,1);assert.match((await service.view('p1')).tasks[0]!.message!,/已受理/);
+ view=await service.view('p1');await service.verify('p1',view.revision,item.id);assert.equal(verifies,2);assert.equal(submits,1);await service.dispose();
+});
+test('明确未发送输入的前置失败回到待确认并撤销旧授权，调度不会自动重试',async()=>{
+ const f=await fixture();let calls=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),submit:async()=>{calls++;throw new PublishingBeforeClickError('target-unavailable');}})});
+ let view=await service.verifyBinding('p1',1,f.bindingId);view=await service.createTask('p1',view.revision,f.input);const item=view.tasks[0]!;
+ view=await service.prepare('p1',view.revision,item.id);view=await service.approve('p1',view.revision,item.id,item.digest);
+ await service.start('p1');await service.tick('p1');view=await service.view('p1');
+ assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.approvedDigest,undefined);assert.match(view.tasks[0]!.message!,/尚未发送鼠标/);
+ await service.tick('p1');assert.equal(calls,1);assert.ok((await f.options.ledger.status('xiaohongshu','authorA')).stop);await service.dispose();
+});
+test('最终只读复核失败的核心记录会同步回待确认，不误记为已提交未知',async()=>{
+ const f=await fixture();let submits=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),inspect:async()=>{throw Error('synthetic private read failure');},submit:async()=>{submits++;}})});
+ let view=await service.verifyBinding('p1',1,f.bindingId);view=await service.createTask('p1',view.revision,f.input);const item=view.tasks[0]!;
+ view=await service.prepare('p1',view.revision,item.id);view=await service.approve('p1',view.revision,item.id,item.digest);
+ await service.start('p1');await service.tick('p1');view=await service.view('p1');
+ assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.approvedDigest,undefined);assert.equal(submits,0);
+ assert.equal(view.tasks[0]!.record?.submissionFailure?.noPointerInput,true);assert.doesNotMatch(view.tasks[0]!.message!,/synthetic private/);await service.dispose();
+});
 test('账号核对与排期授权分离，重开不会自动执行，未知任务不能再次运行', async () => {
   const f = await fixture();
   let view = await f.service.createTask('p1', 1, f.input), task = view.tasks[0]!;
