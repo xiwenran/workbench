@@ -1290,7 +1290,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const relatedTasks = (controllerId: string) => [...new Map(collaboration.snapshot.tasks
     .filter(task => task.controllerThreadId === controllerId && task.executorThreadId)
     .map(task => [task.executorThreadId, task])).values()];
-  const nav = <aside className="conversation__nav" aria-label="项目与会话">
+  const nav = <aside className="conversation__nav conversation__nav--sample" aria-label="项目与会话">
     <form className="conversation__search" onSubmit={(event) => { event.preventDefault(); setDirectoryPages({}); setSearchTerm(searchInput.trim()); }}><input aria-label="搜索会话" placeholder="搜索会话…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /><button type="submit" aria-label="搜索">⌕</button></form>
     <button className="conversation__new-chat" type="button" aria-label="新聊天" onClick={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setDirectoryMenuOpen(false); }}><span aria-hidden="true">＋</span><span>新聊天</span></button>
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
@@ -1472,7 +1472,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitInput(); }
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
-<div className="conversation__composer-footer">
+<div className="conversation__composer-footer conversation__composer-footer--sample">
 <ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
