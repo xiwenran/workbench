@@ -860,3 +860,13 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__templates .xhs-product__template-heading h3 { white-space: nowrap; }
 :root .xhs-product__templates .xhs-product__template-heading > div { display: flex; gap: 6px; }
 :root .xhs-product__templates .xhs-product__template-heading button { flex: 1; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; white-space: nowrap; }
+
+/* 雷达、运营反馈里的表格：字号层级统一（表头 12/600 三级色，正文 13，副标题 12 二级色），不继承页面大标题的字号 */
+:root .research-table-scroll table, :root .ops-feedback table { font-size: 13px; line-height: 1.55; }
+:root .research-table-scroll th, :root .ops-feedback th { font-size: 12px; font-weight: 600; color: var(--l3); }
+:root .research-table-scroll td, :root .ops-feedback td { font-size: 13px; font-weight: 400; color: var(--l1); }
+:root .research-table-scroll td small, :root .ops-feedback td small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--l2); }
+:root .ops-feedback__pagination { font-size: 12px; color: var(--l2); }
+
+/* 标题字号对照规范（页面标题 17，区块标题 15）：空状态、预览主标题、资料导出标题不再用 20–23 的大字，字重统一 600 */
+:root .conversation__empty h2, :root .video-empty h2, :root .video-chat-welcome h2, :root .rj-office h2, :root .zhifa-module .zf-preview-hero h3 { font-size: 17px; font-weight: 600; line-height: 1.4; }
