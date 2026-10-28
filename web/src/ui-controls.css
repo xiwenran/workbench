@@ -766,3 +766,5 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 创作记录：左栏 320；知识库目录 268 */
 :root .history-workspace__panes { grid-template-columns: 320px minmax(0, 1fr); gap: 0; }
 :root .knowledge-reader__nav { width: 268px; background: transparent; }
+/* 设置页：左栏 252（对照原型实测） */
+:root .studio-settings-shell { grid-template-columns: 252px minmax(0, 1fr); }
