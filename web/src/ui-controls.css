@@ -845,3 +845,13 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .third-party-skills__nav { display: flex; flex-direction: row; align-items: center; gap: 0; padding: 12px 24px; background: transparent; border: 0; overflow: visible; }
 :root .third-party-skills__nav .studio-settings-nav__item { width: auto; min-width: 84px; height: 28px; min-height: 28px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; box-shadow: none; background: rgba(255,255,255,.88); }
 :root .third-party-skills__nav .studio-settings-nav__item.is-active { background: var(--t-bg-raised); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+
+/* 发布排期：页内一级导航（总览／发布／发布设置）改为一行分段小标签，不再占 136 宽的竖列，主区得到完整宽度 */
+:root .zhifa-module { flex-direction: column; }
+:root .zhifa-module .zf-primary-rail { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 0; padding: 8px 24px 4px; overflow: visible; }
+:root .zhifa-module .zf-primary-rail nav { flex-direction: row; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .zhifa-module .zf-primary-nav-btn { width: auto; min-width: 84px; min-height: 28px; height: 28px; padding: 0 12px; border-radius: 8px; justify-content: center; font-size: 12px; background: transparent; box-shadow: none; }
+:root .zhifa-module .zf-primary-nav-btn[aria-current="page"], :root .zhifa-module .zf-primary-nav-btn.active, :root .zhifa-module .zf-primary-nav-btn.selected { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .zhifa-module .zf-primary-nav-btn svg { display: none; }
+/* 设置页内嵌的「让 AI 帮忙填写设置」对话：它的固定页头会压在设置内容上，原型没有，隐藏 */
+:root .studio-settings-shell .conversation__header { display: none; }
