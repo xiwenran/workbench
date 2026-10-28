@@ -831,3 +831,17 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__template img { width: 44px; height: 58px; flex: none; border-radius: 6px; }
 :root .xhs-product__template > span:not(.xhs-product__check) { white-space: normal; padding: 0; width: auto; flex: 1; }
 :root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: var(--sh3); border: 0; }
+
+/* 抖音草稿：音乐条选中去掉旧的绿色描边，改纯白加 --sh3；勾选图标改强调色 */
+:root .mobile-douyin__song { border: 0; }
+:root .mobile-douyin__song[aria-pressed="true"] { border: 0; background: var(--t-bg-raised); box-shadow: var(--sh3); }
+:root .mobile-douyin__song[aria-pressed="true"] svg, :root .mobile-douyin__song [class*="check"] { color: var(--ac); }
+
+/* 内容雷达、商品管理等页内嵌的对话：它的页头（固定在窗口顶部）会压在这些页的顶部标签条上，原型里没有这个页头，隐藏 */
+:root .research-module .conversation__header, :root .xhs-product .conversation__header, :root .rj-workspace .conversation__header, :root .third-party-skills .conversation__header { display: none; }
+
+/* 扩展技能：左侧分类列表改为顶部分段标签条（对照原型） */
+:root .studio-settings-shell.third-party-skills { grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); }
+:root .third-party-skills__nav { display: flex; flex-direction: row; align-items: center; gap: 0; padding: 12px 24px; background: transparent; border: 0; overflow: visible; }
+:root .third-party-skills__nav .studio-settings-nav__item { width: auto; min-width: 84px; height: 28px; min-height: 28px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; box-shadow: none; background: rgba(255,255,255,.88); }
+:root .third-party-skills__nav .studio-settings-nav__item.is-active { background: var(--t-bg-raised); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
