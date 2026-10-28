@@ -51,8 +51,10 @@ export class PublishingCdp {
     });
   }
   async page(targetId?: string) {
-    // 后台新建或直接连接已有页面，保留用户当前窗口与标签页的选择。
-    const id = targetId || (await this.send('Target.createTarget', { url: 'about:blank', background: true })).targetId;
+    // 独立最小化窗口避免后台新标签仍激活整个应用；已有页面保持原窗口状态。
+    const id = targetId || (await this.send('Target.createTarget', {
+      url: 'about:blank', background: true, newWindow: true, windowState: 'minimized'
+    })).targetId;
     if (typeof id !== 'string') throw new Error('浏览器未返回页面编号');
     const { sessionId } = await this.send('Target.attachToTarget', { targetId: id, flatten: true });
     if (typeof sessionId !== 'string') throw new Error('无法连接指定发布页，请保留原页面');

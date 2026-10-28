@@ -163,7 +163,7 @@ test('创作者站点读取当前 Vue 账号 UID，来源冲突或缺少身份�
  assert.equal(read(undefined,undefined),'');
 });
 
-test('新建与复用发布页均后台绑定，不发送激活命令',async()=>{
+test('新建发布页使用独立最小化窗口，复用页面不改变原窗口状态',async()=>{
  for(const targetId of [undefined,'existing']){
   const calls:{method:string;params:unknown}[]=[];
   const fake={send:async(method:string,params:unknown)=>{
@@ -175,7 +175,7 @@ test('新建与复用发布页均后台绑定，不发送激活命令',async()=>
   const page=await PublishingCdp.prototype.page.call(fake as unknown as PublishingCdp,targetId);
   assert.equal(page.targetId,targetId??'created');
   assert.deepEqual(calls,[
-   ...(!targetId?[{method:'Target.createTarget',params:{url:'about:blank',background:true}}]:[]),
+   ...(!targetId?[{method:'Target.createTarget',params:{url:'about:blank',background:true,newWindow:true,windowState:'minimized'}}]:[]),
    {method:'Target.attachToTarget',params:{targetId:targetId??'created',flatten:true}}
   ]);
  }
