@@ -41,27 +41,6 @@ function button(host: HTMLElement, label: string): HTMLButtonElement {
   return found as HTMLButtonElement;
 }
 
-test("历史图片可以打开融景面板，未准备资源时展示真实不可用状态", async () => {
-  const list = projectContentApi.list, artifacts = workbenchApi.listProjectArtifacts, templates = workbenchApi.listRongjingTemplates;
-  projectContentApi.list = async () => [items[0]!];
-  workbenchApi.listProjectArtifacts = async () => [artifact];
-  workbenchApi.listRongjingTemplates = async () => ({ available: false, templates: [], message: "当前版本尚未准备图片合成资源" });
-  const { window, host } = setupDom();
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<HistoryModule bootstrap={bootstrap} selectedProjectId="p1" onShowToast={() => undefined} onError={() => undefined} />));
-    await act(async () => button(host, "融景合成").dispatchEvent(new window.Event("click", { bubbles: true })));
-    assert.ok(document.querySelector('[role="dialog"][aria-label="融景合成"]'));
-    assert.match(document.body.textContent!, /当前版本尚未准备图片合成资源/);
-    assert.equal(document.querySelector(".rongjing-panel .studio-btn-primary"), null);
-    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLElement).dispatchEvent(new window.Event("click", { bubbles: true })));
-    assert.equal(document.querySelector('[role="dialog"][aria-label="融景合成"]'), null);
-  } finally {
-    await act(async () => root.unmount());
-    projectContentApi.list = list; workbenchApi.listProjectArtifacts = artifacts; workbenchApi.listRongjingTemplates = templates;
-  }
-});
-
 test("历史页筛选、选择正文预览、确认成品和继续编辑", async () => {
   const originalList = projectContentApi.list;
   const originalGet = projectContentApi.get;
@@ -140,20 +119,17 @@ test("全局记录按来源区分同名编号，切换会话项目不重读，�
   context.mock.method(workbenchApi, "trashProjectArtifact", async (input: { projectId: string; paths: string[] }) => {
     trashCalls.push(input.projectId); deleted.add(input.projectId); return { trashed: input.paths, failed: [] };
   });
-  const composeOwners: string[] = [], draftOwners: string[] = [];
-  context.mock.method(workbenchApi, "listRongjingTemplates", async (projectId: string) => {
-    composeOwners.push(projectId); return { available: false, templates: [], message: "资源尚未准备" };
-  });
+  const draftOwners: string[] = [];
   context.mock.method(workbenchApi, "previewLocalDraft", async (projectId: string) => {
     draftOwners.push(projectId); return { images: [] };
   });
   context.mock.method(workbenchApi, "listLocalDrafts", async () => []);
   const { window, host } = setupDom();
   const root = createRoot(host);
-  const continued: string[] = [], mobile: string[] = [];
+  const continued: string[] = [];
   const render = (selectedProjectId: string) => <HistoryModule bootstrap={state} selectedProjectId={selectedProjectId}
     onShowToast={() => undefined} onError={error => assert.fail(error)}
-    onContinueEditing={item => continued.push(item.projectId)} onMobileDouyin={(_name, paths, projectId) => mobile.push(`${projectId}:${paths[0]}`)} />;
+    onContinueEditing={item => continued.push(item.projectId)} />;
   try {
     await act(async () => root.render(render("p1")));
     assert.deepEqual(listCalls.sort(), ["p1", "p2"]);
@@ -163,12 +139,7 @@ test("全局记录按来源区分同名编号，切换会话项目不重读，�
     assert.equal(host.querySelectorAll(".history-row").length, 2);
     await act(async () => (host.querySelector('[aria-label="查看 p2"]') as HTMLElement).dispatchEvent(new window.Event("click", { bubbles: true })));
     await act(async () => button(host, "继续编辑").click());
-    await act(async () => button(host, "存入抖音草稿").click());
     assert.deepEqual(continued, ["p2"]);
-    assert.deepEqual(mobile, ["p2:/p2.png"]);
-    await act(async () => button(host, "融景合成").click());
-    assert.deepEqual(composeOwners, ["p2"]);
-    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLElement).click());
     await act(async () => button(host, "整理草稿").click());
     assert.deepEqual(draftOwners, ["p2"]);
     await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLElement).click());

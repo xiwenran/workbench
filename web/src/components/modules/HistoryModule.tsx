@@ -8,7 +8,6 @@ import { projectContentApi, type ProjectContentItem } from "../../lib/project-co
 import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
 import { TEXT_TOOLS } from "./TextToolsModule.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
-import { RongjingComposePanel } from "../RongjingComposePanel.js";
 import { ZhifaDraftPanel } from "../ZhifaDraftPanel.js";
 
 const TEXT_TOOL_DIR_KIND: Record<string, (typeof TEXT_TOOLS)[number]["kind"]> = {
@@ -40,7 +39,6 @@ export interface HistoryModuleProps {
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
   onContinueEditing?: (item: VisualArtifactGroup & { projectId: string }) => void;
-  onMobileDouyin?: (name: string, imagePaths: string[], sourceProjectId: string) => void;
   onContinueContentEditing?: (item: OwnedContent) => void;
 }
 
@@ -54,7 +52,6 @@ export function HistoryModule(props: HistoryModuleProps) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<OwnedContent | null>(null);
-  const [composeTarget, setComposeTarget] = useState<{ projectId: string; artifactId: string; images: string[] } | null>(null);
   const [draftTarget, setDraftTarget] = useState<{ projectId: string; artifactId: string } | null>(null);
   const selected = items.find((item) => contentKey(item) === selectedId) ?? items[0];
   const sources = useMemo(() => {
@@ -176,22 +173,13 @@ export function HistoryModule(props: HistoryModuleProps) {
         </div>
         <div className="history-workspace__actions">
           {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: artifact.id })}>整理草稿</button>}
-          {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setComposeTarget({ projectId: selected.projectId, artifactId: artifact.id, images: artifact.kind === "visual" ? artifact.imagePaths : [artifact.path] })}>融景合成</button>}
           {selected.status !== "confirmed" && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
-          {selected.kind==='image'&&props.onMobileDouyin&&<button type="button" className="studio-btn-ghost-sm" onClick={()=>props.onMobileDouyin?.(selected.title,visual?.imagePaths??[selected.path],selected.projectId)}>存入抖音草稿</button>}
           {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
           {!visual && props.onContinueContentEditing && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
           {canDelete && <button type="button" className="studio-btn-ghost-sm history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}
         </div>
       </aside>}
     </div>}
-    {composeTarget && <RongjingComposePanel projectId={composeTarget.projectId} artifactId={composeTarget.artifactId} images={composeTarget.images} onClose={() => setComposeTarget(null)} onCreated={() => {
-      const sourceProjectId = composeTarget.projectId;
-      void Promise.all([projectContentApi.list(sourceProjectId), getWorkbenchApi().listProjectArtifacts(sourceProjectId)]).then(([contents, entries]) => {
-        setItems(current => [...current.filter(item => item.projectId !== sourceProjectId), ...contents.map(item => ({ ...item, projectId: sourceProjectId }))].sort((a, b) => b.timestamp - a.timestamp));
-        setArtifacts(current => [...current.filter(item => item.projectId !== sourceProjectId), ...entries.map(item => ({ ...item, projectId: sourceProjectId }))]);
-      }).catch(error => props.onError(error instanceof Error ? error.message : String(error)));
-    }} />}
     {draftTarget && <ZhifaDraftPanel key={contentKey({ projectId: draftTarget.projectId, id: draftTarget.artifactId })} projectId={draftTarget.projectId} artifactId={draftTarget.artifactId} onClose={() => setDraftTarget(null)} />}
     <ConfirmDialog open={pendingDelete !== null} title="确认删除这条生成记录" message="产物文件会移到废纸篓（可在废纸篓手动恢复），继续吗？" confirmLabel={busy ? "删除中…" : "移到废纸篓"} variant="danger" onCancel={() => setPendingDelete(null)} onConfirm={() => void deleteArtifact()} />
   </div>;
