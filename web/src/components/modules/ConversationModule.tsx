@@ -1,4 +1,5 @@
 import { larkApi } from "../../lib/lark-api.js";
+import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowledge-chat-request.js';
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
 import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
 import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
@@ -129,7 +130,7 @@ export function composerSource(source:ComposerDraftSource): import("@core/conver
   return {text:source.text,userRanges};
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, productTemplate, onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, productTemplate, onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[] };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
@@ -141,6 +142,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   attachmentLimit?: 16 | 18;
   messageReference?: import('../../lib/knowledge-reference.js').KnowledgeMessageReference | null;
   draftScope?: 'knowledge';
+  onKnowledgeRequest?: (request: KnowledgeChatRequest) => void | Promise<void>;
   onValidateReference?: (reference: import('../../lib/knowledge-reference.js').KnowledgeMessageReference) => Promise<void>;
   onClearMessageReference?: () => void;
   onReferenceSent?: (id: string) => void;
@@ -235,6 +237,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const taskTurnRef = useRef("");
   const [draft, setDraftState] = useState("");
   const draftSource = useRef<ComposerDraftSource>({text:"",mask:""});
+  const knowledgePaste = useRef(false);
   const sourceCache = useRef(new Map<string,ComposerDraftSource>());
   function setDraft(value: string | ((current:string)=>string)) {
     setDraftState(current=>{
@@ -689,7 +692,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   function updateDraft(value: string) {
     const previous=draftSource.current.text===draft?draftSource.current:{text:draft,mask:"0".repeat(draft.length)};
-    draftSource.current=editComposerDraft(previous,value,true);
+    draftSource.current=editComposerDraft(previous,value,!knowledgePaste.current);
+    knowledgePaste.current=false;
     setDraftState(value);
     if (preparation||chatAnalysis||controlledWorkflow) return;
     const match = /(?:^|\s)\/([^\s/]*)$/.exec(value);
@@ -954,6 +958,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!isAbsoluteDirectory(cwd)) { setError("工作目录请输入绝对路径。"); return; }
     const unavailable = workspaceDirectories.find((entry) => entry.cwd === cwd && entry.status !== "available");
     if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
+    if (draftScope === 'knowledge' && onKnowledgeRequest && !preparation && !override && !workflow && !controlledWorkflow && !chatAnalysis && !attachments.length && !effectiveSkills.length && !productTemplate) {
+      const kind = knowledgeChatRequest(composerSource(editComposerDraft(draftSource.current, text, false)));
+      if (kind) {
+        sendLock.current = true;
+        try { if (referenceSnapshot) { if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。'); await onValidateReference(referenceSnapshot); } await onKnowledgeRequest({ kind, text, cwd }); }
+        catch (cause) { setError(conversationError(cause)); }
+        finally { sendLock.current = false; }
+        return;
+      }
+    }
     sendLock.current = true;
     setWorking(true);
     setError("");
@@ -1096,7 +1110,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
   async function attachPastedFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = pastedFiles(event.clipboardData);
-    if (!files.length) return;
+    if (!files.length) {
+      if (draftScope === 'knowledge' && event.clipboardData.getData('text/plain')) {
+        knowledgePaste.current = true;
+        const { selectionStart, selectionEnd } = event.currentTarget;
+        const source = draftSource.current;
+        if (Number.isInteger(selectionStart) && Number.isInteger(selectionEnd)) draftSource.current = { text: source.text, mask: source.mask.slice(0, selectionStart) + '0'.repeat(Math.max(0, selectionEnd - selectionStart)) + source.mask.slice(selectionEnd) };
+        else draftSource.current = { text: source.text, mask: '0'.repeat(source.text.length) };
+      }
+      return;
+    }
     event.preventDefault();
     await attachIncomingFiles(files);
   }
