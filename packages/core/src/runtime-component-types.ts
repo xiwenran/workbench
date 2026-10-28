@@ -8,7 +8,7 @@ export interface RuntimeComponentEntry {
   archive: { url: string; sha256: string; bytes: number }; manifestSha256: string; bindings?: Record<string, string>;
 }
 export interface RuntimeComponentCatalog {
-  schemaVersion: 1; release: string; target: RuntimeComponentTarget; sourceCommit: string;
+  schemaVersion: 1; release: string; target: RuntimeComponentTarget; sourceCommit: string; baseSourceCommit?: string;
   baseFiles: Record<string, RuntimeComponentFileEntry>; components: RuntimeComponentEntry[];
 }
 export interface RuntimeComponentPayloadManifest {

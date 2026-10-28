@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import { readComponentCatalog, copyCatalogBase, digestFile } from './package-runtime-components.mjs';
 import { createShare } from './share-desktop.mjs';
 import { verifyFrozenSource } from './protection-config.mjs';
+import { rebasedPrefixes } from './rebase-component-catalog.mjs';
 import { git, sha, hashFile, sourceEntries, freezeSource, inputFingerprint, createOwnedRun, reacquireOwnedRun, cleanupOwnedRun, diskUsage, runStage, validReceipt, verifyZipIntegrity, sampleVolumeUsage } from './release-desktop-state.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,11 +52,13 @@ export async function acceptAndClean({ receipt, output, run, validationFile, vol
 }
 
 // These are the inputs which produce catalog.baseFiles; native component updates are a separate release operation.
-export function assertBaseCompatible(repository, catalogCommit, requestedCommit) {
+export function assertBaseCompatible(repository, catalogCommit, requestedCommit, baseSourceCommit) {
+  // 清单已按本次提交重算商品与抖音草稿两块主包资源时，这两块不再要求与组件版本一致
+  const rebased = baseSourceCommit === undefined ? [] : baseSourceCommit === requestedCommit ? rebasedPrefixes.map(prefix => `:(exclude)resources/${prefix}`) : (() => { throw new Error('清单重算的主包资源来源与本次提交不符，须重新生成'); })();
   const paths = ['resources', 'vendor/animation-effects', 'vendor/codex/manifest.json', 'vendor/codex/LICENSE', 'vendor/codex/NOTICE',
     'packages/core/src/echo-hook-runner.py', 'packages/core/src/echo-workflow-resources.ts', 'packages/core/src/echo-content-pipeline.ts',
     'packages/core/src/vendor/wechat', 'server/src/wechat-worker.ts', 'tools/social-research-android', 'scripts/prepare-echo-pipeline-resources.mjs'];
-  const changed = git(repository, ['diff', '--name-only', catalogCommit, requestedCommit, '--', ...paths]).trim();
+  const changed = git(repository, ['diff', '--name-only', catalogCommit, requestedCommit, '--', ...paths, ...rebased]).trim();
   if (changed) throw new Error(`主包静态资源来源已变化，须重新准备 base/catalog（固定原生组件可继续使用）：\n${changed}`);
   const dependencyDefinition = commit => {
     const pkg = JSON.parse(git(repository, ['show', `${commit}:package.json`]));
@@ -152,7 +155,7 @@ async function measuredRelease(options, rssSamples, volumeSampler) {
   if (process.platform !== 'darwin') throw new Error('当前统一发行入口须在 macOS 运行；Windows 目标可交叉打包');
   const commit = options['source-commit'] ?? git(root, ['rev-parse', 'HEAD']).trim();
   const catalog = await readComponentCatalog(options['component-catalog'], { target: options.target });
-  assertBaseCompatible(root, catalog.catalog.sourceCommit, commit);
+  assertBaseCompatible(root, catalog.catalog.sourceCommit, commit, catalog.catalog.baseSourceCommit);
   const output = options.output;
   if (await fs.realpath(path.dirname(output)) !== path.dirname(output) || output === root || output.startsWith(path.join(root, '.tmp') + path.sep) || output.startsWith('/Applications/') || (options['base-app'] && (output === options['base-app'] || output.startsWith(options['base-app'] + path.sep)))) throw new Error('最终输出须在已有真实父目录中，且与源码、日用应用和临时区分开');
   const keyOptions = { commit, target: options.target, channel: options.channel, catalog: catalog.sha256, signing: process.env.WORKBENCH_MAC_SIGNING_IDENTITY ?? '', format: 'share-zip-v1' };
