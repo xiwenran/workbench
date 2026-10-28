@@ -245,7 +245,18 @@ export function SettingsModule(props: {
           ) : navSection === "knowledge" ? (
             <KnowledgeSettings />
           ) : navSection === "data" ? (
-            <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
+            <div className="settings-page-stack">
+              <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
+              <section className="settings-service-card" aria-label="数据与备份">
+                <h4>数据与备份</h4>
+                <p>各功能自己的导出、导入备份和缓存清理入口。清理和导入都先预览，确认后才执行。</p>
+                <div className="settings-data-entries">
+                  <div className="settings-data-entry"><span><strong>融景</strong><small>模板、背景、拼图模板的导出与导入备份；预览缓存清理</small></span><button type="button" className="ghost-button" onClick={() => setNavSection("rongjing")}>打开</button></div>
+                  <div className="settings-data-entry"><span><strong>归档会话</strong><small>多选后删除，删除前先备份记录文件到废纸篓</small></span><span className="settings-data-entry__note">在上方「归档记录」</span></div>
+                  <div className="settings-data-entry"><span><strong>其他功能</strong><small>发布账号、知发、商品等暂无导出与清理，涉及账号凭据，不提供备份</small></span></div>
+                </div>
+              </section>
+            </div>
           ) : navSection === "connections" ? (
             <div className="settings-page-stack">
               <div className="settings-guide-entry"><button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button></div>
