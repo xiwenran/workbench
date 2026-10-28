@@ -802,3 +802,12 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 }
 /* 发布排期：页内左侧一级导航去掉灰底和阴影，和其他页的导航同一个视觉层级（未渲染核对，按源码结构改） */
 :root .zhifa-module .zf-primary-rail { background: transparent; box-shadow: none; border-radius: 0; }
+
+/* ===== 设置、创作记录、发布排期的列表条目：按原型实测（条目左右各 12、间距 6，设置项高 50，记录项高 78，排期项高 40） ===== */
+:root .studio-settings-nav__item { min-height: 50px; height: 50px; margin: 0 12px; padding: 0 12px; }
+:root .history-workspace .history-row, :root .history-row { min-height: 78px; margin: 0 12px 8px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); }
+:root .zhifa-module .zf-nav-list { gap: 6px; margin: 16px 12px 0; }
+:root .zhifa-module .zf-nav-list > button { min-height: 40px; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); justify-content: space-between; }
+:root .zhifa-module .zf-toolbar-status span { background: transparent; box-shadow: none; padding: 0; text-align: left; }
+:root .zhifa-module .zf-toolbar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+:root .zhifa-module .zf-toolbar-actions button { min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
