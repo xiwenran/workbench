@@ -1057,3 +1057,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .rj-workspace .rj-preview-empty img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
 :root .rj-workspace .rj-template-list--tall { max-height: 260px; overflow: auto; display: grid; gap: 6px; }
 :root .rj-workspace .rj-template-list button { min-height: 36px; padding: 6px 12px; border: 0; border-radius: 10px; text-align: left; font-size: 13px; }
+/* 处理历史：右上角小链接，不再是整行长条 */
+:root .rj-workspace .rj-history { align-self: flex-end; }
+:root .rj-workspace .rj-batch-main { margin: 0 18px 18px 0; padding: 14px 16px 16px; border-radius: 16px; background: var(--t-bg-raised); box-shadow: var(--shc); }
