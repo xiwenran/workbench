@@ -28,6 +28,16 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('运营取数只读复用明确比特绑定，停用与连接变化立即反映且不准备发布',async()=>{
+ const f=await fixture(),uid='a'.repeat(24);let view=await f.service.view('p1');
+ view=await f.service.addBinding('p1',view.revision,{name:'数据账号',channel:'bitbrowser',accountId:uid,connectionId:'feedback-window'});
+ const bound=await f.service.feedbackBinding('p1',uid);assert.equal(bound.profileId,'feedback-window');assert.match(bound.bindingKey,/^[a-f0-9]{64}$/);
+ await assert.rejects(f.service.feedbackBinding('p2',uid),/设置/);
+ view=await f.service.setConnection('p1',view.revision,{address:'http://127.0.0.1:54346',apiKey:null});
+ assert.notEqual((await f.service.feedbackBinding('p1',uid)).bindingKey,bound.bindingKey);
+ await f.service.setBindingEnabled('p1',view.revision,view.bindings.find(b=>b.accountId===uid)!.id,false);
+ await assert.rejects(f.service.feedbackBinding('p1',uid),/设置/);assert.equal(f.prepares(),0);assert.equal(f.submits(),0);await f.service.dispose();
+});
 test('比特已受理后调度器不反复打开网页，显式核验也不再提交',async()=>{
  const f=await fixture();let submits=0,verifies=0;
  const service=new PublishingWorkspaceService({...f.options,adapter:binding=>({...f.options.adapter(),submit:async()=>{submits++;return {source:'observed-create-response' as const,postId:'a'.repeat(24),requestId:'request'};},verify:async()=>{verifies++;return {status:'pending' as const,source:'xiaohongshu-create-response' as const,taskId:'a'.repeat(24),accountId:binding.accountId,providerStatus:'accepted' as const};}})});

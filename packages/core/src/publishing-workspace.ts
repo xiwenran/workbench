@@ -127,6 +127,15 @@ export class PublishingWorkspaceService {
     const connection = this.connections.get(projectId);
     return { ...state, connection: { address: connection?.address || 'http://127.0.0.1:54345', apiKeyConfigured: Boolean(connection?.apiKey), sessionOnly: true as const }, schedulerRunning: this.running.has(projectId), schedulerError: this.schedulerErrors.get(projectId), accountStates: await Promise.all(state.bindings.map(async binding => ({ bindingId: binding.id, ...await this.ledger.status(binding.platform, binding.accountId) }))) };
   }
+  /** Host-only connection for read-only feedback; credentials never enter the HTTP view. */
+  async feedbackBinding(projectId:string,accountId:string) {
+    if(!/^[a-f0-9]{24}$/.test(accountId))throw Error('小红书账号编号无效');
+    const state=await this.load(projectId),bindings=state.bindings.filter(b=>b.enabled&&b.platform==='xiaohongshu'&&b.channel==='bitbrowser'&&b.accountId===accountId);
+    if(bindings.length!==1)throw Error('请在设置 → 发布账号中保留一个明确启用的比特账号绑定');
+    const binding=bindings[0]!,connection=this.connections.get(projectId);
+    const address=connection?.address||'http://127.0.0.1:54345';localEndpoint(address,'http:');
+    return {profileId:binding.connectionId,bindingKey:sha(JSON.stringify([projectId,accountId,binding.id,binding.connectionId,address])),connection:{address,apiKey:connection?.apiKey}};
+  }
   async media(projectId: string, taskId: string, index: number) {
     const state = await this.load(projectId), item = this.task(state, taskId), file = item.task.images[index];
     if (!Number.isSafeInteger(index) || index < 0 || !file) throw new Error('图片编号无效');

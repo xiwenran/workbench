@@ -15,7 +15,7 @@ export async function checkFeedbackSource(input: { source: 'bitbrowser' | 'yixia
       const body = await response.text(); if (body.length > 10_000) throw new Error('unexpected response');
       const result = JSON.parse(body);
       if (result?.success !== true) return { source: input.source, state: 'blocked', message: '比特服务已响应，但未确认连接可用，请检查其本地接口设置。', dataVerified: false };
-      return { source: input.source, state: 'reachable', message: '比特本地接口可连接。X 登录、会员权益和统计字段尚未验证；此次没有打开账号页面。', dataVerified: false };
+      return { source: input.source, state: 'reachable', message: '比特本地接口可连接，本次未打开账号页面。小红书登录与统计字段尚未验证，请通过取数预览核验；X 取数尚未接入。', dataVerified: false };
     } catch { return { source: input.source, state: 'failed', message: '未能确认比特本地接口，请检查应用是否运行、端口及接口授权。', dataVerified: false }; }
   }
   if (input.source === 'yixiaoer') {

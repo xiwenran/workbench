@@ -61,6 +61,14 @@ export function createOperationsFeedbackRouter(service: OperationsFeedbackServic
     const b = payload(await c.req.json(), ['token','mapping','basis','confirmedCumulative']);
     return c.json(await service.previewYixiaoer(c.req.param('projectId'), b as Parameters<typeof service.previewYixiaoer>[1]));
   });
+  app.post(base + '/bitbrowser/fetch', async c => {
+    const b = payload(await c.req.json(), ['accountId']);
+    return c.json(await service.fetchBitbrowser(c.req.param('projectId'), b.accountId));
+  });
+  app.post(base + '/bitbrowser/preview', async c => {
+    const b = payload(await c.req.json(), ['token','mapping','basis','confirmedCumulative']);
+    return c.json(await service.previewBitbrowser(c.req.param('projectId'), b as Parameters<typeof service.previewBitbrowser>[1]));
+  });
   app.post(base + '/schedule', async c => {
     const b = payload(await c.req.json(), ['accountId','enabled','intervalHours']);
     return c.json(await service.setSchedule(c.req.param('projectId'), b as Parameters<typeof service.setSchedule>[1]));

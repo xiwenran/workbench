@@ -71,6 +71,8 @@ test('运营反馈读写要求本机会话和同源，拒绝未知参数且不�
     ['/source-check', { source: 'yixiaoer', install: true }],
     ['/yixiaoer/fetch', { accountId: 'a', url: 'https://other.example' }],
     ['/yixiaoer/preview', { token: 't', mapping: {}, confirmedCumulative: true, basis: 'lifetime', projectId: 'other' }],
+    ['/bitbrowser/fetch', { accountId: 'a', url: 'http://127.0.0.1:1234' }],
+    ['/bitbrowser/preview', { token: 't', mapping: {}, confirmedCumulative: true, basis: 'lifetime', source: 'yixiaoer' }],
     ['/schedule', { accountId: 'a', enabled: true, intervalHours: 24, command: 'unexpected' }],
     ['/collect', { accountId: 'a', output: '/outside' }],
   ] as const) assert.equal((await post(suffix, body)).status, 400, suffix);
@@ -79,6 +81,26 @@ test('运营反馈读写要求本机会话和同源，拒绝未知参数且不�
   assert.equal(response.status, 201);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal((await response.json()).name, '本人账号');
+});
+
+test('比特取数与预览路由复用本机会话边界，仅向核心传当前账号及累计确认', async () => {
+  const calls: unknown[][] = [];
+  const service = {
+    fetchBitbrowser: async (...args: unknown[]) => { calls.push(['fetch', ...args]); return { token: 'bit-token', source: 'bitbrowser' }; },
+    previewBitbrowser: async (...args: unknown[]) => { calls.push(['preview', ...args]); return { token: 'preview-token', source: 'bitbrowser' }; },
+  } as unknown as OperationsFeedbackService;
+  const app = withLocalHttp(new Hono().route('/api', createOperationsFeedbackRouter(service, { port: 1234, sessionToken: 'bit-session' })), 1234);
+  const base = 'http://127.0.0.1:1234/api/operations-feedback/projects/project-one/bitbrowser';
+  const headers = { 'x-tuyan-session': 'bit-session', 'content-type': 'application/json' };
+  const post = (path: string, body: object, extra: Record<string,string> = {}) => app.request(base + path, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+  assert.equal((await app.request(base + '/fetch', { method: 'POST', body: JSON.stringify({ accountId: 'owned' }) })).status, 401);
+  assert.equal((await post('/fetch', { accountId: 'owned' }, { origin: 'https://outside.example' })).status, 403);
+  assert.equal((await post('/fetch', { accountId: 'owned', connectionId: 'untrusted' })).status, 400);
+  assert.deepEqual(calls, []);
+  assert.equal((await post('/fetch', { accountId: 'owned' })).status, 200);
+  const body = { token: 'bit-token', mapping: { postId: 'note' }, basis: 'lifetime', confirmedCumulative: true };
+  assert.equal((await post('/preview', body)).status, 200);
+  assert.deepEqual(calls, [['fetch','project-one','owned'],['preview','project-one',body]]);
 });
 
 test('CSV 与 JSON 经预览和明确确认才写入，token 绑定项目且只使用一次', async () => {

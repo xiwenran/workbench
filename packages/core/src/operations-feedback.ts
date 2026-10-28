@@ -3,6 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { windowsSafeIO } from './windows-safe-io.js';
+import { PublishingSafetyStop } from './publishing-safety.js';
 import type { PlatformTrend, PlatformTrendInput } from './operations-feedback-platform-trend.js';
 import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedbackTable, feedbackDigest,
   type Metrics, type MetricKey, type FeedbackMapping, type FeedbackImportInput, type ParsedFeedbackImport } from './operations-feedback-import.js';
@@ -10,13 +11,14 @@ import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedba
 export type FeedbackPlatform = 'xhs' | 'douyin' | 'x';
 export interface FeedbackAccount { id: string; name: string; platform: FeedbackPlatform; platformAccountId: string; createdAt: string }
 export interface FeedbackPublication { id: string; accountId: string; platformPostId: string; title: string; url: string | null; publishedAt: string | null; topic: string; createdAt: string }
-export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer'; fileName: string; digest: string; coverage?: string; updatedAt?: string | null } }
+export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer' | 'bitbrowser'; fileName: string; digest: string; coverage?: string; updatedAt?: string | null } }
 interface State { version: 1; accounts: FeedbackAccount[]; publications: FeedbackPublication[]; snapshots: FeedbackSnapshot[]; imports: string[]; collectionPlans?: FeedbackCollectionPlan[] }
 export interface FeedbackPreview extends ParsedFeedbackImport { token: string; accountId: string; expiresAt: string; duplicate: boolean }
-export interface FeedbackCollectionPlan { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24; mapping: FeedbackMapping; nextRunAt: string | null; lastAttemptAt: string | null; lastSuccessAt: string | null; state: 'idle' | 'running' | 'success' | 'failed'; message: string; runId?: string }
-interface SourceBatch { text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId?: Record<string,string | null> }
-interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number; source?: { coverage: string; bind: boolean; runId?: string; scheduled?: boolean; updatesByPostId?: Record<string,string | null> } }
-interface RemotePending { projectRoot: string; accountId: string; batch: SourceBatch; expires: number }
+export interface FeedbackCollectionPlan { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24; mapping: FeedbackMapping; nextRunAt: string | null; lastAttemptAt: string | null; lastSuccessAt: string | null; state: 'idle' | 'running' | 'success' | 'failed'; message: string; runId?: string; source?: 'yixiaoer' | 'bitbrowser'; bindingKey?: string }
+export interface SourceBatch { text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId?: Record<string,string | null>; bindingKey?: string }
+type SourceKind = 'yixiaoer' | 'bitbrowser';
+interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number; source?: { kind: SourceKind; bindingKey?: string; coverage: string; bind: boolean; runId?: string; scheduled?: boolean; updatesByPostId?: Record<string,string | null> } }
+interface RemotePending { projectRoot: string; accountId: string; kind: SourceKind; batch: SourceBatch; expires: number }
 const platforms = ['xhs', 'douyin', 'x'];
 const empty = (): State => ({ version: 1, accounts: [], publications: [], snapshots: [], imports: [] });
 // Directory-relative opens keep IO bound to the opened project even if another
@@ -97,6 +99,12 @@ export class OperationsFeedbackService {
   private remotePending = new Map<string, RemotePending>();
   private collections = new Map<string, Promise<{ duplicate: boolean; imported: number }>>();
   private controllers = new Map<string, AbortController>();
+  private reads = new Map<string, Promise<{state:State;digest:string|null}>>();
+  private readCache = new Map<string, {identity:string;expires:number;value:{state:State;digest:string|null}}>();
+  private sourceFlights = new Map<string, Promise<SourceBatch>>();
+  private sourceTails = new Map<string, Promise<unknown>>();
+  private sourceActive = 0;
+  private sourceWaiters: Array<() => void> = [];
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private shutdown = new AbortController();
@@ -108,6 +116,7 @@ export class OperationsFeedbackService {
     prepareStorage?: () => Promise<void>;
     canRunScheduled?: () => boolean;
     yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch>; fetchIncrements?(input: PlatformTrendInput): Promise<PlatformTrend> };
+    bitbrowser?: { fetchContents(input: { projectId: string; platform:'xhs'; platformAccountId: string; expectedBindingKey?:string; signal?:AbortSignal }): Promise<SourceBatch> };
   }) {}
   private async root(project: string, create = false) {
     boundedText(project, '项目', 128);
@@ -117,15 +126,40 @@ export class OperationsFeedbackService {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     return dir;
   }
+  private async stateIdentity(root: string): Promise<string> {
+    try {
+      const directory=await lstat(root);
+      if(!directory.isDirectory()||directory.isSymbolicLink()||await realpath(root)!==root)throw new Error('反馈目录不是当前项目中的普通目录');
+      const info = await lstat(path.join(root,'state.json'));
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 30_000_000) throw new Error('反馈记录文件异常');
+      return JSON.stringify([directory.dev,directory.ino,info.dev,info.ino,info.size,info.mtimeMs,info.ctimeMs,info.mode]);
+    } catch(error) { if((error as NodeJS.ErrnoException).code==='ENOENT')return 'missing';throw error; }
+  }
   private async readState(root: string): Promise<{ state: State; digest: string | null }> {
+    const running = this.reads.get(root);
+    if(running)return structuredClone(await running);
+    const work = this.readCurrentState(root);
+    this.reads.set(root,work);
+    try { return structuredClone(await work); }
+    catch(error){this.readCache.delete(root);throw error;}
+    finally { if(this.reads.get(root)===work)this.reads.delete(root); }
+  }
+  private async readCurrentState(root: string): Promise<{ state: State; digest: string | null }> {
       await this.options.prepareStorage?.();
+      const identity=await this.stateIdentity(root), cached=this.readCache.get(root);
+      if(cached?.identity===identity&&cached.expires>Date.now())return cached.value;
       const result = await directoryIO(root,'read',undefined,undefined,this.options.storagePython);
-      if (!result.found) return { state:empty(),digest:null };
-      const state = JSON.parse(result.content!) as State;
+      const state = result.found ? JSON.parse(result.content!) as State : empty();
       if (state.version !== 1 || ![state.accounts, state.publications, state.snapshots, state.imports].every(Array.isArray)) throw new Error('反馈记录格式无效');
-      if (state.accounts.some(a => !a || !platforms.includes(a.platform) || typeof a.id !== 'string') || state.publications.some(p => !p || !state.accounts.some(a => a.id === p.accountId)) || state.snapshots.some(s => !s || !s.metrics || !state.publications.some(p => p.id === s.publicationId))) throw new Error('反馈记录归属损坏');
-      if (state.collectionPlans !== undefined && (!Array.isArray(state.collectionPlans) || state.collectionPlans.some(p => !p || !state.accounts.some(a => a.id === p.accountId) || typeof p.enabled !== 'boolean' || ![6,12,24].includes(p.intervalHours) || !p.mapping || typeof p.mapping !== 'object' || (p.nextRunAt !== null && !Number.isFinite(Date.parse(p.nextRunAt)))))) throw new Error('定时回收设置格式无效');
-      return {state,digest:result.digest!};
+      const accounts=new Set(state.accounts.map(a=>a?.id)), publications=new Set(state.publications.map(p=>p?.id));
+      if (state.accounts.some(a => !a || !platforms.includes(a.platform) || typeof a.id !== 'string') || state.publications.some(p => !p || !accounts.has(p.accountId)) || state.snapshots.some(s => !s || !s.metrics || !publications.has(s.publicationId))) throw new Error('反馈记录归属损坏');
+      if (state.collectionPlans !== undefined && (!Array.isArray(state.collectionPlans) || state.collectionPlans.some(p => !p || !accounts.has(p.accountId) || typeof p.enabled !== 'boolean' || ![6,12,24].includes(p.intervalHours) || !p.mapping || typeof p.mapping !== 'object' || p.source!==undefined&&!['yixiaoer','bitbrowser'].includes(p.source) || p.source==='bitbrowser'&&(typeof p.bindingKey!=='string'||!p.bindingKey.trim()) || (p.nextRunAt !== null && !Number.isFinite(Date.parse(p.nextRunAt)))))) throw new Error('定时回收设置格式无效');
+      const value={state,digest:result.found?result.digest!:null};
+      if(identity===await this.stateIdentity(root)) {
+        if(this.readCache.size>=32)this.readCache.delete(this.readCache.keys().next().value!);
+        this.readCache.set(root,{identity,expires:Date.now()+250,value});
+      }
+      return value;
   }
   private async load(root: string): Promise<State> { return (await this.readState(root)).state; }
   private async change<T>(project: string, action: (state: State, root: string) => T | Promise<T>): Promise<T> {
@@ -135,7 +169,8 @@ export class OperationsFeedbackService {
       const loaded = await this.readState(root), state = loaded.state, result = await action(state, root);
       const json = JSON.stringify(state, null, 2);
       if (Buffer.byteLength(json) > 30_000_000) throw new Error('当前项目反馈记录已达容量上限');
-      await directoryIO(root,'write',json,loaded.digest,this.options.storagePython);
+      try { await directoryIO(root,'write',json,loaded.digest,this.options.storagePython); }
+      finally { this.readCache.delete(root); }
       return result;
     });
     this.locks.set(root, work); try { return await work; } finally { if (this.locks.get(root) === work) this.locks.delete(root); }
@@ -205,11 +240,11 @@ export class OperationsFeedbackService {
       const batchKey = `${account.id}:${pending.parsed.digest}`;
       if (pending.source?.runId) {
         const plan = state.collectionPlans?.find(p => p.accountId === account.id);
-        if (!plan || plan.runId !== pending.source.runId || JSON.stringify(plan.mapping) !== JSON.stringify(pending.parsed.mapping) || (pending.source.scheduled && !plan.enabled) || this.stopped) throw new Error('回收设置已变化，本次未保存');
+        if (!plan || plan.runId !== pending.source.runId || (plan.source??'yixiaoer')!==pending.source.kind || plan.bindingKey!==pending.source.bindingKey || JSON.stringify(plan.mapping) !== JSON.stringify(pending.parsed.mapping) || (pending.source.scheduled && !plan.enabled) || this.stopped) throw new Error('回收设置已变化，本次未保存');
       }
       if (pending.source?.bind) {
         state.collectionPlans ??= [];
-        const plan: FeedbackCollectionPlan = { accountId: account.id, enabled: false, intervalHours: 24, mapping: pending.parsed.mapping, nextRunAt: null, lastAttemptAt: null, lastSuccessAt: pending.parsed.observedAt, state: 'idle', message: '已确认取数字段，可以设置定时回收。' };
+        const plan: FeedbackCollectionPlan = { accountId: account.id, enabled: false, intervalHours: 24, mapping: pending.parsed.mapping, nextRunAt: null, lastAttemptAt: null, lastSuccessAt: pending.parsed.observedAt, state: 'idle', message: '已确认取数字段，可以设置定时回收。', source:pending.source.kind,...(pending.source.bindingKey?{bindingKey:pending.source.bindingKey}:{}) };
         const index = state.collectionPlans.findIndex(p => p.accountId === account.id);
         if (index < 0) state.collectionPlans.push(plan); else state.collectionPlans[index] = plan;
       }
@@ -220,48 +255,77 @@ export class OperationsFeedbackService {
         if (!publication) { publication = { id: randomUUID(), accountId: account.id, platformPostId: row.platformPostId, title: row.title, url: row.url, publishedAt: row.publishedAt, topic: '', createdAt: new Date().toISOString() }; state.publications.push(publication); }
         state.snapshots.push({ id: randomUUID(), publicationId: publication.id, observedAt: pending.parsed.observedAt, importedAt: new Date().toISOString(),
           basis: pending.parsed.basis, periodStart: pending.parsed.periodStart, periodEnd: pending.parsed.periodEnd, metrics: row.metrics,
-          source: { kind: pending.source ? 'yixiaoer' : 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage,updatedAt:pending.source.updatesByPostId?.[row.platformPostId] ?? null } : {}) } });
+          source: { kind: pending.source?.kind ?? 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage,updatedAt:pending.source.updatesByPostId?.[row.platformPostId] ?? null } : {}) } });
       }
       state.imports.push(batchKey); return { duplicate: false, imported: pending.parsed.rows.length };
     });
     this.pending.delete(token); return result;
   }
-  private async sourceBatch(project: string, accountId: string, signal?: AbortSignal) {
+  private async sourceSlot<T>(action:()=>Promise<T>):Promise<T> {
+    if(this.sourceActive<2)this.sourceActive++;else await new Promise<void>(resolve=>this.sourceWaiters.push(resolve));
+    try { if(this.stopped)throw new Error('反馈服务正在关闭');return await action(); }
+    finally { const next=this.sourceWaiters.shift();if(next)next();else this.sourceActive--; }
+  }
+  private async sourceBatch(project: string, accountId: string, signal?: AbortSignal, kind:SourceKind='yixiaoer', expectedBindingKey?:string):Promise<SourceBatch> {
     if (this.stopped) throw new Error('反馈服务正在关闭');
-    const state = await this.load(await this.root(project));
+    const root=await this.root(project), state = await this.load(root);
     const account = state.accounts.find(a => a.id === accountId);
     if (!account) throw new Error('账号不属于当前项目');
     if (account.platform === 'x') throw new Error('X 数据连接后续接入');
-    if (!this.options.yixiaoer) throw new Error('请在设置 → 知发中配置蚁小二连接');
+    if(kind==='bitbrowser'&&account.platform!=='xhs')throw new Error('比特取数目前仅支持小红书账号');
+    if(kind==='yixiaoer'&&!this.options.yixiaoer)throw new Error('请在设置 → 知发中配置蚁小二连接');
+    if(kind==='bitbrowser'&&!this.options.bitbrowser)throw new Error('当前工作台尚未提供比特数据连接');
     const combined = signal ? AbortSignal.any([signal,this.shutdown.signal]) : this.shutdown.signal;
-    const result = await this.options.yixiaoer.fetchContents({ platform: account.platform, platformAccountId: account.platformAccountId, signal: combined });
-    if (combined.aborted || this.stopped) throw new Error('回收已停止');
-    return result;
+    const accountKey=JSON.stringify([account.platform,account.platformAccountId]), key=JSON.stringify([root,accountId,kind,expectedBindingKey??null]);
+    const running=this.sourceFlights.get(key);if(running)return structuredClone(await running);
+    const previous=this.sourceTails.get(accountKey)??Promise.resolve();
+    const work=previous.catch(()=>undefined).then(()=>this.sourceSlot(async()=>{
+      if(combined.aborted)throw new Error('回收已停止');
+      const result=kind==='bitbrowser'
+        ?await this.options.bitbrowser!.fetchContents({projectId:project,platform:'xhs',platformAccountId:account.platformAccountId,expectedBindingKey,signal:combined})
+        :await this.options.yixiaoer!.fetchContents({platform:account.platform as 'xhs'|'douyin',platformAccountId:account.platformAccountId,signal:combined});
+      if(combined.aborted||this.stopped)throw new Error('回收已停止');
+      if(kind==='bitbrowser') {
+        boundedText(result.bindingKey,'比特账号绑定',512);
+        if(expectedBindingKey&&result.bindingKey!==expectedBindingKey)throw Object.assign(new Error('发布账号绑定已变化，请重新取数确认'),{code:'BINDING_CHANGED'});
+      }
+      return result;
+    }));
+    this.sourceFlights.set(key,work);this.sourceTails.set(accountKey,work);
+    try{return structuredClone(await work);}finally{if(this.sourceFlights.get(key)===work)this.sourceFlights.delete(key);if(this.sourceTails.get(accountKey)===work)this.sourceTails.delete(accountKey);}
   }
   async fetchYixiaoer(project: string, accountId: string) {
+    return this.fetchSource(project,accountId,'yixiaoer');
+  }
+  async fetchBitbrowser(project:string,accountId:string) { return this.fetchSource(project,accountId,'bitbrowser'); }
+  private async fetchSource(project:string,accountId:string,kind:SourceKind) {
     boundedText(accountId, '账号', 128);
-    const root = await this.root(project), batch = await this.sourceBatch(project, accountId);
-    if (batch.text.trim() === '[]') throw new Error('蚁小二本次没有返回作品，已有历史保持不变');
+    const root = await this.root(project), batch = await this.sourceBatch(project, accountId,undefined,kind);
+    if (batch.text.trim() === '[]') throw new Error(`${kind==='bitbrowser'?'比特':'蚁小二'}本次没有返回作品，已有历史保持不变`);
     const table = inspectFeedbackTable({ text: batch.text, format: 'json' });
     for (const [key, item] of this.remotePending) if (item.expires < Date.now()) this.remotePending.delete(key);
     if (this.remotePending.size >= 20) throw new Error('待核对的取数较多，请先完成现有预览');
     const token = randomUUID();
-    this.remotePending.set(token, { projectRoot: root, accountId, batch, expires: Date.now() + 10 * 60_000 });
-    return { token, columns: table.columns, suggestedMapping: table.suggestedMapping, rowCount: table.rows.length, sampleRows: table.rows.slice(0,3), coverage: batch.coverage, observedAt: batch.observedAt };
+    this.remotePending.set(token, { projectRoot: root, accountId, kind, batch, expires: Date.now() + 10 * 60_000 });
+    return { token, columns: table.columns, suggestedMapping: table.suggestedMapping, rowCount: table.rows.length, sampleRows: table.rows.slice(0,3), coverage: batch.coverage, observedAt: batch.observedAt,source:kind };
   }
   async previewYixiaoer(project: string, input: { token: string; mapping: FeedbackMapping; basis: 'lifetime'; confirmedCumulative: boolean }) {
+    return this.previewSource(project,input,'yixiaoer');
+  }
+  async previewBitbrowser(project:string,input:{token:string;mapping:FeedbackMapping;basis:'lifetime';confirmedCumulative:boolean}) { return this.previewSource(project,input,'bitbrowser'); }
+  private async previewSource(project:string,input:{token:string;mapping:FeedbackMapping;basis:'lifetime';confirmedCumulative:boolean},kind:SourceKind) {
     const item = this.remotePending.get(input.token), root = await this.root(project);
-    if (!item || item.projectRoot !== root || item.expires < Date.now()) throw new Error('取数预览已过期或不属于当前项目');
+    if (!item || item.projectRoot !== root || item.expires < Date.now() || item.kind!==kind) throw new Error('取数预览已过期、不属于当前项目或来源不符');
     if (input.basis !== 'lifetime' || input.confirmedCumulative !== true) throw new Error('请先核对这些字段确实是作品累计指标');
     const preview = await this.previewImport(project, { ...item.batch, format: 'json', mapping: input.mapping, basis: 'lifetime', accountId: item.accountId });
-    this.pending.get(preview.token)!.source = { coverage: item.batch.coverage, bind: true, updatesByPostId:item.batch.updatesByPostId };
-    return preview;
+    this.pending.get(preview.token)!.source = { kind, bindingKey:item.batch.bindingKey, coverage: item.batch.coverage, bind: true, updatesByPostId:item.batch.updatesByPostId };
+    return {...preview,source:kind};
   }
   async setSchedule(project: string, input: { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24 }) {
     if (typeof input.enabled !== 'boolean' || ![6,12,24].includes(input.intervalHours)) throw new Error('定时设置无效');
     const result = await this.change(project, state => {
       const plan = state.collectionPlans?.find(p => p.accountId === input.accountId);
-      if (!plan) throw new Error('请先取得一次蚁小二数据并确认字段，再设置定时回收');
+      if (!plan) throw new Error('请先取得一次数据并确认字段，再设置定时回收');
       plan.enabled = input.enabled; plan.intervalHours = input.intervalHours;
       if (!input.enabled) { delete plan.runId; plan.state = 'idle'; }
       plan.nextRunAt = input.enabled ? new Date(Date.now() + input.intervalHours * 3_600_000).toISOString() : null;
@@ -284,23 +348,23 @@ export class OperationsFeedbackService {
     const runId = randomUUID();
     const plan = await this.change(project, state => {
       const value = state.collectionPlans?.find(p => p.accountId === accountId);
-      if (!value) throw new Error('请先取得一次蚁小二数据并确认字段');
+      if (!value) throw new Error('请先取得一次数据并确认字段');
       if (scheduled && !value.enabled) throw new Error('定时回收已关闭');
       if (value.state === 'running' && value.lastAttemptAt && Date.now() - Date.parse(value.lastAttemptAt) < 6 * 60_000) throw new Error('该账号正在回收，请稍后查看');
       value.state = 'running'; value.runId = runId; value.lastAttemptAt = new Date().toISOString();
       value.nextRunAt = value.enabled ? new Date(Date.now() + value.intervalHours * 3_600_000).toISOString() : null;
-      value.message = '正在读取蚁小二已提供的作品数据。';
+      value.message = `正在读取${value.source==='bitbrowser'?'比特':'蚁小二'}已提供的作品数据。`;
       return structuredClone(value);
     });
     try {
-      const batch = await this.sourceBatch(project, accountId, signal);
+      const batch = await this.sourceBatch(project, accountId, signal,plan.source??'yixiaoer',plan.bindingKey);
       if (signal.aborted || this.stopped) throw new Error('回收已停止');
       const current = (await this.load(await this.root(project))).collectionPlans?.find(p => p.accountId === accountId);
-      if (!current || current.runId !== runId || JSON.stringify(current.mapping) !== JSON.stringify(plan.mapping) || (scheduled && !current.enabled)) throw new Error('回收设置已变化，本次未保存');
+      if (!current || current.runId !== runId || (current.source??'yixiaoer')!==(plan.source??'yixiaoer') || current.bindingKey!==plan.bindingKey || JSON.stringify(current.mapping) !== JSON.stringify(plan.mapping) || (scheduled && !current.enabled)) throw new Error('回收设置已变化，本次未保存');
       let result = { duplicate: false, imported: 0 };
       if (batch.text.trim() !== '[]') {
         const preview = await this.previewImport(project, { ...batch, accountId, format:'json', basis:'lifetime', mapping:plan.mapping });
-        this.pending.get(preview.token)!.source = { coverage:batch.coverage, bind:false, runId, scheduled,updatesByPostId:batch.updatesByPostId };
+        this.pending.get(preview.token)!.source = { kind:plan.source??'yixiaoer',bindingKey:plan.bindingKey,coverage:batch.coverage, bind:false, runId, scheduled,updatesByPostId:batch.updatesByPostId };
         if (signal.aborted || this.stopped) { this.pending.delete(preview.token); throw new Error('回收已停止'); }
         result = await this.confirmImport(project,preview.token);
       }
@@ -313,7 +377,7 @@ export class OperationsFeedbackService {
       const message = error instanceof Error ? error.message.slice(0,240) : '本次回收未完成，请检查连接和字段';
       await this.change(project,state => {
         const current = state.collectionPlans?.find(p => p.accountId === accountId);
-        if (current?.runId === runId) { current.state = 'failed'; current.message = message; }
+        if (current?.runId === runId) { current.state = 'failed'; current.message = message;if(current.source==='bitbrowser'&&(error instanceof PublishingSafetyStop||(error as {code?:string})?.code==='BINDING_CHANGED')){current.enabled=false;current.nextRunAt=null;} }
       });
       throw error;
     }
@@ -325,9 +389,9 @@ export class OperationsFeedbackService {
       if (this.stopped) break;
       try {
         const plans = (await this.load(await this.root(project))).collectionPlans ?? [];
-        for (const plan of plans) if (!this.stopped && plan.enabled && plan.nextRunAt && Date.parse(plan.nextRunAt) <= Date.now()) {
+        await Promise.all(plans.filter(plan=>!this.stopped&&plan.enabled&&plan.nextRunAt&&Date.parse(plan.nextRunAt)<=Date.now()).map(async plan=>{
           try { await this.collectNow(project,plan.accountId,true); } catch { /* 失败已保存到该账号状态，不重试风暴。 */ }
-        }
+        }));
       } catch { console.warn('发布反馈定时检查未完成，请在我的数据中检查项目状态。'); }
     }
   }
@@ -347,12 +411,16 @@ export class OperationsFeedbackService {
   }
   async view(project: string) {
     const state = await this.load(await this.root(project));
+    const historyByPublication=new Map<string,FeedbackSnapshot[]>();
+    for(const snapshot of state.snapshots){const history=historyByPublication.get(snapshot.publicationId)??[];history.push(snapshot);historyByPublication.set(snapshot.publicationId,history);}
     const publications = state.publications.map(p => {
-      const history = state.snapshots.filter(s => s.publicationId === p.id).sort((a,b) => a.observedAt.localeCompare(b.observedAt) || a.importedAt.localeCompare(b.importedAt));
+      const history = (historyByPublication.get(p.id)??[]).sort((a,b) => a.observedAt.localeCompare(b.observedAt) || a.importedAt.localeCompare(b.importedAt));
       return { ...p, history, latest: history.filter(s => s.basis === 'lifetime').at(-1) ?? null };
     });
+    const publicationsByAccount=new Map<string,typeof publications>();
+    for(const publication of publications){const items=publicationsByAccount.get(publication.accountId)??[];items.push(publication);publicationsByAccount.set(publication.accountId,items);}
     const summaries = state.accounts.map(account => {
-      const items = publications.filter(p => p.accountId === account.id);
+      const items = publicationsByAccount.get(account.id)??[];
       const metrics = Object.fromEntries(METRIC_KEYS.filter(k => k !== 'avgWatchSeconds').map(key => {
         const values = items.map(p => p.latest?.metrics[key]).filter((m): m is NonNullable<typeof m> => !!m && m.value !== null);
         return [key, { value: values.length ? values.reduce((sum,m) => sum + m.value!,0) : null, known: values.length, total: items.length, exact: values.every(m => m.exact) }];
@@ -369,7 +437,7 @@ export class OperationsFeedbackService {
     if(!source?.fetchIncrements)throw new Error('当前服务尚未接入平台历史，请更新工作台');
     const query={platform:input.platform,startDate:input.startDate,endDate:input.endDate};
     // Resolve current platform names by stable ID; local names are only display aliases.
-    const overview=await source.fetchIncrements(query);
+    const overview=await this.sourceSlot(()=>source.fetchIncrements!(query));
     const byId=new Map(overview.accounts.map(a=>[a.id,a]));
     if(byId.size!==overview.accounts.length)throw new Error('平台返回了重复账号，无法确认统计范围');
     const selected=accounts.map(account=>{
@@ -381,9 +449,9 @@ export class OperationsFeedbackService {
     const results:PlatformTrend[]=[];
     // The upstream endpoint only accepts a name search. Check each result's ID
     // before summing a project subset; never subtract unrelated account totals.
-    for(let offset=0;offset<selected.length;offset+=3){
-      const batch=await Promise.all(selected.slice(offset,offset+3).map(async account=>{
-        const result=await source.fetchIncrements!({...query,accountName:account.name});
+    for(let offset=0;offset<selected.length;offset+=2){
+      const batch=await Promise.all(selected.slice(offset,offset+2).map(async account=>{
+        const result=await this.sourceSlot(()=>source.fetchIncrements!({...query,accountName:account.name}));
         if(result.accounts.length!==1||result.accounts[0]!.id!==account.id)throw new Error('平台名称查询存在同名或范围不符，无法确认账号归属');
         return result;
       }));

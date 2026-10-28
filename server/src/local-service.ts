@@ -91,6 +91,8 @@ import { SettingsStore } from "../../packages/core/src/settings-store.js";
 import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integration.js";
 import { PublishingWorkspaceService } from '../../packages/core/src/publishing-workspace.js';
 import { BitBrowserClient } from '../../packages/core/src/publishing-bitbrowser.js';
+import { BitBrowserFeedbackClient } from '../../packages/core/src/operations-feedback-bitbrowser.js';
+import {feedbackStoragePreparation} from '../../packages/core/src/feedback-storage-preparation.js';
 import { XiaohongshuPublishingAdapter } from '../../packages/core/src/publishing-xiaohongshu.js';
 import { YixiaoerPublishingAdapter } from '../../packages/core/src/publishing-yixiaoer.js';
 import { createPublishingWorkspaceRouter } from './routes/publishing-workspace.js';
@@ -596,8 +598,12 @@ export async function startLocalService(options: LocalServiceOptions) {
     projectPath: async id => (await svc.getProject(id)).path,
     projectIds: async () => [(await svc.getBusinessWorkspaces()).feedback.id],
     storagePython: options.managedCodex ? knowledgeInterpreter : undefined,
-    ...(components ? { prepareStorage: assertKnowledgeResources, canRunScheduled: () => !!bundledEcho } : {}),
-    yixiaoer: new YixiaoerFeedbackClient({ credentials: () => credentials.zhifaYixiaoer() })
+    ...(components ? { prepareStorage: feedbackStoragePreparation(path.join(components.resourceRoot,'echo','runtime',`${process.platform}-${process.arch}`),assertKnowledgeResources), canRunScheduled: () => !!bundledEcho } : {}),
+    yixiaoer: new YixiaoerFeedbackClient({ credentials: () => credentials.zhifaYixiaoer() }),
+    bitbrowser:new BitBrowserFeedbackClient({ledger:publishingWorkspace.ledger,resolveBinding:async(_projectId,accountId)=>{
+      const binding=await publishingWorkspace.feedbackBinding((await svc.getBusinessWorkspaces()).publishing.id,accountId);
+      return {...binding,connection:{...binding.connection,apiKey:binding.connection.apiKey??process.env.BITBROWSER_API_KEY}};
+    }})
   });
   api.route("/", createOperationsFeedbackRouter(operationsFeedback, authorization));
   operationsFeedback.startScheduler();
