@@ -919,3 +919,17 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .workbench-choice { border-radius: 14px; padding: 6px; background: rgba(255,255,255,.94); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--t-shadow-popup); }
 :root .workbench-choice__option { min-height: 34px; border-radius: 10px; justify-content: center; text-align: center; }
 :root .workbench-modal-backdrop, :root .workbench-choice-backdrop { background: rgba(40,44,90,.28); }
+
+/* ===== 抖音草稿常用音乐：多选条目（复选框＋名称，右侧星标设为默认），选中后「带入对话」 ===== */
+:root .mobile-douyin__song { display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; }
+:root .mobile-douyin__song-text { display: grid; min-width: 0; flex: 1; }
+:root .mobile-douyin__song-text strong { font-size: 13px; font-weight: 500; color: var(--l1); }
+:root .mobile-douyin__song-text small { font-size: 12px; color: var(--l2); }
+:root .mobile-douyin__check { flex: none; width: 16px; height: 16px; border-radius: 5px; background: var(--t-bg-raised); box-shadow: var(--sh1); position: relative; }
+:root .mobile-douyin__check.is-on { background: var(--grad); box-shadow: none; }
+:root .mobile-douyin__check.is-on::after { content: ""; position: absolute; left: 5px; top: 2px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+:root .mobile-douyin__song.is-picked { background: var(--t-bg-raised); box-shadow: var(--sh3); }
+:root .mobile-douyin__default { flex: none; border: 0; background: transparent; color: var(--l3); font-size: 14px; padding: 2px 4px; cursor: pointer; }
+:root .mobile-douyin__default.is-default { color: #FF9500; }
+:root .mobile-douyin__picked { display: flex; align-items: center; justify-content: space-between; margin: 8px 12px 0; padding: 8px 12px; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; color: var(--l2); }
+:root .mobile-douyin__picked button { height: 26px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--grad); color: #fff; font-size: 12px; cursor: pointer; }

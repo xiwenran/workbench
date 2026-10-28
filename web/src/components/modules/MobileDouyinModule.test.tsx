@@ -38,8 +38,13 @@ test('中栏只保留音乐与笔记，成品进入未发送草稿，发送默�
     assert.equal(host.querySelectorAll('.conversation__composer').length,1);assert.equal(host.querySelector('.conversation__nav'),null);
     assert.match((host.querySelector('textarea') as HTMLTextAreaElement).value,/note-one/);
     assert.equal(send.mock.callCount(),0);
-    const other=[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('另一首歌'))!;
-    await act(async()=>other.click());assert.deepEqual(select.mock.calls[0]!.arguments,[{selectedMusicId:'two'}]);
+    const songs=[...host.querySelectorAll<HTMLElement>('.mobile-douyin__song')];
+    const other=songs.find(item=>item.textContent?.includes('另一首歌'))!;
+    await act(async()=>other.click());assert.equal(select.mock.callCount(),0);assert.equal(other.getAttribute('aria-pressed'),'true');
+    await act(async()=>(host.querySelector('.mobile-douyin__picked button') as HTMLButtonElement).click());
+    assert.match((host.querySelector('textarea') as HTMLTextAreaElement).value,/另一首歌/);
+    const star=other.querySelector<HTMLButtonElement>('.mobile-douyin__default')!;
+    await act(async()=>star.click());assert.deepEqual(select.mock.calls[0]!.arguments,[{selectedMusicId:'two'}]);
     await act(async()=>(host.querySelector('.conversation__send') as HTMLButtonElement).click());
     assert.deepEqual(send.mock.calls[0]!.arguments[1]!.skillPaths,[workspace.binding]);
     const count=read.mock.callCount();await act(async()=>root.render(<MobileDouyinModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={()=>{}} active={false}/>));
