@@ -68,7 +68,7 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
     <main className="mobile-douyin__main">
       {error&&<p className="mobile-douyin__notice" role="alert">{error}<button type="button" onClick={()=>setRevision(value=>value+1)}>重试</button></p>}
       {!project&&<p className="mobile-douyin__notice">手机草稿保存位置尚未准备，请刷新工作台。</p>}
-      {project&&data&&<ConversationModule key={project.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={project.id} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={data.binding} insertTextRequest={insert} attachmentLimit={18} composerPlaceholder="拖入或粘贴素材，或描述笔记制作要求；成品会加入本次笔记…" onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory}/>}
+      {project&&data&&<ConversationModule key={project.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={project.id} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={data.binding} insertTextRequest={insert} attachmentLimit={18} composerPlaceholder="拖入或粘贴素材，或描述笔记制作要求；成品会加入本次笔记…" emptyTitle="抖音草稿" onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory}/>}
       {project&&!data&&!error&&<p className="mobile-douyin__notice">正在读取本次笔记…</p>}
     </main>
     {musicDialog&&<WorkbenchModal label="添加常用音乐" compact onClose={()=>{if(!busy)setMusicDialog(false);}}><form className="mobile-douyin__music-form" onSubmit={event=>{event.preventDefault();void addMusic();}}>
