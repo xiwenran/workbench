@@ -52,7 +52,7 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
     setRecords((current) => current.filter((entry) => !done.includes(entry.id)));
     setPicked(failed);
     setConfirmDelete(false); setDeleting(false);
-    if (failed.length) setError(`已永久删除 ${done.length} 条，${failed.length} 条删除失败，仍保留在列表中，可再试一次。`);
+    if (failed.length) setError(`已删除 ${done.length} 条（记录已备份到废纸篓），${failed.length} 条删除失败，仍保留在列表中，可再试一次。`);
   }
   const togglePicked = (id: string) => setPicked((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const pickedRecords = records.filter((record) => picked.includes(record.id));
@@ -69,9 +69,9 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
     {cursor && <button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load(cursor)}>读取更多归档会话</button>}
     </div></WorkbenchModal>}
     {confirmDelete && <WorkbenchModal compact label="确认永久删除归档会话" onClose={() => { if (!deleting) setConfirmDelete(false); }}>
-      <p>将永久删除下面 {pickedRecords.length} 条归档会话及其原生子线程。<strong>删除后不能恢复，也不会进入废纸篓。</strong>只会删除你勾选的这些记录。</p>
+      <p>将删除下面 {pickedRecords.length} 条归档会话及其原生子线程。<strong>删除前会先把每条会话的记录文件复制一份到废纸篓</strong>，需要时可手动放回；备份失败的那一条不会被删除。只会删除你勾选的这些记录。</p>
       <ul className="archived-conversations__titles">{pickedRecords.map((record) => <li key={record.id}>{sessionTitle(record, "", false)}</li>)}</ul>
-      <div className="archived-conversations__actions"><button className="ghost-button" disabled={deleting} onClick={() => setConfirmDelete(false)}>取消</button><button className="primary-button sc__danger" disabled={deleting} onClick={() => void deletePicked()}>{deleting ? "正在删除…" : `永久删除 ${pickedRecords.length} 条`}</button></div>
+      <div className="archived-conversations__actions"><button className="ghost-button" disabled={deleting} onClick={() => setConfirmDelete(false)}>取消</button><button className="primary-button sc__danger" disabled={deleting} onClick={() => void deletePicked()}>{deleting ? "正在删除…" : `删除 ${pickedRecords.length} 条`}</button></div>
     </WorkbenchModal>}
   </section>;
 }

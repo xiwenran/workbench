@@ -12,6 +12,7 @@ import { createHash, randomUUID, verify as verifySignature } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion } from "./codex-engine-version.js";
 import { readConversationUsage, type ConversationUsageSnapshot } from "./conversation-usage.js";
+import { backupThreadFileToTrash } from "./conversation-trash-backup.js";
 import { auditExecutionEvidence, revalidateExecutionEvidence, hostTaskFact, nativeExecutionFacts } from "./execution-evidence-audit.js";
 import { EchoSyncAuditService } from "./echo-sync-audit.js";
 import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
@@ -1595,6 +1596,8 @@ export class ConversationService {
         const home = await fs.realpath(this.options.managedCodexHome);
         const file = typeof current.thread.path === "string" ? await fs.realpath(current.thread.path) : "";
         if (!file.startsWith(home + path.sep)) throw new Error("只能管理工作台独立引擎中的原生记录");
+        // 永久删除前先把记录文件复制到废纸篓，需要时可手动放回；备份失败则不删除
+        if (actionId === "delete") await backupThreadFileToTrash({ home, threadId, threadPath: file });
       }
     }
     if (actionId === "fork") {
