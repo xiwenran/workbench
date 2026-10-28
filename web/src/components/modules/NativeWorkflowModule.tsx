@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { getCatalog } from "@core/skill-catalog-registry.js";
 import type { ConversationWorkflow } from "@core/conversation-workflow.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
@@ -19,8 +20,9 @@ function ReferenceImage({ url, name, onChoose, selected, caption, details }: { u
 
 export type WorkflowHistoryHandoff = { requestId: string; tool: VisualKind; cwd: string; text: string; dimensions?: Record<string, string>; aspectRatio?: string; attachments: NonNullable<ConversationTurnInput["attachments"]> };
 
-export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, workspaceDirectories, selectedProjectId, active, historyHandoff, onHistoryConsumed }: {
+export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, workspaceDirectories, selectedProjectId, active, historyHandoff, onHistoryConsumed, toolOptions, onToolChange }: {
   kind: "visual" | "text"; tool: VisualKind | TextToolKind; bootstrap: BootstrapState | null;
+  toolOptions?: { value: string; label: string }[]; onToolChange?: (value: string) => void;
   workspaceDirectories: WorkspaceDirectory[]; selectedProjectId: string; active: boolean;
   historyHandoff?: WorkflowHistoryHandoff | null; onHistoryConsumed?: () => void;
 }) {
@@ -68,7 +70,7 @@ export function NativeWorkflowModule({ kind, tool: selectedTool, bootstrap, work
           </article>;
         })}
       </div></section>
-      <section className="native-workflow__controls" aria-label="做图设置"><h3 className="native-workflow__settings-title">做图设置</h3><div className={`native-workflow__ratios native-workflow__ratios--${catalog.aspectRatios.length > 4 ? "three" : "two"}`} role="group" aria-label="画幅比例"><span>画幅</span>{catalog.aspectRatios.map((ratio) => <button key={ratio.value} type="button" aria-pressed={aspectRatio === ratio.value} onClick={() => setRatios((current) => ({ ...current, [tool]: ratio.value }))}>{ratio.label}</button>)}</div>
+      <section className="native-workflow__controls" aria-label="做图设置"><h3 className="native-workflow__settings-title">做图设置</h3>{toolOptions && onToolChange && <div className="native-workflow__purpose"><span>用途</span><WorkbenchSelect label="用途" value={selectedTool} options={toolOptions} onChange={onToolChange} /></div>}<div className={`native-workflow__ratios native-workflow__ratios--${catalog.aspectRatios.length > 4 ? "three" : "two"}`} role="group" aria-label="画幅比例"><span>画幅</span>{catalog.aspectRatios.map((ratio) => <button key={ratio.value} type="button" aria-pressed={aspectRatio === ratio.value} onClick={() => setRatios((current) => ({ ...current, [tool]: ratio.value }))}>{ratio.label}</button>)}</div>
       {densityDimension && <div className="native-workflow__ratios native-workflow__ratios--density" role="group" aria-label="内容密度"><span>内容密度</span>{densityDimension.options.map((option) => <button key={option.value} type="button" aria-pressed={dimensions.density === option.value} title={option.description} onClick={() => choose("density", option.value)}>{option.label}</button>)}</div>}</section>
     </aside>}
     <div className="native-workflow__conversation">

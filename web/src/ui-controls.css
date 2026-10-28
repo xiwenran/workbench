@@ -780,3 +780,16 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .video-sidebar :is(.video-template-list h2, .video-list-heading) { margin: 14px 6px 6px; color: var(--l3); font-size: 12px; font-weight: 600; line-height: 19px; }
 :root .video-toolbar { height: 56px; padding: 0 24px; }
 :root .video-toolbar .video-toolbar-title strong { font-size: 17px; font-weight: 600; color: var(--l1); }
+
+/* 图片创作：原型没有「做图设置」「风格参考」两个居中小标题（视觉隐藏，保留给读屏）；选项区与卡片列左右边缘对齐 */
+:root .native-workflow__settings-title, :root .native-workflow__reference-title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root .native-workflow__controls, :root .native-workflow__styles { padding-left: 0; padding-right: 0; margin-left: 0; margin-right: 0; }
+:root .native-workflow__ratios, :root .native-workflow__references { margin-left: 0; margin-right: 0; }
+/* 图片创作：图类选择改为中栏顶部的「用途」下拉（和原型一致），导航里的子项列表隐藏 */
+:root .cc-sidebar__tools { display: none; }
+:root .native-workflow__purpose { display: grid; gap: 6px; margin-bottom: 12px; }
+:root .native-workflow__purpose > span { color: var(--l2); font-size: 12px; line-height: 18px; text-align: center; }
+:root .native-workflow__purpose .workbench-select { width: 100%; min-height: 34px; justify-content: center; }
+/* 风格卡片：页数标签（原型没有，页数在「查看整套」里能看到）隐藏；选中卡片右上角对勾 */
+:root .native-workflow__page-count { display: none; }
+:root .native-workflow__references article.is-selected::before { content: "✓"; position: absolute; top: 12px; right: 14px; z-index: 2; color: var(--ac); font-size: 14px; font-weight: 600; }
