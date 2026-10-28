@@ -800,3 +800,5 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
   :root .nav-rail__groups { row-gap: 6px; gap: 2px; padding-top: 4px; }
   :root .nav-rail__footer { padding-bottom: 8px; }
 }
+/* 发布排期：页内左侧一级导航去掉灰底和阴影，和其他页的导航同一个视觉层级（未渲染核对，按源码结构改） */
+:root .zhifa-module .zf-primary-rail { background: transparent; box-shadow: none; border-radius: 0; }
