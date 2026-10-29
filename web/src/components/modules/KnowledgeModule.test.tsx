@@ -46,10 +46,8 @@ test("知识模块展示规则用途与来源，点击才读原文，未接入�
     assert.ok(host.querySelector(".studio-settings-main__header h3")); assert.ok(host.querySelector(".studio-settings-main__body"));
     assert.deepEqual(reads, []); assert.match(host.textContent!, /说明目录与记录.*来源：\/fixture/);
     assert.match(host.textContent!, /版本摘要 aaaaaaaaaaaa.*只读准备/);
-    assert.match(host.textContent!, /未执行其中的脚本/);
     assert.match(host.querySelector('[aria-label="写作规范来源"]')?.textContent!, /写作规范可用.*写作方法论.md.*SHA-256/);
     assert.match(host.textContent!, /基础只读巡检已接入/);
-    assert.match(host.textContent!, /本地正文可先判断去向.*收件箱可审阅建议并逐条确认.*网页抓取和主动发现尚未接入/);
     assert.equal((host.querySelector('[aria-label="查看原规则 巡检"]') as HTMLButtonElement).disabled, true);
     const view = () => host.querySelector('[aria-label="查看原规则 目录、模板与记录"]') as HTMLButtonElement;
     await act(async () => view().click()); assert.deepEqual(reads, ["obsidian-capture"]);

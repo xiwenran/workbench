@@ -22,7 +22,7 @@ export function KnowledgePublicationPanel({ projectId, preparedPreview, onReturn
     return () => { active.current = false; ++revision.current; flight.current = null; };
   }, [projectId, preparedPreview?.previewId]);
   return <section className="knowledge-library-panel" aria-label="已发布文章归档">
-    <h4>归档已发布文章</h4><p>选择本人已经发布的草稿，预览归档位置与个人简介中的发布记录后确认。此处记录发布结果，不向平台发送文章。</p>
+    <h4>归档已发布文章</h4>
     <button className="ghost-button" disabled={busy} onClick={() => { clear(); void run(refresh); }}>读取授权草稿与现存章节</button>
     {inspection?.unavailable.map(value => <p role="status" key={value}>{value}</p>)}
     <label className="field-label">源文章<WorkbenchSelect label="归档源文章" value={sourceId} disabled={busy} options={[{ value: "", label: "选择授权草稿" }, ...(inspection?.sources ?? []).map(source => ({ value: source.id, label: source.path }))]} onChange={value => { clear(); setSourceId(value); }} /></label>

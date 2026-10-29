@@ -28,7 +28,7 @@ export function PlatformAccountTrend({projectId,view,accountId,platform}:{projec
     </div>
     <p className="research-muted">这里按统计日期查看账号每日数据。选题、作品发布日期和标题筛选只影响作品区。</p>
     {error&&<p role="alert">{error}</p>}
-    {!result&&!busy&&!error&&<p>读取平台已有历史即可查看趋势，无需等待本地积累快照。</p>}
+    
     {result&&(values.length?<><svg viewBox="0 0 780 230" className="feedback-dashboard__plot" role="img" aria-label={`${names[metric]}平台日趋势`}>
       {[0,.5,1].map(r=><g key={r}><line x1="64" x2="724" y1={192-r*150} y2={192-r*150} className="feedback-dashboard__baseline"/><text x="56" y={196-r*150} textAnchor="end">{(low+r*span).toLocaleString('zh-CN',{maximumFractionDigits:0})}</text></g>)}
       <path d={path} fill="none" stroke="currentColor" strokeWidth="2"/>{plotted.map(p=>p&&<circle key={p.date} cx={p.x} cy={p.y} r="4" tabIndex={0} aria-label={`${p.date}：${p.value.toLocaleString('zh-CN')}`}><title>{p.date}：{p.value.toLocaleString('zh-CN')}</title></circle>)}

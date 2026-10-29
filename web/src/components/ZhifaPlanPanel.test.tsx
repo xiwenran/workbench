@@ -41,7 +41,6 @@ test("计划导入报错、分组预览、审批提醒、保存和重开，保�
   }
   try {
     await act(async () => render());
-    assert.match(document.body.textContent!, /未核对远端已有排期/);
     assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
     await importText("not-json");
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /不是有效 JSON/);

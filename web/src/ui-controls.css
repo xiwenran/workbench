@@ -953,12 +953,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .archived-conversations__actions { display: flex; justify-content: flex-end; gap: 8px; }
 :root .sc__danger.primary-button { background: #E5484D; color: #fff; box-shadow: 0 4px 12px rgba(229,72,77,.28); }
 
-/* 会话与数据 › 数据与备份：各功能入口列表 */
-:root .settings-data-entries { display: grid; gap: 8px; margin-top: 10px; }
-:root .settings-data-entry { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); }
-:root .settings-data-entry > span:first-child { display: grid; min-width: 0; }
-:root .settings-data-entry strong { font-size: 13px; font-weight: 500; color: var(--l1); }
-:root .settings-data-entry small, :root .settings-data-entry__note { font-size: 12px; color: var(--l2); }
 
 /* ===== 知识库：AI 输入框悬浮在阅读区底部，随输入向上长，不再占 40% 高度挤压阅读区；无底色（第五轮 11、第六轮 10） ===== */
 :root .knowledge-reader__chat-dock { position: absolute; left: 24px; right: 24px; bottom: 20px; flex: none; height: auto; max-height: 60%; width: auto; padding: 0; background: transparent; pointer-events: none; z-index: 5; }
@@ -1171,3 +1165,37 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 :root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions button { height: 38px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); }
 :root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions .publishing-workspace__primary { background: var(--t-accent); color: #fff; }
+
+/* 设置卡片的行式布局（原型 R()）：左标签、右控件；卡片底部按钮等分铺满；默认配乐的选择放进弹窗 */
+:root .zhifa-settings .zf-row, :root .zf-music-modal .zf-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 10px 0; margin: 0; }
+:root .zf-row__label { font-size: 13px; font-weight: 500; color: var(--l1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root .zf-row__control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+:root .zf-row__control input:not([type="checkbox"]) { width: 132px; height: 34px; padding: 0 10px; border: 0; border-radius: 10px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 13px; text-align: center; color: var(--l1); }
+:root .zf-row__control input[type="date"] { width: 160px; }
+:root .zf-row__control .workbench-select { min-width: 132px; }
+:root .zf-row__dash { color: var(--l3); }
+:root .zf-row__value { font-size: 13px; color: var(--l2); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root .zf-row__control button { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; color: var(--l1); }
+:root .zf-row__control button.zf-row__remove { width: 30px; padding: 0; color: var(--l3); background: transparent; box-shadow: none; font-size: 16px; }
+:root .zf-row--switch { cursor: pointer; }
+:root .zhifa-settings .zf-foot, :root .zf-music-modal .zf-foot { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; margin-top: 6px; }
+:root .zf-foot button { height: 36px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); }
+:root .zf-foot button.zf-primary { background: var(--c-accent); color: #fff; }
+:root .zf-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+:root .zf-empty { margin: 0; font-size: 12px; color: var(--l3); text-align: center; }
+:root .zf-music-modal { display: grid; gap: 12px; }
+:root .zf-seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
+:root .zf-seg button { height: 30px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 13px; color: var(--l2); }
+:root .zf-seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .zf-music-search { display: flex; gap: 8px; }
+:root .zf-music-search input { flex: 1; height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 13px; text-align: center; }
+:root .zf-music-search button { flex: 1; height: 36px; border: 0; border-radius: 10px; color: #fff; }
+:root .zf-music-search input + button { flex: none; width: 96px; }
+:root .zf-music-list { display: grid; max-height: 280px; overflow-y: auto; }
+:root .zf-more { height: 32px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
+:root .zhifa-settings { display: grid; gap: 16px; }
+:root .zhifa-settings .zf-row__control input[type="time"] { width: 132px; }
+/* 图片创作·画幅：按原型一行分段，只显示比例数字（完整名称在悬停提示里） */
+:root .native-workflow__ratios:not(.native-workflow__ratios--density) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+:root .native-workflow__ratios:not(.native-workflow__ratios--density) > span { grid-row: 1; grid-column: 1 / -1; }
+:root .native-workflow__ratios:not(.native-workflow__ratios--density) > button { grid-row: 2; }

@@ -27,7 +27,7 @@ export function EchoRulePanel() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
-  return <section className="settings-service-card" aria-label="任务规则状态"><h4>任务规则</h4><p>创作约定与操作检查由工作台加载。规则更新只用于之后新建的会话。</p>{loading ? <p role="status">正在检查…</p> : <>
+  return <section className="settings-service-card" aria-label="任务规则状态"><h4>任务规则</h4>{loading ? <p role="status">正在检查…</p> : <>
     {sourceLabel && <p>更新来源：{sourceLabel}。</p>}
     {message && <p role="alert">{message}</p>}
     {sourceCheckError && <p role="alert">暂无法检查 Echo 规则更新，已保存版本仍可供新会话使用。</p>}

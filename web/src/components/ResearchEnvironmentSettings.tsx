@@ -45,7 +45,7 @@ export function ResearchEnvironmentSettings() {
       <SettingsRow label="安装许可"><label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}><input style={{ width: 16, flex: '0 0 16px', marginTop: 4 }} type="checkbox" checked={terms} disabled={disabled} onChange={e => setTerms(e.target.checked)} /><span>我已阅读并同意 <a href={setup?.termsUrl ?? 'https://developer.android.com/studio/terms'} target="_blank" rel="noreferrer">Android SDK 许可</a>，允许下载组件并在本机安装。</span></label></SettingsRow>
       <div className="sc-inline"><button className="primary-button" disabled={disabled || !setup?.supported || !terms} onClick={() => void run(async () => { await socialResearchApi.installEnvironment(); setNotice('安装已开始'); })}>{installing ? '正在准备…' : '安装／重试采集环境'}</button></div>
       {setup?.platform === 'win32' && <p className="sc__hint">{setup.windowsNotice}</p>}
-      <p className="sc__hint">组件来源：Google Android、Adoptium Java、Astral Python 和 PyPI。下载后校验来源清单；不修改系统默认 Java、Python 或虚拟化设置。</p>
+      
     </SettingsCard>
     <SettingsCard title="官方 App 与设备" description="从平台官方渠道取得安卓 APK。每个平台使用独立虚拟手机，首次进入时可查看并处理正常引导。">
       <SettingsRow label="平台"><WorkbenchSelect label="设备平台" value={platform} onChange={v => { setPlatform(v as 'xhs' | 'douyin'); setDevice('尚未检查'); }} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} /></SettingsRow>
@@ -60,7 +60,7 @@ export function ResearchEnvironmentSettings() {
           await socialResearchApi.installApp(platform, files[0]!); setNotice(`${platform === 'xhs' ? '小红书' : '抖音'}已安装`);
         })}>选择 APK 安装</button>
       </div>
-      <p className="sc__hint">虚拟化检测未通过时，安装会报告具体问题。App 版本变化或游客提示仍可能需要人工处理。</p>
+      
     </SettingsCard>
   </div>;
 }

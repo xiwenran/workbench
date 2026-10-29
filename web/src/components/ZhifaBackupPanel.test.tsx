@@ -17,7 +17,7 @@ test("迁移入口先预览、明确关闭其他实例后恢复，成功才刷�
   const root = createRoot(document.getElementById("root")!);
   try {
     await act(async () => root.render(<ZhifaBackupPanel projectId="p" onRestored={async () => { refreshed++; }} />));
-    const input = document.querySelector('[aria-label="导入知发迁移备份"]')!;
+    const input = document.querySelector('[aria-label="导入发布排期备份"]')!;
     Object.defineProperty(input, "files", { configurable: true, value: [{ size: 20, text: async () => '{"fixture":true}' }] });
     await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
     const button = [...document.querySelectorAll("button")].find(element => element.textContent === "确认恢复知发迁移备份") as HTMLButtonElement;

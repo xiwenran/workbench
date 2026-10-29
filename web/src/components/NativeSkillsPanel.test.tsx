@@ -66,7 +66,6 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.match(host.textContent!, /技能端归属核对/);
     assert.match(host.textContent!, /声明未支持当前端/);
     assert.match(host.textContent!, /端归属声明：claude/);
-    assert.match(host.textContent!, /实际启停见技能状态/);
     const candidate = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "填写登记候选")!;
     await act(async () => candidate.click());
     assert.equal((host.querySelector('[aria-label="登记技能路径"]') as HTMLInputElement).value, "/skills/user/SKILL.md");

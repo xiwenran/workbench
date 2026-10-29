@@ -123,7 +123,7 @@ export function ImportModule(props: ImportModuleProps) {
           <div className="cc-stage__section-head">
             <div>
               <h3>内容导入</h3>
-              <p>先把内容放进项目，再去做图 / 文字工具处理</p>
+              
             </div>
           </div>
 

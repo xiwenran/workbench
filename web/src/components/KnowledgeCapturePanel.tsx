@@ -27,7 +27,7 @@ export function KnowledgeCapturePanel({ directories, onPreparation, initialText 
     finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
   return <section className="settings-service-card" aria-label="记录信息准备">
-    <p>先在只读会话中整理信息，审阅完成稿后选择项目保存，再确认知识库去向。</p>
+    
     <WorkbenchSelect label="准备工作目录" value={cwd} options={directories.map(value => ({ value, label: value }))} disabled={busy} onChange={setCwd} />
     {!directories.length && <p role="alert">请先登记工作目录或选择可用项目。</p>}
     <label className="field-label">信息正文<textarea aria-label="信息正文" rows={6} value={text} disabled={busy} onChange={event => setText(event.target.value)} /></label>

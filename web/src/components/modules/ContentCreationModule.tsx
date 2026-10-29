@@ -451,7 +451,7 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           <div className="cc-stage__section-head">
             <div>
               <h3>个性设置</h3>
-              <p>细调画面内容，让结果更贴近这次要做的图。</p>
+              
             </div>
           </div>
 

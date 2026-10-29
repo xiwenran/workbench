@@ -108,7 +108,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
   const nativeSection = <section className="settings-service-card" aria-label="当前项目技能">
       <div className="native-skills-panel__heading"><h4>当前项目技能</h4><button className="ghost-button" disabled={!cwd || loading || !!toggleBusy} onClick={() => setReload((value) => value + 1)}>刷新技能</button></div>
       <label className="field-label">项目<WorkbenchSelect label="技能工作目录" disabled={!!toggleBusy} value={cwd} onChange={(value) => { setCwd(value); setResult(null); setToggleError(""); }} options={[...(!cwd ? [{ value: "", label: "请先添加或选择项目" }] : []), ...directories.map(entry => ({ value: entry.cwd, label: `${entry.name}${entry.unavailable ? " · 目录不可用" : ""}`, disabled: entry.unavailable }))]} /></label>
-      <p className="muted">查看当前项目可使用的技能，按需启用或停用。</p>
+      
       <label className="field-label">搜索技能<input type="search" aria-label="按名称或路径搜索技能" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="输入名称或路径" /></label>
       {result && <p className="muted">共 {result.skills.length} 个技能，显示 {filteredSkills.length} 组。</p>}
       {loading && <p role="status">正在读取技能…</p>}
@@ -119,7 +119,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
       {result?.ownershipAudit && <details aria-label="技能端归属核对"><summary>技能端归属核对 · {result.ownershipAudit.state === "checked" ? "已读取声明" : "需要检查来源"}</summary>
         <p>{result.ownershipAudit.reason}</p><p className="muted">来源文件：{result.ownershipAudit.sourceFile}</p>
         {result.ownershipAudit.sha256 && <p className="native-skills-panel__path">SHA-256：{result.ownershipAudit.sha256} · 读取身份：{result.ownershipAudit.fileIdentity}</p>}
-        <p className="muted">来源声明仅供审阅；实际启停见技能状态，工具能否执行见使用条件。</p>
+        
         {result.ownershipAudit.candidates.filter(entry => entry.state !== "supported").map(entry => <article key={entry.name}><strong>{entry.name}</strong><p>{entry.reason}</p><p>声明支持：{entry.declaredEnds?.join("、") || (entry.declaredEnds ? "未挂载任何端" : "未登记")}</p>
           {entry.sources.map(source => <p key={source.path} className="native-skills-panel__path">{source.path} · {source.enabled === true ? "已启用" : source.enabled === false ? "已停用" : "启用状态未知"}</p>)}
           {entry.sources.length === 1 && <button className="ghost-button" disabled={loading || !!readError || !!toggleBusy || registrationBusy} onClick={() => setDraft({ name: entry.name, path: entry.sources[0].path, source: "当前项目技能清单", version: "" })}>填写登记候选</button>}
@@ -147,7 +147,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
     {nativeSection}
     <section className="settings-service-card" aria-label="用户登记技能">
       <div className="native-skills-panel__heading"><h4>用户登记</h4><button className="ghost-button" disabled={registrationBusy} onClick={() => setRegistrationReload((value) => value + 1)}>刷新登记</button></div>
-      <p className="muted">登记已有技能文件，方便查找。登记后仍需在当前项目中找到并启用，才能使用。</p>
+      
       <form className="native-skills-panel__form" onSubmit={(event) => { event.preventDefault(); void register(); }}>
         <label className="field-label">名称<input aria-label="登记技能名称" value={draft.name} required onChange={(event) => setDraft((value) => ({ ...value, name: event.target.value }))} /></label>
         <label className="field-label">SKILL.md 完整本地路径<input aria-label="登记技能路径" value={draft.path} required placeholder="/项目/.agents/skills/技能名/SKILL.md" onChange={(event) => setDraft((value) => ({ ...value, path: event.target.value }))} /></label>

@@ -52,7 +52,7 @@ export function GitHubRepositoryPanel() {
   const selectedRepository = repositories.find((entry) => String(entry.id) === repositoryId);
   const selectedProject = data?.localProjects.find((entry) => entry.id === localProjectId);
   return <section className="github-repository-panel studio-settings-ai-block settings-service-card" aria-label="GitHub 仓库设置">
-    <div className="studio-settings-ai-block__head"><h4>GitHub</h4><p className="muted">关联本地项目，审阅文件后备份或恢复独立快照。</p></div>
+    <div className="studio-settings-ai-block__head"><h4>GitHub</h4></div>
     <p role="status">{status ? status.available ? page > 0 ? "已连接，可选择仓库。" : "准备就绪，点击「查看仓库」继续。" : "GitHub 连接尚未准备，请先完成电脑上的连接准备。" : busy ? "正在读取连接状态…" : "连接状态暂不可用。"}</p>
     <div className="github-repository-panel__actions">
       <ConnectionGuide service="GitHub" available={Boolean(status?.available)} onCheck={() => run(() => loadRepositories(1))} />

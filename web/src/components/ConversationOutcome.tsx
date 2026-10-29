@@ -27,7 +27,7 @@ export function ConversationOutcomePanel({ prepare, save, onCapture, onSaved, ca
     const link = document.createElement("a"); link.href = url; link.download = `${preview.outcome.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-")}-成果记录.md`; link.click(); URL.revokeObjectURL(url);
   }
   return <details className="conversation__collaboration-outcome"><summary>记录本次成果</summary>
-    <p>依据已核对的任务与文件生成记录，保存到当前项目。交付、上传和公开发布另行登记。</p>
+    
     {([['summary', '成果说明（可选）'], ['solved', '解决的问题（可选）'], ['lessons', '可复用经验（可选）'], ['limitations', '待验证与下一步（可选）']] as const).map(([key, label]) => <label key={key}>{label}<textarea aria-label={label} value={notes[key]} disabled={busy || Boolean(saved)} onChange={event => change(key, event.target.value)} /></label>)}
     {!saved && <button disabled={busy} onClick={() => void run(async () => { const value = await prepare(operation.current, notes); if (mounted.current) setPreview(value); })}>{busy ? "正在处理…" : "生成成果记录预览"}</button>}
     {preview && <>
@@ -58,7 +58,7 @@ export function ConversationOutcomeHistory({ load, revision, onCapture }: { load
   }
   return <details><summary>成果记录与汇总</summary>
     {records.filter(record => record.status === "saved").slice(-20).reverse().map(record => <details key={record.id}><summary>{record.title} · 第 {record.generation} 轮</summary><pre style={{ maxHeight: 360, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{record.markdown}</pre>{onCapture && <button onClick={() => onCapture(record)}>准备写入知识库</button>}</details>)}
-    <p>按成果核对日期汇总已保存记录，同一执行轮次只计一次。</p>
+    
     <label>开始日期<input aria-label="成果汇总开始日期" type="date" value={from} onChange={event => { setFrom(event.target.value); setText(""); }} /></label>
     <label>截止日期<input aria-label="成果汇总截止日期" type="date" value={until} onChange={event => { setUntil(event.target.value); setText(""); }} /></label>
     <button onClick={() => generate("report")}>生成成果汇总</button><button onClick={() => generate("social")}>整理自媒体素材</button>

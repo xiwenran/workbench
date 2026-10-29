@@ -63,7 +63,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     </SettingsActions>
     {waiting && !loginId.current && <p className="sc__hint">这次登录由此前窗口发起，无法在此取消。请完成浏览器登录，或等待请求结束后刷新。</p>}
     {error && <p className="sc__alert" role="alert">{error}</p>}
-    <SettingsFold summary="使用 OpenAI API 账户"><p className="sc__hint">此方式按 OpenAI API 用量计费，与 ChatGPT 套餐额度分开。登录信息仅保存在工作台中。</p>
+    <SettingsFold summary="使用 OpenAI API 账户">
       <input type="password" autoComplete="off" aria-label="OpenAI API key" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
       <SettingsActions><button className="ghost-button" disabled={!apiKey.trim() || Boolean(pending)} onClick={() => void act("API 登录", async () => { try { await codexAccountApi.loginApiKey(apiKey); } finally { setApiKey(""); } })}>连接 API 账户</button></SettingsActions>
     </SettingsFold>
@@ -75,14 +75,14 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       <SettingsActions><button className="ghost-button" disabled={Boolean(pending) || !validPreference(status, { model, effort })} onClick={() => void act("保存模型", () => codexAccountApi.preferences({ model, effort }))}>保存模型选择</button></SettingsActions>
       <hr className="sc__divider" />
       <h5 className="sc__subtitle">账号额度</h5>
-      {status.account?.type === "apiKey" ? <p className="sc__hint">API 用量与费用请查看 OpenAI 账户账单。</p> : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="sc-quota">
+      {status.account?.type === "apiKey" ? null : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="sc-quota">
         <strong>{bucket.limitName ?? "账号额度"}</strong>
         {([bucket.primary, bucket.secondary] as const).map((window, index) => <p key={index}>{window?.usedPercent != null && <span className="sc-quota__bar" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, 100 - window.usedPercent))}%` }} /></span>}{window
           ? `${rateLimitPeriodLabel(window)}${rateLimitPeriodLabel(window) === "额度窗口" ? "" : "额度"} · 剩余 ${remainingPercent(window)} · ${window.resetsAt === null ? resetTime(window) : `${resetTime(window)} 重置`}`
           : `${index === 0 ? "主要" : "次要"}额度暂不可用`}</p>)}
       </article>) : <p className="sc__hint">当前额度暂不可用。</p>}
     </>}
-    <p className="sc__hint">生成图片：使用 GPT 内置出图，沿用 ChatGPT 账号，无需单独配置出图服务。</p>
+    
     {connected && status?.imageGeneration === "failed" && <p className="sc__alert" role="alert">最近一次图片生成未成功，请在生成任务中查看原因并重试。</p>}
   </SettingsCard>}</>;
 }

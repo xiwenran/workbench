@@ -21,7 +21,7 @@ export function ProjectBackupPanel({ data }: { data: GitHubMappings }) {
   const selected=snapshots.find(s=>s.id===selection);
   return <section aria-label="项目备份与恢复" className="github-repository-panel__list">
     <h4>项目备份与恢复</h4>
-    <p className="muted">每次建立独立文件快照，保留仓库历史。工作台安全预算为每次 5000 个文件、512 MB，每文件 50 MB；这是本应用预算。知识库不自动备份。</p>
+    
     <WorkbenchSelect label="备份项目" value={projectId} disabled={active} onChange={value=>{setProjectId(value);setPreview(null);setApproved(false);setSnapshots([]);setSelection("");}} options={[{value:"",label:"选择已关联项目"},...data.mappings.map(m=>({value:m.localProjectId,label:`${data.localProjects.find(p=>p.id===m.localProjectId)?.name??"已登记项目"} → ${m.fullName}`}))]} />
     <div className="github-repository-panel__actions">
       <button className="ghost-button" disabled={active||!projectId} onClick={()=>void run(async()=>{setPreview(null);setApproved(false);setPreview(await projectBackupApi.preview(projectId));})}>预览备份文件</button>
@@ -40,7 +40,7 @@ export function ProjectBackupPanel({ data }: { data: GitHubMappings }) {
       <label><input type="checkbox" checked={approved} disabled={active||preview.blocked.length>0} onChange={event=>setApproved(event.target.checked)} />本人已审阅上述完整文件集，同意上传至 {preview.repository}（{preview.visibility === "public" ? "公开" : preview.visibility === "internal" ? "组织内部" : "私有"}仓库）</label>
       <button className="primary-button" disabled={active||!approved||preview.blocked.length>0||!preview.files.length} onClick={()=>void run(async()=>{await projectBackupApi.confirm(preview);setPreview(null);setApproved(false);setReceipts(await projectBackupApi.receipts());})}>确认上传至{preview.visibility === "public" ? "公开" : preview.visibility === "internal" ? "组织内部" : "私有"}仓库 {preview.repository}</button>
     </article>}
-    {snapshots.length>0&&<article className="github-repository-panel__card"><WorkbenchSelect label="恢复快照" value={selection} disabled={active} onChange={setSelection} options={[{value:"",label:"选择快照"},...snapshots.map(s=>({value:s.id,label:`快照 ${s.id.slice(0,8)}`}))]} /><p className="muted">恢复到当前项目保存位置内的新文件夹，核验后登记为新项目。不会运行代码或安装依赖。</p><button className="primary-button" disabled={active||!selected} onClick={()=>void run(async()=>{if(selected)await projectBackupApi.restore(projectId,selected);setReceipts(await projectBackupApi.receipts());})}>确认恢复为新项目</button></article>}
+    {snapshots.length>0&&<article className="github-repository-panel__card"><WorkbenchSelect label="恢复快照" value={selection} disabled={active} onChange={setSelection} options={[{value:"",label:"选择快照"},...snapshots.map(s=>({value:s.id,label:`快照 ${s.id.slice(0,8)}`}))]} /><button className="primary-button" disabled={active||!selected} onClick={()=>void run(async()=>{if(selected)await projectBackupApi.restore(projectId,selected);setReceipts(await projectBackupApi.receipts());})}>确认恢复为新项目</button></article>}
     {receipts.map(r=><article key={r.id} className="github-repository-panel__card"><strong>{r.repository}</strong><p role="status">{r.message}</p>{r.restoredPath&&<p>{r.restoredPath}</p>}{r.state==="unknown"&&<button disabled={busy} className="ghost-button" onClick={()=>void run(async()=>{await projectBackupApi.reconcile(r.id);setReceipts(await projectBackupApi.receipts());})}>只读核对远端结果</button>}{(r.state==="uploading"||r.state==="restoring")&&<p className="muted">作业正在后台执行；离开设置不会重新上传。</p>}</article>)}
   </section>;
 }

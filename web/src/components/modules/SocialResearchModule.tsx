@@ -14,7 +14,7 @@ const statusLabels: Record<ResearchJob['status'], string> = {
 };
 function time(value: string) { return new Date(value).toLocaleString('zh-CN', { hour12: false }); }
 function ResearchResult({ job }: { job: ResearchJob | null }) {
-  if (!job) return <div className="research-empty"><h3>采集结果会显示在这里</h3><p>保存原文、评论样本、来源与采集时间，方便后续比较。</p></div>;
+  if (!job) return <div className="research-empty"><h3>采集结果会显示在这里</h3></div>;
   return <section className="research-result" aria-label="采集结果">
     <div className="research-result__meta"><span className={`research-status research-status--${job.status}`}>{statusLabels[job.status] || '状态待确认'}</span><time>{time(job.createdAt)}</time></div>
     <p role={job.status === 'running' ? 'status' : undefined}>{job.message}</p>

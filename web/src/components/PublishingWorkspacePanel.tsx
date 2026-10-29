@@ -165,7 +165,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
       {!view ? <p>正在读取当前项目发布记录。</p> : <>
         {accountSettings && <div className="settings-page-stack publishing-workspace__settings zhifa-settings">
           <section className="settings-card zf-settings-card"><div className="publishing-workspace__card-head"><h3>发布账号</h3><div className="publishing-workspace__actions">{button('刷新', () => { void refresh(); void refreshProposals(); })}<button type="button" className="publishing-workspace__primary" disabled={busy} onClick={() => setRegistering(true)}>登记账号</button></div></div>
-          <p>账号登记与登录核对在这里完成，可登记多个账号。批量上传与排期请在 AI 对话中用技能完成。</p>
+          
           {proposalError && <p role="alert">{proposalError}</p>}
           {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => { loadProposal(item); setRegistering(true); }}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
           {!view.bindings.length && <p>尚未登记发布账号。</p>}
@@ -182,7 +182,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           </article>; })}
           <div className="publishing-workspace__actions">{button('恢复项目占用', () => setConfirmation({ title: '恢复项目占用', text: '仅在确认原执行进程已结束后操作。恢复不会重新发布任务。', path: '/recover', body: {} }))}</div>
           </section>
-          <section className="settings-card zf-settings-card"><h3>比特浏览器连接</h3><p>连接仅本次工作台运行有效，重启后需要重新填写。接口密钥只发送到本机服务，保存后不回显；留空保存将清除当前密钥。</p>
+          <section className="settings-card zf-settings-card"><h3>比特浏览器连接</h3>
           <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => {
             if (await mutate('/connection', { revision: view.revision, address: connection.address, apiKey: connection.apiKey || null })) {
               if (active.current) setConnection(previous => ({ ...previous, apiKey: '' }));
@@ -203,10 +203,10 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
         </div>}
         {!accountSettings && section === 'create' && <section className="publishing-workspace__body publishing-workspace__arrange"><h3>AI安排</h3>
           {view.bindings.length === 0 && <p>尚未登记发布账号，请先到「设置 → 发布账号」完成登记与登录核对。</p>}
-          {conversation ? <PublishingConversation {...conversation} purpose="task" onTurnCompleted={turnCompleted} /> : <p>请进入工作台的 AI 对话描述发布内容、账号和时间；AI 草稿载入后仍需逐项核对。</p>}
+          {conversation ? <PublishingConversation {...conversation} purpose="task" onTurnCompleted={turnCompleted} /> : null}
           {proposalError && <p role="alert">{proposalError}</p>}
           {proposals.filter(item => item.kind === 'task' && !item.applied && !item.dismissed).map(item => <article className="publishing-workspace__proposal" key={item.id}><strong>{typeof item.value.title === 'string' ? item.value.title : '待核对发布草稿'}</strong><button type="button" onClick={() => loadProposal(item)}>载入AI草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
-          <details open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}><summary>手工核对与高级编辑</summary><p>图片须已保存在当前项目内。创建任务只保存本地记录，上传和公开发布分别确认。</p>
+          <details open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}><summary>手工核对与高级编辑</summary>
           <div className="publishing-workspace__actions"><button type="button" disabled={draftLoading} onClick={() => { void loadDrafts(); }}>{draftLoading ? '正在读取草稿' : '读取已保存知发草稿'}</button><WorkbenchSelect label="已保存知发草稿" value={localDraftId} disabled={draftLoading} options={[{ value: '', label: '选择草稿填入表单' }, ...localDrafts.map(item => ({ value: item.id, label: item.title || '未命名草稿' }))]} onChange={id => { void selectDraft(id); }} /></div>
           <form className="publishing-workspace__form" onSubmit={createTask}>
             <label>发布账号<WorkbenchSelect label="发布账号" value={draft.bindingId} options={accountOptions} onChange={bindingId => setDraft({ ...draft, bindingId })} /></label>
@@ -251,7 +251,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
 function ManualPublicationForm({ busy, onConfirm }: { busy: boolean; onConfirm: (reference: string) => void }) {
   const [reference, setReference] = useState(''), [confirmed, setConfirmed] = useState(false);
   return <form className="publishing-workspace__form" aria-label="登记人工提交" onSubmit={event => { event.preventDefault(); if (!busy && confirmed && reference.trim()) onConfirm(reference.trim()); }}>
-    <h4>已在平台手动提交</h4><p>本人在平台完成提交后，可登记作品编号或完整链接。登记不等于自动核验成功，也不会再次发布。</p>
+    <h4>已在平台手动提交</h4>
     <label>作品编号或完整链接<input required value={reference} disabled={busy} onInput={event => setReference(event.currentTarget.value)} /></label>
     <label className="publishing-workspace__check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />已在平台核对账号、正文、图片和公开范围，且本人手动提交</label>
     <button type="submit" disabled={busy || !confirmed || !reference.trim()}>核对并登记人工提交</button>

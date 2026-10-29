@@ -91,7 +91,7 @@ export function AiImageModule(props: AiImageModuleProps) {
           <div className="cc-stage__section-head">
             <div>
               <h3>图片描述</h3>
-              <p>描述你想直接生成的画面，不会读取项目里的文章内容。</p>
+              
             </div>
           </div>
           <label className="cc-params__field-label">

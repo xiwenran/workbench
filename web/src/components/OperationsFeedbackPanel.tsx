@@ -243,7 +243,7 @@ function ProjectFeedbackPanel({ projectId }: { projectId: string }) {
     });
   }
   return <section className="ops-feedback" aria-label="我的发布数据">
-    <div className="ops-feedback__toolbar"><p>保存本人已发布作品的反馈，累计数据按最新记录展示。</p><button className="ghost-button" disabled={busy||loading||refreshing} onClick={refreshData}>刷新</button></div>
+    <div className="ops-feedback__toolbar"><button className="ghost-button" disabled={busy||loading||refreshing} onClick={refreshData}>刷新</button></div>
     {error && <p role="alert" className="research-error">{error}</p>}{notice && <p role="status" className="research-notice">{notice}</p>}
     {loading && <p role="status">正在读取运营数据…</p>}
     {refreshing && data && <p role="status">先显示上次本地数据，正在后台更新本地记录；不会自动连接平台取数。</p>}

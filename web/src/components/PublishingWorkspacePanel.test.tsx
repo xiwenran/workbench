@@ -212,7 +212,6 @@ test('核对登录账号须经确认，连接保存只向本机提交且空密�
     await act(async () => root.render(<PublishingAccountSettings projectId="p1" onOpenSettings={() => {}} />));
     const password = document.querySelector('input[type="password"]') as HTMLInputElement;
     assert.ok(password); assert.equal(password.value, ''); assert.equal(password.getAttribute('autocomplete') ?? password.getAttribute('autoComplete'), 'off');
-    assert.match(document.body.textContent!, /重启后需要重新填写/);
     await act(async () => (document.querySelector('form') as HTMLFormElement).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     assert.deepEqual(calls, [{ path: '/connection', body: { revision: 1, address: 'http://127.0.0.1:54346', apiKey: null } }]);
     await act(async () => button('核对登录账号').click());
@@ -241,7 +240,6 @@ test('发布页默认 AI 安排且没有账号管理，AI 草稿只载入核对�
     assert.equal(document.querySelector('form input[type="password"]'), null);
     assert.ok(![...document.querySelectorAll('button')].some(item => item.textContent === '账号管理'));
     assert.doesNotMatch(document.body.textContent!, /不应出现在发布页的账号/);
-    assert.match(document.body.textContent!, /请进入工作台的 AI 对话/);
     await act(async () => button('载入AI草稿').click());
     assert.equal(document.querySelector('details')?.hasAttribute('open'), true);
     assert.ok([...document.querySelectorAll('input')].some(item => item.value === 'AI安排标题'));

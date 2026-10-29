@@ -27,17 +27,17 @@ export function ZhifaImportPreferences({ projectId }: { projectId: string | null
   }
   const { windows, intervalMin, startDate } = state;
   return <section className="settings-card zf-settings-card"><h3>批量导入排期</h3>
-    <p className="zf-intro">用于导入页的批量排期。已有发布任务保持原定时间。</p>
-    {!projectId && <p>请先选择项目。</p>}
-    {error && <p role="alert">{error}</p>}
-    <fieldset disabled={!projectId || !ready || busy}>
-      <label className="zf-field">起始日期<input type="date" value={startDate} onChange={event => update({ startDate: event.target.value })} /></label>
-      <WorkbenchSelect label="发布间隔" value={String(intervalMin)} options={[5, 10, 15, 20, 30, 45, 60, 90, 120].map(value => ({ value: String(value), label: `${value} 分钟` }))} onChange={value => update({ intervalMin: Number(value) })} />
-      <h4>时间窗口</h4>{windows.map((period, index) => <div className="zf-time-window" key={index}>
-        <input type="time" aria-label={`导入窗口${index + 1}开始`} value={period.start} onChange={event => update({ windows: windows.map((value, i) => i === index ? { ...value, start: event.target.value } : value) })} /><span>—</span>
+    {!projectId && <p className="zf-empty">先在项目管理中选择项目</p>}
+    {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}
+    <fieldset className="zf-fieldset" disabled={!projectId || !ready || busy}>
+      <div className="zf-row"><span className="zf-row__label">起始日期</span><div className="zf-row__control"><input type="date" aria-label="起始日期" value={startDate} onChange={event => update({ startDate: event.target.value })} /></div></div>
+      <div className="zf-row"><span className="zf-row__label">发布间隔</span><div className="zf-row__control"><WorkbenchSelect label="发布间隔" value={String(intervalMin)} options={[5, 10, 15, 20, 30, 45, 60, 90, 120].map(value => ({ value: String(value), label: `每 ${value} 分钟` }))} onChange={value => update({ intervalMin: Number(value) })} /></div></div>
+      {windows.map((period, index) => <div className="zf-row" key={index}><span className="zf-row__label">时段 {index + 1}</span><div className="zf-row__control">
+        <input type="time" aria-label={`导入窗口${index + 1}开始`} value={period.start} onChange={event => update({ windows: windows.map((value, i) => i === index ? { ...value, start: event.target.value } : value) })} /><span className="zf-row__dash">–</span>
         <input type="time" aria-label={`导入窗口${index + 1}结束`} value={period.end} onChange={event => update({ windows: windows.map((value, i) => i === index ? { ...value, end: event.target.value } : value) })} />
-        <button type="button" disabled={windows.length <= 1} aria-label={`移除导入窗口${index + 1}`} onClick={() => update({ windows: windows.filter((_, i) => i !== index) })}>移除</button>
-      </div>)}<button type="button" disabled={windows.length >= 24} onClick={() => update({ windows: [...windows, { start: '09:00', end: '10:00' }] })}>添加时间段</button>
-    <button type="button" disabled={busy} onClick={() => void save()}>保存导入排期</button></fieldset><p role="status">{notice}</p>
+        <button type="button" className="zf-row__remove" disabled={windows.length <= 1} aria-label={`移除导入窗口${index + 1}`} onClick={() => update({ windows: windows.filter((_, i) => i !== index) })}>×</button>
+      </div></div>)}
+      <div className="zf-foot"><button type="button" disabled={windows.length >= 24} onClick={() => update({ windows: [...windows, { start: '09:00', end: '10:00' }] })}>添加时间段</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save()}>保存更改</button></div>
+    </fieldset>{notice && <p className="zf-feedback" role="status">{notice}</p>}
   </section>;
 }

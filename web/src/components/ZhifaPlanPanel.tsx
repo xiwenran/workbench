@@ -41,9 +41,9 @@ export function ZhifaPlanPanel({ projectId, drafts: initialDrafts, initialDraftI
   }
   return <div className="zhifa-draft-panel zhifa-plan-panel">
     <button type="button" disabled={busy} onClick={onBack}>返回草稿</button>
-    <p>本地排期预览，未核对远端已有排期。时间均为北京时间（UTC+8）。</p>
-    <p>账号名称与店铺分组仅用于本地计划，不表示账号已连接。文案和图片沿用已保存草稿；校验只覆盖本计划，其他本地计划未合并检查。</p>
-    <p>同一来源作品的草稿按同一主题检查；不同作品中的相似主题仍需人工核对。</p>
+    
+    
+    
     {error && <p role="alert">{error}</p>}
     {plans.length > 0 && <WorkbenchSelect label="已保存计划" value={savedId} displayLabel={savedId ? "已保存的本地计划" : "重新打开计划"} disabled={busy} options={plans.map((plan) => ({ value: plan.id, label: `${plan.entries.length} 条 · ${new Date(plan.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}` }))} onChange={(id) => void act(async () => { const plan = await workbenchApi.readLocalPlan(projectId, id); setEntries(plan.entries); setPreview(plan); setSavedId(plan.id); })} />}
     <WorkbenchSelect label="计划草稿" value={draftId} disabled={busy} options={drafts.map((draft) => ({ value: draft.id, label: draft.title || "未填写标题" }))} onChange={setDraftId} />

@@ -31,7 +31,7 @@ export function WorkBuddyPanel(){
    <button className="ghost-button" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyTest)}>测试模型连接</button>
    <button className="ghost-button sc__danger" disabled={disabled||waiting||!status?.configured} onClick={()=>void act(aiProviderApi.workbuddyDisconnect)}>断开 WorkBuddy</button>
   </SettingsActions>
-  <p className="sc__hint">刷新列表不生成回复。列表展示账号返回的聊天模型与消耗倍率，可能与官方客户端的精选列表不同。测试连接会生成简短回复，可能消耗额度，是否可调用以实际请求为准。</p>
+  
   <hr className="sc__divider" />
   <SettingsRow label="默认模型"><WorkbenchSelect label="WorkBuddy 默认模型" value={model} disabled={disabled||waiting||!status?.models.length} options={status?.models.map(m=>({value:m.model,label:m.displayName}))??[]} onChange={setModel}/></SettingsRow>
   <SettingsActions><button className="ghost-button" disabled={disabled||waiting||!model||!status?.configured} onClick={()=>void act(()=>aiProviderApi.preference('workbuddy',model,'none'))}>保存 WorkBuddy 模型选择</button></SettingsActions>

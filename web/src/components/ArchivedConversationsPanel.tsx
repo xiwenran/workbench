@@ -56,7 +56,7 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
   }
   const togglePicked = (id: string) => setPicked((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const pickedRecords = records.filter((record) => picked.includes(record.id));
-  return <section className="archived-conversations settings-service-card"><h4>归档记录</h4><p>查看已归档的工作台会话，需要时恢复并继续。</p><button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>查看归档记录</button>
+  return <section className="archived-conversations settings-service-card"><h4>归档记录</h4><button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>查看归档记录</button>
     {visible && <div className="conversation-data-records archived-conversations__inline" aria-label="归档记录列表"><button className="ghost-button archived-conversations__collapse" type="button" onClick={() => setVisible(false)}>收起</button>
     <button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>刷新归档记录</button>
     {loading && <p role="status">正在读取…</p>}

@@ -88,7 +88,6 @@ test("收件箱快照、会话交接、建议审阅、单条确认、部分结�
     await act(async () => ui.button("确认只补这一条导航链接").click()); assert.match(ui.host.textContent!, /导航页已变化.*原条目保存结果保留/); await capture("partial-result.html");
     const reopen = [...ui.host.querySelectorAll("button")].find((button) => button.textContent?.includes("部分处理完成"))!;
     await act(async () => reopen.click()); assert.ok(calls.includes("reopen")); assert.match(ui.host.textContent!, /已保存并核对.*未完成/s);
-    assert.match(ui.host.textContent!, /另行预览并确认收件箱完成标记，原文与备份保留/);
   } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); }
 });
 

@@ -64,6 +64,6 @@ export function ComputerUseSettings() {
       {status?.available && status.screenCapture === "required" && native?.openComputerUsePermissions && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run("screen")}>设置屏幕读取权限</button>}
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void run()}>刷新状态</button>
     </SettingsActions>}
-    <SettingsFold summary="使用说明"><p>会话可按任务需要调用。暂停后，本次使用期间停止电脑操作；重启工作台后恢复默认准备。系统权限需由本人开启。</p></SettingsFold>
+    <SettingsFold summary="使用说明"></SettingsFold>
   </SettingsCard>;
 }

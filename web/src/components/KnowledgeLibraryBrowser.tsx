@@ -35,7 +35,7 @@ export function KnowledgeLibraryBrowser({ onOpenSettings }: { onOpenSettings?: (
   const results = search?.results ?? listing?.entries ?? [];
   const scan = search ?? listing;
   return <section className="knowledge-library-panel" aria-label="知识库搜索与阅读">
-    <p>在已连接知识库的允许目录中搜索、浏览与只读阅读。</p>
+    
     <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新连接状态</button>
     {status && !status.configured && <p role="status">尚未连接知识库。请先到「设置 → 知识库」选择知识库和允许读取的目录。</p>}
     {status?.configured && !status.connection?.enabled && <p role="status">连接已保存，尚未开启。请在知识库设置中开启只读连接。</p>}

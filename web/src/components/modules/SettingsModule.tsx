@@ -211,16 +211,6 @@ section === "project" ? (
               <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
               <RongjingSettings />
               <ZhifaSettings projectId={integrationProjectId || null} part="backup" />
-              <section className="settings-service-card" aria-label="数据与备份">
-                <h4>数据与备份</h4>
-                <p>各功能自己的导出、导入备份和缓存清理入口。清理和导入都先预览，确认后才执行。</p>
-                <div className="settings-data-entries">
-                  <div className="settings-data-entry"><span><strong>图文合成</strong><small>模板、背景、拼图模板的导出与导入备份；预览缓存清理</small></span><span className="settings-data-entry__note">在上方两张卡片</span></div>
-                  <div className="settings-data-entry"><span><strong>发布排期</strong><small>知发配置与项目工作草稿的导出、导入</small></span><span className="settings-data-entry__note">在上方备份卡片</span></div>
-                  <div className="settings-data-entry"><span><strong>归档会话</strong><small>多选后删除，删除前先备份记录文件到废纸篓</small></span><span className="settings-data-entry__note">在上方「归档记录」</span></div>
-                  <div className="settings-data-entry"><span><strong>其他功能</strong><small>发布账号、商品等暂无导出与清理，涉及账号凭据，不提供备份</small></span></div>
-                </div>
-              </section>
             </div>
           ) : section === "connections" ? (
             <div className="settings-page-stack">
@@ -229,7 +219,7 @@ section === "project" ? (
               {guideOpen && createPortal(<aside className="settings-guide" role="dialog" aria-label="外部连接设置指南" aria-modal="false">
                 <h5>外部连接设置指南<button type="button" className="settings-guide__close" aria-label="关闭设置指南" onClick={() => setGuideOpen(false)}>✕</button></h5>
                 <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li><li>百度网盘：填写资料连接地址与凭据，保存后检查连接。</li><li>蚁小二：填写 Team ID 与 API Key，保存后检查连接。</li></ol>
-                <p>不点右上角的叉，这个窗口会一直在最前面。</p>
+                
               </aside>, document.body)}
             </div>
           ) : section === "github" ? (
@@ -265,7 +255,7 @@ section === "project" ? (
               <section className="studio-settings-ai-block">
                 <div className="studio-settings-ai-block__head">
                   <h4>文字引擎</h4>
-                  <p className="muted">默认用你电脑上已登录的 Claude 或 Codex 订阅，无需配置。</p>
+                  
                 </div>
                 <div className={`studio-settings-status${draftLlmReady ? " is-ok" : ""}`}>
                   <span className={`studio-settings-status__dot${draftLlmReady ? " is-on" : ""}`} />
@@ -296,7 +286,7 @@ section === "project" ? (
               <section className="studio-settings-ai-block">
                 <div className="studio-settings-ai-block__head">
                   <h4>出图引擎</h4>
-                  <p className="muted">默认使用本机 Codex 出图；也可以填写兼容 API 的备用连接。</p>
+                  
                 </div>
                 <div className={`studio-settings-status${draftImageReady ? " is-ok" : ""}`}>
                   <span className={`studio-settings-status__dot${draftImageReady ? " is-on" : ""}`} />

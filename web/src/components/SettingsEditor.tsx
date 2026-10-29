@@ -103,7 +103,7 @@ export function SettingsEditor(props: {
               新建兼容 API 连接
             </button>
           </div>
-          <p className="muted">使用备用连接时，请按服务商说明填写兼容 API 的网址、模型和连接密码。</p>
+          
           {props.settingsDraft.providers.map((provider, index) => {
             const isCliKind = provider.kind === "claude-cli" || provider.kind === "codex-cli";
             const textModelOptions = isVolcanoEndpoint(provider.endpoint) ? TEXT_MODEL_OPTIONS_VOLCANO : TEXT_MODEL_OPTIONS_GENERIC;
@@ -191,7 +191,7 @@ export function SettingsEditor(props: {
               新建兼容 API 连接
             </button>
           </div>
-          <p className="muted">本机 Codex 无需连接密码。备用连接请填写服务商提供的兼容 API 地址、模型和密码。</p>
+          
           {props.settingsDraft.imageProviders.map((provider, index) => {
             const isGoogle = provider.kind === "google-images";
             const isCodexCli = provider.kind === "codex-cli";

@@ -31,7 +31,7 @@ export function ProjectInitializationPanel({ projectId, onClose }: { projectId: 
   }
   return <section role="dialog" aria-modal="true" aria-label="初始化项目规范" className="card">
     <h3>初始化项目规范{preview ? `：${preview.projectName}` : ""}</h3>
-    <p>为项目创建 Claude Code 和 Codex 可读取的项目说明与固定入口，项目已登记在工作台中。外部 Echo 登记和知识库由项目所有者独立维护。</p>
+    
     {busy && <p role="status">正在读取项目状态……</p>}
     {error && <p role="alert">{error} 请关闭后重新打开，核对实际结果再继续。</p>}
     {receipt && <div aria-label="上次初始化结果">

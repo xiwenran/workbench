@@ -30,7 +30,7 @@ export function KnowledgeInitializePanel() {
   }
   return <section className="knowledge-library-panel settings-service-card" aria-label="新建基础知识库">
     <h4>新建基础知识库</h4>
-    <p>创建目录与空白模板，先预览，再确认保存到全新目录。</p>
+    
     <div className="knowledge-library-panel__form">
       <label className="field-label">父目录<input aria-label="新知识库父目录" value={parentDirectory} disabled={busy} placeholder="选择新知识库所在的文件夹" onChange={(event) => { clear(); setParentDirectory(event.target.value); }} /></label>
       <button className="ghost-button" disabled={busy} onClick={() => void run(async (id) => {

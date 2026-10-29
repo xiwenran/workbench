@@ -45,7 +45,7 @@ export function RuntimeComponentsProvider({ children, onOpenSettings }: { childr
   return <Context.Provider value={controller}>{children}{controller.snapshot?.mode === "light" && item && <WorkbenchModal compact label={item.state === "failed" ? "功能组件准备失败" : item.state === "ready" ? "功能组件已准备" : "正在准备功能组件"} onClose={controller.closeDialog}>
     <ComponentStatus item={item} controller={controller} />
     {controller.error && <p role="alert" className="sc__alert">{controller.error}</p>}
-    <p className="sc__hint">关闭提示后，已开始的准备会继续。准备完成后，工作台会继续等待中的操作。</p>
+    
     <SettingsActions>{onOpenSettings && <button type="button" className="ghost-button" onClick={() => { controller.closeDialog(); onOpenSettings(); }}>查看软件准备</button>}<button type="button" className="primary-button" onClick={controller.closeDialog}>关闭提示</button></SettingsActions>
   </WorkbenchModal>}</Context.Provider>;
 }

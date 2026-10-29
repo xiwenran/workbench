@@ -17,13 +17,13 @@ export function KnowledgeRadarPanel({projectId, cwd, selectedPath, onPreparation
     if(mounted.current){setStatus(value);setRun(null);setSubscriptions(value.config.subscriptions.join('\n'));setKeywords(value.config.publicKeywords.join('\n'));setNotice('已保存当前知识库的发现范围。');}
   }
   return <section className="knowledge-library-panel" aria-label="发现知识资料"><h3>发现知识资料</h3>
-    <p>按需查找公开资料，最多读取每个来源前 5 条、合计 12 篇正文。网页内容仅作为资料，送到知识收件后由 AI 整理并交本人审阅。</p>
+    
     {!status && !error && <p role="status">正在读取当前知识库设置…</p>}
     {status && <><label className="field-label">公开订阅 URL（RSS / Atom，每行一个）<textarea aria-label="公开订阅 URL" value={subscriptions} disabled={busy} onChange={event=>setSubscriptions(event.target.value)} /></label>
     <label className="field-label">公开检索词（每行一个）<textarea aria-label="公开检索词" value={keywords} disabled={busy} onChange={event=>setKeywords(event.target.value)} /></label>
-    <p>填写检索词并保存即选择 Bing RSS 公开搜索。开始发现时，仅将这里列出的检索词发送给 Bing；个人资料正文保留在本轮知识处理范围。</p>
+    
     <button className="ghost-button" disabled={busy} onClick={()=>void action(()=>save())}>保存发现范围</button>
-    <p>关联探索：只读取本人选择的库内页，从其中真实公开引用发现资料。</p>
+    
     {selectedPath && <button className="ghost-button" disabled={busy || status.config.relatedPaths.includes(selectedPath)} onClick={()=>void action(()=>save([...status.config.relatedPaths,selectedPath]))}>选择当前资料：{selectedPath}</button>}
     {status.config.relatedPaths.map(path=><p key={path}>{path} <button className="ghost-button" disabled={busy} onClick={()=>void action(()=>save(status.config.relatedPaths.filter(value=>value!==path)))}>移除选择</button></p>)}
     <p>{status.config.publicKeywords.length ? `本轮公开搜索方：Bing；已确认检索词：${status.config.publicKeywords.join('、')}` : '尚未设置公开检索词。'}{!status.configured && '请登记订阅、检索词或选择当前资料。'}</p>

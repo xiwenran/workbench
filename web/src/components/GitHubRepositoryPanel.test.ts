@@ -35,7 +35,7 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
   try {
     await act(async () => root.render(React.createElement(GitHubRepositoryPanel)));
     assert.deepEqual(calls, ["status", "mappings"]); assert.equal(button("保存关联").disabled, true);
-    assert.match(host.textContent!, /准备就绪/); assert.match(host.textContent!, /审阅文件后备份或恢复独立快照/);
+    assert.match(host.textContent!, /准备就绪/);
     assert.doesNotMatch(host.textContent!, /尚无工作台备份记录|项目文件尚未上传/);
     await act(async () => button("查看仓库").click());
     assert.match(host.textContent!, /未填写描述/); assert.match(host.textContent!, /私有仓库/); assert.ok(button("继续加载"));

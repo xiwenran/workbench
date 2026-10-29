@@ -37,7 +37,7 @@ export function ZhifaDraftPanel({ projectId, artifactId, onClose }: { projectId:
     setImages(next); setCoverIndex(coverIndex === index ? target : coverIndex === target ? index : coverIndex); setSavedId("");
   }
   return <WorkbenchModal label={planning ? "本地排期计划" : "整理本地草稿"} onClose={() => { if (!busy) onClose(); }}>{planning ? <ZhifaPlanPanel projectId={projectId} drafts={drafts} initialDraftId={savedId || drafts[0]?.id || ""} onBack={() => setPlanning(false)} /> : <div className="zhifa-draft-panel">
-    <p>选择图片顺序、封面和已有文字，保存到当前项目。</p>
+    
     {error && <p role="alert">{error}</p>}
     {drafts.length > 0 && <WorkbenchSelect label="已保存草稿" value={savedId} displayLabel={savedId ? "已保存的本地草稿" : "重新打开草稿"} disabled={busy} options={drafts.map((draft) => ({ value: draft.id, label: (draft.title || "未填写标题") + " · " + new Date(draft.createdAt).toLocaleString("zh-CN") }))} onChange={(id) => void act(async () => { const draft = await workbenchApi.readLocalDraft(projectId, id); setImages(draft.images); setCoverIndex(draft.coverIndex); setTitle(draft.title); setBody(draft.body); setSavedId(draft.id); })} />}
     {!busy && !images.length && <p>请选择当前项目的图片作品。</p>}

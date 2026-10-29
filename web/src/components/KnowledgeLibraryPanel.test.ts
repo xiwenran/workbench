@@ -49,7 +49,6 @@ test("知识库设置仅配置连接与授权，业务浏览转至知识管理�
     await act(async () => { toggle.checked = true; toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
     assert.equal(saved.length, 1); await submit(0); assert.equal(saved[1]?.enabled, true);
     assert.equal(host.querySelector('[aria-label="搜索知识库内容"]'), null);
-    assert.match(host.textContent!, /新建创作会话/);
     assert.equal(calls.some((call) => /^(?:list|read|search):/.test(call)), false);
     await act(async () => button("移出连接").click()); assert.ok(calls.includes("remove"));
     assert.match(host.textContent!, /原库文件保持原样/); assert.equal(host.querySelectorAll(".knowledge-folder-list li").length, 0);

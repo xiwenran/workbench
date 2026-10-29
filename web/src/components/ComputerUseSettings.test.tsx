@@ -29,7 +29,6 @@ test("首次只读，刷新及暂停恢复后读取宿主真实状态", async ()
   try {
     assert.equal(reads, 1); assert.deepEqual(changes, []);
     assert.match(view.host.textContent!, /已接入，会话可按需调用/);
-    assert.match(view.host.textContent!, /重启工作台后恢复默认准备/);
     await act(async () => view.button("刷新状态").click()); assert.equal(reads, 2);
     await act(async () => view.button("暂停电脑操作").click());
     assert.match(view.host.textContent!, /已暂停/); assert.equal(reads, 3);

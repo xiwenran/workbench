@@ -48,11 +48,11 @@ export function KnowledgeLibraryPanel({ registryApi, onConnectionChange }: Knowl
 
   return <section className="knowledge-library-panel settings-service-card" aria-label="知识库设置">
     <h4>连接 Obsidian 知识库</h4>
-    <p>选择知识库文件夹，再选择允许读取的文件夹。保存后，新建会话可搜索和阅读。</p>
-    <details><summary>了解读取范围</summary><p className="muted">知识库工具仅读取允许目录中的 Markdown。原库保持只读，不复制正文，不自动上传或同步。</p><p className="muted">启用后，新建创作会话可搜索、读取知识库。已有和导入会话需另建会话使用。</p><p className="muted">目录范围仅约束知识库工具，无法限制 Codex 原生命令工具读取本地文件。</p></details>
+    
+    <details><summary>了解读取范围</summary></details>
     <p role="status">{status ? !status.configured ? "尚未连接知识库" : status.connection?.enabled ? "已开启只读连接" : "连接已保存，尚未开启" : error ? "连接状态未读取" : "正在读取连接状态…"}</p>
     {status?.configured && <p className="muted">连接检查：{status.health.ok ? "可读取" : status.health.error || "当前不可读取"}</p>}
-    {registryApi && <div aria-label="已登记知识库"><h5>已登记知识库</h5><p className="muted">每个库独立保存读取范围。登记后，选择「设为当前知识库」再使用。</p><ul>{registry?.libraries.map(connection => <li key={connection.id}>
+    {registryApi && <div aria-label="已登记知识库"><h5>已登记知识库</h5><ul>{registry?.libraries.map(connection => <li key={connection.id}>
       <span>{connection.root} {connection.id === registry.activeId ? "（当前激活）" : "（未激活）"} · {connection.enabled ? "只读已启用" : "只读未启用"} · {connection.health.ok ? "可读取" : connection.health.error || "不可读取"}</span>
       <button type="button" className="ghost-button" disabled={busy} onClick={() => { setDraft({ root: connection.root, directories: connection.allowedDirectories.join("\n"), enabled: connection.enabled }); setConfirmWholeLibrary(false); }}>编辑读取范围</button>
       <button type="button" className="ghost-button" disabled={busy || !connection.health.ok || connection.id === registry.activeId} onClick={() => void run(async () => { await changed(await registryApi.activate(connection.id!)); setNotice("当前知识库已切换。"); })}>设为当前知识库</button>
@@ -80,13 +80,13 @@ export function KnowledgeLibraryPanel({ registryApi, onConnectionChange }: Knowl
         if (relative === ".") { setConfirmWholeLibrary(true); return; }
         setDraft(value => ({ ...value, directories: [...new Set([...allowedDirectories, relative])].join("\n") }));
       })}>选择允许读取的文件夹</button>
-      <p className="muted">仅保存所选文件夹。原有读取范围保留，可逐项移出。</p>
+      
       <label className="knowledge-library-panel__toggle"><input type="checkbox" aria-label="开启只读连接" checked={draft.enabled} disabled={busy} onChange={(event) => setDraft((value) => ({ ...value, enabled: event.target.checked }))} />开启只读连接（保存后生效）</label>
       <div className="knowledge-library-panel__actions"><button type="submit" className="ghost-button" disabled={busy || !status || !draft.root.trim() || !allowedDirectories.length}>保存连接</button>
         {!registryApi && status?.configured && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(async () => { await changed(await knowledgeApi.remove()); setNotice("已移出连接，原库文件保持原样。"); })}>移出连接</button>}
         <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(async () => { applyStatus(await knowledgeApi.status()); await refreshRegistry(); })}>刷新连接状态</button></div>
     </form>
-    {confirmWholeLibrary && <WorkbenchModal compact label="允许读取整个知识库" onClose={() => setConfirmWholeLibrary(false)}><p>将整个知识库加入读取范围，保存连接后生效。</p><div className="settings-service-actions"><button className="ghost-button" onClick={() => setConfirmWholeLibrary(false)}>取消</button><button className="primary-button" onClick={() => { setDraft(value => ({ ...value, directories: [...new Set([...allowedDirectories, "."])].join("\n") })); setConfirmWholeLibrary(false); }}>确认加入读取范围</button></div></WorkbenchModal>}
+    {confirmWholeLibrary && <WorkbenchModal compact label="允许读取整个知识库" onClose={() => setConfirmWholeLibrary(false)}><div className="settings-service-actions"><button className="ghost-button" onClick={() => setConfirmWholeLibrary(false)}>取消</button><button className="primary-button" onClick={() => { setDraft(value => ({ ...value, directories: [...new Set([...allowedDirectories, "."])].join("\n") })); setConfirmWholeLibrary(false); }}>确认加入读取范围</button></div></WorkbenchModal>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
   </section>;

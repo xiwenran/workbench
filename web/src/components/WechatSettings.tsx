@@ -75,7 +75,7 @@ export function WechatSettings() {
     {error && <p role="alert">{error}</p>}
     {status?.error && <p role="alert">{status.error}</p>}
     <section className="studio-settings-ai-block wechat-settings__card">
-    <div className="studio-settings-ai-block__head"><h4>微信账号</h4><p className="muted">绑定微信，在微信中继续工作台会话。</p></div>
+    <div className="studio-settings-ai-block__head"><h4>微信账号</h4></div>
     <dl className="echo-rule-panel__metadata">
       <dt>账号绑定</dt><dd>{status?.loggedIn ? "已绑定" : "尚未绑定"}</dd>
       <dt>会话连接</dt><dd>{status?.connected ? "已连接" : status?.connecting ? "正在连接" : "未连接"}</dd>
@@ -98,7 +98,7 @@ export function WechatSettings() {
     {!qrImage && status?.loginStatus === "expired" && <p role="status">{loginLabels.expired}</p>}
     </section>
     <section className="studio-settings-ai-block wechat-settings__card">
-    <div className="studio-settings-ai-block__head"><h4>工作台会话</h4><p className="muted">选择会话，连接后发送消息即可继续任务。</p></div>
+    <div className="studio-settings-ai-block__head"><h4>工作台会话</h4></div>
     <div className="wechat-settings__conversation-field"><span>连接会话</span>
       <WorkbenchSelect label="微信使用的工作台会话" value={threadId} disabled={busy || status?.connected || status?.connecting} onChange={setThreadId}
         options={[{ value: "", label: "选择工作台会话" }, ...threads.map(thread => ({ value: thread.id, label: sessionTitle(thread) }))]} />
@@ -108,7 +108,7 @@ export function WechatSettings() {
       <button type="button" className="ghost-button" disabled={busy || !(status?.connected || status?.connecting)} onClick={() => void run(wechatApi.disconnect)}>断开连接</button>
       {!!status?.queued && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(wechatApi.cancelPending)}>取消待发送消息</button>}
     </div>
-    <p className="muted">支持文字、图片和文件，操作确认与结果在微信中返回。</p>
+    
     <details><summary>查看会话指令</summary><p>/new 新建会话；/sessions 查看会话；/use 数字 切换会话；/compact 压缩会话；/stop 停止任务；/confirm 允许本次操作；/deny 拒绝；/answer 问题编号 回答。</p></details>
     </section>
   </div>;

@@ -52,7 +52,7 @@ export function RongjingSettings() {
           <button type="button" className="ghost-button" disabled={busy || !settings.capabilities.cacheStats} onClick={() => void prepare(signal => getWorkbenchApi().getRongjingCacheStats(settings.cache.retentionDays, signal), setCacheStats)}>重新统计缓存</button>
           <button type="button" className="ghost-button" disabled={busy || !settings.capabilities.manualCacheCleanup} onClick={() => void prepare(signal => getWorkbenchApi().previewRongjingCacheCleanup({ days: settings.cache.retentionDays }, signal), value => { setCachePlan(value); setCacheResult(undefined); })}>预览清理计划</button>
         </SettingsActions>
-        <p className="sc__hint">仅清理工作台生成的过期预览，原图、正式成品和背景音乐不参与。清理后可重新生成；正在生成或播放的预览会跳过。</p>
+        
         {cacheStats && <p className="sc__hint" role="status">预览 {cacheStats.totalCount} 项（{size(cacheStats.totalBytes)}）；过期 {cacheStats.expiredCount} 项；正在使用 {cacheStats.activeCount} 项。</p>}
         {cacheResult && <p className="sc__hint" role="status">已移除 {cacheResult.removedCount} 项，文件逻辑大小 {size(cacheResult.removedBytes)}；保留 {cacheResult.retainedCount} 项。{cacheResult.errors.length ? `有 ${cacheResult.errors.length} 项未成功，请重新统计后检查。` : ""}</p>}
       </SettingsCard>

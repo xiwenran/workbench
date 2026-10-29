@@ -45,7 +45,6 @@ test("四种认证状态与权限保留，连接页不依赖目标登记，读�
       assert.match(host.textContent!, text);
       assert.match(host.textContent!, /已记录 1 项授权/);
       assert.doesNotMatch(host.textContent!, /docx:document:readonly|lark-cli|版本 1.0/);
-      assert.match(host.querySelector("details")!.textContent!, /按步骤准备应用、复制登录命令/);
       assert.equal(host.querySelectorAll("details")[1].querySelector("summary")!.textContent, "授权信息");
       assert.equal(host.querySelectorAll("details")[1].hasAttribute("open"), false);
     }

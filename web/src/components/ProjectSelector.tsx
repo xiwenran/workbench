@@ -65,7 +65,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
               {props.onAddWorkspaceDirectory && <button type="button" className="ghost-button" onClick={props.onAddWorkspaceDirectory}>登记已有文件夹</button>}
             </div>
           </div>
-          <p className="project-selector__hint">一个文件夹对应一个项目。移出列表会保留本机文件；只有工作台新建的项目可在这里删除文件夹。</p>
+          
 
           {showCreate && (
             <div className="project-selector__create">

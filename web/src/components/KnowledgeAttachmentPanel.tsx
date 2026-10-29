@@ -15,7 +15,7 @@ export function KnowledgeAttachmentPanel({projectId,page,onSaved,api=knowledgeAp
     return()=>{active=false;generation.current++;};
   },[projectId,sourceDirectory,directory,page.path]);
   async function run(action:()=>Promise<void>) {const current=generation.current;setBusy(true);setError('');try{await action();}catch(c){if(current===generation.current)setError(c instanceof Error?c.message:'操作未完成');}finally{if(current===generation.current)setBusy(false);}}
-  return <section aria-label="项目附件审阅"><p>选择当前项目中的资料，将副本保存到知识库，并在本页末尾关联。原文件保留。</p>
+  return <section aria-label="项目附件审阅">
     {!projectId&&<p>请先选择当前工作项目。</p>}
     <p>项目资料：{sourceDirectory==='.'?'项目文件夹':sourceDirectory}</p>
     {sourceDirectory!=='.'&&<button disabled={busy||!!receipt} onClick={()=>setSourceDirectory(sourceDirectory.includes('/')?sourceDirectory.slice(0,sourceDirectory.lastIndexOf('/')):'.')}>上一级项目文件夹</button>}

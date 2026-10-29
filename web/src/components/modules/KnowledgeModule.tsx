@@ -74,8 +74,8 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
         <button className="ghost-button" role="tab" aria-selected={tab === "read"} onClick={() => setTab("read")}>搜索与阅读</button>
       </div>
       {tab === "rules" ? <section aria-label="知识规则与流程">
-        <p>复用本机原规则，查看用途、来源与当前版本。读取规则仅展示内容，未执行其中的脚本。</p>
-        <p className="muted">本地正文可先判断去向并保存为项目草稿；收件箱可审阅建议并逐条确认。网页抓取和主动发现尚未接入。</p>
+        
+        
         <KnowledgeIntakePanel key={`intake-${projectId}`} projectId={projectId} cwd={cwd} onPreparation={onPreparation} handoff={intakeHandoff} onHandoffConsumed={onIntakeHandoffConsumed} onContinueSave={setIntakeDraft} />
         <KnowledgeIngestPanel key={`ingest-${projectId}`} projectId={projectId} cwd={cwd} onPreparation={onPreparation} handoff={ingestHandoff} onHandoffConsumed={onIngestHandoffConsumed} />
         <KnowledgeSavePanel key={projectId} projectId={projectId} handoff={intakeDraft?.projectId === projectId ? intakeDraft : saveHandoff} onHandoffConsumed={(requestId) => { setIntakeDraft((value) => value?.requestId === requestId ? null : value); onSaveHandoffConsumed?.(requestId); }} />

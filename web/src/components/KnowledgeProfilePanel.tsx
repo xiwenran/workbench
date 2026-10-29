@@ -22,7 +22,7 @@ export function KnowledgeProfilePanel({ projectId, preparedPreview, onReturnRevi
   const canPreview = !!table && cellValues.length === table.headers.length && (operation === "table_add" || !!rowId);
   return <section className="knowledge-library-panel" aria-label="项目总览维护">
     {onReturnRevision && <button className="ghost-button" disabled={busy} onClick={() => { clear(); onReturnRevision(); }}>返回会话修订</button>}
-    <h4>维护项目总览</h4><p>读取已授权项目总览中的真实表格和行，只修改明确选择的对象。页面结构无法唯一定位时，请先在原库核对。</p>
+    <h4>维护项目总览</h4>
     <label className="field-label">知识页相对路径<input aria-label="项目总览知识页路径" value={targetPath} disabled={busy} onChange={event => { clear(); setTargetPath(event.target.value); setInspection(null); resetSelection(); }} /></label>
     <button className="ghost-button" disabled={busy || !targetPath.trim()} onClick={() => { clear(); setInspection(null); resetSelection(); void run(refresh); }}>读取项目表格</button>
     {inspection?.unavailable.map(value => <p role="status" key={value}>{value}</p>)}

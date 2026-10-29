@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
+import { WorkbenchFileField } from "./WorkbenchFileField.js";
 
 export function ZhifaBackupPanel({ projectId, onRestored }: { projectId?: string | null; onRestored(): Promise<void> }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -41,10 +42,10 @@ export function ZhifaBackupPanel({ projectId, onRestored }: { projectId?: string
       } finally { setPlan(undefined); setClosed(false); }
     });
   }
-  return <section className="settings-card zf-settings-card"><h3>知发迁移备份</h3>
-    <p className="zf-intro">包含当前项目的工作草稿、历史整理草稿、本地排期计划、素材登记、账号映射、连接偏好、导入记录，以及本机共享发布账本、发布历史和发布尝试记录。已登记目录中的图片、视频、PPT、PDF、Word，以及整理草稿引用的图片随备份保存。</p>
-    <p className="zf-intro">不含密钥、账号发布授权、其他项目、创作会话、融景数据与预览缓存。恢复后重新填写所需密钥并确认账号授权；其他资料请另行保留。备份最多 128 MB，超出时会明确停止。</p>
-    <div className="zf-actions"><button type="button" disabled={busy || !projectId} onClick={() => void exportBackup()}>导出知发迁移备份</button><label className="zf-field">导入知发迁移备份<input type="file" aria-label="导入知发迁移备份" accept=".json,application/json" disabled={busy || !projectId} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void preview(file); }} /></label></div>
+  return <section className="settings-card zf-settings-card"><h3>发布排期备份</h3>
+    
+    
+    <div className="zf-actions"><button type="button" disabled={busy || !projectId} onClick={() => void exportBackup()}>导出备份</button><WorkbenchFileField compact ariaLabel="导入发布排期备份" buttonText="导入备份" selection="" accept=".json,application/json" disabled={busy || !projectId} onFiles={files => { const file = files[0]; if (file) void preview(file); }} /></div>
     {busy && <p role="status">正在处理备份，请勿关闭…</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {plan && <WorkbenchModal label="恢复知发迁移备份" onClose={() => { if (!busy) setPlan(undefined); }}>
       <p>项目文件 {plan.view.files} 份，其中素材 {plan.view.media} 份；共享发布事实 {plan.view.facts} 份。</p>

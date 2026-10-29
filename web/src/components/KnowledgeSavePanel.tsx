@@ -134,7 +134,7 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   const canGoUp = directory && parent !== directory && directories.some((allowed) => allowed === "." || parent === allowed || parent.startsWith(allowed + "/"));
   return <section className="knowledge-library-panel" aria-label="草稿确认入库">
     <h4>把项目草稿存为知识页</h4>
-    <p>先在创作会话手动保存草稿，再选择保存位置，预览完整正文后确认这一篇。</p>
+    
     <p className="muted">{operation === "sync" ? "本次只写入固定映射所指定的知识区，区外内容保持。来源规则、映射、稿件或知识页变化后需要重新预览。" : sectionMode ? "本次在已有知识页的选定章节末尾补充。原记录流程可能统一行尾格式，请核对完整原文、新增内容、最终正文与差异；原文变化后需要重新预览。" : operation === "replace_zone" ? "本次只更新选中页面已有的当前状态区，区外内容保持。原文变化后需要重新预览；页面缺少当前状态区时无法更新。" : operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。</p>
     {pipelineConstraint && <p role="status">此管线稿件用于新建记录，允许目标：{pipelineConstraint.targetPath}。</p>}
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
@@ -144,7 +144,7 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
       <label className="field-label">项目草稿<WorkbenchSelect label="入库项目草稿" value={contentId} disabled={busy} onChange={(value) => { clear(); setContentId(value); }} options={[{ value: "", label: "选择已保存的文字草稿" }, ...contents.map(item => ({ value: item.id, label: item.title }))]} /></label>
       {!busy && !connectionNotice && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
       {operation === "sync" ? <>
-        <p>选择固定同步关系，核对规则来源和已保存稿件。会话来源信息仅用于追溯，需要本人判断稿件是否准确整理了这段规则。</p>
+        
         {syncRoutes && <p role="status">{syncRoutes.reason}</p>}
         <label className="field-label">固定同步关系<WorkbenchSelect label="固定同步关系" value={routeId} disabled={busy || !syncRoutes?.routes.length} onChange={value => { clear(); setRouteId(value); }} options={[{ value: "", label: "选择已授权的规则来源与知识区" }, ...(syncRoutes?.routes ?? []).map(route => ({ value: route.routeId, label: `${route.sourceFile} · ${route.section} → ${route.article} · ${route.zone}` }))]} /></label>
         <button className="ghost-button" disabled={busy || !contentId || !routeId} onClick={() => void run(async id => {
