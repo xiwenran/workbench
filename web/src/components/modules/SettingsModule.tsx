@@ -39,7 +39,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "data", name: "会话与数据", desc: "归档、导入与存储" },
   { id: "knowledge", name: "知识库", desc: "连接、授权与规则来源" },
   { id: "publishing", name: "发布账号", desc: "账号、发布渠道与商品店铺" },
-  { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘" },
+  { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
   { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
@@ -47,7 +47,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
 ];
 
 /** 按原型合并后的分区：被并入的旧分区在所属分区里依次显示，外部跳转到旧分区时落到所属分区 */
-const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa", "rongjing", "presets"] };
+const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa", "presets"] };
 const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "project", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -198,11 +198,9 @@ section === "project" ? (
               directoryError={directoryError}
             />
           ) : section === "products" ? (
-            <XiaohongshuProductSettings />
+            <XiaohongshuProductSettings part="shop" />
           ) : section === "research" ? (
             <ResearchEnvironmentSettings />
-          ) : section === "rongjing" ? (
-            <RongjingSettings key={props.assistedSettingsRevision ?? 0} onOpenSkills={() => setNavSection("skills")} />
           ) : section === "publishing" ? (
             <PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setNavSection('zhifa')} conversation={props.conversation} />
           ) : section === "zhifa" ? (
@@ -214,11 +212,12 @@ section === "project" ? (
           ) : section === "data" ? (
             <div className="settings-page-stack">
               <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
+              <RongjingSettings key={props.assistedSettingsRevision ?? 0} />
               <section className="settings-service-card" aria-label="数据与备份">
                 <h4>数据与备份</h4>
                 <p>各功能自己的导出、导入备份和缓存清理入口。清理和导入都先预览，确认后才执行。</p>
                 <div className="settings-data-entries">
-                  <div className="settings-data-entry"><span><strong>融景</strong><small>模板、背景、拼图模板的导出与导入备份；预览缓存清理</small></span><button type="button" className="ghost-button" onClick={() => setNavSection("rongjing")}>打开</button></div>
+                  <div className="settings-data-entry"><span><strong>图文合成</strong><small>模板、背景、拼图模板的导出与导入备份；预览缓存清理</small></span><span className="settings-data-entry__note">在上方两张卡片</span></div>
                   <div className="settings-data-entry"><span><strong>归档会话</strong><small>多选后删除，删除前先备份记录文件到废纸篓</small></span><span className="settings-data-entry__note">在上方「归档记录」</span></div>
                   <div className="settings-data-entry"><span><strong>其他功能</strong><small>发布账号、知发、商品等暂无导出与清理，涉及账号凭据，不提供备份</small></span></div>
                 </div>
@@ -227,10 +226,10 @@ section === "project" ? (
           ) : section === "connections" ? (
             <div className="settings-page-stack">
               <div className="settings-guide-entry"><button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button></div>
-              <GitHubRepositoryPanel /><LarkConnectionPanel />
+              <GitHubRepositoryPanel /><LarkConnectionPanel /><XiaohongshuProductSettings part="baidu" /><ZhifaSettings key={`yixiaoer-${props.assistedSettingsRevision ?? 0}`} projectId={integrationProjectId || null} yixiaoerOnly />
               {guideOpen && createPortal(<aside className="settings-guide" role="dialog" aria-label="外部连接设置指南" aria-modal="false">
                 <h5>外部连接设置指南<button type="button" className="settings-guide__close" aria-label="关闭设置指南" onClick={() => setGuideOpen(false)}>✕</button></h5>
-                <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li></ol>
+                <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li><li>百度网盘：填写资料连接地址与凭据，保存后检查连接。</li><li>蚁小二：填写 Team ID 与 API Key，保存后检查连接。</li></ol>
                 <p>不点右上角的叉，这个窗口会一直在最前面。</p>
               </aside>, document.body)}
             </div>

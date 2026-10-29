@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { SettingsActions, SettingsCard, SettingsRow } from "./SettingsKit.js";
 import { xiaohongshuProductApi, type ProductSettings, type ProductSecretName } from "../lib/xiaohongshu-product-api.js";
 
-export function XiaohongshuProductSettings() {
+export function XiaohongshuProductSettings({ part }: { part?: "baidu" | "shop" } = {}) {
   const [settings, setSettings] = useState<ProductSettings | null>(null);
   const [secrets, setSecrets] = useState<Record<ProductSecretName, string>>({ mcpToken: "", baiduAccessToken: "", feishuAppSecret: "" });
   const [busy, setBusy] = useState(false);
@@ -57,13 +57,14 @@ export function XiaohongshuProductSettings() {
     {!settings ? <p className="sc__hint">{error ? <button type="button" className="ghost-button" onClick={() => setRevision(value => value + 1)}>重新读取设置</button> : "正在读取设置…"}</p> : <>
       {!settings.capabilities.secretStorage && <p className="sc__alert">当前环境无法保存凭据，请在桌面版设置。</p>}
       <fieldset disabled={busy} className="settings-page-stack">
-        <SettingsCard title="百度网盘" description="读取商品资料并上传成品图片。">
+        {part !== "shop" && <SettingsCard title="百度网盘" description="读取商品资料并上传成品图片。">
           <SettingsRow label="资料连接地址"><input type="url" aria-label="资料连接地址" value={settings.mcp.url} onChange={event => setSettings({ ...settings, mcp: { ...settings.mcp, url: event.target.value } })} /></SettingsRow>
           {secretField("mcpToken", "连接凭据", settings.mcp.tokenConfigured)}
           <SettingsRow label="上传应用 ID"><input aria-label="上传应用 ID" value={settings.upload.clientId} onChange={event => setSettings({ ...settings, upload: { ...settings.upload, clientId: event.target.value } })} /></SettingsRow>
           {secretField("baiduAccessToken", "上传凭据", settings.upload.accessTokenConfigured)}
           <SettingsActions><button type="button" className="ghost-button" onClick={() => void check("mcp")}>检查资料连接</button><button type="button" className="ghost-button" onClick={() => void check("upload")}>检查上传连接</button></SettingsActions>
-        </SettingsCard>
+        </SettingsCard>}
+        {part !== "baidu" && <>
         <SettingsCard title="千帆店铺" description="通过比特浏览器窗口登录店铺。">
           <SettingsRow label="浏览器连接地址"><input type="url" aria-label="浏览器连接地址" value={settings.qianfan.bitBrowserUrl} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, bitBrowserUrl: event.target.value } })} /></SettingsRow>
           <SettingsRow label="窗口 ID"><input aria-label="窗口 ID" value={settings.qianfan.windowId} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, windowId: event.target.value } })} /></SettingsRow>
@@ -76,7 +77,7 @@ export function XiaohongshuProductSettings() {
           <SettingsRow label="多维表格 ID"><input aria-label="多维表格 ID" value={settings.feishu.appToken} onChange={event => setSettings({ ...settings, feishu: { ...settings.feishu, appToken: event.target.value } })} /></SettingsRow>
           <SettingsRow label="商品表 ID"><input aria-label="商品表 ID" value={settings.feishu.productTableId} onChange={event => setSettings({ ...settings, feishu: { ...settings.feishu, productTableId: event.target.value } })} /></SettingsRow>
           <SettingsRow label="规格表 ID"><input aria-label="规格表 ID" value={settings.feishu.skuTableId} onChange={event => setSettings({ ...settings, feishu: { ...settings.feishu, skuTableId: event.target.value } })} /></SettingsRow>
-        </SettingsCard>
+        </SettingsCard></>}
         <div className="sc-savebar"><button type="button" className="primary-button" onClick={() => void save()}>保存设置</button></div>
       </fieldset>
     </>}

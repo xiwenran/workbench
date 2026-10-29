@@ -274,9 +274,9 @@ test("融景设置使用内置会话，保存缓存不携带旧出图API配置",
   try {
     await act(async () => root.render(<RongjingSettings />));
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!;
-    await act(async () => button("保存融景设置").click());
+    await act(async () => button("保存缓存设置").click());
     assert.deepEqual(calls[0], { cache: settings.cache });
-    assert.equal(host.querySelector('[aria-label="API Key"]'), null); assert.match(host.textContent ?? "", /Codex／ChatGPT/); assert.equal(calls.length, 1);
+    assert.equal(host.querySelector('[aria-label="API Key"]'), null); assert.doesNotMatch(host.textContent ?? "", /AI 背景图/); assert.equal(calls.length, 1);
     assert.equal(button("导入备份 (.zip)").disabled, true);
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
 });

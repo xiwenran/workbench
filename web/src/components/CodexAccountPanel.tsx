@@ -77,7 +77,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       <h5 className="sc__subtitle">账号额度</h5>
       {status.account?.type === "apiKey" ? <p className="sc__hint">API 用量与费用请查看 OpenAI 账户账单。</p> : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="sc-quota">
         <strong>{bucket.limitName ?? "账号额度"}</strong>
-        {([bucket.primary, bucket.secondary] as const).map((window, index) => <p key={index}>{window
+        {([bucket.primary, bucket.secondary] as const).map((window, index) => <p key={index}>{window?.usedPercent != null && <span className="sc-quota__bar" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, 100 - window.usedPercent))}%` }} /></span>}{window
           ? `${rateLimitPeriodLabel(window)}${rateLimitPeriodLabel(window) === "额度窗口" ? "" : "额度"} · 剩余 ${remainingPercent(window)} · ${window.resetsAt === null ? resetTime(window) : `${resetTime(window)} 重置`}`
           : `${index === 0 ? "主要" : "次要"}额度暂不可用`}</p>)}
       </article>) : <p className="sc__hint">当前额度暂不可用。</p>}

@@ -1146,3 +1146,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .archived-conversations__collapse { justify-self: end; height: 26px !important; font-size: 12px; }
 /* 扩展技能：分类标签条右端「＋ 添加技能」小链接，跳到设置·技能与插件 */
 :root .third-party-skills__add { margin-left: auto; height: 28px; padding: 0 6px; border: 0; background: transparent; color: var(--ac-tx); font-size: 12px; cursor: pointer; }
+:root .sc-quota__bar { display: block; height: 8px; margin: 4px 0 6px; border-radius: 4px; background: rgba(60, 60, 67, 0.1); overflow: hidden; }
+:root .sc-quota__bar i { display: block; height: 100%; border-radius: 4px; background: var(--t-accent); }
+:root .settings-page-stack input.sc-hidden-file { display: none; }

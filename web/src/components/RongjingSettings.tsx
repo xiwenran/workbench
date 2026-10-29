@@ -6,7 +6,7 @@ import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { SettingsActions, SettingsCard, SettingsRow, SettingsSwitch } from "./SettingsKit.js";
 
-export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
+export function RongjingSettings() {
   const [settings, setSettings] = useState<Settings>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -45,8 +45,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
   return <div className="rj-settings settings-page-stack" aria-label="融景设置">
     {error && <p className="sc__alert" role="alert">{error}</p>}
     {!settings ? <p className="sc__hint">{error ? "融景设置读取失败" : "正在读取设置…"}</p> : <>
-      <SettingsCard title="AI 背景图" description="使用工作台内置的 Codex／ChatGPT，会话登录和出图能力与工作台共用。"><p className="sc__hint">在「AI 背景」描述画面后即可生成。</p></SettingsCard>
-      <SettingsCard title="缓存清理" description={settings.capabilities.cacheCleanup ? "按保留天数自动清理派生预览缓存。" : "当前环境未启用派生预览缓存清理。"}>
+      <SettingsCard title="图文合成预览缓存" description={settings.capabilities.cacheCleanup ? "按保留天数自动清理派生预览缓存。" : "当前环境未启用派生预览缓存清理。"}>
         <SettingsSwitch label="启动时自动清理" checked={settings.cache.autoCleanup} disabled={busy || !settings.capabilities.cacheCleanup} onChange={checked => setSettings({ ...settings, cache: { ...settings.cache, autoCleanup: checked } })} />
         <SettingsRow label="保留最近（天）"><input type="number" aria-label="保留最近（天）" min={1} max={365} value={settings.cache.retentionDays} disabled={busy} onChange={event => setSettings({ ...settings, cache: { ...settings.cache, retentionDays: Number(event.target.value) } })} /></SettingsRow>
         <SettingsActions>
@@ -57,7 +56,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
         {cacheStats && <p className="sc__hint" role="status">预览 {cacheStats.totalCount} 项（{size(cacheStats.totalBytes)}）；过期 {cacheStats.expiredCount} 项；正在使用 {cacheStats.activeCount} 项。</p>}
         {cacheResult && <p className="sc__hint" role="status">已移除 {cacheResult.removedCount} 项，文件逻辑大小 {size(cacheResult.removedBytes)}；保留 {cacheResult.retainedCount} 项。{cacheResult.errors.length ? `有 ${cacheResult.errors.length} 项未成功，请重新统计后检查。` : ""}</p>}
       </SettingsCard>
-      <SettingsCard title="数据备份与恢复" description="备份包含模板、模板引用的背景、拼图模板，以及缓存偏好。连接地址、密钥、授权信息、音乐原件、原图、正式成品、预览缓存与回收区不包含在内。">
+      <SettingsCard title="图文合成数据备份与恢复" description="备份包含模板、模板引用的背景、拼图模板，以及缓存偏好。连接地址、密钥、授权信息、音乐原件、原图、正式成品、预览缓存与回收区不包含在内。">
         <SettingsActions>
           <button type="button" className="ghost-button" disabled={busy || committing || !settings.capabilities.backup} onClick={() => void prepare(() => getWorkbenchApi().createRongjingBackup(), setBackup)}>导出备份 (.zip)</button>
           <button type="button" className="ghost-button" disabled={busy || committing || !settings.capabilities.restore} onClick={() => restoreInput.current?.click()}>导入备份 (.zip)</button>
@@ -65,12 +64,7 @@ export function RongjingSettings({ onOpenSkills }: { onOpenSkills?: () => void }
         </SettingsActions>
         {backup && <p className="sc__hint" role="status">备份已准备：模板 {backup.counts.templates} 个，背景 {backup.counts.backgrounds} 张，拼图模板 {backup.counts.collages} 个。<a href={backup.downloadUrl} download>下载备份 ZIP</a></p>}
       </SettingsCard>
-      <SettingsCard title="其他">
-        <SettingsRow label="Agent 技能" hint="在工作台中查看与管理技能。"><button type="button" className="ghost-button" disabled={!onOpenSkills} onClick={onOpenSkills}>打开技能管理</button></SettingsRow>
-        <SettingsRow label="数据管理" hint="数据清除尚未接通。"><button type="button" className="ghost-button" disabled title="数据清除尚未接通">清除所有数据（卸载前使用）</button></SettingsRow>
-        <div className="sc-row sc-row--info"><div className="sc-row__text"><span className="sc-row__label">关于融景</span><small>将图片通过透视变换嵌入实拍背景图，制作合成图片或视频。</small></div></div>
-      </SettingsCard>
-      <div className="sc-savebar">{message && <p role="status">{message}</p>}<button type="button" className="primary-button" disabled={busy || !settings.ai.baseUrl.trim() || !settings.ai.model.trim() || !Number.isInteger(settings.cache.retentionDays) || settings.cache.retentionDays < 1 || settings.cache.retentionDays > 365} onClick={() => void save()}>{busy ? "保存中…" : "保存融景设置"}</button></div>
+      <div className="sc-savebar">{message && <p role="status">{message}</p>}<button type="button" className="primary-button" disabled={busy || !settings.ai.baseUrl.trim() || !settings.ai.model.trim() || !Number.isInteger(settings.cache.retentionDays) || settings.cache.retentionDays < 1 || settings.cache.retentionDays > 365} onClick={() => void save()}>{busy ? "保存中…" : "保存缓存设置"}</button></div>
       {restoreOpen && <WorkbenchModal label="预览恢复融景数据" onClose={closeRestore}>
         <WorkbenchSelect label="恢复方式" value={restoreMode} options={[{ value: "merge", label: "合并，保留已有数据（默认）" }, { value: "replace", label: "覆盖融景管理的数据" }]} disabled={busy || committing || restoreSubmitted} onChange={value => { const mode = value as "merge" | "replace"; setRestoreMode(mode); setRestorePlan(undefined); setInstancesClosed(false); void prepare(signal => getWorkbenchApi().previewRongjingRestore({ archiveId, mode }, signal), setRestorePlan); }} />
         {busy && <p role="status">正在检查备份与变更…</p>}{error && <p role="alert">{error}</p>}
