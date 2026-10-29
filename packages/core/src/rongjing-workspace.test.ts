@@ -186,3 +186,20 @@ test('真实两图：全局模板创建编辑、JPEG批量与历史、任务取�
     console.log(`EVIDENCE_DIR=${root}`);
   } finally {await service.dispose();}
 });
+test('模板清单读取一次后复用，模板写入后重新读取',async()=>{
+  const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-listing-'));
+  let lists=0,name='旧模板';
+  const template=()=>({key:'k1',name,category:'教室',template_type:'screen',screen_points:[],background:{width:10,height:10},background_path:'k1.png'});
+  const fake={dataRoot:path.join(root,'data'),run:async(command:string)=>{
+    if(command==='list-templates'){lists++;return {workspace_version:4,templates:[template()]};}
+    if(command==='workspace'){name='新模板';return {};}
+    return {};
+  }} as unknown as RongjingWorker;
+  const workspace=new RongjingWorkspace(fake,async()=>root,async()=>{throw new Error('未使用');});
+  assert.equal((await workspace.listTemplates()).templates[0]?.name,'旧模板');
+  await Promise.all([workspace.templateBackground('k1').catch(()=>undefined),workspace.templateBackground('k1').catch(()=>undefined),workspace.listTemplates()]);
+  assert.equal(lists,1);
+  await (workspace as any).action('save-template',{});
+  assert.equal((await workspace.listTemplates()).templates[0]?.name,'新模板');
+  assert.equal(lists,2);
+});

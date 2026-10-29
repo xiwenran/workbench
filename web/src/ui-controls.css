@@ -869,12 +869,12 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 标题字号对照规范（页面标题 17，区块标题 15）：空状态、预览主标题、资料导出标题不再用 20–23 的大字，字重统一 600 */
 :root .conversation__empty h2, :root .video-empty h2, :root .video-chat-welcome h2, :root .rj-office h2, :root .zhifa-module .zf-preview-hero h3 { font-size: 17px; font-weight: 600; line-height: 1.4; }
 
-/* ===== AI 对话消息区，照原型（app.css 的 .thread / .msg）：消息区边距 8×24；用户消息靠右、淡蓝白底、圆角 14、内边距 8×14、最宽 78%；助手消息无气泡、13 号 ===== */
+/* ===== AI 对话消息区，照原型（app.css 的 .thread / .msg）：消息区边距 8×24；用户消息靠右、淡蓝白底、圆角 14、内边距 8×14、最宽 78%；助手消息无气泡；对话正文 14 号（会话气泡规范） ===== */
 :root .conversation:not(.conversation--embedded) .conversation__messages { padding: 12px 24px 10px; gap: 14px; }
 :root .conversation__item--user, :root .conversation__timeline-row--user { max-width: 78%; padding: 8px 14px; border-radius: 14px; background: var(--ac-t); box-shadow: none; color: var(--l1); }
 :root .conversation__item--agent, :root .conversation__timeline-row--agent { padding: 0 2px; }
 :root .conversation .conversation__timeline-row--agent .conversation__prose, :root .conversation .conversation__timeline-row--user .conversation__prose,
-:root .conversation__timeline-row--user .conversation__timeline-text pre, :root .conversation__timeline-row--agent .conversation__timeline-text pre { font-size: 13px; line-height: 1.7; }
+:root .conversation__timeline-row--user .conversation__timeline-text pre, :root .conversation__timeline-row--agent .conversation__timeline-text pre { font-size: 14px; line-height: 1.7; }
 
 /* ===== 旧绿色（#07c160 一类，微信绿体系）统一换成蓝紫强调；状态绿（运行中、已发布）保留 ===== */
 :root .mobile-douyin__music-icon, :root .mobile-douyin__selected { color: var(--ac); }
@@ -1279,3 +1279,85 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .history-preview-grid .history-workspace__preview-body img { width: auto; max-width: 100%; height: 100%; max-height: 100%; object-fit: contain; }
 :root .history-preview-grid .history-workspace__preview-body pre { align-self: stretch; overflow: auto; }
 :root .history-batch { flex: none; }
+
+/* ===== 第五轮：发布排期左栏状态行、按钮与下方列表同一左右边界；状态文字与列表文字同一内缩 ===== */
+:root .zhifa-module .zf-workspace-main .zf-workspace-controls { width: auto; max-width: none; box-sizing: border-box; margin: 12px 12px 0; }
+:root .zhifa-module .zf-workspace-main .zf-toolbar-actions, :root .zhifa-module .zf-workspace-main .zf-toolbar-status, :root .zhifa-module .zf-workspace-main .zf-setup-hint { width: auto; min-width: 0; box-sizing: border-box; }
+:root .zhifa-module .zf-workspace-main .zf-toolbar-status { padding-inline: 12px; }
+/* 导出栏格式改为两段切换；AI 背景两列选项单数时最后一项占满整行，文字居中 */
+:root .rj-workspace .rj-export-bar .rj-seg--format { width: 128px; flex-shrink: 0; }
+:root .rj-workspace .rj-tags--two button { display: flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .rj-workspace .rj-tags--two button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+:root .rj-workspace .rj-parameters--ai .rj-bottom .rj-link { align-self: center; }
+
+/* ===== 第五轮：账号库照原型——填写行不再套大卡片，字段直接放在页面上；账号列表为一张卡、行间虚线、首字头像、悬停高亮 ===== */
+:root .research-workspace--accounts > .research-form { grid-template-columns: minmax(0, 1fr) 128px minmax(0, 1.6fr) 104px; align-items: center; padding: 0; background: transparent; box-shadow: none; border: 0; border-radius: 0; }
+:root .research-workspace--accounts > .research-form .research-field { gap: 0; }
+:root .research-workspace--accounts > .research-form input, :root .research-workspace--accounts > .research-form textarea, :root .research-workspace--accounts > .research-form .workbench-select { height: 36px; min-height: 36px; }
+:root .research-workspace--accounts > .research-form textarea { padding: 8px 12px; line-height: 20px; overflow: hidden; white-space: nowrap; }
+:root .research-workspace--accounts > .research-form button[type="submit"] { width: 100%; height: 36px; }
+:root .research-account-list { padding: 4px 16px; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .research-account-list h3 { margin: 12px 0 4px; font-size: 14px; font-weight: 600; }
+:root .research-account-list article { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0; padding: 12px 8px; border: 0; border-top: 1px dashed rgba(60,60,67,.16); border-radius: 0; background: transparent; box-shadow: none; transition: background .15s ease; }
+:root .research-account-list article:hover { background: var(--ac-t); }
+:root .research-account-list article p { margin: 2px 0 0; font-size: 12px; color: var(--l3); }
+:root .research-account-list article strong { font-size: 13px; font-weight: 500; }
+:root .research-account-list__avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--ac-t); color: var(--ac-tx); font-size: 13px; font-weight: 600; }
+:root .research-account-list article .ghost-button { height: 30px; padding: 0 14px; opacity: .7; transition: opacity .15s ease; }
+:root .research-account-list article:hover .ghost-button { opacity: 1; }
+:root .research-account-list .research-empty { border-top: 1px dashed rgba(60,60,67,.16); }
+/* 动态监控、采集与下载、单条采集：左栏占满整列高度，与右侧结果区分开；读取环境不再是卡中卡，用虚线与上下内容分隔 */
+:root .research-workspace:not(.research-workspace--accounts) { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+:root .research-workspace:not(.research-workspace--accounts) > .research-form, :root .research-workspace:not(.research-workspace--accounts) > .research-history { align-self: stretch; height: 100%; box-sizing: border-box; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .research-device { padding: 12px 0; border-radius: 0; background: transparent; box-shadow: none; border: 0; border-top: 1px dashed rgba(60,60,67,.16); border-bottom: 1px dashed rgba(60,60,67,.16); }
+:root .research-device > div:first-child strong { font-size: 13px; font-weight: 500; }
+
+/* ===== 第五轮：账号最近变化——动画图库 #004 线条描绘（1.55 秒三次缓入缓出描出折线，圆点随后浮现）；悬停时竖线与读数跟随鼠标，读数框用 #083 光标跟随的轻微延迟 ===== */
+:root .feedback-dashboard__plot--scrub { cursor: crosshair; }
+:root .feedback-dashboard__line { stroke-dasharray: 1; stroke-dashoffset: 0; animation: fd-line-draw 1.55s cubic-bezier(.65,0,.35,1) .1s both; }
+:root .feedback-dashboard__plot--scrub circle { animation: fd-dot-in .3s ease-out 1.5s both; transition: r .15s ease; }
+:root .feedback-dashboard__scrub line { stroke: var(--ac); stroke-width: 1; stroke-dasharray: 3 3; }
+:root .feedback-dashboard__scrub > g { transition: transform .12s ease-out; }
+:root .feedback-dashboard__scrub rect { fill: var(--t-bg-raised, #fff); stroke: rgba(60,60,67,.12); filter: drop-shadow(0 4px 10px rgba(60,70,130,.14)); }
+:root .feedback-dashboard__scrub text { fill: var(--l2); font-size: 12px; }
+:root .feedback-dashboard__scrub text.is-value { fill: var(--l1); font-weight: 600; }
+@keyframes fd-line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes fd-dot-in { from { opacity: 0; } to { opacity: 1; } }
+:root.reduce-motion .feedback-dashboard__line, :root.reduce-motion .feedback-dashboard__plot--scrub circle { animation: none; }
+:root.reduce-motion .feedback-dashboard__scrub > g { transition: none; }
+@media (prefers-reduced-motion: reduce) { :root .feedback-dashboard__line, :root .feedback-dashboard__plot--scrub circle { animation: none; } }
+/* 作品详情紧跟作品明细，标题行右侧「收起」 */
+:root .ops-feedback__detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+:root .ops-feedback__detail-head h4 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root .ops-feedback__detail-head .ghost-button { flex-shrink: 0; height: 30px; padding: 0 14px; }
+
+/* ===== 第五轮：创作记录预览照原型（p-know.js 创作记录页）——左侧 3:4 封面固定宽度；右侧标题与「继续编辑／删除」同一行，下方「生成说明」卡片；「同批产物」紧接其下，不再撑满高度 ===== */
+:root .history-preview-grid { flex: none; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+:root .history-preview-grid--text { grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr); }
+:root .history-preview-grid .history-workspace__preview-body { display: block; aspect-ratio: 3 / 4; min-height: 0; padding: 0; border-radius: 14px; overflow: hidden; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .history-preview-grid .history-workspace__preview-body img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; }
+:root .history-preview-grid--text .history-workspace__preview-body { aspect-ratio: auto; max-height: 480px; overflow: auto; padding: 16px; }
+:root .history-preview-grid .history-workspace__file { display: grid; place-content: center; gap: 6px; height: 100%; padding: 16px; text-align: center; font-size: 12px; color: var(--l2); }
+:root .history-preview-grid .history-workspace__file small { overflow-wrap: anywhere; color: var(--l3); }
+:root .history-info { display: grid; gap: 14px; padding: 0; background: transparent; box-shadow: none; border-radius: 0; }
+:root .history-info__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+:root .history-info__head > div:first-child { min-width: 0; }
+:root .history-info__head h3 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+:root .history-info__head .history-workspace__meta { margin: 4px 0 0; font-size: 12px; color: var(--l3); }
+:root .history-info__head .history-workspace__actions { flex: none; flex-wrap: nowrap; padding: 0; }
+:root .history-workspace__actions .history-action--primary { background: var(--grad); color: #fff; box-shadow: none; }
+:root .history-workspace__actions .history-row__delete { background: rgba(255,59,48,.1); color: #d93a30; box-shadow: none; }
+:root .history-facts-card { display: grid; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .history-facts-card h4 { margin: 0; font-size: 13px; font-weight: 600; }
+:root .history-facts div { grid-template-columns: 72px minmax(0, 1fr); font-size: 13px; }
+:root .history-facts-card__actions { padding-top: 2px; }
+:root .history-batch { margin-top: 16px; }
+:root .history-batch img { width: 104px; height: 138px; }
+/* 发布排期左栏：未连接提示一行，文字左、「去设置」右 */
+:root .zhifa-module .zf-setup-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 12px; font-size: 12px; color: var(--l2); white-space: nowrap; }
+:root .zhifa-module .zf-setup-hint span { overflow: hidden; text-overflow: ellipsis; }
+:root .zhifa-module .zf-setup-hint button { flex: none; height: 28px; padding: 0 12px; font-size: 12px; }
+/* 模板库读取中提示与下拉同高，不挤压下方「场景配置」 */
+:root .rj-workspace .rj-template-select > p { margin: 0; min-height: 34px; display: flex; align-items: center; font-size: 12px; color: var(--l3); white-space: nowrap; }
+:root .zhifa-module .zf-workspace-main .zf-toolbar-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:root .zhifa-module .zf-workspace-main .zf-toolbar-actions > button { min-width: 0; }

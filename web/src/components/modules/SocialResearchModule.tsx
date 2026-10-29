@@ -211,8 +211,8 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
             page === 'link' ? '采集公开网页、笔记或商品链接，作为研究资料保存。' :
               '检查所选账号并保存本次作品样本；有可靠编号时与历史记录比较。当前需手动发起，尚未自动定时检查。'}</p>
           {addingAccount && <>
-            <label className="research-field">账号名称<input aria-label="账号名称" maxLength={80} value={accountName} onChange={event => setAccountName(event.target.value)} placeholder="例如：重点关注的语文资料账号" /></label>
-            <label className="research-field">平台<WorkbenchSelect label="账号平台" value={platform} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} onChange={value => setPlatform(value as NativePlatform)} /></label>
+            <label className="research-field"><input aria-label="账号名称" maxLength={80} value={accountName} onChange={event => setAccountName(event.target.value)} placeholder="例如：重点关注的语文资料账号" /></label>
+            <label className="research-field"><WorkbenchSelect label="账号平台" value={platform} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} onChange={value => setPlatform(value as NativePlatform)} /></label>
           </>}
           {page === 'account' && <>
             <label className="research-field">关注账号<WorkbenchSelect label="关注账号" value={accountId}
@@ -231,8 +231,8 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
               {deviceError && <p className="research-error" role="alert">{deviceError}</p>}
             </section>
           </>}
-          {page !== 'account' && <label className="research-field">{addingAccount ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'}
-            <textarea aria-label={addingAccount ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'} rows={page === 'downloads' ? 8 : 4}
+          {page !== 'account' && <label className="research-field">{addingAccount ? null : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'}
+            <textarea aria-label={addingAccount ? '账号主页链接' : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'} rows={addingAccount ? 1 : page === 'downloads' ? 8 : 4}
               placeholder={addingAccount ? '粘贴账号主页链接或完整分享文字' : page === 'downloads' ? '每行一条链接，也可粘贴多段原始分享文字' : '粘贴链接或完整分享文字'}
               value={addingAccount ? accountDraft : link}
               onChange={event => addingAccount ? setAccountDraft(event.target.value) : setLink(event.target.value)} maxLength={8000} />
@@ -247,7 +247,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         <div className="research-result-pane">
           {addingAccount ? <section className="research-account-list" aria-label="已收集账号"><h3>关注账号 <span>{accounts.length}</span></h3>
             {!accounts.length && <div className="research-empty"><h3>从第一个关注账号开始</h3><p>添加主页后，可在动态监控中检查作品更新。</p></div>}
-            {accounts.map(value => <article key={value.id}><div><strong>{value.name}</strong><p>{value.platform === 'xhs' ? '小红书' : '抖音'} · 已收集</p></div>
+            {accounts.map(value => <article key={value.id}><span className="research-account-list__avatar" aria-hidden="true">{Array.from(value.name)[0]}</span><div><strong>{value.name}</strong><p>{value.platform === 'xhs' ? '小红书' : '抖音'}</p></div>
               <button type="button" className="ghost-button" onClick={() => chooseAccount(value)}>检查更新</button></article>)}
           </section> : page === 'history' && result ? <>
             <section className="research-analysis"><h3>作品样本对比</h3><p>以下为采集事实。历史样本不足时，暂不能确定作品表现变化的原因。</p>

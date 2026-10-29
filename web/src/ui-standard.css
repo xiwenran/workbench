@@ -49,10 +49,10 @@
 .conversation__header strong { font-family: var(--font-title); font-size: 17px; font-weight: 500; }
 .conversation__header small { font-size: 13px; }
 .conversation__main { background: var(--ui-white); }
-.conversation__messages { font-size: 13px; }
-.conversation__prose, .conversation__item-text { font-family: var(--font-sans); font-size: 13px; line-height: 1.8; }
+.conversation__messages { font-size: 14px; }
+.conversation__prose, .conversation__item-text { font-family: var(--font-sans); font-size: 14px; line-height: 1.7; }
 .conversation__composer { border: 0; box-shadow: var(--ui-shadow-input); border-radius: 12px; background: var(--ui-white); }
-.conversation__composer textarea { font-family: var(--font-sans); font-size: 13px; line-height: 1.8; min-height: 72px; background: var(--ui-white); resize: none; }
+.conversation__composer textarea { font-family: var(--font-sans); font-size: 14px; line-height: 1.7; min-height: 72px; background: var(--ui-white); resize: none; }
 .conversation__composer textarea:focus, .conversation__composer textarea:focus-visible { outline: none; border: 0; box-shadow: none; background: var(--ui-white); }
 .conversation__composer-footer small { font-size: 13px; }
 .conversation__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 12px; background: var(--ui-white); }

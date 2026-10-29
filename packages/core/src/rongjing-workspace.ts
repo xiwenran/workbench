@@ -78,11 +78,13 @@ export class RongjingWorkspace {
   }
   private engine() { if (!this.worker) throw new Error('当前版本尚未准备图片合成资源'); return this.worker; }
   private dto(t:any):RongjingTemplateDTO { return {key:t.key,name:t.name,category:t.category,templateType:t.template_type,points:t.screen_points,outputWidth:t.output_width ?? 0,outputHeight:t.output_height ?? 0,width:t.background.width,height:t.background.height,backgroundUrl:`/api/rongjing/templates/${encodeURIComponent(t.key)}/background`}; }
-  private async rawTemplates() { const result=await this.engine().run('list-templates',[]);this.protocolVersion=result.workspace_version??0;this.collageBackgroundSupported=result.capabilities?.collageBackground===true; if (!Array.isArray(result.templates)) throw new Error('模板列表格式不正确'); return result.templates as any[]; }
+  private listing?:Promise<any>;
+  private listTemplatesRaw() { const engine=this.engine(); if(!this.listing){ const pending=engine.run('list-templates',[]); this.listing=pending; pending.catch(()=>{ if(this.listing===pending) this.listing=undefined; }); } return this.listing; }
+  private async rawTemplates() { const result=await this.listTemplatesRaw();this.protocolVersion=result.workspace_version??0;this.collageBackgroundSupported=result.capabilities?.collageBackground===true; if (!Array.isArray(result.templates)) throw new Error('模板列表格式不正确'); return result.templates as any[]; }
   async listTemplates() {
     const unavailable=Object.fromEntries(Object.keys(rongjingCapabilities).map(k=>[k,false])) as typeof rongjingCapabilities;
     if(!this.worker) return {available:false,capabilities:unavailable,templates:[] as RongjingTemplateDTO[],message:'当前版本尚未准备图片合成资源'};
-    const result=await this.worker.run('list-templates',[]);
+    const result=await this.listTemplatesRaw();
     this.protocolVersion=result.workspace_version??0;this.collageBackgroundSupported=result.capabilities?.collageBackground===true;
     if(!Array.isArray(result.templates)) throw new Error('模板列表格式不正确');
     const current=result.workspace_version>=2;
@@ -126,7 +128,8 @@ export class RongjingWorkspace {
   private async action(action:string,payload:unknown,signal?:AbortSignal,extra?:{secrets?:unknown;onProgress?:(done:number,total:number)=>void;output?:string}) {
     const engine=this.engine(), output=extra?.output??path.join(path.dirname(engine.dataRoot),`${path.basename(engine.dataRoot)}-workspace-runs`,randomUUID());
     await fs.mkdir(output,{recursive:true}); if(await fs.realpath(output)!==output) throw new Error('处理目录包含符号链接');
-    return engine.run('workspace',['--action',action,'--output',output],signal,{payload,secrets:extra?.secrets,onProgress:extra?.onProgress});
+    this.listing=undefined;
+    try { return await engine.run('workspace',['--action',action,'--output',output],signal,{payload,secrets:extra?.secrets,onProgress:extra?.onProgress}); } finally { this.listing=undefined; }
   }
   private async activity(action:'activity-begin'|'activity-end'|'activity-renew',id:string,extra:Record<string,unknown>={}) {
     if(!this.protocolVersion)await this.rawTemplates();

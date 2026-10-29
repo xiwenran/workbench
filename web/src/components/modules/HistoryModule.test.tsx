@@ -60,7 +60,7 @@ test("历史页筛选、选择正文预览、确认成品和继续编辑", async
     await act(async () => button(host, "继续编辑").dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.equal(continued, artifact.id);
     await act(async () => button(host, "确认成品").dispatchEvent(new window.Event("click", { bubbles: true })));
-    assert.match(host.querySelector(".history-workspace__preview-head")?.textContent ?? "", /已确认成品/);
+    assert.match(host.querySelector(".history-info__head")?.textContent ?? "", /已确认成品/);
     const selectText = host.querySelector('[aria-label="查看 正文"]') as HTMLButtonElement;
     assert.ok(selectText);
     await act(async () => selectText.dispatchEvent(new window.Event("click", { bubbles: true })));

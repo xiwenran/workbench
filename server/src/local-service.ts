@@ -293,6 +293,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       "codex-cli": codexCliProvider
     }
   });
+  if (rongjing) void svc.rongjingWorkspace.listTemplates().catch(() => undefined);
   const researchAdapterRoot = options.managedCodex?.resourceRoot ? path.join(options.managedCodex.resourceRoot, "social-research/android")
     : fileURLToPath(new URL("../../tools/social-research-android/", import.meta.url));
   const researchEnvironment = new ResearchEnvironmentManager(options.appDataDir, researchAdapterRoot);

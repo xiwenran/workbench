@@ -136,7 +136,7 @@ export function App() {
   const [knowledgeVisited, setKnowledgeVisited] = useState(false);
   useEffect(() => { if (activeModule === 'knowledge') setKnowledgeVisited(true); }, [activeModule]);
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
-  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | 'publishing' | "skills" | undefined>();
+  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | 'publishing' | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
   const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
   const [videoVisited, setVideoVisited] = useState(false);
@@ -1032,7 +1032,7 @@ export function App() {
         {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={business.mobile.bootstrap} workspaceDirectories={business.mobile.workspaceDirectories} selectedProjectId={business.mobile.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} onSelectProject={keepBusinessWorkspace}/></div>}
         {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule onKnowledgeRequest={handleKnowledgeRequest} onRadarPreparation={value => { setKnowledgePreparation(value); setActiveModule("conversation"); }} pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} onMaintenance={workflow => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(workflow); }} onSourceHandoff={prepareSourceHandoff} onCapture={() => { setOutcomeCapture(null); setKnowledgeDialog('capture'); }} onSettings={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(true); setActiveModule('settings'); }} bootstrap={business.knowledge.bootstrap} workspaceDirectories={business.knowledge.workspaceDirectories} selectedProjectId={business.knowledge.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={keepBusinessWorkspace} /></div>}
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "video", "rongjing", "zhifa", "research", "products", "mobile-douyin", "knowledge"].includes(activeModule) ? "none" : undefined }}>
-          {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} />}
+          {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}
           {activeModule === "ingest" && (
@@ -1098,7 +1098,6 @@ export function App() {
           {activeModule === "settings" && (
             <SettingsModule
               preparationRequest={preparationRequest}
-              onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)}
               initialIntegration={integrationSettingsRequested}
               conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: keepBusinessWorkspace }}
               initialKnowledge={knowledgeSettingsRequested}

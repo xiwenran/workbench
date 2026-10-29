@@ -21,8 +21,6 @@ import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
 import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
 import { conversationApi } from "../../lib/conversation-api.js";
-import { NativeSkillsPanel } from "../NativeSkillsPanel.js";
-import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
@@ -32,7 +30,7 @@ import { PublishingAccountSettings } from '../PublishingWorkspacePanel.js';
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "about";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "about";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
@@ -43,7 +41,6 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
-  { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
   { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
@@ -61,8 +58,7 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 
 export function SettingsModule(props: {
   preparationRequest?: string;
-  onSkillConfigurationChanged?: () => void;
-  initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products" | "skills";
+  initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products";
   conversation?: PublishingConversationProps;
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
@@ -115,7 +111,6 @@ export function SettingsModule(props: {
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
   const [navSection, setNavSection] = useState<SettingsNavSection>(props.preparationRequest ? "workspace" : props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
-  const [skillTab, setSkillTab] = useState<"skills" | "plugins">("skills");
   const [guideOpen, setGuideOpen] = useState(false);
   const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
   const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
@@ -251,8 +246,6 @@ section === "project" ? (
               onRemoveImageProvider={props.onRemoveImageProvider}
             />
             </div>
-          ) : section === "skills" ? (
-            <div className="settings-page-stack"><div className="settings-service-card"><div className="studio-settings-tabs"><button type="button" className={skillTab === "skills" ? "is-active" : ""} onClick={() => setSkillTab("skills")}>技能</button><button type="button" className={skillTab === "plugins" ? "is-active" : ""} onClick={() => setSkillTab("plugins")}>插件</button></div></div>{skillTab === "skills" ? <NativeSkillsPanel bootstrap={props.bootstrap} workspaceDirectories={props.workspaceDirectories} onConfigurationChanged={props.onSkillConfigurationChanged} /> : <ConversationNativePanel threadId="" initialAction="plugins" groups={["插件"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={props.onSkillConfigurationChanged ?? (() => {})} onReview={async () => {}} />}</div>
           ) : (
             <>
               {managed && <CodexAccountPanel status={props.accountStatus ?? null} disconnected={Boolean(props.accountDisconnected)} refresh={props.onRefreshAccount} />}

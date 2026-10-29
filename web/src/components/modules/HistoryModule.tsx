@@ -171,24 +171,29 @@ export function HistoryModule(props: HistoryModuleProps) {
       {!selected && <aside className="history-workspace__preview" aria-label="内容预览"><h2 className="history-workspace__title">内容预览</h2><div className="history-empty">暂无选中的记录</div></aside>}
       {selected && <aside className="history-workspace__preview" aria-label="内容预览">
         <h2 className="history-workspace__title">内容预览</h2>
-        <div className="history-preview-grid">
+        <div className={`history-preview-grid${selected.kind === "text" ? " history-preview-grid--text" : ""}`}>
         <div className="history-workspace__preview-body">
           {selected.kind === "text" ? <pre>{selectedText || "正在读取正文…"}</pre>
             : selected.preview ? <img src={toFileUrl(selected.preview)} alt={selected.title} />
               : <div className="history-workspace__file">{selected.kind === "pptx" ? "PPT 文件已保存，暂无页图预览" : "图片文件已保存"}<small>{selected.path}</small></div>}
         </div>
           <section className="history-info">
-            <div className="history-workspace__preview-head"><h3>{selected.title}</h3><span>{selected.status === "confirmed" ? "已确认成品" : "草稿"}</span></div>
-            <p className="history-workspace__meta">{toolName(selected)} · {formatTime(selected.timestamp)}</p>
-        <div className="history-workspace__actions">
-          {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: artifact.id })}>整理草稿</button>}
-          {selected.status !== "confirmed" && !selected.external && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
-          {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
-          {!visual && !selected.external && props.onContinueContentEditing && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
-          {canDelete && <button type="button" className="studio-btn-ghost-sm history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}
-        </div>
-            <h4>生成说明</h4>
-            <dl className="history-facts"><div><dt>工具</dt><dd>{toolName(selected)}</dd></div><div><dt>时间</dt><dd>{formatTime(selected.timestamp)}</dd></div><div><dt>状态</dt><dd>{selected.status === "confirmed" ? "已确认成品" : "草稿"}</dd></div>{visual && <div><dt>张数</dt><dd>{visual.imagePaths.length} 张</dd></div>}<div><dt>保存位置</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
+            <div className="history-info__head">
+              <div><h3>{selected.title}</h3><p className="history-workspace__meta">{toolName(selected)} · {formatTime(selected.timestamp)} · {selected.status === "confirmed" ? "已确认成品" : "草稿"}</p></div>
+              <div className="history-workspace__actions">
+                {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="history-action--primary" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
+                {!visual && !selected.external && props.onContinueContentEditing && <button type="button" className="history-action--primary" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
+                {canDelete && <button type="button" className="history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}
+              </div>
+            </div>
+            <section className="history-facts-card">
+              <h4>生成说明</h4>
+              <dl className="history-facts"><div><dt>工具</dt><dd>{toolName(selected)}</dd></div><div><dt>时间</dt><dd>{formatTime(selected.timestamp)}</dd></div>{visual && <div><dt>张数</dt><dd>{visual.imagePaths.length} 张</dd></div>}<div><dt>保存位置</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
+              {(artifact && selected.kind === "image" || selected.status !== "confirmed" && !selected.external) && <div className="history-workspace__actions history-facts-card__actions">
+                {selected.status !== "confirmed" && !selected.external && <button type="button" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
+                {artifact && selected.kind === "image" && <button type="button" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: artifact.id })}>整理草稿</button>}
+              </div>}
+            </section>
           </section>
         </div>
         {selected.batch && selected.batch.length > 1 && <section className="history-batch"><h4>同批产物</h4><div>{selected.batch.map((url) => <img key={url} src={toFileUrl(url)} alt="" />)}</div></section>}
