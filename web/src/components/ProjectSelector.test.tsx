@@ -187,7 +187,7 @@ test("设置项目管理把每个文件夹列为一个项目，移出外部目�
     assert.match(recent.textContent ?? "", /当前/);
     await act(async () => click(recent.querySelector(".project-selector__item-main")!, view.window));
     assert.deepEqual(selected, ["/tmp/仅有会话"]);
-    const add = [...registry.querySelectorAll("button")].find((button) => button.textContent === "添加已有文件夹")!;
+    const add = [...registry.querySelectorAll("button")].find((button) => button.textContent === "登记已有文件夹")!;
     await act(async () => click(add, view.window));
     const remove = [...registry.querySelectorAll(".project-selector__item")].find((item) => item.textContent?.includes("/tmp/工程"))?.querySelector('[aria-label="移出列表工程"]');
     assert.ok(remove);

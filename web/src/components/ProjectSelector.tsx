@@ -61,8 +61,8 @@ export function ProjectSelector(props: ProjectSelectorProps) {
           <div className="project-selector__header">
             <span className="project-selector__group-label">项目文件夹</span>
             <div className="project-selector__flat-actions">
-              {props.onAddWorkspaceDirectory && <button type="button" className="ghost-button" onClick={props.onAddWorkspaceDirectory}>添加已有文件夹</button>}
-              <button type="button" className="ghost-button" onClick={() => setShowCreate((v) => !v)}>＋ 新建项目</button>
+              <button type="button" className="primary-button" onClick={() => setShowCreate((v) => !v)}>新建项目</button>
+              {props.onAddWorkspaceDirectory && <button type="button" className="ghost-button" onClick={props.onAddWorkspaceDirectory}>登记已有文件夹</button>}
             </div>
           </div>
           <p className="project-selector__hint">一个文件夹对应一个项目。移出列表会保留本机文件；只有工作台新建的项目可在这里删除文件夹。</p>
@@ -117,7 +117,7 @@ export function ProjectSelector(props: ProjectSelectorProps) {
                 </div>
               </div>;
             })}
-          </div> : <p className="project-selector__empty">还没有项目，点上方新建或添加已有文件夹。</p>}
+          </div> : <p className="project-selector__empty">还没有项目，点上方新建或登记已有文件夹。</p>}
           {props.directoryError && <p role="alert">目录读取失败：{props.directoryError}</p>}
         </div>
 
