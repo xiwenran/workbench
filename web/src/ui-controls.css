@@ -1094,3 +1094,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 商品管理：模板列标题行「商品模板」＋右侧「＋ 创建」小链接（原型） */
 :root .xhs-product__templates .xhs-product__template-heading { flex-direction: row; align-items: center; justify-content: space-between; }
 :root .xhs-product__templates .xhs-product__template-heading button.xhs-product__link { flex: none; height: auto; padding: 0 2px; border: 0; background: transparent; box-shadow: none; color: var(--ac-tx); font-size: 12px; }
+/* 抖音草稿：整行「＋ 添加常用音乐」、每首歌白卡片；无内容时主区只显示一句提示（原型） */
+:root .mobile-douyin__add { width: calc(100% - 24px); height: 34px; margin: 0 12px 8px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--ac-tx); font-size: 13px; cursor: pointer; }
+:root .mobile-douyin__song { background: var(--t-bg-raised); box-shadow: var(--sh1); border-radius: 12px; margin-bottom: 8px; }
+:root .conversation__empty-message { padding: 24px; }
+:root .conversation__empty-message p { margin: 0; font-size: 13px; color: var(--l1); }
