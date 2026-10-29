@@ -11,10 +11,12 @@
 }
 
 /* 模块切换：视图过渡只作用于主区，旧页淡出上移 170ms，新页从下方淡入 260ms；方向由 --dy 决定 */
-.main-stage { view-transition-name: main-stage; }
-::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-::view-transition-old(main-stage) { animation: wb-page-out 170ms var(--m-ease) both; }
-::view-transition-new(main-stage) { animation: wb-page-in 260ms var(--m-out) both; }
+/* 不给主区设 view-transition-name：它会成为固定定位元素的参照，页面顶部标题会错位。
+   改为整窗口截图做出入场，左侧导航单独命名并保持静止。 */
+.nav-rail { view-transition-name: wb-nav-rail; }
+::view-transition-old(wb-nav-rail), ::view-transition-new(wb-nav-rail), ::view-transition-group(wb-nav-rail) { animation: none; }
+::view-transition-old(root) { animation: wb-page-out 170ms var(--m-ease) both; }
+::view-transition-new(root) { animation: wb-page-in 260ms var(--m-out) both; }
 @keyframes wb-page-out { to { opacity: 0; transform: translateY(calc(var(--dy, 1) * -14px)); } }
 @keyframes wb-page-in { from { opacity: 0; transform: translateY(calc(var(--dy, 1) * 18px)); } to { opacity: 1; transform: none; } }
 /* 模块切换已由视图过渡负责，原主区子元素进场动画关闭，避免叠加 */
@@ -72,7 +74,7 @@
 
 /* 减少动态效果：关闭全部新增动效 */
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(main-stage), ::view-transition-new(main-stage) { animation: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
   .wb-ripple, .workbench-modal, :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button) { animation: none; }
   .wb-slider { transition: none; }
 }
