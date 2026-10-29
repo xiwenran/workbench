@@ -47,6 +47,7 @@ import { ConversationModule } from "./components/modules/ConversationModule.js";
 import { KnowledgeContentModule } from "./components/modules/KnowledgeContentModule.js";
 import { NativeWorkflowModule, type WorkflowHistoryHandoff } from "./components/modules/NativeWorkflowModule.js";
 import { SkillsModule } from "./components/modules/SkillsModule.js";
+import "./animation-effects.css";
 import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
 import { WorkbenchModal } from "./components/WorkbenchModal.js";
 import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
