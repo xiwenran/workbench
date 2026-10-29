@@ -1091,3 +1091,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 图片创作：未开始时不显示「开始创作」页头（原型无页头）；空状态大标题用渐变文字 */
 :root .native-workflow--visual .conversation__header--new { display: none; }
 :root .conversation__empty-title--gradient { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 22px; font-weight: 600; }
+/* 商品管理：模板列标题行「商品模板」＋右侧「＋ 创建」小链接（原型） */
+:root .xhs-product__templates .xhs-product__template-heading { flex-direction: row; align-items: center; justify-content: space-between; }
+:root .xhs-product__templates .xhs-product__template-heading button.xhs-product__link { flex: none; height: auto; padding: 0 2px; border: 0; background: transparent; box-shadow: none; color: var(--ac-tx); font-size: 12px; }

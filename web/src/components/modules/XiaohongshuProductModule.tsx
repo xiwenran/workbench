@@ -12,7 +12,7 @@ export function createTemplateDraft(outputDirectory: string): string {
   return `我要创建一个可复用的商品图片模板。我会通过附件添加参考图，并补充风格和版式要求。请结合参考确认模板需求，在会话中展示真实图片结果，支持继续修改。确认后将模板保存在商品模板库并登记，商品图片默认保存到${outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
 }
 
-export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, active = true, onSelectProject, onAddWorkspaceDirectory, onOpenSettings }: {
+export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, active = true, onSelectProject, onAddWorkspaceDirectory }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories: WorkspaceDirectory[];
   selectedProjectId: string;
@@ -49,12 +49,12 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
       <nav aria-label="商品功能">{entries.map(value => <button type="button" key={value.id} aria-current={entry === value.id ? "page" : undefined} onClick={() => setEntry(value.id)}>{value.label}</button>)}</nav>
     </aside>
     <main className="xhs-product__main">
-      <header className="xhs-product__header"><h2>{current.label}</h2><button type="button" onClick={onOpenSettings}>去设置</button></header>
+      <header className="xhs-product__header"><h2>{current.label}</h2></header>
       {!project && <p className="xhs-product__notice">商品保存位置尚未准备，请刷新工作台。</p>}
       {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {project && !data && !error && <p className="xhs-product__notice">正在读取商品工作区…</p>}
       {data && entry === "templates" && <section className="xhs-product__templates" aria-label="商品模板">
-        <div className="xhs-product__template-heading"><h3>商品模板</h3><div><button type="button" onClick={() => setRevision(value => value + 1)}>刷新模板</button> <button type="button" onClick={() => { setSelected(""); addDraft(createTemplateDraft(data.outputDirectory)); }}>＋ 创建模板</button></div></div>
+        <div className="xhs-product__template-heading"><h3>商品模板</h3><div><button type="button" className="xhs-product__link" onClick={() => { setSelected(""); addDraft(createTemplateDraft(data.outputDirectory)); }}>＋ 创建</button></div></div>
         <div className="xhs-product__template-list">{data.templates.map(template => <button type="button" key={template.id} className="xhs-product__template" aria-pressed={selected === template.id} onClick={() => setSelected(template.id)}>
           {template.previewUrl && <img src={template.previewUrl} alt="" />}<span>{template.name}<small>{template.custom ? "自建模板" : "商品参考"}</small></span><span className="xhs-product__check" aria-hidden="true">✓</span>
         </button>)}</div>

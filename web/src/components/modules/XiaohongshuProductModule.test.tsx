@@ -74,7 +74,7 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
     assert.equal(send.mock.calls[0]!.arguments[1]!.productTemplateId, "one");
     assert.equal(send.mock.calls[0]!.arguments[1]!.text, "请使用已选商品模板制作图片。");
-    await click("创建模板");
+    await click("＋ 创建");
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /创建一个可复用的商品图片模板/);
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/商品\/商品名\/批次/);
     await click("网盘资料");
@@ -84,7 +84,6 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     await click("商品上传");
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.equal(host.querySelector(".xhs-product__main input"), null);
-    await click("去设置"); assert.equal(opened, 1);
     assert.equal(start.mock.callCount(), 1);
     for (const [index, label, binding] of [[0, "模板生成", workspace.bindings.templates], [1, "网盘资料", workspace.bindings.drive], [2, "商品上传", workspace.bindings.upload]] as const) {
       await click(label);
