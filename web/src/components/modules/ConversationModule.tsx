@@ -1425,7 +1425,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {!independentExecutor && !controllerUnavailable && <div className="conversation__composer">
         <div className="conversation__workspace" ref={directoryAnchor}>
           <button type="button" className="conversation__cwd-trigger" title={cwd} aria-haspopup="menu" aria-expanded={directoryMenuOpen} disabled={embedded || !!preparation || !!chatAnalysis} onClick={() => { mainRef.current?.querySelectorAll(".conversation__composer details[open]").forEach(node => node.removeAttribute("open")); setDirectoryMenuOpen(!directoryMenuOpen); setSkillMenuOpen(false); setConversationMenu(null); }}><span aria-hidden="true">▱</span><span>{directoryLabel(cwd) || "选择项目"}</span><span aria-hidden="true">⌄</span></button>
-          <small className="conversation__cwd-status">{embedded ? "本功能的保存位置" : threadId ? "当前会话目录" : "新聊天保存到此项目"}</small>
+          {!embedded && <small className="conversation__cwd-status">{threadId ? "当前会话目录" : "新聊天保存到此项目"}</small>}
         {directoryMenuOpen && !chatAnalysis && !embedded && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
           {directories.map((directory) => {
             const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");

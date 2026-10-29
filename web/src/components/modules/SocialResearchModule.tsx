@@ -8,7 +8,7 @@ import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { ConversationModule } from './ConversationModule.js';
 import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
 
-const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '批量下载' }, { id: 'feedback', label: '我的数据' }] as const;
+const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '采集与下载' }, { id: 'feedback', label: '后台分析' }] as const;
 const statusLabels: Record<ResearchJob['status'], string> = {
   running: '采集中', complete: '已保存', partial: '已保存部分内容', blocked: '本次未取得内容', failed: '未完成', unknown: '状态待确认'
 };
@@ -199,7 +199,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       {error && <p className="research-error" role="alert">{error}</p>}
       {notice && <p className="research-notice" role="status">{notice}</p>}
       {!(page === 'feedback' ? feedbackProjectId : projectId) && <p className="research-notice">{page === 'feedback' ? '运营数据' : '内容雷达'}资料空间正在准备，请稍后重试。</p>}
-      {page === 'feedback' ? feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : ''}`}>
+      {page === 'feedback' ? feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : addingAccount ? 'research-workspace--accounts' : ''}`}>
         {page === 'history' ? <div className="research-history" aria-label="最近采集记录">
           <p className="research-muted">选择采集记录，查看作品与评论</p>
           {!jobs.length && <p className="research-empty-list">还没有采集记录。</p>}

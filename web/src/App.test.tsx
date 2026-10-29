@@ -62,7 +62,7 @@ test("业务空间集成：切换已登记和普通 AI 目录后运营反馈仍�
   try {
     await act(async () => root.render(<App />));
     await click(".nav-rail__group-btn", "内容雷达");
-    await click(".research-nav__items button", "我的数据");
+    await click(".research-nav__items button", "后台分析");
     assert.deepEqual(feedbackReads, ["business-feedback"]);
     assert.deepEqual(radarReads, ["business-research"]);
     for (const directory of ["/fixture/unregistered", registered.path]) {

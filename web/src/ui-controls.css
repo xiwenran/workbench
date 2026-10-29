@@ -1099,3 +1099,13 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .mobile-douyin__song { background: var(--t-bg-raised); box-shadow: var(--sh1); border-radius: 12px; margin-bottom: 8px; }
 :root .conversation__empty-message { padding: 24px; }
 :root .conversation__empty-message p { margin: 0; font-size: 13px; color: var(--l1); }
+
+/* ===== 内容雷达（原型）：去掉说明小字；账号库改单栏——收集账号为一行（名称、主页链接、平台、按钮），下方为关注账号列表 ===== */
+:root .research-intro { display: none; }
+:root .research-workspace--accounts { display: flex !important; flex-direction: column; gap: 14px; grid-template-columns: none !important; }
+:root .research-workspace--accounts > .research-form { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1.4fr) 96px; align-items: end; gap: 8px; padding: 14px 16px; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); overflow: visible; }
+:root .research-workspace--accounts > .research-form .research-field { display: grid; gap: 4px; font-size: 12px; color: var(--l3); margin: 0; }
+:root .research-workspace--accounts > .research-form textarea { height: 34px; min-height: 34px; resize: none; padding: 7px 12px; }
+:root .research-workspace--accounts > .research-form button[type="submit"] { height: 34px; margin: 0; background: var(--grad); color: #fff; border: 0; border-radius: 10px; }
+:root .research-workspace--accounts > .research-form > p:not(.research-intro) { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--l3); }
+:root .research-workspace--accounts > .research-result-pane { flex: 1; min-height: 0; }
