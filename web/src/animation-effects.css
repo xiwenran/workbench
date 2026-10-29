@@ -54,3 +54,44 @@
 }
 :root .animation-gallery__card { border: 0; box-shadow: var(--shc); }
 :root .animation-gallery__card:hover { transform: translateY(-1px); box-shadow: var(--shch); }
+
+/* 扩展技能（原型第 5 轮）：顶部分类标签，动画效果铺满主区，其余分类为中栏技能列表＋右侧详情卡，插件为次要入口 */
+:root .skills-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+:root .skills-page__tabs { display: flex; align-items: center; gap: 8px; padding: 12px 24px; }
+:root .skills-page__tabs .studio-settings-tabs { flex-wrap: nowrap; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
+:root .skills-page__tabs .studio-settings-tabs button { min-width: 84px; min-height: 28px; padding: 0 12px; font-size: 12px; white-space: nowrap; }
+:root .skills-page__tabs .studio-settings-tabs button.is-active { box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .skills-page__tabs .studio-settings-tabs button::after { display: none; }
+:root .skills-page__plugins { height: 28px; min-width: 64px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.88); color: var(--l2); font-size: 12px; cursor: pointer; }
+:root .skills-page__plugins.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .skills-page__error { margin: 0 24px 8px; }
+:root .skills-page .third-party-skills__body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+:root .skills-page__split { display: grid; flex: 1; grid-template-columns: 232px minmax(0, 1fr); gap: 16px; min-height: 0; padding: 0 24px 16px; }
+:root .skills-page__list { display: grid; align-content: start; gap: 8px; min-height: 0; padding-top: 6px; overflow-y: auto; }
+:root .skills-page__item { display: grid; gap: 2px; padding: 10px 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); text-align: left; cursor: pointer; }
+:root .skills-page__item strong { font-size: 13px; font-weight: 600; color: var(--l1); }
+:root .skills-page__item small, :root .skill-row__text small { overflow: hidden; color: var(--l3); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+:root .skills-page__item.is-active { background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .skills-page__detail { min-height: 0; padding-top: 6px; overflow-y: auto; }
+:root .skill-detail { display: grid; gap: 14px; padding: 20px; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .skill-detail__text { margin: 0; color: var(--l2); line-height: 1.9; white-space: pre-wrap; }
+:root .skill-detail > .skill-row__link { justify-self: start; }
+:root .skill-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--t-bg-raised); box-shadow: var(--shc); }
+:root .skill-row--detail { padding: 0; background: transparent; box-shadow: none; }
+:root .skill-row .module-icon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--ac-t); color: var(--ac-tx); }
+:root .skill-row--detail .module-icon { width: 44px; height: 44px; border-radius: 12px; }
+:root .skill-row .module-icon svg { width: 18px; height: 18px; }
+:root .skill-row__text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+:root .skill-row__text strong { font-size: 14px; color: var(--l1); }
+:root .skill-row--detail .skill-row__text strong { font-size: 16px; }
+:root .skill-row__link { padding: 0; border: 0; background: transparent; color: var(--ac-tx); font-size: 12px; cursor: pointer; white-space: nowrap; }
+:root .skill-row > .primary-button, :root .skill-row > .ghost-button { min-width: 64px; height: 30px; padding: 0 12px; font-size: 12px; justify-content: center; }
+:root .skills-page__single { flex: 1; min-height: 0; padding: 6px 24px 16px; overflow-y: auto; }
+:root .plugin-list { display: grid; gap: 10px; }
+:root .skill-modal { display: grid; gap: 12px; padding: 18px 22px 22px; }
+:root .skill-modal p { margin: 0; }
+:root .skill-modal__text { color: var(--l2); font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 50vh; overflow-y: auto; }
+:root .skill-modal .field-label { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 12px; margin: 0; }
+:root .skill-modal__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+:root .skill-modal__actions button { min-width: 88px; justify-content: center; }
+:root .skill-row .native-skills-panel__tag { height: auto; padding: 0; background: transparent; color: var(--l3); font-size: 12px; white-space: nowrap; }
