@@ -3,8 +3,9 @@ import type { ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchFileField } from "./WorkbenchFileField.js";
+import { SettingsRow } from "./SettingsKit.js";
 
-export function ZhifaBackupPanel({ projectId, onRestored }: { projectId?: string | null; onRestored(): Promise<void> }) {
+export function ZhifaBackupPanel({ projectId, onRestored, slot }: { projectId?: string | null; onRestored(): Promise<void>; slot?: "export" | "import" }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [plan, setPlan] = useState<{ projectId: string; view: ZhifaBackupPreview }>();
   const [closed, setClosed] = useState(false);
@@ -42,6 +43,16 @@ export function ZhifaBackupPanel({ projectId, onRestored }: { projectId?: string
       } finally { setPlan(undefined); setClosed(false); }
     });
   }
+  if (slot) return <>
+    <SettingsRow label="发布排期">{slot === "export" ? <button type="button" className="ghost-button" disabled={busy || !projectId} onClick={() => void exportBackup()}>导出</button> : <WorkbenchFileField compact ariaLabel="导入发布排期备份" buttonText="选择备份" selection="" accept=".json,application/json" disabled={busy || !projectId} onFiles={files => { const file = files[0]; if (file) void preview(file); }} />}</SettingsRow>
+    {busy && <p className="sc__hint" role="status">正在处理备份，请勿关闭…</p>}{error && <p className="sc__alert" role="alert">{error}</p>}{notice && <p className="sc__hint" role="status">{notice}</p>}
+    {plan && <WorkbenchModal label="恢复知发迁移备份" onClose={() => { if (!busy) setPlan(undefined); }}>
+      <p>项目文件 {plan.view.files} 份，其中素材 {plan.view.media} 份；共享发布事实 {plan.view.facts} 份。</p>
+      {plan.view.warnings.map(warning => <p key={warning}>{warning}</p>)}
+      <label className="zf-check"><input type="checkbox" checked={closed} disabled={busy} onChange={event => setClosed(event.target.checked)} />已退出其他工作台版本</label>
+      <button type="button" className="zf-primary" disabled={busy || !closed || plan.projectId !== projectId || plan.view.expiresAt <= Date.now()} onClick={() => void restore()}>确认恢复知发迁移备份</button>
+    </WorkbenchModal>}
+  </>;
   return <section className="settings-card zf-settings-card"><h3>发布排期备份</h3>
     
     

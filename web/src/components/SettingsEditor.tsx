@@ -4,6 +4,7 @@ import type { BootstrapState } from "../shared/contracts.js";
 import type { SettingsSection } from "../lib/helpers.js";
 import { defaultImageProviderLabel, defaultProviderLabel, imageKindLabel, providerKindLabel } from "../lib/helpers.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { APP_VERSION } from "../lib/app-version.js";
 import { SettingsCard, SettingsFold, SettingsRow, SettingsStatus } from "./SettingsKit.js";
 import { RuntimeComponentsCard, useRuntimeComponentsContext } from "./RuntimeComponents.js";
 import {
@@ -63,15 +64,18 @@ export function SettingsEditor(props: {
     <div className="settings-editor-inner">
       {props.activeSection === "workspace" ? (
         <div className="settings-page-stack">
-          <SettingsCard title="软件会自动使用你电脑上已有的工具" description="确认项目保存位置后，软件会自动检查电脑准备情况。">
-            <SettingsRow label="工作台名称" hint="这个名称显示在主页上，留空会用「工作台」。">
+          <SettingsCard title="工作台">
+            <SettingsRow label="工作台名称">
               <input aria-label="工作台名称" value={props.settingsDraft.workspaceName ?? ""} onChange={(event) => props.onSettingsChange((current) => ({ ...current, workspaceName: event.target.value }))} placeholder="西里的工作台" />
             </SettingsRow>
-            <SettingsRow label="项目保存位置" hint="建议选择常用文件夹，例如「文稿」，或专门新建一个文件夹。">
+            <SettingsRow label="项目保存位置">
               <div className="sc-row__stack">
                 <input aria-label="项目保存位置" value={props.settingsDraft.projectRoot} onChange={(event) => props.onSettingsChange((current) => ({ ...current, projectRoot: event.target.value }))} placeholder="~/Documents/Content Workbench Projects" />
                 <div className="sc-inline"><button className="ghost-button" onClick={() => void props.onPickProjectDirectory()}>选择文件夹</button></div>
               </div>
+            </SettingsRow>
+            <SettingsRow label="版本">
+              <span className="sc-version">{APP_VERSION}</span>
             </SettingsRow>
           </SettingsCard>
           <RuntimeComponentsCard />

@@ -152,7 +152,7 @@ export function HistoryModule(props: HistoryModuleProps) {
 
   return <div className="history-shell history-workspace">
     {loadErrors.map(error => <p key={error} role="alert">读取记录失败：{error}</p>)}
-    {loading ? <div className="history-empty">正在加载…</div> : items.length === 0 ? <div className="history-empty">还没有内容记录</div> : <div className="history-workspace__panes">
+    {loading ? <div className="history-empty">正在加载…</div> : <div className="history-workspace__panes">
       <section className="history-workspace__list" aria-label="历史列表">
         <h2 className="history-workspace__title">创作记录</h2>
         <div className="history-workspace__filters">
@@ -165,8 +165,9 @@ export function HistoryModule(props: HistoryModuleProps) {
             <span className="history-row__body"><span className="history-row__tool">{toolName(item)} · {item.title}</span><span className="history-row__time">{formatTime(item.timestamp)}</span></span>
             <span className="history-row__status">{item.status === "confirmed" ? "已确认" : "草稿"}</span>
           </button>
-        </li>)}</ul>
+        </li>)}{!visible.length && <li className="history-empty">{items.length ? "没有符合筛选的记录" : "还没有内容记录"}</li>}</ul>
       </section>
+      {!selected && <aside className="history-workspace__preview" aria-label="内容预览"><h2 className="history-workspace__title">内容预览</h2><div className="history-empty">暂无选中的记录</div></aside>}
       {selected && <aside className="history-workspace__preview" aria-label="内容预览">
         <h2 className="history-workspace__title">内容预览</h2>
         <div className="history-preview-grid">

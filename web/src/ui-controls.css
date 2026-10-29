@@ -1199,3 +1199,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .native-workflow__ratios:not(.native-workflow__ratios--density) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
 :root .native-workflow__ratios:not(.native-workflow__ratios--density) > span { grid-row: 1; grid-column: 1 / -1; }
 :root .native-workflow__ratios:not(.native-workflow__ratios--density) > button { grid-row: 2; }
+/* 发布账号列表：渠道与核对状态用小标签，与原型一致 */
+:root .zf-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; background: rgba(60,60,67,.06); font-size: 12px; color: var(--l2); white-space: nowrap; }
+:root .zf-tag.is-ok { background: rgba(52,199,89,.12); color: #248a3d; }
+:root .zf-tag.is-warn { background: rgba(255,149,0,.14); color: #b25f00; }
+:root .zhifa-settings .zf-row__control input.zf-wide { width: 280px; }
+:root .publishing-workspace__settings .publishing-workspace__account { margin: 0; padding: 0; background: transparent; box-shadow: none; }

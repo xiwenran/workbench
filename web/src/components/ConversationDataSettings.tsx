@@ -1,3 +1,4 @@
+import { SettingsCard, SettingsRow } from "./SettingsKit.js";
 import { useState } from "react";
 import type { BootstrapState, WorkspaceDirectory } from "../shared/contracts.js";
 import type { CodexThread, SourceCodexSession } from "@core/conversation-types.js";
@@ -27,10 +28,10 @@ export function ConversationDataSettings({ bootstrap, directories, onImported }:
     ...directories.filter((directory) => directory.status === "available").map((directory) => [directory.cwd, { cwd: directory.cwd, name: directory.name }] as const),
     ...(bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => [project.path, { cwd: project.path, name: project.name, projectId: project.id }] as const)
   ]).values()];
-  return <div className="conversation-data-settings settings-page-stack"><ArchivedConversationsPanel onOpen={onImported} /><section className="settings-service-card"><h4>导入 Codex 会话</h4>
-    <button className="primary-button" onClick={() => setImportOpen(true)}>选择旧会话</button>
+  return <div className="conversation-data-settings settings-page-stack"><ArchivedConversationsPanel onOpen={onImported} /><SettingsCard title="导入本机会话">
+    <SettingsRow label="本机 Codex 会话"><button className="ghost-button" onClick={() => setImportOpen(true)}>选择并导入</button></SettingsRow>
     {importOpen && <WorkbenchModal label="导入旧会话" onClose={() => { setImportOpen(false); setSource(null); }}><SourceConversationsPanel currentCwd="" directories={targets} nativeBusy={false} onView={setSource} onImported={(thread, cwd) => { setImportOpen(false); onImported(thread.id, cwd); }} />{source && <SourceConversationViewer source={source} onClose={() => setSource(null)} />}</WorkbenchModal>}
-  </section><section className="settings-service-card"><h4>工作台旧会话</h4><button className="ghost-button" disabled={scanBusy} onClick={() => void scan()}>补齐旧会话</button>
+    <SettingsRow label="工作台旧会话"><button className="ghost-button" disabled={scanBusy} onClick={() => void scan()}>补齐</button></SettingsRow>
     {scanOpen && <WorkbenchModal label="工作台旧会话" onClose={() => setScanOpen(false)}>{scanBusy && <p role="status">正在读取旧会话…</p>}{scanError && <p role="alert">{scanError}</p>}{scanRecords.map(thread => <article key={thread.id}><div><strong title={sessionTitle(thread, "", false)}>{sessionTitle(thread, "", false)}</strong></div><button className="ghost-button" disabled={!thread.cwd} onClick={() => { setScanOpen(false); onImported(thread.id, thread.cwd!); }}>打开会话</button></article>)}{!scanBusy && !scanError && !scanRecords.length && <p>没有可显示的工作台旧会话。</p>}{scanCursor && <button className="ghost-button" disabled={scanBusy} onClick={() => void scan(scanCursor)}>读取更多旧会话</button>}</WorkbenchModal>}
-  </section></div>;
+  </SettingsCard></div>;
 }

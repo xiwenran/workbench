@@ -26,11 +26,13 @@ import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
+import { SettingsCard } from "../SettingsKit.js";
+import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 import { PublishingAccountSettings } from '../PublishingWorkspacePanel.js';
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "about";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
@@ -43,11 +45,13 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
   { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
   { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
+  { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
+  { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
 ];
 
 /** 按原型合并后的分区：被并入的旧分区在所属分区里依次显示，外部跳转到旧分区时落到所属分区 */
-const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa"] };
-const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "project", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
+const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { about: ["workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa"] };
+const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "about", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
 function toNavSection(section: SettingsSection): SettingsNavSection {
@@ -139,7 +143,7 @@ export function SettingsModule(props: {
 
   function handleNavSelect(id: SettingsNavSection) {
     setNavSection(id);
-    if (id === "workspace" || id === "project") {
+    if (id === "workspace" || id === "project" || id === "about") {
       prevActiveSection.current = "workspace";
       props.onSectionChange("workspace");
     } else if (id === "ai") {
@@ -209,8 +213,9 @@ section === "project" ? (
           ) : section === "data" ? (
             <div className="settings-page-stack">
               <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
-              <RongjingSettings />
-              <ZhifaSettings projectId={integrationProjectId || null} part="backup" />
+              <SettingsCard title="导出备份"><RongjingSettings slot="export" /><ZhifaBackupPanel slot="export" projectId={integrationProjectId || null} onRestored={async () => {}} /><ZhifaSettings projectId={integrationProjectId || null} part="draftExport" /></SettingsCard>
+              <SettingsCard title="清理数据"><RongjingSettings slot="cleanup" /></SettingsCard>
+              <SettingsCard title="导入备份"><RongjingSettings slot="import" /><ZhifaBackupPanel slot="import" projectId={integrationProjectId || null} onRestored={async () => {}} /><ZhifaSettings projectId={integrationProjectId || null} part="draftImport" /></SettingsCard>
             </div>
           ) : section === "connections" ? (
             <div className="settings-page-stack">
@@ -222,13 +227,14 @@ section === "project" ? (
                 
               </aside>, document.body)}
             </div>
+          ) : section === "computer" ? (
+            <ComputerUseSettings />
           ) : section === "github" ? (
             <GitHubRepositoryPanel />
           ) : section === "lark" ? (
             <LarkConnectionPanel />
           ) : section === "workspace" ? (
             <div className="settings-page-stack">
-            <ComputerUseSettings />
             <SettingsEditor
               activeSection="workspace"
               bootstrap={props.bootstrap}

@@ -4,6 +4,7 @@ import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchFileField } from "./WorkbenchFileField.js";
+import { SettingsRow } from "./SettingsKit.js";
 import { CloudPublisherInstall } from "./CloudPublisherInstall.js";
 import { ZhifaBackupPanel } from "./ZhifaBackupPanel.js";
 import { ZhifaImportPreferences } from './zhifa/ZhifaImportPreferences.js';
@@ -11,7 +12,7 @@ import type { ZhifaAccounts, ZhifaMusicItem, ZhifaWorkspaceState } from "@core/z
 
 const PARTS = { feishu: ["feishu"], schedule: ["schedule", "import", "music"], accounts: ["accounts", "host", "cloud"], backup: ["backup"] } as const;
 
-export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: string | null; onOpenSkills?: () => void; part?: "yixiaoer" | keyof typeof PARTS } = {}) {
+export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: string | null; onOpenSkills?: () => void; part?: "yixiaoer" | "draftExport" | "draftImport" | keyof typeof PARTS } = {}) {
   const api = getWorkbenchApi();
   const [settings, setSettings] = useState<Settings>();
   const [busy, setBusy] = useState(false);
@@ -155,6 +156,17 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       } catch (cause) { setRestorePreview(undefined); throw cause; }
     });
   }
+  if (part === "draftExport" || part === "draftImport") return <>
+    <SettingsRow label="项目工作草稿">{part === "draftExport" ? <button type="button" className="ghost-button" disabled={busy || !projectId} onClick={() => void exportWorkspace()}>导出</button> : <WorkbenchFileField compact ariaLabel="恢复项目工作草稿" buttonText="选择备份" selection="" accept=".json,application/json" disabled={busy || !projectId} onFiles={files => { const file = files[0]; if (file) void prepareRestore(file); }} />}</SettingsRow>
+    {error && <p className="sc__alert" role="alert">{error}</p>}{notice && <p className="sc__hint" role="status">{notice}</p>}
+    {restorePreview && <WorkbenchModal label="恢复项目工作草稿" onClose={() => setRestorePreview(undefined)}>
+      <p>恢复会替换当前项目的账号池、时间窗、本地稿与安排。请核对变化后确认。</p>
+      <dl className="zf-meta"><dt>账号池</dt><dd>{restorePreview.before?.accounts.length ?? 0} → {restorePreview.state.accounts.length}</dd><dt>时间窗</dt><dd>{restorePreview.before?.windows.length ?? 0} → {restorePreview.state.windows.length}</dd><dt>本地稿</dt><dd>{Object.keys(restorePreview.before?.noteDrafts ?? {}).length} → {Object.keys(restorePreview.state.noteDrafts).length}</dd><dt>安排</dt><dd>{Object.keys(restorePreview.before?.assignments ?? {}).length} → {Object.keys(restorePreview.state.assignments).length}</dd></dl>
+      <details><summary>查看备份内容</summary><pre>{JSON.stringify(restorePreview.state, null, 2)}</pre></details>
+      <p className="zf-intro">不恢复素材文件、密钥、授权或已发布账本，不启动调度。</p>
+      <div className="zf-actions"><button type="button" disabled={busy} onClick={() => setRestorePreview(undefined)}>取消</button><button type="button" disabled={busy} onClick={() => void confirmRestore()}>确认恢复工作草稿</button></div>
+    </WorkbenchModal>}
+  </>;
   if (!settings) return <div className="zhifa-settings">{error ? <p role="alert">{error}</p> : <p>正在读取知发设置…</p>}</div>;
   const updateFeishu = (patch: Partial<Settings["feishu"]>) => setSettings({ ...settings, feishu: { ...settings.feishu, ...patch } });
   const secretField = (label: string, name: IntegrationSecretName, configured: boolean) => <div className="zf-secret-row" key={name}>
@@ -192,12 +204,17 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       <button type="button" className="zf-primary" disabled={busy} onClick={() => void save("feishu", { feishu: { appId: settings.feishu.appId, tableId: settings.feishu.tableId, wikiUrl: settings.feishu.wikiUrl, tables: { xiaohongshu: { tableId: settings.feishu.tables.xiaohongshu.tableId }, douyin: { tableId: settings.feishu.tables.douyin.tableId } } } })}>保存飞书配置</button>
       <button type="button" disabled={busy || !projectId} onClick={() => void checkConnection("feishu")}>检查飞书连接</button>{!projectId && <p className="zf-intro">先在工作台选择项目，再检查连接。</p>}
     </section>}
+    {part === "accounts" ? <section className="settings-card zf-settings-card"><h3>发布渠道</h3>
+      <div className="zf-row"><span className="zf-row__label">蚁小二账号</span><div className="zf-row__control"><span className="zf-row__value">{accounts ? `${accounts.accounts.length} 个 · 知发授权 ${accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length} 个` : "未读取"}</span><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新</button></div></div>
+      <label className="zf-row zf-row--switch"><span className="zf-row__label">此设备作为发布主机</span><span className="sc-switch"><input type="checkbox" role="switch" aria-label="此设备作为发布主机" checked={settings.schedule.isMasterPublisher} disabled={busy} onChange={event => void save("schedule", { schedule: { periods: settings.schedule.periods, isMasterPublisher: event.target.checked } })} /><span className="sc-switch__track" /></span></label>
+    </section> : <>
     {show("accounts") && <><section className="settings-card zf-settings-card"><h3>账号连接状态</h3><dl className="zf-meta"><dt>账号总数</dt><dd>{accounts?.accounts.length ?? "—"}</dd><dt>知发账号范围</dt><dd>{accounts ? accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length : "—"}</dd></dl><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新账号状态</button></section></>}
     {show("schedule") && <section className="settings-card zf-settings-card"><h3>发布排期调度</h3>
       {settings.schedule.periods.map((period, index) => <div className="zf-row" key={index}><span className="zf-row__label">时段 {index + 1}</span><div className="zf-row__control"><input type="time" aria-label={`时段${index + 1}开始`} value={period.startTime} disabled={busy} onChange={(event) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, startTime: event.target.value } : value) } })} /><span className="zf-row__dash">–</span><input type="time" aria-label={`时段${index + 1}结束`} value={period.endTime} disabled={busy} onChange={(event) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, endTime: event.target.value } : value) } })} /><WorkbenchSelect label={`扫描间隔${index + 1}`} value={String(period.intervalMinutes)} disabled={busy} options={[5, 10, 15, 20, 30, 60, 120, ...(![5, 10, 15, 20, 30, 60, 120].includes(period.intervalMinutes) ? [period.intervalMinutes] : [])].map((value) => ({ value: String(value), label: `每 ${value} 分钟` }))} onChange={(value) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, intervalMinutes: Number(value) } : value) } })} /><button type="button" className="zf-row__remove" aria-label={`移除时间段${index + 1}`} disabled={busy || settings.schedule.periods.length <= 1} onClick={() => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.filter((_, i) => i !== index) } })}>×</button></div></div>)}
       <div className="zf-foot"><button type="button" disabled={busy || settings.schedule.periods.length >= 10} onClick={() => setSettings({ ...settings, schedule: { ...settings.schedule, periods: [...settings.schedule.periods, { startTime: "09:00", endTime: "18:00", intervalMinutes: 30 }] } })}>添加时间段</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("schedule", { schedule: { periods: settings.schedule.periods, isMasterPublisher: settings.schedule.isMasterPublisher } })}>保存更改</button></div>
     </section>}
     {show("host") && <section className="settings-card zf-settings-card"><h3>发布主机</h3><label className="zf-row zf-row--switch"><span className="zf-row__label">此设备作为发布主机</span><span className="sc-switch"><input type="checkbox" role="switch" aria-label="此设备作为发布主机" checked={settings.schedule.isMasterPublisher} disabled={busy} onChange={event => void save("schedule", { schedule: { periods: settings.schedule.periods, isMasterPublisher: event.target.checked } })} /><span className="sc-switch__track" /></span></label></section>}
+    </>}
     {show("music") && <section className="settings-card zf-settings-card"><h3>抖音默认配乐</h3>
       <div className="zf-row"><span className="zf-row__label">默认配乐</span><div className="zf-row__control"><span className="zf-row__value">{settings.defaultMusic?.text || "未设置"}</span><button type="button" disabled={busy || !projectId} title={!projectId ? "先在项目管理中选择项目" : undefined} onClick={() => void openMusicPicker()}>选择</button><button type="button" disabled={busy || !settings.defaultMusic?.id.trim() || !settings.defaultMusic?.text.trim()} onClick={() => void save("defaultMusic", { defaultMusic: settings.defaultMusic })}>保存</button><button type="button" disabled={busy || !settings.defaultMusic} onClick={() => void save("defaultMusic", { defaultMusic: null })}>清除</button></div></div>
       {musicPicker && <WorkbenchModal label="选择默认配乐" onClose={closeMusicPicker}><div className="zf-music-modal">

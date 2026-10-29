@@ -109,7 +109,7 @@ test("旧会话扫描迁入设置，按需保持scan及分页语义，不导入�
   conversationApi.list = async (_cwd, cursor, scan) => { scans.push([Boolean(scan), cursor]); return { threads: [{ id: cursor ? "older" : "old", cwd: "/fixture", name: "旧会话" }], nextCursor: cursor ? null : "page2" }; };
   const view = await render(<ConversationDataSettings bootstrap={null} directories={[]} onImported={() => {}} />);
   try {
-    assert.equal(scans.length, 0); await view.click("补齐旧会话"); assert.deepEqual(scans, [[true, undefined]]);
+    assert.equal(scans.length, 0); await view.click("补齐"); assert.deepEqual(scans, [[true, undefined]]);
     await view.click("读取更多旧会话"); assert.deepEqual(scans, [[true, undefined], [true, "page2"]]);
     assert.equal(document.querySelectorAll('[role="dialog"] article').length, 2);
   } finally { Object.assign(conversationApi, original); await view.close(); }

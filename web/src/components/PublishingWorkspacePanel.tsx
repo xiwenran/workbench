@@ -170,9 +170,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => { loadProposal(item); setRegistering(true); }}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
           {!view.bindings.length && <p>尚未登记发布账号。</p>}
           {view.bindings.map(item => { const state = view.accountStates.find(entry => entry.bindingId === item.id); return <article className="publishing-workspace__account" key={item.id}>
-            <h4>{item.name} · {item.enabled ? '已启用' : '已停用'}</h4><p>小红书账号：{item.accountId}<br />{item.channel === 'bitbrowser' ? '比特窗口' : '蚁小二账号'}：{item.connectionId}</p>
-            <p>{item.verifiedAt ? `已核对：${timeLabel(item.verifiedAt)}` : '尚未核对登录账号'}</p>
-            <div className="publishing-workspace__actions">{button('核对登录账号', () => setConfirmation({ title: '核对登录账号', text: item.channel === 'bitbrowser' ? `将打开比特窗口 ${item.connectionId}，核对实际登录的小红书账号是否为 ${item.accountId}。此步骤不上传或发布内容。` : `将查询蚁小二账号 ${item.connectionId}，核对绑定的小红书账号是否为 ${item.accountId}。此步骤不上传或发布内容。`, path: `/bindings/${item.id}/verify`, body: { revision: view.revision } }), !item.enabled)}{button(item.enabled ? '停用账号' : '启用账号', () => { void mutate(`/bindings/${item.id}/enabled`, { revision: view.revision, enabled: !item.enabled }); })}</div>
+            <div className="zf-row"><span className="zf-row__label" title={`小红书账号 ${item.accountId}`}>{item.name}</span><div className="zf-row__control"><span className="zf-tag">{item.channel === 'bitbrowser' ? `比特 · ID ${item.connectionId}` : `蚁小二 · ${item.connectionId}`}</span><span className={`zf-tag ${item.enabled ? item.verifiedAt ? 'is-ok' : 'is-warn' : ''}`} title={item.verifiedAt ? `核对于 ${timeLabel(item.verifiedAt)}` : undefined}>{!item.enabled ? '已停用' : item.verifiedAt ? '已核对' : '未核对'}</span>{button('登录核对', () => setConfirmation({ title: '核对登录账号', text: item.channel === 'bitbrowser' ? `将打开比特窗口 ${item.connectionId}，核对实际登录的小红书账号是否为 ${item.accountId}。此步骤不上传或发布内容。` : `将查询蚁小二账号 ${item.connectionId}，核对绑定的小红书账号是否为 ${item.accountId}。此步骤不上传或发布内容。`, path: `/bindings/${item.id}/verify`, body: { revision: view.revision } }), !item.enabled)}{button(item.enabled ? '停用' : '启用', () => { void mutate(`/bindings/${item.id}/enabled`, { revision: view.revision, enabled: !item.enabled }); })}</div></div>
             {state?.locked && <p role="status">账号正在占用。确认原执行进程已结束后可恢复占用。</p>}
             {state?.stop && <p role="status">账号已暂停：{state.stop.reason}（{timeLabel(state.stop.at)}）</p>}
             {(state?.locked || state?.stop) && <><label>恢复原因<input aria-label={`恢复原因 ${item.name}`} value={reasons[item.id] ?? ''} onChange={e => setReasons({ ...reasons, [item.id]: e.target.value })} /></label><div className="publishing-workspace__actions">
@@ -182,15 +180,15 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           </article>; })}
           <div className="publishing-workspace__actions">{button('恢复项目占用', () => setConfirmation({ title: '恢复项目占用', text: '仅在确认原执行进程已结束后操作。恢复不会重新发布任务。', path: '/recover', body: {} }))}</div>
           </section>
-          <section className="settings-card zf-settings-card"><h3>比特浏览器连接</h3>
+          <section className="settings-card zf-settings-card"><h3>比特浏览器</h3>
           <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => {
             if (await mutate('/connection', { revision: view.revision, address: connection.address, apiKey: connection.apiKey || null })) {
               if (active.current) setConnection(previous => ({ ...previous, apiKey: '' }));
             }
           })(); }}>
-            <label>本机比特接口地址<input required type="url" value={connection.address} onChange={e => { connectionEdited.current = true; setConnection({ ...connection, address: e.target.value }); }} /></label>
-            <label>接口密钥（可选）<input type="password" autoComplete="off" value={connection.apiKey} onChange={e => setConnection({ ...connection, apiKey: e.target.value })} /></label>
-            <span>{view.connection?.apiKeyConfigured ? '当前接口密钥已配置' : '当前未配置接口密钥'}</span><button className="publishing-workspace__primary" disabled={busy}>保存本次连接</button>
+            <label className="zf-row"><span className="zf-row__label">接口地址</span><span className="zf-row__control"><input required type="url" aria-label="本机比特接口地址" className="zf-wide" value={connection.address} onChange={e => { connectionEdited.current = true; setConnection({ ...connection, address: e.target.value }); }} /></span></label>
+            <label className="zf-row"><span className="zf-row__label">接口密钥</span><span className="zf-row__control"><input type="password" aria-label="接口密钥（可选）" className="zf-wide" autoComplete="off" placeholder={view.connection?.apiKeyConfigured ? '已配置，填写可替换' : '可选'} value={connection.apiKey} onChange={e => setConnection({ ...connection, apiKey: e.target.value })} /></span></label>
+            <div className="zf-foot"><button className="zf-primary" disabled={busy}>保存</button></div>
           </form></section>
           {registering && <WorkbenchModal label="登记发布账号" onClose={() => setRegistering(false)}>
           <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => { if (await mutate('/bindings', { revision: view.revision, ...binding }) && active.current) { setRegistering(false); setBinding({ name: '', channel: binding.channel, accountId: '', connectionId: '' }); } })(); }}>

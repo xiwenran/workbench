@@ -71,7 +71,7 @@ test('发布账号在设置中登记，核对账号保留明确确认', async ()
     const forms = document.querySelectorAll('form');
     await act(async () => forms[forms.length - 1]!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     assert.deepEqual(calls, ['/bindings']);
-    await act(async () => button('核对登录账号').click());
+    await act(async () => button('登录核对').click());
     assert.deepEqual(calls, ['/bindings']);
     await act(async () => button('确认继续').click());
     assert.deepEqual(calls, ['/bindings', '/bindings/b1/verify']);
