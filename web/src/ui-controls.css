@@ -1130,3 +1130,10 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .history-batch { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); }
 :root .history-batch > div { display: flex; gap: 8px; overflow-x: auto; margin-top: 8px; }
 :root .history-batch img { width: 96px; height: 128px; object-fit: cover; border-radius: 8px; flex: none; }
+
+/* 知识库左栏（原型）：标题行「知识库 … 刷新」；知识库切换、搜索、排序排成一行 */
+:root .knowledge-reader__nav-heading { display: flex; align-items: center; justify-content: space-between; }
+:root .knowledge-reader__refresh { height: auto !important; padding: 0 2px !important; border: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--ac-tx) !important; font-size: 12px; }
+:root .knowledge-reader__nav-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+:root .knowledge-reader__nav-tools > input { flex: 1 1 0; min-width: 0; height: 30px; }
+:root .knowledge-reader__nav-tools > .workbench-select { flex: 0 0 auto; max-width: 92px; height: 30px; }

@@ -54,7 +54,7 @@ test('全局排序重读展开目录，续页与切库旧响应均不能混入',
  const click=async(label:string)=>act(async()=>{const button=[...document.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.replace(/^[›⌄…]/,'')===label);assert.ok(button,label);button.click();});
  try{
   await act(async()=>root.render(<KnowledgeContentModule onSettings={()=>undefined}/>));await click('fixture');assert.match(host.textContent!,/名称/);
-  await click('加载更多');await click('名称顺序');await act(async()=>document.querySelector<HTMLButtonElement>('[data-value="modified"]')!.click());
+  await click('加载更多');await click('名称');await act(async()=>document.querySelector<HTMLButtonElement>('[data-value="modified"]')!.click());
   assert.match(host.querySelector('.knowledge-tree')!.textContent!,/最新/);assert.doesNotMatch(host.querySelector('.knowledge-tree')!.textContent!,/名称/);
   await act(async()=>resolveOld({entries:[file('旧页')],nextCursor:null,total:2,scanned:2}));assert.doesNotMatch(host.textContent!,/旧页/);
   await click('加载更多');nonce='B';await click('刷新');await click('fixture');assert.match(host.textContent!,/库B/);
@@ -83,7 +83,7 @@ test('全局排序从工作台恢复，重开组件保留选择，保存失败�
   await click('最近修改');await act(async()=>document.querySelector<HTMLButtonElement>('[data-value="name"]')!.click());assert.equal(saved,'name');
   await act(async()=>root.unmount());root=createRoot(host);
   await act(async()=>root.render(<KnowledgeContentModule onSettings={()=>undefined}/>));
-  failSave=true;await click('名称顺序');await act(async()=>document.querySelector<HTMLButtonElement>('[data-value="modified"]')!.click());
+  failSave=true;await click('名称');await act(async()=>document.querySelector<HTMLButtonElement>('[data-value="modified"]')!.click());
   assert.equal(saved,'name');assert.match(host.textContent!,/排序已用于本次显示，但未能记住设置/);
  } finally {await act(async()=>root.unmount());Object.assign(knowledgeApi,original);host.remove();}
 });
