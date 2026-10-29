@@ -64,7 +64,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
       if (open) { requestShortPopup(null); return; }
       place(); requestShortPopup(trigger.current, false); restoreFocus.current = true; setOpen(true);
     }}>
-      {icon && <span className="workbench-select__icon" aria-hidden="true">{icon}</span>}<span className="workbench-select__label">{displayLabel ?? selected?.label ?? "尚未取得"}</span><svg className="workbench-select__chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      {icon && <span className="workbench-select__icon" aria-hidden="true">{icon}</span>}<span className="workbench-select__label">{displayLabel ?? selected?.label ?? (options.length ? "请选择" : "暂无可选项")}</span><svg className="workbench-select__chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
     {open && createPortal(<div className="workbench-choice-backdrop">
       <section ref={dialog} role="dialog" aria-label={`选择${label}`} className={`workbench-choice workbench-choice--anchored${variant === "toolbar" ? " workbench-choice--toolbar" : ""}`} style={position} onKeyDown={(event) => {

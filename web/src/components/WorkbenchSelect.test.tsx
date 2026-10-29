@@ -38,6 +38,8 @@ test("短选择弹窗直接展示选项，并在选中、空白、Esc时关闭�
     const esc = new window.Event("keydown", { bubbles: true }); Object.defineProperty(esc, "key", { value: "Escape" });
     await act(async () => document.querySelector('[role="dialog"]')!.dispatchEvent(esc));
     assert.equal(document.querySelector('[role="dialog"]'), null); assert.equal(focused, triggers[1]);
+    await act(async () => root.render(<><WorkbenchSelect label="未选" value="" options={options} onChange={() => {}} /><WorkbenchSelect label="空列表" value="" options={[]} onChange={() => {}} /></>));
+    assert.deepEqual([...host.querySelectorAll(".workbench-select__label")].map((node) => node.textContent), ["请选择", "暂无可选项"]);
     await act(async () => triggers[0]!.click());
     await act(async () => document.getElementById("blank")!.dispatchEvent(new window.Event("mousedown", { bubbles: true })));
     assert.equal(document.querySelector('[role="dialog"]'), null); assert.equal(focused, triggers[0]);
