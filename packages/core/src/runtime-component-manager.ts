@@ -118,6 +118,20 @@ export class RuntimeComponentManager {
       if (await this.cached(entry)) return;
       const token = randomUUID(); const stage = path.join(this.metadataRoot, `${entry.id}.stage-${token}`); await fs.mkdir(stage); const identity = await fs.lstat(stage); await fs.writeFile(path.join(stage, '.owner'), token, { flag: 'wx', mode: 0o600 });
       try { const unpack = path.join(stage, 'unpack'); await fs.mkdir(unpack);
+      const previous = await this.previousInstall(entry);
+      if (previous) {
+        // 旧版本已下载过同一份组件（清单校验值一致且文件逐个核对通过）：用硬链接沿用，不重新下载，也不改动旧版本的文件。
+        this.emit(entry.id, { state: 'configuring', message: '正在沿用已下载的组件' });
+        for (const mount of entry.mounts) {
+          await assertSafeParents(this.resourceRoot, mount);
+          let exists = false; try { await fs.lstat(path.join(this.resourceRoot, mount)); exists = true; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+          if (!exists) { await fs.mkdir(path.dirname(path.join(unpack, mount)), { recursive: true }); await linkTree(path.join(previous.resources, mount), path.join(unpack, mount)); await fs.rename(path.join(unpack, mount), path.join(this.resourceRoot, mount)); }
+        }
+        await verifyRuntimeComponentTree(this.resourceRoot, previous.manifest.files, entry.mounts);
+        await fs.writeFile(path.join(unpack, 'component-manifest.json'), previous.bytes, { flag: 'wx', mode: 0o600 });
+        await fs.link(path.join(unpack, 'component-manifest.json'), this.manifestPath(entry.id));
+        return;
+      }
       const archivePath = path.join(stage, 'archive.zip'); const space = await fs.statfs(stage); if (entry.archive.bytes > space.bavail * space.bsize) componentFailure('NO_SPACE');
       this.emit(entry.id, { state: 'downloading', message: '正在下载组件', downloadedBytes: 0, totalBytes: entry.archive.bytes });
       const response = await this.downloadResponse(entry.archive.url);
@@ -140,6 +154,21 @@ export class RuntimeComponentManager {
     });
     this.emit(entry.id, { state: 'ready', message: '组件文件已准备', error: undefined }); return { id: entry.id, resourceRoot: this.resourceRoot, target: this.catalog.target, version: entry.version, manifestSha256: entry.manifestSha256 };
   }
+  private async previousInstall(entry: RuntimeComponentEntry): Promise<{ resources: string; bytes: Buffer; manifest: ReturnType<typeof parseRuntimeComponentManifest> } | undefined> {
+    const base = path.join(this.options.appDataDir, 'runtime-components'); let names: string[];
+    try { names = await fs.readdir(base); } catch { return undefined; }
+    for (const name of names) {
+      if (name === this.options.expectedCatalogSha256 || !/^[a-f0-9]{64}$/.test(name)) continue;
+      const root = path.join(base, name, this.catalog.target), resources = path.join(root, 'resources'), file = path.join(root, 'metadata', `${entry.id}.manifest.json`);
+      try {
+        const st = await fs.lstat(file); if (!st.isFile() || st.size > 32 * 1024 * 1024) continue;
+        const bytes = await fs.readFile(file), manifest = parseRuntimeComponentManifest(bytes, this.catalog, entry);
+        await verifyRuntimeComponentTree(resources, manifest.files, entry.mounts);
+        return { resources, bytes, manifest };
+      } catch { continue; }
+    }
+    return undefined;
+  }
   private async downloadResponse(source: string): Promise<Response> {
     let url = new URL(source); const signal = AbortSignal.timeout(30 * 60 * 1000);
     for (let hop = 0; hop <= 5; hop++) {
@@ -151,4 +180,12 @@ export class RuntimeComponentManager {
     }
     return componentFailure('REDIRECT_LIMIT');
   }
+}
+
+async function linkTree(source: string, destination: string): Promise<void> {
+  const st = await fs.lstat(source);
+  if (st.isSymbolicLink()) await fs.symlink(await fs.readlink(source), destination);
+  else if (st.isDirectory()) { await fs.mkdir(destination); for (const child of await fs.readdir(source)) await linkTree(path.join(source, child), path.join(destination, child)); }
+  else if (st.isFile()) { try { await fs.link(source, destination); } catch (e) { if (!['EXDEV', 'EPERM', 'EMLINK'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e; await fs.copyFile(source, destination, fs.constants.COPYFILE_EXCL); await fs.chmod(destination, st.mode & 0o777); } }
+  else componentFailure('CACHE_MISMATCH');
 }

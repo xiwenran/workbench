@@ -182,3 +182,15 @@ test('accepts framework directory aliases but rejects cyclic declared links', as
   const manager = withArchive(f, await zip.generateAsync({ type: 'nodebuffer', platform: 'UNIX' })); await manager.ensure('codex'); assert.equal(await fs.readFile(path.join(manager.resourceRoot, framework, 'binary'), 'utf8'), 'framework runtime');
   const g = await fixture({ link: 'alias' }); await assert.rejects(g.manager.ensure('codex')); assert.notEqual((await g.manager.status()).components[0].state, 'ready');
 });
+test('新版本组件清单与旧版本一致时沿用已下载文件，旧文件被改动则重新下载', async () => {
+  const f = await fixture(); await f.manager.ensure('codex'); assert.equal(f.downloads(), 1);
+  let downloads = 0;
+  const next = (release: string) => { const catalog = { ...structuredClone(f.catalog), release }; const bytes = Buffer.from(JSON.stringify(catalog));
+    return new RuntimeComponentManager({ ...f.init, catalogBytes: bytes, expectedCatalogSha256: sha256(bytes), fetch: (async () => { downloads++; return new Response(new Uint8Array(f.archive)); }) as typeof fetch }); };
+  const reused = next('test-2'); await reused.ensure('codex');
+  assert.equal(downloads, 0); assert.equal((await reused.status()).components[0].state, 'ready');
+  const [oldFile, newFile] = [f.manager.binding('codex', 'executable'), reused.binding('codex', 'executable')];
+  assert.notEqual(oldFile, newFile); assert.equal((await fs.stat(oldFile)).ino, (await fs.stat(newFile)).ino);
+  await fs.rm(newFile); await fs.writeFile(oldFile, 'tampered');
+  const fresh = next('test-3'); await fresh.ensure('codex'); assert.equal(downloads, 1);
+});
