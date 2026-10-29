@@ -1144,3 +1144,5 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 会话与数据：归档记录在卡片内展开列表（原型），右上「收起」 */
 :root .archived-conversations__inline { margin-top: 10px; display: grid; gap: 8px; }
 :root .archived-conversations__collapse { justify-self: end; height: 26px !important; font-size: 12px; }
+/* 扩展技能：分类标签条右端「＋ 添加技能」小链接，跳到设置·技能与插件 */
+:root .third-party-skills__add { margin-left: auto; height: 28px; padding: 0 6px; border: 0; background: transparent; color: var(--ac-tx); font-size: 12px; cursor: pointer; }

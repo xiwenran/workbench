@@ -60,7 +60,7 @@ function toNavSection(section: SettingsSection): SettingsNavSection {
 export function SettingsModule(props: {
   preparationRequest?: string;
   onSkillConfigurationChanged?: () => void;
-  initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products";
+  initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products" | "skills";
   conversation?: PublishingConversationProps;
   settingsAssistant?: ReactNode;
   assistedSettingsRevision?: number;

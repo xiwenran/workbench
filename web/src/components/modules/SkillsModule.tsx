@@ -9,7 +9,7 @@ import "../../animation-effects.css";
 type SkillEntry = { id: string; name: string; source: string; pinnedSkill: { name: string; path?: string }; gallery: boolean };
 const animationSkill: SkillEntry = { id: "animation-effects", name: "动画效果", source: "Motion Prompt · Shohei Ohtaki · MIT", pinnedSkill: { name: "animation-effects" }, gallery: true };
 
-export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision }: { bootstrap: BootstrapState | null; workspaceDirectories: WorkspaceDirectory[]; selectedProjectId: string; skillConfigurationRevision: number }) {
+export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, onAddSkill }: { bootstrap: BootstrapState | null; workspaceDirectories: WorkspaceDirectory[]; selectedProjectId: string; skillConfigurationRevision: number; onAddSkill?: () => void }) {
   const [registrations, setRegistrations] = useState<RegisteredSkill[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -31,6 +31,7 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
       {entries.map((entry) => <button key={entry.id} type="button" className={`cc-tool-card studio-settings-nav__item${selected.id === entry.id ? " is-active" : ""}`} onClick={() => { setSelectedId(entry.id); setInsertTextRequest(null); }}><span className="cc-tool-card__body"><span className="cc-tool-card__name">{entry.name}</span></span></button>)}
       {loading && <p role="status">正在读取已加入的技能…</p>}
       {error && <p role="alert">技能列表读取失败：{error}</p>}
+      {onAddSkill && <button type="button" className="third-party-skills__add" onClick={onAddSkill}>＋ 添加技能</button>}
     </nav>
     <main className="studio-settings-main"><header className="studio-settings-main__header"><h2>{selected.name}</h2></header><div className="studio-settings-main__body third-party-skills__body">
       {selected.gallery ? <AnimationEffectsGallery onChoose={(effect) => setInsertTextRequest({ requestId: crypto.randomUUID(), text: `请使用动画效果 #${effect.id}「${effect.name["zh-Hans"]}」制作或修改画面：` })} /> : <p className="third-party-skills__empty">来源：{selected.source}</p>}
