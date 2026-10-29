@@ -12,7 +12,7 @@ test("时间窗口跨日分配按北京时间，拒绝无效窗口", () => {
   assert.throws(() => zhifaTimeSlots(1, [{ start: "10:00", end: "11:00" }], 30, "2026-02-30"), /日期无效/);
 });
 
-test("发布页沿用账号列表与右侧预览，额外计划和项目作品不再铺开", async () => {
+test("发布排期按原型为单页：左侧运行总览，右侧默认即将发布，无顶部标签与页内导航", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
@@ -24,16 +24,16 @@ test("发布页沿用账号列表与右侧预览，额外计划和项目作品�
   const button = (name: string) => [...document.querySelectorAll("button")].find(button => button.textContent === name)!;
   try {
     await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => settings++} />));
-    assert.equal(button("知发调度").getAttribute("aria-pressed"), "true");
-    assert.equal(button("发布管理").getAttribute("aria-pressed"), "false");
-    await act(async () => button("发布").click());
-    assert.match(document.body.textContent!, /飞书发布记录/);
-    assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON/);
+    assert.equal(button("知发调度"), undefined, "不再有顶部两个标签");
+    assert.equal(button("发布管理"), undefined);
+    assert.equal(button("总览"), undefined, "不再有页内导航");
     assert.ok(document.querySelector('[aria-label="发布预览"]'));
-    assert.equal(button("导入"), undefined);
-    assert.doesNotMatch(document.body.textContent!, /加入账号池|工作台项目作品|一键自动分配/);
+    assert.match(document.body.textContent!, /运行总览/);
+    assert.equal(document.querySelector('.zf-nav-list button[aria-pressed="true"]')?.textContent?.startsWith("即将发布"), true, "默认显示即将发布");
+    assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON|加入账号池|工作台项目作品|一键自动分配/);
     assert.equal(document.querySelector('[role="dialog"]'), null);
-    await act(async () => button("发布设置").click()); assert.equal(settings, 1);
+    await act(async () => button("发布账号设置").click()); assert.equal(settings, 1);
+    await act(async () => button("发布设置").click()); assert.equal(settings, 2);
   } finally {
     await act(async () => root.unmount());
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });

@@ -1067,3 +1067,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .studio-settings-nav__item.is-active .settings-nav-icon { color: var(--ac); }
 /* 合并分区：各部分之间留 16 间距 */
 :root .settings-section-part + .settings-section-part { margin-top: 16px; }
+/* 发布排期单页：右侧主区标题行（标题 17／600，右上两个小按钮） */
+:root .zhifa-module--single .zf-page-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+:root .zhifa-module--single .zf-page-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--l1); }
+:root .zhifa-module--single .zf-page-actions { display: flex; gap: 8px; }
+:root .zhifa-module--single .zf-page-actions button { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l1); font-size: 12px; }

@@ -2,18 +2,8 @@ import { useState } from "react";
 import type { PlanEntry } from "@core/zhifa-planning.js";
 import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
-import { PublishingWorkspacePanel } from '../PublishingWorkspacePanel.js';
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
-type Tab = "overview" | "publish";
-const pageCopy: Record<Tab, { label: string; icon: string; title: string; description: string }> = {
-  overview: { label: "总览", icon: "overview", title: "发布排期", description: "右侧根据所选分类显示服务状态、任务和运行日志。" },
-  publish: { label: "发布", icon: "publish", title: "账号待发布记录", description: "选择左侧账号，右侧查看发布记录。" },
-};
-const navIcons: Record<string, string> = {
-  overview: "M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9Z",
-  publish: "m21 3-9 18-2.5-7.5L3 11l18-8ZM21 3 9.5 13.5",
-};
 type Overview = "status" | "task" | "upcoming" | "window" | "activity";
 function windowMinutes(windows: { start: string; end: string }[], interval: number): number[] {
   const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
@@ -48,15 +38,12 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
   });
 }
 
+/** 发布排期按定稿原型为单页：左侧运行总览，右侧所选分类的详情（默认即将发布）；原「发布管理」标签与页内导航已按用户要求取消。 */
 export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
-  const [view, setView] = useState<'publishing' | 'materials'>('materials');
-  return <div className="publishing-shell"><div className="publishing-shell__switch" role="group" aria-label="发布工作区"><button type="button" aria-pressed={view === 'materials'} onClick={() => setView('materials')}>知发调度</button><button type="button" aria-pressed={view === 'publishing'} onClick={() => setView('publishing')}>发布管理</button></div><div className="publishing-shell__content">{view === 'publishing' ? <PublishingWorkspacePanel {...props} /> : <LegacyZhifaModule {...props} onOpenSettings={props.onOpenLegacySettings || props.onOpenSettings} />}</div></div>;
-}
-export function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: string | null; onOpenSettings: () => void }) {
-  const workspace = useZhifaWorkspaceState(projectId);
-  const [tab, setTab] = useState<Tab>("overview");
-  const [overview, setOverview] = useState<Overview>("status");
-  const remote = useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSettings, onSelectRemote: () => undefined });
+  const workspace = useZhifaWorkspaceState(props.projectId);
+  const [overview, setOverview] = useState<Overview>("upcoming");
+  const openScheduleSettings = props.onOpenLegacySettings || props.onOpenSettings;
+  const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined });
   const rows: { key: Overview; label: string; value: string }[] = [
     { key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" },
     { key: "task", label: "当前任务", value: remote.status?.scheduler.currentProgress?.stage || "—" },
@@ -64,28 +51,19 @@ export function LegacyZhifaModule({ projectId, onOpenSettings }: { projectId: st
     { key: "window", label: "扫描窗口", value: "查看设置" },
     { key: "activity", label: "最近动态", value: remote.status?.scheduler.recentLogs.at(-1)?.time || "—" },
   ];
-  return <section className="zhifa-module" aria-label="发布排期">
-    <aside className="zf-primary-rail" aria-label="发布排期导航">
-      <nav aria-label="发布排期页面">{(["overview", "publish"] as const).map(value =>
-        <button type="button" key={value} className={`zf-primary-nav-btn${tab === value ? " active" : ""}`} aria-current={tab === value ? "page" : undefined} onClick={() => setTab(value)}>
-          <span className="zf-primary-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={navIcons[pageCopy[value].icon]} /></svg></span>
-          <span className="zf-primary-nav-label">{pageCopy[value].label}</span>
-        </button>)}</nav>
-      <button type="button" onClick={onOpenSettings}>发布设置</button>
-    </aside>
+  return <section className="zhifa-module zhifa-module--single" aria-label="发布排期">
     <div className="zf-content">
       {remote.feedback}
       {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
-      {!projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
+      {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
       <div className="zf-shell">
         <main className="zf-workspace-main"><div className="zf-workspace-scroll">
-          {tab === "overview" && <section className="zf-card"><h3>运行总览</h3>{remote.controls}<div className="zf-nav-list">{rows.map(row =>
-            <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span>{row.value}</span></button>)}</div></section>}
-          {tab === "publish" && remote.recordsMain}
+          <section className="zf-card"><h3>运行总览</h3>{remote.controls}<div className="zf-nav-list">{rows.map(row =>
+            <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span>{row.value}</span></button>)}</div></section>
         </div></main>
         <aside className="zf-workspace-preview" aria-label="发布预览">
-          {tab === "overview" && <section className="zf-overview-details"><h3>{rows.find(row => row.key === overview)?.label}</h3>{remote.overviewPreview(overview)}</section>}
-          {tab === "publish" && (remote.recordsPreview || <p className="zf-empty">选择左侧账号，查看发布记录。</p>)}
+          <header className="zf-page-head"><h2>发布排期</h2><span className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></span></header>
+          <section className="zf-overview-details"><h3>{rows.find(row => row.key === overview)?.label}</h3>{remote.overviewPreview(overview)}</section>
         </aside>
       </div>
     </div>
