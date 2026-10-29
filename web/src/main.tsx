@@ -8,6 +8,8 @@ import "./design-tokens.css";
 import "./ui-apple.css";
 import "./ui-controls.css";
 import "./components/modules/knowledge-reader.css";
+import "./motion.css";
+import { installMotion } from "./lib/motion.js";
 import { initializeBrowserSession } from "./lib/browser-session.js";
 
 const rootEl = document.getElementById("root");
@@ -17,3 +19,4 @@ void initializeBrowserSession().then(() => {
   createRoot(rootEl).render(<StrictMode><App /></StrictMode>);
 }).catch(error => { rootEl.textContent = error instanceof Error ? error.message : "工作台会话建立失败，请重新启动。"; });
 applyReduceMotion();
+installMotion();

@@ -1,0 +1,79 @@
+/* 工作台统一动效（对照原型 app.css）。最后加载，统一覆盖各处旧时长。
+   时长：按压 120 · 页内切换 240 · 标签滑块 250 · 模块入 260／出 170 · 侧面板 260 · 弹窗 190 · 下拉 180 · 列表进场 420（错开 45）· 涟漪 600 · 扫光 700 */
+:root {
+  --m-ease: cubic-bezier(0.645, 0.045, 0.355, 1);   /* easeInOutCubic */
+  --m-out: cubic-bezier(0.215, 0.61, 0.355, 1);     /* easeOutCubic */
+  --t-dur-1: 120ms; --t-dur-2: 240ms; --t-dur-3: 260ms;
+  --t-ease: var(--m-out); --t-ease-out: var(--m-out); --t-ease-in-out: var(--m-ease);
+  --dur-fast: 120ms; --dur-normal: 240ms; --dur-slow: 260ms; --ease-out: var(--m-out);
+  --c-ease-out: var(--m-out); --c-ease-in-out: var(--m-ease);
+  --c-dur-popup: 180ms;
+}
+
+/* 模块切换：视图过渡只作用于主区，旧页淡出上移 170ms，新页从下方淡入 260ms；方向由 --dy 决定 */
+.main-stage { view-transition-name: main-stage; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-old(main-stage) { animation: wb-page-out 170ms var(--m-ease) both; }
+::view-transition-new(main-stage) { animation: wb-page-in 260ms var(--m-out) both; }
+@keyframes wb-page-out { to { opacity: 0; transform: translateY(calc(var(--dy, 1) * -14px)); } }
+@keyframes wb-page-in { from { opacity: 0; transform: translateY(calc(var(--dy, 1) * 18px)); } to { opacity: 1; transform: none; } }
+/* 模块切换已由视图过渡负责，原主区子元素进场动画关闭，避免叠加 */
+.main-stage > * { animation: none; }
+
+/* 弹窗 190ms 缩放淡入 */
+.workbench-modal { animation: wb-zoom-in 190ms var(--m-out) both; }
+@keyframes wb-zoom-in { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: none; } }
+
+/* 按钮：按下回弹 0.97、120ms；点击涟漪 600ms；主按钮悬停扫光 700ms */
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins) {
+  position: relative; overflow: hidden;
+  transition: transform 120ms var(--m-out), filter 120ms, background-color 120ms, box-shadow 120ms, color 120ms;
+}
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins, [role="tab"], .studio-settings-tabs button):active:not(:disabled) { transform: scale(.97); filter: none; }
+.wb-ripple { position: absolute; border-radius: 50%; background: rgba(255,255,255,.5); transform: scale(0); pointer-events: none; animation: wb-ripple 600ms var(--m-out) forwards; }
+:root :is(.ghost-button, .skills-page__plugins) .wb-ripple { background: rgba(106,125,255,.22); }
+@keyframes wb-ripple { to { transform: scale(1); opacity: 0; } }
+:root :is(.primary-button, .rj-primary, .zf-primary)::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,.38), transparent); transform: skewX(-18deg);
+}
+:root :is(.primary-button, .rj-primary, .zf-primary):hover:not(:disabled)::before { animation: wb-sweep 700ms var(--m-ease) 1; }
+@keyframes wb-sweep { to { left: 130%; } }
+
+/* 标签条与分段控件：白色滑块跟随选中项，250ms；有滑块时选中项自身不再铺底 */
+.has-wb-slider { position: relative; isolation: isolate; }
+.wb-slider {
+  position: absolute; top: 0; left: 0; z-index: -1; border-radius: 8px; pointer-events: none;
+  background: var(--t-bg-raised, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.14);
+  transition: transform 250ms var(--m-ease), width 250ms var(--m-ease), height 250ms var(--m-ease);
+}
+:root .has-wb-slider.has-wb-slider > :is(.is-active, .active, .selected, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):is(*, :hover) { background: transparent; box-shadow: none; }
+:root .has-wb-slider > :is(button, a, [role="tab"]) { transition: color 150ms; }
+
+/* 列表进场：逐项淡入上浮 420ms，每项错开 45ms（前 12 项） */
+:root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button) {
+  animation: wb-rise 420ms var(--m-out) both;
+}
+@keyframes wb-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(2) { animation-delay: 45ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(3) { animation-delay: 90ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(4) { animation-delay: 135ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(5) { animation-delay: 180ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(6) { animation-delay: 225ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(7) { animation-delay: 270ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(8) { animation-delay: 315ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(n+9) { animation-delay: 360ms; }
+
+/* 文字链接：下划线从左展开 260ms */
+:root :is(.xhs-product__link, .skill-row__link, .third-party-skills__link, .settings-link) {
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size 260ms var(--m-out);
+}
+:root :is(.xhs-product__link, .skill-row__link, .third-party-skills__link, .settings-link):hover:not(:disabled) { background-size: 100% 1px; }
+
+/* 减少动态效果：关闭全部新增动效 */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(main-stage), ::view-transition-new(main-stage) { animation: none; }
+  .wb-ripple, .workbench-modal, :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button) { animation: none; }
+  .wb-slider { transition: none; }
+}
+:root.reduce-motion .wb-slider { transition: none; }

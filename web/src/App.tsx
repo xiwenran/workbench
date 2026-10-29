@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { switchWithTransition } from "./lib/motion.js";
 import { businessWorkspaceContext, keepBusinessWorkspace } from './lib/business-workspace-context.js';
 import type { KnowledgeSaveHandoff } from "./components/KnowledgeSavePanel.js";
 import { KnowledgeCapturePanel } from "./components/KnowledgeCapturePanel.js";
@@ -82,6 +83,8 @@ import {
 // ── 导航类型 ────────────────────────────────────────────────────
 
 /** 各分组下的子页面 */
+const MODULE_ORDER: string[] = ["conversation", "content-creation", "video", "rongjing", "zhifa", "mobile-douyin", "products", "research", "knowledge", "history", "skills", "settings"];
+
 type AppModule =
   | "video"
   | "mobile-douyin"
@@ -132,7 +135,15 @@ export function App() {
     setSelectedCwd(cwd);
     setSelectedProjectId([...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.path === cwd && project.status !== "missing")?.id ?? "");
   }, [bootstrap?.projects, bootstrap?.businessWorkspaces]);
-  const [activeModule, setActiveModule] = useState<AppModule>("conversation");
+  const [activeModule, setActiveModuleState] = useState<AppModule>("conversation");
+  const activeModuleRef = useRef(activeModule);
+  activeModuleRef.current = activeModule;
+  // 模块切换按导航上下顺序决定动效方向：往下的模块从下方进入，往上的从上方进入。
+  const setActiveModule = useCallback((next: AppModule) => {
+    const current = activeModuleRef.current;
+    if (next === current) return;
+    switchWithTransition(() => setActiveModuleState(next), MODULE_ORDER.indexOf(next) >= MODULE_ORDER.indexOf(current) ? 1 : -1);
+  }, []);
   const [researchVisited, setResearchVisited] = useState(false);
   const [knowledgeVisited, setKnowledgeVisited] = useState(false);
   useEffect(() => { if (activeModule === 'knowledge') setKnowledgeVisited(true); }, [activeModule]);
