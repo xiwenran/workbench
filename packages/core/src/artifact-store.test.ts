@@ -114,3 +114,25 @@ test("trashArtifactFiles 同名冲突时加时间戳后缀，不覆盖已有文�
   assert.ok(suffixed);
   assert.ok(suffixed.startsWith("baoyu-cover-image-1700000000000-1 "));
 });
+
+test("trashArtifactFiles 同一秒内多个同名文件移入时全部保留，不互相覆盖", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-artifact-store-trash-same-second-"));
+  const trashDir = path.join(tempRoot, "trash");
+  await fs.mkdir(trashDir, { recursive: true });
+  await fs.writeFile(path.join(trashDir, "cover.png"), "existing", "utf8");
+  const sources = await Promise.all(["a", "b", "c"].map(async (name) => {
+    const dir = path.join(tempRoot, name);
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, "cover.png");
+    await fs.writeFile(file, name, "utf8");
+    return file;
+  }));
+
+  const result = await trashArtifactFiles(sources, trashDir);
+
+  assert.equal(result.trashed.length, 3);
+  const entries = await fs.readdir(trashDir);
+  assert.equal(entries.length, 4);
+  const contents = (await Promise.all(entries.map((entry) => fs.readFile(path.join(trashDir, entry), "utf8")))).sort();
+  assert.deepEqual(contents, ["a", "b", "c", "existing"]);
+});

@@ -1387,7 +1387,9 @@ export class ConversationService {
     try { await this.#hostTasks!.read(task.parentThreadId, task.id); }
     catch (error) {
       const link = [...this.#links.values()].find((link) => link.hostTask?.id === task.id);
-      if (link?.hostTask) { link.hostTask.status = "errored"; link.hostTask.error = error instanceof Error ? error.message : String(error); await this.#saveLinks();
+      if (link?.hostTask) { link.hostTask.status = "errored"; link.hostTask.error = error instanceof Error ? error.message : String(error);
+        // 后台调用无人等待结果：保存失败只记入任务错误，不能让拒绝逃逸导致服务退出。
+        try { await this.#saveLinks(); } catch (saveError) { link.hostTask.error += `；状态未能保存：${saveError instanceof Error ? saveError.message : String(saveError)}`; }
         this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId, item: this.#hostTaskItem(link.hostTask) } }); }
     }
   }
@@ -2745,7 +2747,7 @@ export class ConversationService {
           this.#naturalIntents.delete(threadId);
           const work = this.#completeNaturalIntent(threadId, naturalIntent, true, naturalIntent.nonce);
           this.#naturalPreparing.set(threadId, work);
-          void work.finally(() => this.#naturalPreparing.delete(threadId));
+          void work.catch(error => this.#eventHandler({ method: "conversation/collaborationUpdated", params: { threadId, error: error instanceof Error ? error.message : "任务范围整理失败" } })).finally(() => { if (this.#naturalPreparing.get(threadId) === work) this.#naturalPreparing.delete(threadId); });
         }
       };
       if (preparationLink?.controllerContinuation) {

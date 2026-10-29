@@ -10,7 +10,9 @@
  * 移入 macOS 废纸篓（~/.Trash）、同名冲突加时间戳后缀、
  * 跨文件系统（EXDEV）退化为 copy + rm。
  */
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
@@ -80,14 +82,16 @@ function conflictTimestamp(date: Date): string {
   )}.${pad2(date.getMinutes())}.${pad2(date.getSeconds())}`;
 }
 
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await fs.access(target);
-    return true;
-  } catch {
-    return false;
+/** 废纸篓里尚未被占用的目标名：同名时加时间戳与随机后缀，直到 lstat 确认无此项（含失效链接）。 */
+async function freeTrashPath(trashDir: string, baseName: string): Promise<string> {
+  const parsed = path.parse(baseName);
+  let candidate = path.join(trashDir, baseName);
+  while (await fs.lstat(candidate).then(() => true, () => false)) {
+    candidate = path.join(trashDir, `${parsed.name} ${conflictTimestamp(new Date())} ${randomUUID().slice(0, 6)}${parsed.ext}`);
   }
+  return candidate;
 }
+
 
 /** 列出某项目下全部内容做图产物，按分组时间倒序 */
 export async function listProjectVisualArtifacts(projectPath: string): Promise<VisualArtifactGroup[]> {
@@ -248,20 +252,16 @@ export async function trashArtifactFiles(
 
   for (const sourcePath of filePaths) {
     try {
-      const baseName = path.basename(sourcePath);
-      let destPath = path.join(trashDir, baseName);
-      if (await pathExists(destPath)) {
-        const parsed = path.parse(baseName);
-        destPath = path.join(trashDir, `${parsed.name} ${conflictTimestamp(new Date())}${parsed.ext}`);
-      }
+      const destPath = await freeTrashPath(trashDir, path.basename(sourcePath));
       try {
         await fs.rename(sourcePath, destPath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EXDEV") {
           try {
-            await fs.copyFile(sourcePath, destPath);
+            // 目标已存在时直接报错而不覆盖；只有本次复制创建的残缺文件才清理。
+            await fs.copyFile(sourcePath, destPath, fsConstants.COPYFILE_EXCL);
           } catch (cpError) {
-            await fs.rm(destPath, { force: true });
+            if ((cpError as NodeJS.ErrnoException).code !== "EEXIST") await fs.rm(destPath, { force: true });
             throw cpError;
           }
           await fs.rm(sourcePath, { force: true });

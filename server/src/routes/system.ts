@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+import { ProjectFileAccessError, type WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 import type { LocalSessionOptions } from "../local-session.js";
 
 /** 用 macOS `open` 命令打开 URL 或文件路径 */
@@ -47,14 +47,14 @@ export function createSystemRouter(svc: WorkbenchService, _options?: LocalSessio
     return c.json(result);
   });
 
-  // GET /api/system/file?path=... — 读取本地文本文件
+  // GET /api/system/file?path=... — 读取已登记项目文件夹内的文本文件
   app.get("/system/file", async (c) => {
     const filePath = c.req.query("path");
     if (!filePath) return c.json({ error: "path required" }, 400);
     try {
-      const content = await fs.readFile(filePath, "utf8");
-      return c.text(content);
-    } catch {
+      return c.text(await svc.readProjectFile(filePath));
+    } catch (error) {
+      if (error instanceof ProjectFileAccessError) return c.json({ error: error.message }, 403);
       return c.json({ error: "file not found" }, 404);
     }
   });
@@ -74,20 +74,22 @@ export function createSystemRouter(svc: WorkbenchService, _options?: LocalSessio
         ".webp": "image/webp",
         ".svg": "image/svg+xml"
       };
-      const mimeType = mimeMap[ext] ?? "application/octet-stream";
+      const mimeType = mimeMap[ext];
+      if (!mimeType) return c.json({ error: "只能预览图片文件" }, 415);
       const data = await fs.readFile(filePath);
+      // 图片按同源返回：禁止 SVG 内脚本与外部加载，并阻止按内容猜测类型。
       return new Response(data, {
-        headers: { "Content-Type": mimeType }
+        headers: { "Content-Type": mimeType, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", "X-Content-Type-Options": "nosniff" }
       });
     } catch {
       return c.json({ error: "file not found" }, 404);
     }
   });
 
-  // POST /api/system/open-external — 用系统默认程序打开 URL 或文件路径
+  // POST /api/system/open-external — 用系统默认浏览器打开网页链接
   app.post("/system/open-external", async (c) => {
     const { url } = await c.req.json();
-    const allowed = ["https:", "http:", "file:"];
+    const allowed = ["https:", "http:"];
     const proto = new URL(url).protocol;
     if (!allowed.includes(proto)) {
       return c.json({ error: `不支持的协议: ${proto}` }, 400);

@@ -243,6 +243,8 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
   return settings.imageProviders[0]?.id;
 }
 
+export class ProjectFileAccessError extends Error {}
+
 export class WorkbenchService {
   #zhifaPreparationModulePath?: string;
   #rongjing?: RongjingWorker;
@@ -1363,6 +1365,18 @@ export class WorkbenchService {
     const project = await this.getProject(projectId);
     const artifacts = await listProjectTextToolArtifacts(project.path);
     return artifacts.filter((artifact) => /\.(md|txt)$/i.test(artifact.fileName));
+  }
+
+  /** 读取已登记项目文件夹内的文本文件；解析符号链接后仍须落在某个项目内，拒绝读取本机其他位置。 */
+  async readProjectFile(filePath: string): Promise<string> {
+    if (typeof filePath !== "string" || !path.isAbsolute(filePath) || filePath.includes("\0")) throw new ProjectFileAccessError("文件路径必须是绝对路径");
+    const realFilePath = await fs.realpath(filePath);
+    for (const project of await this.#projectStore.listProjects()) {
+      const root = await fs.realpath(project.path).catch(() => "");
+      const relative = root ? path.relative(root, realFilePath) : "";
+      if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) return fs.readFile(realFilePath, "utf8");
+    }
+    throw new ProjectFileAccessError("只能读取已登记项目文件夹内的文件");
   }
 
   /** 读取当前项目 text-tools 中的文字产物，并拒绝符号链接或路径解析后的越界访问。 */

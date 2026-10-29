@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { WorkbenchService } from "./workbench-service.js";
+import { ProjectFileAccessError, WorkbenchService } from "./workbench-service.js";
 import type {
   ChatRequest,
   ChatResponse,
@@ -735,4 +735,25 @@ test("WorkbenchService.trashProjectArtifact 部分文件失败时其余文件仍
   assert.equal(result.failed.length, 0);
   assert.deepEqual(result.trashed.sort(), [imagePath, missingPath].sort());
   await assert.rejects(fs.stat(imagePath));
+});
+
+test("readProjectFile 只读取已登记项目内的文件，拒绝项目外路径和指向项目外的链接", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "cw-outside-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot });
+  try {
+    const project = await service.createProject({ name: "读取边界", primaryLanguage: "zh-CN" });
+    await fs.mkdir(path.join(project.path, "content"), { recursive: true });
+    await fs.writeFile(path.join(project.path, "content", "normalized.md"), "项目正文", "utf8");
+    await fs.writeFile(path.join(outside, "secret.txt"), "项目外内容", "utf8");
+    await fs.symlink(path.join(outside, "secret.txt"), path.join(project.path, "content", "link.txt"));
+
+    assert.equal(await service.readProjectFile(path.join(project.path, "content", "normalized.md")), "项目正文");
+    await assert.rejects(service.readProjectFile(path.join(outside, "secret.txt")), ProjectFileAccessError);
+    await assert.rejects(service.readProjectFile(path.join(project.path, "content", "link.txt")), ProjectFileAccessError);
+    await assert.rejects(service.readProjectFile("relative.txt"), ProjectFileAccessError);
+  } finally {
+    await service.dispose();
+  }
 });

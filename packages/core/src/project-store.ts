@@ -270,16 +270,19 @@ export class ProjectStore {
     await ensureDir(this.#trashDir);
     const baseName = path.basename(sourcePath);
     let destPath = path.join(this.#trashDir, baseName);
-    if (await pathExists(destPath)) {
-      destPath = path.join(this.#trashDir, `${baseName} ${conflictTimestamp(new Date())}`);
+    // lstat 判断占用（含失效链接）；同名时加时间戳与随机后缀，避免同一秒内重名覆盖。
+    while (await fsp.lstat(destPath).then(() => true, () => false)) {
+      destPath = path.join(this.#trashDir, `${baseName} ${conflictTimestamp(new Date())} ${randomUUID().slice(0, 6)}`);
     }
     try {
       await fsp.rename(sourcePath, destPath);
     } catch (error) {
       // 跨文件系统（EXDEV）时 rename 会失败，退化为复制后删除源目录
       if ((error as NodeJS.ErrnoException).code === "EXDEV") {
+        // 非递归 mkdir 独占占用目标，已存在即报错不合并；之后的清理只针对本次创建的目录。
+        await fsp.mkdir(destPath);
         try {
-          await fsp.cp(sourcePath, destPath, { recursive: true });
+          await fsp.cp(sourcePath, destPath, { recursive: true, force: false, errorOnExist: true });
         } catch (cpError) {
           await fsp.rm(destPath, { recursive: true, force: true });
           throw cpError;
