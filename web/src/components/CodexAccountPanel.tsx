@@ -41,7 +41,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
   return <><div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
-    {([["openai", "ChatGPT"], ["deepseek", "DeepSeek"], ["workbuddy", "WorkBuddy"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => setAccount(id)}>{name}</button>)}
+    {([["openai", "ChatGPT"], ["workbuddy", "WorkBuddy"], ["deepseek", "DeepSeek"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => setAccount(id)}>{name}</button>)}
   </div>
   <AiProviderPanel section="default" />
   {account === "deepseek" && <AiProviderPanel section="deepseek" />}
