@@ -20,13 +20,13 @@ test("同卷原子无覆盖归档：源消失、目标原inode和全文字节相
   assert.equal(started, true); await assert.rejects(fs.lstat(f.source.target), { code: "ENOENT" }); assert.deepEqual(await fs.readFile(f.target.target), f.bytes); const stat = await fs.stat(f.target.target); assert.equal(stat.ino, f.source.identity.ino);
 });
 
-test("最后身份检查之后编辑器替换源：替代数据被保留，结果未核验，绝不unlink未知对象", async () => {
+test("最后身份检查之后编辑器替换源：替代内容留在原处不被归档，原文件保留，绝不unlink未知对象", async () => {
   const f = await fixture(), replacement = "新的尚未备份内容"; let invoked = 0;
   class ReplacedSource extends KnowledgeMaintenanceMover {
     protected override async beforeCommit(guard: () => Promise<void>) { await guard(); invoked++; await fs.rename(f.source.target, f.source.target + "-original"); await fs.writeFile(f.source.target, replacement); }
   }
-  await assert.rejects(new ReplacedSource().move(f.library, f.connection, f.source, f.target, f.guard, () => {}), /对象、全文或目录核对失败/);
-  assert.equal(invoked, 1); assert.equal(await fs.readFile(f.target.target, "utf8"), replacement); assert.deepEqual(await fs.readFile(f.source.target + "-original"), f.bytes); await assert.rejects(fs.lstat(f.source.target), { code: "ENOENT" });
+  await assert.rejects(new ReplacedSource().move(f.library, f.connection, f.source, f.target, f.guard, () => {}));
+  assert.equal(invoked, 1); assert.equal(await fs.readFile(f.source.target, "utf8"), replacement); assert.deepEqual(await fs.readFile(f.source.target + "-original"), f.bytes); await assert.rejects(fs.lstat(f.target.target), { code: "ENOENT" });
 });
 
 test("最后提交前目标出现：原子EXCL拒绝覆盖，源和其它目标全文都保留", async () => {

@@ -243,6 +243,15 @@ function resolveImageProviderId(settings: AppSettings, requestedId?: string): st
   return settings.imageProviders[0]?.id;
 }
 
+/** 在项目内创建输出目录；解析链接后仍须恰好位于项目内对应位置，防止经由项目内链接写到项目外。 */
+async function projectOutputDir(projectPath: string, ...segments: string[]): Promise<string> {
+  const directory = path.join(projectPath, ...segments);
+  await fs.mkdir(directory, { recursive: true });
+  const [root, real] = await Promise.all([fs.realpath(projectPath), fs.realpath(directory)]);
+  if (path.relative(root, real) !== path.join(...segments)) throw new Error("输出目录指向项目外或包含链接，已停止写入");
+  return directory;
+}
+
 export class ProjectFileAccessError extends Error {}
 
 export class WorkbenchService {
@@ -577,7 +586,7 @@ export class WorkbenchService {
       type: "export",
       title: `Export HTML for ${project.name}`,
       run: async () => {
-        await fs.mkdir(path.join(project.path, "exports"), { recursive: true });
+        await projectOutputDir(project.path, "exports");
 
         const markdown = await fs.readFile(markdownPath, "utf8");
         const html = renderSafeHtml(markdown);
@@ -612,7 +621,7 @@ export class WorkbenchService {
         const { exportPptx } = await import("./pptx-export.js");
         const markdown = await fs.readFile(markdownPath, "utf8");
         const outputPath = path.join(project.path, "exports", "slides.pptx");
-        await fs.mkdir(path.dirname(outputPath), { recursive: true });
+        await projectOutputDir(project.path, "exports");
         await exportPptx({
           title: project.name,
           content: markdown,
@@ -733,8 +742,7 @@ export class WorkbenchService {
       type: "generate",
       title: `Generate ${input.kind} visual for ${project.name}`,
       run: async () => {
-        const outputDir = path.join(project.path, "visual", input.kind);
-        await fs.mkdir(outputDir, { recursive: true });
+        const outputDir = await projectOutputDir(project.path, "visual", input.kind);
         previewPath = path.join(outputDir, "preview.svg");
         await fs.writeFile(
           previewPath,
@@ -896,7 +904,7 @@ export class WorkbenchService {
       type: "generate",
       title: `AI image generation for ${project.name}`,
       run: async () => {
-        await fs.mkdir(visualsDir, { recursive: true });
+        await projectOutputDir(project.path, "visuals");
         const stagedPaths: string[] = [];
         try {
           for (let index = 1; index <= input.count; index += 1) {
@@ -982,7 +990,7 @@ export class WorkbenchService {
       type: "generate",
       title: `Generate slide deck for ${project.name}`,
       run: async () => {
-        await fs.mkdir(visualsDir, { recursive: true });
+        await projectOutputDir(project.path, "visuals");
         const stagedPaths: string[] = [];
         const stagedImagePaths: string[] = [];
         const stagedPromptPaths: string[] = [];
@@ -1067,6 +1075,7 @@ export class WorkbenchService {
     const result = await provider.chat({ content: source, targetLanguage: project.primaryLanguage, mode: "standard", extraRequirements: instruction });
     const text = result.text.trim();
     if (!text) throw new Error("文字服务未返回内容");
+    await projectOutputDir(project.path, "content");
     await fs.writeFile(outputPath, text + "\n", "utf8");
     return { outputPath, text };
   }
@@ -1182,14 +1191,14 @@ export class WorkbenchService {
     return path.join(this.#appDataDir, "skills");
   }
 
-  async syncSkills(): Promise<{ skills: import("./skill-types.js").WorkbenchSkill[]; count: number }> {
+  async syncSkills(): Promise<{ skills: import("./skill-types.js").WorkbenchSkill[]; count: number; failed: { file: string; reason: string }[] }> {
     const { syncSkillsFromGithub } = await import("./github-skill-sync.js");
     const settings = await this.loadSettings();
     if (!settings.skillsRepoUrl?.trim()) {
       throw new Error("请先在设置里填写技能仓库地址（GitHub repo URL）。");
     }
-    const skills = await syncSkillsFromGithub(settings.skillsRepoUrl, this.#skillsCacheDir);
-    return { skills, count: skills.length };
+    const { skills, failed } = await syncSkillsFromGithub(settings.skillsRepoUrl, this.#skillsCacheDir);
+    return { skills, count: skills.length, failed };
   }
 
   async listSkills(): Promise<import("./skill-types.js").WorkbenchSkill[]> {
@@ -1350,8 +1359,7 @@ export class WorkbenchService {
     await fs.mkdir(output, { recursive: true });
     if (await fs.realpath(output) !== output) throw new Error("合成目录包含符号链接");
     const result = await this.#rongjing.run("process", ["--input", source, "--template-key", input.templateKey, "--output", output, "--format", "PNG", "--fit", "contain"], signal);
-    const directory = path.join(project.path, "visuals");
-    await fs.mkdir(directory, { recursive: true });
+    const directory = await projectOutputDir(project.path, "visuals");
     if (await fs.realpath(directory) !== directory) throw new Error("成品目录包含符号链接");
     const timestamp = Date.now();
     const suffix = BigInt(`0x${randomUUID().replaceAll("-", "").slice(0, 12)}`).toString();
@@ -1637,10 +1645,9 @@ export class WorkbenchService {
     });
 
     if (!result.text.trim()) throw new Error("文字服务未返回内容");
-    const dir = path.join(project.path, "text-tools", "translate");
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await projectOutputDir(project.path, "text-tools", "translate");
     const outputPath = path.join(dir, `translate-${Date.now()}.md`);
-    await fs.writeFile(outputPath, `${result.text.trim()}\n`, "utf8");
+    await fs.writeFile(outputPath, `${result.text.trim()}\n`, { encoding: "utf8", flag: "wx" });
     return { outputPath, text: result.text.trim() };
   }
 
@@ -1671,10 +1678,9 @@ export class WorkbenchService {
     });
 
     if (!result.text.trim()) throw new Error("文字服务未返回内容");
-    const dir = path.join(project.path, "text-tools", "format");
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await projectOutputDir(project.path, "text-tools", "format");
     const outputPath = path.join(dir, `format-${Date.now()}.md`);
-    await fs.writeFile(outputPath, `${result.text.trim()}\n`, "utf8");
+    await fs.writeFile(outputPath, `${result.text.trim()}\n`, { encoding: "utf8", flag: "wx" });
     return { outputPath, text: result.text.trim() };
   }
 
@@ -1685,10 +1691,9 @@ export class WorkbenchService {
   }): Promise<{ outputPath: string; html: string }> {
     const project = await this.getProject(input.projectId);
     const html = renderSafeHtml(input.markdown);
-    const dir = path.join(project.path, "text-tools", "html");
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await projectOutputDir(project.path, "text-tools", "html");
     const outputPath = path.join(dir, `page-${Date.now()}.html`);
-    await fs.writeFile(outputPath, html, "utf8");
+    await fs.writeFile(outputPath, html, { encoding: "utf8", flag: "wx" });
     return { outputPath, html };
   }
 
@@ -1701,10 +1706,9 @@ export class WorkbenchService {
     const html = await this.#loadUrl(input.url);
     const markdown = htmlToMarkdown(html).trim();
     if (!markdown) throw new Error("网页没有可提取的正文");
-    const dir = path.join(project.path, "text-tools", "url-to-markdown");
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await projectOutputDir(project.path, "text-tools", "url-to-markdown");
     const outputPath = path.join(dir, `page-${Date.now()}.md`);
-    await fs.writeFile(outputPath, `${markdown}\n`, "utf8");
+    await fs.writeFile(outputPath, `${markdown}\n`, { encoding: "utf8", flag: "wx" });
     return { outputPath, markdown };
   }
 
@@ -1717,11 +1721,10 @@ export class WorkbenchService {
     assertYoutubeUrl(input.url);
     const { extractYoutubeTranscript } = await import("./youtube-transcript.js");
     const result = await extractYoutubeTranscript(input.url, (u) => this.#loadUrl(u));
-    const dir = path.join(project.path, "text-tools", "youtube");
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await projectOutputDir(project.path, "text-tools", "youtube");
     const outputPath = path.join(dir, `subtitle-${Date.now()}.md`);
     const titleLine = result.title ? `# ${result.title}\n\n` : "";
-    await fs.writeFile(outputPath, `${titleLine}${result.text.trim()}\n`, "utf8");
+    await fs.writeFile(outputPath, `${titleLine}${result.text.trim()}\n`, { encoding: "utf8", flag: "wx" });
     return { outputPath, text: result.text.trim(), title: result.title };
   }
 
@@ -1733,8 +1736,7 @@ export class WorkbenchService {
     maxDimension?: number;
   }): Promise<{ outputPath: string; originalSize: number; compressedSize: number }> {
     const project = await this.getProject(input.projectId);
-    const dir = path.join(project.path, "text-tools", "images");
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await projectOutputDir(project.path, "text-tools", "images");
     const ext = path.extname(input.fileName) || ".png";
     const stem =
       path.basename(input.fileName, ext).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, "_") || "image";

@@ -57,14 +57,6 @@ function conflictTimestamp(date: Date): string {
   )}.${pad2(date.getMinutes())}.${pad2(date.getSeconds())}`;
 }
 
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await fsp.access(target);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export class ProjectStore {
   #db: DatabaseSync;
@@ -303,9 +295,12 @@ export class ProjectStore {
     const project = await this.getProject(id);
     this.#assertPathWithinProjectsRoot(project.path);
 
-    if (await pathExists(project.path)) {
-      await this.#moveToTrash(project.path);
-    }
+    // 只有确认不存在才跳过；权限或读写错误照常抛出，避免目录还在却删掉索引并报告成功。
+    const exists = await fsp.lstat(project.path).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    if (exists) await this.#moveToTrash(project.path);
 
     this.#db.prepare("DELETE FROM projects WHERE id = ?").run(id);
     return project;

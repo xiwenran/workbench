@@ -103,9 +103,17 @@ export async function maintenanceReplace(library: KnowledgeLibrary, connection: 
     const ready = await storageFstat(file);
     if (ready.nlink !== 1 || before.size !== ready.size || before.mtimeMs !== ready.mtimeMs || before.ctimeMs !== ready.ctimeMs) return maintenanceFail("写入前原页已变化", "MAINTENANCE_SOURCE_CHANGED", 409);
     started();
-    let offset = 0;
-    while (offset < bytes.length) { const write = await file.write(bytes, offset, bytes.length - offset, offset); if (!write.bytesWritten) return maintenanceFail("页面写入中断", "MAINTENANCE_WRITE_FAILED", 500); offset += write.bytesWritten; }
-    await file.truncate(bytes.length); await file.sync();
+    const writeAll = async (data: Buffer) => {
+      let at = 0;
+      while (at < data.length) { const write = await file.write(data, at, data.length - at, at); if (!write.bytesWritten) throw new Error("页面写入中断"); at += write.bytesWritten; }
+      await file.truncate(data.length); await file.sync();
+    };
+    try { await writeAll(bytes); }
+    catch {
+      // 原地写入保留文件身份但不是原子提交：中途失败时用同一句柄写回原文，避免留下新旧混合的页面。
+      const restored = await writeAll(original.bytes).then(() => true, () => false);
+      return maintenanceFail(restored ? "页面写入失败，已恢复为原文" : "页面写入失败且原文未能恢复，请用维护备份恢复", "MAINTENANCE_WRITE_FAILED", 500);
+    }
   } finally { await file.close(); }
   const saved = await library.snapshotAppendTarget(original.path, connection);
   if (!sameMaintenanceIdentity(saved.identity, original.identity) || !sameMaintenanceIdentity(saved.parentIdentity, original.parentIdentity) || !sameMaintenanceIdentity(saved.rootIdentity, original.rootIdentity) || !saved.bytes.equals(bytes)) return maintenanceFail("页面更新后读回或路径核对失败", "MAINTENANCE_READBACK_FAILED", 500);
@@ -138,9 +146,15 @@ try:
  rename.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]; rename.restype=ctypes.c_int
  print('validated',flush=True)
  assert sys.stdin.readline().strip()=='commit'
+ v3=os.stat(x['source'],dir_fd=s,follow_symlinks=False); assert stat.S_ISREG(v3.st_mode) and [v3.st_dev,v3.st_ino]==x['sourceIdentity'] and v3.st_nlink==1
  print('committing',flush=True)
  ret=rename(s,os.fsencode(x['source']),d,os.fsencode(x['target']),4)
  if ret!=0: raise OSError(ctypes.get_errno(),'exclusive rename failed')
+ v4=os.stat(x['target'],dir_fd=d,follow_symlinks=False)
+ if [v4.st_dev,v4.st_ino]!=x['sourceIdentity']:
+  # 提交瞬间源被替换：把移过来的未知对象无覆盖搬回原处，不让未预览内容留在归档目录。
+  back=rename(d,os.fsencode(x['target']),s,os.fsencode(x['source']),4)
+  raise OSError(0,'moved object changed; restored' if back==0 else 'moved object changed; restore failed')
  print('moved',flush=True)
 finally: os.close(f)
 `;

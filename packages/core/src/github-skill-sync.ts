@@ -1,4 +1,5 @@
-import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, rename, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { WorkbenchSkill } from "./skill-types.js";
 
@@ -23,10 +24,12 @@ function parseRepoUrl(repoUrl: string): { apiBase: string; owner: string; repo: 
 }
 
 /** 从 GitHub Contents API 下载 skills/ 目录下的所有 .json 文件 */
+export interface SkillSyncResult { skills: WorkbenchSkill[]; failed: { file: string; reason: string }[] }
+
 export async function syncSkillsFromGithub(
   repoUrl: string,
   cacheDir: string
-): Promise<WorkbenchSkill[]> {
+): Promise<SkillSyncResult> {
   const { apiBase } = parseRepoUrl(repoUrl);
 
   // 列出 skills/ 目录内容
@@ -56,36 +59,41 @@ export async function syncSkillsFromGithub(
   );
 
   if (jsonFiles.length === 0) {
-    return [];
+    return { skills: [], failed: [] };
   }
 
   // 确保缓存目录存在
   await mkdir(cacheDir, { recursive: true });
 
   const skills: WorkbenchSkill[] = [];
+  // 逐项记录失败，调用方据此区分完整同步、部分同步与旧缓存残留。
+  const failed: SkillSyncResult["failed"] = [];
 
   for (const file of jsonFiles) {
+    if (!/^[\w.-]+\.json$/.test(file.name)) { failed.push({ file: file.name, reason: "文件名不合法" }); continue; }
     try {
       const resp = await fetch(file.download_url!);
-      if (!resp.ok) continue;
+      if (!resp.ok) { failed.push({ file: file.name, reason: `下载失败：${resp.status}` }); continue; }
       const text = await resp.text();
       const skill = JSON.parse(text) as WorkbenchSkill;
 
       // 基本校验
       if (!skill.id || !skill.name || !Array.isArray(skill.steps)) {
-        console.warn(`[skill-sync] 跳过格式不合法的文件：${file.name}`);
+        failed.push({ file: file.name, reason: "格式不合法" });
         continue;
       }
 
-      // 写入缓存
-      await writeFile(join(cacheDir, file.name), text, "utf-8");
+      // 写入缓存：先写临时文件再替换，失败时不留下半份新文件。
+      const target = join(cacheDir, file.name), temp = `${target}.${randomUUID()}.tmp`;
+      try { await writeFile(temp, text, "utf-8"); await rename(temp, target); }
+      catch (error) { await unlink(temp).catch(() => undefined); throw error; }
       skills.push(skill);
     } catch (e) {
-      console.warn(`[skill-sync] 下载失败：${file.name}`, e);
+      failed.push({ file: file.name, reason: e instanceof Error ? e.message : String(e) });
     }
   }
 
-  return skills;
+  return { skills, failed };
 }
 
 /** 读取本地缓存的所有 skills */

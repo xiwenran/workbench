@@ -18,8 +18,13 @@ test("同项目并发确认保留每条状态，损坏记录拒绝覆盖", async
   assert.ok((await listProjectContents(root)).every(item => item.status === "confirmed"));
   const statusPath = path.join(root, "content", "status.json");
   await fs.writeFile(statusPath, "{");
-  await assert.rejects(confirmProjectContent(root, items[0]!.id), /确认记录损坏/);
+  await assert.rejects(confirmProjectContent(root, items[0]!.id), /确认记录无法读取或已损坏/);
   assert.equal(await fs.readFile(statusPath, "utf8"), "{");
+  await fs.writeFile(statusPath, JSON.stringify({ [items[1]!.id]: "confirmed" }));
+  await fs.chmod(path.join(root, "content"), 0o000);
+  try { await assert.rejects(confirmProjectContent(root, items[0]!.id), /确认记录无法读取或已损坏/); }
+  finally { await fs.chmod(path.join(root, "content"), 0o755); }
+  assert.deepEqual(JSON.parse(await fs.readFile(statusPath, "utf8")), { [items[1]!.id]: "confirmed" });
 });
 
 test("公共项目保存拒绝伪造hostSyncContext，只有内部草稿保存可保留已核验宿主小引用", async () => {

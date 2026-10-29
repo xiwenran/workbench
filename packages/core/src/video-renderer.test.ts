@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { validateVideoRenderInput, renderVideo } from './video-renderer.js';
+import os from 'node:os';
+import { liveVideoRenderer, validateVideoRenderInput, renderVideo } from './video-renderer.js';
 import {verifyVideoRuntime} from './video-runtime.js';
 
 const root = path.resolve('.tmp/video-20261023/runtime/tests');
@@ -100,4 +101,15 @@ test('手绘主轮廓掩膜纳入摘要并拒绝越过项目目录',async()=>{
   await assert.rejects(renderVideo({...input,expectedInputFingerprint:before}),/短样确认后的素材/);
   const outside=path.join(path.dirname(root),`outside-${randomUUID()}.png`);await fs.writeFile(outside,'outside');
   manifest.actions[0]!.outlineMask='../'+path.basename(outside);await fs.writeFile(manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
+});
+
+test('恢复前识别仍在运行的已登记渲染进程，已退出或其他主机的登记不算', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'video-live-renderer-'));
+  await fs.mkdir(path.join(root, 'renders'));
+  assert.equal(await liveVideoRenderer(root), undefined);
+  await fs.writeFile(path.join(root, 'renders', `active-${randomUUID()}.json`), JSON.stringify({ pid: 2 ** 22 + 12345, host: os.hostname() }));
+  await fs.writeFile(path.join(root, 'renders', `active-${randomUUID()}.json`), JSON.stringify({ pid: process.pid, host: 'other-host' }));
+  assert.equal(await liveVideoRenderer(root), undefined);
+  await fs.writeFile(path.join(root, 'renders', `active-${randomUUID()}.json`), JSON.stringify({ pid: process.pid, host: os.hostname() }));
+  assert.equal(await liveVideoRenderer(root), process.pid);
 });

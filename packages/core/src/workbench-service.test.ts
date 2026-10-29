@@ -757,3 +757,21 @@ test("readProjectFile 只读取已登记项目内的文件，拒绝项目外路�
     await service.dispose();
   }
 });
+
+test("项目内产物目录是指向项目外的链接时拒绝写入，项目外文件不被改动", async () => {
+  const appDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cw-app-"));
+  const projectsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cw-projects-"));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "cw-outside-"));
+  const service = new WorkbenchService({ appDataDir, projectsRoot, chatProviders: { primary: new FakeChatProvider() } });
+  try {
+    const project = await service.createProject({ name: "链接越界", primaryLanguage: "zh-CN" });
+    await fs.mkdir(path.join(project.path, "text-tools"), { recursive: true });
+    await fs.symlink(outside, path.join(project.path, "text-tools", "translate"));
+    await fs.mkdir(path.join(project.path, "content"), { recursive: true });
+    await fs.writeFile(path.join(project.path, "content", "normalized.md"), "正文", "utf8");
+    await assert.rejects(service.translateStandaloneText({ projectId: project.id, text: "你好", targetLanguage: "en", providerId: "primary" }), /输出目录指向项目外/);
+    assert.deepEqual(await fs.readdir(outside), []);
+  } finally {
+    await service.dispose();
+  }
+});

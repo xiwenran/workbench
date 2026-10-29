@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVideoTool,verifyVideoRuntime } from './video-runtime.js';
@@ -116,6 +117,9 @@ export async function renderVideo(input: VideoRenderInput, signal?: AbortSignal)
   await new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, args, { shell: false, env: { ...process.env, FFMPEG: ffmpeg, FFPROBE: ffprobe, ...(python ? { VIDEO_PYTHON: python } : {}), VIDEO_PYTHON_PACKAGES:path.join(runtimeRoot,'video/python-packages'), ELECTRON_RUN_AS_NODE: '1', PYTHONDONTWRITEBYTECODE: '1' }, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
+    // 登记渲染进程：宿主异常退出后，恢复流程据此确认旧渲染是否仍在运行。
+    const activePath = path.join(cacheRoot, '..', `active-${runId}.json`);
+    const registered = child.pid ? fs.writeFile(activePath, JSON.stringify({ pid: child.pid, host: os.hostname() }), { flag: 'wx', mode: 0o600 }).catch(() => undefined) : Promise.resolve();
     const stop = (force = false) => {
       if (!child.pid) return;
       try {
@@ -131,6 +135,7 @@ export async function renderVideo(input: VideoRenderInput, signal?: AbortSignal)
     if (signal?.aborted) abort();
     child.on('error', reject);
     child.on('close', code => {
+      void registered.then(() => fs.unlink(activePath)).catch(() => undefined);
       signal?.removeEventListener('abort', abort);
       if (signal?.aborted) reject(signal.reason ?? new Error('渲染已取消'));
       else if (code !== 0) reject(new Error(`视频渲染失败：${stderr}`)); else resolve();
@@ -140,4 +145,18 @@ export async function renderVideo(input: VideoRenderInput, signal?: AbortSignal)
   const report = JSON.parse(await fs.readFile(reportPath, 'utf8'));
   if (fingerprint !== await validateVideoRenderInput(input)) throw new Error('渲染期间输入素材已变化，本次结果未登记，请重新预览');
   return { ...report.result, reportPath, cacheHit: false };
+}
+
+/** 返回仍在本机运行的已登记渲染进程号；登记文件位于视频根目录的 renders/ 下。 */
+export async function liveVideoRenderer(projectRoot: string): Promise<number | undefined> {
+  const dir = path.join(projectRoot, 'renders');
+  for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+    if (!/^active-[A-Za-z0-9-]+\.json$/.test(name)) continue;
+    let owner: { pid?: unknown; host?: unknown };
+    try { owner = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')); } catch { continue; }
+    if (owner.host !== os.hostname() || !Number.isSafeInteger(owner.pid) || (owner.pid as number) <= 0) continue;
+    try { process.kill(owner.pid as number, 0); return owner.pid as number; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EPERM') return owner.pid as number; }
+  }
+  return undefined;
 }

@@ -87,6 +87,8 @@ export class CodexConversationClient extends EventEmitter {
     delete childEnv["TUYAN_SESSION_TOKEN"];
     const deepseekApiKey = await this.launchOptions.getDeepSeekKey?.();
     const workbuddy = await this.launchOptions.getWorkBuddyRuntime?.();
+    // 前面的等待期间可能已调用 dispose：此时不再启动新进程，避免关闭后残留引擎。
+    if (this.#disposed) throw new Error("Codex 会话客户端已关闭");
     const child = this.runtime ? spawnBundledCodexAppServer(this.runtime, { ...(workbuddy ? { workbuddy } : {}), ...(deepseekApiKey ? { deepseekApiKey } : {}), ...(this.launchOptions.deepseekCatalogPath?{deepseekCatalogPath:this.launchOptions.deepseekCatalogPath}:{}) }) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
       stdio: ["pipe", "pipe", "pipe"], env: childEnv, detached: process.platform !== "win32", windowsHide: true
     });
@@ -281,6 +283,8 @@ export class CodexConversationClient extends EventEmitter {
     if (this.#stopping) return this.#stopping;
     this.#disposed = true;
     this.#fail(new Error("Codex 会话客户端已关闭"));
-    return this.#stopping = Promise.all([...this.#owned].map(stopOwnedProcess)).then(() => { this.#owned.clear(); });
+    // 先等在途连接结束（它会因已关闭而放弃启动或已登记子进程），再停止全部自有进程。
+    return this.#stopping = (this.#connecting ?? Promise.resolve()).catch(() => undefined)
+      .then(() => Promise.all([...this.#owned].map(stopOwnedProcess))).then(() => { this.#owned.clear(); });
   }
 }

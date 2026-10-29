@@ -63,6 +63,8 @@ export class ZhifaIntegrationService {
   #contexts = new Map<string, Context>();
   #previews = new Map<string, Preview>();
   #jobs = new Map<string, ZhifaImportJob & { projectId: string }>();
+  // 「平台:指纹」在查重到建单结束前独占，防止不同预览含相同内容时并发重复建单。
+  #claimedFingerprints = new Set<string>();
   #loading = new Map<string, Promise<Context>>();
   #locks = new Map<string, Promise<unknown>>();
   #publishLease: PublishLease | null = null;
@@ -465,7 +467,11 @@ export class ZhifaIntegrationService {
       let creating = false;
       const result: ZhifaImportResult = { noteKey: entry.input.noteKey, status: "failed" };
       const journal = path.join(c.dir, `import-${entry.fingerprint}.json`);
+      const claim = `${entry.input.platform}:${entry.fingerprint}`;
+      let claimed = false;
       try {
+        if (this.#claimedFingerprints.has(claim)) fail("相同内容正在另一导入任务中处理，已跳过以免重复建单", 409);
+        this.#claimedFingerprints.add(claim); claimed = true;
         const current = await this.#freeze(c, entry.input);
         if (JSON.stringify(current.images.map(i => i.hash)) !== JSON.stringify(entry.images.map(i => i.hash)) || JSON.stringify(current.videos.map(i => i.hash)) !== JSON.stringify(entry.videos.map(i => i.hash))) fail("预览后素材发生变化，请重新预览", 409);
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, entry.input.platform);
@@ -486,7 +492,7 @@ export class ZhifaIntegrationService {
           result.status = "unknown"; result.error = "建单结果待核实；重试前先查询飞书记录";
           await atomic(journal, { state: "unknown", fingerprint: entry.fingerprint });
         } else result.error = error instanceof ZhifaIntegrationError ? error.message : "导入失败，请检查素材或飞书连接";
-      }
+      } finally { if (claimed) this.#claimedFingerprints.delete(claim); }
       job.results.push(result); job.progress.done++;
       await atomic(path.join(c.dir, `job-${job.id}.json`), job);
       if (result.status === "unknown") break;

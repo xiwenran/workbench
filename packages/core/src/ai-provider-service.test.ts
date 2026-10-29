@@ -45,3 +45,12 @@ test('存储告警恢复后清除，独立连接错误保留，未知错误不�
  const broken=new AiProviderService({...service.options,vault:{...service.options.vault!,has:async()=>{throw new Error('synthetic-private');}}});
  assert.doesNotMatch(JSON.stringify(await broken.status()),/synthetic-private/);
 });
+test('默认服务保存失败时当前进程继续使用旧设置',async()=>{
+ const dir=await fs.mkdtemp(path.resolve('.tmp/ai-provider-save-fail-'));
+ const service=new AiProviderService({appDataDir:dir,client:new Client(),busy:()=>false});
+ const before=(await service.status()).defaultProvider;
+ await fs.chmod(dir,0o500);
+ try{await assert.rejects(service.setDefault(before==='deepseek'?'openai':'deepseek'));}
+ finally{await fs.chmod(dir,0o755);}
+ assert.equal((await service.status()).defaultProvider,before);
+});

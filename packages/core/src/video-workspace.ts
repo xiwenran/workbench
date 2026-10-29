@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import type { KnowledgeLibrary } from './knowledge-library.js';
 import type { VideoModelSessions } from './video-model-sessions.js';
 import {VideoModelResultError} from './video-model-sessions.js';
-import { renderVideo, validateVideoRenderInput, type VideoRenderInput, type VideoRenderResult } from './video-renderer.js';
+import { liveVideoRenderer, renderVideo, validateVideoRenderInput, type VideoRenderInput, type VideoRenderResult } from './video-renderer.js';
 import { acquireVideoLock } from './video-lock.js';
 import { resolveVideoTool } from './video-runtime.js';
 import { synthesizeVideoSpeech } from './video-speech.js';
@@ -523,6 +523,7 @@ export class VideoWorkspaceService {
       const job = d.jobs.findLast(j => j.state === 'running' || j.state === 'unknown');
       if (!job) return d;
       if(job.revision!==d.revision&&job.recoveryRevision!==d.revision)return fail('原任务属于其他内容版本，已保留现场，请先核对版本。',409);
+      if (job.kind === 'render') { const pid = await liveVideoRenderer(root); if (pid) return fail(`原视频渲染进程仍在运行（进程 ${pid}），请等待其结束或手动结束后再核对。`, 409); }
       if (job.kind === 'render' || job.kind === 'voice') return this.#change(projectId, id, current => { const j = current.jobs.find(j => j.id === job.id)!; j.state = 'failed'; j.error = '本地制作已中断，已有完整缓存会在下次制作时核验复用。'; current.status = 'failed'; current.error = j.error; });
       if (!this.options.recoverModel) return fail('原模型恢复服务不可用，请先恢复连接。', 409);
       const drawingStage=job.kind==='image'&&(job.stage==='drawing-parts'||job.stage==='character-layers');

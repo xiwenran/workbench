@@ -109,3 +109,24 @@ process.stdin.on('data', chunk => { input += chunk; let at;
     else process.env.CODEX_CLI_PATH = prior;
   }
 });
+
+test("连接等待期间关闭客户端：之后不再启动引擎进程", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "codex-dispose-race-"));
+  const bin = path.join(dir, "codex"), marker = path.join(dir, "started");
+  await fs.writeFile(bin, `#!/usr/bin/env node
+require('fs').writeFileSync(${JSON.stringify(marker)}, 'yes');
+process.stdin.on('data', () => {});
+`, { mode: 0o755 });
+  const runtime: CodexRuntimeDescription = { source: 'bundled', executablePath: bin, codexHome: path.join(dir, 'home'), platform: process.platform, arch: process.arch, version: 'fixture' };
+  let release: () => void = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const client = new CodexConversationClient(undefined, { resolveRuntime: async () => { await gate; return runtime; } });
+  const pending = client.request('account/read', {}, 2000).catch(error => error);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const disposing = client.dispose();
+  release();
+  await disposing;
+  assert.ok((await pending) instanceof Error);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  await assert.rejects(fs.stat(marker), { code: "ENOENT" });
+});

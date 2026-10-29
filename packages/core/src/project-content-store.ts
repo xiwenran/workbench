@@ -40,12 +40,14 @@ function within(parent: string, candidate: string): boolean {
   return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
-async function safeExistingFile(projectPath: string, candidate: string): Promise<boolean> {
+async function safeExistingFile(projectPath: string, candidate: string, strict = false): Promise<boolean> {
   try {
     const root = await fs.realpath(projectPath);
     const real = await fs.realpath(candidate);
     return within(root, real) && (await fs.stat(real)).isFile();
-  } catch {
+  } catch (error) {
+    // 严格模式下只有确认不存在才视为无记录；读写错误交给调用方阻断后续写入。
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return false;
   }
 }
@@ -53,12 +55,12 @@ async function safeExistingFile(projectPath: string, candidate: string): Promise
 async function readStatus(projectPath: string, strict = false): Promise<Record<string, ProjectContentStatus>> {
   try {
     const statusPath = path.join(projectPath, "content", "status.json");
-    if (!(await safeExistingFile(projectPath, statusPath))) return {};
+    if (!(await safeExistingFile(projectPath, statusPath, strict))) return {};
     const parsed: unknown = JSON.parse(await fs.readFile(statusPath, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("确认记录格式错误");
     return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value === "confirmed"));
   } catch (error) {
-    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("确认记录损坏，已保留原文件，请先恢复后重试");
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("确认记录无法读取或已损坏，已保留原文件，请先处理后重试");
     return {};
   }
 }

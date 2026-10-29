@@ -140,13 +140,18 @@ export class WorkBuddyService extends EventEmitter {
     if(!Array.isArray(value.models))throw new WorkBuddyError('WorkBuddy 模型列表暂不可用。',502);
     const nextModels=workbuddyModels(value.models);
     if(!nextModels.length)throw new WorkBuddyError('此账号没有返回可用聊天模型。',502);
-    this.#models=nextModels;
-    if(!this.#models.length)throw new WorkBuddyError('此账号没有返回可用模型。',502);
-    if(!this.#models.some(m=>m.model===this.#preference.model))this.#preference={model:this.#models[0]!.model,effort:'none'};
-    await this.#save();this.#verified=true;this.#error='';this.#notify();
+    await this.#commit(nextModels,nextModels.some(m=>m.model===this.#preference.model)?this.#preference:{model:nextModels[0]!.model,effort:'none'});
+    this.#verified=true;this.#error='';this.#notify();
   }
   #validate(value:{model?:unknown;effort?:unknown}){if(typeof value?.model!=='string'||!this.#models.some(m=>m.model===value.model)||value.effort!=='none')throw new WorkBuddyError('请选择账号返回的 WorkBuddy 模型。');return {model:value.model,effort:'none'};}
-  async preference(value:{model:string;effort:string}){await this.#load();this.#idle();this.#preference=this.#validate(value);await this.#save();this.#notify();}
+  async preference(value:{model:string;effort:string}){await this.#load();this.#idle();await this.#commit(this.#models,this.#validate(value));this.#notify();}
+  // 两个文件需一起生效：保存失败时恢复内存，并尽量把两个文件写回原值，避免只提交其中一个。
+  async #commit(models:CodexModelOption[],preference:{model:string;effort:string}){
+    const previous={models:this.#models,preference:this.#preference};
+    this.#models=models;this.#preference=preference;
+    try{await this.#save();}
+    catch(error){this.#models=previous.models;this.#preference=previous.preference;await this.#save().catch(()=>undefined);throw error;}
+  }
   async #save(){await fs.mkdir(this.options.appDataDir,{recursive:true});for(const [file,value] of [[this.statePath,{catalogVersion:2,region:this.#session?.region??this.#region,models:this.#models,preference:this.#preference}],[this.catalogPath,{models:this.#models.map((m,index)=>({...catalog.models[0],slug:m.model,display_name:m.displayName,description:'WorkBuddy 账号模型',base_instructions:'You are a helpful assistant. Follow the user instructions and use available tools when needed.',model_messages:undefined,default_reasoning_level:'none',supported_reasoning_levels:[{effort:'none',description:'由服务决定'}],input_modalities:['text'],context_window:32768,max_context_window:32768,auto_compact_token_limit:24576,supports_reasoning_summaries:false,support_verbosity:false,include_skills_usage_instructions:false,web_search_tool_type:'text',supports_search_tool:false,prefer_websockets:false,use_responses_lite:false,priority:index}))}]] as const){const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temp,file);}}
   async identity(){await this.#authenticated();if(this.#login)throw new WorkBuddyError('请先完成或取消 WorkBuddy 登录。',409);const s=this.#session!;return createHash('sha256').update(JSON.stringify([s.region,s.account.uid,s.account.enterpriseId??''])).digest('hex');}
   async #threadOwners(){return this.#owners??=(async()=>{try{const data=JSON.parse(await fs.readFile(path.join(this.options.appDataDir,'workbuddy-thread-owners.json'),'utf8'));if(!data||Array.isArray(data)||typeof data!=='object'||Object.values(data).some(v=>typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v)))throw new Error('invalid');return data as Record<string,string>;}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return Object.create(null) as Record<string,string>;throw new WorkBuddyError('WorkBuddy 会话归属记录无法读取。',500);}})();}

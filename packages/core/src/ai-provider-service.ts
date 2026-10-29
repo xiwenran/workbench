@@ -65,10 +65,11 @@ export class AiProviderService {
   }
   subscribe(listener:(snapshot:AiProvidersSnapshot)=>void){this.#listeners.add(listener);return()=>this.#listeners.delete(listener);}
   async #publish(){const snapshot=await this.status();for(const listener of this.#listeners)listener(snapshot);return snapshot;}
-  async #save(){const temp=`${this.statePath}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify({defaultProvider:this.#default,preference:this.#preference}),{mode:0o600});await fs.rename(temp,this.statePath);}
+  // 先持久化候选值，成功后再切换内存，保存失败时当前进程继续使用旧设置。
+  async #save(next={defaultProvider:this.#default,preference:this.#preference}){const temp=`${this.statePath}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(next),{mode:0o600});await fs.rename(temp,this.statePath);this.#default=next.defaultProvider;this.#preference=next.preference;}
   #change(action:()=>Promise<void>,idle=false){const next=this.#mutation.then(async()=>{await this.#load();this.#updating=idle;try{if(idle&&this.options.busy())throw new AiProviderError('请先结束正在执行或排队的任务。',409,'PROVIDER_BUSY');await action();return await this.#publish();}catch(error){await this.#publish();throw error;}finally{this.#updating=false;}});this.#mutation=next.catch(()=>undefined);return next;}
-  setDefault(provider:AiProviderId){return this.#change(async()=>{this.#default=provider;await this.#save();});}
-  setPreference(provider:AiProviderId,value:{model:string;effort:string}){return this.#change(async()=>{if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);await this.options.workbuddy.preference(value);}else if(provider==='openai'){if(!this.options.account)throw new AiProviderError('账户不可用。',503);await this.options.account.setPreference(value);}else{this.#preference=this.#validate(value);await this.#save();}});}
+  setDefault(provider:AiProviderId){return this.#change(async()=>{await this.#save({defaultProvider:provider,preference:this.#preference});});}
+  setPreference(provider:AiProviderId,value:{model:string;effort:string}){return this.#change(async()=>{if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);await this.options.workbuddy.preference(value);}else if(provider==='openai'){if(!this.options.account)throw new AiProviderError('账户不可用。',503);await this.options.account.setPreference(value);}else{await this.#save({defaultProvider:this.#default,preference:this.#validate(value)});}});}
   workbuddyAction(action:'login'|'cancel'|'disconnect'|'test'|'models',value?:unknown){
     const service=this.options.workbuddy;if(!service)throw new AiProviderError('WorkBuddy 不可用。',503);
     if(action==='login'){let result:Awaited<ReturnType<WorkBuddyService['login']>>;return this.#change(async()=>{result=await service.login(value);},true).then(()=>result!);}
