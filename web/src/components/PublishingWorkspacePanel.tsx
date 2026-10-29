@@ -195,10 +195,10 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           {registering && <WorkbenchModal label="登记发布账号" onClose={() => setRegistering(false)}>
           <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => { if (await mutate('/bindings', { revision: view.revision, ...binding }) && active.current) { setRegistering(false); setBinding({ name: '', channel: binding.channel, accountId: '', connectionId: '' }); } })(); }}>
             <label>账号名称<input required value={binding.name} placeholder="例如：小红书 · 语文 A" onChange={e => setBinding({ ...binding, name: e.target.value })} /></label>
-            <label>发布渠道<WorkbenchSelect label="发布渠道" value={binding.channel} options={[{ value: 'bitbrowser', label: '比特浏览器' }, { value: 'yixiaoer', label: '蚁小二' }]} onChange={channel => setBinding({ ...binding, channel })} /></label>
+            <div className="publishing-workspace__field"><span>发布渠道</span><div className="publishing-workspace__seg" role="group" aria-label="发布渠道">{[['bitbrowser', '比特浏览器'], ['yixiaoer', '蚁小二']].map(([value, label]) => <button type="button" key={value} aria-pressed={binding.channel === value} onClick={() => setBinding({ ...binding, channel: value! })}>{label}</button>)}</div></div>
             <label>小红书真实账号 ID<input required value={binding.accountId} onChange={e => setBinding({ ...binding, accountId: e.target.value })} /></label>
             <label>{binding.channel === 'bitbrowser' ? '比特窗口 ID' : '蚁小二账号 ID'}<input required value={binding.connectionId} onChange={e => setBinding({ ...binding, connectionId: e.target.value })} /></label>
-            <div className="publishing-workspace__actions"><button type="button" onClick={() => setRegistering(false)}>取消</button><button className="publishing-workspace__primary" disabled={busy}>登记</button></div>
+            <div className="publishing-workspace__actions publishing-workspace__modal-actions"><button type="button" onClick={() => setRegistering(false)}>取消</button><button className="publishing-workspace__primary" disabled={busy}>登记</button></div>
           </form></WorkbenchModal>}
         </div>}
         {!accountSettings && section === 'create' && <section className="publishing-workspace__body publishing-workspace__arrange"><h3>AI安排</h3>

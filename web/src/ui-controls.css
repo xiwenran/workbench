@@ -1163,9 +1163,11 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* 登记发布账号弹窗：字段纵向排列、输入框统一高度，底部「取消 / 登记」靠右，与其他设置弹窗一致 */
 :root .workbench-modal .publishing-workspace__form { display: grid; gap: 14px; }
-:root .workbench-modal .publishing-workspace__form > label { display: grid; gap: 6px; font-size: 12px; color: var(--l2); }
+:root .workbench-modal .publishing-workspace__form > :is(label, .publishing-workspace__field) { display: grid; gap: 6px; font-size: 12px; color: var(--l2); }
 :root .workbench-modal .publishing-workspace__form input { height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); text-align: center; }
-:root .workbench-modal .publishing-workspace__form .workbench-select, :root .workbench-modal .publishing-workspace__form [aria-haspopup] { width: 100%; }
-:root .workbench-modal .publishing-workspace__form .publishing-workspace__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-:root .workbench-modal .publishing-workspace__form .publishing-workspace__actions button { height: 34px; min-width: 88px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); }
-:root .workbench-modal .publishing-workspace__form .publishing-workspace__actions .publishing-workspace__primary { background: var(--t-accent); color: #fff; }
+:root .workbench-modal .publishing-workspace__seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
+:root .workbench-modal .publishing-workspace__seg button { height: 30px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 13px; color: var(--l2); }
+:root .workbench-modal .publishing-workspace__seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+:root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions button { height: 38px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); }
+:root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions .publishing-workspace__primary { background: var(--t-accent); color: #fff; }
