@@ -83,6 +83,9 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
     return () => { stopped = true; };
   }, [active, projectId, libraryRevision]);
   useEffect(() => {
+    if (accounts.length && !accounts.some(value => value.id === accountId)) setAccountId(accounts[0].id);
+  }, [accounts, accountId]);
+  useEffect(() => {
     if (!active || !projectId) return;
     let stopped = false, timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
@@ -216,7 +219,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
           </>}
           {page === 'account' && <>
             <label className="research-field">关注账号<WorkbenchSelect label="关注账号" value={accountId}
-              options={accounts.map(value => ({ value: value.id, label: `${value.name} · ${value.platform === 'xhs' ? '小红书' : '抖音'}` }))}
+              options={accounts.length ? accounts.map(value => ({ value: value.id, label: `${value.name} · ${value.platform === 'xhs' ? '小红书' : '抖音'}` })) : [{ value: '', label: '暂无关注账号' }]}
               onChange={id => { const value = accounts.find(value => value.id === id); if (value) chooseAccount(value); }}
               disabled={pending || running || devicePending} /></label>
             {!accounts.length && <button className="ghost-button" type="button" onClick={() => { setPage('link'); setLibraryMode('accounts'); }}>先收集账号</button>}

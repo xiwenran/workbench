@@ -10,7 +10,7 @@ import { SocialResearchModule } from "./SocialResearchModule.js";
 
 test("动态监控沿用账号库链接，内容雷达底部复用真实会话", async context => {
   const project = { id: "p", path: "/project", name: "测试项目", status: "available" } as BootstrapState["projects"][number];
-  context.mock.method(socialResearchApi, "accounts", async () => []);
+  context.mock.method(socialResearchApi, "accounts", async () => [{ id: "a1", projectId: "p", name: "木子老师", platform: "xhs" as const, url: "https://www.xiaohongshu.com/user/profile/a1", createdAt: "2026-10-01T00:00:00.000Z" }]);
   context.mock.method(socialResearchApi, "list", async () => []);
   context.mock.method(socialResearchApi, "environment", async () => ({ available: false, platform: "xhs" as const, state: "unavailable", busy: false }));
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
@@ -39,5 +39,6 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
     assert.equal(host.querySelector('textarea[aria-label="账号主页链接"]'), null);
     assert.equal(host.querySelectorAll(".research-conversation textarea").length, 1);
     assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /检查更新/);
+    assert.equal(host.querySelector('[aria-label="关注账号"] .workbench-select__label')?.textContent, "木子老师 · 小红书");
   } finally { await act(async () => root.unmount()); }
 });
