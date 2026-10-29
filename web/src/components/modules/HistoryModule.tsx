@@ -9,6 +9,7 @@ import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
 import { TEXT_TOOLS } from "./TextToolsModule.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 import { ZhifaDraftPanel } from "../ZhifaDraftPanel.js";
+import { WorkbenchSelect } from "../WorkbenchSelect.js";
 
 const TEXT_TOOL_DIR_KIND: Record<string, (typeof TEXT_TOOLS)[number]["kind"]> = {
   translate: "translate", format: "format", html: "html", "url-to-markdown": "url2md", youtube: "youtube", images: "compress"
@@ -49,6 +50,7 @@ export function HistoryModule(props: HistoryModuleProps) {
   const [selectedId, setSelectedId] = useState("");
   const [selectedText, setSelectedText] = useState("");
   const [filter, setFilter] = useState("all");
+  const [range, setRange] = useState<"all" | "today" | "week">("all");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<OwnedContent | null>(null);
@@ -65,7 +67,8 @@ export function HistoryModule(props: HistoryModuleProps) {
     });
   }, [props.bootstrap?.businessWorkspaces, props.bootstrap?.projects]);
   const filters = useMemo(() => ["all", ...Array.from(new Set(items.map((item) => item.tool)))], [items]);
-  const visible = filter === "all" ? items : items.filter((item) => item.tool === filter);
+  const since = range === "all" ? 0 : (() => { const day = new Date(); day.setHours(0, 0, 0, 0); return range === "today" ? day.getTime() : day.getTime() - ((day.getDay() + 6) % 7) * 86400_000; })();
+  const visible = items.filter((item) => (filter === "all" || item.tool === filter) && item.timestamp >= since);
 
   useEffect(() => {
     let active = true;
@@ -148,12 +151,13 @@ export function HistoryModule(props: HistoryModuleProps) {
   const canDelete = Boolean(artifact) || selected?.tool === "创作会话";
 
   return <div className="history-shell history-workspace">
-    <header className="history-header"><h2>创作记录</h2><p>全部内容与生成产物</p></header>
     {loadErrors.map(error => <p key={error} role="alert">读取记录失败：{error}</p>)}
     {loading ? <div className="history-empty">正在加载…</div> : items.length === 0 ? <div className="history-empty">还没有内容记录</div> : <div className="history-workspace__panes">
       <section className="history-workspace__list" aria-label="历史列表">
-        <div className="history-workspace__filters" role="group" aria-label="按工具筛选">
-          {filters.map((tool) => <button key={tool} type="button" className={filter === tool ? "is-active" : ""} onClick={() => setFilter(tool)}>{tool === "all" ? "全部" : toolName({ tool } as ProjectContentItem)}</button>)}
+        <h2 className="history-workspace__title">创作记录</h2>
+        <div className="history-workspace__filters">
+          <div className="history-range" role="group" aria-label="按时间筛选">{([["all", "全部"], ["today", "今天"], ["week", "本周"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={range === value} className={range === value ? "is-active" : ""} onClick={() => setRange(value)}>{label}</button>)}</div>
+          <WorkbenchSelect label="按工具筛选" value={filter} options={filters.map((tool) => ({ value: tool, label: tool === "all" ? "全部工具" : toolName({ tool } as ProjectContentItem) }))} onChange={setFilter} />
         </div>
         <ul className="history-list">{visible.map((item) => <li key={contentKey(item)} className={`history-row${selected && contentKey(selected) === contentKey(item) ? " is-selected" : ""}`}>
           <button type="button" className="history-row__select" onClick={() => setSelectedId(contentKey(item))} aria-label={`查看 ${item.title}`}>
@@ -164,13 +168,16 @@ export function HistoryModule(props: HistoryModuleProps) {
         </li>)}</ul>
       </section>
       {selected && <aside className="history-workspace__preview" aria-label="内容预览">
-        <div className="history-workspace__preview-head"><h3>{selected.title}</h3><span>{selected.status === "confirmed" ? "已确认成品" : "草稿"}</span></div>
-        <p className="history-workspace__meta">{toolName(selected)} · {formatTime(selected.timestamp)}</p>
+        <h2 className="history-workspace__title">内容预览</h2>
+        <div className="history-preview-grid">
         <div className="history-workspace__preview-body">
           {selected.kind === "text" ? <pre>{selectedText || "正在读取正文…"}</pre>
             : selected.preview ? <img src={toFileUrl(selected.preview)} alt={selected.title} />
               : <div className="history-workspace__file">{selected.kind === "pptx" ? "PPT 文件已保存，暂无页图预览" : "图片文件已保存"}<small>{selected.path}</small></div>}
         </div>
+          <section className="history-info">
+            <div className="history-workspace__preview-head"><h3>{selected.title}</h3><span>{selected.status === "confirmed" ? "已确认成品" : "草稿"}</span></div>
+            <p className="history-workspace__meta">{toolName(selected)} · {formatTime(selected.timestamp)}</p>
         <div className="history-workspace__actions">
           {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: artifact.id })}>整理草稿</button>}
           {selected.status !== "confirmed" && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
@@ -178,6 +185,11 @@ export function HistoryModule(props: HistoryModuleProps) {
           {!visual && props.onContinueContentEditing && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
           {canDelete && <button type="button" className="studio-btn-ghost-sm history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}
         </div>
+            <h4>生成说明</h4>
+            <dl className="history-facts"><div><dt>工具</dt><dd>{toolName(selected)}</dd></div><div><dt>时间</dt><dd>{formatTime(selected.timestamp)}</dd></div><div><dt>状态</dt><dd>{selected.status === "confirmed" ? "已确认成品" : "草稿"}</dd></div>{visual && <div><dt>张数</dt><dd>{visual.imagePaths.length} 张</dd></div>}<div><dt>保存位置</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
+          </section>
+        </div>
+        {visual && visual.imagePaths.length > 1 && <section className="history-batch"><h4>同批产物</h4><div>{visual.imagePaths.map((path) => <img key={path} src={toFileUrl(path)} alt="" />)}</div></section>}
       </aside>}
     </div>}
     {draftTarget && <ZhifaDraftPanel key={contentKey({ projectId: draftTarget.projectId, id: draftTarget.artifactId })} projectId={draftTarget.projectId} artifactId={draftTarget.artifactId} onClose={() => setDraftTarget(null)} />}

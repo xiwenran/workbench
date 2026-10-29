@@ -65,7 +65,8 @@ test("历史页筛选、选择正文预览、确认成品和继续编辑", async
     assert.ok(selectText);
     await act(async () => selectText.dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.match(host.querySelector(".history-workspace__preview-body")?.textContent ?? "", /正文内容/);
-    await act(async () => button(host, "创作会话").dispatchEvent(new window.Event("click", { bubbles: true })));
+    await act(async () => (host.querySelector('[aria-label="按工具筛选"]') as HTMLButtonElement).click());
+    await act(async () => ([...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button')].find(node => node.textContent?.includes("创作会话")) as HTMLButtonElement).click());
     assert.equal(host.querySelectorAll(".history-row").length, 1);
     await act(async () => root.unmount());
   } finally {
