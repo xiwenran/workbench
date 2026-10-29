@@ -34,23 +34,24 @@ test("仓库仅点击后请求，分页选择关联，失败不冒充登录或�
   }
   try {
     await act(async () => root.render(React.createElement(GitHubRepositoryPanel)));
-    assert.deepEqual(calls, ["status", "mappings"]); assert.equal(button("保存关联").disabled, true);
-    assert.match(host.textContent!, /准备就绪/);
+    assert.deepEqual(calls, ["status", "mappings"]); assert.match(host.textContent!, /已连接/);
     assert.doesNotMatch(host.textContent!, /尚无工作台备份记录|项目文件尚未上传/);
-    await act(async () => button("查看仓库").click());
-    assert.match(host.textContent!, /未填写描述/); assert.match(host.textContent!, /私有仓库/); assert.ok(button("继续加载"));
-    await act(async () => button("继续加载").click());
+    await act(async () => button("关联仓库").click());
+    const inModal = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".workbench-modal button")].find((entry) => entry.textContent === text)!;
+    assert.ok(inModal("加载更多仓库")); assert.equal(inModal("保存关联").disabled, true);
+    await act(async () => inModal("加载更多仓库").click());
     assert.deepEqual(calls, ["status", "mappings", "repositories:1", "repositories:2"]);
-    assert.match(host.textContent!, /已显示 2 个仓库/); assert.equal(host.querySelector("script"), null); assert.equal(host.querySelector('a[href^="javascript:"]'), null);
-    await select("本地项目", "project-1"); await select("GitHub 仓库", "2");
-    await act(async () => host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.equal(document.querySelector("script"), null); assert.equal(document.querySelector('a[href^="javascript:"]'), null);
+    const pick = async (label: string, value: string) => { await act(async () => (document.querySelector(`.workbench-modal button[aria-label="${label}"]`) as HTMLButtonElement).click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.dataset.value === value)!.click()); };
+    await pick("本地项目", "project-1"); await pick("GitHub 仓库", "2");
+    await act(async () => document.querySelector(".workbench-modal form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
     assert.deepEqual(saved, [{ localProjectId: "project-1", repositoryId: 2, fullName: "owner/repo-2" }]);
-    assert.match(host.querySelector('[aria-label="本地项目仓库关联"]')!.textContent!, /项目一/);
+    assert.match(host.textContent!, /项目一/); assert.match(host.textContent!, /owner\/repo-2/);
     assert.doesNotMatch(host.textContent!, /\/fixture\/project/);
     assert.match(host.textContent!, /项目与仓库已关联/);
     assert.doesNotMatch(host.textContent!, /尚无工作台备份记录|项目文件尚未上传/);
-    fail = true; await act(async () => button("刷新仓库").click());
-    assert.match(host.querySelector('[role="alert"]')!.textContent!, /先在本机登录/);
-    assert.equal(host.querySelector('[aria-label="GitHub 仓库列表"]'), null); assert.equal(button("保存关联").disabled, true);
+    fail = true; await act(async () => button("关联仓库").click());
+    assert.match(document.querySelector('[role="alert"]')!.textContent!, /先在本机登录/);
+    assert.equal(inModal("保存关联").disabled, true);
   } finally { await act(async () => root.unmount()); Object.assign(githubApi, original); projectBackupApi.receipts = originalReceipts; }
 });

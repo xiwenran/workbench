@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { LarkApiError, larkApi, type LarkStatus } from "../lib/lark-api.js";
 import { ConnectionGuide } from "./ConnectionGuide.js";
+import { SettingsActions, SettingsCard, SettingsRow } from "./SettingsKit.js";
 
 function authText(status: LarkStatus): string {
-  if (!status.toolAvailable) return "尚未准备飞书连接。";
+  if (!status.toolAvailable) return "未准备";
   switch (status.userAuthState) {
-    case "ready": return "已登录飞书。";
-    case "needsRefresh": return "登录需要更新，请重新授权。";
-    case "needsAuthorization": return "尚未登录或授权已失效，请重新授权。";
-    default: return "登录状态暂不可用，请刷新状态。";
+    case "ready": return "已登录";
+    case "needsRefresh": return "需要重新授权";
+    case "needsAuthorization": return "未登录";
+    default: return "状态不可用";
   }
 }
 export function LarkConnectionPanel() {
@@ -30,17 +31,11 @@ export function LarkConnectionPanel() {
     } finally { if (id === sequence.current) setBusy(false); }
   }
   useEffect(() => { void load(); return () => { ++sequence.current; }; }, []);
-  return <section className="lark-connection-panel studio-settings-ai-block settings-service-card" aria-label="飞书连接设置">
-    <div className="studio-settings-ai-block__head"><h4>飞书</h4></div>
-    <p role="status">{status ? authText(status) : busy ? "正在读取本地状态…" : "连接状态未读取。"}</p>
-    {(status?.error || error) && <p role="alert">{error || "飞书连接状态未能读取，请刷新后重试。"}</p>}
-    <div className="settings-service-actions"><ConnectionGuide service="飞书" available={Boolean(status?.toolAvailable)} onCheck={load} /><button className="ghost-button" type="button" disabled={busy} onClick={() => void load()}>刷新状态</button></div>
-    
-    <details className="lark-connection-panel__help"><summary>连接帮助</summary>
-      
-    </details>
-    {status && <details className="lark-connection-panel__help"><summary>授权信息</summary>
-      <p className="muted">{status.scopes.length ? `已记录 ${status.scopes.length} 项授权，具体权限可在飞书账号中查看。` : "暂未取得授权记录。"}</p>
-    </details>}
-  </section>;
+  const ready = Boolean(status?.toolAvailable && status.userAuthState === "ready" && !status.error);
+  return <SettingsCard title="飞书" label="飞书连接设置">
+    <SettingsRow label="连接状态"><span className={`zf-tag ${ready ? "is-ok" : status ? "is-warn" : ""}`} role="status">{status ? authText(status) : busy ? "读取中" : "未读取"}</span></SettingsRow>
+    {status && <SettingsRow label="授权"><span className="sc-row__value">{status.scopes.length ? `${status.scopes.length} 项` : "暂无记录"}</span></SettingsRow>}
+    {(status?.error || error) && <p className="sc__alert" role="alert">{error || "飞书连接状态未能读取，请刷新后重试。"}</p>}
+    <SettingsActions>{!ready && <ConnectionGuide service="飞书" available={Boolean(status?.toolAvailable)} onCheck={load} />}<button className="ghost-button" type="button" disabled={busy} onClick={() => void load()}>刷新状态</button></SettingsActions>
+  </SettingsCard>;
 }

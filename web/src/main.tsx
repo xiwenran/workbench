@@ -1,4 +1,5 @@
 import { StrictMode } from "react";
+import { applyReduceMotion } from "./lib/ui-preferences.js";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { App } from "./App.js";
@@ -15,3 +16,4 @@ document.documentElement.dataset.desktopPlatform = window.tuyanDesktop?.platform
 void initializeBrowserSession().then(() => {
   createRoot(rootEl).render(<StrictMode><App /></StrictMode>);
 }).catch(error => { rootEl.textContent = error instanceof Error ? error.message : "工作台会话建立失败，请重新启动。"; });
+applyReduceMotion();

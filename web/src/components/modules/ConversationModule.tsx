@@ -1,4 +1,5 @@
 import { larkApi } from "../../lib/lark-api.js";
+import { notifyTurnCompleted } from "../../lib/ui-preferences.js";
 import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowledge-chat-request.js';
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
 import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
@@ -883,6 +884,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (event.method === "turn/completed") {
         void refresh(threadId);
         onTurnCompleted?.();
+        notifyTurnCompleted();
       }
     };
     void (async () => {

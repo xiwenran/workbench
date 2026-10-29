@@ -192,3 +192,32 @@ test("热门榜取消/模式账号项目切换隔离晚响应，分页不能跨�
     await act(async () => resolveValidation({ valid: true })); assert.equal(f.button("保存").disabled, true);
   } finally { await f.close(); }
 });
+
+test("会话与数据·导入备份分块：项目工作草稿同样先核对再确认", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-settings-restore-ui-")) })).read("zhifa");
+  const state: ZhifaWorkspaceState = { schemaVersion: 1, sourceIds: [], activeTopic: "", selectedNoteKey: "", accounts: [], windows: [], intervalMin: 30, startDate: "2026-10-17", assignments: {}, topicOverrides: {}, noteDrafts: {} };
+  const original = { get: workbenchApi.getZhifaSettings, read: workbenchApi.getZhifaWorkspaceState, save: workbenchApi.saveZhifaWorkspaceState };
+  let saves = 0; let conflict = false; const events: unknown[] = [];
+  window.addEventListener("tuyan:zhifa-workspace-restored", (event: Event) => events.push((event as CustomEvent).detail));
+  workbenchApi.getZhifaSettings = async () => settings;
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 4, state });
+  workbenchApi.saveZhifaWorkspaceState = async (projectId, revision, restored) => { saves++; assert.equal(projectId, "sample-project"); assert.equal(revision, 4); if (conflict) throw new Error("工作草稿版本已变化，请重新读取。"); return { revision: 5, state: restored }; };
+  const root = createRoot(document.getElementById("root")!);
+  const button = (text: string) => { const value = [...document.querySelectorAll("button")].find(node => node.textContent === text); assert.ok(value, text); return value as HTMLButtonElement; };
+  const chooseBackup = async (projectId: string) => {
+    const input = document.querySelector('[aria-label="恢复项目工作草稿"]') as HTMLInputElement;
+    const file = new File([JSON.stringify({ format: "tuyan.zhifa.workspace", version: 1, projectId, state })], "synthetic-workspace.json", { type: "application/json" });
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
+  };
+  try {
+    await act(async () => root.render(<ZhifaSettings projectId="sample-project" part="draftImport" />));
+    await chooseBackup("other-project"); assert.equal(saves, 0); assert.match(document.body.textContent!, /不属于当前项目/);
+    await chooseBackup("sample-project"); assert.equal(saves, 0); assert.ok(document.querySelector('[aria-label="恢复项目工作草稿"]'));
+    await act(async () => button("确认恢复工作草稿").click()); assert.equal(saves, 1); assert.deepEqual(events, [{ projectId: "sample-project", revision: 5 }]);
+    conflict = true; await chooseBackup("sample-project"); await act(async () => button("确认恢复工作草稿").click()); assert.equal(saves, 2); assert.equal(events.length, 1);
+    assert.match(document.body.textContent!, /工作草稿版本已变化/); assert.equal([...document.querySelectorAll("button")].some(node => node.textContent === "确认恢复工作草稿"), false);
+  } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.getZhifaWorkspaceState = original.read; workbenchApi.saveZhifaWorkspaceState = original.save; }
+});

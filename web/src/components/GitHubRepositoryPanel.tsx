@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { GitHubApiError, githubApi, type GitHubMappings, type GitHubRepository, type GitHubStatus } from "../lib/github-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { ConnectionGuide } from "./ConnectionGuide.js";
+import { WorkbenchModal } from "./WorkbenchModal.js";
+import { SettingsActions, SettingsCard, SettingsRow } from "./SettingsKit.js";
 
 const errorText = (cause: unknown) => cause instanceof GitHubApiError ? cause.message : "GitHub 操作失败，请刷新状态后重试。";
 function repositoryUrl(value: string): string | undefined {
@@ -21,6 +23,7 @@ export function GitHubRepositoryPanel() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [picking, setPicking] = useState(false);
   const sequence = useRef(0);
   useEffect(() => {
     const id = ++sequence.current;
@@ -51,40 +54,31 @@ export function GitHubRepositoryPanel() {
   }
   const selectedRepository = repositories.find((entry) => String(entry.id) === repositoryId);
   const selectedProject = data?.localProjects.find((entry) => entry.id === localProjectId);
-  return <section className="github-repository-panel studio-settings-ai-block settings-service-card" aria-label="GitHub 仓库设置">
-    <div className="studio-settings-ai-block__head"><h4>GitHub</h4></div>
-    <p role="status">{status ? status.available ? page > 0 ? "已连接，可选择仓库。" : "准备就绪，点击「查看仓库」继续。" : "GitHub 连接尚未准备，请先完成电脑上的连接准备。" : busy ? "正在读取连接状态…" : "连接状态暂不可用。"}</p>
-    <div className="github-repository-panel__actions">
-      <ConnectionGuide service="GitHub" available={Boolean(status?.available)} onCheck={() => run(() => loadRepositories(1))} />
-      <button className="ghost-button" disabled={busy || status?.available === false} onClick={() => void run(() => loadRepositories(1))}>{page ? "刷新仓库" : "查看仓库"}</button>
+  const connected = Boolean(status?.available);
+  return <><SettingsCard title="GitHub" label="GitHub 仓库设置">
+    <SettingsRow label="连接状态"><span className={`zf-tag ${connected ? "is-ok" : status ? "is-warn" : ""}`} role="status">{status ? connected ? "已连接" : "未连接" : busy ? "读取中" : "状态不可用"}</span></SettingsRow>
+    {data?.mappings.map((mapping) => <SettingsRow key={mapping.localProjectId} label={data.localProjects.find(project => project.id === mapping.localProjectId)?.name || "未登记项目"}><span className="sc-row__value">{mapping.fullName}</span>{repositoryUrl(mapping.url) && <a href={repositoryUrl(mapping.url)} target="_blank" rel="noopener noreferrer">打开</a>}</SettingsRow>)}
+    {data && !data.mappings.length && <SettingsRow label="项目关联"><span className="sc-row__value">未关联</span></SettingsRow>}
+    {error && <p className="sc__alert" role="alert">{error}</p>}
+    {notice && <p className="sc__hint" role="status">{notice}</p>}
+    <SettingsActions>
+      {!connected && <ConnectionGuide service="GitHub" available={connected} onCheck={() => run(() => loadRepositories(1))} />}
+      <button className="ghost-button" disabled={busy || status?.available === false} onClick={() => { setPicking(true); void run(() => loadRepositories(1)); }}>关联仓库</button>
       <button className="ghost-button" disabled={busy} onClick={() => void run(async () => { const [nextStatus, nextData] = await Promise.all([githubApi.status(), githubApi.mappings()]); setStatus(nextStatus); setData(nextData); })}>刷新状态</button>
-    </div>
-    {busy && <p role="status">正在读取或保存…</p>}
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {page > 0 && <section aria-label="GitHub 仓库列表" className="github-repository-panel__list">
-      <p className="muted">已显示 {repositories.length} 个仓库。</p>
-      {repositories.map((repository) => <article className="github-repository-panel__card" key={repository.id}>
-        <strong>{repository.fullName}</strong><span className="muted">{repository.visibility === "private" ? "私有仓库" : "公开仓库"}</span>
-        <p>{repository.description || "未填写描述"}</p>
-        {repositoryUrl(repository.url) && <a href={repositoryUrl(repository.url)} target="_blank" rel="noopener noreferrer">打开仓库</a>}
-      </article>)}
-      {!repositories.length && <p className="muted">当前账户没有可显示的仓库。</p>}
-      {nextPage !== null && <button className="ghost-button" disabled={busy} onClick={() => void run(() => loadRepositories(nextPage))}>继续加载</button>}
-    </section>}
-    <form className="github-repository-panel__form" onSubmit={(event) => { event.preventDefault(); if (!selectedProject || !selectedRepository) return; void run(async () => {
-      setData(await githubApi.saveMapping({ localProjectId: selectedProject.id, repositoryId: selectedRepository.id, fullName: selectedRepository.fullName }));
-      setNotice("项目与仓库已关联。");
-    }); }}>
-      <div className="settings-service-field"><span>本地项目</span><WorkbenchSelect label="本地项目" disabled={busy || !data} value={localProjectId} onChange={setLocalProjectId} options={[{ value: "", label: "选择项目" }, ...(data?.localProjects ?? []).map(project => ({ value: project.id, label: project.name }))]} /></div>
-      <div className="settings-service-field"><span>GitHub 仓库</span><WorkbenchSelect label="GitHub 仓库" disabled={busy || !repositories.length} value={repositoryId} onChange={setRepositoryId} options={[{ value: "", label: "选择仓库" }, ...repositories.map(repository => ({ value: String(repository.id), label: repository.fullName }))]} /></div>
-      <button className="primary-button" disabled={busy || !selectedProject || !selectedRepository}>保存关联</button>
-      {data && !data.localProjects.length && <p className="muted">尚未登记本地项目，请先在项目管理中添加。</p>}
-    </form>
-    <section aria-label="本地项目仓库关联" className="github-repository-panel__list"><h4>已保存的关联</h4>
-      {data?.mappings.map((mapping) => <div key={mapping.localProjectId} className="github-repository-panel__card"><strong>{data.localProjects.find(project => project.id === mapping.localProjectId)?.name || "未登记项目"}</strong><span>{mapping.fullName}</span>{repositoryUrl(mapping.url) && <a href={repositoryUrl(mapping.url)} target="_blank" rel="noopener noreferrer">查看仓库</a>}</div>)}
-      {data && !data.mappings.length && <p className="muted">尚未关联仓库。</p>}
-    </section>
+    </SettingsActions>
+    {picking && <WorkbenchModal label="关联仓库" onClose={() => setPicking(false)}>
+      <form className="github-repository-panel__form" aria-label="GitHub 仓库列表" onSubmit={(event) => { event.preventDefault(); if (!selectedProject || !selectedRepository) return; void run(async () => {
+        setData(await githubApi.saveMapping({ localProjectId: selectedProject.id, repositoryId: selectedRepository.id, fullName: selectedRepository.fullName }));
+        setNotice("项目与仓库已关联。"); setPicking(false);
+      }); }}>
+        <SettingsRow label="本地项目"><WorkbenchSelect label="本地项目" disabled={busy || !data} value={localProjectId} onChange={setLocalProjectId} options={[{ value: "", label: data && !data.localProjects.length ? "尚未登记项目" : "选择项目" }, ...(data?.localProjects ?? []).map(project => ({ value: project.id, label: project.name }))]} /></SettingsRow>
+        <SettingsRow label="GitHub 仓库"><WorkbenchSelect label="GitHub 仓库" disabled={busy || !repositories.length} value={repositoryId} onChange={setRepositoryId} options={[{ value: "", label: busy ? "正在读取…" : repositories.length ? "选择仓库" : "没有可显示的仓库" }, ...repositories.map(repository => ({ value: String(repository.id), label: `${repository.fullName}${repository.visibility === "private" ? " · 私有" : ""}` }))]} /></SettingsRow>
+        {nextPage !== null && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(() => loadRepositories(nextPage))}>加载更多仓库</button>}
+        {error && <p className="sc__alert" role="alert">{error}</p>}
+        <div className="zf-foot"><button type="button" onClick={() => setPicking(false)}>取消</button><button className="zf-primary" disabled={busy || !selectedProject || !selectedRepository}>保存关联</button></div>
+      </form>
+    </WorkbenchModal>}
+  </SettingsCard>
     {data && <ProjectBackupPanel data={data} />}
-  </section>;
+  </>;
 }

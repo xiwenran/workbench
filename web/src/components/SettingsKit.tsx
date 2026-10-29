@@ -16,13 +16,13 @@ export function SettingsStatus({ tone, children }: { tone: SettingsTone; childre
 }
 
 /** 一行设置：左侧名称与提示，右侧控件；窄窗口自动上下排列。 */
-export function SettingsRow({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return <div className="sc-row"><div className="sc-row__text"><span className="sc-row__label">{label}</span>{hint && <small>{hint}</small>}</div><div className="sc-row__control">{children}</div></div>;
+export function SettingsRow({ label, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return <div className="sc-row"><div className="sc-row__text"><span className="sc-row__label">{label}</span></div><div className="sc-row__control">{children}</div></div>;
 }
 
 /** 立即生效的开关选项；保留原生复选框语义与键盘操作。 */
-export function SettingsSwitch({ label, hint, checked, disabled, onChange }: { label: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
-  return <label className="sc-row sc-row--switch"><span className="sc-row__text"><span className="sc-row__label">{label}</span>{hint && <small>{hint}</small>}</span><span className="sc-switch"><input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} /><span className="sc-switch__track" aria-hidden="true" /></span></label>;
+export function SettingsSwitch({ label, checked, disabled, onChange }: { label: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return <label className="sc-row sc-row--switch"><span className="sc-row__text"><span className="sc-row__label">{label}</span></span><span className="sc-switch"><input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} /><span className="sc-switch__track" aria-hidden="true" /></span></label>;
 }
 
 /** 操作按钮组：主要操作在前，次要操作随后，危险操作靠右。 */

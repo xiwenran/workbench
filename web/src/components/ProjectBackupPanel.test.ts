@@ -19,10 +19,10 @@ test("本人先预览全文件集，敏感阻断不能上传，重开读取真�
   const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
   try{
     await act(async()=>root.render(React.createElement(ProjectBackupPanel,{data:{localProjects:[{id:"fixture",name:"项目",path:"/source",kind:"content"}],mappings:[{localProjectId:"fixture",repositoryId:1,fullName:"owner/repo",url:"https://github.com/owner/repo",updatedAt:"2026-10-25"}]}})));
-    assert.match(host.textContent!,/上次恢复未完成/);assert.equal(button("预览备份文件").disabled,true);
+    assert.match(host.textContent!,/上次恢复未完成/);assert.equal(button("预览备份").disabled,true);
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="备份项目"]')!.click());
     await act(async()=>document.querySelector<HTMLButtonElement>('[role="option"][data-value="fixture"]')!.click());
-    await act(async()=>button("预览备份文件").click());
+    await act(async()=>button("预览备份").click());
     assert.match(host.textContent!,/notes.md/);assert.match(host.textContent!,/SHA-256/);assert.match(host.textContent!,/password.txt/);assert.equal(button("确认上传至私有仓库 owner/repo").disabled,true);assert.equal(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled,true);assert.equal(uploads,0);
   }finally{await act(async()=>root.unmount());Object.assign(projectBackupApi,original);}
 });

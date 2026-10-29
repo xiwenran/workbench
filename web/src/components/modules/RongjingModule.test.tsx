@@ -118,6 +118,41 @@ test("融景补齐：缓存先统计与计划，明确确认后清理并保留�
   } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
 });
 
+test("会话与数据·导入备份分块：图文合成恢复同样先预览默认合并，覆盖与退出确认后仅提交一次并显示失败状态", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(), modes: string[] = [], commits: unknown[] = [];
+  workbenchApi.getRongjingSettings = async () => rjDataSettings();
+  workbenchApi.uploadRongjingRestoreArchive = async () => ({ archiveId: "archive", bytes: 4, sha256: "fixture" });
+  workbenchApi.previewRongjingRestore = async input => { modes.push(input.mode); return { planId: input.mode, mode: input.mode, archiveSha256: "archive", targetSha256: "target", expiresAt: Date.now() + 60_000, changes: { added: ["a"], skipped: ["s"], replaced: ["r"], removed: [] }, preferences: { before: { cache: { autoCleanup: false, retentionDays: 30 }, ai: { model: "old" } }, after: { cache: { autoCleanup: false, retentionDays: 20 }, ai: { model: "new" } } }, warnings: [] }; };
+  workbenchApi.commitRongjingRestore = async input => { commits.push(input); return { transactionId: "transaction", status: "recovery_required", recoveryId: "recovery", counts: { templates: 1, backgrounds: 1, collages: 0 } }; };
+  try {
+    await act(async () => dom.root.render(<RongjingSettings slot="import" />));
+    await dom.file(dom.host.querySelector('[aria-label="导入融景备份"]') as HTMLInputElement, "fixture.zip");
+    assert.deepEqual(modes, ["merge"]); assert.equal(commits.length, 0);
+    assert.ok([...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "确认合并并恢复")?.disabled);
+    const mode = document.querySelector('[aria-label="恢复方式"]') as HTMLButtonElement; await act(async () => mode.click()); await dom.click("覆盖融景管理的数据");
+    assert.deepEqual(modes, ["merge", "replace"]); assert.equal(commits.length, 0);
+    const gate = document.querySelector('[aria-label="预览恢复融景数据"] input[type="checkbox"]') as HTMLInputElement;
+    await dom.check(gate); await dom.click("确认覆盖并恢复");
+    assert.deepEqual(commits, [{ planId: "replace", confirm: true, otherInstancesClosed: true }]);
+    assert.match(document.body.textContent ?? "", /恢复需要检查.*恢复副本/);
+    assert.equal([...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "确认覆盖并恢复")?.disabled, true);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+});
+
+test("会话与数据·清理数据分块：图文合成缓存同样先统计与计划，明确确认后清理并保留活跃跳过信息", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM(); let committed = 0;
+  const stats = { totalCount: 4, totalBytes: 4096, expiredCount: 3, expiredBytes: 3072, activeCount: 1, rejectedCount: 0 };
+  workbenchApi.getRongjingSettings = async () => rjDataSettings();
+  workbenchApi.getRongjingCacheStats = async days => { assert.equal(days, 30); return stats; };
+  workbenchApi.previewRongjingCacheCleanup = async () => ({ planId: "cache", expiresAt: Date.now() + 60_000, days: 30, stats, entries: [{ id: "a", bytes: 1024 }, { id: "b", bytes: 1024 }] });
+  workbenchApi.commitRongjingCacheCleanup = async input => { committed++; assert.deepEqual(input, { planId: "cache", confirm: true }); return { removedCount: 2, removedBytes: 2048, retainedCount: 1, errors: [] }; };
+  try {
+    await act(async () => dom.root.render(<RongjingSettings slot="cleanup" />)); await dom.click("重新统计缓存"); await dom.click("清理过期预览");
+    assert.equal(committed, 0); assert.match(document.body.textContent ?? "", /正在使用 1 项将跳过/); assert.match(document.body.textContent ?? "", /不等于实际释放/);
+    await dom.click("确认清理"); assert.equal(committed, 1); assert.match(dom.host.textContent ?? "", /已移除 2 项.*保留 1 项/);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
+});
+
 test("融景补齐：水印预览防抖只收最新图与强度，项目切换取消并释放引用", async () => {
   const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader;
   class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }

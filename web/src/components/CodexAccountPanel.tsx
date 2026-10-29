@@ -1,4 +1,5 @@
 import { WorkBuddyPanel } from "./WorkBuddyPanel.js";
+import { readUiPreference, writeUiPreference } from "../lib/ui-preferences.js";
 import { useEffect, useRef, useState } from "react";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { accountPreference, codexAccountApi, remainingPercent, resetTime, validPreference } from "../lib/codex-account-api.js";
@@ -69,11 +70,6 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     </SettingsFold>
     {connected && <>
       <hr className="sc__divider" />
-      <SettingsRow label="模型"><WorkbenchSelect label="默认模型" value={selected ? model : ""} disabled={Boolean(pending)} onChange={(value) => { setModel(value); setEffort(""); }} options={[{ value: "", label: "请选择模型" }, ...status.models.map(item => ({ value: item.model, label: item.displayName }))]} /></SettingsRow>
-      <SettingsRow label="思考强度"><WorkbenchSelect label="默认思考强度" value={selected?.supportedReasoningEfforts.includes(effort) ? effort : ""} disabled={Boolean(pending) || !selected} onChange={setEffort} options={[{ value: "", label: "请选择强度" }, ...(selected?.supportedReasoningEfforts ?? []).map(value => ({ value, label: ({ none: "无", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "更高" } as Record<string, string>)[value] ?? value }))]} /></SettingsRow>
-      {!validPreference(status) && <p className="sc__alert" role="alert">当前没有有效模型选择，请选择模型和支持的思考强度。</p>}
-      <SettingsActions><button className="ghost-button" disabled={Boolean(pending) || !validPreference(status, { model, effort })} onClick={() => void act("保存模型", () => codexAccountApi.preferences({ model, effort }))}>保存模型选择</button></SettingsActions>
-      <hr className="sc__divider" />
       <h5 className="sc__subtitle">账号额度</h5>
       {status.account?.type === "apiKey" ? null : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="sc-quota">
         <strong>{bucket.limitName ?? "账号额度"}</strong>
@@ -84,7 +80,14 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     </>}
     
     {connected && status?.imageGeneration === "failed" && <p className="sc__alert" role="alert">最近一次图片生成未成功，请在生成任务中查看原因并重试。</p>}
-  </SettingsCard>}</>;
+  </SettingsCard>}
+  {account === "openai" && connected && <SettingsCard title="默认值">
+      <SettingsRow label="模型"><WorkbenchSelect label="默认模型" value={selected ? model : ""} disabled={Boolean(pending)} onChange={(value) => { setModel(value); setEffort(""); }} options={[{ value: "", label: "请选择模型" }, ...status.models.map(item => ({ value: item.model, label: item.displayName }))]} /></SettingsRow>
+      <SettingsRow label="思考强度"><WorkbenchSelect label="默认思考强度" value={selected?.supportedReasoningEfforts.includes(effort) ? effort : ""} disabled={Boolean(pending) || !selected} onChange={setEffort} options={[{ value: "", label: "请选择强度" }, ...(selected?.supportedReasoningEfforts ?? []).map(value => ({ value, label: ({ none: "无", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "更高" } as Record<string, string>)[value] ?? value }))]} /></SettingsRow>
+      {!validPreference(status) && <p className="sc__alert" role="alert">当前没有有效模型选择，请选择模型和支持的思考强度。</p>}
+      <SettingsActions><button className="ghost-button" disabled={Boolean(pending) || !validPreference(status, { model, effort })} onClick={() => void act("保存模型", () => codexAccountApi.preferences({ model, effort }))}>保存模型选择</button></SettingsActions>
+  </SettingsCard>}
+  <UiFeedbackCard /></>;
 }
 
 function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
@@ -136,4 +139,13 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
       {error && <p className="sc__alert" role="alert">{error}</p>}
     </SettingsCard>}
   </>;
+}
+
+function UiFeedbackCard() {
+  const [notify, setNotify] = useState(() => readUiPreference("notify"));
+  const [reduceMotion, setReduceMotion] = useState(() => readUiPreference("reduceMotion"));
+  return <SettingsCard title="提示与反馈">
+    <SettingsSwitch label="完成时提醒" checked={notify} onChange={(on) => { setNotify(on); writeUiPreference("notify", on); }} />
+    <SettingsSwitch label="减少动态效果" checked={reduceMotion} onChange={(on) => { setReduceMotion(on); writeUiPreference("reduceMotion", on); }} />
+  </SettingsCard>;
 }

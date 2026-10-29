@@ -112,7 +112,7 @@ test("商品设置不回显凭据，保存后清空，检查显示服务真实�
       const props = (input as unknown as Record<string, { onChange: (event: { target: { value: string } }) => void }>)[propsKey]!;
       props.onChange({ target: { value: "replacement-private-value" } });
     });
-    const save = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "保存连接凭据")!;
+    const save = host.querySelector<HTMLButtonElement>('button[aria-label="保存连接凭据"]')!;
     await act(async () => save.click());
     assert.equal(secret.mock.callCount(), 1);
     assert.deepEqual(secret.mock.calls[0]!.arguments, ["mcpToken", "replacement-private-value"]);

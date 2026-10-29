@@ -150,7 +150,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
       
       <form className="native-skills-panel__form" onSubmit={(event) => { event.preventDefault(); void register(); }}>
         <label className="field-label">名称<input aria-label="登记技能名称" value={draft.name} required onChange={(event) => setDraft((value) => ({ ...value, name: event.target.value }))} /></label>
-        <label className="field-label">SKILL.md 完整本地路径<input aria-label="登记技能路径" value={draft.path} required placeholder="/项目/.agents/skills/技能名/SKILL.md" onChange={(event) => setDraft((value) => ({ ...value, path: event.target.value }))} /></label>
+        <label className="field-label">技能路径<input aria-label="登记技能路径" value={draft.path} required placeholder="/项目/.agents/skills/技能名/SKILL.md" onChange={(event) => setDraft((value) => ({ ...value, path: event.target.value }))} /></label>
         <label className="field-label">来源<input aria-label="登记技能来源" value={draft.source} required onChange={(event) => setDraft((value) => ({ ...value, source: event.target.value }))} /></label>
         <label className="field-label">版本（可选）<input aria-label="登记技能版本" value={draft.version} onChange={(event) => setDraft((value) => ({ ...value, version: event.target.value }))} /></label>
         <button className="ghost-button" type="submit" disabled={registrationBusy || !draft.name.trim() || !draft.path.trim() || !draft.source.trim()}>保存登记</button>

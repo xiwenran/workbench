@@ -44,10 +44,10 @@ export function XiaohongshuProductSettings({ part }: { part?: "baidu" | "shop" }
   }
   function secretField(name: ProductSecretName, label: string, configured?: boolean) {
     const disabled = busy || !settings?.capabilities.secretStorage;
-    return <SettingsRow label={label} hint={configured ? "已配置，不回显原文" : "尚未配置"}>
-      <div className="sc-row__stack">
-        <input type="password" autoComplete="new-password" aria-label={label} value={secrets[name]} disabled={disabled} placeholder={configured ? "已配置，输入可替换" : "输入凭据"} onChange={event => setSecrets(previous => ({ ...previous, [name]: event.target.value }))} />
-        <div className="sc-inline"><button type="button" className="ghost-button" disabled={disabled || !secrets[name].trim()} onClick={() => void secret(name)}>保存{label}</button><button type="button" className="ghost-button sc__danger" disabled={disabled} onClick={() => void secret(name, true)}>清除{label}</button></div>
+    return <SettingsRow label={label}>
+      <div className="sc-inline sc-secret">
+        <input type="password" autoComplete="new-password" aria-label={label} value={secrets[name]} disabled={disabled} placeholder={configured ? "已配置，填写可替换" : "未配置"} onChange={event => setSecrets(previous => ({ ...previous, [name]: event.target.value }))} />
+        <button type="button" className="ghost-button" aria-label={`保存${label}`} disabled={disabled || !secrets[name].trim()} onClick={() => void secret(name)}>保存</button><button type="button" className="ghost-button sc__danger" aria-label={`清除${label}`} disabled={disabled} onClick={() => void secret(name, true)}>清除</button>
       </div>
     </SettingsRow>;
   }
@@ -65,10 +65,10 @@ export function XiaohongshuProductSettings({ part }: { part?: "baidu" | "shop" }
           <SettingsActions><button type="button" className="ghost-button" onClick={() => void check("mcp")}>检查资料连接</button><button type="button" className="ghost-button" onClick={() => void check("upload")}>检查上传连接</button></SettingsActions>
         </SettingsCard>}
         {part !== "baidu" && <>
-        <SettingsCard title="千帆店铺" description="通过比特浏览器窗口登录店铺。">
-          <SettingsRow label="浏览器连接地址"><input type="url" aria-label="浏览器连接地址" value={settings.qianfan.bitBrowserUrl} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, bitBrowserUrl: event.target.value } })} /></SettingsRow>
-          <SettingsRow label="窗口 ID"><input aria-label="窗口 ID" value={settings.qianfan.windowId} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, windowId: event.target.value } })} /></SettingsRow>
+        <SettingsCard title="商品上传店铺">
           <SettingsRow label="店铺名称"><input aria-label="店铺名称" value={settings.qianfan.shopName} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, shopName: event.target.value } })} /></SettingsRow>
+          <SettingsRow label="窗口 ID"><input aria-label="窗口 ID" value={settings.qianfan.windowId} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, windowId: event.target.value } })} /></SettingsRow>
+          <SettingsRow label="比特接口地址"><input type="url" aria-label="浏览器连接地址" value={settings.qianfan.bitBrowserUrl} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, bitBrowserUrl: event.target.value } })} /></SettingsRow>
           <SettingsActions><button type="button" className="ghost-button" onClick={() => void check("qianfan")}>检查浏览器连接</button></SettingsActions>
         </SettingsCard>
         <SettingsCard title="飞书商品资料" description="商品与规格表的来源。">
