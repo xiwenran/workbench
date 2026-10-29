@@ -35,21 +35,21 @@ import type { PublishingConversationProps } from '../PublishingConversation.js';
 type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "skills" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
-  { id: "project", name: "项目管理", desc: "选择、新建、删除项目" },
-  { id: "ai", name: "AI 服务", desc: "文字引擎与出图引擎的连接" },
-  { id: "presets", name: "模板管理", desc: "调整常用模板" },
-  { id: "rongjing", name: "融景", desc: "合成偏好、缓存与数据" },
-  { id: "zhifa", name: "知发", desc: "资料连接与发布偏好" },
-  { id: "publishing", name: "发布账号", desc: "发布账号、比特连接与登录核对" },
-  { id: "products", name: "小红书商品", desc: "百度网盘、千帆与商品资料" },
-  { id: "knowledge", name: "知识库", desc: "连接飞书或本地知识库" },
-  { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
+  { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
+  { id: "project", name: "项目管理", desc: "登记与新建项目" },
+  { id: "data", name: "会话与数据", desc: "归档、导入与存储" },
+  { id: "knowledge", name: "知识库", desc: "连接、授权与规则来源" },
+  { id: "publishing", name: "发布账号", desc: "账号、发布渠道与商品店铺" },
+  { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘" },
+  { id: "wechat", name: "微信", desc: "绑定与会话" },
+  { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
   { id: "skills", name: "技能与插件", desc: "管理技能、插件及工作台入口" },
-  { id: "wechat", name: "微信", desc: "独立绑定工作台会话" },
-  { id: "connections", name: "外部连接", desc: "GitHub 与飞书账号连接" },
-  { id: "data", name: "会话与数据", desc: "独立保存与主动导入" },
-  { id: "workspace", name: "软件准备", desc: "项目保存位置与电脑准备情况" },
+  { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
 ];
+
+/** 按原型合并后的分区：被并入的旧分区在所属分区里依次显示，外部跳转到旧分区时落到所属分区 */
+const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["rongjing", "zhifa", "presets"] };
+const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "project", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
 function toNavSection(section: SettingsSection): SettingsNavSection {
@@ -143,7 +143,7 @@ export function SettingsModule(props: {
 
   function handleNavSelect(id: SettingsNavSection) {
     setNavSection(id);
-    if (id === "workspace") {
+    if (id === "workspace" || id === "project") {
       prevActiveSection.current = "workspace";
       props.onSectionChange("workspace");
     } else if (id === "ai") {
@@ -161,7 +161,9 @@ export function SettingsModule(props: {
   const draftLlmReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && validPreference(props.accountStatus ?? null) : providerReady(props.settingsDraft.providers[0] ?? null);
   const draftImageReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && props.accountStatus.imageGeneration === "available" : imageProviderReady(props.selectedImageProvider);
 
-  const activeItem = NAV_ITEMS.find((item) => item.id === navSection) ?? NAV_ITEMS[0]!;
+  const shownSection = MERGED_INTO[navSection] ?? navSection;
+  const shownGroup = SECTION_GROUPS[shownSection] ?? [shownSection];
+  const activeItem = NAV_ITEMS.find((item) => item.id === shownSection) ?? NAV_ITEMS[0]!;
 
   function navItemDesc(id: SettingsNavSection, fallback: string): string {
     if (id === "project") return currentProjectName || "未选择项目";
@@ -172,44 +174,9 @@ export function SettingsModule(props: {
     return fallback;
   }
 
-  return (
-    <div className="studio-settings-shell">
-      {/* 中列：设置分区列表，样式对齐内容做图页左列工具项 */}
-      <nav className="studio-settings-nav">
-        {NAV_ITEMS.map((item) => {
-          const active = navSection === item.id;
-          const desc = navItemDesc(item.id, item.desc);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`studio-settings-nav__item${active ? " is-active" : ""}`}
-              aria-current={active ? "page" : undefined}
-              onClick={() => handleNavSelect(item.id)}
-            >
-              <SettingsNavIcon kind={(item.id === 'publishing' ? 'zhifa' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing">} />
-              <span className="studio-settings-nav__text">
-                <span className="studio-settings-nav__name">{item.name}</span>
-                <span className="studio-settings-nav__desc">{desc}</span>
-              </span>
-              {item.id === "ai" && (
-                <span className={`studio-settings-nav__dot${(draftLlmReady || draftImageReady) ? " is-on" : ""}`} />
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* 右侧主区：选中分区的内容 */}
-      <main className="studio-settings-main">
-        <div className="studio-settings-main__header">
-          <h3>{activeItem.name}</h3>
-        </div>
-
-        <div className="studio-settings-main__body">
-          <CredentialMigrationNotice />
-          {navSection !== 'publishing' && props.settingsAssistant}
-          {navSection === "project" ? (
+  function renderSection(section: SettingsNavSection) {
+    return (
+section === "project" ? (
             <ProjectSelector
               bootstrap={props.bootstrap}
               selectedProjectId={props.selectedProjectId}
@@ -231,21 +198,21 @@ export function SettingsModule(props: {
               onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
               directoryError={directoryError}
             />
-          ) : navSection === "products" ? (
+          ) : section === "products" ? (
             <XiaohongshuProductSettings />
-          ) : navSection === "research" ? (
+          ) : section === "research" ? (
             <ResearchEnvironmentSettings />
-          ) : navSection === "rongjing" ? (
+          ) : section === "rongjing" ? (
             <RongjingSettings key={props.assistedSettingsRevision ?? 0} onOpenSkills={() => setNavSection("skills")} />
-          ) : navSection === "publishing" ? (
+          ) : section === "publishing" ? (
             <PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setNavSection('zhifa')} conversation={props.conversation} />
-          ) : navSection === "zhifa" ? (
+          ) : section === "zhifa" ? (
             <ZhifaSettings key={props.assistedSettingsRevision ?? 0} projectId={integrationProjectId || null} onOpenSkills={() => setNavSection("skills")} />
-          ) : navSection === "wechat" ? (
+          ) : section === "wechat" ? (
             <WechatSettings />
-          ) : navSection === "knowledge" ? (
+          ) : section === "knowledge" ? (
             <KnowledgeSettings />
-          ) : navSection === "data" ? (
+          ) : section === "data" ? (
             <div className="settings-page-stack">
               <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
               <section className="settings-service-card" aria-label="数据与备份">
@@ -258,7 +225,7 @@ export function SettingsModule(props: {
                 </div>
               </section>
             </div>
-          ) : navSection === "connections" ? (
+          ) : section === "connections" ? (
             <div className="settings-page-stack">
               <div className="settings-guide-entry"><button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button></div>
               <GitHubRepositoryPanel /><LarkConnectionPanel /><AuxWorkerConnectionPanel />
@@ -268,11 +235,11 @@ export function SettingsModule(props: {
                 <p>不点右上角的叉，这个窗口会一直在最前面。</p>
               </aside>, document.body)}
             </div>
-          ) : navSection === "github" ? (
+          ) : section === "github" ? (
             <GitHubRepositoryPanel />
-          ) : navSection === "lark" ? (
+          ) : section === "lark" ? (
             <LarkConnectionPanel />
-          ) : navSection === "workspace" ? (
+          ) : section === "workspace" ? (
             <div className="settings-page-stack">
             <ComputerUseSettings />
             <SettingsEditor
@@ -291,9 +258,9 @@ export function SettingsModule(props: {
               onRemoveImageProvider={props.onRemoveImageProvider}
             />
             </div>
-          ) : navSection === "presets" ? (
+          ) : section === "presets" ? (
             <PresetManager settingsDraft={props.settingsDraft} onSettingsChange={props.onSettingsChange} />
-          ) : navSection === "skills" ? (
+          ) : section === "skills" ? (
             <div className="settings-page-stack"><div className="settings-service-card"><div className="studio-settings-tabs"><button type="button" className={skillTab === "skills" ? "is-active" : ""} onClick={() => setSkillTab("skills")}>技能</button><button type="button" className={skillTab === "plugins" ? "is-active" : ""} onClick={() => setSkillTab("plugins")}>插件</button></div></div>{skillTab === "skills" ? <NativeSkillsPanel bootstrap={props.bootstrap} workspaceDirectories={props.workspaceDirectories} onConfigurationChanged={props.onSkillConfigurationChanged} /> : <ConversationNativePanel threadId="" initialAction="plugins" groups={["插件"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={props.onSkillConfigurationChanged ?? (() => {})} onReview={async () => {}} />}</div>
           ) : (
             <>
@@ -392,14 +359,55 @@ export function SettingsModule(props: {
               </section>
               </>}
             </>
-          )}
+          )
+    );
+  }
+
+  return (
+    <div className="studio-settings-shell">
+      {/* 中列：设置分区列表，样式对齐内容做图页左列工具项 */}
+      <nav className="studio-settings-nav">
+        {NAV_ITEMS.map((item) => {
+          const active = shownSection === item.id;
+          const desc = navItemDesc(item.id, item.desc);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`studio-settings-nav__item${active ? " is-active" : ""}`}
+              aria-current={active ? "page" : undefined}
+              onClick={() => handleNavSelect(item.id)}
+            >
+              <SettingsNavIcon kind={(item.id === 'publishing' ? 'zhifa' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing">} />
+              <span className="studio-settings-nav__text">
+                <span className="studio-settings-nav__name">{item.name}</span>
+                <span className="studio-settings-nav__desc">{desc}</span>
+              </span>
+              {item.id === "ai" && (
+                <span className={`studio-settings-nav__dot${(draftLlmReady || draftImageReady) ? " is-on" : ""}`} />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* 右侧主区：选中分区的内容 */}
+      <main className="studio-settings-main">
+        <div className="studio-settings-main__header">
+          <h3>{activeItem.name}</h3>
+        </div>
+
+        <div className="studio-settings-main__body">
+          <CredentialMigrationNotice />
+          {shownSection !== 'publishing' && props.settingsAssistant}
+          {shownGroup.map((section) => <div key={section} className="settings-section-part">{renderSection(section)}</div>)}
         </div>
 
         <div className="studio-settings-footer">
           <span className="studio-settings-version" title="应用版本与构建提交">
             {APP_VERSION}
           </span>
-          {(navSection === "workspace" || navSection === "presets" || navSection === "ai" && !managed) && <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
+          {(shownGroup.includes("workspace") || shownGroup.includes("presets") || shownSection === "ai" && !managed) && <button className="studio-settings-save primary-button" onClick={props.onSaveSettings}>
             保存更改
           </button>}
         </div>

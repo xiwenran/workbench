@@ -163,7 +163,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
       {view?.schedulerError && <p role="alert" className="publishing-workspace__error">排期已停止：{view.schedulerError}</p>}
       {!view ? <p>正在读取当前项目发布记录。</p> : <>
         {accountSettings && <section className="publishing-workspace__body">
-          {conversation ? <PublishingConversation {...conversation} purpose="account" onTurnCompleted={turnCompleted} /> : <p>可在工作台 AI 对话中描述要登记的账号，再载入账号草稿核对；也可以手工填写。</p>}
+          {conversation ? <section className="settings-assistance" aria-label="AI 登记账号"><details><summary>让 AI 帮忙登记账号</summary><PublishingConversation {...conversation} purpose="account" onTurnCompleted={turnCompleted} /></details></section> : <p>可在工作台 AI 对话中描述要登记的账号，再载入账号草稿核对；也可以手工填写。</p>}
           {proposalError && <p role="alert">{proposalError}</p>}
           {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => loadProposal(item)}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
           <h3>比特连接</h3><p>连接仅本次工作台运行有效，重启后需要重新填写。接口密钥只发送到本机服务，保存后不回显；留空保存将清除当前密钥。</p>

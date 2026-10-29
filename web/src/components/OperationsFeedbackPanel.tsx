@@ -280,7 +280,7 @@ function ProjectFeedbackPanel({ projectId }: { projectId: string }) {
       </details>
       <details><summary>从平台回收数据</summary>
         {account?.platform === 'xhs' && <label>取数来源<WorkbenchSelect label="取数来源" value={source} options={[{value:'yixiaoer',label:'蚁小二'},{value:'bitbrowser',label:'比特浏览器'}]} onChange={value=>{setSource(value as 'yixiaoer'|'bitbrowser');setRemote(null);setRemotePreview(null);setPreview(null);setCumulative(false);setError('');}}/></label>}
-        <p className="research-muted">{source === 'bitbrowser' ? '复用「设置 → 发布账号」已核对的小红书账号与比特连接，按平台账号标识匹配绑定。点击取数才读取本人运营数据，不会发布内容。' : '复用「设置 → 知发」已有的蚁小二配置。当前账号标识须与蚁小二账号列表中的账号编号一致。字段和历史范围以实际返回为准；当前支持小红书与抖音，X 后续接入。'}</p>
+        <p className="research-muted">{source === 'bitbrowser' ? '复用「设置 → 发布账号」已核对的小红书账号与比特连接，按平台账号标识匹配绑定。点击取数才读取本人运营数据，不会发布内容。' : '复用「设置 → 合成与排期」已有的蚁小二配置。当前账号标识须与蚁小二账号列表中的账号编号一致。字段和历史范围以实际返回为准；当前支持小红书与抖音，X 后续接入。'}</p>
         {!supported ? <p className="research-muted">请先选择小红书或抖音账号。</p> : <>
           <button className="ghost-button" disabled={busy||loading} onClick={fetchRemote}>取得当前账号数据</button>
           {remote && <div className="ops-feedback__form">

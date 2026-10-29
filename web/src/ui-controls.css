@@ -1065,3 +1065,5 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .settings-nav-icon { width: 22px; height: 22px; border-radius: 0; background: transparent !important; color: var(--l2); box-shadow: none; }
 :root .settings-nav-icon svg { width: 18px; height: 18px; }
 :root .studio-settings-nav__item.is-active .settings-nav-icon { color: var(--ac); }
+/* 合并分区：各部分之间留 16 间距 */
+:root .settings-section-part + .settings-section-part { margin-top: 16px; }
