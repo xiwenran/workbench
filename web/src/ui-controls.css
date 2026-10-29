@@ -1088,3 +1088,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .video-view-actions { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); gap: 0; }
 :root .video-view-actions button { height: 26px; border: 0 !important; border-radius: 8px; background: transparent !important; box-shadow: none !important; font-size: 12px; padding: 0 12px; }
 :root .video-view-actions button[aria-pressed="true"] { background: var(--t-bg-raised) !important; box-shadow: 0 3px 10px rgba(60,70,130,.18) !important; }
+/* 图片创作：未开始时不显示「开始创作」页头（原型无页头）；空状态大标题用渐变文字 */
+:root .native-workflow--visual .conversation__header--new { display: none; }
+:root .conversation__empty-title--gradient { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 22px; font-weight: 600; }
