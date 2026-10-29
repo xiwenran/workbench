@@ -38,7 +38,6 @@ import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { WechatChatImportNotice } from './components/WechatChatImportNotice.js';
 import { RongjingModule } from "./components/modules/RongjingModule.js";
 import { ZhifaModule } from "./components/modules/ZhifaModule.js";
-import { SettingsAssistancePanel } from './components/SettingsAssistancePanel.js';
 import { ImportModule } from "./components/modules/ImportModule.js";
 import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
 import { HistoryModule } from "./components/modules/HistoryModule.js";
@@ -138,7 +137,6 @@ export function App() {
   useEffect(() => { if (activeModule === 'knowledge') setKnowledgeVisited(true); }, [activeModule]);
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | 'publishing' | "skills" | undefined>();
-  const [assistedSettingsRevision, setAssistedSettingsRevision] = useState(0);
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
   const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
   const [videoVisited, setVideoVisited] = useState(false);
@@ -1102,9 +1100,7 @@ export function App() {
               preparationRequest={preparationRequest}
               onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)}
               initialIntegration={integrationSettingsRequested}
-              assistedSettingsRevision={assistedSettingsRevision}
               conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: keepBusinessWorkspace }}
-              settingsAssistant={<SettingsAssistancePanel projectId={business.publishing.projectId} conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: keepBusinessWorkspace }} onApplied={() => setAssistedSettingsRevision(value => value + 1)} />}
               initialKnowledge={knowledgeSettingsRequested}
               onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
               accountStatus={codexAccount.status}

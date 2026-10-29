@@ -54,7 +54,6 @@
 .rj-field-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }.rj-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }.rj-tags button { padding:7px 9px; }
 .rj-office { height:100%; overflow:auto; padding:28px 36px; background:var(--ui-sidebar,#f7f7f7); }.rj-office h2 { font-size:22px; margin:0 0 10px; }.rj-office-card { background:var(--ui-white,#fff); border-radius:10px; padding:22px 24px; display:flex; flex-direction:column; gap:14px; margin:16px 0; }
 .rj-settings { display:flex; flex-direction:column; gap:16px; }.rj-settings .settings-card { display:flex; flex-direction:column; gap:12px; }.rj-settings h3 { margin:0; font-size:15px; }.rj-settings > .rj-primary { align-self:flex-start; }.rj-settings label { max-width:600px; }
-.rj-embedded-preview { width:100%; max-height:220px; object-fit:contain; }
 .rj-project-images { display:flex; flex-direction:column; gap:10px; max-width:600px; }
 .rj-project-images > label { display:flex; flex-direction:row; align-items:center; gap:10px; }
 .rj-project-images img { width:70px; height:80px; object-fit:contain; }

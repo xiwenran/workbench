@@ -1,13 +1,12 @@
 import { createPortal } from "react-dom";
 import { CredentialMigrationNotice } from '../CredentialMigrationNotice.js';
-import type { Dispatch, SetStateAction, ReactNode } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { defaultImageProviderLabel, imageKindLabel, imageProviderReady, providerKindLabel, providerReady, toFileUrl } from "../../lib/helpers.js";
 import { SettingsEditor } from "../SettingsEditor.js";
-import { PresetManager } from "../PresetManager.js";
 import { ProjectSelector } from "../ProjectSelector.js";
 import { CodexAccountPanel } from "../CodexAccountPanel.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
@@ -47,7 +46,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
 ];
 
 /** 按原型合并后的分区：被并入的旧分区在所属分区里依次显示，外部跳转到旧分区时落到所属分区 */
-const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa", "presets"] };
+const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa"] };
 const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "project", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -61,8 +60,6 @@ export function SettingsModule(props: {
   onSkillConfigurationChanged?: () => void;
   initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products" | "skills";
   conversation?: PublishingConversationProps;
-  settingsAssistant?: ReactNode;
-  assistedSettingsRevision?: number;
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
   bootstrap: BootstrapState | null;
@@ -202,9 +199,9 @@ section === "project" ? (
           ) : section === "research" ? (
             <ResearchEnvironmentSettings />
           ) : section === "publishing" ? (
-            <PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setNavSection('zhifa')} conversation={props.conversation} />
+            <div className="settings-page-stack"><PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setNavSection('zhifa')} conversation={props.conversation} /><ZhifaSettings projectId={integrationProjectId || null} part="accounts" /></div>
           ) : section === "zhifa" ? (
-            <ZhifaSettings key={props.assistedSettingsRevision ?? 0} projectId={integrationProjectId || null} onOpenSkills={() => setNavSection("skills")} />
+            <ZhifaSettings projectId={integrationProjectId || null} part="schedule" />
           ) : section === "wechat" ? (
             <WechatSettings />
           ) : section === "knowledge" ? (
@@ -212,21 +209,23 @@ section === "project" ? (
           ) : section === "data" ? (
             <div className="settings-page-stack">
               <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
-              <RongjingSettings key={props.assistedSettingsRevision ?? 0} />
+              <RongjingSettings />
+              <ZhifaSettings projectId={integrationProjectId || null} part="backup" />
               <section className="settings-service-card" aria-label="数据与备份">
                 <h4>数据与备份</h4>
                 <p>各功能自己的导出、导入备份和缓存清理入口。清理和导入都先预览，确认后才执行。</p>
                 <div className="settings-data-entries">
                   <div className="settings-data-entry"><span><strong>图文合成</strong><small>模板、背景、拼图模板的导出与导入备份；预览缓存清理</small></span><span className="settings-data-entry__note">在上方两张卡片</span></div>
+                  <div className="settings-data-entry"><span><strong>发布排期</strong><small>知发配置与项目工作草稿的导出、导入</small></span><span className="settings-data-entry__note">在上方备份卡片</span></div>
                   <div className="settings-data-entry"><span><strong>归档会话</strong><small>多选后删除，删除前先备份记录文件到废纸篓</small></span><span className="settings-data-entry__note">在上方「归档记录」</span></div>
-                  <div className="settings-data-entry"><span><strong>其他功能</strong><small>发布账号、知发、商品等暂无导出与清理，涉及账号凭据，不提供备份</small></span></div>
+                  <div className="settings-data-entry"><span><strong>其他功能</strong><small>发布账号、商品等暂无导出与清理，涉及账号凭据，不提供备份</small></span></div>
                 </div>
               </section>
             </div>
           ) : section === "connections" ? (
             <div className="settings-page-stack">
               <div className="settings-guide-entry"><button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button></div>
-              <GitHubRepositoryPanel /><LarkConnectionPanel /><XiaohongshuProductSettings part="baidu" /><ZhifaSettings key={`yixiaoer-${props.assistedSettingsRevision ?? 0}`} projectId={integrationProjectId || null} yixiaoerOnly />
+              <GitHubRepositoryPanel /><LarkConnectionPanel /><ZhifaSettings projectId={integrationProjectId || null} part="feishu" /><XiaohongshuProductSettings part="baidu" /><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
               {guideOpen && createPortal(<aside className="settings-guide" role="dialog" aria-label="外部连接设置指南" aria-modal="false">
                 <h5>外部连接设置指南<button type="button" className="settings-guide__close" aria-label="关闭设置指南" onClick={() => setGuideOpen(false)}>✕</button></h5>
                 <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li><li>百度网盘：填写资料连接地址与凭据，保存后检查连接。</li><li>蚁小二：填写 Team ID 与 API Key，保存后检查连接。</li></ol>
@@ -256,8 +255,6 @@ section === "project" ? (
               onRemoveImageProvider={props.onRemoveImageProvider}
             />
             </div>
-          ) : section === "presets" ? (
-            <PresetManager settingsDraft={props.settingsDraft} onSettingsChange={props.onSettingsChange} />
           ) : section === "skills" ? (
             <div className="settings-page-stack"><div className="settings-service-card"><div className="studio-settings-tabs"><button type="button" className={skillTab === "skills" ? "is-active" : ""} onClick={() => setSkillTab("skills")}>技能</button><button type="button" className={skillTab === "plugins" ? "is-active" : ""} onClick={() => setSkillTab("plugins")}>插件</button></div></div>{skillTab === "skills" ? <NativeSkillsPanel bootstrap={props.bootstrap} workspaceDirectories={props.workspaceDirectories} onConfigurationChanged={props.onSkillConfigurationChanged} /> : <ConversationNativePanel threadId="" initialAction="plugins" groups={["插件"]} embedded onClose={() => {}} onThread={() => {}} onRefresh={props.onSkillConfigurationChanged ?? (() => {})} onReview={async () => {}} />}</div>
           ) : (
@@ -397,7 +394,6 @@ section === "project" ? (
 
         <div className="studio-settings-main__body">
           <CredentialMigrationNotice />
-          {shownSection !== 'publishing' && props.settingsAssistant}
           {shownGroup.map((section) => <div key={section} className="settings-section-part">{renderSection(section)}</div>)}
         </div>
 

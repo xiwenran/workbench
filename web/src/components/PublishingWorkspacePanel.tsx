@@ -38,6 +38,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
   const proposalRequest = useRef(0);
   const [selected, setSelected] = useState(''), [filterStatus, setFilterStatus] = useState(''), [filterAccount, setFilterAccount] = useState('');
   const [binding, setBinding] = useState({ name: '', channel: 'bitbrowser', accountId: '', connectionId: '' });
+  const [registering, setRegistering] = useState(false);
   const [connection, setConnection] = useState({ address: 'http://127.0.0.1:54345', apiKey: '' });
   const connectionEdited = useRef(false);
   const [draft, setDraft] = useState({ bindingId: '', title: '', content: '', images: '', scheduledAt: '' });
@@ -158,33 +159,16 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
       <small>当前项目独立保存</small>
     </nav>}
     <main className="publishing-workspace__main">
-      {accountSettings ? <header className="publishing-workspace__toolbar"><strong>发布账号</strong>{button('刷新', () => { void refresh(); void refreshProposals(); })}</header> : <header className="publishing-workspace__toolbar"><strong>小红书发布</strong><span>{view ? view.schedulerRunning ? '排期执行中' : '排期已停止' : '正在读取'}</span><button type="button" onClick={onOpenSettings}>发布账号设置</button>{button('刷新', () => { void refresh(); void refreshProposals(); })}{button(view?.schedulerRunning ? '停止排期' : '启动排期', () => view?.schedulerRunning ? void mutate('/scheduler/stop', {}) : setConfirmation({ title: '启动已确认排期', text: '执行器将按北京时间自动发布已经明确授权的任务。请确认账号与排期无误。', path: '/scheduler/start', body: {} }))}</header>}
+      {accountSettings ? null : <header className="publishing-workspace__toolbar"><strong>小红书发布</strong><span>{view ? view.schedulerRunning ? '排期执行中' : '排期已停止' : '正在读取'}</span><button type="button" onClick={onOpenSettings}>发布账号设置</button>{button('刷新', () => { void refresh(); void refreshProposals(); })}{button(view?.schedulerRunning ? '停止排期' : '启动排期', () => view?.schedulerRunning ? void mutate('/scheduler/stop', {}) : setConfirmation({ title: '启动已确认排期', text: '执行器将按北京时间自动发布已经明确授权的任务。请确认账号与排期无误。', path: '/scheduler/start', body: {} }))}</header>}
       {error && <p role="alert" className="publishing-workspace__error">{error}</p>}
       {view?.schedulerError && <p role="alert" className="publishing-workspace__error">排期已停止：{view.schedulerError}</p>}
       {!view ? <p>正在读取当前项目发布记录。</p> : <>
-        {accountSettings && <section className="publishing-workspace__body">
-          {conversation ? <section className="settings-assistance" aria-label="AI 登记账号"><details><summary>让 AI 帮忙登记账号</summary><PublishingConversation {...conversation} purpose="account" onTurnCompleted={turnCompleted} /></details></section> : <p>可在工作台 AI 对话中描述要登记的账号，再载入账号草稿核对；也可以手工填写。</p>}
+        {accountSettings && <div className="settings-page-stack publishing-workspace__settings zhifa-settings">
+          <section className="settings-card zf-settings-card"><div className="publishing-workspace__card-head"><h3>发布账号</h3><div className="publishing-workspace__actions">{button('刷新', () => { void refresh(); void refreshProposals(); })}<button type="button" className="publishing-workspace__primary" disabled={busy} onClick={() => setRegistering(true)}>登记账号</button></div></div>
+          <p>账号登记与登录核对在这里完成，可登记多个账号。批量上传与排期请在 AI 对话中用技能完成。</p>
           {proposalError && <p role="alert">{proposalError}</p>}
-          {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => loadProposal(item)}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
-          <h3>比特连接</h3><p>连接仅本次工作台运行有效，重启后需要重新填写。接口密钥只发送到本机服务，保存后不回显；留空保存将清除当前密钥。</p>
-          <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => {
-            if (await mutate('/connection', { revision: view.revision, address: connection.address, apiKey: connection.apiKey || null })) {
-              if (active.current) setConnection(previous => ({ ...previous, apiKey: '' }));
-            }
-          })(); }}>
-            <label>本机比特接口地址<input required type="url" value={connection.address} onChange={e => { connectionEdited.current = true; setConnection({ ...connection, address: e.target.value }); }} /></label>
-            <label>接口密钥（可选）<input type="password" autoComplete="off" value={connection.apiKey} onChange={e => setConnection({ ...connection, apiKey: e.target.value })} /></label>
-            <span>{view.connection?.apiKeyConfigured ? '当前接口密钥已配置' : '当前未配置接口密钥'}</span><button className="publishing-workspace__primary" disabled={busy}>保存本次连接</button>
-          </form>
-          <h3>账号管理</h3><p>登记平台真实账号与发布渠道，再点击核对确认登录身份。</p>
-          <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void mutate('/bindings', { revision: view.revision, ...binding }); }}>
-            <label>账号名称<input required value={binding.name} onChange={e => setBinding({ ...binding, name: e.target.value })} /></label>
-            <label>发布渠道<WorkbenchSelect label="发布渠道" value={binding.channel} options={[{ value: 'bitbrowser', label: '比特浏览器' }, { value: 'yixiaoer', label: '蚁小二' }]} onChange={channel => setBinding({ ...binding, channel })} /></label>
-            <label>小红书真实账号 ID<input required value={binding.accountId} onChange={e => setBinding({ ...binding, accountId: e.target.value })} /></label>
-            <label>{binding.channel === 'bitbrowser' ? '比特窗口 ID' : '蚁小二账号 ID'}<input required value={binding.connectionId} onChange={e => setBinding({ ...binding, connectionId: e.target.value })} /></label>
-            <button className="publishing-workspace__primary" disabled={busy}>登记账号</button>
-          </form>
-          <div className="publishing-workspace__actions"><button type="button" onClick={onOpenSettings}>连接设置</button>{button('恢复项目占用', () => setConfirmation({ title: '恢复项目占用', text: '仅在确认原执行进程已结束后操作。恢复不会重新发布任务。', path: '/recover', body: {} }))}</div>
+          {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => { loadProposal(item); setRegistering(true); }}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
+          {!view.bindings.length && <p>尚未登记发布账号。</p>}
           {view.bindings.map(item => { const state = view.accountStates.find(entry => entry.bindingId === item.id); return <article className="publishing-workspace__account" key={item.id}>
             <h4>{item.name} · {item.enabled ? '已启用' : '已停用'}</h4><p>小红书账号：{item.accountId}<br />{item.channel === 'bitbrowser' ? '比特窗口' : '蚁小二账号'}：{item.connectionId}</p>
             <p>{item.verifiedAt ? `已核对：${timeLabel(item.verifiedAt)}` : '尚未核对登录账号'}</p>
@@ -196,7 +180,27 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
               {state.stop && button('确认核对并解除暂停', () => setConfirmation({ title: '解除账号暂停', text: `账号：${item.name}。暂停原因：${state.stop?.reason}。核对说明：${reasons[item.id]}。此操作不会重发结果未明的任务。`, path: `/accounts/${item.id}/acknowledge`, body: { digest: state.digest, reason: reasons[item.id]?.trim() } }), !reasons[item.id]?.trim())}
             </div></>}
           </article>; })}
-        </section>}
+          <div className="publishing-workspace__actions">{button('恢复项目占用', () => setConfirmation({ title: '恢复项目占用', text: '仅在确认原执行进程已结束后操作。恢复不会重新发布任务。', path: '/recover', body: {} }))}</div>
+          </section>
+          <section className="settings-card zf-settings-card"><h3>比特浏览器连接</h3><p>连接仅本次工作台运行有效，重启后需要重新填写。接口密钥只发送到本机服务，保存后不回显；留空保存将清除当前密钥。</p>
+          <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => {
+            if (await mutate('/connection', { revision: view.revision, address: connection.address, apiKey: connection.apiKey || null })) {
+              if (active.current) setConnection(previous => ({ ...previous, apiKey: '' }));
+            }
+          })(); }}>
+            <label>本机比特接口地址<input required type="url" value={connection.address} onChange={e => { connectionEdited.current = true; setConnection({ ...connection, address: e.target.value }); }} /></label>
+            <label>接口密钥（可选）<input type="password" autoComplete="off" value={connection.apiKey} onChange={e => setConnection({ ...connection, apiKey: e.target.value })} /></label>
+            <span>{view.connection?.apiKeyConfigured ? '当前接口密钥已配置' : '当前未配置接口密钥'}</span><button className="publishing-workspace__primary" disabled={busy}>保存本次连接</button>
+          </form></section>
+          {registering && <WorkbenchModal label="登记发布账号" onClose={() => setRegistering(false)}>
+          <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => { if (await mutate('/bindings', { revision: view.revision, ...binding }) && active.current) { setRegistering(false); setBinding({ name: '', channel: binding.channel, accountId: '', connectionId: '' }); } })(); }}>
+            <label>账号名称<input required value={binding.name} placeholder="例如：小红书 · 语文 A" onChange={e => setBinding({ ...binding, name: e.target.value })} /></label>
+            <label>发布渠道<WorkbenchSelect label="发布渠道" value={binding.channel} options={[{ value: 'bitbrowser', label: '比特浏览器' }, { value: 'yixiaoer', label: '蚁小二' }]} onChange={channel => setBinding({ ...binding, channel })} /></label>
+            <label>小红书真实账号 ID<input required value={binding.accountId} onChange={e => setBinding({ ...binding, accountId: e.target.value })} /></label>
+            <label>{binding.channel === 'bitbrowser' ? '比特窗口 ID' : '蚁小二账号 ID'}<input required value={binding.connectionId} onChange={e => setBinding({ ...binding, connectionId: e.target.value })} /></label>
+            <div className="publishing-workspace__actions"><button type="button" onClick={() => setRegistering(false)}>取消</button><button className="publishing-workspace__primary" disabled={busy}>登记</button></div>
+          </form></WorkbenchModal>}
+        </div>}
         {!accountSettings && section === 'create' && <section className="publishing-workspace__body publishing-workspace__arrange"><h3>AI安排</h3>
           {view.bindings.length === 0 && <p>尚未登记发布账号，请先到「设置 → 发布账号」完成登记与登录核对。</p>}
           {conversation ? <PublishingConversation {...conversation} purpose="task" onTurnCompleted={turnCompleted} /> : <p>请进入工作台的 AI 对话描述发布内容、账号和时间；AI 草稿载入后仍需逐项核对。</p>}

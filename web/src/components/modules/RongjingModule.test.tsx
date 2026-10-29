@@ -338,7 +338,7 @@ test("新增原业务页按类型提交受控任务，模板检测预览与移�
     await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="当前模板"]')!.click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button')].find(node => node.textContent?.includes("原模板"))!.click()); await click("自动识别"); assert.deepEqual(calls[0], { templateKey: "known", templateType: "screen" });
     const previewFile = host.querySelector<HTMLInputElement>('input[aria-label="选择预览图片"]')!;
-    await fileChange(previewFile, "slide.png"); await click("查看嵌入预览"); assert.ok(host.querySelector('img[alt="嵌入预览"]'));
+    await fileChange(previewFile, "slide.png"); await click("嵌入效果"); await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); }); assert.ok(host.querySelector('img[alt="嵌入预览"]'));
     await click("批量删除"); await click("删除所选（1）", true); await click("确认移除", true); assert.ok(calls.some(value => typeof value === "object" && value !== null && "key" in value && value.key === "known"));
     await click("资料导出"); const office = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hidden)!;
     await fileChange(office.querySelector('input[type="file"]') as HTMLInputElement, "fixture.pptx"); await click("开始导出");

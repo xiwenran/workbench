@@ -853,8 +853,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-primary-nav-btn { width: auto; min-width: 84px; min-height: 28px; height: 28px; padding: 0 12px; border-radius: 8px; justify-content: center; font-size: 12px; background: transparent; box-shadow: none; }
 :root .zhifa-module .zf-primary-nav-btn[aria-current="page"], :root .zhifa-module .zf-primary-nav-btn.active, :root .zhifa-module .zf-primary-nav-btn.selected { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
 :root .zhifa-module .zf-primary-nav-btn svg { display: none; }
-/* 设置页内嵌的「让 AI 帮忙填写设置」对话：它的固定页头会压在设置内容上，原型没有，隐藏 */
-:root .studio-settings-shell .conversation__header { display: none; }
 /* 商品模板列太窄时标题和两个按钮会挤成三行：标题单独一行，按钮并排在下面 */
 :root .xhs-product__templates .xhs-product__template-heading { flex-direction: column; align-items: stretch; gap: 8px; }
 :root .xhs-product__templates .xhs-product__template-heading h3 { white-space: nowrap; }
@@ -903,15 +901,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .history-workspace__actions button:hover:not(:disabled) { box-shadow: var(--sh2); }
 :root .history-workspace__actions button:disabled { color: var(--l3); box-shadow: none; background: rgba(255,255,255,.5); }
 
-/* ===== 设置页「让 AI 帮忙填写设置」：折叠区收紧成一块白卡片，空状态大图标和「西里的工作台」隐藏（原型设置页没有这块大图），真正的设置表单露在首屏 ===== */
-:root .settings-assistance { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; background: var(--t-bg-raised); box-shadow: var(--shc); }
-:root .settings-assistance summary { font-size: 13px; font-weight: 600; color: var(--l1); }
-:root .settings-assistance > details > p { margin: 6px 0 10px; font-size: 12px; color: var(--l2); }
-:root .settings-assistance .conversation__empty { display: none; }
-:root .settings-assistance .conversation { min-height: 0; height: auto; }
-:root .settings-assistance .conversation__messages { padding: 0; min-height: 0; }
-:root .settings-assistance button { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
-:root .settings-assistance article { background: rgba(255,255,255,.7); box-shadow: var(--shc); }
 :root .studio-settings-main__header h3 { font-size: 17px; font-weight: 600; }
 
 /* ===== 规范第五章：弹窗（圆角 18、白 94% 加模糊、内边距 22×24、浮层阴影）与下拉列表（圆角 14、内边距 6、选项 34 高居中） ===== */
@@ -1149,3 +1138,34 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .sc-quota__bar { display: block; height: 8px; margin: 4px 0 6px; border-radius: 4px; background: rgba(60, 60, 67, 0.1); overflow: hidden; }
 :root .sc-quota__bar i { display: block; height: 100%; border-radius: 4px; background: var(--t-accent); }
 :root .settings-page-stack input.sc-hidden-file { display: none; }
+
+/* 图文合成·模板配置：嵌入预览按原型改为「文件名框 + 选择」一行，效果在画布顶部「标注角点 / 嵌入效果」切换查看 */
+:root .rj-workspace .rj-pick { display: flex; align-items: center; gap: 8px; }
+:root .rj-workspace .rj-pick__field { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: center; padding: 0 12px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); font-size: 13px; color: var(--l3); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:root .rj-workspace .rj-pick__field.is-set { color: var(--l1); }
+:root .rj-workspace .rj-pick .wb-file__button { height: 30px; padding: 0 14px; font-size: 12px; }
+:root .rj-workspace .rj-canvas-head { gap: 12px; }
+:root .rj-workspace .rj-canvas-head .rj-canvas-tip { margin-left: auto; }
+:root .rj-workspace .rj-canvas-seg { width: 200px; flex: none; }
+:root .rj-workspace .rj-canvas-preview { flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 12px; overflow: hidden; background: var(--f2, rgba(60,60,67,.05)); }
+:root .rj-workspace .rj-canvas-preview img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+
+/* 设置·发布账号：标题与操作同一行，登记改为弹窗 */
+:root .publishing-workspace__settings .publishing-workspace__card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+:root .publishing-workspace__settings .publishing-workspace__card-head h3 { margin: 0; }
+:root .publishing-workspace__settings .publishing-workspace__card-head .publishing-workspace__actions { margin: 0; }
+
+/* 商品管理·商品模板：按原型单行名称、缩略图 40×54，条目铺满整栏 */
+:root .xhs-product__templates .xhs-product__template { width: 100%; min-height: 0; padding: 10px 12px; }
+:root .xhs-product__template img { width: 40px; height: 54px; }
+:root .xhs-product__template > span:not(.xhs-product__check) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; text-align: left; }
+:root .xhs-product__template > span:not(.xhs-product__check) small { display: none; }
+
+/* 登记发布账号弹窗：字段纵向排列、输入框统一高度，底部「取消 / 登记」靠右，与其他设置弹窗一致 */
+:root .workbench-modal .publishing-workspace__form { display: grid; gap: 14px; }
+:root .workbench-modal .publishing-workspace__form > label { display: grid; gap: 6px; font-size: 12px; color: var(--l2); }
+:root .workbench-modal .publishing-workspace__form input { height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); text-align: center; }
+:root .workbench-modal .publishing-workspace__form .workbench-select, :root .workbench-modal .publishing-workspace__form [aria-haspopup] { width: 100%; }
+:root .workbench-modal .publishing-workspace__form .publishing-workspace__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+:root .workbench-modal .publishing-workspace__form .publishing-workspace__actions button { height: 34px; min-width: 88px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); }
+:root .workbench-modal .publishing-workspace__form .publishing-workspace__actions .publishing-workspace__primary { background: var(--t-accent); color: #fff; }

@@ -37,7 +37,7 @@ test("知发设置使用固定业务空间，不随会话项目选择切换", as
   };
   const check = () => { const button = [...host.querySelectorAll("button")].find(button => button.textContent === "检查飞书连接"); assert.ok(button); return button; };
   try {
-    await render(""); assert.equal(check().disabled, false);
+    await render(""); await act(async () => [...host.querySelectorAll<HTMLElement>(".studio-settings-nav__item")].find(item => item.textContent?.includes("外部连接"))!.click()); assert.equal(check().disabled, false);
     assert.doesNotMatch(host.textContent!, /先在工作台选择项目/);
     await act(async () => check().click()); assert.deepEqual(checked, ["current"]);
     await render("other"); await act(async () => check().click()); assert.deepEqual(checked, ["current", "current"]);
@@ -67,7 +67,9 @@ test('发布账号在设置中登记，核对账号保留明确确认', async ()
     await act(async () => root.render(<SettingsModule {...props} />));
     assert.equal(document.querySelector('.studio-settings-nav__item[aria-current="page"] .studio-settings-nav__name')?.textContent, '发布账号');
     assert.ok(button('登记账号'));
-    await act(async () => document.querySelectorAll('.publishing-workspace form')[1]!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    await act(async () => button('登记账号').click());
+    const forms = document.querySelectorAll('form');
+    await act(async () => forms[forms.length - 1]!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     assert.deepEqual(calls, ['/bindings']);
     await act(async () => button('核对登录账号').click());
     assert.deepEqual(calls, ['/bindings']);

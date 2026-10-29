@@ -32,7 +32,7 @@ test("知发设置保留原分组，普通保存剔除密钥状态，未接入�
     assert.ok(!JSON.stringify(patch).includes("Configured")); assert.ok(!JSON.stringify(patch).includes("appSecret")); assert.ok(!JSON.stringify(patch).includes("appToken"));
     await act(async () => button("账号授权").click()); assert.ok(button("刷新账号状态").disabled);
     assert.equal(document.querySelector('[aria-label="蚁小二 API Key"]'), null);
-    await act(async () => root.render(<ZhifaSettings yixiaoerOnly />));
+    await act(async () => root.render(<ZhifaSettings part="yixiaoer" />));
     assert.ok((document.querySelector('[aria-label="蚁小二 API Key"]') as HTMLInputElement).disabled);
     await act(async () => button("保存蚁小二连接").click()); assert.deepEqual(patch, { yixiaoer: { teamId: "example-team", clientId: "" } });
     await act(async () => root.render(<ZhifaSettings />));
@@ -68,7 +68,7 @@ test("设置连接检查只用已保存配置，选音乐先验证再由用户�
   try {
     await act(async () => root.render(<ZhifaSettings projectId="sample-project" />));
     await act(async () => button("检查飞书连接").click()); assert.deepEqual(checks, ["feishu"]);
-    await act(async () => root.render(<ZhifaSettings projectId="sample-project" yixiaoerOnly />)); await act(async () => button("检查蚁小二连接").click()); assert.deepEqual(checks, ["feishu", "yixiaoer"]);
+    await act(async () => root.render(<ZhifaSettings projectId="sample-project" part="yixiaoer" />)); await act(async () => button("检查蚁小二连接").click()); assert.deepEqual(checks, ["feishu", "yixiaoer"]);
     await act(async () => root.render(<ZhifaSettings projectId="sample-project" />));
     await act(async () => button("默认音乐").click()); await act(async () => button("选择背景音乐").click());
     assert.ok(document.querySelector('[aria-label="音乐选择"]')); assert.equal(document.querySelector('[role="dialog"]'), null);
