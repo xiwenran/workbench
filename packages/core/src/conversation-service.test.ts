@@ -2175,7 +2175,7 @@ test("技能来源登记按精确路径更新，重启保留且移出不碰原�
   const appData = path.join(root, "appData");
   const service = new ConversationService(appData, new FakeClient() as unknown as CodexConversationClient, undefined, { namespace: "codex-managed" });
   const original = { name: "demo", path: skillPath, source: "https://example.invalid/private", version: "1.0" };
-  const updated = { ...original, version: "2.0", inWorkbench: true, category: "绘图技能" };
+  const updated = { ...original, version: "2.0", inWorkbench: true };
   assert.deepEqual(await service.listSkillRegistrations(), []);
   await Promise.all([service.registerSkill(original), service.registerSkill(updated)]);
   const restarted = new ConversationService(appData, new FakeClient() as unknown as CodexConversationClient, undefined, { namespace: "codex-managed" });
@@ -2185,8 +2185,8 @@ test("技能来源登记按精确路径更新，重启保留且移出不碰原�
   assert.deepEqual(await restarted.unregisterSkill({ path: skillPath }), []);
   assert.equal(await fs.readFile(skillPath, "utf8"), "源文件原样保留");
   for (const invalid of [null, { ...original, name: " " }, { ...original, path: "relative" },
-    { ...original, source: "x".repeat(2049) }, { ...original, version: "" }, { ...original, enabled: true }, { ...original, inWorkbench: "yes" }, { ...original, category: "x".repeat(41) }]) {
-    await assert.rejects(restarted.registerSkill(invalid), /登记|name|路径|source|version|展示状态|category/);
+    { ...original, source: "x".repeat(2049) }, { ...original, version: "" }, { ...original, enabled: true }, { ...original, inWorkbench: "yes" }]) {
+    await assert.rejects(restarted.registerSkill(invalid), /登记|name|路径|source|version|展示状态/);
   }
   await assert.rejects(restarted.unregisterSkill({ path: skillPath, name: "demo" }), /只接受 path/);
   await fs.writeFile(metadata, "broken");

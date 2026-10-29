@@ -1,5 +1,5 @@
 import { ProjectBackupPanel } from "./ProjectBackupPanel.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GitHubApiError, githubApi, type GitHubMappings, type GitHubRepository, type GitHubStatus } from "../lib/github-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { ConnectionGuide } from "./ConnectionGuide.js";
@@ -12,7 +12,7 @@ function repositoryUrl(value: string): string | undefined {
   catch { return undefined; }
 }
 
-export function GitHubRepositoryPanel() {
+export function GitHubRepositoryPanel({ extraActions }: { extraActions?: ReactNode } = {}) {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [data, setData] = useState<GitHubMappings | null>(null);
   const [repositories, setRepositories] = useState<GitHubRepository[]>([]);
@@ -64,7 +64,7 @@ export function GitHubRepositoryPanel() {
     <SettingsActions>
       {!connected && <ConnectionGuide service="GitHub" available={connected} onCheck={() => run(() => loadRepositories(1))} />}
       <button className="ghost-button" disabled={busy || status?.available === false} onClick={() => { setPicking(true); void run(() => loadRepositories(1)); }}>关联仓库</button>
-      <button className="ghost-button" disabled={busy} onClick={() => void run(async () => { const [nextStatus, nextData] = await Promise.all([githubApi.status(), githubApi.mappings()]); setStatus(nextStatus); setData(nextData); })}>刷新状态</button>
+      <button className="ghost-button" disabled={busy} onClick={() => void run(async () => { const [nextStatus, nextData] = await Promise.all([githubApi.status(), githubApi.mappings()]); setStatus(nextStatus); setData(nextData); })}>刷新状态</button>{extraActions}
     </SettingsActions>
     {picking && <WorkbenchModal label="关联仓库" onClose={() => setPicking(false)}>
       <form className="github-repository-panel__form" aria-label="GitHub 仓库列表" onSubmit={(event) => { event.preventDefault(); if (!selectedProject || !selectedRepository) return; void run(async () => {

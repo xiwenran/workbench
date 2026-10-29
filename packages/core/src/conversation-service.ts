@@ -156,7 +156,7 @@ function requireEchoHookBinding(value: unknown): asserts value is EchoHookBindin
 function skillRegistration(value: unknown): RegisteredSkill {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidSkillRegistrationError("技能登记必须是对象");
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some((key) => !["name", "path", "source", "version", "inWorkbench", "category"].includes(key))) {
+  if (Object.keys(input).some((key) => !["name", "path", "source", "version", "inWorkbench"].includes(key))) {
     throw new InvalidSkillRegistrationError("技能登记包含未知字段");
   }
   const bounded = (key: string, max: number): string => {
@@ -171,8 +171,7 @@ function skillRegistration(value: unknown): RegisteredSkill {
   if (input.inWorkbench !== undefined && typeof input.inWorkbench !== "boolean") throw new InvalidSkillRegistrationError("工作台展示状态必须是布尔值");
   return { name: bounded("name", 160), path: skillPath, source: bounded("source", 2048),
     ...(input.version !== undefined ? { version: bounded("version", 160) } : {}),
-    ...(input.inWorkbench !== undefined ? { inWorkbench: input.inWorkbench } : {}),
-    ...(input.category !== undefined ? { category: bounded("category", 40) } : {}) };
+    ...(input.inWorkbench !== undefined ? { inWorkbench: input.inWorkbench } : {}) };
 }
 
 function nativeSkill(value: unknown): NativeSkill {

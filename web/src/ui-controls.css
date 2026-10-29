@@ -825,6 +825,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__main:has(.xhs-product__templates) > :is(.xhs-product__header, .xhs-product__notice) { grid-column: 1 / -1; }
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__templates { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding: 12px; border: 0; }
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__conversation { grid-column: 2; grid-row: 2; }
+/* 商品模板页（原型）：输入框铺满右侧，左右各留 24px，不再按 840 居中在中栏旁留出空带 */
+:root .xhs-product__main:has(.xhs-product__templates) .xhs-product__conversation .conversation__composer { width: calc(100% - 48px); margin: 0 24px 20px; }
 :root .xhs-product__templates .xhs-product__template-heading h3 { font-size: 14px; }
 :root .xhs-product__templates .xhs-product__template-list { display: flex; flex-direction: column; gap: 8px; grid-auto-flow: row; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; padding: 0; }
 :root .xhs-product__template { flex-direction: row; align-items: center; gap: 10px; min-height: 74px; padding: 8px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); flex-shrink: 0; }
@@ -924,7 +926,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .mobile-douyin__picked button { height: 26px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--grad); color: #fff; font-size: 12px; cursor: pointer; }
 
 /* ===== 外部连接「设置指南」固定浮窗：固定在窗口右下，宽 320，不点叉一直在最前（原型 .guide） ===== */
-:root .settings-guide-entry { display: flex; justify-content: flex-end; }
 :root .settings-guide { position: fixed; right: 24px; bottom: 24px; z-index: 60; width: 320px; padding: 16px 18px; border-radius: 14px; background: rgba(255,255,255,.94); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--t-shadow-popup); }
 :root .settings-guide h5 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--l1); }
 :root .settings-guide__close { border: 0; background: transparent; color: var(--l2); font-size: 14px; cursor: pointer; padding: 2px 6px; }
@@ -1127,8 +1128,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 会话与数据：归档记录在卡片内展开列表（原型），右上「收起」 */
 :root .archived-conversations__inline { margin-top: 10px; display: grid; gap: 8px; }
 :root .archived-conversations__collapse { justify-self: end; height: 26px !important; font-size: 12px; }
-/* 扩展技能：分类标签条右端「＋ 添加技能」小链接，跳到设置·技能与插件 */
-:root .third-party-skills__add { margin-left: auto; height: 28px; padding: 0 6px; border: 0; background: transparent; color: var(--ac-tx); font-size: 12px; cursor: pointer; }
 :root .sc-quota__bar { display: block; height: 8px; margin: 4px 0 6px; border-radius: 4px; background: rgba(60, 60, 67, 0.1); overflow: hidden; }
 :root .sc-quota__bar i { display: block; height: 100%; border-radius: 4px; background: var(--t-accent); }
 :root .settings-page-stack input.sc-hidden-file { display: none; }

@@ -61,8 +61,7 @@
 :root .skills-page__tabs .studio-settings-tabs { flex-wrap: nowrap; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .skills-page__tabs .studio-settings-tabs button { min-width: 84px; min-height: 28px; padding: 0 12px; font-size: 12px; white-space: nowrap; }
 :root .skills-page__tabs .studio-settings-tabs button.is-active { box-shadow: 0 3px 10px rgba(60,70,130,.22); }
-:root .skills-page__tabs .studio-settings-tabs button::after { display: none; }
-:root .skills-page__plugins { height: 28px; min-width: 64px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.88); color: var(--l2); font-size: 12px; cursor: pointer; }
+:root .skills-page__plugins { margin-left: auto; height: 28px; min-width: 64px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.88); color: var(--l2); font-size: 12px; cursor: pointer; }
 :root .skills-page__plugins.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
 :root .skills-page__error { margin: 0 24px 8px; }
 :root .skills-page .third-party-skills__body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -75,7 +74,6 @@
 :root .skills-page__detail { min-height: 0; padding-top: 6px; overflow-y: auto; }
 :root .skill-detail { display: grid; gap: 14px; padding: 20px; border-radius: 14px; background: var(--t-bg-raised); box-shadow: var(--shc); }
 :root .skill-detail__text { margin: 0; color: var(--l2); line-height: 1.9; white-space: pre-wrap; }
-:root .skill-detail > .skill-row__link { justify-self: start; }
 :root .skill-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--t-bg-raised); box-shadow: var(--shc); }
 :root .skill-row--detail { padding: 0; background: transparent; box-shadow: none; }
 :root .skill-row .module-icon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--ac-t); color: var(--ac-tx); }
@@ -91,7 +89,6 @@
 :root .skill-modal { display: grid; gap: 12px; padding: 18px 22px 22px; }
 :root .skill-modal p { margin: 0; }
 :root .skill-modal__text { color: var(--l2); font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 50vh; overflow-y: auto; }
-:root .skill-modal .field-label { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 12px; margin: 0; }
 :root .skill-modal__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 :root .skill-modal__actions button { min-width: 88px; justify-content: center; }
 :root .skill-row .native-skills-panel__tag { height: auto; padding: 0; background: transparent; color: var(--l3); font-size: 12px; white-space: nowrap; }
@@ -99,3 +96,21 @@
 :root .skills-page .animation-gallery { padding: 0 24px; gap: 0; border: 0; background: transparent; }
 :root .skills-page .animation-gallery__scroll { margin-top: 6px; padding-bottom: 12px; }
 :root .skills-page .third-party-skills__conversation .conversation__composer { width: calc(100% - 48px); margin: 0 24px 20px; }
+
+/* 扩展技能沿用工作台统一动效：选中项柔光环、卡片悬停上浮、按钮按下回弹。 */
+:root :is(.skills-page__plugins.is-active, .skills-page__item.is-active) { position: relative; }
+:root :is(.skills-page__plugins.is-active, .skills-page__item.is-active)::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
+  background: conic-gradient(from var(--rot), transparent 0 55%, #7BB4FF 72%, #9C86FF 86%, #7FE0CF 96%, transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: workbench-ring-spin 3.2s linear infinite;
+}
+:root :is(.skills-page__item, .plugin-list .skill-row) { transition: transform var(--c-dur-chip, .18s) ease, box-shadow var(--c-dur-chip, .18s) ease; }
+:root .skills-page__item:not(.is-active):hover, :root .plugin-list .skill-row:hover { transform: translateY(-1px); box-shadow: var(--shch); }
+:root :is(.skill-row > .primary-button, .skill-row > .ghost-button, .skills-page__plugins, .skill-modal__actions button):active:not(:disabled) { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  :root :is(.skills-page__plugins.is-active, .skills-page__item.is-active)::after { animation: none; }
+  :root :is(.skills-page__item, .plugin-list .skill-row):hover { transform: none; }
+}

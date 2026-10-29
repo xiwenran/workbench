@@ -214,8 +214,7 @@ section === "project" ? (
             </div>
           ) : section === "connections" ? (
             <div className="settings-page-stack">
-              <div className="settings-guide-entry"><button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button></div>
-              <GitHubRepositoryPanel /><LarkConnectionPanel /><ZhifaSettings projectId={integrationProjectId || null} part="feishu" /><XiaohongshuProductSettings part="baidu" /><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
+              <GitHubRepositoryPanel extraActions={<button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button>} /><LarkConnectionPanel /><ZhifaSettings projectId={integrationProjectId || null} part="feishu" /><XiaohongshuProductSettings part="baidu" /><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
               {guideOpen && createPortal(<aside className="settings-guide" role="dialog" aria-label="外部连接设置指南" aria-modal="false">
                 <h5>外部连接设置指南<button type="button" className="settings-guide__close" aria-label="关闭设置指南" onClick={() => setGuideOpen(false)}>✕</button></h5>
                 <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li><li>百度网盘：填写资料连接地址与凭据，保存后检查连接。</li><li>蚁小二：填写 Team ID 与 API Key，保存后检查连接。</li></ol>

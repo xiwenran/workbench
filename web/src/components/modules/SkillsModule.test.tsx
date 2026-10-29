@@ -16,26 +16,41 @@ function setup() {
 }
 const buttons = (host: HTMLElement, text: string) => [...host.querySelectorAll("button")].filter((button) => button.textContent === text) as HTMLButtonElement[];
 
-test("用户分类与内部页面同名时技能仍可见；技能清单读取失败不影响已加入的技能", async (context) => {
+test("技能按名称与说明自动分组，可直接启停；读取失败如实提示", async (context) => {
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
   context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
   context.mock.method(conversationApi, "clientState", async () => ({}));
   context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
   context.mock.method(conversationApi, "events", () => () => {});
-  context.mock.method(conversationApi, "skillRegistrations", async () => ({ registrations: [{ name: "旧技能", path: "/skills/old/SKILL.md", source: "本机技能", inWorkbench: true, category: "插件" }] }));
-  context.mock.method(conversationApi, "skills", async () => { throw new Error("引擎未就绪"); });
+  let fail = false;
+  const skills = [
+    { name: "imagegen", description: "Generate raster images", path: "/s/imagegen/SKILL.md", scope: "system" as const, enabled: true },
+    { name: "rongjing", description: "生成带配乐的页面序列视频", path: "/s/rongjing/SKILL.md", scope: "user" as const, enabled: true },
+    { name: "memo-note", description: "备忘录笔记制作", path: "/s/memo/SKILL.md", scope: "user" as const, enabled: false },
+    { name: "lark-base", description: "多维表格", path: "/s/lark/SKILL.md", scope: "user" as const, enabled: true },
+  ];
+  context.mock.method(conversationApi, "skills", async (cwd: string) => { if (fail) throw new Error("引擎未就绪"); return { cwd, configWritable: true, skills, errors: [] }; });
+  const writes: unknown[] = [];
+  context.mock.method(conversationApi, "setSkillEnabled", async (input: { path: string; enabled: boolean }) => { writes.push(input); return { cwd: "/project", configWritable: true, skills: skills.map(skill => skill.path === input.path ? { ...skill, enabled: input.enabled } : skill), errors: [] }; });
   const host = setup();
   const { createRoot } = await import("react-dom/client");
   const { SkillsModule } = await import("./SkillsModule.js");
   const root = createRoot(host);
+  const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((node) => node.textContent === name) as HTMLButtonElement;
+  const render = (revision: number) => root.render(<SkillsModule bootstrap={{ projects: [], settings: { projectRoot: "/project" } } as unknown as BootstrapState} workspaceDirectories={[]} selectedProjectId="" skillConfigurationRevision={revision} />);
   try {
-    await act(async () => root.render(<SkillsModule bootstrap={{ projects: [], settings: { projectRoot: "/project" } } as unknown as BootstrapState} workspaceDirectories={[]} selectedProjectId="" skillConfigurationRevision={0} />));
-    const tab = [...host.querySelectorAll('[role="tab"]')].find((node) => node.textContent === "插件") as HTMLButtonElement;
-    await act(async () => tab.click());
-    assert.match(host.querySelector(".skills-page__list")?.textContent ?? "", /旧技能/);
-    assert.match(host.querySelector(".skill-detail")?.textContent ?? "", /状态待确认/);
-    assert.match(host.textContent ?? "", /本机技能清单读取失败：引擎未就绪/);
-    assert.equal(buttons(host, "从扩展技能移出")[0]?.disabled, false);
+    await act(async () => render(0));
+    const listed = async (name: string) => { await act(async () => tab(name).click()); return host.querySelector(".skills-page__list")?.textContent ?? ""; };
+    assert.match(await listed("绘图技能"), /imagegen/);
+    assert.match(await listed("视频技能"), /rongjing/);
+    const copy = await listed("文案技能"); assert.match(copy, /memo-note/); assert.doesNotMatch(copy, /lark-base/);
+    assert.match(await listed("其他技能"), /lark-base/);
+    await act(async () => tab("文案技能").click());
+    await act(async () => (host.querySelector('[role="switch"]') as HTMLInputElement).click());
+    assert.deepEqual(writes, [{ cwd: "/project", path: "/s/memo/SKILL.md", enabled: true }]);
+    fail = true;
+    await act(async () => render(1));
+    assert.match(host.textContent ?? "", /技能读取失败：引擎未就绪/);
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -56,7 +71,7 @@ test("插件安装后回读完成前按钮保持锁定，回读失败时不能�
   try {
     await act(async () => root.render(<PluginList />));
     await act(async () => buttons(host, "安装")[0]!.click());
-    await act(async () => buttons(document.body as unknown as HTMLElement, "安装").at(-1)!.click());
+    await act(async () => (() => { const all = buttons(document.body as unknown as HTMLElement, "安装"); return all[all.length - 1]!; })().click());
     assert.deepEqual(calls, ["plugins", "plugin-install", "plugins-refresh"]);
     assert.ok(host.querySelector(".skill-row .primary-button, .skill-row .ghost-button")!.hasAttribute("disabled"));
     await act(async () => failRefresh(new Error("连接中断")));

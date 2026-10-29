@@ -184,8 +184,6 @@ export interface RegisteredSkill {
   source: string;
   version?: string;
   inWorkbench?: boolean;
-  /** 扩展技能页的分类标签。 */
-  category?: string;
 }
 
 export interface ConversationReadResult {
