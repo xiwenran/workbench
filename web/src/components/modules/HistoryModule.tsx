@@ -171,8 +171,8 @@ export function HistoryModule(props: HistoryModuleProps) {
       {!selected && <aside className="history-workspace__preview" aria-label="内容预览"><h2 className="history-workspace__title">内容预览</h2><div className="history-empty">暂无选中的记录</div></aside>}
       {selected && <aside className="history-workspace__preview" aria-label="内容预览">
         <h2 className="history-workspace__title">内容预览</h2>
-        <div className={`history-preview-grid${selected.kind === "text" ? " history-preview-grid--text" : ""}`}>
-        <div className="history-workspace__preview-body">
+        <div className="history-preview-grid">
+        <div className={`history-workspace__preview-body${selected.kind === "text" ? " is-text" : selected.preview ? "" : " is-file"}`}>
           {selected.kind === "text" ? <pre>{selectedText || "正在读取正文…"}</pre>
             : selected.preview ? <img src={toFileUrl(selected.preview)} alt={selected.title} />
               : <div className="history-workspace__file">{selected.kind === "pptx" ? "PPT 文件已保存，暂无页图预览" : "图片文件已保存"}<small>{selected.path}</small></div>}

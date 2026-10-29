@@ -1333,10 +1333,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* ===== 第五轮：创作记录预览照原型（p-know.js 创作记录页）——左侧 3:4 封面固定宽度；右侧标题与「继续编辑／删除」同一行，下方「生成说明」卡片；「同批产物」紧接其下，不再撑满高度 ===== */
 :root .history-preview-grid { flex: none; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
-:root .history-preview-grid--text { grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr); }
 :root .history-preview-grid .history-workspace__preview-body { display: block; aspect-ratio: 3 / 4; min-height: 0; padding: 0; border-radius: 14px; overflow: hidden; background: var(--t-bg-raised); box-shadow: var(--shc); }
 :root .history-preview-grid .history-workspace__preview-body img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; }
-:root .history-preview-grid--text .history-workspace__preview-body { aspect-ratio: auto; max-height: 480px; overflow: auto; padding: 16px; }
 :root .history-preview-grid .history-workspace__file { display: grid; place-content: center; gap: 6px; height: 100%; padding: 16px; text-align: center; font-size: 12px; color: var(--l2); }
 :root .history-preview-grid .history-workspace__file small { overflow-wrap: anywhere; color: var(--l3); }
 :root .history-info { display: grid; gap: 14px; padding: 0; background: transparent; box-shadow: none; border-radius: 0; }
@@ -1361,3 +1359,13 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .rj-workspace .rj-template-select > p { margin: 0; min-height: 34px; display: flex; align-items: center; font-size: 12px; color: var(--l3); white-space: nowrap; }
 :root .zhifa-module .zf-workspace-main .zf-toolbar-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 :root .zhifa-module .zf-workspace-main .zf-toolbar-actions > button { min-width: 0; }
+/* 第五轮补：正文、PPT 等无图记录同样用左侧 3:4 卡片（正文以缩略页显示），右侧标题行信息不折行 */
+:root .history-preview-grid { grid-template-columns: 200px minmax(0, 1fr); }
+:root .history-preview-grid .history-workspace__preview-body.is-text { aspect-ratio: 3 / 4; max-height: none; padding: 14px 14px 0; overflow: hidden; position: relative; }
+:root .history-preview-grid .history-workspace__preview-body.is-text pre { margin: 0; font-size: 11px; line-height: 1.6; color: var(--l2); white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; height: 100%; }
+:root .history-preview-grid .history-workspace__preview-body.is-text::after { content: ""; position: absolute; inset: auto 0 0 0; height: 48px; background: linear-gradient(transparent, var(--t-bg-raised, #fff)); }
+:root .history-preview-grid .history-workspace__preview-body.is-file { display: grid; place-items: center; }
+:root .history-info__head > div:first-child { flex: 1; }
+:root .history-info__head h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+:root .history-info__head .history-workspace__meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .history-workspace__actions button { white-space: nowrap; }
