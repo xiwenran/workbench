@@ -32,7 +32,7 @@ function publicationTime(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) || !Number.isFinite(iso.getTime()) || beijingInput(iso.toISOString()) !== value) throw new Error('请填写有效的北京时间。');
   return iso.toISOString();
 }
-function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedbackView; projectId: string; onSaved: () => void }) {
+function FeedbackAnalytics({ view, projectId, onSaved, onRefresh, refreshing }: { view: OperationsFeedbackView; projectId: string; onSaved: () => void; onRefresh: () => void; refreshing: boolean }) {
   const [filters,setFilters] = useState({ platform:'all' as FeedbackPlatform|'all',accountId:'',topic:'',keyword:'',publishedFrom:'',publishedTo:'',metric:'views' as AnalyticsMetric,sort:'desc' as 'asc'|'desc' });
   const [datePreset, setDatePreset] = useState<FeedbackDatePreset>('all');
   const detailRef = useRef<HTMLElement>(null);
@@ -89,6 +89,7 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
       <label>选题<WorkbenchSelect label="统计选题" value={filters.topic} disabled={saving} options={[{value:'',label:'全部选题'},...topics.map(([value,label])=>({value,label}))]} onChange={value=>filter('topic',value)}/></label>
       <label>发布日期<WorkbenchSelect label="统计时间范围" value={datePreset} disabled={saving} options={[{value:'all',label:'全部时间'},{value:'7d',label:'近 7 天'},{value:'30d',label:'近 30 天'},{value:'month',label:'本月'},{value:'custom',label:'自定义'}]} onChange={value=>{setDatePreset(value as FeedbackDatePreset);if(value!=='custom')setFilters(previous=>({...previous,...feedbackDateRange(value as Exclude<FeedbackDatePreset,'custom'>)}));setPage(1);setSelectedId('');}}/></label>
       <label>比较指标<WorkbenchSelect label="统计指标" value={filters.metric} disabled={saving} options={analyticsMetrics.map(value=>({value,label:analyticsMetricLabel(value,filters.platform)}))} onChange={value=>filter('metric',value as AnalyticsMetric)}/></label>
+      <button type="button" className="ghost-button ops-feedback__refresh" disabled={saving||refreshing} onClick={onRefresh}>刷新</button>
     </div>
     <div className="ops-feedback__date-fields" hidden={datePreset!=='custom'}>
       <label>发布起始日<input type="date" aria-label="统计发布起始日" value={filters.publishedFrom} disabled={saving} onChange={event=>filter('publishedFrom',event.target.value)}/></label>
@@ -141,10 +142,10 @@ function ProjectFeedbackPanel({ projectId }: { projectId: string }) {
   }, [projectId, revision]);
   function refreshData() { operationsFeedbackViewCache.invalidate(projectId); setRevision(value => value + 1); }
   return <section className="ops-feedback" aria-label="我的发布数据">
-    <div className="ops-feedback__toolbar"><button className="ghost-button" disabled={loading||refreshing} onClick={refreshData}>刷新</button></div>
+    {!(data && dataProject===projectId) && !loading && <div className="ops-feedback__toolbar"><button className="ghost-button" disabled={refreshing} onClick={refreshData}>刷新</button></div>}
     {error && <p role="alert" className="research-error">{error}</p>}
     {loading && <p role="status">正在读取运营数据…</p>}
     {refreshing && data && <p role="status">先显示上次本地数据，正在后台更新本地记录；不会自动连接平台取数。</p>}
-    {data && dataProject===projectId && <FeedbackAnalytics key={projectId} view={data} projectId={projectId} onSaved={refreshData}/>}
+    {data && dataProject===projectId && <FeedbackAnalytics key={projectId} view={data} projectId={projectId} onSaved={refreshData} onRefresh={refreshData} refreshing={refreshing}/>}
   </section>;
 }

@@ -123,6 +123,18 @@ export class RongjingWorkspace {
   async uploadSource(projectId:string,data:string|Buffer) { const value=await this.upload(path.join(await this.projectPath(projectId),'.rongjing','sources'),data); return {sourceId:value.id,width:value.width,height:value.height,previewUrl:`/api/projects/${encodeURIComponent(projectId)}/rongjing/sources/${value.id}`}; }
   async sourceFile(projectId:string,id:string) { return this.storedFile(path.join(await this.projectPath(projectId),'.rongjing','sources'),id); }
   async resultFile(projectId:string,jobId:string,index:number) { const job=await this.readJob(projectId,jobId), result=job.results[index]; if(!result) throw new Error('成品不存在'); const project=await this.projectPath(projectId);return confinedFile(path.join(project,'visuals'),path.join(project,result.imagePath)); }
+  async copyResults(projectId:string,jobId:string,directory:string) {
+    if(typeof directory!=='string'||!path.isAbsolute(directory)) throw new Error('请选择导出文件夹');
+    const target=await fs.realpath(directory).catch(()=>{throw new Error('导出文件夹不存在');});
+    if(!(await fs.stat(target)).isDirectory()) throw new Error('导出位置不是文件夹');
+    const job=await this.readJob(projectId,jobId); if(job.status!=='completed'||!job.results.length) throw new Error('任务尚未生成可导出的成品');
+    const files:string[]=[];
+    for(let index=0;index<job.results.length;index++){
+      const source=await this.resultFile(projectId,jobId,index), parsed=path.parse(path.basename(source));
+      for(let n=0;;n++){ const file=path.join(target,n?`${parsed.name}-${n}${parsed.ext}`:parsed.base); try{await fs.copyFile(source,file,constants.COPYFILE_EXCL);files.push(file);break;}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST'||n>=999)throw error;} }
+    }
+    return {directory:target,files};
+  }
   job(projectId:string,id:string) { const entry=this.jobs.get(id); if(!entry||entry.job.projectId!==projectId) throw new Error('批量任务不存在'); return structuredClone(entry.job); }
   cancel(projectId:string,id:string) { this.job(projectId,id); const entry=this.jobs.get(id)!; if(entry.job.status==='running') entry.controller.abort(); return this.job(projectId,id); }
   private async action(action:string,payload:unknown,signal?:AbortSignal,extra?:{secrets?:unknown;onProgress?:(done:number,total:number)=>void;output?:string}) {

@@ -148,6 +148,7 @@ export const workbenchApi = {
   getRongjingCollageTemplates: () => api<{ templates: RongjingCollageTemplate[] }>("GET", "/api/rongjing/collage-templates"),
   saveRongjingCollageTemplate: (name: string, template: RongjingCollageTemplate) => api<Awaited<ReturnType<RongjingWorkspace["saveCollageTemplate"]>>>("PUT", `/api/rongjing/collage-templates/${encodeURIComponent(name)}`, { template }),
   trashRongjingCollageTemplate: (name: string, input: { confirm: true; expectedKey: string }) => api<{ ok: true }>("POST", `/api/rongjing/collage-templates/${encodeURIComponent(name)}/trash`, input),
+  copyRongjingResults: (projectId: string, jobId: string, directory: string) => api<{ directory: string; files: string[] }>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/copy`, { directory }),
   getRongjingAIHistory: (projectId: string) => api<{ jobs: RongjingJob[] }>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/ai-history`),
   getRongjingHistory: (projectId: string) => api<{ jobs: RongjingJob[] }>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`),
   useRongjingResultAsBackground: (projectId: string, jobId: string, index: number) => api<Awaited<ReturnType<RongjingWorkspace["uploadBackground"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/results/${index}/background`),

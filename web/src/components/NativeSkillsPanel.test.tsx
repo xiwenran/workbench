@@ -77,8 +77,8 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.match(native.textContent ?? "", /说明相同，多个来源/);
     assert.ok(cards.every((card) => /同名来源冲突：同名。每回合请选择一个来源/.test(card.textContent ?? "")));
     assert.match(native.textContent ?? "", /\/skills\/alias\/SKILL.md/);
-    assert.equal((native.querySelector('[aria-label="启用技能 /skills/user/SKILL.md"]') as HTMLInputElement).checked, false);
-    assert.match(native.textContent ?? "", /启用状态未知/);
+    assert.equal(native.querySelector('[aria-label="启用技能 /skills/user/SKILL.md"]'), null);
+    assert.match(native.textContent ?? "", /工作台内置/);
     assert.match(native.textContent ?? "", /插件：plugin-example/);
     assert.match(native.textContent ?? "", /使用条件尚未确认/);
     assert.match(native.textContent ?? "", /解析失败/);
@@ -108,8 +108,8 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await searchFor("");
     assert.equal(reads.length, 1);
     const toggleButton = () => native.querySelector('[aria-label="启用技能 /skills/user/SKILL.md"]') as HTMLButtonElement;
-    assert.equal(toggleButton().disabled, true);
-    assert.match(native.textContent ?? "", /当前连接只能查看技能/);
+    assert.equal(toggleButton(), null);
+    assert.match(native.textContent ?? "", /已停用/);
     writable = true;
     dependencyStatus = "missing";
     await act(async () => ([...native.querySelectorAll("button")].find((button) => button.textContent === "刷新技能")!).click());
@@ -129,7 +129,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     await act(async () => releaseToggle());
     assert.equal(configurationChanges, 1);
     assert.ok(native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]'));
-    assert.equal((native.querySelector('[aria-label="启用技能 /skills/repo/SKILL.md"]') as HTMLButtonElement).disabled, true);
+    assert.equal(native.querySelector('[aria-label="启用技能 /skills/repo/SKILL.md"]'), null);
     toggleFailure = true;
     await act(async () => (native.querySelector('[aria-label="停用技能 /skills/user/SKILL.md"]') as HTMLButtonElement).click());
     await act(async () => releaseToggle());

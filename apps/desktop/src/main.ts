@@ -131,9 +131,9 @@ ipcMain.handle("tuyan:confirm-collaboration", async (event, threadId: string, in
   }
 });
 
-ipcMain.handle("tuyan:select-directory", async (event) => {
+ipcMain.handle("tuyan:select-directory", async (event, title: unknown) => {
   assertSender(event);
-  const result = await dialog.showOpenDialog(window!, { title: "选择内容项目文件夹", properties: ["openDirectory", "createDirectory"] });
+  const result = await dialog.showOpenDialog(window!, { title: typeof title === "string" && title.length <= 40 ? title : "选择内容项目文件夹", properties: ["openDirectory", "createDirectory"] });
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });

@@ -101,8 +101,8 @@ export function ConversationNativePanel({ threadId, initialAction = "rename", on
         {typeof row.description === "string" && <p>{row.description}</p>}
         {typeof row.runtimeStatus === "string" && <p>{({ connected: "已连接", connecting: "正在连接", disconnected: "未连接", failed: "连接失败" } as Record<string, string>)[row.runtimeStatus] ?? "连接状态待确认"}</p>}
         {Boolean(row.toolsError) && <p role="alert">工具读取失败，请刷新或检查连接设置。</p>}
-        {typeof row.enabled === "boolean" && <p>{row.enabled ? "已启用" : "已停用"}</p>}
-        {action?.group === "插件" && pluginFields(row) ? <><p>{row.installed === true ? "已安装" : "未安装"} · 工作台本地来源</p>
+        {typeof row.enabled === "boolean" && !(action?.group === "插件" && pluginFields(row)) && <p>{row.enabled ? "已启用" : "已停用"}</p>}
+        {action?.group === "插件" && pluginFields(row) ? <><p className="native-skills-panel__tags"><span className="native-skills-panel__tag">{row.installed === true ? row.enabled === false ? "已安装 · 已停用" : "已安装" : "未安装"}</span><span className="native-skills-panel__tag">工作台内置</span></p>
           <button disabled={busy} onClick={() => selectPlugin(row, "plugin-read")}>查看插件说明</button>
           {row.installed === true ? <button disabled={busy} onClick={() => { setSelected("plugin-uninstall"); setFields({ pluginId: String(row.id) }); setResult(null); setError(""); }}>卸载</button> : <button disabled={busy} onClick={() => selectPlugin(row, "plugin-install")}>安装此插件</button>}</>
           : action?.group === "插件" && row.source && typeof row.source === "object" && typeof row.id === "string" && typeof row.name === "string"

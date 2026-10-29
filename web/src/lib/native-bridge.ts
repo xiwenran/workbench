@@ -8,7 +8,7 @@ export interface TuyanDesktopBridge {
   migrateCredentials?(): Promise<{ cancelled: boolean; migrated: string[]; skipped: string[]; failed: Array<{ label: string; error: string }> }>;
   confirmCollaboration?(threadId: string, input: import("@core/conversation-types.js").CollaborationConfirmInput): Promise<import("@core/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }>;
   readonly platform?: string;
-  selectDirectory(): Promise<string | null>;
+  selectDirectory(title?: string): Promise<string | null>;
   selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
   clipboardFilePath?(file: File): string;
   saveClipboardFile?(name: string, mime: string, data: Uint8Array): Promise<string>;

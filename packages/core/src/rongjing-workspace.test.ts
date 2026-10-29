@@ -203,3 +203,18 @@ test('模板清单读取一次后复用，模板写入后重新读取',async()=>
   assert.equal((await workspace.listTemplates()).templates[0]?.name,'新模板');
   assert.equal(lists,2);
 });
+test('成品复制到所选导出文件夹，同名文件不覆盖',async()=>{
+  const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-copy-out-'));
+  const project=path.join(root,'project'),out=path.join(root,'out');
+  await fs.mkdir(path.join(project,'visuals','rongjing'),{recursive:true});await fs.mkdir(out);
+  await fs.writeFile(path.join(project,'visuals','rongjing','a.png'),'new');await fs.writeFile(path.join(out,'a.png'),'old');
+  const workspace=new RongjingWorkspace({dataRoot:path.join(root,'data')} as RongjingWorker,async()=>project,async()=>{throw new Error('未使用');});
+  const job={id:'job-1',projectId:'p1',status:'completed',total:1,completed:1,results:[{id:'r1',groupId:'g',templateKey:'',artifactId:'a',imagePath:'visuals/rongjing/a.png',previewUrl:''}]};
+  (workspace as any).jobs.set('job-1',{job,controller:new AbortController(),keys:new Set()});
+  const result=await workspace.copyResults('p1','job-1',out);
+  assert.deepEqual(result.files.map(file=>path.basename(file)),['a-1.png']);
+  assert.equal(await fs.readFile(path.join(out,'a.png'),'utf8'),'old');
+  assert.equal(await fs.readFile(path.join(out,'a-1.png'),'utf8'),'new');
+  await assert.rejects(workspace.copyResults('p1','job-1','relative/dir'),/请选择导出文件夹/);
+  await assert.rejects(workspace.copyResults('p1','job-1',path.join(root,'missing')),/导出文件夹不存在/);
+});

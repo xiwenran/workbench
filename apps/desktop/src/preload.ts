@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   credentialMigrationStatus: (): Promise<import('./credential-migration.js').MigrationSummary> => ipcRenderer.invoke('tuyan:credential-migration-status'),
   migrateCredentials: (): Promise<import('./credential-migration.js').MigrationResult> => ipcRenderer.invoke('tuyan:migrate-credentials'),
   confirmCollaboration: (threadId: string, input: import("../../../packages/core/src/conversation-types.js").CollaborationConfirmInput): Promise<import("../../../packages/core/src/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }> => ipcRenderer.invoke("tuyan:confirm-collaboration", threadId, input),
-  selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("tuyan:select-directory"),
+  selectDirectory: (title?: string): Promise<string | null> => ipcRenderer.invoke("tuyan:select-directory", title),
   selectConversationFiles: (kind: "files" | "folders" = "files"): Promise<string[]> => ipcRenderer.invoke("tuyan:select-conversation-files", kind),
   clipboardFilePath: (file: File): string => webUtils.getPathForFile(file),
   saveClipboardFile: (name: string, mime: string, data: Uint8Array): Promise<string> => ipcRenderer.invoke("tuyan:save-clipboard-file", name, mime, data),

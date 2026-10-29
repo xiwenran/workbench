@@ -32,6 +32,7 @@ export function createProjectsRouter(svc: WorkbenchService, initializer?: Projec
   app.post('/projects/:projectId/rongjing/jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.start(c.req.param('projectId'),await c.req.json()),201)));
   app.get('/projects/:projectId/rongjing/jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.history(c.req.param('projectId')))));
   app.get('/projects/:projectId/rongjing/jobs/:jobId',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.readJob(c.req.param('projectId'),c.req.param('jobId')))));
+  app.post('/projects/:projectId/rongjing/jobs/:jobId/copy',async c=>rongjingAction(c,async()=>{const body=await c.req.json().catch(()=>({}));return c.json(await svc.rongjingWorkspace.copyResults(c.req.param('projectId'),c.req.param('jobId'),String((body as {directory?:unknown}).directory??'')));}));
   app.post('/projects/:projectId/rongjing/jobs/:jobId/cancel',async c=>rongjingAction(c,async()=>c.json(svc.rongjingWorkspace.cancel(c.req.param('projectId'),c.req.param('jobId')))));
   app.get('/projects/:projectId/rongjing/jobs/:jobId/results/:index',async c=>rongjingAction(c,async()=>rongjingMedia(await svc.rongjingWorkspace.resultFile(c.req.param('projectId'),c.req.param('jobId'),Number(c.req.param('index'))),c.req.header('Range'))));
   app.post('/projects/:projectId/rongjing/operations',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.operation(c.req.param('projectId'),await c.req.json()),201)));
