@@ -238,14 +238,11 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
               onChange={event => addingAccount ? setAccountDraft(event.target.value) : setLink(event.target.value)} maxLength={8000} />
           </label>}
           {page === 'account' && <label className="research-field">读取范围<WorkbenchSelect label="读取范围" value={maxPages}
-            options={[{ value: '1', label: '首屏' }, { value: '2', label: '最多 2 屏' }, { value: '3', label: '最多 3 屏' }]} onChange={setMaxPages} />
-            <small>每屏最多读取 2 条，可能包含置顶或重复作品，不代表账号全部内容。</small></label>}
-          {page === 'downloads' && <p className="research-muted">每批最多 10 条作品，单篇最多 50 个文件。视频不超过 64 MiB，单张图片不超过 20 MiB，本批容量最多 512 MiB。平台未返回媒体时逐条说明原因。</p>}
+            options={[{ value: '1', label: '首屏' }, { value: '2', label: '最多 2 屏' }, { value: '3', label: '最多 3 屏' }]} onChange={setMaxPages} /></label>}
           <button className="primary-button" type="submit" disabled={!projectId || pending || running ||
             !(addingAccount ? accountDraft : page === 'account' ? accountUrl : link).trim() || addingAccount && !accountName.trim() ||
             page === 'account' && (!accountId || environment?.state !== 'ready' || environment.busy || devicePending)}>
             {pending ? '处理中…' : running ? '任务进行中…' : addingAccount ? '收集账号' : page === 'downloads' ? '开始批量下载' : page === 'link' ? '开始采集' : '检查一次更新'}</button>
-          <p className="research-muted">只读取公开可见内容。遇登录或加载失败会保留具体状态。</p>
         </form>}
         <div className="research-result-pane">
           {addingAccount ? <section className="research-account-list" aria-label="已收集账号"><h3>关注账号 <span>{accounts.length}</span></h3>

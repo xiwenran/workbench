@@ -123,3 +123,15 @@ test("正在提交的分享不能被回查登记解锁", async () => {
   try { await assert.rejects(service.execute("project", "mcp_call", { ...input, reconcile: { confirmed: true, outcome: "absent", note: "核对" } }), /正在提交/); }
   finally { release(); await first; }
 });
+
+test("自建商品模板删除时移入回收区可找回，内置模板与越界编号拒绝删除", async () => {
+  const { service, source, root } = await fixture();
+  const template = await service.addTemplate({ projectId: "project", name: "待删模板", referencePath: source });
+  await assert.rejects(service.trashTemplate("editorial"), /只能删除自建模板/);
+  await assert.rejects(service.trashTemplate("../custom-x"), /只能删除自建模板/);
+  assert.deepEqual(await service.trashTemplate(template.id), { trashed: true });
+  assert.equal((await service.workspace("project")).templates.some(item => item.id === template.id), false);
+  const kept = await fs.readdir(path.join(root, "app/product-workspace/templates/.trash"));
+  assert.equal(kept.length, 1); assert.ok(kept[0]!.startsWith(template.id));
+  await assert.rejects(service.trashTemplate(template.id), /不存在或已删除/);
+});

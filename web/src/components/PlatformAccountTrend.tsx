@@ -5,14 +5,17 @@ import {operationsFeedbackApi as api} from '../lib/operations-feedback-api.js';
 import type {OperationsFeedbackView} from '../lib/operations-feedback-api.js';
 import {WorkbenchSelect} from './WorkbenchSelect.js';
 
-export function PlatformAccountTrend({projectId,view,accountId,platform}:{projectId:string;view:OperationsFeedbackView;accountId:string;platform:string}) {
+export function PlatformAccountTrend({projectId,view,accountId,platform,dateRange,metric:sharedMetric}:{projectId:string;view:OperationsFeedbackView;accountId:string;platform:string;dateRange?:{publishedFrom:string;publishedTo:string};metric?:string}) {
   const account=view.accounts.find(a=>a.id===accountId);
   const resolved=account?.platform??(platform==='all'?(view.accounts[0]?.platform??'xhs'):platform);
-  const [range,setRange]=useState(()=>feedbackDateRange('7d',new Date(Date.now()-86400_000)));
-  const [metric,setMetric]=useState<Exclude<keyof PlatformTrendPoint,'date'>>('views');
+  const [ownRange,setRange]=useState(()=>feedbackDateRange('7d',new Date(Date.now()-86400_000)));
+  const [ownMetric,setMetric]=useState<Exclude<keyof PlatformTrendPoint,'date'>>('views');
+  const shared=dateRange!==undefined;
+  const range=shared&&dateRange.publishedFrom&&dateRange.publishedTo?dateRange:ownRange;
+  const metric:Exclude<keyof PlatformTrendPoint,'date'>=shared?(['views','likes','saves','comments','followers','publications'].includes(sharedMetric??'')?sharedMetric as Exclude<keyof PlatformTrendPoint,'date'>:'views'):ownMetric;
   const [result,setResult]=useState<PlatformTrend|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const sequence=useRef(0);
-  useEffect(()=>{sequence.current++;setResult(null);setError('');setBusy(false);return()=>{sequence.current++;};},[projectId,accountId,resolved,range]);
+  useEffect(()=>{sequence.current++;setResult(null);setError('');setBusy(false);return()=>{sequence.current++;};},[projectId,accountId,resolved,range.publishedFrom,range.publishedTo]);
   const names={views:resolved==='douyin'?'播放量':'浏览量',likes:'点赞',saves:'收藏',comments:'评论',followers:'涨粉',publications:'发布数'};
   async function read(){const request=++sequence.current;setBusy(true);setError('');setResult(null);try{const data=await api.platformTrend(projectId,{accountId,platform:resolved as 'xhs'|'douyin',startDate:range.publishedFrom,endDate:range.publishedTo});if(sequence.current===request)setResult(data);}catch(e){if(sequence.current===request)setError(e instanceof Error?e.message:'平台历史读取失败');}finally{if(sequence.current===request)setBusy(false);}}
   const values=result?.points.map(p=>p[metric]).filter((v):v is number=>v!==null)??[];
@@ -22,11 +25,10 @@ export function PlatformAccountTrend({projectId,view,accountId,platform}:{projec
   const plotted=points.map(point=>{const value=point[metric],time=Date.parse(point.date);if(value===null){connected=false;return null;}const x=64+(time-first)/Math.max(86400_000,last-first)*660,y=192-(value-low)/span*150;path+=`${connected&&time-previous===86400_000?'L':'M'}${x},${y} `;previous=time;connected=true;return {...point,value,x,y};});
   return <section className="feedback-dashboard__chart" aria-label="平台账号趋势">
     <div className="feedback-dashboard__heading"><h3>账号最近变化</h3><span>蚁小二平台历史 · {account?.name??(resolved==='douyin'?'抖音账号':'小红书账号')}</span></div>
-    <div className="ops-feedback__form"><label>统计开始<input type="date" aria-label="平台趋势开始" value={range.publishedFrom} onChange={e=>setRange({...range,publishedFrom:e.target.value})}/></label><label>统计结束<input type="date" aria-label="平台趋势结束" value={range.publishedTo} onChange={e=>setRange({...range,publishedTo:e.target.value})}/></label>
+    {shared?<div className="ops-feedback__form ops-feedback__form--shared"><span className="research-muted">{range.publishedFrom} 至 {range.publishedTo} · {names[metric]}</span><button className="primary-button" disabled={busy||!['xhs','douyin'].includes(resolved)} onClick={()=>void read()}>{busy?'正在读取…':'读取平台历史'}</button></div>:<div className="ops-feedback__form"><label>统计开始<input type="date" aria-label="平台趋势开始" value={range.publishedFrom} onChange={e=>setRange({...range,publishedFrom:e.target.value})}/></label><label>统计结束<input type="date" aria-label="平台趋势结束" value={range.publishedTo} onChange={e=>setRange({...range,publishedTo:e.target.value})}/></label>
       <WorkbenchSelect label="平台趋势指标" value={metric} options={Object.entries(names).map(([value,label])=>({value,label}))} onChange={value=>setMetric(value as typeof metric)}/>
       <button className="primary-button" disabled={busy||!['xhs','douyin'].includes(resolved)} onClick={()=>void read()}>{busy?'正在读取…':'读取平台历史'}</button>
-    </div>
-    <p className="research-muted">这里按统计日期查看账号每日数据。选题、作品发布日期和标题筛选只影响作品区。</p>
+    </div>}
     {error&&<p role="alert">{error}</p>}
     
     {result&&(values.length?<><svg viewBox="0 0 780 230" className="feedback-dashboard__plot" role="img" aria-label={`${names[metric]}平台日趋势`}>

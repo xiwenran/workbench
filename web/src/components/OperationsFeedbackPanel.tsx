@@ -96,9 +96,9 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
       <label>发布起始日<input type="date" aria-label="统计发布起始日" value={filters.publishedFrom} disabled={saving} onChange={event=>filter('publishedFrom',event.target.value)}/></label>
       <label>发布结束日<input type="date" aria-label="统计发布结束日" value={filters.publishedTo} disabled={saving} onChange={event=>filter('publishedTo',event.target.value)}/></label>
     </div>
-    <PlatformAccountTrend projectId={projectId} view={view} accountId={filters.accountId} platform={filters.platform}/>
+    <PlatformAccountTrend projectId={projectId} view={view} accountId={filters.accountId} platform={filters.platform} metric={filters.metric} dateRange={datePreset==='custom'?{publishedFrom:filters.publishedFrom,publishedTo:filters.publishedTo}:feedbackDateRange(datePreset==='all'?'30d':datePreset)}/>
     {!analysis ? <p role="alert">{analysisError}</p> : <>
-      <p className="research-muted">按作品发布日期筛选，指标展示最新累计，并非所选期间的新增。平台分别统计，缺失不当零，近似值保留「约」。{dashboard!.excludedUnknownPublishedAt>0?`日期筛选已排除 ${dashboard!.excludedUnknownPublishedAt} 篇发布时间未知的作品。`:''}</p>
+      {dashboard!.excludedUnknownPublishedAt>0&&<p className="research-muted">日期筛选已排除 {dashboard!.excludedUnknownPublishedAt} 篇发布时间未知的作品。</p>}
       {dashboard && <FeedbackDashboard analysis={dashboard} disabled={saving} onOpen={id=>{filter('keyword','');openPublication(id);}}/>}
       <div className="ops-feedback__list-heading"><h3>作品明细</h3><div>
         <input aria-label="统计标题关键字" value={filters.keyword} disabled={saving} onChange={event=>filter('keyword',event.target.value)} placeholder="搜索作品标题、选题或编号"/>

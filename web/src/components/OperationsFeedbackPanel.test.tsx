@@ -412,19 +412,18 @@ async function selectAnalytics(ui: Awaited<ReturnType<typeof mount>>, label: str
 }
 const analyticsTitles = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="单篇统计列表"] tbody tr td:first-child button')].map(node=>node.textContent);
 
-test('作品日期错误与修正不会卸载独立账号趋势或丢失已读取曲线',async context=>{
+test('全局日期变化后账号趋势保留同一区块，已读曲线清空待重新读取',async context=>{
   context.mock.method(api,'view',async()=>analyticsFixture());let reads=0;
   context.mock.method(api,'platformTrend',async()=>{reads++;return {startDate:'2026-10-19',endDate:'2026-10-25',observedAt:'2026-10-26T00:00:00Z',accounts:[{id:'a',name:'甲'}],points:[{date:'2026-10-19',views:8,likes:0,saves:0,comments:0,followers:0,publications:0}]};});
   const ui=await mount();try{
     await act(async()=>ui.button('读取平台历史').click());
     const trend=ui.host.querySelector('[aria-label="平台账号趋势"]');
     assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));
-    await ui.input('统计发布起始日','2026-10-25');await ui.input('统计发布结束日','2026-10-20');
+    await ui.input('统计发布起始日','2026-10-20');await ui.input('统计发布结束日','2026-10-26');
     assert.strictEqual(ui.host.querySelector('[aria-label="平台账号趋势"]'),trend);
-    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));
-    await ui.input('统计发布结束日','2026-10-26');
-    assert.strictEqual(ui.host.querySelector('[aria-label="平台账号趋势"]'),trend);
-    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));assert.equal(reads,1);
+    assert.equal(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'),null);assert.equal(reads,1);
+    await act(async()=>ui.button('读取平台历史').click());
+    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));assert.equal(reads,2);
   }finally{await act(async()=>ui.root.unmount());}
 });
 

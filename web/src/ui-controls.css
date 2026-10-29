@@ -1219,3 +1219,63 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .native-skills-panel label.field-label > :is(input, .workbench-select) { width: 100%; height: 34px; text-align: center; }
 :root .native-skills-panel .native-skills-panel__form { display: grid; grid-template-columns: 1fr; gap: 0; }
 :root .native-skills-panel .native-skills-panel__form > button[type="submit"] { height: 36px; margin-top: 8px; }
+
+/* ===== 第四轮反馈（2026-10-29 傍晚） ===== */
+/* 图片创作：画幅、内容密度的小标题与「用途」一样居中，组与组之间留出同样的间距 */
+:root .native-workflow__ratios > span { text-align: center; margin: 0 0 2px; }
+:root .native-workflow__ratios { margin: 0 0 14px; row-gap: 6px; }
+/* 视频模板卡：副标题一行显示，放不下用省略号，不让单个字掉到第二行 */
+:root .video-template-list button > span:not(.video-template-mark) { min-width: 0; }
+:root .video-template-list button > span:not(.video-template-mark) > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 图文合成：分段按钮（PPT/Word、轻中强、原图/处理后、关低中高、布局类型）文字上下左右居中 */
+:root .rj-workspace .rj-seg button { display: flex; align-items: center; justify-content: center; height: 28px; min-height: 28px; padding: 0 6px; line-height: 1; }
+/* 图文合成：「输入来源」的导入按钮按原型等宽铺满一行（两个对半，三个三等分），单个按钮也铺满 */
+:root .rj-workspace .rj-source-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+:root .rj-workspace .rj-parameters :is(.rj-source-actions, .rj-parameter-scroll) > .wb-file, :root .rj-workspace .rj-parameters .wb-file .wb-file__row, :root .rj-workspace .rj-parameters .wb-file .wb-file__button { width: 100%; }
+:root .rj-workspace .rj-parameters .wb-file__button { height: 34px; justify-content: center; }
+/* 图文合成：预览区底部输出栏一行排开，历史记录跟在左侧说明后，格式选择与按钮靠右等高 */
+:root .rj-workspace .rj-export-bar { flex-wrap: nowrap; }
+:root .rj-workspace .rj-export-bar .rj-export-bar__gap { flex: 1; }
+:root .rj-workspace .rj-export-bar label { display: flex; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
+:root .rj-workspace .rj-export-bar :is(button, .workbench-select) { height: 34px; min-height: 34px; }
+:root .rj-workspace .rj-export-bar button:not(.rj-link) { min-width: 88px; padding: 0 16px; }
+:root .rj-workspace .rj-history { align-self: center; }
+:root .rj-workspace .rj-canvas-head .rj-history { margin-left: 12px; }
+/* 发布排期左栏：状态一行三项不折行；刷新/启动/停止/立即补发 两列等宽，左右与下方列表条对齐 */
+:root .zhifa-module .zf-workspace-controls { display: grid; gap: 10px; justify-content: stretch; margin: 12px 0 0; }
+:root .zhifa-module .zf-toolbar-status { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 12px; align-items: center; font-size: 12px; white-space: nowrap; }
+:root .zhifa-module .zf-toolbar-status > span:last-child { overflow: hidden; text-overflow: ellipsis; text-align: right; }
+:root .zhifa-module .zf-toolbar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+:root .zhifa-module .zf-toolbar-actions > button { width: 100%; height: 34px; margin: 0; }
+:root .zhifa-module .zf-toolbar-status > span:last-child { grid-column: auto; }
+/* 商品模板：自建模板悬停时右上角出现删除；选中不再挂对勾，整张卡浮起并带强调色描影 */
+:root .xhs-product__template-item { position: relative; flex-shrink: 0; }
+:root .xhs-product__template-delete { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 11px; background: rgba(255,255,255,.9); box-shadow: var(--sh1); color: var(--l2); font-size: 14px; line-height: 22px; text-align: center; opacity: 0; transition: opacity 150ms; cursor: pointer; }
+:root .xhs-product__template-item:hover .xhs-product__template-delete, :root .xhs-product__template-delete:focus-visible { opacity: 1; }
+:root .xhs-product__template-delete:hover { color: #d94841; }
+:root .xhs-product__check { display: none; }
+:root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: 0 6px 18px rgba(106,125,255,.28); }
+/* 内容雷达：账号库表单上下留白均匀；动态监控的读取环境一行显示状态，启动/停止/刷新三等分铺满；提交按钮铺满 */
+:root .research-workspace--accounts > .research-form { padding: 16px 18px; align-items: end; }
+:root .research-device { display: grid; gap: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.7); box-shadow: var(--shc); }
+:root .research-device > div:first-child { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+:root .research-device > div:first-child span { color: var(--l2); font-size: 12px; }
+:root .research-device .research-device__actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+:root .research-device .research-device__actions button { width: 100%; height: 32px; margin: 0; }
+:root .research-form > button[type="submit"] { width: 100%; height: 36px; }
+/* 知识库阅读：「本文目录」收成消息框右上方的小按钮，点开浮出目录卡片，不再常驻右侧一栏，也不用实线边框 */
+:root .knowledge-page:has(.knowledge-page__outline[open]) .knowledge-page__columns { margin-right: 0; }
+:root .knowledge-page__outline, :root .knowledge-page__outline:not([open]) { position: absolute; top: auto; right: 24px; bottom: 168px; left: auto; width: auto; max-width: 260px; padding: 0; border: 0; border-radius: 12px; background: transparent; z-index: 5; }
+:root .knowledge-page__outline > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin: 0; padding: 0 14px; border-radius: 15px; background: rgba(255,255,255,.92); box-shadow: var(--sh1); font-size: 12px; color: var(--l1); cursor: pointer; float: right; }
+:root .knowledge-page__outline > summary::-webkit-details-marker { display: none; }
+:root .knowledge-page__outline[open] { width: 240px; padding: 8px; background: rgba(255,255,255,.96); box-shadow: var(--sh3); max-height: 50vh; overflow-y: auto; }
+:root .knowledge-page__outline[open] > summary { float: none; width: 100%; justify-content: center; margin-bottom: 6px; box-shadow: none; background: transparent; font-weight: 600; }
+:root .knowledge-page__outline > button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 12px; color: var(--l2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:root .knowledge-page__outline > button:hover { background: rgba(106,125,255,.08); color: var(--l1); }
+/* 创作记录：预览区固定在页面内，图片按可用高度完整显示（不再留下大块空白），有多张时「同批产物」接在下方 */
+:root .history-workspace__preview { overflow: hidden; }
+:root .history-preview-grid { flex: 1; min-height: 0; align-items: stretch; }
+:root .history-preview-grid .history-workspace__preview-body { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 0; }
+:root .history-preview-grid .history-workspace__preview-body img { width: auto; max-width: 100%; height: 100%; max-height: 100%; object-fit: contain; }
+:root .history-preview-grid .history-workspace__preview-body pre { align-self: stretch; overflow: auto; }
+:root .history-batch { flex: none; }

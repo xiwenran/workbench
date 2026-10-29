@@ -8,7 +8,8 @@ import { WorkbenchSelect } from "./WorkbenchSelect.js";
 const scopeLabel = { user: "用户", repo: "项目", system: "系统", admin: "管理员" };
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigurationChanged }: {
+export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigurationChanged, mode = "settings" }: {
+  mode?: "settings" | "workbench";
   bootstrap: BootstrapState | null;
   workspaceDirectories: WorkspaceDirectory[];
   onConfigurationChanged?: () => void;
@@ -132,7 +133,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
         {group.note && <p className="muted">{group.note}</p>}
         {group.conflictNames.length > 0 && <p>同名来源冲突：{group.conflictNames.join("、")}。每回合请选择一个来源。</p>}
         {group.sources.map((skill, index) => <div key={`${skill.name}:${skill.path}:${index}`}>
-        <div className="native-skills-panel__heading">{group.sources.length > 1 && <strong>{skill.name}</strong>}<span>{skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "启用状态未知"}</span>{skill.name !== "animation-effects" && <button className="ghost-button" disabled={registrationBusy || registrations === null || skill.enabled === false || loading || !!readError || !!toggleBusy} onClick={() => void setWorkbenchVisible(registrationFor(skill.path) ?? { name: skill.name, path: skill.path, source: skill.pluginId ?? skill.path }, !registrationFor(skill.path)?.inWorkbench)}>{registrationFor(skill.path)?.inWorkbench ? "从工作台移出" : "加入工作台"}</button>}<button className="ghost-button" disabled={!result.configWritable || !!toggleBusy || loading || !!readError || typeof skill.enabled !== "boolean"} aria-label={`${skill.enabled ? "停用" : "启用"}技能 ${skill.path}`} onClick={() => void toggle(skill.path, !skill.enabled)}>{toggleBusy === skill.path ? "正在更新…" : skill.enabled === false ? "启用" : "停用"}</button></div>
+        <div className="native-skills-panel__heading">{group.sources.length > 1 && <strong>{skill.name}</strong>}{mode === "workbench" ? (skill.name !== "animation-effects" && <button className="ghost-button" disabled={registrationBusy || registrations === null || skill.enabled === false || loading || !!readError || !!toggleBusy} onClick={() => void setWorkbenchVisible(registrationFor(skill.path) ?? { name: skill.name, path: skill.path, source: skill.pluginId ?? skill.path }, !registrationFor(skill.path)?.inWorkbench)}>{registrationFor(skill.path)?.inWorkbench ? "从工作台移出" : "加入工作台"}</button>) : <>{typeof skill.enabled !== "boolean" && <span className="muted">启用状态未知</span>}{toggleBusy === skill.path && <span className="muted">正在更新…</span>}<label className="sc-switch" title={toggleBusy === skill.path ? "正在更新…" : undefined}><input type="checkbox" role="switch" aria-label={`${skill.enabled ? "停用" : "启用"}技能 ${skill.path}`} checked={skill.enabled === true} disabled={!result.configWritable || !!toggleBusy || loading || !!readError || typeof skill.enabled !== "boolean"} onChange={() => void toggle(skill.path, !skill.enabled)} /><span className="sc-switch__track" /></label></>}</div>
         <p className="muted">来源：{skill.scope ? scopeLabel[skill.scope] : "未知"}</p>
         <details><summary>来源与使用条件</summary><p className="native-skills-panel__path">{skill.path}</p>
         {result.ownershipAudit?.candidates.filter(entry => entry.name === skill.name).map(entry => <div key={entry.name}><p>端归属声明：{entry.declaredEnds?.join("、") || (entry.declaredEnds ? "未挂载任何端" : "未登记")}</p><p>{entry.reason}</p></div>)}
@@ -158,7 +159,7 @@ export function NativeSkillsPanel({ bootstrap, workspaceDirectories, onConfigura
       {registrationError && <p className="native-skills-panel__error" role="alert">登记操作失败：{registrationError}</p>}
       {registrations === null && !registrationError && <p role="status">正在读取登记…</p>}
       {registrations?.map((entry) => <article className="native-skills-panel__card" key={entry.path}>
-        <div className="native-skills-panel__heading"><strong>{entry.name}</strong><span><button className="ghost-button" disabled={registrationBusy} onClick={() => void setWorkbenchVisible(entry, !entry.inWorkbench)}>{entry.inWorkbench ? "从工作台移出" : "加入工作台"}</button><button className="ghost-button" disabled={registrationBusy} aria-label={`移出技能登记${entry.name}`} onClick={() => void remove(entry.path)}>移出登记</button></span></div>
+        <div className="native-skills-panel__heading"><strong>{entry.name}</strong><span>{mode === "workbench" && <button className="ghost-button" disabled={registrationBusy} onClick={() => void setWorkbenchVisible(entry, !entry.inWorkbench)}>{entry.inWorkbench ? "从工作台移出" : "加入工作台"}</button>}<button className="ghost-button" disabled={registrationBusy} aria-label={`移出技能登记${entry.name}`} onClick={() => void remove(entry.path)}>移出登记</button></span></div>
         <p className="muted">{!result || loading || readError ? "项目可用状态待确认" : result.skills.some((skill) => skill.path === entry.path) ? "当前项目已找到" : "当前项目未找到"}</p><details><summary>登记信息</summary><p className="native-skills-panel__path">{entry.path}</p><p className="muted">来源：{entry.source} · 版本：{entry.version || "未登记"}</p></details>
       </article>)}
       {registrations?.length === 0 && !registrationError && <p className="muted">尚无用户登记。</p>}

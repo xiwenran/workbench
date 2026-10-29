@@ -16,6 +16,7 @@ export function createXiaohongshuProductsRouter(service: XiaohongshuProductWorks
   app.onError((error, c) => c.json({ error: error instanceof ProductWorkspaceError ? error.message : error instanceof SyntaxError ? "请求格式无效。" : "商品工作区操作失败，请核对设置后重试。" }, error instanceof ProductWorkspaceError || error instanceof SyntaxError ? 400 : error instanceof HTTPException ? error.status : 500));
   app.get("/xiaohongshu-products/workspace", async c => c.json(await service.workspace(c.req.query("projectId") ?? "")));
   app.post("/xiaohongshu-products/templates", async c => c.json(await service.addTemplate(await c.req.json()), 201));
+  app.post("/xiaohongshu-products/templates/:id/trash", async c => c.json(await service.trashTemplate(c.req.param("id"))));
   app.get("/xiaohongshu-products/templates/:id/preview", async c => {
     const result = await service.preview(c.req.param("id"));
     c.header("Content-Type", result.contentType); c.header("X-Content-Type-Options", "nosniff"); c.header("Cache-Control", "private, no-store");

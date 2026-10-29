@@ -35,5 +35,6 @@ export const xiaohongshuProductApi = {
   updateSettings: (value: ProductPublicSettings) => request<ProductSettings>("PATCH", "settings", value),
   setSecret: (name: ProductSecretName, value: string | null) => request<unknown>("PUT", "settings/secret", { name, value }),
   check: (target: "mcp" | "upload" | "qianfan") => request<{ status: string; message: string }>("POST", "settings/check", { target }),
-  addTemplate: (value: { projectId: string; name: string; referencePath: string }) => request<ProductTemplate>("POST", "templates", value)
+  addTemplate: (value: { projectId: string; name: string; referencePath: string }) => request<ProductTemplate>("POST", "templates", value),
+  trashTemplate: (id: string) => request<{ trashed: boolean }>("POST", `templates/${encodeURIComponent(id)}/trash`)
 };

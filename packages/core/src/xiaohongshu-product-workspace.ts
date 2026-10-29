@@ -117,6 +117,16 @@ export class XiaohongshuProductWorkspaceService {
     await fs.writeFile(path.join(folder, "template.json"), JSON.stringify({ name, extension }), { flag: "wx" });
     return this.template(id, name, file, true);
   }
+  /** 自建模板移入模板库内的回收区（`.trash`），可手动找回；内置参考模板不能删除。 */
+  async trashTemplate(id: string) {
+    if (!/^custom-[a-f0-9-]{36}$/.test(id)) throw new ProductWorkspaceError("只能删除自建模板。");
+    const folder = path.join(this.library(), id);
+    try { await fs.access(path.join(folder, "template.json")); } catch { throw new ProductWorkspaceError("模板不存在或已删除。"); }
+    const trash = path.join(this.library(), ".trash");
+    await fs.mkdir(trash, { recursive: true });
+    await fs.rename(folder, path.join(trash, `${id}-${Date.now()}`));
+    return { trashed: true };
+  }
   async preview(id: string) {
     const item = (await this.templates()).find(item => item.id === id);
     if (!item) throw new ProductWorkspaceError("模板不存在。");

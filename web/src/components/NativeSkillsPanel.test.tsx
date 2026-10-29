@@ -77,7 +77,7 @@ test("技能管理保留状态、读取错误与依赖声明，刷新失败不�
     assert.match(native.textContent ?? "", /说明相同，多个来源/);
     assert.ok(cards.every((card) => /同名来源冲突：同名。每回合请选择一个来源/.test(card.textContent ?? "")));
     assert.match(native.textContent ?? "", /\/skills\/alias\/SKILL.md/);
-    assert.match(native.textContent ?? "", /已停用/);
+    assert.equal((native.querySelector('[aria-label="启用技能 /skills/user/SKILL.md"]') as HTMLInputElement).checked, false);
     assert.match(native.textContent ?? "", /启用状态未知/);
     assert.match(native.textContent ?? "", /插件：plugin-example/);
     assert.match(native.textContent ?? "", /使用条件尚未确认/);
