@@ -1077,3 +1077,14 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .conversation__reply-icon { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--l3); cursor: pointer; }
 :root .conversation__reply-icon:hover { background: rgba(255,255,255,.8); color: var(--l1); box-shadow: var(--sh1); }
 :root .conversation__reply-actions .conversation__artifact { height: 26px; padding: 0 10px; font-size: 12px; }
+/* 视频制作：标题旁状态做成小标签；页头下五步进度条（完成为渐变满条，进行中为半条） */
+:root .video-toolbar-title span { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 6px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 11px; color: var(--l2); }
+:root .video-steps { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 4px 24px 10px; }
+:root .video-steps li { display: grid; gap: 4px; font-size: 11px; color: var(--l3); }
+:root .video-steps i { display: block; height: 4px; border-radius: 2px; background: rgba(96,106,180,.14); overflow: hidden; position: relative; }
+:root .video-steps li.is-done i::after, :root .video-steps li.is-live i::after { content: ""; position: absolute; inset: 0; background: var(--grad); }
+:root .video-steps li.is-live i::after { right: 50%; }
+:root .video-steps li.is-done span { color: var(--ok, #34C759); }
+:root .video-view-actions { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); gap: 0; }
+:root .video-view-actions button { height: 26px; border: 0 !important; border-radius: 8px; background: transparent !important; box-shadow: none !important; font-size: 12px; padding: 0 12px; }
+:root .video-view-actions button[aria-pressed="true"] { background: var(--t-bg-raised) !important; box-shadow: 0 3px 10px rgba(60,70,130,.18) !important; }

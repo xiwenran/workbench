@@ -8,6 +8,9 @@ import type {BootstrapState,WorkspaceDirectory} from '../../shared/contracts.js'
 import {videoConversationEntries} from '../../lib/video-conversation-display.js';
 export interface VideoConversationContext {bootstrap:BootstrapState|null;workspaceDirectories:WorkspaceDirectory[];skillConfigurationRevision:number;onSelectProject:(id:string)=>void;onResearch?:()=>void}
 
+const videoSteps = ['文稿', '分镜', '画面', '配音', '合成'] as const;
+/** 按视频状态推算已完成到第几步，只用于显示进度，不参与流程判断 */
+const videoStepDone: Partial<Record<VideoStatus, number>> = { draft: 0, planned: 2, making_images: 2, making_audio: 3, ready: 4, rendering: 4, preview_ready: 5, approved: 5, complete: 5 };
 const statusLabels: Record<VideoStatus, string> = { draft: '草稿', planned: '分镜已准备', making_images: '正在制作画面',making_audio:'正在制作配音', ready: '素材已准备', rendering: '正在合成', preview_ready: '短样可预览', approved: '短样已确认', complete: '已导出，待核查', failed: '本次未完成', unknown: '状态待核实' };
 const running = (video?: VideoDocument | null) => video?.jobs.some(job => job.state === 'running') ?? false;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -176,7 +179,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
       <nav aria-label="已有视频">{workspace?.videos.map(item => <button type="button" key={item.id} aria-current={selected === item.id ? 'page' : undefined} onClick={() => { setSelected(item.id); setError(''); }}><strong>{item.title}</strong><small>{statusLabels[item.status]}</small></button>)}</nav>
     </aside>
     <main className="video-main">
-      <header className="video-toolbar"><div className="video-toolbar-title"><strong>{video?.title || '视频制作'}</strong><span>{video ? statusLabels[video.status] : '从聊天开始创作'}</span></div>{conversationContext && <div className="video-view-actions"><button disabled={!video} aria-pressed={sidePanel === 'settings'} onClick={() => setSidePanel(sidePanel === 'settings' ? null : 'settings')}>制作设置</button><button aria-pressed={sidePanel === 'preview'} onClick={() => setSidePanel(sidePanel === 'preview' ? null : 'preview')}>预览</button></div>}</header>
+      <header className="video-toolbar"><div className="video-toolbar-title"><strong>{video?.title || '视频制作'}</strong><span>{video ? statusLabels[video.status] : '从聊天开始创作'}</span></div>{conversationContext && <div className="video-view-actions"><button disabled={!video} aria-pressed={sidePanel === 'settings'} onClick={() => setSidePanel(sidePanel === 'settings' ? null : 'settings')}>制作设置</button><button aria-pressed={sidePanel === 'preview'} onClick={() => setSidePanel(sidePanel === 'preview' ? null : 'preview')}>预览</button></div>}</header>{video && <ol className="video-steps" aria-label="制作进度">{videoSteps.map((step, index) => { const done = videoStepDone[video.status] ?? 0; return <li key={step} className={index < done ? 'is-done' : index === done && running(video) ? 'is-live' : ''}><i /><span>{step}{index < done ? ' ✓' : ''}</span></li>; })}</ol>}
       <div className={`video-studio${conversationContext?' video-studio--conversation':''}`}>
       {conversationContext && <div className="video-chat-stage">
         {error && <div className="video-error" role="alert">{error}</div>}
