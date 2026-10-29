@@ -165,6 +165,16 @@ export function createConversationsRouter(
     }
   });
 
+  app.post("/conversations/skills/trash", async (c) => {
+    let body: unknown;
+    try { body = await c.req.json(); } catch { return c.json({ error: "删除技能请求必须是有效 JSON" }, 400); }
+    try { return c.json(await service.trashSkill(body)); }
+    catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : "删除技能失败" },
+        error instanceof InvalidSkillConfigError || error instanceof InvalidWorkspaceDirectoryError ? 400 : error instanceof SkillConfigVerificationError ? 409 : 500);
+    }
+  });
+
   for (const method of ["post", "delete"] as const) {
     app[method]("/conversations/skill-registrations", async (c) => {
       let body: unknown;

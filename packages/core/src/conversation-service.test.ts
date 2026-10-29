@@ -4,6 +4,7 @@ import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -2642,4 +2643,43 @@ test("aux来源只接收已验证的本人输入范围，旧聊天和新聊天�
     await service.startTurn("thread-1",{text,composerText:text});assert.equal(recorded.length,1);
     await assert.rejects(service.startTurn("thread-1",{text,composerSource:{text,userRanges:[{start:0,end:999}]}}),/范围无效/);
   } finally {await service.dispose();}
+});
+
+test("删除个人技能：目录与链接只移走个人技能目录里的条目，链接原文件保留，内置技能与目录外技能拒绝", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-trash-")));
+  const skillsRoot = path.join(root, "agents-skills"), trash = path.join(root, "trash"), echo = path.join(root, "echo", "skills", "linked");
+  await fs.mkdir(path.join(skillsRoot, "plain"), { recursive: true }); await fs.writeFile(path.join(skillsRoot, "plain", "SKILL.md"), "plain");
+  await fs.mkdir(echo, { recursive: true }); await fs.writeFile(path.join(echo, "SKILL.md"), "linked");
+  await fs.symlink(echo, path.join(skillsRoot, "linked"));
+  await fs.mkdir(path.join(root, "elsewhere", "skills", "stray"), { recursive: true }); await fs.writeFile(path.join(root, "elsewhere", "skills", "stray", "SKILL.md"), "stray");
+  await fs.mkdir(path.join(root, "system", "builtin"), { recursive: true }); await fs.writeFile(path.join(root, "system", "builtin", "SKILL.md"), "builtin");
+  class TrashClient extends FakeClient {
+    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: path.join(root, "codex"), codexHome: path.join(root, "managed"), version: "0.163.0" };
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method === "skills/list") {
+        const skills = [
+          { name: "plain", description: "", path: path.join(skillsRoot, "plain", "SKILL.md"), scope: "user", enabled: true },
+          { name: "linked", description: "", path: path.join(echo, "SKILL.md"), scope: "user", enabled: true },
+          { name: "stray", description: "", path: path.join(root, "elsewhere", "skills", "stray", "SKILL.md"), scope: "user", enabled: true },
+          { name: "builtin", description: "", path: path.join(root, "system", "builtin", "SKILL.md"), scope: "system", enabled: true },
+        ].filter((skill) => fsSync.existsSync(skill.path));
+        return { data: [{ cwd: root, skills, errors: [] }] } as T;
+      }
+      return super.request<T>(method, params);
+    }
+  }
+  const fake = new TrashClient(); fake.cwd = root;
+  const service = new ConversationService(path.join(root, "app"), fake as unknown as CodexConversationClient, undefined,
+    { namespace: "codex-managed", managedCodexHome: path.join(root, "managed"), userSkillRoots: [skillsRoot] });
+  try {
+    const afterPlain = await service.trashSkill({ cwd: root, path: path.join(skillsRoot, "plain", "SKILL.md") }, trash);
+    assert.ok(!afterPlain.skills.some((skill) => skill.name === "plain"));
+    assert.equal(await fs.readFile(path.join(trash, "plain", "SKILL.md"), "utf8"), "plain");
+    await service.trashSkill({ cwd: root, path: path.join(echo, "SKILL.md") }, trash);
+    assert.ok((await fs.lstat(path.join(trash, "linked"))).isSymbolicLink());
+    assert.equal(await fs.readFile(path.join(echo, "SKILL.md"), "utf8"), "linked");
+    await assert.rejects(service.trashSkill({ cwd: root, path: path.join(root, "system", "builtin", "SKILL.md") }, trash), /只能删除个人技能/);
+    await assert.rejects(service.trashSkill({ cwd: root, path: path.join(root, "elsewhere", "skills", "stray", "SKILL.md") }, trash), /没有在个人技能目录中找到/);
+    assert.equal(await fs.readFile(path.join(root, "elsewhere", "skills", "stray", "SKILL.md"), "utf8"), "stray");
+  } finally { await service.dispose(); }
 });

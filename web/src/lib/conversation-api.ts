@@ -169,6 +169,7 @@ export const conversationApi = {
   },
   skillRegistrations() { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`); },
   setSkillEnabled(input: { cwd: string; path: string; enabled: boolean }) { return request<NativeSkillsResult>(`${base}/skills/config`, "POST", input); },
+  trashSkill(input: { cwd: string; path: string }) { return request<NativeSkillsResult>(`${base}/skills/trash`, "POST", input); },
   registerSkill(input: RegisteredSkill) { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`, "POST", input); },
   removeSkillRegistration(path: string) { return request<{ registrations: RegisteredSkill[] }>(`${base}/skill-registrations`, "DELETE", { path }); },
   approve(id: string, requestId: string, input: ConversationApprovalInput) {

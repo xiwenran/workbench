@@ -8,6 +8,8 @@ import { conversationFilePreview } from './conversation-file-preview.js';
 import { ProviderConversationClient } from './provider-conversation-client.js';
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { trashArtifactFiles } from "./artifact-store.js";
 import { createHash, randomUUID, verify as verifySignature } from "node:crypto";
 import { CodexConversationClient } from "./codex-conversation-client.js";
 import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion } from "./codex-engine-version.js";
@@ -325,6 +327,8 @@ export interface ConversationServiceOptions {
   echoHooks?: Pick<EchoHookPackageManager, "configForNew" | "configForBinding" | "validateBinding"> & Partial<Pick<EchoHookPackageManager, "checkSource" | "configForProviderNew">>;
   sourceStore?: SourceCodexSessionStore;
   managedCodexHome?: string;
+  /** 可删除的个人技能目录；默认 ~/.agents/skills 与工作台引擎目录下的 skills。 */
+  userSkillRoots?: string[];
   ownsClient?: boolean;
   namespace?: "codex-managed";
   getExecutionConfig?: (override?: { model: string; effort: string }, provider?: import('./ai-provider-types.js').AiProviderId) => Promise<{ model: string; effort: string; provider?: import('./ai-provider-types.js').AiProviderId }>;
@@ -3110,6 +3114,40 @@ export class ConversationService {
         throw new SkillConfigVerificationError("技能状态未按请求生效，可能受原生策略覆盖或来源变化影响；请刷新查看有效状态");
       }
       return after;
+    } finally { this.#skillConfigBusy = false; }
+  }
+
+  /**
+   * 删除个人技能：只接受当前原生清单里的个人技能；在个人技能目录中找到指向同一技能的条目（目录或链接本身），
+   * 移入废纸篓，可从废纸篓恢复。链接只移走链接，不动链接指向的原文件；找不到条目即拒绝，不顺路径删除其他位置。
+   */
+  async trashSkill(value: unknown, trashDir = path.join(os.homedir(), ".Trash")): Promise<NativeSkillsResult> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidSkillConfigError("删除技能必须是对象");
+    const input = value as Record<string, unknown>;
+    if (Object.keys(input).some((key) => !["cwd", "path"].includes(key)) || typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) ||
+        typeof input.path !== "string" || !path.isAbsolute(input.path) || path.basename(input.path) !== "SKILL.md") {
+      throw new InvalidSkillConfigError("删除技能需要绝对工作目录与技能 SKILL.md 绝对路径");
+    }
+    if (this.#skillConfigBusy) throw new SkillConfigVerificationError("正在更新技能状态，请稍后重试");
+    this.#skillConfigBusy = true;
+    try {
+      const before = await this.#skillInventory(input.cwd, true, false);
+      const skill = before.skills.find((entry) => entry.path === input.path);
+      if (!skill) throw new InvalidSkillConfigError("技能路径不属于当前工作目录的原生清单");
+      if (skill.scope !== "user" || skill.pluginId) throw new InvalidSkillConfigError("只能删除个人技能，工作台内置与插件技能不能删除");
+      const target = await fs.realpath(path.dirname(input.path));
+      const roots = this.options.userSkillRoots ?? [path.join(os.homedir(), ".agents", "skills"), ...(this.options.managedCodexHome ? [path.join(this.options.managedCodexHome, "skills")] : [])];
+      const entries: string[] = [];
+      for (const root of roots) {
+        for (const name of await fs.readdir(root).catch(() => [] as string[])) {
+          const entry = path.join(root, name);
+          if (await fs.realpath(entry).then((real) => real === target, () => false)) entries.push(entry);
+        }
+      }
+      if (!entries.length) throw new InvalidSkillConfigError("没有在个人技能目录中找到这个技能，已停止删除");
+      const { failed } = await trashArtifactFiles(entries, trashDir);
+      if (failed.length) throw new Error(`技能未能移入废纸篓：${failed.map((entry) => entry.message).join("；")}`);
+      return await this.#skillInventory(input.cwd, true, false);
     } finally { this.#skillConfigBusy = false; }
   }
 

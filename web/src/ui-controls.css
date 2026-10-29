@@ -952,7 +952,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .archived-conversations__list article > div { flex: 1; min-width: 0; display: grid; }
 :root .archived-conversations__titles { max-height: 200px; overflow-y: auto; margin: 10px 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--l1); }
 :root .archived-conversations__actions { display: flex; justify-content: flex-end; gap: 8px; }
-:root .sc__danger.primary-button { background: #E5484D; color: #fff; box-shadow: 0 4px 12px rgba(229,72,77,.28); }
+/* 危险确认按钮：优先级需高于通用主按钮渐变规则（:root :is(...):not(:disabled)），否则会被盖成紫色 */
+:root .sc__danger.primary-button:not(:disabled), :root .sc__danger.primary-button:not(:disabled):hover { background: #E5484D; color: #fff; box-shadow: 0 4px 12px rgba(229,72,77,.28); }
 
 
 /* ===== 知识库：AI 输入框悬浮在阅读区底部，随输入向上长，不再占 40% 高度挤压阅读区；无底色（第五轮 11、第六轮 10） ===== */

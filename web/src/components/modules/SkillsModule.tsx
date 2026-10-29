@@ -7,6 +7,7 @@ import { ConversationModule } from "./ConversationModule.js";
 import { AnimationEffectsGallery } from "../AnimationEffectsGallery.js";
 import { ModuleIcon } from "../ModuleIcon.js";
 import { PluginList } from "../PluginList.js";
+import { WorkbenchModal } from "../WorkbenchModal.js";
 
 const ANIMATION = "动画效果";
 const PLUGINS = "插件";
@@ -24,6 +25,7 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
   const [insertTextRequest, setInsertTextRequest] = useState<{ requestId: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [pendingDelete, setPendingDelete] = useState<NativeSkill | null>(null);
   const sequence = useRef(0);
   useEffect(() => {
     const current = ++sequence.current;
@@ -46,6 +48,15 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
     catch (cause) { setError(`技能启停失败：${errorText(cause)}`); setInventory(null); setReload((value) => value + 1); onSkillConfigurationChanged?.(); }
     finally { setBusy(false); }
   }
+  async function remove(skill: NativeSkill) {
+    setPendingDelete(null);
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try { setInventory(await conversationApi.trashSkill({ cwd, path: skill.path })); setSelectedPath(""); onSkillConfigurationChanged?.(); }
+    catch (cause) { setError(`删除技能失败：${errorText(cause)}`); setReload((value) => value + 1); }
+    finally { setBusy(false); }
+  }
   const pick = (next: string) => { setTab(next); setSelectedPath(""); setInsertTextRequest(null); };
   const state = (skill: NativeSkill) => builtIn(skill) ? "工作台内置" : skill.enabled === true ? "已启用" : skill.enabled === false ? "已停用" : "状态未知";
   const detail = selected && <div className="skill-detail">
@@ -54,6 +65,7 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
         : <label className="sc-switch"><input type="checkbox" role="switch" aria-label={`${selected.enabled ? "停用" : "启用"}技能 ${selected.name}`} checked={selected.enabled} disabled={busy} onChange={() => void toggle(selected)} /><span className="sc-switch__track" /></label>}
     </div>
     {selected.description && <p className="skill-detail__text">{selected.description}</p>}
+    {selected.scope === "user" && !selected.pluginId && <div className="skill-detail__actions"><button type="button" className="ghost-button skill-detail__delete" disabled={busy} onClick={() => setPendingDelete(selected)}>删除技能</button></div>}
   </div>;
 
   return <div className="third-party-skills skills-page">
@@ -72,5 +84,9 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
         {!inventory && !inventoryError && <p role="status">正在读取技能…</p>}</div>
       <div className="skills-page__detail">{detail}</div>
     </div>}
+    {pendingDelete && <WorkbenchModal compact label={`删除「${pendingDelete.name}」`} onClose={() => setPendingDelete(null)}><div className="skill-modal">
+      <p>技能会移到废纸篓，可从废纸篓恢复。Codex、Claude Code 等共用这个技能目录的工具也将不再能使用它；如果它是指向其他文件夹的链接，只移走链接，原文件保留。</p>
+      <div className="skill-modal__actions"><button type="button" className="ghost-button" onClick={() => setPendingDelete(null)}>取消</button><button type="button" className="primary-button sc__danger" onClick={() => void remove(pendingDelete)}>删除</button></div>
+    </div></WorkbenchModal>}
   </div>;
 }

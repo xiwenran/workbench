@@ -114,3 +114,6 @@
   :root :is(.skills-page__plugins.is-active, .skills-page__item.is-active)::after { animation: none; }
   :root :is(.skills-page__item, .plugin-list .skill-row):hover { transform: none; }
 }
+
+:root .skill-detail__actions { display: flex; justify-content: flex-end; }
+:root .skill-detail .skill-detail__delete.ghost-button { min-width: 88px; height: 30px; justify-content: center; color: var(--c-danger); }

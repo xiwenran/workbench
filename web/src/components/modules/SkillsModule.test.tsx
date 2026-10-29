@@ -48,6 +48,15 @@ test("技能按名称与说明自动分组，可直接启停；读取失败如�
     await act(async () => tab("文案技能").click());
     await act(async () => (host.querySelector('[role="switch"]') as HTMLInputElement).click());
     assert.deepEqual(writes, [{ cwd: "/project", path: "/s/memo/SKILL.md", enabled: true }]);
+    const trashed: unknown[] = [];
+    context.mock.method(conversationApi, "trashSkill", async (input: { path: string }) => { trashed.push(input); return { cwd: "/project", configWritable: true, skills: skills.filter(skill => skill.path !== input.path), errors: [] }; });
+    await act(async () => tab("绘图技能").click());
+    assert.equal(buttons(host, "删除技能").length, 0);
+    await act(async () => tab("文案技能").click());
+    await act(async () => buttons(host, "删除技能")[0]!.click());
+    await act(async () => buttons(document.body as unknown as HTMLElement, "删除")[0]!.click());
+    assert.deepEqual(trashed, [{ cwd: "/project", path: "/s/memo/SKILL.md" }]);
+    assert.doesNotMatch(host.querySelector(".skills-page__list")?.textContent ?? "", /memo-note/);
     fail = true;
     await act(async () => render(1));
     assert.match(host.textContent ?? "", /技能读取失败：引擎未就绪/);
