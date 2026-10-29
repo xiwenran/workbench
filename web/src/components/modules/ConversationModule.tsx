@@ -1,5 +1,5 @@
 import { larkApi } from "../../lib/lark-api.js";
-import { notifyTurnCompleted } from "../../lib/ui-preferences.js";
+import { notifyTurnCompleted, readDefaultApproval } from "../../lib/ui-preferences.js";
 import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowledge-chat-request.js';
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
 import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
@@ -300,7 +300,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, []);
   const savedControls = controlsByThread[draftKey];
-  const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider };
+  const defaultApproval = readDefaultApproval();
+  const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
+    ...(savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
   const appliedDefault=useRef('');
   useEffect(()=>{const key=draftKey+':'+defaultProvider;if(threadId||!clientStateLoaded||draftOwner!==draftKey||draft.trim()||attachments.length||appliedDefault.current===key)return;appliedDefault.current=key;setControlsByThread(old=>({...old,[draftKey]:{...old[draftKey],provider:defaultProvider,model:undefined,effort:undefined,serviceTier:undefined}}));},[defaultProvider,clientStateLoaded,draftOwner,draftKey,threadId]);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);

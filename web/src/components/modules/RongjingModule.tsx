@@ -27,6 +27,7 @@ export function RongjingModule({ projectId, onOpenSettings, active = true }: { a
   const [background, setBackground] = useState<{ backgroundId?: string; previewUrl: string; width: number; height: number }>();
   const [points, setPoints] = useState<number[][]>([]);
   const [previewSource, setPreviewSource] = useState<{ backgroundId: string; previewUrl: string }>();
+  const [capabilityRevision, setCapabilityRevision] = useState(0);
   const [embeddedPreview, setEmbeddedPreview] = useState("");
   const [previewName, setPreviewName] = useState("");
   const [canvasView, setCanvasView] = useState<"points" | "preview">("points");
@@ -51,7 +52,8 @@ export function RongjingModule({ projectId, onOpenSettings, active = true }: { a
     }, 300);
     return () => { active = false; clearTimeout(timer); };
   }, [capabilities.templatePreview, previewSource, points, background, selected, category, customCategory]);
-  useEffect(() => { let active = true; getWorkbenchApi().getRongjingWorkspace().then(value => { if (active) { setTemplates(value.templates); setCapabilities(value.capabilities); setAvailable(value.available); if (!value.available) setError(value.message ?? "当前版本尚未准备图片合成资源"); } }).catch(reason => { if (active) setTemplateLoadError(String(reason.message ?? reason)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
+  useEffect(() => { if (active && !available && !loading) setCapabilityRevision(value => value + 1); }, [active]);
+  useEffect(() => { let active = true; getWorkbenchApi().getRongjingWorkspace().then(value => { if (active) { setTemplates(value.templates); setCapabilities(value.capabilities); setAvailable(value.available); if (!value.available) setError(value.message ?? "当前版本尚未准备图片合成资源"); else setError(current => current === "当前版本尚未准备图片合成资源" ? "" : current); } }).catch(reason => { if (active) setTemplateLoadError(String(reason.message ?? reason)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [capabilityRevision]);
   useEffect(() => { if (previousProject.current !== projectId) { setGroups([]); setJob(undefined); setError(""); previousProject.current = projectId; } }, [projectId]);
   useEffect(() => {
     if (!job || job.status !== "running") return;

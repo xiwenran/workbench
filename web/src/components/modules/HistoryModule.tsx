@@ -15,7 +15,7 @@ const TEXT_TOOL_DIR_KIND: Record<string, (typeof TEXT_TOOLS)[number]["kind"]> = 
   translate: "translate", format: "format", html: "html", "url-to-markdown": "url2md", youtube: "youtube", images: "compress"
 };
 
-type OwnedContent = ProjectContentItem & { projectId: string };
+type OwnedContent = ProjectContentItem & { projectId: string; external?: "rongjing-ai"; batch?: string[] };
 type OwnedArtifact = ProjectArtifactEntry & { projectId: string };
 function contentKey(item: { projectId: string; id: string }): string {
   return JSON.stringify([item.projectId, item.id]);
@@ -76,8 +76,9 @@ export function HistoryModule(props: HistoryModuleProps) {
     setLoadErrors([]);
     void Promise.all(sources.map(async project => {
       try {
-        const [contents, artifactList] = await Promise.all([projectContentApi.list(project.id), getWorkbenchApi().listProjectArtifacts(project.id)]);
-        return { contents: contents.map(item => ({ ...item, projectId: project.id })), artifacts: artifactList.map(item => ({ ...item, projectId: project.id })), error: "" };
+        const [contents, artifactList, aiJobs] = await Promise.all([projectContentApi.list(project.id), getWorkbenchApi().listProjectArtifacts(project.id), getWorkbenchApi().getRongjingAIHistory(project.id).then(value => value.jobs).catch(() => [])]);
+        const aiContents: OwnedContent[] = aiJobs.filter(job => job.status === "completed" && job.results.length).map(job => ({ id: `rongjing-ai:${job.id}`, title: `AI 背景图 · ${job.results.length} 张`, kind: "image", status: "draft", path: job.results[0]!.imagePath, preview: job.results[0]!.previewUrl, tool: "AI 背景", timestamp: job.updatedAt ?? 0, projectId: project.id, external: "rongjing-ai", batch: job.results.map(result => result.previewUrl) }));
+        return { contents: [...contents.map(item => ({ ...item, projectId: project.id })), ...aiContents], artifacts: artifactList.map(item => ({ ...item, projectId: project.id })), error: "" };
       } catch (error) {
         return { contents: [], artifacts: [], error: `${project.name}：${error instanceof Error ? error.message : String(error)}` };
       }
@@ -181,15 +182,16 @@ export function HistoryModule(props: HistoryModuleProps) {
             <p className="history-workspace__meta">{toolName(selected)} · {formatTime(selected.timestamp)}</p>
         <div className="history-workspace__actions">
           {artifact && selected.kind === "image" && <button type="button" className="studio-btn-ghost-sm" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: artifact.id })}>整理草稿</button>}
-          {selected.status !== "confirmed" && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
+          {selected.status !== "confirmed" && !selected.external && <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
           {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
-          {!visual && props.onContinueContentEditing && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
+          {!visual && !selected.external && props.onContinueContentEditing && <button type="button" className="studio-btn-ghost-sm" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
           {canDelete && <button type="button" className="studio-btn-ghost-sm history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}
         </div>
             <h4>生成说明</h4>
             <dl className="history-facts"><div><dt>工具</dt><dd>{toolName(selected)}</dd></div><div><dt>时间</dt><dd>{formatTime(selected.timestamp)}</dd></div><div><dt>状态</dt><dd>{selected.status === "confirmed" ? "已确认成品" : "草稿"}</dd></div>{visual && <div><dt>张数</dt><dd>{visual.imagePaths.length} 张</dd></div>}<div><dt>保存位置</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
           </section>
         </div>
+        {selected.batch && selected.batch.length > 1 && <section className="history-batch"><h4>同批产物</h4><div>{selected.batch.map((url) => <img key={url} src={toFileUrl(url)} alt="" />)}</div></section>}
         {visual && visual.imagePaths.length > 1 && <section className="history-batch"><h4>同批产物</h4><div>{visual.imagePaths.map((path) => <img key={path} src={toFileUrl(path)} alt="" />)}</div></section>}
       </aside>}
     </div>}

@@ -28,7 +28,7 @@ export type RongjingTemplateDetectInput = RongjingBackgroundRef & {templateType:
 export type RongjingTemplatePreviewInput = RongjingTemplateDetectInput & {sourceBackgroundId:string;points:number[][];fit:'stretch'|'contain'|'cover'};
 export type RongjingPreviewInput = {kind:'dewatermark';source:RongjingSource;strength:'low'|'medium'|'high'} | {kind:'page-video';sources:RongjingSource[];templateKeys:string[];direction:'right_to_left'|'left_to_right';realismEnabled:boolean;realismStrength:number;musicMode:'none'|'fixed'|'random';musicIds:string[];musicVolume:number};
 export interface RongjingPreviewJob {previewId:string;projectId:string;kind:'dewatermark'|'page-video';status:'running'|'completed'|'cancelled'|'failed';progress?:{done:number;total:number};previewUrl?:string;sourcePreviewUrl?:string;width?:number;height?:number;error?:string;expiresAt:number}
-export interface RongjingJob { id: string; projectId: string; kind?: RongjingOperationInput['kind']; status: 'running'|'completed'|'cancelled'|'failed'; total: number; completed: number; progress?: {done:number;total:number}; results: {id: string; groupId: string; templateKey: string; artifactId: string; imagePath: string; previewUrl: string; kind?: 'image'|'video'}[]; error?: string }
+export interface RongjingJob { id: string; projectId: string; kind?: RongjingOperationInput['kind']; status: 'running'|'completed'|'cancelled'|'failed'; total: number; completed: number; progress?: {done:number;total:number}; results: {id: string; groupId: string; templateKey: string; artifactId: string; imagePath: string; previewUrl: string; kind?: 'image'|'video'}[]; error?: string; updatedAt?: number }
 export const rongjingCapabilities = { templates: true, createTemplate: true, editTemplate: true, deleteTemplate: true, autoDetect: true, templatePreview: true, imageBatch: true, imageImport: true, resolution: true, templateOutputSize: true, realism: true, folder: false, video: true, pageVideo: true, bgm: true, office: true, collage: true, collageBackground: true, collageTemplates: true, diversify: true, aiBackground: true, dewatermark: true,backup:true,restore:true,cacheStats:true,manualCacheCleanup:true,dewatermarkPreview:true,pageVideoPreview:true };
 
 export class RongjingWorkspace {
@@ -340,7 +340,7 @@ export class RongjingWorkspace {
     const jobs:RongjingJob[]=[];
     for(const name of names.filter(name=>/^[a-f0-9-]{36}\.json$/.test(name)).slice(-200)) {
       const job=await this.readStoredJob(projectId,name.slice(0,-5));
-      this.jobs.set(job.id,{job,controller:new AbortController(),keys:new Set()});jobs.push(structuredClone(job));
+      this.jobs.set(job.id,{job,controller:new AbortController(),keys:new Set()});jobs.push({...structuredClone(job),updatedAt:(await fs.stat(path.join(directory,name))).mtimeMs});
     }
     return {jobs:jobs.reverse()};
   }
