@@ -57,7 +57,7 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
   const togglePicked = (id: string) => setPicked((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const pickedRecords = records.filter((record) => picked.includes(record.id));
   return <section className="archived-conversations settings-service-card"><h4>归档记录</h4><p>查看已归档的工作台会话，需要时恢复并继续。</p><button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>查看归档记录</button>
-    {visible && <WorkbenchModal label="归档记录" onClose={() => setVisible(false)}><div className="conversation-data-records">
+    {visible && <div className="conversation-data-records archived-conversations__inline" aria-label="归档记录列表"><button className="ghost-button archived-conversations__collapse" type="button" onClick={() => setVisible(false)}>收起</button>
     <button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load()}>刷新归档记录</button>
     {loading && <p role="status">正在读取…</p>}
     {error && <p role="alert">{error}</p>}
@@ -67,7 +67,7 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
     {records.map((record) => <article key={record.id}><input type="checkbox" aria-label={`选择 ${sessionTitle(record, "", false)}`} checked={picked.includes(record.id)} onChange={() => togglePicked(record.id)} /><div><strong>{sessionTitle(record, "", false)}</strong><small title={record.cwd ?? undefined}>{record.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? "目录信息不可用"}</small></div><button className="ghost-button" disabled={loading || Boolean(restoring) || !record.cwd} onClick={() => void restore(record)}>{restoring === record.id ? "正在恢复…" : "恢复并打开"}</button></article>)}
     </div>
     {cursor && <button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load(cursor)}>读取更多归档会话</button>}
-    </div></WorkbenchModal>}
+    </div>}
     {confirmDelete && <WorkbenchModal compact label="确认永久删除归档会话" onClose={() => { if (!deleting) setConfirmDelete(false); }}>
       <p>将删除下面 {pickedRecords.length} 条归档会话及其原生子线程。<strong>删除前会先把每条会话的记录文件复制一份到废纸篓</strong>，需要时可手动放回；备份失败的那一条不会被删除。只会删除你勾选的这些记录。</p>
       <ul className="archived-conversations__titles">{pickedRecords.map((record) => <li key={record.id}>{sessionTitle(record, "", false)}</li>)}</ul>

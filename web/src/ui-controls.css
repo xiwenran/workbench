@@ -1141,3 +1141,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 扩展技能（原型）：不显示主区大标题「动画效果」和「效果图库／来源」标题块，顶部只有分类标签 */
 :root .third-party-skills .studio-settings-main__header { display: none; }
 :root .third-party-skills .animation-gallery__header { display: none; }
+/* 会话与数据：归档记录在卡片内展开列表（原型），右上「收起」 */
+:root .archived-conversations__inline { margin-top: 10px; display: grid; gap: 8px; }
+:root .archived-conversations__collapse { justify-self: end; height: 26px !important; font-size: 12px; }
