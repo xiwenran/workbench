@@ -168,6 +168,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   const attention = needsAttention(item);
   const rowRef = useRef<HTMLElement>(null);
   const scrolledRequest = useRef(0);
+  const [replyCopied, setReplyCopied] = useState("");
   const [open, setOpen] = useState(summaryRunning || attention && item.type !== "hookRun" || focused);
   useEffect(() => { if (summaryRunning || attention && item.type !== "hookRun" || focused) setOpen(true); }, [summaryRunning, attention, focused, focusRequest, item.type]);
   useEffect(() => {
@@ -238,9 +239,11 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
       {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} onFileLink={readOnly ? undefined : onFileLink} /> : <p className="conversation__timeline-muted">处理中…</p>}
       {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}
-      {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && onSaveAgent &&
-        (serverTruncated && !fullItem ? <small>读取完整正文后才能保存。</small>
+      {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && <div className="conversation__reply-actions">
+        <button type="button" className="conversation__reply-icon" aria-label="复制回复" title={replyCopied || "复制"} onClick={() => { void navigator.clipboard.writeText(fullItem ? timelineItemText(fullItem) : messageBody).then(() => setReplyCopied("已复制"), () => setReplyCopied("复制失败")); }}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
+        {onSaveAgent && (serverTruncated && !fullItem ? <small>读取完整正文后才能保存。</small>
           : <button className="conversation__artifact" onClick={() => onSaveAgent(fullItem ? { ...entry, item: fullItem } : entry)}>保存这段文字</button>)}
+      </div>}
     </> : <>
       <button className="conversation__timeline-toggle" type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
         <span className="conversation__timeline-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
@@ -288,7 +291,7 @@ function ActivityGroup({ entries, focusedEntryKey, focusRequest, children }: { e
   const focused = entries.some((entry) => entry.key === focusedEntryKey);
   useLayoutEffect(() => { if (ref.current && focused) ref.current.open = true; }, [focused, focusRequest]);
   return <details ref={ref} className="conversation__activities">
-    <summary>{running ? "工具活动进行中" : "工具活动"} · {entries.length} 项{attention ? " · 需要留意" : ""}</summary>
+    <summary>{running ? "公开过程 · 进行中" : "公开过程 · 已完成"} {entries.length} 步{attention ? " · 需要留意" : ""}</summary>
     {attention && <p className="conversation__event-failure">{entries.filter((entry) => needsAttention(entry.item)).map((entry) => `${title(entry.item)}：${failureReason(entry.item) || status(entry.item)}`).join("；")}</p>}
     {children}
   </details>;

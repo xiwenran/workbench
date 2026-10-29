@@ -1072,3 +1072,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module--single .zf-page-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--l1); }
 :root .zhifa-module--single .zf-page-actions { display: flex; gap: 8px; }
 :root .zhifa-module--single .zf-page-actions button { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l1); font-size: 12px; }
+/* AI 对话：助手回复下方图标行（复制、保存这段文字），浅色小图标 */
+:root .conversation__reply-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+:root .conversation__reply-icon { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--l3); cursor: pointer; }
+:root .conversation__reply-icon:hover { background: rgba(255,255,255,.8); color: var(--l1); box-shadow: var(--sh1); }
+:root .conversation__reply-actions .conversation__artifact { height: 26px; padding: 0 10px; font-size: 12px; }
