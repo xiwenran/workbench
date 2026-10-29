@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import catalogData from "../data/animation-effects-catalog.json";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 
@@ -68,55 +68,20 @@ export function AnimationEffectsGallery({ onChoose }: { onChoose: (effect: Effec
   const [query, setQuery] = useState("");
   const [pack, setPack] = useState("all");
   const [detail, setDetail] = useState<Effect | null>(null);
-  const galleryRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [cardWidth, setCardWidth] = useState(230);
-  useLayoutEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    const measure = () => {
-      const width = node.clientWidth;
-      const rows = galleryRef.current?.closest(".third-party-skills")?.querySelector(".conversation__empty") && window.innerHeight >= 850 ? 3 : 2;
-      const preferred = Math.max(1, Math.min(7, Math.floor((width + 10) / 190)));
-      const rowHeight = (node.clientHeight - 18) / rows;
-      const maxWidthForTwoRows = Math.max(96, (rowHeight - 52) * 539 / 208);
-      const neededForHeight = Math.ceil((width + 6) / (maxWidthForTwoRows + 10));
-      const columns = Math.min(7, Math.max(preferred, neededForHeight));
-      const next = Math.max(96, Math.floor((width - 4 - (columns - 1) * 10) / columns));
-      setCardWidth((current) => current === next ? current : next);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   useEffect(() => { let active = true; void loadEffects().then(() => { if (active) setReady(true); }).catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); }); return () => { active = false; }; }, []);
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollLeft = 0; }, [pack, query]);
-  useEffect(() => {
-    const node = scrollRef.current;
-    const gallery = galleryRef.current;
-    if (!node || !gallery) return;
-    const wheel = (event: globalThis.WheelEvent) => {
-      if (node.scrollWidth <= node.clientWidth) return;
-      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
-      if (!delta) return;
-      node.scrollLeft += delta;
-      event.preventDefault();
-    };
-    gallery.addEventListener("wheel", wheel, { passive: false });
-    return () => gallery.removeEventListener("wheel", wheel);
-  }, []);
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [pack, query]);
   const filtered = useMemo(() => catalog.elements.filter((effect) => {
     if (pack !== "all" && effect.pack !== pack) return false;
     const term = query.trim().toLocaleLowerCase();
     return !term || [effect.id, effect.name["zh-Hans"], effect.name.en, effect.meaning["zh-Hans"], ...effect.tags].some((value) => value?.toLocaleLowerCase().includes(term));
   }), [pack, query]);
-  return <section ref={galleryRef} className="animation-gallery" aria-label="动画效果图库">
+  return <section className="animation-gallery" aria-label="动画效果图库">
     <header className="animation-gallery__header"><div><h2>效果图库</h2><p>来源：Motion Prompt · Shohei Ohtaki · MIT</p></div><span>{filtered.length} / {catalog.count}</span></header>
     <div className="animation-gallery__tools"><div className="animation-gallery__packs" role="group" aria-label="效果分类"><button className={pack === "all" ? "is-active" : ""} onClick={() => setPack("all")}>全部</button>{catalog.packs.map((item) => <button key={item.pack} className={pack === item.pack ? "is-active" : ""} onClick={() => setPack(item.pack)}>{item.title["zh-Hans"]}</button>)}</div><input type="search" aria-label="搜索动画效果" placeholder="搜索名称或编号" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
     {error && <p role="alert">{error}。请重新打开页面。</p>}
-    <div ref={scrollRef} className="animation-gallery__scroll" tabIndex={0} aria-label="效果卡片，可用鼠标滚轮或方向键浏览">
-      <div className="animation-gallery__cards" style={{ gridAutoColumns: `${cardWidth}px` }}>{filtered.map((effect) => <button type="button" className="animation-gallery__card" key={effect.id} onClick={() => setDetail(effect)}><span className="animation-gallery__canvas"><EffectCanvas effect={effect} ready={ready} /></span><span className="animation-gallery__card-text"><strong>#{effect.id}　{effect.name["zh-Hans"]}</strong><small>{effect.meaning["zh-Hans"]}</small></span></button>)}</div>
+    <div ref={scrollRef} className="animation-gallery__scroll" tabIndex={0} aria-label="效果卡片">
+      <div className="animation-gallery__cards">{filtered.map((effect) => <button type="button" className="animation-gallery__card" key={effect.id} onClick={() => setDetail(effect)}><span className="animation-gallery__canvas"><EffectCanvas effect={effect} ready={ready} /></span><span className="animation-gallery__card-text"><strong>#{effect.id}　{effect.name["zh-Hans"]}</strong><small>{effect.meaning["zh-Hans"]}</small></span></button>)}</div>
       {!filtered.length && <p className="animation-gallery__empty">没有匹配的效果，试试其他名称或编号。</p>}
     </div>
     {detail && <WorkbenchModal label={`#${detail.id} ${detail.name["zh-Hans"]}`} onClose={() => setDetail(null)}><div className="animation-gallery__detail"><div className="animation-gallery__detail-canvas"><EffectCanvas effect={detail} ready={ready} /></div><p>{detail.summary["zh-Hans"]}</p><p><strong>适用场景：</strong>{detail.use["zh-Hans"]}</p><details><summary>查看实现规格</summary><ul>{detail.spec["zh-Hans"].map((line, index) => <li key={index}>{line}</li>)}</ul></details><button type="button" className="primary-button" onClick={() => { onChoose(detail); setDetail(null); }}>选用 #{detail.id}</button></div></WorkbenchModal>}
