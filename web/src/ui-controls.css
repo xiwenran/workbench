@@ -1157,7 +1157,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* 商品管理·商品模板：按原型单行名称、缩略图 40×54，条目铺满整栏 */
 :root .xhs-product__templates .xhs-product__template { width: 100%; min-height: 0; padding: 10px 12px; }
-:root .xhs-product__template img { width: 40px; height: 54px; }
+:root .xhs-product__template img { width: 40px; height: 54px; object-fit: cover; border-radius: 6px; }
 :root .xhs-product__template > span:not(.xhs-product__check) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; text-align: left; }
 :root .xhs-product__template > span:not(.xhs-product__check) small { display: none; }
 
