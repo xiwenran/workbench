@@ -1,5 +1,4 @@
 import { createPortal } from "react-dom";
-import { AuxWorkerConnectionPanel } from "../AuxWorkerConnectionPanel.js";
 import { CredentialMigrationNotice } from '../CredentialMigrationNotice.js';
 import type { Dispatch, SetStateAction, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -48,7 +47,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
 ];
 
 /** 按原型合并后的分区：被并入的旧分区在所属分区里依次显示，外部跳转到旧分区时落到所属分区 */
-const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["rongjing", "zhifa", "presets"] };
+const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { project: ["project", "workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa", "rongjing", "presets"] };
 const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "project", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -228,10 +227,10 @@ section === "project" ? (
           ) : section === "connections" ? (
             <div className="settings-page-stack">
               <div className="settings-guide-entry"><button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button></div>
-              <GitHubRepositoryPanel /><LarkConnectionPanel /><AuxWorkerConnectionPanel />
+              <GitHubRepositoryPanel /><LarkConnectionPanel />
               {guideOpen && createPortal(<aside className="settings-guide" role="dialog" aria-label="外部连接设置指南" aria-modal="false">
                 <h5>外部连接设置指南<button type="button" className="settings-guide__close" aria-label="关闭设置指南" onClick={() => setGuideOpen(false)}>✕</button></h5>
-                <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li><li>辅助执行器：连接本人已准备的受控入口，核对后再启用。</li></ol>
+                <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li></ol>
                 <p>不点右上角的叉，这个窗口会一直在最前面。</p>
               </aside>, document.body)}
             </div>
