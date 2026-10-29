@@ -1,0 +1,7 @@
+Motion Prompt (c) 2026 Shohei Ohtaki — MIT License.
+https://showheyohtaki.github.io/motion-prompt/
+
+Selected mask-reveal, path-draw, circular-reveal and whip-pan principles and timings
+are adapted from the project's bundled Motion Prompt library. The compositions,
+manifest interface and local rendering orchestration are specific to this tool.
+The original bundled license remains at vendor/animation-effects/LICENSE.

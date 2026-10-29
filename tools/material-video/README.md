@@ -1,0 +1,74 @@
+# 素材解说视频制作入口
+
+将口播、实际字幕、截图、录屏和图片生成同一视觉体系的视频。内容、分镜数量、镜头顺序和时长均来自清单；工具没有读取历史会话或旧样片临时目录的代码。制作流程见 [IP 素材解说视频 Skill](../../skills/ip-material-video/SKILL.md)。
+
+## 命令
+
+在任意工作目录均可使用工具的完整路径：
+
+```bash
+node /项目根/tools/material-video/cli.mjs doctor
+node /项目根/tools/material-video/cli.mjs validate /当前视频/project.json
+node /项目根/tools/material-video/cli.mjs render /当前视频/project.json --out /当前视频/检查帧 --stills-only
+node /项目根/tools/material-video/cli.mjs render /当前视频/project.json --out /当前视频/正式输出
+node /项目根/tools/material-video/cli.mjs serve /当前视频/正式输出
+```
+
+`--out` 必须是新目录，避免覆盖。工具需要 Node、Chrome、FFmpeg 与 FFprobe；`doctor` 检测后报告缺项，不修改系统。Chrome 不在常见位置时用 `MATERIAL_VIDEO_CHROME` 指定。当前输出 1920×1080、30fps，非整帧时长按编码帧粒度处理。
+
+`render` 会复制授权素材、截取并编码原音轨为 AAC，生成音量响应数据，启动独立浏览器配置目录进行本地渲染，再导出 MP4。视频与预览使用同一份截取音轨。它不重新合成声音，也不读取日常浏览器登录资料。浏览器配置目录路径记录在回执中，流程不自动删除历史或共享文件。
+
+## 清单
+
+```json
+{
+  "version": 1,
+  "title": "新的内容主题",
+  "duration": 12,
+  "audio": {"path": "audio/voice.mp3", "start": 0},
+  "assets": {
+    "page": {"kind": "image", "path": "assets/page.png", "source": "授权网页截图"}
+  },
+  "subtitles": [
+    {"start": 0, "end": 2.3, "text": "这里填与音轨对应的实际口播"}
+  ],
+  "scenes": [
+    {"id": "opening", "start": 0, "end": 4, "layout": "hero", "title": "新的主题\n开始行动。", "subtitle": "用自己的内容验证"},
+    {"id": "whole", "start": 4, "end": 8, "layout": "media", "title": "先看整体", "asset": "page", "transition": {"type": "whip", "duration": 0.8}},
+    {"id": "detail", "start": 8, "end": 12, "layout": "focus", "title": "再看重点", "asset": "page", "focus": {"x": 0.1, "y": 0.1, "w": 0.4, "h": 0.3}, "transition": {"type": "match", "duration": 0.6}}
+  ]
+}
+```
+
+示例中的配音、图片和字幕需换成当前任务真实输入。路径相对于清单文件；`audio.start` 是原音轨截取起点，其他时间从当前视频的零秒开始。所有镜头连续覆盖 `duration`。素材键为字母开头的简单标识；图片支持 PNG/JPEG/WebP/SVG，录屏支持 MP4/WebM。SVG 应使用自包含的本地内容，页面有阻止外部资源的策略。
+
+`layout`：
+
+| 类型 | 内容 |
+| --- | --- |
+| `hero` | 动态蓝紫声场，1—3 行大标题；`theme` 默认深色 |
+| `wave` | 标题和原配音响应线；可设 `theme: "dark"` |
+| `media` | `asset` 指定截图、图片或静音录屏 |
+| `focus` | 同素材聚焦；`focus` 为源图归一化的 x/y/w/h |
+| `compare` | `assets` 指定两个素材键；用实际内容作对照 |
+| `quote` | 结论或数据标题与 `body` 说明 |
+
+各类型可用 `subtitle`；`media/focus/compare/quote` 可用 `body`。标题长度有限，过长时拆镜头。录屏素材可设置 `start`，从录屏对应位置起播，时间不足会明确失败，不循环补齐。
+
+转场在下一镜头的 `transition` 指定，并以该镜头起点为中心，前后各占一半时间。类型为 `cut/whip/zoom/iris/wipe/match/dissolve`，首幕无需转场。`iris` 可用 `origin: [0.5, 0.58]` 指定圆心。`match` 只接受共同素材的 `media/focus` 衔接。`zoom` 为本工具自制推进适配，不冒称字母孔洞示例的逐项复刻。
+
+相邻非硬切转场不能重复相同动作；`validate` 会拒绝三连甩及相邻双甩。转场窗口不得长于前后镜头。`match` 当前用于同一图片；视频可使用其他转场，各镜头独立定位，不能把重置到开头的录像当连续匹配。字幕采用实际音轨计时，越界、重叠或过长时拒绝；文字无法放入布局时，渲染会要求拆分。
+
+## 输出与独立复用
+
+正式目录包含 `video.mp4`、`preview.html`、`runtime.js`、`data.js`、`audio.m4a`、素材副本、`captions.srt`、代表帧和 `receipt.json`。使用 `serve` 打开完整预览；单独移走 MP4 不影响其播放。预览包依赖的素材均在输出目录，播放不依赖源清单目录。
+
+`project.json` 保留输入清单的原始路径语义，重新制作时需提供原清单及输入素材；它不是自动改写路径的项目导入包。技术回执记录输入摘要、引擎摘要、实际媒体信息、转场列表和预览播放检查，不等同于用户审美验收。
+
+## 检查
+
+```bash
+node --test tools/material-video/manifest.test.mjs
+```
+
+同一套工具应至少用不同文案、分镜与实际时长各生成一次，检查实际编码视频与镜头重点；再从干净工作目录、仅凭工具与输入重新运行。该验证证明技术入口不依赖旧聊天，不能冒充新的 AI 会话已理解任务或每个主题都已获用户认可。

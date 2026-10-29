@@ -176,6 +176,8 @@
 
 ### [video-production-20261023] 本地视频制作与 Echo 会话复用 🚧
 
+- 素材解说复用入口（2026-10-30）：新增 `skills/ip-material-video/` 与 `tools/material-video/`，由数据清单驱动六类构图、七种转场、字幕与原音轨片段，不依赖旧会话或临时样片脚本。已验证 19.8 秒七镜头及干净目录中 16.572 秒五镜头的新内容导出，另有图片/视频/对照/聚焦检查片；相邻同类转场拒绝、时序与素材校验已通过。当前为本机独立制作入口，跨系统、全新 AI 会话实际触发及用户对新示例的视觉判断未完成；全局 Skill 发现入口待精确路径授权，桌面应用未接入。证据 `.tmp/material-video-verification/`。
+
 - 手绘制作 Skill（2026-10-29）：用户认可 v18 的手绘主导方向后，新增项目内 `skills/ip-handdraw-video/` 入口与制作细则，并从共用制作包 README 接入。固化逐笔绘制／上色、笔顺批注、真实素材嵌入、前十秒分镜和动态检查要求。验证：Skill 格式、引用文件与章节、diff 检查通过；基准视频为本轮用户认可的 v18，尚未用新 Skill 制作新题材样片。当前仅制作说明；全局 Skill 注册、混合编排的通用渲染适配及工作台实际接入仍后置。未改应用代码或安装版。
 
 - 停用归档与局部清理（2026-10-27）：经本人明确确认，Obsidian 已新建本日项目记录及「工作台-草地牛与噜噜视频尝试及停用记录」，并收入 36.2 MiB 的角色工程／素材／证据 ZIP 与两张图片；两份正文和三个附件摘要均与源一致，ZIP 逐文件校验通过。`python-wheels` 旧缓存约 33 MiB 已通过 `/usr/bin/trash` 移到废纸篓；`packaged-runtime`、`final-runtime` 因包含 Python 标准库 `secrets.py` 被清理保护规则阻断，原目录保留，未绕过。现行 IP 素材、角色原工程、样片与回执保留，PersonalWiki 未代推送。回执 `.tmp/obsidian-capture/video-archive-20261027/task-receipt.json`。
