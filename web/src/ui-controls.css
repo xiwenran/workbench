@@ -1414,3 +1414,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* AI 对话空状态（对照 Claude 新会话页）：不放 logo 与大标题，只放一行静态提示；顶部「新会话」为淡灰小字 */
 :root .conversation__header--new .conversation__header-title > strong { font-size: 13px; font-weight: 400; color: var(--l3); }
+
+/* 会话列表（中栏）滚动条：细一档，滑块更淡 */
+:root .conversation__nav::-webkit-scrollbar { width: 4px; height: 4px; }
+:root .conversation__nav::-webkit-scrollbar-thumb { background: rgba(96,106,180,.2); border-radius: 2px; }
