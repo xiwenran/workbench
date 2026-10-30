@@ -1421,3 +1421,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .conversation__project-icon { display: grid; place-items: center; width: 20px; height: 20px; color: var(--l2); }
 :root .conversation__project-icon svg { width: 18px; height: 18px; }
 :root .conversation__project-card .muted { margin: 0; padding: 12px 14px; color: var(--l3); font-size: 13px; }
+/* 项目选择卡所在的空状态：容器占满宽度；项目名不吃 .conversation__empty span 的 28px 强调色 */
+:root .conversation__empty:has(> .conversation__project-card) { width: 100%; max-width: none; }
+:root .conversation__project-card button > span:not(.conversation__project-icon) { min-width: 0; overflow: hidden; color: inherit; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
