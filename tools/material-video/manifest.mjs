@@ -20,6 +20,7 @@ export function validatePlan(input){
    const names=s.layout==='compare'?s.assets:[s.asset];
    if(!Array.isArray(names)||names.length!==(s.layout==='compare'?2:1)||names.some(n=>!p.assets[n]))fail(`镜头 ${s.id} 素材缺失`);
   }
+  if(s.asset!==undefined&&!p.assets[s.asset])fail(`镜头 ${s.id} 素材缺失`);
   if(s.layout==='focus'){
    const r=s.focus;if(!r||!['x','y','w','h'].every(k=>finite(r[k]))||r.x<0||r.y<0||r.w<=0||r.h<=0||r.x+r.w>1.001||r.y+r.h>1.001)fail(`镜头 ${s.id} 聚焦区域应在 0—1 范围`);
   }

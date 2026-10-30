@@ -11,3 +11,4 @@ test('拒绝完整片结束时字幕被截断',()=>{const p=plan();p.duration=11
 test('拒绝无效遮罩圆心',()=>{const p=plan();p.scenes[2].transition.origin=[1.2,0];assert.throws(()=>validatePlan(p),/origin/)});
 test('视频匹配的时间连续性未实现时明确拒绝',()=>{const p=plan();p.assets.page.kind='video';p.scenes[1]={...p.scenes[1],layout:'media',asset:'page'};p.scenes[2].transition={type:'match',duration:.6};assert.throws(()=>validatePlan(p),/共同图片/)});
 test('硬切不作为重复同类动效的绕过方式',()=>{const p=plan();p.duration=14;p.scenes[2].transition={type:'cut',duration:0};p.scenes.push({id:'d',start:12,end:14,layout:'wave',title:'继续',transition:{type:'whip',duration:.5}});assert.throws(()=>validatePlan(p),/连续.*whip/)});
+test('带右侧图片的文字与配音镜头仍检查素材引用',()=>{for(const layout of['quote','wave']){const p=plan();p.scenes[1]={...p.scenes[1],layout,asset:'page'};assert.equal(validatePlan(p).scenes[1].asset,'page');p.scenes[1].asset='missing';assert.throws(()=>validatePlan(p),/素材缺失/)}});
