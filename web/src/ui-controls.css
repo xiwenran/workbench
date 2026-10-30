@@ -1398,3 +1398,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 页面整体不跟随内部滚动上移，顶部标签始终完整可见 */
 :root .rj-workspace { overflow: clip; }
 :root .main-stage__content:has(> .rj-workspace) { overflow: clip; }
+
+/* 标题层级（在原型基础上下调一档）：主区页头 15px、中栏标题 14px，均为半粗；弹窗与空状态标题不在此列 */
+:root :is(.conversation__header-title > strong, .video-toolbar .video-toolbar-title strong, .studio-settings-main__header :is(h2, h3),
+  .history-header h2, .zhifa-module--single .zf-page-head h2, .research-header h2, .xhs-product__header h2) { font-size: 15px; font-weight: 600; }
+:root :is(.video-sidebar header strong, .research-nav h2, .xhs-product__sidebar > h2, .mobile-douyin__section-heading h2,
+  .xhs-product__templates .xhs-product__template-heading h3) { font-size: 14px; font-weight: 600; }
