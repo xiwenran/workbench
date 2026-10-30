@@ -33,6 +33,7 @@ export function assertPublishingPageState(task: PublishingTask, state: Publishin
 export async function configurePublishingDeclarations(page: PublishingPage, task: PublishingTask) {
   const expected=[...(task.review?.aiGenerated?['笔记含AI合成内容']:[]),...(task.review?.commercial?['内容包含营销广告']:[])];
   if(expected.length>1)throw new Error('当前平台声明控件仅核实单项选择，AI 与商业同时为是时停止自动发布，请先人工核对');
+  await page.click(`document.querySelector('input[placeholder*="标题"]')`);
   await page.wait(publishingPageStateReady,3000);
   const state=await page.evaluate<PublishingPageState>(publishingPageState);
   if(JSON.stringify(state.declarations)===JSON.stringify(expected))return;
@@ -40,5 +41,5 @@ export async function configurePublishingDeclarations(page: PublishingPage, task
   await page.click(`document.querySelector('.publish-page-content-setting-content .d-select-content')`);
   const option=`Array.from(document.querySelectorAll('.d-options-wrapper .d-option-content')).find(e=>e.textContent.trim()===${JSON.stringify(expected[0])}&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0)`;
   await page.wait(`Boolean(${option})`);await page.click(option);
-  await page.wait(`JSON.stringify((${publishingPageState}).declarations)===${JSON.stringify(JSON.stringify(expected))}`);
+  await page.wait(`document.querySelector('.publish-page-content-setting-content .d-select-content')?.innerText.trim()===${JSON.stringify(expected[0])}`);
 }

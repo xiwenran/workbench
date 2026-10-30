@@ -166,7 +166,9 @@ export const creatorAccount = `(() => {
 export class XiaohongshuPublishingAdapter implements PublishingAdapter {
   private cdp?: PublishingCdp;
   private profileId?: string;
-  constructor(private browser: BitBrowserClient) {}
+  constructor(private browser: BitBrowserClient, private existingPreparationTarget?: string) {
+    if(existingPreparationTarget&&!/^[A-Fa-f0-9]{32}$/.test(existingPreparationTarget))throw new Error('原准备页编号无效');
+  }
   private async connect(profileId: string) {
     if (this.cdp && this.profileId === profileId) return this.cdp;
     this.close();
@@ -212,6 +214,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     if (!form.creator) throw new PublishingSafetyStop('page-changed');
     if (form.accountId !== task.accountId) throw new PublishingSafetyStop('identity');
     if(JSON.stringify(form.topics.map(t=>t.name))!==JSON.stringify(publishingTopicNames(task.content)))throw new Error('话题未完整绑定或与任务不一致，保留页面并停止');
+    await page.click(titleInput); // 身份核对后聚焦，平台标题计数仅在标题聚焦时显示。
     await page.wait(publishingPageStateReady,3000);
     const pageSettings=await page.evaluate<PublishingPageState>(publishingPageState);assertPublishingPageState(task,pageSettings);
     return { accountId: form.accountId, title: form.title, content: form.content, topics:form.topics, pageSettings, imageCount: form.imageCount, targetId: page.targetId, imageKeys: form.imageKeys,imageIdentities:form.imageIdentities };
@@ -238,25 +241,40 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     await chmod(snapshotDirectory,0o500);
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
-    const page = await cdp.page(); // 新开独立页面，不挪用用户正在编辑的标签页。
-    await page.navigate('https://creator.xiaohongshu.com/publish/publish?source=official');
+    const page = await cdp.page(this.existingPreparationTarget); // 默认独立新页；恢复时只连接明确指定的原准备页。
+    if(!this.existingPreparationTarget)await page.navigate('https://creator.xiaohongshu.com/publish/publish?source=official&target=image');
     if (await page.wait<string>(creatorAccount) !== task.accountId) throw new PublishingSafetyStop('identity');
-    const tab = publishingImageTab;
-    await page.wait(`Boolean(${tab})`);
-    await page.click(tab);
-    await page.wait(`Boolean(${publishingImageInput})`);
-    const existing = await page.evaluate<number>(imageCount);
-    if (existing) throw new Error('发布页已有图片，保留页面并停止');
-    // 参考维护较新的上游，逐张提交并等预览出现，避免并行上传改变图片顺序。
-    for (let index = 0; index < task.images.length; index++) {
+    let existingText:{title:string;content:string}|undefined;
+    if(this.existingPreparationTarget){
+      if(!imageHashes)throw new Error('恢复原页需要完整图片摘要');
+      await page.assertSafe();
+      const existing=await page.evaluate<{creator:boolean;accountId:string;title:string;content:string;imageKeys:string[]}>(`(async()=>({resume:true,
+        creator:location.origin==='https://creator.xiaohongshu.com'&&location.pathname==='/publish/publish',accountId:(${creatorAccount}),
+        title:(${titleInput})?.value||'',content:(${publishingContentText}),
+        imageKeys:(await (${publishingImageEvidence})(Array.from(document.querySelectorAll('.img-preview-area .pr,.image-item')).map(e=>e.querySelector('img')?.currentSrc||e.querySelector('img')?.src||''))).map(i=>i.sha256)
+      }))()`);
+      if(!existing.creator||existing.accountId!==task.accountId)throw new PublishingSafetyStop('identity');
+      if(existing.title.trim()&&existing.title!==task.title||existing.content.trim()&&!publishingContentsEqual(task.content,existing.content))throw new Error('原准备页已有不匹配文字，保留原页并停止');
+      if(JSON.stringify(existing.imageKeys)!==JSON.stringify(imageHashes))throw new Error('原准备页图片与原任务不一致，停止恢复');
+      existingText=existing;
+    }else{
+      const tab = publishingImageTab;
+      await page.wait(`Boolean(${tab})`);
+      await page.click(tab);
       await page.wait(`Boolean(${publishingImageInput})`);
-      await page.files(publishingImageInput, [uploadFiles[index]!]);
-      await page.wait(`(${imageCount}) === ${index + 1}`, 120_000);
+      const existing = await page.evaluate<number>(imageCount);
+      if (existing) throw new Error('发布页已有图片，保留页面并停止');
+      // 逐张提交并等预览出现，避免并行上传改变图片顺序。
+      for (let index = 0; index < task.images.length; index++) {
+        await page.wait(`Boolean(${publishingImageInput})`);
+        await page.files(publishingImageInput, [uploadFiles[index]!]);
+        await page.wait(`(${imageCount}) === ${index + 1}`, 120_000);
+      }
     }
     await page.wait(`Boolean(${titleInput}) && Boolean(${contentInput})`);
-    for (let i=0;i<2 && await page.evaluate(`Boolean(${publishingImageGuideButton})`);i++) await page.click(publishingImageGuideButton);
-    await page.type(titleInput, task.title);
-    await page.type(contentInput, task.content);
+    for (let i=0;i<2 && await page.evaluate(`Boolean(${publishingImageGuideButton})`);i++) {await page.click(publishingImageGuideButton);await page.wait(`!Boolean(${publishingImageGuideButton})`,5000);}
+    if(!existingText?.title.trim())await page.type(titleInput, task.title);
+    if(!existingText?.content.trim())await page.type(contentInput, task.content);
     for(const name of publishingTopicNames(task.content))await bindPublishingTopic(page,name);
     await configurePublishingDeclarations(page,task);
     await page.click(titleInput); // 正常切换焦点，收起正文话题联想等输入区外浮层。

@@ -31,8 +31,8 @@ test('只为已确认的单项性质选择平台声明，已有不同声明和�
  let state=fixture().read(),clicks=0;
  const ai={review:{aiGenerated:true,commercial:false}} as PublishingTask;
  const page={evaluate:async()=>state,click:async(expression:string)=>{clicks++;if(expression.includes('.d-option-content'))state={...state,declarations:['笔记含AI合成内容']};},wait:async()=>true};
- await configurePublishingDeclarations(page as unknown as PublishingPage,ai);assert.equal(clicks,2);assert.deepEqual(state.declarations,['笔记含AI合成内容']);
- await configurePublishingDeclarations(page as unknown as PublishingPage,ai);assert.equal(clicks,2);
- await assert.rejects(configurePublishingDeclarations(page as unknown as PublishingPage,task),/已有其他/);assert.equal(clicks,2);
- await assert.rejects(configurePublishingDeclarations(page as unknown as PublishingPage,{review:{aiGenerated:true,commercial:true}} as PublishingTask),/单项选择/);
+ await configurePublishingDeclarations(page as unknown as PublishingPage,ai);assert.equal(clicks,3);assert.deepEqual(state.declarations,['笔记含AI合成内容']);
+ await configurePublishingDeclarations(page as unknown as PublishingPage,ai);assert.equal(clicks,4);
+ await assert.rejects(configurePublishingDeclarations(page as unknown as PublishingPage,task),/已有其他/);assert.equal(clicks,5);
+ await assert.rejects(configurePublishingDeclarations(page as unknown as PublishingPage,{review:{aiGenerated:true,commercial:true}} as PublishingTask),/单项选择/);assert.equal(clicks,5);
 });

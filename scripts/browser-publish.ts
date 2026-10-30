@@ -19,6 +19,9 @@ node --import tsx scripts/browser-publish.ts <命令> [参数]
   account --profile 环境编号    打开指定环境，只读核对登录账号
   prepare --task 文件 --state 目录
                                 上传并填写到独立发布页，保留页面供预览，不发布
+  retry-preparation --id 任务编号 --confirm 原摘要 --state 目录
+                                仅恢复未提交的原准备任务，须先核对并解除账号暂停
+                                已上传的原页可传 --target 原页编号，文字须为空或完整匹配原任务，零重复上传
   show --id 任务编号 --state 目录
                                 读取本地记录，不连接浏览器
   submit --id 任务编号 --confirm 确认摘要 --state 目录
@@ -50,14 +53,14 @@ async function main() {
     address: { type: 'string' }, profile: { type: 'string' }, task: { type: 'string' },
     state: { type: 'string' }, id: { type: 'string' }, confirm: { type: 'string' }, help: { type: 'boolean' },
     account: { type: 'string' }, platform: { type: 'string' }, reason: { type: 'string' },
-    note:{type:'string'},reviewed:{type:'boolean'},
+    note:{type:'string'},reviewed:{type:'boolean'},target:{type:'string'},
   } });
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   if (positionals.length !== 1) throw new Error('一次只能执行一个命令');
   const command = positionals[0]!;
   const commands: Record<string, string[]> = {
     capabilities: [], validate: ['task'], health: ['address'], profiles: ['address'], account: ['address', 'profile'],
-    prepare: ['address', 'task', 'state'], show: ['id', 'state'], submit: ['address', 'id', 'confirm', 'state'], verify: ['address', 'id', 'state'],
+    prepare: ['address', 'task', 'state'], 'retry-preparation': ['address', 'id', 'confirm', 'state','target'], show: ['id', 'state'], submit: ['address', 'id', 'confirm', 'state'], verify: ['address', 'id', 'state'],
     'manual-publication':['address','id','note','confirm','reviewed','state'],acceptance:['id','state'],'cleanup-plan':['id','state'],cleanup:['id','state','confirm'],
     'account-status': ['account', 'platform'], 'recover-account': ['account', 'platform'], 'acknowledge-stop': ['account', 'platform', 'confirm', 'reason'],
   };
@@ -77,7 +80,7 @@ async function main() {
     return await ledger.acknowledge(platform, account, required('confirm'), required('reason'));
   }
   const browser = new BitBrowserClient({ address: values.address, apiKey: process.env.BITBROWSER_API_KEY });
-  let adapter: XiaohongshuPublishingAdapter | YixiaoerPublishingAdapter = new XiaohongshuPublishingAdapter(browser);
+  let adapter: XiaohongshuPublishingAdapter | YixiaoerPublishingAdapter = new XiaohongshuPublishingAdapter(browser,values.target);
   try {
     if (command === 'health') return await browser.health();
     if (command === 'profiles') return await browser.profiles();
@@ -85,11 +88,13 @@ async function main() {
     const stateDir = path.resolve(required('state'));
     const input = command === 'prepare' ? JSON.parse(await readFile(path.resolve(required('task')), 'utf8')) : (await new BrowserPublishingService(stateDir, adapter).read(required('id'))).task;
     if (input.channel === 'yixiaoer') {
+      if(values.target)throw new Error('原准备页恢复仅适用于比特渠道');
       if (values.address) throw new Error('蚁小二任务不使用比特连接地址');
       adapter.close(); adapter = new YixiaoerPublishingAdapter({ credentials: async () => ({ apiKey: process.env.YIXIAOER_API_KEY || null, teamId: process.env.YIXIAOER_TEAM_ID || '', clientId: process.env.YIXIAOER_CLIENT_ID || '' }) });
     }
     const service = new BrowserPublishingService(stateDir, adapter);
     if (command === 'prepare') return await service.prepare(input);
+    if (command === 'retry-preparation') return await service.retryPreparation(required('id'),required('confirm'));
     if (command === 'show') return await service.read(required('id'));
     if(command==='acceptance')return publishingAcceptance(await service.read(required('id')));
     if(command==='cleanup-plan')return await service.previewSnapshotCleanup(required('id'));

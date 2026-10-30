@@ -341,9 +341,9 @@ test('小红书适配器完整填写路径使用新页面，填写阶段零次�
   const page = {
     targetId: 'new-owned-tab',
     assertSafe: async () => {},
-    navigate: async (url: string) => { events.push(new URL(url).pathname); },
+    navigate: async (url: string) => { const u=new URL(url);events.push(u.pathname);if(u.pathname==='/publish/publish')assert.equal(u.searchParams.get('target'),'image'); },
     closeOwnTab: async () => { events.push('close-account-probe'); },
-    wait: async (expression: string) => expression.includes('const ids=new Set') ? accountId : expression.includes('__INITIAL_STATE__') ? { id: accountId, name: '测试账号' } : true,
+    wait: async (expression: string) => expression.includes('return {id,name:') ? { id: accountId, name: '测试账号' } : expression.includes('const ids=new Set') ? accountId : true,
     click: async (expression: string) => { events.push(expression.includes('上传图文') ? 'image-tab' : expression.includes('发布') ? 'publish' : 'focus-title'); },
     files: async (_expression:string,files:string[]) => {assert.notEqual(files[0],f.task.images[0]);const actual=await readFile(files[0]!);assert.deepEqual(actual,imageBytes);assert.doesNotThrow(()=>assertStaticPublishingImage(actual));events.push('upload'); },
     type: async () => { events.push('input'); },
@@ -371,6 +371,39 @@ test('伪装扩展名的非静态图片在打开浏览器之前拒绝',async()=>
  let opens=0;const browser=new BitBrowserClient();browser.open=async()=>{opens++;throw Error('不应打开');};
  const adapter=new XiaohongshuPublishingAdapter(browser);
  await assert.rejects(adapter.prepare(f.task),/静态|格式|未知/);assert.equal(opens,0);
+});
+
+test('原页逐图匹配时只补空字段，完整匹配文字保留，错页错图或不同文字均停止',async t=>{
+ const f=await fixture();const {createCanvas}=await import('@napi-rs/canvas');const bytes=createCanvas(1,1).toBuffer('image/png');await writeFile(f.task.images[0]!,bytes);
+ const hash=createHash('sha256').update(bytes).digest('hex'),target='A'.repeat(32);
+ let uploads=0,inputs=0,attached=false;
+ let existing={creator:true,accountId:f.task.accountId,title:'',content:'\n',imageKeys:[hash]};
+ const page={targetId:target,assertSafe:async()=>{},navigate:async(url:string)=>{assert.equal(new URL(url).pathname,'/new/note-manager');},closeOwnTab:async()=>{},
+  wait:async(e:string)=>e.includes('return {id,name:')?{id:f.task.accountId,name:''}:e.includes('const ids=new Set')?f.task.accountId:true,
+  evaluate:async(e:string)=>e===publishingPageState?safePageSettings:e.includes('resume:true')?existing:e.includes('creator:')?{accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[hash],creator:true}:0,
+  click:async()=>{},files:async()=>{uploads++;},type:async()=>{inputs++;},
+ };
+ t.mock.method(PublishingCdp,'connect',async()=>({page:async(id?:string)=>{if(id===target)attached=true;return page;},close:()=>{}}));
+ const browser=new BitBrowserClient();t.mock.method(browser,'open',async()=> 'ws://127.0.0.1:12345/devtools/browser/fixture');
+ const adapter=new XiaohongshuPublishingAdapter(browser,target);
+ await adapter.prepare(f.task,[hash]);assert.equal(attached,true);assert.equal(uploads,0);assert.equal(inputs,2);
+ const original={...existing};
+ existing={...original,title:f.task.title,content:f.task.content};await adapter.prepare(f.task,[hash]);assert.equal(uploads,0);assert.equal(inputs,2);
+ for(const patch of [{creator:false},{accountId:'wrong'},{title:'用户原文'},{content:'用户原文'},{imageKeys:[]},{imageKeys:['1'.repeat(64)]}]){
+  existing={...original,...patch};await assert.rejects(adapter.prepare(f.task,[hash]));assert.equal(uploads,0);assert.equal(inputs,2);
+ }
+ adapter.close();
+});
+
+test('读回预览先核对站点和实际账号，再允许为平台计数聚焦标题',async()=>{
+ const f=await fixture();let clicks=0;
+ let form={creator:false,accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:['0'.repeat(64)],imageIdentities:[]};
+ const page={targetId:'target',assertSafe:async()=>{},evaluate:async(e:string)=>e===publishingPageState?safePageSettings:form,wait:async()=>true,click:async()=>{clicks++;}};
+ const adapter=new XiaohongshuPublishingAdapter({} as any);Object.assign(adapter,{requireAccount:async()=>{},connect:async()=>({page:async()=>page})});
+ const preview={targetId:'target'} as any;
+ await assert.rejects(adapter.inspect(f.task,preview),PublishingSafetyStop);assert.equal(clicks,0);
+ form={...form,creator:true,accountId:'wrong'};await assert.rejects(adapter.inspect(f.task,preview),PublishingSafetyStop);assert.equal(clicks,0);
+ form={...form,accountId:f.task.accountId};await adapter.inspect(f.task,preview);assert.equal(clicks,1);
 });
 test('源图在核心预检后被替换时，即使仍为静态图也在打开账号前拒绝',async()=>{
  const f=await fixture(),{createCanvas}=await import('@napi-rs/canvas');
