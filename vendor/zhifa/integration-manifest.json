@@ -8,7 +8,7 @@
     "import-preparation.js": "d41fba38d32809b0436d3d90ccc1a92bf01d36f80d0b10be9d97bfd6bedf299a",
     "scheduler-allocator.js": "e1c7b505512227de7e18ade004a4b711259b3aed3f3c636829073aecce79854f",
     "schedule-constraints.json": "2cff2f0a73c0d9d84587299551e771ab765bd1b4e174fdd7a0fb473b6e6da22a",
-    "publish-attempts.js": "5b919f20745d8505b9dc379940ab1a5f86c9c70864763d7fde92b189701ac449",
+    "publish-attempts.js": "1a0a2b7666295aa8ada1330da6f4fd764d37638819a56d40f8a697229cda0f52",
     "publish-guard.js": "416f2d317fcb19538a86223b041e1ccddfb838fdee9648fe609e99aaf75ab5aa",
     "async-utils.js": "918af37e17d3f6f29c6fb9bbbf47d24d756391600d5e9da2902e236e13edf8e6",
     "account-mapping.js": "8e0f41aa5bd7e2bfa9e9fac35191eabd6d091d8ac9cb5ce8572620192476cb68",
@@ -135,7 +135,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "c8ac66ac6a5c7230bded9df390b13d82d84a20a60993c9c4914c6ca66a799802",
+  "bundleSha256": "493edc035ffcea4132135f48e2807845d1af2305daaf64d74fd44cf2a5e6c9a1",
   "exclusions": [
     "server",
     "config-store",
@@ -143,5 +143,11 @@
     "playwright",
     "private-settings",
     "account-data"
-  ]
+  ],
+  "sourceOverrides": {
+    "publish-attempts.js": {
+      "sourceCommit": "5c2727d17911fa1b40885ea561426907a6aa8dc5",
+      "sha256": "1a0a2b7666295aa8ada1330da6f4fd764d37638819a56d40f8a697229cda0f52"
+    }
+  }
 }

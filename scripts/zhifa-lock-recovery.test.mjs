@@ -36,3 +36,89 @@ test('工作台冻结知发模块：真实发布许可入口自动恢复旧锁�
   assert.equal(scheduler.publishAttempts.read(scope).attempts[attempt.attemptId].state, 'submitting');
   assert.equal(scheduler.running, false);
 });
+
+function fixtureScheduler() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-disk-full-'));
+  const scheduler = createZhifaRuntime({ root, publishFactsRoot: path.join(root, 'facts'), config }).getScheduler();
+  scheduler.loadCurrentPendingRecord = async () => record;
+  return scheduler;
+}
+function failStateOpen() {
+  const original = fs.openSync;
+  let hits = 0;
+  fs.openSync = (file, ...args) => {
+    if (String(file).endsWith('.state.tmp')) {
+      hits++;
+      throw Object.assign(new Error('fixture state disk full'), { code: 'ENOSPC' });
+    }
+    return original(file, ...args);
+  };
+  return { restore: () => { fs.openSync = original; }, hits: () => hits };
+}
+const diskSnapshot = { status: '待发布', publishTimeMs: 1000, accountId: 'fixture-account', accountName: 'fixture-account', contentHash: 'fixture-content' };
+
+test('工作台真实许可入口：首次事实创建 ENOSPC 后同进程继续，不遗留无事实目录', async () => {
+  const scheduler = fixtureScheduler();
+  const fault = failStateOpen();
+  try { await assert.rejects(scheduler.prepareRecordPermit(record.recordId), error => error.code === 'ENOSPC'); }
+  finally { fault.restore(); }
+  assert.equal(fault.hits(), 1);
+  const scope = scheduler.getPublishScope(record, 'xiaohongshu');
+  assert.equal(fs.existsSync(scheduler.publishAttempts._paths(scope).dir), false);
+  const permit = await scheduler.prepareRecordPermit(record.recordId);
+  assert.ok(permit.permitId);
+  assert.equal(scheduler.publishAttempts.read(scope).frozen, false);
+  const attempt = scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot);
+  assert.ok(attempt.attemptId);
+  assert.throws(() => scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot), error => error.code === 'PERMIT_USED');
+  assert.equal(Object.keys(scheduler.publishAttempts.read(scope).attempts).length, 1);
+  assert.equal(scheduler.running, false);
+});
+
+test('工作台未知提交回执 ENOSPC 后恢复许可仍保留 submitting，阻止重发', async () => {
+  const scheduler = fixtureScheduler();
+  const scope = scheduler.getPublishScope(record, 'xiaohongshu');
+  const permit = await scheduler.prepareRecordPermit(record.recordId);
+  const attempt = scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot);
+  scheduler.publishAttempts.beginSubmission(scope, attempt.attemptId, diskSnapshot);
+  const fault = failStateOpen();
+  try {
+    assert.throws(() => scheduler.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: 'unpersisted-task' }), error => error.code === 'ENOSPC');
+  } finally { fault.restore(); }
+  assert.equal(fault.hits(), 1);
+  assert.equal((await scheduler.prepareRecordPermit(record.recordId)).permitId, permit.permitId);
+  const saved = scheduler.publishAttempts.read(scope);
+  assert.equal(saved.attempts[attempt.attemptId].state, 'submitting');
+  assert.equal(saved.attempts[attempt.attemptId].taskId, null);
+  assert.equal(Object.keys(saved.attempts).length, 1);
+  assert.throws(() => scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot), error => error.code === 'PERMIT_USED');
+  assert.throws(() => scheduler.publishAttempts.issuePermit(scope, { source: 'manual', intentId: 'retry' }), error => error.code === 'OLD_UNRESOLVED');
+  assert.equal(scheduler.running, false);
+});
+
+test('工作台同进程恢复归档再次 ENOSPC，后继仍恢复且只占用一次许可', async () => {
+  const scheduler = fixtureScheduler();
+  const scope = scheduler.getPublishScope(record, 'xiaohongshu');
+  const permit = await scheduler.prepareRecordPermit(record.recordId);
+  const fault = failStateOpen();
+  try { assert.throws(() => scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot), error => error.code === 'ENOSPC'); }
+  finally { fault.restore(); }
+  const rename = fs.renameSync;
+  let hits = 0;
+  fs.renameSync = (from, to) => {
+    if (String(from).endsWith('mutation.lock')) {
+      hits++;
+      throw Object.assign(new Error('fixture recovery disk full'), { code: 'ENOSPC' });
+    }
+    return rename(from, to);
+  };
+  try { await assert.rejects(scheduler.prepareRecordPermit(record.recordId), error => error.code === 'ENOSPC'); }
+  finally { fs.renameSync = rename; }
+  assert.equal(hits, 1);
+  assert.equal((await scheduler.prepareRecordPermit(record.recordId)).permitId, permit.permitId);
+  assert.ok(scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot).attemptId);
+  assert.throws(() => scheduler.publishAttempts.claim(scope, permit.permitId, diskSnapshot), error => error.code === 'PERMIT_USED');
+  assert.equal(Object.keys(scheduler.publishAttempts.read(scope).attempts).length, 1);
+  assert.equal(scheduler.publishAttempts.read(scope).frozen, false);
+  assert.equal(scheduler.running, false);
+});

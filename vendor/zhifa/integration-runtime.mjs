@@ -19717,17 +19717,17 @@ var require_platform_reservations = __commonJS({
 // ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-attempts.js
 var require_publish_attempts = __commonJS({
   "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-attempts.js"(exports2, module2) {
-    var fs = require("fs");
-    var path = require("path");
-    var crypto = require("crypto");
-    var TERMINAL_STATES = /* @__PURE__ */ new Set(["published", "failed_confirmed"]);
-    var VALIDATION_CODES = /* @__PURE__ */ new Set(["INVALID_INTENT", "STALE_INTENT", "PERMIT_MISSING", "PERMIT_SUPERSEDED", "PERMIT_USED", "OLD_UNRESOLVED", "NOT_DUE", "NOT_PENDING", "SNAPSHOT_CHANGED", "ATTEMPT_MISSING", "INVALID_STATE", "BASELINE_MISSING", "VERSION_UNPROVEN"]);
-    var PublishAttemptError = class extends Error {
+    const fs = require("fs");
+    const path = require("path");
+    const crypto = require("crypto");
+    const TERMINAL_STATES = /* @__PURE__ */ new Set(["published", "failed_confirmed"]);
+    const VALIDATION_CODES = /* @__PURE__ */ new Set(["INVALID_INTENT", "STALE_INTENT", "PERMIT_MISSING", "PERMIT_SUPERSEDED", "PERMIT_USED", "OLD_UNRESOLVED", "NOT_DUE", "NOT_PENDING", "SNAPSHOT_CHANGED", "ATTEMPT_MISSING", "INVALID_STATE", "BASELINE_MISSING", "VERSION_UNPROVEN"]);
+    class PublishAttemptError extends Error {
       constructor(code, message) {
         super(message);
         this.code = code;
       }
-    };
+    }
     function reject(code, message) {
       throw new PublishAttemptError(code, message);
     }
@@ -19750,11 +19750,13 @@ var require_publish_attempts = __commonJS({
       }
       return { status: snapshot.status, publishTimeMs: snapshot.publishTimeMs, accountId: snapshot.accountId, accountName: snapshot.accountName, contentHash: snapshot.contentHash, observedVersion: snapshot.observedVersion ?? null };
     }
-    var PublishAttemptsStore = class {
+    class PublishAttemptsStore {
       constructor(root, { now = Date.now } = {}) {
         if (typeof root !== "string" || !path.isAbsolute(root)) throw new Error("\u53D1\u5E03\u5C1D\u8BD5\u76EE\u5F55\u5FC5\u987B\u662F\u7EDD\u5BF9\u8DEF\u5F84");
         this.root = root;
         this.now = now;
+        this.abandonedLocks = /* @__PURE__ */ new Set();
+        this.abandonedRecoveries = /* @__PURE__ */ new Set();
         fs.mkdirSync(root, { recursive: true });
         this._syncDirectory(path.dirname(root));
       }
@@ -19804,9 +19806,7 @@ var require_publish_attempts = __commonJS({
         return { ...state, frozen: fs.existsSync(paths.lock) };
       }
       _write(paths, state) {
-        fs.mkdirSync(paths.dir, { recursive: true });
-        this._syncDirectory(this.root);
-        const tmp = path.join(paths.dir, `state.${crypto.randomUUID()}.tmp`);
+        const tmp = path.join(this.root, "retired-locks", `${paths.owner}.state.tmp`);
         const fd = fs.openSync(tmp, "wx", 384);
         try {
           fs.writeFileSync(fd, JSON.stringify(state));
@@ -19814,23 +19814,19 @@ var require_publish_attempts = __commonJS({
         } finally {
           fs.closeSync(fd);
         }
+        fs.mkdirSync(paths.dir, { recursive: true });
+        this._syncDirectory(this.root);
         fs.renameSync(tmp, paths.state);
         this._syncDirectory(paths.dir);
       }
       _lockOrigin() {
         const file = path.join(this.root, "lock-origin.json");
-        let fd;
-        try {
-          fd = fs.openSync(file, "wx", 384);
-        } catch (error) {
-          if (error.code !== "EEXIST") throw error;
-        }
-        if (fd !== void 0) {
+        if (!fs.existsSync(file)) {
+          const staged = this._stageJson(`${crypto.randomUUID()}.origin.tmp`, { id: crypto.randomUUID() });
           try {
-            fs.writeFileSync(fd, JSON.stringify({ id: crypto.randomUUID() }));
-            fs.fsyncSync(fd);
-          } finally {
-            fs.closeSync(fd);
+            fs.linkSync(staged, file);
+          } catch (error) {
+            if (error.code !== "EEXIST") throw error;
           }
           this._syncDirectory(this.root);
         }
@@ -19843,6 +19839,40 @@ var require_publish_attempts = __commonJS({
         }
         if (typeof origin !== "string" || !/^[a-f0-9-]{36}$/.test(origin)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u672C\u673A\u6807\u8BC6\u65E0\u6548\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
         return origin;
+      }
+      _stageJson(name, value) {
+        const file = path.join(this.root, "retired-locks", name);
+        const fd = fs.openSync(file, "wx", 384);
+        try {
+          fs.writeFileSync(fd, JSON.stringify(value));
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        return file;
+      }
+      _claimRecovery(owner) {
+        const retired = path.join(this.root, "retired-locks");
+        const token = { owner: crypto.randomUUID(), pid: process.pid };
+        const staged = this._stageJson(`${token.owner}.recovery.json`, token);
+        let file = path.join(retired, `recovery-${owner}.claim`);
+        for (; ; ) {
+          try {
+            fs.linkSync(staged, file);
+            return token.owner;
+          } catch (error) {
+            if (error.code !== "EEXIST") throw error;
+          }
+          let previous;
+          try {
+            previous = JSON.parse(fs.readFileSync(file, "utf8"));
+          } catch (_) {
+            reject("SCOPE_FROZEN", "\u65E7\u9501\u5F52\u6863\u51ED\u636E\u635F\u574F\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+          }
+          if (typeof previous.owner !== "string" || !/^[a-f0-9-]{36}$/.test(previous.owner) || !Number.isSafeInteger(previous.pid) || previous.pid <= 0) reject("SCOPE_FROZEN", "\u65E7\u9501\u5F52\u6863\u5F52\u5C5E\u65E0\u6548\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+          if (!this.abandonedRecoveries.has(previous.owner) && !this._processExited(previous.pid)) reject("SCOPE_FROZEN", "\u65E7\u9501\u6B63\u5728\u5F52\u6863\uFF0C\u6682\u7F13\u5904\u7406");
+          file = path.join(retired, `recovery-${owner}-${previous.owner}.claim`);
+        }
       }
       _processExited(pid) {
         try {
@@ -19868,69 +19898,114 @@ var require_publish_attempts = __commonJS({
         } catch (_) {
           reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u65E0\u6CD5\u8BC6\u522B\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
         }
-        if (lock.schema !== 2 || lock.origin !== origin || lock.recoveryBlocked || typeof lock.owner !== "string" || !/^[a-f0-9-]{36}$/.test(lock.owner) || !Number.isSafeInteger(lock.pid) || lock.pid <= 0 || !Number.isFinite(lock.at) || !this._processExited(lock.pid)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\u6216\u9501\u5F52\u5C5E\u672A\u786E\u8BA4\uFF0C\u6682\u7F13\u5904\u7406");
+        if (lock.schema !== 2 || lock.origin !== origin || typeof lock.owner !== "string" || !/^[a-f0-9-]{36}$/.test(lock.owner) || !Number.isSafeInteger(lock.pid) || lock.pid <= 0 || !Number.isFinite(lock.at)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u5F52\u5C5E\u672A\u786E\u8BA4\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        const transactionFile = path.join(this.root, "retired-locks", `${lock.owner}.transaction.json`);
+        let transaction = null;
+        if (fs.existsSync(transactionFile)) {
+          try {
+            transaction = JSON.parse(fs.readFileSync(transactionFile, "utf8"));
+          } catch (_) {
+            reject("SCOPE_FROZEN", "\u53D1\u5E03\u5199\u5165\u6062\u590D\u51ED\u636E\u635F\u574F\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+          }
+          if (transaction.owner !== lock.owner || hash(transaction.scope) !== hash(lock.scope) || !(transaction.beforeHash === null || /^[a-f0-9]{64}$/.test(transaction.beforeHash)) || !/^[a-f0-9]{64}$/.test(transaction.afterHash)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u5199\u5165\u6062\u590D\u51ED\u636E\u65E0\u6548\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        }
+        const abandoned = this.abandonedLocks.has(lock.owner);
+        if (lock.recoveryBlocked && !transaction || !(abandoned || this._processExited(lock.pid))) reject("SCOPE_FROZEN", "\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\u6216\u9501\u5F52\u5C5E\u672A\u786E\u8BA4\uFF0C\u6682\u7F13\u5904\u7406");
         const previous = this._paths(lock.scope);
-        this._read(previous);
-        this.list(true);
+        const emptyNewDirectory = transaction?.beforeHash === null && fs.existsSync(previous.dir) && fs.readdirSync(previous.dir).length === 0;
+        if (!emptyNewDirectory) {
+          const current = this._read(previous);
+          if (transaction) {
+            const currentHash = fs.existsSync(previous.state) ? hash(current) : null;
+            if (currentHash !== transaction.beforeHash && currentHash !== transaction.afterHash) reject("SCOPE_FROZEN", "\u53D1\u5E03\u4E8B\u5B9E\u4E0E\u5199\u5165\u524D\u540E\u6458\u8981\u5747\u4E0D\u4E00\u81F4\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+          }
+        }
         for (const entry of fs.readdirSync(this.root, { withFileTypes: true })) {
           if (entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name) && fs.readdirSync(path.join(this.root, entry.name)).some((name) => /^state\..+\.tmp$/.test(name))) reject("SCOPE_FROZEN", "\u53D1\u5E03\u4E8B\u5B9E\u5B58\u5728\u672A\u5B8C\u6210\u5199\u5165\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+          if (entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name) && !(emptyNewDirectory && entry.name === path.basename(previous.dir))) {
+            const file = path.join(this.root, entry.name, "state.json");
+            let scope;
+            try {
+              scope = JSON.parse(fs.readFileSync(file, "utf8")).scope;
+            } catch (_) {
+              reject("STORAGE_CORRUPT", "\u53D1\u5E03\u4E8B\u5B9E\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u5DF2\u51BB\u7ED3");
+            }
+            if (hash(normalizeScope(scope)) !== entry.name) reject("STORAGE_CORRUPT", "\u53D1\u5E03\u76EE\u5F55\u5F52\u5C5E\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u51BB\u7ED3");
+            this._read(this._paths(scope));
+          }
         }
         const retired = path.join(this.root, "retired-locks");
         if (fs.existsSync(path.join(retired, `${lock.owner}.json`))) reject("SCOPE_FROZEN", "\u5DF2\u5F52\u6863\u7684\u9501\u88AB\u91CD\u65B0\u6062\u590D\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
         const archive = path.join(retired, `recovered-${lock.owner}`);
+        if (fs.existsSync(path.join(archive, "mutation.json"))) reject("SCOPE_FROZEN", "\u5DF2\u5F52\u6863\u7684\u9501\u88AB\u91CD\u65B0\u6062\u590D\uFF0C\u9700\u4EBA\u5DE5\u6838\u9A8C");
+        const recoveryOwner = this._claimRecovery(lock.owner);
         try {
-          fs.mkdirSync(archive, { mode: 448 });
+          fs.mkdirSync(archive, { recursive: true, mode: 448 });
+          const current = fs.lstatSync(paths.lock);
+          if (!current.isFile() || current.ino !== before.ino || current.dev !== before.dev || !fs.readFileSync(paths.lock).equals(bytes) || !(abandoned || this._processExited(lock.pid))) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u5DF2\u53D8\u5316\uFF0C\u6682\u7F13\u5904\u7406");
+          if (emptyNewDirectory) fs.renameSync(previous.dir, path.join(archive, "empty-record-directory"));
+          fs.renameSync(paths.lock, path.join(archive, "mutation.json"));
+          this._syncDirectory(archive);
+          this._syncDirectory(retired);
+          this._syncDirectory(this.root);
+          this.abandonedLocks.delete(lock.owner);
         } catch (error) {
-          if (error.code === "EEXIST") reject("SCOPE_FROZEN", "\u65E7\u9501\u6B63\u5728\u5F52\u6863\u6216\u4E0A\u6B21\u5F52\u6863\u4E2D\u65AD\uFF0C\u6682\u7F13\u5904\u7406");
+          this.abandonedRecoveries.add(recoveryOwner);
           throw error;
         }
-        const current = fs.lstatSync(paths.lock);
-        if (!current.isFile() || current.ino !== before.ino || current.dev !== before.dev || !fs.readFileSync(paths.lock).equals(bytes) || !this._processExited(lock.pid)) reject("SCOPE_FROZEN", "\u53D1\u5E03\u9501\u5DF2\u53D8\u5316\uFF0C\u6682\u7F13\u5904\u7406");
-        fs.renameSync(paths.lock, path.join(archive, "mutation.json"));
-        this._syncDirectory(archive);
-        this._syncDirectory(retired);
-        this._syncDirectory(this.root);
       }
       _mutate(scope, change) {
         const paths = this._paths(scope);
         fs.mkdirSync(path.join(this.root, "retired-locks"), { recursive: true });
         const lock = { schema: 2, origin: this._lockOrigin(), owner: crypto.randomUUID(), pid: process.pid, at: this.now(), scope: paths.scope };
-        let fd;
+        paths.owner = lock.owner;
+        const stagedLock = this._stageJson(`${lock.owner}.lock`, lock);
         try {
-          fd = fs.openSync(paths.lock, "wx", 384);
+          fs.linkSync(stagedLock, paths.lock);
         } catch (error) {
           if (error.code !== "EEXIST") throw error;
           this._recoverLock(paths, lock.origin);
           try {
-            fd = fs.openSync(paths.lock, "wx", 384);
+            fs.linkSync(stagedLock, paths.lock);
           } catch (retryError) {
             if (retryError.code === "EEXIST") reject("SCOPE_FROZEN", "\u8BB0\u5F55\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\uFF0C\u6682\u7F13\u5904\u7406");
             throw retryError;
           }
         }
         let mayRelease = false;
+        let writeStarted = false;
+        let readComplete = false;
+        let readStarted = false;
         try {
-          fs.writeFileSync(fd, JSON.stringify(lock));
-          fs.fsyncSync(fd);
           this._syncDirectory(this.root);
+          readStarted = true;
           const state = this._read(paths);
+          readComplete = true;
+          const beforeHash = fs.existsSync(paths.state) ? hash(state) : null;
           const result = change(state);
+          const transaction = { owner: lock.owner, scope: paths.scope, beforeHash, afterHash: hash(state) };
+          const journal = this._stageJson(`${lock.owner}.transaction.tmp`, transaction);
+          fs.renameSync(journal, path.join(this.root, "retired-locks", `${lock.owner}.transaction.json`));
+          this._syncDirectory(path.join(this.root, "retired-locks"));
+          writeStarted = true;
           this._write(paths, state);
           mayRelease = true;
           return result;
         } catch (error) {
-          mayRelease = VALIDATION_CODES.has(error.code);
-          if (!mayRelease) {
-            fs.ftruncateSync(fd, 0);
-            fs.writeSync(fd, JSON.stringify({ ...lock, recoveryBlocked: true }), 0, "utf8");
-            fs.fsyncSync(fd);
+          mayRelease = !readStarted || VALIDATION_CODES.has(error.code) || readComplete && !writeStarted && !(error instanceof PublishAttemptError);
+          if (!mayRelease && writeStarted) {
+            this.abandonedLocks.add(lock.owner);
           }
           throw error;
         } finally {
-          fs.closeSync(fd);
           if (mayRelease) {
-            fs.renameSync(paths.lock, path.join(this.root, "retired-locks", `${lock.owner}.json`));
-            this._syncDirectory(this.root);
+            try {
+              fs.renameSync(paths.lock, path.join(this.root, "retired-locks", `${lock.owner}.json`));
+              this._syncDirectory(this.root);
+            } catch (error) {
+              if (fs.existsSync(paths.lock)) this.abandonedLocks.add(lock.owner);
+              throw error;
+            }
           }
         }
       }
@@ -20111,7 +20186,7 @@ var require_publish_attempts = __commonJS({
         const round = state.permits[attempt.permitId].round;
         return { current: !state.frozen && state.currentPermitId === attempt.permitId, result: { display: `\u7B2C${round}\u8F6E \xB7 ${labels[attempt.state]} \xB7 ${new Date(lastEvent.at).toLocaleString("zh-CN")}`, round, permitId: attempt.permitId, attemptId, state: attempt.state, taskId: attempt.taskId } };
       }
-    };
+    }
     module2.exports = { PublishAttemptsStore, PublishAttemptError };
   }
 });
