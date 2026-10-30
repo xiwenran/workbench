@@ -148,13 +148,6 @@ export function publishingCreateReceipt(body: string, requestId: string): Publis
     if(data.success===true && data.code===0 && typeof id==='string' && /^[a-f0-9]{24}$/.test(id))return {postId:id,requestId,source:'observed-create-response'};
   } catch { /* 未知格式不能成为成功证据。 */ }
 }
-const currentAccount = `(() => {
-  const user = window.__INITIAL_STATE__?.user;
-  const raw = user?.userInfo;
-  const info = raw?.value === undefined ? raw : raw.value;
-  if (!info || info.guest || !(info.userId || info.user_id)) return null;
-  return {id: String(info.userId || info.user_id), name: String(info.nickname || '')};
-})()`;
 export const creatorAccount = `(() => {
   if(location.origin !== 'https://creator.xiaohongshu.com') return '';
   const raw=window.__INITIAL_STATE__?.user?.userInfo, info=raw?.value===undefined?raw:raw.value;
@@ -185,8 +178,17 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
   async account(profileId: string) {
     const cdp = await this.connect(profileId);
     const page = await cdp.page();
-    await page.navigate('https://www.xiaohongshu.com/explore');
-    const account = await page.wait<{ id: string; name: string }>(currentAccount, 15_000);
+    await page.navigate('https://creator.xiaohongshu.com/new/note-manager');
+    const account = await page.wait<{ id: string; name: string }>(`(() => {
+      const auth=Array.from(document.querySelectorAll('#app,#root,[data-v-app]')).map(root=>root.__vue_app__?.config?.globalProperties?.$store?.state?.Auth?.userInfo);
+      if(auth.some(user=>user?.guest===true))return null;
+      const id=(${creatorAccount});
+      if(!id)return null;
+      const raw=window.__INITIAL_STATE__?.user?.userInfo;
+      const candidates=[raw?.value===undefined?raw:raw.value,...auth];
+      const named=candidates.find(user=>user&&!user.guest&&(user.userId||user.user_id)===id&&typeof user.nickname==='string');
+      return {id,name:named?.nickname||''};
+    })()`, 15_000);
     await page.closeOwnTab();
     return account; // 出现验证或登录异常时保留页面供人工检查。
   }
