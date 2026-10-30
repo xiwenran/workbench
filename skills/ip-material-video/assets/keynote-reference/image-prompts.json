@@ -1,0 +1,20 @@
+[
+  {
+    "id": "H01",
+    "prompt": "Use case: product-mockup. Asset H01, listening motif for storyboard shots S02 and S03 of a Chinese explainer about testing AI narration with one's own writing. Generate a genuinely transparent-background cutout of a pair of premium full-size over-ear headphones, realistic silver anodized aluminum ear cups, pearl gray woven headband, graphite mesh cushions. Three-quarter view with the headband sweeping up and to the right, ear cups angled naturally, clearly visible precision materials and fabric. Complete object with a little clear margin. The image will be composited very large, partly off the right and bottom edges of a clean white keynote webpage next to black typography, so silhouette and edge quality matter. Lighting: broad soft white studio key, delicate cool blue and violet rim reflections consistent with #48A9FF and #8470FF, realistic premium industrial photography, elegant, quiet, tangible. No logo, no text, no UI, no floating badges, no pedestal. Not a flat icon or a tiny toy. Transparent background.",
+    "path": "assets/listening-cutout.png",
+    "shots": [
+      "S02",
+      "S03"
+    ]
+  },
+  {
+    "id": "H02",
+    "prompt": "Use case: product-mockup. Reference image is the design and material reference for the same headphones. Asset H02 is the dominant image in storyboard S04, an actual voice-tutorial cover design, and S05 the resulting video preview. Create a wide cinematic premium studio macro photograph of the same silver anodized aluminum over-ear headphones, large right ear cup in extreme closeup, fine concentric brushed metal and dark gray woven ear cushion visible. Composition: the ear cup and arch enter from the extreme right edge and lower-right corner, occupy right 55 percent; left 45 percent is nearly uniform #06070B negative space for Chinese typography to be composited later. Backdrop completely black merging softly into the object shadows. Precise blue and violet rim illumination, one delicate pink highlight, restrained optical glow matching #48A9FF / #8470FF / #E479CC. Tactile industrial photography, dramatic confident scale like a premium product keynote, not a small floating icon. 16:9 landscape. No text, logos, screen, interface, badges or frames. Maintain the reference product's actual shape and materials.",
+    "path": "assets/voice-cover-macro.png",
+    "shots": [
+      "S04",
+      "S05"
+    ]
+  }
+]

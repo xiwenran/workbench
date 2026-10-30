@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "title": "选AI工具，先跑自己的内容",
+  "duration": 16.572,
+  "audio": {
+    "path": "audio/voice.mp3",
+    "start": 46.422
+  },
+  "assets": {
+    "shot2": {
+      "kind": "video",
+      "path": "scenes/clip-2.mp4",
+      "source": "本轮分镜 S02 的 HTML 排版动画，生成素材与来源见 storyboard.json 和 image-prompts.json"
+    },
+    "shot3": {
+      "kind": "video",
+      "path": "scenes/clip-3.mp4",
+      "source": "本轮分镜 S03 的 HTML 排版动画，生成素材与来源见 storyboard.json 和 image-prompts.json"
+    },
+    "shot4": {
+      "kind": "video",
+      "path": "scenes/clip-4.mp4",
+      "source": "本轮分镜 S04 的 HTML 排版动画，生成素材与来源见 storyboard.json 和 image-prompts.json"
+    },
+    "shot5": {
+      "kind": "video",
+      "path": "scenes/clip-5.mp4",
+      "source": "本轮分镜 S05 的 HTML 排版动画，生成素材与来源见 storyboard.json 和 image-prompts.json"
+    }
+  },
+  "subtitles": [
+    {
+      "text": "这次试下来",
+      "start": 0.0,
+      "end": 1.04
+    },
+    {
+      "text": "我觉得找 AI 工具有个挺实用的做法",
+      "start": 1.163,
+      "end": 3.683
+    },
+    {
+      "text": "先拿自己的一小段内容跑一遍",
+      "start": 3.891,
+      "end": 5.891
+    },
+    {
+      "text": "找配音",
+      "start": 6.098,
+      "end": 6.898
+    },
+    {
+      "text": "就听它读自己的文案",
+      "start": 7.032,
+      "end": 8.552
+    },
+    {
+      "text": "找作图工具",
+      "start": 8.683,
+      "end": 9.683
+    },
+    {
+      "text": "就看它能不能画出自己要用的那张图",
+      "start": 9.868,
+      "end": 12.408
+    },
+    {
+      "text": "工具介绍可以帮忙筛选",
+      "start": 12.408,
+      "end": 14.248
+    },
+    {
+      "text": "最后还是得看实际做出来的东西",
+      "start": 14.472,
+      "end": 16.572
+    }
+  ],
+  "scenes": [
+    {
+      "id": "1",
+      "start": 0,
+      "end": 3.891,
+      "layout": "hero",
+      "title": "选工具，\n先试自己的内容。",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      },
+      "subtitle": "从这次配音试用说起"
+    },
+    {
+      "id": "2",
+      "start": 3.891,
+      "end": 6.098,
+      "layout": "media",
+      "title": "先拿一小段，\n跑一遍。",
+      "transition": {
+        "type": "iris",
+        "duration": 0.8
+      },
+      "asset": "shot2",
+      "fullBleed": true
+    },
+    {
+      "id": "3",
+      "start": 6.098,
+      "end": 8.683,
+      "layout": "media",
+      "title": "找配音，\n听自己的文案。",
+      "transition": {
+        "type": "whip",
+        "duration": 0.8
+      },
+      "asset": "shot3",
+      "fullBleed": true
+    },
+    {
+      "id": "4",
+      "start": 8.683,
+      "end": 12.408,
+      "layout": "media",
+      "title": "找作图工具，\n看实际成图。",
+      "transition": {
+        "type": "wipe",
+        "duration": 0.8
+      },
+      "asset": "shot4",
+      "fullBleed": true
+    },
+    {
+      "id": "5",
+      "start": 12.408,
+      "end": 16.572,
+      "layout": "media",
+      "title": "介绍帮忙筛选，\n结果给出答案。",
+      "transition": {
+        "type": "zoom",
+        "duration": 0.8
+      },
+      "theme": "dark",
+      "asset": "shot5",
+      "fullBleed": true
+    }
+  ]
+}

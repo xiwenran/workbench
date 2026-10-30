@@ -1,0 +1,4 @@
+interface:
+  display_name: "IP 素材解说视频"
+  short_description: "按已认可的网页视觉与分镜方法，把口播、截图、录屏和生成图片制作成视频"
+  default_prompt: "使用 $ip-material-video，根据本次文案、配音和素材重新规划分镜，制作已认可风格的视频。"

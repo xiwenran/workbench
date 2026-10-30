@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "approval": {
+    "date": "2026-10-30",
+    "user_message": "我觉得这个可以了，要把这个流程固定复刻下来，确保在新会话，我自己的工作台这些也可以做出来这种",
+    "scope": "本次16.572秒五镜头视频的视觉认可；新主题另做语义与视觉检查"
+  },
+  "acceptedVideo": "accepted.mp4",
+  "acceptedVideoSha256": "9ac7af88f81d800d88784a7ea0ecdf7954640b3ebd7ee2b08297a5226eeca2be",
+  "duration": 16.572,
+  "viewport": [
+    1920,
+    1080
+  ],
+  "fps": 30,
+  "files": [
+    {
+      "path": "accepted.mp4",
+      "bytes": 11595708,
+      "sha256": "9ac7af88f81d800d88784a7ea0ecdf7954640b3ebd7ee2b08297a5226eeca2be",
+      "copy": false
+    },
+    {
+      "path": "assets/listening-cutout.png",
+      "bytes": 2112753,
+      "sha256": "3176ca0e94148e9ead0c1a3dbe8d12dd18f9b9cb2ab20a745701cc62d6d6f9bf",
+      "copy": true
+    },
+    {
+      "path": "assets/manbo-offline.html",
+      "bytes": 124399,
+      "sha256": "153cd4cc2af566eee001316703a4a75c402cf0853687580e0f78367363051fd9",
+      "copy": true
+    },
+    {
+      "path": "assets/voice-cover-macro.png",
+      "bytes": 1973959,
+      "sha256": "d9d0a20aaaaa913e0a1961615eb717c95d5be8996821044479482440a8ab6486",
+      "copy": true
+    },
+    {
+      "path": "audio/voice.mp3",
+      "bytes": 1211180,
+      "sha256": "4dc6630952cb2b7702592e068eb7f09fb5e6ffac5004ed99c5bc84ce53e6ae3b",
+      "copy": true
+    },
+    {
+      "path": "compositions.html",
+      "bytes": 10495,
+      "sha256": "c351ba02160e5627afa06eea00aab65211ab9399f0638ea83015146e463afa63",
+      "copy": true
+    },
+    {
+      "path": "image-prompts.json",
+      "bytes": 2414,
+      "sha256": "60744eec3286384c3c043b90d5f98cf32644064e3926885444f230ce2423182b",
+      "copy": true
+    },
+    {
+      "path": "peaks.js",
+      "bytes": 7242,
+      "sha256": "29aaa3822e58c554d25eb363bc8a85aa8aced68d68516e7e11174c8e2e02fba6",
+      "copy": true
+    },
+    {
+      "path": "project.json",
+      "bytes": 3369,
+      "sha256": "017a9cdf0961f809e5bd927a218800fda8ea751c6bf53859ed973e2e273c288d",
+      "copy": true
+    },
+    {
+      "path": "storyboard.json",
+      "bytes": 2134,
+      "sha256": "75955b3130ff78a9a3df70c747d2da2ddc9100ae439c2bbd5f9efae3f8b78fc3",
+      "copy": true
+    }
+  ]
+}

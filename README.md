@@ -12,7 +12,7 @@ Mac Apple 芯片与 Windows x64 轻量分享版为 `v1.1.0 (3ec08df)`，Mac 已�
 
 已确认的统一 IP 手绘做法收录在[手绘制作包](tools/handdraw-production/README.md) ：含本人参考、握笔手、短语配音、主轮廓准备、统一预设及完整可迁移样例。Codex 与新版工作台视频服务共用同一预设，制作项目可保存后导入工作台。跨电脑仍需对应系统运行组件；源码固化不代表已安装应用自动更新。
 
-素材解说视频另有 [制作 Skill](skills/ip-material-video/SKILL.md) 与 [独立制作工具](tools/material-video/README.md) ：用当前文案、音轨、字幕和素材清单安排不同时长的镜头，复用动态声场、素材聚焦和多种转场，输出 MP4 与可播放预览。此入口可独立制作，尚未接入桌面应用的视频界面。
+素材解说视频通过 [制作 Skill](skills/ip-material-video/SKILL.md) 与 [独立制作工具](tools/material-video/README.md) 制作：按当前文案、音轨与素材规划分镜，生成图片并完成网页动画、转场、字幕和 MP4 导出。已认可的工程、素材与一键复现入口见 [复用说明](skills/ip-material-video/references/reuse.md) 。本机已安装为 Codex 与工作台可发现的个人 Skill，通过创作会话调用；视频专用界面的接入仍独立安排。
 
 「手机抖音」在右侧会话接收拖入的文件夹、图片、粘贴素材或完整路径，支持用内置融景制作实拍笔记。中栏仅展示常用音乐、本次成品和处理状态，不另设目录选择器。制作完成后加入本次笔记，按要求存入当前手机抖音草稿；一次回查与截图复核后，登记成品移入废纸篓，制作源图和其他资料保留。当前仅适配 macOS、Xiaomi 15／Android 16／1200×2670、scrcpy 5.0.1，并需本机 ADB、Python 3 与 Swift 编译工具；Windows和公开发布不在本期范围，验收进度见路线图。
 

@@ -4,6 +4,17 @@
 
 ## 命令
 
+新会话与工作台优先使用 Skill 内的稳定入口，支持全局软链和任意工作目录：
+
+```bash
+node <Skill目录>/scripts/video.mjs doctor
+node <Skill目录>/scripts/video.mjs init --out <新项目目录>
+node <Skill目录>/scripts/video.mjs reproduce --out <新的样例目录>
+node <Skill目录>/scripts/video.mjs render-web <项目>/project.json --html <项目>/compositions.html --out <项目>/scenes
+```
+
+`init` 复制已认可样例供编辑，`reproduce` 校验正式基线并一键重新导出。制作新选题时重新编排内容、分镜和图片。基线媒体保留在本机 Skill 资源目录，Git 仅保存源码与摘要；缺少媒体时明确停止，不用旧临时目录代替。完整步骤见 [复用说明](../../skills/ip-material-video/references/reuse.md)。
+
 在任意工作目录均可使用工具的完整路径：
 
 ```bash
@@ -72,7 +83,7 @@ node /项目根/tools/material-video/cli.mjs serve /当前视频/正式输出
 ## 检查
 
 ```bash
-node --test tools/material-video/manifest.test.mjs
+node --test tools/material-video/manifest.test.mjs tools/material-video/render-web.test.mjs
 ```
 
 同一套工具应至少用不同文案、分镜与实际时长各生成一次，检查实际编码视频与镜头重点；再从干净工作目录、仅凭工具与输入重新运行。该验证证明技术入口不依赖旧聊天，不能冒充新的 AI 会话已理解任务或每个主题都已获用户认可。
