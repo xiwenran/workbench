@@ -11,6 +11,8 @@ import {publishingPageState,publishingPageStateReady,assertPublishingPageState,c
 import {publishingImageEvidence,assertStaticPublishingImage,type PublishingImageIdentity} from './publishing-image-evidence.js';
 import {publishingContentsEqual} from './publishing-text-evidence.js';
 import {normalizeManualPublicationReference,type ManualPublicationObservation} from './publishing-manual.js';
+import {observeCreatorPublication} from './publishing-creator-verification.js';
+import type {PublishingDiagnosticCode} from './publishing-submission.js';
 
 const titleInput = `document.querySelector('input[placeholder*="标题"]')`;
 const contentInput = `document.querySelector('[contenteditable="true"][role="textbox"], .tiptap[contenteditable="true"], .ql-editor[contenteditable="true"]')`;
@@ -140,6 +142,15 @@ export function matchesPublishingCreateRequest(request: { url?: string; method?:
     const data=JSON.parse(request.postData);
     return data.common?.note_id==='' && data.common?.title===task.title && publishingContentsEqual(task.content,data.common?.desc);
   } catch {return false;}
+}
+export function publishingCreateRequestDiagnostic(request:{url?:string;method?:string;postData?:string},task:PublishingTask):PublishingDiagnosticCode|undefined {
+  let u:URL;try{u=new URL(request.url||'');}catch{return;}
+  if(u.origin!=='https://edith.xiaohongshu.com'||request.method!=='POST'||!u.pathname.includes('/note'))return;
+  if(u.pathname!=='/web_api/sns/v2/note')return 'request-shape-unrecognized';
+  if(u.search)return 'request-query-present';
+  if(!request.postData||request.postData.length>1024*1024)return 'request-body-unavailable';
+  try{JSON.parse(request.postData);}catch{return 'request-json-invalid';}
+  if(!matchesPublishingCreateRequest(request,task))return 'request-content-mismatch';
 }
 export function publishingCreateReceipt(body: string, requestId: string): PublishingSubmissionReceipt | undefined {
   try {
@@ -285,7 +296,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     const cdp = await this.connect(task.profileId);
     return this.readForm(await cdp.page(preview.targetId), task);
   }
-  async submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress)=>Promise<void>) {
+  async submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress)=>Promise<void>,onDiagnostic?:(code:PublishingDiagnosticCode)=>Promise<void>) {
     let pointerIntent=false;
     const progress=async(event:PublishingSubmissionProgress)=>{await onProgress?.(event);if(event.stage==='pointer-intent')pointerIntent=true;};
     try {
@@ -300,9 +311,12 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     let observations=Promise.resolve();
     let resolve!: (value: PublishingSubmissionReceipt | undefined) => void;
     const result=new Promise<PublishingSubmissionReceipt | undefined>(r=>{resolve=r;});
-    const timeout=setTimeout(()=>resolve(undefined),30_000);
+    const diagnostics=new Set<PublishingDiagnosticCode>();
+    const diagnose=(code:PublishingDiagnosticCode)=>{if(diagnostics.has(code))return;diagnostics.add(code);observations=observations.then(()=>onDiagnostic?.(code));void observations.catch(()=>resolve(undefined));};
+    const timeout=setTimeout(()=>{diagnose('receipt-timeout');void observations.then(()=>resolve(undefined),()=>resolve(undefined));},30_000);
     const off=page.observe((method,params)=>{
       if(!armed)return;
+      if(method==='Network.requestWillBeSent'){const code=publishingCreateRequestDiagnostic(params.request||{},task);if(code)diagnose(code);}
       if(method==='Network.requestWillBeSent' && matchesPublishingCreateRequest(params.request,task)) {
         if(requestId) {requestId='ambiguous';resolve(undefined);} else {
           requestId=params.requestId;
@@ -311,20 +325,21 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
         }
       }
       if(params.requestId!==requestId || requestId==='ambiguous')return;
-      if(method==='Network.responseReceived') responseOK=params.response?.status===200;
+      if(method==='Network.responseReceived'){responseOK=params.response?.status===200;if(!responseOK)diagnose('response-http-unexpected');}
       if(method==='Network.loadingFinished' && responseOK&&!receiptRead) {
         receiptRead=true;
         const id=requestId;
         observations=observations.then(async()=>{
-          const value=await page.send('Network.getResponseBody',{requestId:id});
+          let value;try{value=await page.send('Network.getResponseBody',{requestId:id});}catch{await onDiagnostic?.('response-read-failed');resolve(undefined);return;}
           const receipt=!value.base64Encoded&&typeof value.body==='string'?publishingCreateReceipt(value.body,id):undefined;
           if(receipt)await progress({stage:'create-receipt-observed',code:'create-receipt-seen'});
+          else await onDiagnostic?.('response-shape-unrecognized');
           resolve(receipt);
         });void observations.catch(()=>resolve(undefined));
       }
-      if(method==='Network.loadingFailed')resolve(undefined);
+      if(method==='Network.loadingFailed'){diagnose('request-loading-failed');void observations.then(()=>resolve(undefined),()=>resolve(undefined));}
     });
-    try {armed=true;await clickPublishingButton(page,progress);return await result;}
+    try {armed=true;await clickPublishingButton(page,progress);const receipt=await result;await observations;return receipt;}
     finally {off();clearTimeout(timeout);}
     }catch(error){
       if(!pointerIntent)throw new PublishingBeforeClickError(error instanceof PublishingSafetyStop?submissionFailureCode(error):error instanceof PublishingBeforeClickError?error.code:'preflight-failed');
@@ -341,6 +356,14 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     const postId=normalizeManualPublicationReference(reference);
     const observed=await this.readPublicNote(task,postId,false);
     return observed.status==='pending'?{status:'pending',postId}:{status:'available',...observed.note};
+  }
+  async observeCreatorPublication(task:PublishingTask,submittedAt:string,expectedPostId?:string){
+    return observeCreatorPublication(await this.connect(task.profileId),task,creatorAccount,submittedAt,expectedPostId);
+  }
+  async observePublicPublication(task:PublishingTask,postId:string):Promise<PublicationEvidence>{
+    if(!/^[a-f0-9]{24}$/.test(postId))throw new Error('作品编号无效');
+    const observed=await this.readPublicNote(task,postId,true);
+    return observed.status==='pending'?{status:'unknown',reason:'公开详情暂时无法读取'}:{status:'published',...observed.note,imageHashes:observed.imageHashes,imageIdentities:observed.imageIdentities,source:'public-note'};
   }
   private async readPublicNote(task:PublishingTask,postId:string,withImages:boolean) {
     await this.requireAccount(task);

@@ -1,5 +1,14 @@
 import { PublishingSafetyStop } from './publishing-safety.js';
 
+export const publishingDiagnosticCodes = ['request-shape-unrecognized','request-query-present','request-body-unavailable','request-json-invalid','request-content-mismatch','response-http-unexpected','response-shape-unrecognized','response-read-failed','request-loading-failed','receipt-timeout'] as const;
+export type PublishingDiagnosticCode = typeof publishingDiagnosticCodes[number];
+export interface PublishingDiagnostic { code: PublishingDiagnosticCode; at: string }
+/** 只接收固定原因码；请求地址、正文、请求头和令牌均不进入记录。 */
+export function normalizePublishingDiagnostic(code: unknown): PublishingDiagnostic {
+  if (!publishingDiagnosticCodes.includes(code as PublishingDiagnosticCode)) throw new Error('发布诊断原因码无效');
+  return { code: code as PublishingDiagnosticCode, at: new Date().toISOString() };
+}
+
 export const publishingSubmissionCodes = {
   validated: 'validation-passed',
   'pointer-intent': 'pointer-dispatch-intent',

@@ -39,6 +39,77 @@ function setup() {
   return { root, button };
 }
 
+test('失败比特任务原页续填先确认边界，取消零执行，确认携带编号且普通重试仍可用', async () => {
+  const original = { ...api }, { root, button } = setup(), calls: { path: string; body: object }[] = [];
+  api.read = async () => sample('p1', 'failed');
+  api.mutate = async (_id, path, body) => { calls.push({ path, body }); return sample('p1', 'prepared'); };
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    assert.ok(button('重新准备原任务'));
+    assert.equal(button('核对并恢复原准备页').disabled, true);
+    const input = document.querySelector('form[aria-label="恢复原准备页"] input') as HTMLInputElement;
+    await act(async () => { input.value = 'a'.repeat(32); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    await act(async () => document.querySelector('form[aria-label="恢复原准备页"]')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /保留匹配的图片和文案，仅补空字段，不重复上传图片，不公开提交/);
+    await act(async () => button('返回检查').click()); assert.deepEqual(calls, []);
+    await act(async () => document.querySelector('form[aria-label="恢复原准备页"]')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    await act(async () => button('确认继续').click());
+    assert.deepEqual(calls, [{ path: '/tasks/t1/retry-preparation', body: { revision: 1, digest: 'digest', target: 'a'.repeat(32) } }]);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('同名后台候选在公开详情待核验、错图或编号不符时不冒认本次发布，完整匹配后才确认', async () => {
+  for (const scenario of ['pending', 'mismatch', 'verified', 'wrong-id', 'receipt-match', 'receipt-wrong'] as const) {
+    const status = scenario === 'wrong-id' ? 'verified' : scenario === 'receipt-match' || scenario === 'receipt-wrong' ? 'pending' : scenario;
+    const original = { ...api }, { root, button } = setup(), state = preparedSample(), item = state.tasks[0]!;
+    item.status = 'unknown'; item.record!.status = 'unknown'; item.message = '旧提示：提交失败';
+    item.record!.creatorVerification = { status: 'published', source: 'creator-published-list', checkedAt: '2026-10-30T00:00:00Z', accountId: 'real-id', postId: 'a'.repeat(24) };
+    item.record!.publicVerification = { status, checkedAt: '2026-10-30T00:00:00Z', postId: (scenario === 'wrong-id' ? 'b' : 'a').repeat(24) };
+    item.record!.submissionDiagnostics = [{ code: 'receipt-timeout', at: '2026-10-30T00:00:00Z' }];
+    if (scenario === 'receipt-match' || scenario === 'receipt-wrong') {
+      item.record!.submissionReceipt = { source: 'observed-create-response', postId: (scenario === 'receipt-match' ? 'a' : 'b').repeat(24), requestId: 'observed-request' };
+      item.record!.submissionDiagnostics = [];
+    }
+    api.read = async () => state;
+    try {
+      await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+      await act(async () => button('发布任务').click());
+      await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+      const detail = document.querySelector('.publishing-workspace__detail')!;
+      if (!item.record!.submissionReceipt) assert.match(detail.textContent!, /创建回执缺失/);
+      else assert.doesNotMatch(detail.textContent!, /创建回执缺失/);
+      assert.match(detail.textContent!, /不要重复发布/);
+      assert.doesNotMatch(detail.textContent!, /旧提示：提交失败/);
+      if (scenario === 'verified') assert.match(detail.textContent!, /后台已发布，公开详情已核验/);
+      else if (scenario === 'receipt-match') assert.match(detail.textContent!, /后台已发布，公开详情待核验/);
+      else {
+        assert.match(detail.textContent!, /找到后台候选，待核对本次内容/);
+        assert.match(detail.textContent!, /仅账号、标题和时间匹配/);
+        assert.match(detail.textContent!, /提交结果未明/);
+        assert.doesNotMatch(detail.textContent!, /后台已发布|后台已确认发布|公开详情已核验/);
+      }
+      if (status === 'mismatch') assert.match(detail.textContent!, /公开详情与本次任务不匹配/);
+      assert.equal([...detail.querySelectorAll('button')].some(x => /重新准备|立即执行|上传并准备/.test(x.textContent!)), false);
+    } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+  }
+});
+
+test('后台未确认显示具体原因和核验时间，不冒认已发布', async () => {
+  const original = { ...api }, { root, button } = setup(), state = preparedSample(), item = state.tasks[0]!;
+  item.status = 'unknown'; item.record!.status = 'unknown';
+  item.record!.creatorVerification = { status: 'unresolved', source: 'creator-published-list', checkedAt: '2026-10-30T00:00:00Z', accountId: 'real-id', reason: '标题未匹配' };
+  api.read = async () => state;
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    const text = document.querySelector('.publishing-workspace__detail')!.textContent!;
+    assert.match(text, /标题未匹配/); assert.match(text, /核验时间/); assert.doesNotMatch(text, /后台已发布/);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
 test('上传须经明确确认，打开和关闭弹窗均不上传', async () => {
   const original = { ...api }, { root, button } = setup();
   const calls: string[] = [];

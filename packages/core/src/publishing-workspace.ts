@@ -22,7 +22,7 @@ export interface PublishingWorkspaceState {
 }
 export interface PublishingWorkspaceOptions {
   projectRoot(id: string): Promise<string>;
-  adapter(binding: PublishingBinding, connection?: { address: string; apiKey?: string }): PublishingAdapter & { account(profile: string): Promise<{ id: string; name: string }>; close(): void };
+  adapter(binding: PublishingBinding, connection?: { address: string; apiKey?: string }, existingPreparationTarget?: string): PublishingAdapter & { account(profile: string): Promise<{ id: string; name: string }>; close(): void };
   ledger?: PublishingLedger;
   now?: () => number;
 }
@@ -107,11 +107,11 @@ export class PublishingWorkspaceService {
     if (!value) throw new Error('发布任务不存在');
     return value;
   }
-  private async core(state: PublishingWorkspaceState, binding: PublishingBinding) {
+  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string) {
     const dir = path.join(state.projectRoot, '.publishing', 'attempts');
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new Error('发布尝试目录包含异常链接');
-    const adapter = this.options.adapter(binding, this.connections.get(state.projectId));
+    const adapter = this.options.adapter(binding, this.connections.get(state.projectId), existingPreparationTarget);
     return { adapter, service: new BrowserPublishingService(dir, adapter, this.ledger) };
   }
   private async snapshot(state: PublishingWorkspaceState, task: PublishingTask) {
@@ -233,12 +233,13 @@ export class PublishingWorkspaceService {
       await this.save(state); return this.view(projectId);
     });
   }
-  async retryPreparation(projectId: string, revision: number, taskId: string, digest: string) {
+  async retryPreparation(projectId: string, revision: number, taskId: string, digest: string, target?: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能重新准备或自动发布');
       if (item.status !== 'failed' || digest !== item.digest || !binding.verifiedAt) throw new Error('仅准备失败且已核对账号的原任务可重新准备');
-      const { adapter, service } = await this.core(state, binding);
+      if (target !== undefined && (typeof target !== 'string' || !/^[A-Fa-f0-9]{32}$/.test(target) || binding.channel !== 'bitbrowser' || item.task.channel !== 'bitbrowser')) throw new Error('原准备页编号无效，且仅限比特任务恢复');
+      const { adapter, service } = await this.core(state, binding, target);
       try { item.record = await service.retryPreparation(item.id, digest); item.status = 'prepared'; item.message = undefined; }
       finally { adapter.close(); }
       await this.save(state); return this.view(projectId);
@@ -276,6 +277,7 @@ export class PublishingWorkspaceService {
       try {
         item.record = await service.submit(item.id, item.digest); item.status = item.record.status as WorkspacePublication['status'];
         item.message=item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请点击「核验发布结果」，系统不会自动刷新网页或重复提交。':item.record.submissionFailure?submissionFailureMessage(item.record.submissionFailure.code):undefined;
+        if (item.record.creatorVerification) item.message = undefined;
         if(item.status==='prepared')delete item.approvedDigest;
       }
       catch (error) {
@@ -292,7 +294,7 @@ export class PublishingWorkspaceService {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (!['submitting', 'unknown', 'published'].includes(item.status)) throw new Error('该任务没有待核验的提交');
       const { adapter, service } = await this.core(state, binding);
-      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = item.record.manualPublication ? manualMessage(item.record) : item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请稍后手动核验，不会重复提交。':undefined; }
+      try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = item.record.manualPublication ? manualMessage(item.record) : item.record.creatorVerification ? undefined : item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请稍后手动核验，不会重复提交。':undefined; }
       finally { adapter.close(); }
       await this.save(state); return this.view(projectId);
     });

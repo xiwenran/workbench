@@ -338,8 +338,8 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   const publishingWorkspace = new PublishingWorkspaceService({
     projectRoot: async id => (await svc.getProject(id)).path,
-    adapter: (binding, connection) => binding.channel === 'bitbrowser'
-      ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }))
+    adapter: (binding, connection, existingPreparationTarget) => binding.channel === 'bitbrowser'
+      ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }), existingPreparationTarget)
       : new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() })
   });
   const publishingAssistance = new PublishingAssistanceService({

@@ -10,7 +10,7 @@ import {runInNewContext} from 'node:vm';
 import { BrowserPublishingService, inspectPublishingTask, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
-import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic,clickPublishingButton } from './publishing-xiaohongshu.js';
+import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest,publishingCreateRequestDiagnostic, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic,clickPublishingButton } from './publishing-xiaohongshu.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 import {publishingPageState} from './publishing-page-state.js';
@@ -220,6 +220,32 @@ async function fixture() {
   return { root, task, adapter, ledger, service: new BrowserPublishingService(root, adapter, ledger), clicks: () => clicks,
     fail: () => { failClick = true; }, edit: () => { title = '手动更改'; } };
 }
+
+test('后台补核与公开证据独立保存，不补造回执、不解锁重发，错图仍不通过',async()=>{
+  for(const wrongImage of [false,true]){
+    const f=await fixture();let clicks=0,observations=0;
+    f.adapter.submit=async(_t,_p,progress,diagnose)=>{clicks++;await progress?.({stage:'validated',code:'validation-passed'});await progress?.({stage:'pointer-intent',code:'pointer-dispatch-intent'});await diagnose?.('request-content-mismatch');};
+    f.adapter.observeCreatorPublication=async(t)=>{observations++;return {status:'published',source:'creator-published-list',checkedAt:new Date().toISOString(),accountId:t.accountId,postId:'b'.repeat(24),title:t.title,publishedAt:new Date().toISOString()};};
+    f.adapter.observePublicPublication=async(t,id)=>({status:'published',source:'public-note',postId:id,url:`https://www.xiaohongshu.com/explore/${id}`,accountId:t.accountId,title:t.title,content:t.content,imageCount:1,imageHashes:[wrongImage?'0'.repeat(64):imageHash]});
+    const ready=await f.service.prepare(f.task),submitted=await f.service.submit(f.task.taskId,ready.digest);
+    assert.equal(observations,0);assert.equal(submitted.status,'unknown');
+    assert.deepEqual(submitted.submissionDiagnostics?.map(d=>d.code),['request-content-mismatch']);
+    const result=await f.service.verify(f.task.taskId);
+    assert.equal(result.creatorVerification?.status,'published');assert.equal(result.publicVerification?.status,wrongImage?'mismatch':'verified');
+    assert.equal(result.status,'unknown');assert.equal(result.submissionReceipt,undefined);assert.equal(result.manualPublication,undefined);
+    await assert.rejects(f.service.submit(f.task.taskId,ready.digest),/不可再次提交/);
+    await assert.rejects(f.service.retryPreparation(f.task.taskId,ready.digest),/已进入提交/);assert.equal(clicks,1);
+    assert.equal((await f.service.read(f.task.taskId)).publicVerification?.status,result.publicVerification?.status);
+  }
+});
+
+test('请求诊断只返回固定码，不放宽匹配、不记录参数和正文',async()=>{
+  const f=await fixture(),request={url:'https://edith.xiaohongshu.com/web_api/sns/v2/note',method:'POST',postData:JSON.stringify({common:{note_id:'',title:f.task.title,desc:f.task.content}})};
+  assert.equal(publishingCreateRequestDiagnostic(request,f.task),undefined);
+  const cases:[object,string][]=[[{url:request.url+'?token=private'},'request-query-present'],[{postData:'private'},'request-json-invalid'],[{postData:undefined},'request-body-unavailable'],[{postData:'{}'},'request-content-mismatch'],[{url:'https://edith.xiaohongshu.com/web_api/sns/v9/note'},'request-shape-unrecognized']];
+  for(const [change,code] of cases){const r={...request,...change};assert.equal(publishingCreateRequestDiagnostic(r,f.task),code);assert.equal(matchesPublishingCreateRequest(r,f.task),false);}
+  assert.equal(publishingCreateRequestDiagnostic({...request,url:'https://other.example/note?token=private'},f.task),undefined);
+});
 
 test('填写后持久保存待确认记录，重开不重复填写，确认摘要固定内容与图片字节', async () => {
   const f = await fixture();

@@ -8,6 +8,21 @@ import { PublishingWorkspaceService } from '../../../packages/core/src/publishin
 import { PublishingLedger } from '../../../packages/core/src/publishing-ledger.js';
 import { createPublishingWorkspaceRouter } from './publishing-workspace.js';
 
+test('原页编号仅重新准备路由接收，严格校验后传到核心，普通重试保持无编号', async () => {
+  const calls: unknown[][] = [];
+  const service = { retryPreparation: async (...args: unknown[]) => { calls.push(args); return {}; }, prepare: async () => { throw new Error('不应调用'); } } as unknown as PublishingWorkspaceService;
+  const app = createPublishingWorkspaceRouter(service, { port: 48991, sessionToken: 'retry-test' });
+  const request = (action: string, body: object) => app.request(`http://localhost:48991/publishing/projects/p1/tasks/t1/${action}`, { method: 'POST', headers: { host: 'localhost:48991', 'content-type': 'application/json', 'x-tuyan-session': 'retry-test' }, body: JSON.stringify(body) });
+  const body = { revision: 1, digest: 'digest' }, target = 'A'.repeat(32);
+  for (const value of ['', 'a'.repeat(31), 'g'.repeat(32), 12, null]) assert.equal((await request('retry-preparation', { ...body, target: value })).status, 400);
+  assert.equal((await request('prepare', { revision: 1, target })).status, 400);
+  assert.equal((await request('retry-preparation', { ...body, target, extra: true })).status, 400);
+  assert.deepEqual(calls, []);
+  assert.equal((await request('retry-preparation', { ...body, target })).status, 200);
+  assert.equal((await request('retry-preparation', body)).status, 200);
+  assert.deepEqual(calls, [['p1', 1, 't1', 'digest', target], ['p1', 1, 't1', 'digest', undefined]]);
+});
+
 test('真实路由通过同一核心完成绑定、准备、授权和一次提交；跨来源、旧摘要及任意文件预览拒绝', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'publishing-router-')), project = path.join(root, 'project'); await mkdir(project);
   const image = path.join(project, 'image.png'), bytes = Buffer.from('89504e470d0a1a0a', 'hex'); await writeFile(image, bytes);

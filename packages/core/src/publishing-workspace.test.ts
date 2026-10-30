@@ -28,6 +28,30 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('原页续填保留失败、摘要与账本门禁，只将明确编号交给原适配器且不提交', async () => {
+  const f = await fixture(), targets: (string | undefined)[] = [];
+  let fail = true;
+  const service = new PublishingWorkspaceService({ ...f.options, adapter: (_binding, _connection, target) => {
+    targets.push(target);
+    return { ...f.options.adapter(), prepare: async task => { if (fail) throw new Error('准备失败'); return f.options.adapter().prepare(task); } };
+  } });
+  let view = await service.verifyBinding('p1', 1, f.bindingId);
+  view = await service.createTask('p1', view.revision, f.input);
+  const item = view.tasks[0]!, target = 'a'.repeat(32);
+  await assert.rejects(service.retryPreparation('p1', view.revision, item.id, item.digest, target), /仅准备失败/);
+  view = await service.prepare('p1', view.revision, item.id);
+  assert.equal(view.tasks[0]!.status, 'failed');
+  const count = targets.length;
+  await assert.rejects(service.retryPreparation('p1', view.revision, item.id, 'old', target), /仅准备失败/);
+  await assert.rejects(service.retryPreparation('p1', view.revision, item.id, item.digest, 'invalid'), /编号无效/);
+  assert.equal(targets.length, count);
+  const account = await service.ledger.status('xiaohongshu', 'authorA');
+  await service.ledger.acknowledge('xiaohongshu', 'authorA', account.digest, '已检查原页，未提交');
+  fail = false;
+  view = await service.retryPreparation('p1', view.revision, item.id, item.digest, target);
+  assert.equal(targets.at(-1), target); assert.equal(view.tasks[0]!.status, 'prepared'); assert.equal(f.submits(), 0);
+  await service.dispose(); await f.service.dispose();
+});
 test('运营取数只读复用明确比特绑定，停用与连接变化立即反映且不准备发布',async()=>{
  const f=await fixture(),uid='a'.repeat(24);let view=await f.service.view('p1');
  view=await f.service.addBinding('p1',view.revision,{name:'数据账号',channel:'bitbrowser',accountId:uid,connectionId:'feedback-window'});

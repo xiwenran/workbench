@@ -9,6 +9,8 @@ import {samePublishingImages,type PublishingImageIdentity} from './publishing-im
 import {publishingContentsEqual} from './publishing-text-evidence.js';
 import { automaticPublicationIds, normalizeManualPublicationReference, snapshotAutomaticPublication, type ManualPublicationObservation, type ManualPublicationReceipt, type ManualPublicationEvidence } from './publishing-manual.js';
 import { assertPublishingCleanupPlatform, executePublishingSnapshotCleanup, previewPublishingSnapshotCleanup, type PublishingSnapshotCleanupOptions, type PublishingSnapshotCleanupPlan, type PublishingSnapshotCleanupReceipt } from './publishing-snapshot-cleanup.js';
+import {normalizePublishingDiagnostic,type PublishingDiagnostic,type PublishingDiagnosticCode} from './publishing-submission.js';
+import type {CreatorPublicationObservation} from './publishing-creator-verification.js';
 
 export interface PublishingTask {
   schemaVersion: 1;
@@ -43,9 +45,11 @@ export type PublicationEvidence =
 export interface PublishingAdapter {
   prepare(task: PublishingTask, imageHashes?: readonly string[]): Promise<PublishingPreview>;
   inspect(task: PublishingTask, preview: PublishingPreview): Promise<PublishingPreview>;
-  submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress) => Promise<void>): Promise<PublishingSubmissionReceipt | void>;
+  submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress) => Promise<void>, onDiagnostic?: (code:PublishingDiagnosticCode)=>Promise<void>): Promise<PublishingSubmissionReceipt | void>;
   verify(task: PublishingTask, preview: PublishingPreview, receipt?: PublishingSubmissionReceipt): Promise<PublicationEvidence>;
   observeManualPublication?(task: PublishingTask, postId: string): Promise<ManualPublicationObservation>;
+  observeCreatorPublication?(task:PublishingTask,submittedAt:string,expectedPostId?:string):Promise<CreatorPublicationObservation>;
+  observePublicPublication?(task:PublishingTask,postId:string):Promise<PublicationEvidence>;
 }
 export interface PublishingRecord {
   schemaVersion: 1; task: PublishingTask; digest: string; imageHashes: string[];
@@ -54,12 +58,24 @@ export interface PublishingRecord {
   submissionReceipt?: PublishingSubmissionReceipt;
   submissionLog?: PublishingSubmissionLogEntry[];
   submissionFailure?: PublishingSubmissionFailure;
+  submissionDiagnostics?: PublishingDiagnostic[];
+  creatorVerification?: CreatorPublicationObservation;
+  publicVerification?: {status:'verified'|'pending'|'mismatch';checkedAt:string;postId:string};
   manualPublication?: ManualPublicationReceipt;
   snapshotCleanup?: PublishingSnapshotCleanupReceipt;
   attemptId?: string; contentKey?: string; reviewReport?: ReturnType<typeof reviewPublishingContent>;
 }
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 const fields = ['schemaVersion', 'taskId', 'platform', 'channel', 'profileId', 'accountId', 'title', 'content', 'images', 'review'];
+function publicEvidenceMatches(record:PublishingRecord,evidence:PublicationEvidence,postId:string) {
+  if(evidence.status!=='published'||evidence.source!=='public-note')return false;
+  let url:URL;try{url=new URL(evidence.url);}catch{return false;}
+  const hashes=(values:unknown):values is string[]=>Array.isArray(values)&&values.length===record.task.images.length&&values.every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v));
+  const complete=hashes(record.imageHashes)&&hashes(evidence.imageHashes);
+  const bytes=complete&&JSON.stringify(evidence.imageHashes)===JSON.stringify(record.imageHashes);
+  const pixels=complete&&record.preview?.imageIdentities?.length===record.task.images.length&&JSON.stringify(record.preview.imageIdentities.map(i=>i.sha256))===JSON.stringify(record.imageHashes)&&evidence.imageIdentities?.length===record.task.images.length&&JSON.stringify(evidence.imageIdentities.map(i=>i.sha256))===JSON.stringify(evidence.imageHashes)&&samePublishingImages(record.preview.imageIdentities,evidence.imageIdentities);
+  return Boolean((bytes||pixels)&&evidence.postId===postId&&/^[a-f0-9]{24}$/.test(postId)&&evidence.accountId===record.task.accountId&&evidence.title===record.task.title&&publishingContentsEqual(record.task.content,evidence.content)&&evidence.imageCount===record.task.images.length&&url.protocol==='https:'&&url.hostname==='www.xiaohongshu.com'&&url.pathname===`/explore/${postId}`&&!url.search&&!url.hash);
+}
 function taskId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)) throw new Error('任务编号仅支持字母、数字、横线和下划线，最长 80 字符');
 }
@@ -236,7 +252,15 @@ export class BrowserPublishingService {
         return job;
       };
       try {
-        const receipt = await this.adapter.submit(record.task, record.preview, onProgress);
+        const onDiagnostic = (code:PublishingDiagnosticCode) => {
+          const job=progressQueue.then(async()=>{
+            if(!acceptingProgress)throw new Error('本次提交记录已结束');
+            const entry=normalizePublishingDiagnostic(code);
+            if((record.submissionDiagnostics?.length??0)<32){record.submissionDiagnostics=[...record.submissionDiagnostics??[],entry];await this.save(record);}
+          });
+          progressQueue=job;void job.catch(()=>{progressFailed=true;});return job;
+        };
+        const receipt = await this.adapter.submit(record.task, record.preview, onProgress,onDiagnostic);
         await progressQueue;
         acceptingProgress = false;
         if (receipt) { record.submissionReceipt = receipt; await this.save(record); }
@@ -298,15 +322,7 @@ export class BrowserPublishingService {
     } else if (evidence.status === 'published' && evidence.source === 'yixiaoer-task') {
       if (record.task.channel !== 'yixiaoer' || record.submissionReceipt?.source !== 'yixiaoer-create-response' || evidence.taskId !== record.submissionReceipt.taskId || evidence.accountId !== record.task.accountId || evidence.providerStatus !== 'allsuccessful') evidence = { status: 'unknown', reason: '蚁小二任务归属或最终状态不符' };
     } else if (evidence.status === 'published') {
-      let url: URL | undefined;
-      try { url = new URL(evidence.url); } catch { /* 无效链接不能作为发布证据。 */ }
-      const validHashes=(values:unknown):values is string[]=>Array.isArray(values)&&values.length===record.task.images.length&&values.every(value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value));
-      const completeHashes=validHashes(record.imageHashes)&&validHashes(evidence.imageHashes);
-      const exactBytes=completeHashes&&JSON.stringify(evidence.imageHashes)===JSON.stringify(record.imageHashes);
-      const exactPixels=completeHashes&&Array.isArray(record.preview?.imageIdentities)&&record.preview.imageIdentities.length===record.task.images.length&&JSON.stringify(record.preview.imageIdentities.map(i=>i.sha256))===JSON.stringify(record.imageHashes)&&Array.isArray(evidence.imageIdentities)&&evidence.imageIdentities.length===record.task.images.length&&JSON.stringify(evidence.imageIdentities.map(i=>i.sha256))===JSON.stringify(evidence.imageHashes)&&samePublishingImages(record.preview.imageIdentities,evidence.imageIdentities);
-      if (record.task.channel !== 'bitbrowser' || record.submissionReceipt?.source !== 'observed-create-response' || evidence.postId !== record.submissionReceipt.postId || (!exactBytes&&!exactPixels)
-        || evidence.accountId !== record.task.accountId || !/^[a-f0-9]{24}$/.test(evidence.postId) || url?.protocol !== 'https:' || url.hostname !== 'www.xiaohongshu.com' || url.pathname !== `/explore/${evidence.postId}` || url.search || url.hash
-        || evidence.source !== 'public-note' || evidence.title !== record.task.title || !publishingContentsEqual(record.task.content,evidence.content) || evidence.imageCount !== record.task.images.length) evidence = { status: 'unknown', reason: '作品详情证据缺失，或账号、标题、正文、图片数量不符' };
+      if (record.task.channel !== 'bitbrowser' || record.submissionReceipt?.source !== 'observed-create-response' || !publicEvidenceMatches(record,evidence,record.submissionReceipt.postId)) evidence = { status: 'unknown', reason: '作品详情证据缺失，或账号、标题、正文、图片数量不符' };
     }
     record.status = evidence.status === 'pending' ? 'submitting' : evidence.status; record.evidence = evidence;
     await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, record.status, evidence.status === 'published' || evidence.status === 'pending' ? undefined : evidence.reason);
@@ -318,7 +334,24 @@ export class BrowserPublishingService {
       if (record.status === 'published') return record;
       if (record.manualPublication) return this.verifyManualAndSave(record);
       if (!record.preview || !['submitting', 'unknown'].includes(attempt.stage)) throw new Error('该任务尚未提交，不能核验为已发布');
-      return this.verifyAndSave(record);
+      await this.verifyAndSave(record);
+      // 补核只记录平台观察事实；不伪造创建回执、不改变原账本或解除暂停。
+      const submittedAt=record.submissionLog?.find(entry=>entry.stage==='pointer-intent')?.at;
+      if(record.task.channel==='bitbrowser'&&submittedAt&&this.adapter.observeCreatorPublication){
+        const expected=record.submissionReceipt?.source==='observed-create-response'?record.submissionReceipt.postId:undefined;
+        const observed=await this.adapter.observeCreatorPublication(record.task,submittedAt,expected);
+        if(observed.source!=='creator-published-list'||observed.accountId!==record.task.accountId||!Number.isFinite(Date.parse(observed.checkedAt)))throw new Error('后台补核证据归属无效');
+        if(observed.status==='published'&&(!observed.postId||!/^[a-f0-9]{24}$/.test(observed.postId)||observed.title!==record.task.title||(expected&&observed.postId!==expected)))throw new Error('后台作品编号或标题与任务不符');
+        record.creatorVerification=observed;
+        delete record.publicVerification;
+        await this.save(record);
+        if(observed.status==='published'&&observed.postId&&this.adapter.observePublicPublication){
+          const detail=await this.adapter.observePublicPublication(record.task,observed.postId);
+          record.publicVerification={postId:observed.postId,checkedAt:new Date().toISOString(),status:detail.status==='published'&&publicEvidenceMatches(record,detail,observed.postId)?'verified':detail.status==='published'?'mismatch':'pending'};
+          await this.save(record);
+        }
+      }
+      return record;
     });
   }
   /** User-confirmed registration only. It never prepares, uploads, submits or clears an account pause. */

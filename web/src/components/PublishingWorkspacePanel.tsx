@@ -13,7 +13,10 @@ const reviewLabels = { rightsConfirmed: '已确认图片与文字使用授权', 
 const emptyReview = () => ({ rightsConfirmed: false, factsConfirmed: false, platformRulesConfirmed: false, aiGenerated: '' as '' | 'yes' | 'no', commercial: '' as '' | 'yes' | 'no' });
 const imageKey = (id: string, digest: string, image: string, index: number) => JSON.stringify([id, digest, image, index]);
 const timeLabel = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-const publicationLabel = (item: PublishingWorkspaceView['tasks'][number]) => item.record?.manualPublication ? item.record.evidence?.status === 'published' && item.record.evidence.source === 'manual-user-confirmation' ? '人工发布已确认' : item.record.evidence?.status === 'pending' ? '人工提交，待公开核验' : '人工登记结果待核对' : statusLabels[item.status];
+type Publication = PublishingWorkspaceView['tasks'][number];
+const publicDetailVerified = (item: Publication) => Boolean(item.record?.creatorVerification?.postId && item.record.publicVerification?.status === 'verified' && item.record.publicVerification.postId === item.record.creatorVerification.postId);
+const creatorPublicationConfirmed = (item: Publication) => item.record?.creatorVerification?.status === 'published' && Boolean(item.record.creatorVerification.postId) && (publicDetailVerified(item) || (item.record.submissionReceipt?.source === 'observed-create-response' && item.record.submissionReceipt.postId === item.record.creatorVerification.postId));
+const publicationLabel = (item: Publication) => item.record?.manualPublication ? item.record.evidence?.status === 'published' && item.record.evidence.source === 'manual-user-confirmation' ? '人工发布已确认' : item.record.evidence?.status === 'pending' ? '人工提交，待公开核验' : '人工登记结果待核对' : item.record?.creatorVerification?.status === 'published' && item.record.evidence?.status !== 'published' ? creatorPublicationConfirmed(item) ? publicDetailVerified(item) ? '后台已发布，公开详情已核验' : '后台已发布，公开详情待核验' : '找到后台候选，待核对本次内容' : statusLabels[item.status];
 type Confirmation = { title: string; text: string; path: string; body: object; cleanup?: PublishingSnapshotCleanupPlan };
 
 type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps };
@@ -222,7 +225,12 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           <article className="publishing-workspace__detail">{task ? <><h3>{task.task.title}</h3><p>{publicationLabel(task)} · {timeLabel(task.scheduledAt)}（北京时间）</p><p>发布账号：{task.task.accountId}</p><p className="publishing-workspace__content">{task.task.content}</p><ol className="publishing-workspace__images">{task.task.images.map((image, index) => {
             const key = imageKey(task.id, task.digest, image, index);
             return <li key={key}><span>第 {index + 1} 张</span><img loading="lazy" src={`/api/publishing/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(task.id)}/media/${index}?digest=${encodeURIComponent(task.digest)}`} alt={`第 ${index + 1} 张`} onError={() => setImageStates(previous => ({ ...previous, [key]: 'error' }))} onLoad={() => setImageStates(previous => ({ ...previous, [key]: 'loaded' }))} /><code>{image}</code>{imageStates[key] === 'error' ? <p role="alert" className="publishing-workspace__image-error">图片无法核对，请检查原素材，在能够确认全部图片前不要授权发布。</p> : imageStates[key] !== 'loaded' && <p role="status">图片待加载，加载完成后才能授权发布。</p>}</li>;
-          })}</ol><p>内容核对：{Object.entries(reviewLabels).map(([key, label]) => `${label}：${task.task.review?.[key as keyof typeof review] ? '是' : '否'}`).join('；')}</p>{task.message && <p role="status">{task.message}</p>}{task.status === 'unknown' && <p role="status">提交结果未明，请核验原任务或人工检查平台作品记录，不要重复发布。</p>}
+          })}</ol><p>内容核对：{Object.entries(reviewLabels).map(([key, label]) => `${label}：${task.task.review?.[key as keyof typeof review] ? '是' : '否'}`).join('；')}</p>{task.message && !task.record?.creatorVerification && <p role="status">{task.message}</p>}
+            {task.record?.creatorVerification && <section aria-label="创作后台核验"><p role="status">{task.record.creatorVerification.status === 'published' ? creatorPublicationConfirmed(task) ? '创作后台的已发布列表已匹配本次作品。' : '找到后台候选，待核对本次内容。仅账号、标题和时间匹配，图文尚未完成核验或存在不符，不能确认是本次作品。' : `创作后台尚未确认本次作品：${task.record.creatorVerification.reason || '未找到匹配证据'}`}核验时间：{timeLabel(task.record.creatorVerification.checkedAt)}。</p>{task.record.creatorVerification.postId && <p>后台作品编号：{task.record.creatorVerification.postId}</p>}</section>}
+            {task.record?.submissionDiagnostics?.map((diagnostic, index) => <p role="status" key={`${diagnostic.code}:${diagnostic.at}:${index}`}>{submissionDiagnosticLabel(diagnostic.code)} · {timeLabel(diagnostic.at)}</p>)}
+            {task.record?.creatorVerification && !task.record.submissionReceipt && <p role="status">创建回执缺失，自动提交结果仍保留待核对状态。</p>}
+            {task.record?.publicVerification && <p role="status">{publicDetailVerified(task) ? '公开详情已核验，作品账号、标题、正文和图片与本次任务匹配。' : task.record.publicVerification.status === 'mismatch' ? '公开详情与本次任务不匹配，请人工核对。' : task.record.publicVerification.status === 'verified' ? '公开详情的作品编号与后台候选不一致，不能确认本次作品。' : '公开详情尚未取得完整匹配证据。'}核验时间：{timeLabel(task.record.publicVerification.checkedAt)}。</p>}
+            {task.status === 'unknown' && <p role="status">{creatorPublicationConfirmed(task) ? publicDetailVerified(task) ? '后台和公开详情已核验；自动提交结果仍保留待核对状态，请保留原任务，不要重复发布。' : '后台已确认发布，公开详情尚待核验。请核验原任务，不要重复发布。' : '提交结果未明，请核验原任务或人工检查平台作品记录，不要重复发布。'}</p>}
             <div className="publishing-workspace__actions">
               {!manual && task.status === 'draft' && button('上传并准备', () => setConfirmation({ title: '上传并准备', text: `将向账号 ${task.task.accountId} 上传「${task.task.title}」的 ${task.task.images.length} 张图片并填入正文，此步骤不公开发布。`, path: `/tasks/${task.id}/prepare`, body: { revision: view.revision } }))}
               {!manual && task.status === 'failed' && button('重新准备原任务', () => setConfirmation({ title: '重新准备原任务', text: '仅限此前准备失败、从未进入提交的原任务。须先在账号管理中核对并解除暂停；本次将重新上传原素材，之后仍需重新确认公开发布。已提交或结果未明的任务会被拒绝。', path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest } }))}
@@ -231,6 +239,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
               {['unknown', 'submitting', 'published'].includes(task.status) && button('核验发布结果', () => { void mutate(`/tasks/${task.id}/verify`, { revision: view.revision }); })}
               {!manual && ['draft', 'prepared', 'queued'].includes(task.status) && button('取消任务', () => { void mutate(`/tasks/${task.id}/cancel`, { revision: view.revision }); })}
             </div>
+            {!manual && task.status === 'failed' && task.task.channel === 'bitbrowser' && <ResumePreparationForm key={`${task.id}:${task.digest}`} busy={busy} onConfirm={target => setConfirmation({ title: '确认恢复原准备页', text: `原页编号：${target}。将核对原页账号与任务，保留匹配的图片和文案，仅补空字段，不重复上传图片，不公开提交。内容不匹配时停止；此前已提交或结果未明的任务会被拒绝。须先核对账号并解除暂停。`, path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest, target } })} />}
             {!manual && ['draft', 'prepared', 'queued'].includes(task.status) && <RescheduleForm key={`${task.id}:${task.scheduledAt}`} scheduledAt={task.scheduledAt} busy={busy} onSave={scheduledAt => { setConfirmation(null); void mutate(`/tasks/${task.id}/reschedule`, { revision: view.revision, scheduledAt }); }} />}
             {!manual && task.task.channel === 'bitbrowser' && ['prepared', 'unknown', 'submitting'].includes(task.status) && task.record?.preview && <ManualPublicationForm key={`${task.id}:${task.digest}`} busy={busy} onConfirm={reference => setConfirmation({ title: '确认登记本人手动提交', text: `账号：${task.task.accountId}。标题：${task.task.title}。作品编号或完整链接：${reference}。确认已在平台核对账号、正文、图片和公开范围，且本人手动提交。此处只登记结果，不会发布，也不会解除账号暂停；原自动执行记录保留。`, path: `/tasks/${task.id}/manual-publication`, body: { revision: view.revision, digest: task.digest, reference, confirmed: true } })} />}
             {task.record?.manualPublication && <p>已登记作品编号：{task.record.manualPublication.postId}。原自动执行记录已保留。<a href={`https://www.xiaohongshu.com/explore/${encodeURIComponent(task.record.manualPublication.postId)}`} target="_blank" rel="noreferrer">查看已登记作品</a></p>}
@@ -244,6 +253,20 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
     </main>
     {confirmation && <WorkbenchModal label={confirmation.title} onClose={() => setConfirmation(null)} compact><p>{confirmation.text}</p>{confirmation.cleanup && <><p>目录：{confirmation.cleanup.directory}</p><ol>{confirmation.cleanup.files.map(file => <li key={file.path}>{file.path}（{file.bytes} 字节）</li>)}</ol><p>合计：{confirmation.cleanup.totalBytes} 字节，移入废纸篓。</p></>}{(!approvalCurrent || !manualCurrent || !cleanupCurrent) && <p role="alert">图片尚未全部加载，或任务、清理计划等核对依据已变化，请返回重新检查。</p>}<div className="publishing-workspace__actions"><button type="button" onClick={() => setConfirmation(null)}>返回检查</button><button type="button" disabled={busy || !approvalCurrent || !manualCurrent || !cleanupCurrent} onClick={() => { if (!approvalCurrent || !manualCurrent || !cleanupCurrent) return; const chosen = confirmation; setConfirmation(null); if (chosen.cleanup) setCleanupPlan(null); void mutate(chosen.path, chosen.body); }}>确认继续</button></div></WorkbenchModal>}
   </div>;
+}
+
+function submissionDiagnosticLabel(code: string) {
+  return ({ 'request-shape-unrecognized': '创建请求格式未识别', 'request-query-present': '创建请求含额外参数，未采用为回执证据', 'request-body-unavailable': '创建请求内容无法读取', 'request-json-invalid': '创建请求内容格式无效', 'request-content-mismatch': '创建请求与本次内容不匹配', 'response-http-unexpected': '创建响应状态异常', 'response-shape-unrecognized': '创建响应格式未识别', 'response-read-failed': '创建响应读取失败', 'request-loading-failed': '创建请求加载失败', 'receipt-timeout': '创建回执缺失' } as Record<string, string>)[code] || '提交过程存在待核对记录';
+}
+
+function ResumePreparationForm({ busy, onConfirm }: { busy: boolean; onConfirm: (target: string) => void }) {
+  const [target, setTarget] = useState('');
+  const valid = /^[A-Fa-f0-9]{32}$/.test(target.trim());
+  return <form className="publishing-workspace__form" aria-label="恢复原准备页" onSubmit={event => { event.preventDefault(); if (!busy && valid) onConfirm(target.trim()); }}>
+    <label>原准备页编号<input required value={target} disabled={busy} maxLength={32} onInput={event => setTarget(event.currentTarget.value)} /></label>
+    <p>输入原页的 32 位编号，保留匹配图片与文案，仅补空字段，不重复上传，不公开提交。</p>
+    <button type="submit" disabled={busy || !valid}>核对并恢复原准备页</button>
+  </form>;
 }
 
 function ManualPublicationForm({ busy, onConfirm }: { busy: boolean; onConfirm: (reference: string) => void }) {
