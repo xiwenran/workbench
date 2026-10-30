@@ -1406,9 +1406,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
   .xhs-product__templates .xhs-product__template-heading h3) { font-size: 14px; font-weight: 600; }
 
 /* 页面顶部标题行：中栏标题与主区标题同一行、同一水平中线（行高 52px，对照原型 .hd），各页统一 */
-:root :is(.video-sidebar header, .video-toolbar, .zhifa-module--single .zf-page-head, .knowledge-reader__nav-heading) { box-sizing: border-box; height: 52px; min-height: 52px; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; }
+:root :is(.video-sidebar header, .video-toolbar, .zhifa-module--single .zf-page-head, .knowledge-reader__nav-heading, .history-workspace__title) { box-sizing: border-box; height: 52px; min-height: 52px; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; display: flex; align-items: center; }
 :root .zhifa-module .zf-workspace-main .zf-card > h3:first-child { box-sizing: border-box; height: 52px; margin: 0; display: flex; align-items: center; }
-:root :is(.zhifa-module .zf-workspace-scroll, .zhifa-module .zf-workspace-preview) { padding-top: 0; }
+:root :is(.zhifa-module .zf-workspace-scroll, .zhifa-module .zf-workspace-preview, .history-workspace__list, .history-workspace__preview) { padding-top: 0; }
 /* 知识库阅读区空状态标题与中栏「知识库」同一行：主区标题上移到页头线 */
 :root .knowledge-reader__empty { padding-top: 17px; }
 

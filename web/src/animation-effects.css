@@ -94,7 +94,8 @@
 :root .skill-row .native-skills-panel__tag { height: auto; padding: 0; background: transparent; color: var(--l3); font-size: 12px; white-space: nowrap; }
 /* 动画效果（原型）：分类条与网格直接铺在页面底色上，网格到输入框上沿为止；输入框为通栏卡片，左右与网格同留 24px */
 :root .skills-page .animation-gallery { padding: 0 24px; gap: 0; border: 0; background: transparent; }
-:root .skills-page .animation-gallery__scroll { margin-top: 6px; padding-bottom: 12px; }
+:root .skills-page .animation-gallery__scroll { margin-top: 6px; padding-bottom: 12px; scrollbar-width: none; }
+:root .skills-page .animation-gallery__scroll::-webkit-scrollbar { display: none; }
 :root .skills-page .third-party-skills__conversation .conversation__composer { width: calc(100% - 48px); margin: 0 24px 20px; }
 
 /* 扩展技能沿用工作台统一动效：选中项柔光环、卡片悬停上浮、按钮按下回弹。 */
