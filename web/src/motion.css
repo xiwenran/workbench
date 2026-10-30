@@ -19,8 +19,9 @@
 ::view-transition-new(root) { animation: wb-page-in 260ms var(--m-out) both; }
 @keyframes wb-page-out { to { opacity: 0; transform: translateY(calc(var(--dy, 1) * -14px)); } }
 @keyframes wb-page-in { from { opacity: 0; transform: translateY(calc(var(--dy, 1) * 18px)); } to { opacity: 1; transform: none; } }
-/* 模块切换已由视图过渡负责，原主区子元素进场动画关闭，避免叠加 */
-.main-stage > * { animation: none; }
+/* 模块切换已由视图过渡负责，原主区子元素进场动画关闭，避免叠加。
+   原动画带位移，使各模块外层成为内部固定定位顶栏的参照；关掉后需显式保留这一参照，否则会话顶栏会按整个窗口定位而错位、重叠。 */
+.main-stage > * { animation: none; transform: translateZ(0); }
 
 /* 弹窗 190ms 缩放淡入 */
 .workbench-modal { animation: wb-zoom-in 190ms var(--m-out) both; }
