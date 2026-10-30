@@ -1,10 +1,11 @@
+import type { VideoNotebookLayer } from './video-notebook.js';
 export type VideoTemplate = 'characters' | 'handdraw';
 export type VideoStatus = 'draft' | 'planned' | 'making_images' | 'making_audio' | 'ready' | 'rendering' | 'preview_ready' | 'approved' | 'complete' | 'failed' | 'unknown';
 export interface VideoDrawingPart { id: string; polygon: number[][] }
 export interface VideoSourceRect { x: number; y: number; w: number; h: number }
 export interface VideoDrawingStyle { preset: 'xili-notes-v1'; layout?: { paperColor?: string; paperGrain?: boolean; captionSize?: number; captionBaseline?: number; labelBottom?: number }; hand?: { assetId: string; nib: [number,number]; wrist?: [number,number]; scale?: number; forearmToEdge?: boolean } }
-export interface VideoDrawingAction { id: string; assetId: string; outlineAssetId?: string; drawingSpeed?: number; drawingPlaybackRate?: number; start: number; end: number; sceneEnd: number; drawingFrame: VideoSourceRect; drawingParts: VideoDrawingPart[]; drawingSourceRect?: VideoSourceRect; drawingSourcePolygon?: number[][]; title?: string }
-export interface VideoDrawingLabel { text: string; start: number; end: number; x: number; y: number; size: number; color: string; anchor?: 'lt'|'ls'|'ms'; bold?: boolean }
+export interface VideoDrawingAction { settleFrame?: VideoSourceRect; settleEnd?: number; id: string; assetId: string; outlineAssetId?: string; drawingSpeed?: number; drawingPlaybackRate?: number; start: number; end: number; sceneEnd: number; drawingFrame: VideoSourceRect; drawingParts: VideoDrawingPart[]; drawingSourceRect?: VideoSourceRect; drawingSourcePolygon?: number[][]; title?: string }
+export interface VideoDrawingLabel { gradientEnd?: string; text: string; start: number; end: number; x: number; y: number; size: number; color: string; anchor?: 'lt'|'ls'|'ms'; bold?: boolean }
 export interface VideoCharacterLayer { crop?: VideoSourceRect; type: 'image' | 'text' | 'arrow' | 'line' | 'underline'; points?: number[][]; lineWidth?: number; bold?: boolean; angle?: number; alpha?: number; progress?: number; assetId?: string; text?: string; x: number; y: number; w: number; h?: number; size?: number; color?: string; from?: number; to?: number; keys?: Array<{ t: number; x?: number; y?: number; w?: number; angle?: number; alpha?: number; progress?: number }> }
 export interface VideoShot { id: string; narration: string; imagePrompt: string; title?:string; imageAssetId?: string; seconds?: number; drawingParts?: VideoDrawingPart[]; drawingFrame?: VideoSourceRect; drawingSourceRect?: VideoSourceRect; drawingContextRect?: VideoSourceRect; drawingContextAssetId?: string; drawingSourcePolygon?: number[][]; drawingImageSha256?:string; characterImageSha256?:string; characterLayers?: VideoCharacterLayer[] }
 export interface VideoSource { id: string; kind: 'text' | 'link' | 'knowledge'; title: string; text: string; url?: string; knowledgePath?: string; knowledgeSection?: string; knowledgeExcerpt?: string; sourceSha256?: string; sha256: string }
@@ -24,12 +25,13 @@ export interface VideoDocument {
   drawingStyle?: VideoDrawingStyle;
   drawingActions?: VideoDrawingAction[];
   drawingLabels?: VideoDrawingLabel[];
+  drawingOverlays?: VideoNotebookLayer[];
   jobs: VideoJob[]; outputs: VideoOutput[];
   approval?: { revision: number; fingerprint: string; approvedAt: string };
   error?: string;
 }
-export interface VideoCreateInput { title: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number }
-export interface VideoUpdateInput { revision: number; sfx?: VideoDocument['sfx']; title?: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number; shots?: VideoShot[]; referenceAssetIds?: string[]; audioAssetId?: string; captions?: VideoCaption[];drawingStyle?: VideoDrawingStyle;drawingTool?:'hand'|'none'; drawingActions?: VideoDrawingAction[]; drawingLabels?: VideoDrawingLabel[] }
+export interface VideoCreateInput { handdrawPreset?: 'xili-notes-v1'; title: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number }
+export interface VideoUpdateInput { drawingOverlays?: VideoNotebookLayer[]; revision: number; sfx?: VideoDocument['sfx']; title?: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number; shots?: VideoShot[]; referenceAssetIds?: string[]; audioAssetId?: string; captions?: VideoCaption[];drawingStyle?: VideoDrawingStyle;drawingTool?:'hand'|'none'; drawingActions?: VideoDrawingAction[]; drawingLabels?: VideoDrawingLabel[] }
 export const VIDEO_TEMPLATES: Array<{ id: VideoTemplate; name: string; description: string }> = [
   { id: 'characters', name: '草地牛＋噜噜', description: '角色插画、动作与讲解' },
   { id: 'handdraw', name: '手绘讲解', description: '逐笔描绘、填色与口播' },

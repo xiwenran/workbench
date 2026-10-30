@@ -27,6 +27,22 @@ test('统一预设包含已确认的画幅、版式、速度与手部校准',()=
  assert.deepEqual(preset.layout,{paperColor:'#fdfdfc',paperGrain:false,captionSize:34,captionBaseline:844,labelBottom:774});
  assert.deepEqual(preset.drawing,{speed:3,playbackRate:7});assert.deepEqual(preset.title,{size:52,x:112,baseline:116});assert.equal(preset.label.size,26);assert.deepEqual(preset.hand,{nib:[136,98],wrist:[465,520],scale:.28,forearmToEdge:true});
 });
+test('新建本人手绘自动登记项目素材，波形参考不替换旁白，图层和移位保存重开',async()=>{
+ const f=await fixture();let d=await f.service.create('test',{title:'手绘笔记',template:'handdraw',handdrawPreset:'xili-notes-v1'});
+ assert.equal(d.referenceAssetIds.length,3);assert.equal(d.assets.length,4);assert.ok(d.drawingStyle?.hand?.assetId);
+ d=await f.service.addAsset('test',d.id,{revision:d.revision,kind:'audio',filename:'voice.wav',bytes:wav()});const voice=d.audioAssetId;
+ d=await f.service.addAsset('test',d.id,{revision:d.revision,kind:'audio',filename:'reference.wav',bytes:wav(),reference:true});assert.equal(d.audioAssetId,voice);
+ const action={...f.action,assetId:d.referenceAssetIds[0]!,outlineAssetId:undefined,settleFrame:{x:.02,y:.2,w:.4,h:.5},settleEnd:6};
+ const overlays=[{id:'note',kind:'handwriting' as const,text:'先听再决定',start:6,drawEnd:8,end:10,frame:{x:.55,y:.2,w:.4,h:.2}},{id:'wave',kind:'waveform' as const,assetId:d.assets.at(-1)!.id,start:6,drawEnd:8,end:10,frame:{x:.55,y:.45,w:.4,h:.2}}];
+ d=await f.service.update('test',d.id,{revision:d.revision,shots:[{id:randomUUID(),narration:'测试',imagePrompt:'手绘',seconds:10}],drawingActions:[action],drawingOverlays:overlays,captions:[{start:0,end:10,text:'测试'}]});
+ const reopened=new VideoWorkspaceService(f.options);d=await reopened.get('test',d.id);assert.equal(d.drawingOverlays?.length,2);assert.deepEqual(d.drawingActions?.[0]?.settleFrame,action.settleFrame);
+ await reopened.preview('test',d.id,d.revision);await reopened.idle();d=await reopened.get('test',d.id);assert.equal(d.error,undefined);
+ assert.equal(f.manifest().overlays[1].path,d.assets.at(-1)!.path);assert.equal(f.manifest().overlays[1].assetId,undefined);assert.deepEqual(f.manifest().actions[0].settleFrame,action.settleFrame);
+ await assert.rejects(reopened.update('test',d.id,{revision:d.revision,drawingActions:[{...action,settleEnd:4}]}),/主体移位/);
+ await assert.rejects(reopened.update('test',d.id,{revision:d.revision,drawingOverlays:[{...overlays[0]!,end:11}]}),/手绘笔记/);
+ await assert.rejects(reopened.update('test',d.id,{revision:d.revision,drawingOverlays:[{...overlays[0]!,start:4}]}),/持笔动作时间重叠/);
+ d=await reopened.update('test',d.id,{revision:d.revision,template:'characters'});assert.equal(d.drawingOverlays,undefined);
+});
 test('保存重开后完整透传预设、登记手图、mask、倍率和标注格式，切模板清理',async()=>{
  const f=await fixture();let d=await f.service.addAsset('test',f.d.id,{revision:f.d.revision,kind:'audio',filename:'voice.wav',bytes:wav()});
  const action={...f.action,drawingSpeed:2,drawingPlaybackRate:6};

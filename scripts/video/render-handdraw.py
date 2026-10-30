@@ -10,7 +10,7 @@ packages = os.environ.get('VIDEO_PYTHON_PACKAGES')
 if packages:
     sys.path.insert(0, packages)
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageColor
 
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 os.environ['HANDDRAW_HANZI_FETCH'] = '0'
@@ -20,6 +20,7 @@ import stroke_assets
 import illustration_layers
 from hand_assets import prepare_hand
 from video_renderer import asset_tip
+from handdraw_notebook import Notebook, rect, number
 
 manifest, output, duration = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3])
 p = json.loads(manifest.read_text())
@@ -57,13 +58,16 @@ for label in labels:
     anchor = label.get('anchor', 'lt')
     if anchor not in ('lt', 'ls', 'ms') or not isinstance(label.get('bold', False), bool):
         raise ValueError('Invalid handdraw label alignment or weight')
+    if label.get('gradientEnd') is not None and not re.fullmatch(r'#[0-9a-fA-F]{6}', label['gradientEnd']):
+        raise ValueError('Invalid emphasis gradient')
     bounds = ImageDraw.Draw(Image.new('RGB', (1, 1))).textbbox((label['x'], label['y']), text, font=label_font, anchor=anchor, stroke_width=1 if label.get('bold') else 0)
     if bounds[0] < 0 or bounds[1] < 0 or bounds[2] > width or bounds[3] > label_bottom:
         raise ValueError('Handdraw label exceeds the canvas or subtitle boundary')
     prepared_labels.append((label, label_font))
 assets = output / 'draw-assets'
-stroke_assets.configure_assets(assets, str(font), 0, fps)
+stroke_assets.configure_assets(assets, str(base / p.get('font', p['captionFont'])), 0, fps)
 os.environ['HANDDRAW_ASSET_CACHE'] = str(assets / 'hanzi-cache')
+notebook = Notebook(p.get('overlays', []), base, assets, width, height, duration)
 actions = p.get('actions', [])
 if not actions or len(actions) > 100:
     raise ValueError('Handdraw requires 1–100 semantic illustration actions')
@@ -81,6 +85,10 @@ for index, action in enumerate(actions):
         raise ValueError('Drawing action must fit the preview; preview should include complete drawing actions')
     if scene_end > duration + .001:
         raise ValueError('Preview must include the complete handdraw scene')
+    if action.get('settleFrame') is not None:
+        rect(action['settleFrame'])
+        number(action.get('settleEnd'), end + .001, scene_end)
+        action = dict(action, settleStart=end)
     if action.get('title'):
         title = str(action['title'])
         if len(title) > 20:
@@ -200,6 +208,16 @@ if p.get('hand'):
     hand = source.resize((max(1, round(source.width * scale)), max(1, round(source.height * scale))), Image.Resampling.LANCZOS)
     nib = [v * scale for v in calibrated['nib']]
     hand_calibration = {'sourceSize': list(source.size), 'scale': scale, 'nib': nib, 'forearmToEdge': forearm_to_edge, 'bottomAtTipZero': (source.height - calibrated['nib'][1]) * scale}
+def notebook_pen(image, x, y, opacity):
+    if hand is None:
+        return
+    tool = Image.new('RGBA', (width, height))
+    tool.alpha_composite(hand, (round(x-nib[0]), round(y-nib[1])))
+    alpha = np.asarray(tool.getchannel('A')).astype(float)
+    fade = np.clip((height*.81-np.arange(height))/(height*.04), 0, 1)
+    tool.putalpha(Image.fromarray((alpha*fade[:, None]*opacity).astype('uint8')))
+    image.alpha_composite(tool)
+
 def frame(t):
     image = paper_frame.copy()
     for title in titles:
@@ -241,7 +259,17 @@ def frame(t):
                 artwork = Image.blend(artwork, original, detail_mix)
         else:
             artwork = Image.fromarray(illustration_layers.compose(layers, progress))
-        image.alpha_composite(artwork, (round(action['x']), round(action['y'])))
+        x, y = action['x'], action['y']
+        if action.get('settleFrame') and t >= action['settleStart']:
+            q = min(1., (t-action['settleStart'])/(action['settleEnd']-action['settleStart']))
+            q = q*q*(3-2*q)
+            a, b, c, d = rect(action['settleFrame'])
+            scale = min(c*width/original.width, d*height/original.height)
+            target_w, target_h = original.width*scale, original.height*scale
+            x += (a*width+(c*width-target_w)/2-x)*q
+            y += (b*height+(d*height-target_h)/2-y)*q
+            artwork = artwork.resize((max(1, round(original.width+(target_w-original.width)*q)), max(1, round(original.height+(target_h-original.height)*q))), Image.Resampling.LANCZOS)
+        image.alpha_composite(artwork, (round(x), round(y)))
         if hand is not None and progress < 1:
             tip, lift = asset_tip(metadata, progress)
             tool = Image.new('RGBA', (width, height))
@@ -253,11 +281,23 @@ def frame(t):
             exit_alpha = min(1., (1 - progress) / .06)
             tool.putalpha(Image.fromarray((alpha * fade[:, None] * exit_alpha).astype('uint8')))
             image.alpha_composite(tool)
+    notebook.draw(image, t, notebook_pen)
     for label, label_font in prepared_labels:
         if label['start'] <= t < label['end']:
-            ImageDraw.Draw(image).text((label['x'], label['y']), label['text'], font=label_font, fill=label['color'], anchor=label.get('anchor', 'lt'), stroke_width=1 if label.get('bold') else 0)
-            if label.get('bold'):
-                ImageDraw.Draw(image).line((label['x'] + 2, label['y'] + 23, label['x'] + 62, label['y'] + 23), fill='#b77822', width=4)
+            style = dict(font=label_font, anchor=label.get('anchor', 'lt'), stroke_width=1 if label.get('bold') else 0)
+            if label.get('gradientEnd'):
+                mask = Image.new('L', image.size)
+                ImageDraw.Draw(mask).text((label['x'], label['y']), label['text'], fill=255, **style)
+                bounds = mask.getbbox()
+                if bounds:
+                    left, top, right, bottom = bounds
+                    a, b = np.array(ImageColor.getrgb(label['color'])), np.array(ImageColor.getrgb(label['gradientEnd']))
+                    colors = np.rint(a+(b-a)*np.linspace(0, 1, right-left)[:, None]).astype('uint8')
+                    gradient = Image.fromarray(np.tile(colors[None, :, :], (bottom-top, 1, 1))).convert('RGBA')
+                    gradient.putalpha(mask.crop(bounds))
+                    image.alpha_composite(gradient, (left, top))
+            else:
+                ImageDraw.Draw(image).text((label['x'], label['y']), label['text'], fill=label['color'], **style)
     cue = next((c for c in p['captions'] if c['start'] <= t < c['end']), None)
     if cue:
         draw = ImageDraw.Draw(image)

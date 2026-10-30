@@ -28,8 +28,9 @@ export async function verifyVideoSigning(directory,preSignPath){
 }
 
 export function validateVideoEntries(entries,manifest){
-  validateVideoSourceEntries(Object.keys(manifest.files).filter(file=>file.startsWith('scripts/video/')||file.startsWith('vendor/video/')));
-  const prefixes=['scripts/video/','vendor/video/','video/','bin/','node_modules/'];
+  const sourcePrefixes=['scripts/video/','vendor/video/','tools/handdraw-production/assets/','skills/ip-handdraw-video/'];
+  validateVideoSourceEntries(Object.keys(manifest.files).filter(file=>sourcePrefixes.some(prefix=>file.startsWith(prefix))));
+  const prefixes=[...sourcePrefixes,'video/','bin/','node_modules/'];
   const actual=entries.filter(file=>prefixes.some(prefix=>file.startsWith(prefix))).sort();
   const expected=[...Object.keys(manifest.files),'video/runtime-manifest.json'].sort();
   if(JSON.stringify(actual)!==JSON.stringify(expected))throw new Error('视频运行资源含缺项或清单外文件');

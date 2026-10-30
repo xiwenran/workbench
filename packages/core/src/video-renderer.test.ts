@@ -27,6 +27,14 @@ test('video renderer rejects manifest outside its owning project', async () => {
   const a = await fixture(), b = await fixture();
   await assert.rejects(validateVideoRenderInput({ ...a, manifestPath: b.manifestPath }), /清单必须/);
 });
+test('笔记图片与波形均计入确认摘要并拒绝越界路径',async()=>{
+ const a=await fixture();await fs.writeFile(path.join(a.projectRoot,'insert.png'),'before');
+ const manifest={version:1,style:'HANDDRAW',voice:{path:'voice.wav'},overlays:[{kind:'image',path:'insert.png'},{kind:'waveform',path:'voice.wav'}]};
+ const input={...a,renderer:'handdraw' as const};await fs.writeFile(a.manifestPath,JSON.stringify(manifest));const before=await validateVideoRenderInput(input);
+ await fs.writeFile(path.join(a.projectRoot,'insert.png'),'changed');assert.notEqual(await validateVideoRenderInput(input),before);
+ await assert.rejects(renderVideo({...input,expectedInputFingerprint:before}),/短样确认后的素材/);
+ const b=await fixture();manifest.overlays[1]!.path=path.relative(a.projectRoot,path.join(b.projectRoot,'voice.wav'));await fs.writeFile(a.manifestPath,JSON.stringify(manifest));await assert.rejects(validateVideoRenderInput(input),/素材路径越过/);
+});
 test('video renderer rejects parent traversal and symlink assets', async () => {
   const a = await fixture(), b = await fixture();
   a.manifest.voice.path = '../outside.wav';

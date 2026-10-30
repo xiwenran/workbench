@@ -31,7 +31,7 @@ export async function prepareWindowsVideo({ resourceRoot, dependencyRoot, config
   }
   if (process.platform === 'win32') await probeWindowsVideo(resourceRoot, configuration.pythonSource);
   const files = {};
-  for (const directory of ['scripts/video', 'vendor/video', 'node_modules/@napi-rs', 'video/python-packages', 'bin']) {
+  for (const directory of ['scripts/video', 'vendor/video', 'tools/handdraw-production/assets', 'skills/ip-handdraw-video', 'node_modules/@napi-rs', 'video/python-packages', 'bin']) {
     for (const [name, entry] of Object.entries(await inventory(path.join(resourceRoot, directory)))) files[`${directory}/${name}`] = entry.sha256;
   }
   for (const name of ['ffmpeg', 'ffprobe']) { const rel = `video/${name}-LICENSE.txt`; files[rel] = sha256(await fs.readFile(path.join(resourceRoot, rel))); }

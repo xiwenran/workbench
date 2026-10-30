@@ -10,7 +10,9 @@ const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const filtered=source=>!['__pycache__','.DS_Store'].includes(path.basename(source))&&!/\.(?:pyc|pyo)$/.test(source);
 export const videoSourceFiles=Object.entries({
-  'scripts/video':['render-autopilot.mjs','render-common.mjs','render-handdraw.py','render-native.mjs'],
+  'scripts/video':['render-autopilot.mjs','render-common.mjs','render-handdraw.py','handdraw_notebook.py','render-native.mjs'],
+  'tools/handdraw-production/assets':['ip-hand.png','ip-anchor.png','identity.png','style.png'],
+  'skills/ip-handdraw-video':['SKILL.md','references/handdraw-notebook.md'],
   'vendor/video':['README.md','character-references.json','runtime-lock.json','upstream-lock.json'],
   'vendor/video/fonts':['LXGWWenKai-Regular.ttf','LXGWWenKai-Regular.ttf.OFL.txt','NotoSansSC-Regular.ttf','NotoSansSC-Regular.ttf.OFL.txt','manifest.json'],
   'vendor/video/handdraw':['LICENSE','assets/hands/catalog.json','assets/hands/navy.png','assets/hanzi/gb2312-strokes.json.xz','assets/hanzi/ARPHICPL.TXT','assets/hanzi/NOTICE.txt'],
@@ -31,7 +33,7 @@ export async function verifyVideoSources(root){
     else if(stat.isFile())files.push(relative);
     else throw new Error('视频源码资源不是普通文件');
   }
-  for(const directory of ['scripts/video','vendor/video'])await walk(directory);
+  for(const directory of ['scripts/video','vendor/video','tools/handdraw-production/assets','skills/ip-handdraw-video'])await walk(directory);
   validateVideoSourceEntries(files);
 }
 
@@ -45,6 +47,7 @@ export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=
   try{await fs.access(marker);throw new Error('视频运行资源目录已有清单，请验证或使用新的构建目录');}catch(error){if(error.code!=='ENOENT')throw error;}
   await fs.cp(path.join(sourceRoot,'scripts/video'),path.join(resourceRoot,'scripts/video'),{recursive:true,filter:filtered});
   await fs.cp(path.join(sourceRoot,'vendor/video'),path.join(resourceRoot,'vendor/video'),{recursive:true,filter:filtered});
+  for(const directory of ['tools/handdraw-production/assets','skills/ip-handdraw-video'])await fs.cp(path.join(sourceRoot,directory),path.join(resourceRoot,directory),{recursive:true,filter:filtered});
   await fs.mkdir(path.dirname(marker),{recursive:true});
   if(!configuration){await fs.writeFile(marker,JSON.stringify({version:1,target,available:false,reason:'视频组件尚未准备此系统版本'},null,2)+'\n',{flag:'wx'});return;}
   if(target==='win32-x64')return prepareWindowsVideo({resourceRoot,dependencyRoot,configuration,lock,cacheRoot,pythonForExtraction});
@@ -86,7 +89,7 @@ export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=
   if(checked.stdout.trim()!=='video-python-ready')throw new Error('视频 Python 组件未就绪');
   const files={};
   async function inventory(relative){for(const entry of (await fs.readdir(path.join(resourceRoot,relative),{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){const rel=`${relative}/${entry.name}`;if(!filtered(rel))continue;if(entry.isSymbolicLink())throw new Error('视频资源含符号链接');if(entry.isDirectory())await inventory(rel);else if(entry.isFile())files[rel]=sha(await fs.readFile(path.join(resourceRoot,rel)));}}
-  for(const directory of ['scripts/video','vendor/video','node_modules/@napi-rs','video/python-packages','bin'])await inventory(directory);
+  for(const directory of ['scripts/video','vendor/video','tools/handdraw-production/assets','skills/ip-handdraw-video','node_modules/@napi-rs','video/python-packages','bin'])await inventory(directory);
   for(const name of ['ffmpeg','ffprobe']){const relative=`video/${name}-LICENSE.txt`;files[relative]=sha(await fs.readFile(path.join(resourceRoot,relative)));}
   await fs.writeFile(marker,JSON.stringify({version:1,target,available:true,python:configuration.pythonSource,lockSha256:sha(JSON.stringify(lock)),files},null,2)+'\n',{flag:'wx'});
 }

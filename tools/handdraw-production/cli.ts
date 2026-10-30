@@ -16,7 +16,7 @@ const runtime=path.resolve(option('--runtime')??process.env.WORKBENCH_VIDEO_RUNT
 const project=path.resolve(arg??'.');
 const json=async(file:string)=>JSON.parse(await fs.readFile(file,'utf8'));
 async function currentRuntime(){
- for(const file of ['render-handdraw.py','render-native.mjs','render-common.mjs','render-autopilot.mjs']){
+ for(const file of ['render-handdraw.py','handdraw_notebook.py','render-native.mjs','render-common.mjs','render-autopilot.mjs']){
   const digest=(p:string)=>fs.readFile(p).then(b=>createHash('sha256').update(b).digest('hex'));
   if(await digest(path.join(runtime,'scripts/video',file))!==await digest(path.join(repo,'scripts/video',file)))throw Error('视频运行组件与当前源码不一致，请准备对应版本资源；不能直接使用旧安装包的渲染器');
  }
@@ -39,7 +39,7 @@ async function importWorkbench(){
  const service=new VideoWorkspaceService({getProject:async(id)=>{if(id!==projectId)throw Error('项目编号不符');return {path:workspace};},runtimeRoot:runtime,fonts:{hand:await owned(project,m.font??m.captionFont),caption:await owned(project,m.captionFont)}});
  let d=await service.create(projectId,{title:m.title??'统一手绘视频',template:'handdraw',targetSeconds:Math.min(1800,m.captions.at(-1).end)});
  try{
-  const files=new Set<string>([...m.actions.flatMap((a:any)=>[a.path,...(a.outlineMask?[a.outlineMask]:[])]),m.hand.path]);const map=new Map<string,string>();
+  const files=new Set<string>([...m.actions.flatMap((a:any)=>[a.path,...(a.outlineMask?[a.outlineMask]:[])]),m.hand.path,...(m.overlays??[]).filter((l:any)=>l.kind==='image').map((l:any)=>l.path)]);const map=new Map<string,string>();
   for(const rel of files){d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'image',filename:path.basename(rel),bytes:await fs.readFile(await owned(project,rel))});map.set(rel,d.assets.at(-1)!.id);}
   const info=await fs.readFile(path.join(project,'project-info.json'),'utf8').then(JSON.parse).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
   for(const rel of info?.references??[]){d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'image',filename:path.basename(rel),bytes:await fs.readFile(await owned(project,rel)),reference:true});}
@@ -47,9 +47,10 @@ async function importWorkbench(){
   const probe=await resolveVideoTool('ffprobe',runtime),duration=Number(JSON.parse((await execute(probe,['-v','error','-show_entries','format=duration','-of','json',audio])).stdout).format.duration);
   d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'audio',filename:path.basename(audio),bytes:await fs.readFile(audio)});
   const mapped=(file:string)=>{const id=map.get(file);if(!id)throw Error('素材未登记');return id;};
-  const actions=m.actions.map((a:any,i:number)=>({id:a.id??`action-${i}`,assetId:mapped(a.path),...(a.outlineMask?{outlineAssetId:mapped(a.outlineMask)}:{}),start:a.start,end:a.end,sceneEnd:a.sceneEnd,drawingFrame:{x:a.x/m.width,y:a.y/m.height,w:a.w/m.width,h:a.h/m.height},drawingParts:a.parts,drawingSpeed:a.drawingSpeed??preset.drawing.speed,drawingPlaybackRate:a.drawingPlaybackRate??preset.drawing.playbackRate}));
+  for(const rel of new Set<string>((m.overlays??[]).filter((l:any)=>l.kind==='waveform').map((l:any)=>l.path))){d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'audio',filename:path.basename(rel),bytes:await fs.readFile(await owned(project,rel)),reference:true});map.set(rel,d.assets.at(-1)!.id);}
+  const actions=m.actions.map((a:any,i:number)=>({...((a.settleFrame)?{settleFrame:a.settleFrame,settleEnd:a.settleEnd}:{}),id:a.id??`action-${i}`,assetId:mapped(a.path),...(a.title?{title:a.title}:{}),...(a.crop?{drawingSourceRect:a.crop}:{}),...(a.polygon?{drawingSourcePolygon:a.polygon}:{}),...(a.outlineMask?{outlineAssetId:mapped(a.outlineMask)}:{}),start:a.start,end:a.end,sceneEnd:a.sceneEnd,drawingFrame:{x:a.x/m.width,y:a.y/m.height,w:a.w/m.width,h:a.h/m.height},drawingParts:a.parts,drawingSpeed:a.drawingSpeed??preset.drawing.speed,drawingPlaybackRate:a.drawingPlaybackRate??preset.drawing.playbackRate}));
   const {path:handPath,...handCalibration}=m.hand;
-  d=await service.update(projectId,d.id,{revision:d.revision,shots:[{id:randomUUID(),narration:m.captions.map((c:any)=>c.text).join(''),imagePrompt:'统一IP手绘情境',seconds:duration}],captions:m.captions,drawingActions:actions,drawingLabels:(m.labels??[]).map((l:any)=>({...l,x:l.x/m.width,y:l.y/m.height})),drawingStyle:{preset:preset.id,layout:m.layout,hand:{...handCalibration,assetId:mapped(handPath)}}});
+  d=await service.update(projectId,d.id,{revision:d.revision,shots:[{id:randomUUID(),narration:m.captions.map((c:any)=>c.text).join(''),imagePrompt:'统一IP手绘情境',seconds:duration}],captions:m.captions,drawingActions:actions,drawingOverlays:(m.overlays??[]).map((l:any)=>{const {path:material,...value}=l;return {...value,...(material?{assetId:mapped(material)}:{})};}),drawingLabels:(m.labels??[]).map((l:any)=>({...l,x:l.x/m.width,y:l.y/m.height})),drawingStyle:{preset:preset.id,layout:m.layout,hand:{...handCalibration,assetId:mapped(handPath)}}});
   const reopened=await service.get(projectId,d.id);if(JSON.stringify(reopened.drawingStyle)!==JSON.stringify(d.drawingStyle))throw Error('保存重开预设不一致');
   const receipt={projectId,videoId:d.id,revision:d.revision,directory:path.join(workspace,'video',d.id),savedAndReopened:true};await fs.writeFile(path.join(project,'workbench-import.json'),JSON.stringify(receipt,null,2));console.log(JSON.stringify(receipt));
  }finally{await service.dispose();}
@@ -76,7 +77,7 @@ else if(command==='prepare'){await script('prepare.py');}
 else if(command==='export'){
  if(!rest[0])throw Error('export 需要新的导出目录');const target=path.resolve(rest[0]);if(target===project||target.startsWith(project+path.sep))throw Error('导出目录应位于制作项目之外');
  const raw=await fs.readFile(await owned(project,'manifest.json')),m=JSON.parse(raw.toString('utf8'));if(m.style!=='HANDDRAW'||m.version!==1)throw Error('仅导出手绘制作项目');
- const files=new Set<string>(['manifest.json',m.voice.path,m.captionFont,...(m.font?[m.font]:[]),...(m.hand?.path?[m.hand.path]:[]),...m.actions.flatMap((a:any)=>[a.path,...(a.outlineMask?[a.outlineMask]:[]),...(a.context?.path?[a.context.path]:[])])]);
+ const files=new Set<string>(['manifest.json',m.voice.path,m.captionFont,...(m.overlays??[]).filter((l:any)=>l.path).map((l:any)=>l.path),...(m.font?[m.font]:[]),...(m.hand?.path?[m.hand.path]:[]),...m.actions.flatMap((a:any)=>[a.path,...(a.outlineMask?[a.outlineMask]:[]),...(a.context?.path?[a.context.path]:[])])]);
  for(const rel of ['project-info.json','preset.json','narration.json','scenes.json','speech.json','README.md','prompt-template.md','font.OFL.txt','assets/font.OFL.txt','accepted-preview.mp4']){try{await fs.lstat(path.join(project,rel));files.add(rel);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}}
  if(files.has('project-info.json'))for(const rel of (await json(await owned(project,'project-info.json'))).references??[])files.add(rel);
  const sources=new Map<string,string>();for(const rel of files)sources.set(rel,await owned(project,rel));await fs.mkdir(target);const hashes:Record<string,string>={};

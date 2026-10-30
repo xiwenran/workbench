@@ -1,4 +1,21 @@
 .video-module, .video-module__project { height: 100%; min-height: 0; }
+.video-notebook-list { display: grid; gap: 6px; padding: 0; list-style: none; margin: 12px 0; }
+.video-notebook-list button { display: grid; gap: 4px; width: 100%; text-align: left; padding: 10px 12px; }
+.video-notebook-list strong { font-size: var(--t-font-13); font-weight: var(--t-weight-medium); }
+.video-notebook-list small { color: var(--t-text-secondary); font-size: var(--t-font-12); }
+.video-notebook-motion { display: flex; justify-content: space-between; width: 100%; margin-bottom: 10px; }
+.video-notebook-motion span { color: var(--t-text-secondary); }
+.video-notebook-form, .video-notebook-form fieldset { display: grid; gap: 16px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.video-notebook-form label { display: grid; gap: 6px; min-width: 0; font-size: var(--t-font-13); color: var(--t-text-secondary); }
+.video-notebook-form input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--t-line-subtle); border-radius: var(--t-radius-sm); background: var(--t-bg-subtle); color: var(--t-text-primary); padding: 8px 10px; font: inherit; box-shadow: none; }
+.video-notebook-form input[type=color] { padding: 4px; }
+.video-notebook-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.video-notebook-form summary { cursor: pointer; color: var(--t-text-secondary); font-size: var(--t-font-13); padding-bottom: 10px; }
+.video-notebook-form footer { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--t-line-subtle); padding-top: 16px; }
+.video-notebook-form footer span { flex: 1; }
+.video-notebook-form footer button { min-height: 36px; padding: 8px 14px; border: 1px solid var(--t-line-subtle); border-radius: var(--t-radius-sm); background: var(--t-bg-raised); color: var(--t-text-primary); font: inherit; font-size: var(--t-font-13); }
+.video-notebook-form footer .video-primary { background: var(--t-accent); color: var(--t-accent-on); border-color: var(--t-accent); }
+.video-notebook-form button:disabled { opacity: .5; cursor: not-allowed; }
 .video-module[hidden], .video-module__project[hidden] { display: none; }
 .video-studio { flex: 1; min-height: 0; display: flex; }
 .video-studio > .video-scroll { flex: 1; min-width: 0; }

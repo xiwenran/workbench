@@ -89,7 +89,7 @@ export function createVideosRouter(service: VideoWorkspaceService, options: Loca
   app.get('/videos/:id/usage', async c => c.json(await service.usage(required(c.req.query('projectId'), '项目'), identifier(c.req.param('id'), '视频'))));
   app.post('/videos', async c => {
     const data = object(await c.req.json());
-    return c.json(await service.create(required(data.projectId, '项目'), { title: data.title, brief: data.brief, audience: data.audience, template: data.template, ratio: data.ratio, targetSeconds: data.targetSeconds }), 201);
+    return c.json(await service.create(required(data.projectId, '项目'), { title: data.title, brief: data.brief, audience: data.audience, template: data.template, ratio: data.ratio, targetSeconds: data.targetSeconds, handdrawPreset:data.handdrawPreset }), 201);
   });
   app.patch('/videos/:id', async c => {
     const data = object(await c.req.json());

@@ -11,7 +11,7 @@ import { tsImport } from 'tsx/esm/api';
 const { parseRuntimeComponentCatalog, validateFiles, safeRelative, inMount } = await tsImport('../packages/core/src/runtime-component-catalog.ts', import.meta.url);
 export const catalogRelativePath = 'runtime-components/catalog.json';
 export const componentLabels = Object.freeze({ codex: 'AI 引擎', 'echo-runtime': '任务规则与知识库', 'windows-git': 'Windows 执行工具', rongjing: '图文合成', video: '视频制作', 'computer-use': '电脑操作' });
-export const componentMounts = target => ({ codex: [`vendor/codex/${target}`], 'echo-runtime': [`echo/runtime/${target}`], 'windows-git': ['git-runtime/win32-x64'], rongjing: [`rongjing/${target}`], video: ['scripts/video', 'vendor/video', 'video', 'bin', 'node_modules/@napi-rs'], 'computer-use': [`computer-use/${target}`] });
+export const componentMounts = target => ({ codex: [`vendor/codex/${target}`], 'echo-runtime': [`echo/runtime/${target}`], 'windows-git': ['git-runtime/win32-x64'], rongjing: [`rongjing/${target}`], video: ['scripts/video', 'vendor/video', 'tools/handdraw-production/assets', 'skills/ip-handdraw-video', 'video', 'bin', 'node_modules/@napi-rs'], 'computer-use': [`computer-use/${target}`] });
 export const baseResourcePaths = ['wechat', 'echo/workflow-sources', 'echo/pipeline-sources', 'echo/hook-sources', 'echo/echo-hook-runner.py', 'vendor/codex/manifest.json', 'vendor/codex/LICENSE', 'vendor/codex/NOTICE', 'animation-effects', 'social-research/android', 'product-workspace', 'mobile-douyin'];
 export const canonicalBytes = value => Buffer.from(JSON.stringify(value) + '\n');
 export const digestBytes = bytes => createHash('sha256').update(bytes).digest('hex');

@@ -48,6 +48,7 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
     if (action.context?.path !== undefined) files.push(action.context.path);
   }
   if (data.hand?.path) files.push(data.hand.path);
+  for (const layer of data.overlays ?? []) if (layer.kind === 'image' || layer.kind === 'waveform') files.push(layer.path);
   const fingerprints: string[] = [];
   for (const file of files) {
     if (typeof file !== 'string' || /^(?:[a-z]+:|[\\/])/i.test(file) || file.includes('\\')) throw new Error('素材必须使用项目内相对路径');

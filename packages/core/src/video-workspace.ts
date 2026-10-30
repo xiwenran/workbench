@@ -11,6 +11,7 @@ import { acquireVideoLock } from './video-lock.js';
 import { resolveVideoTool } from './video-runtime.js';
 import { synthesizeVideoSpeech } from './video-speech.js';
 import { XILI_HANDDRAW_PRESET } from './video-handdraw-preset.js';
+import { notebookFrame, validateNotebookLayers } from './video-notebook.js';
 import { VIDEO_TEMPLATES, type VideoTemplate, type VideoDocument, type VideoCreateInput, type VideoUpdateInput, type VideoCaption, type VideoJob, type VideoAsset } from './video-types.js';
 
 const execute = promisify(execFile);
@@ -189,7 +190,17 @@ export class VideoWorkspaceService {
   async create(projectId: string, input: VideoCreateInput) {
     const now = new Date().toISOString(), id = randomUUID();
     const d: VideoDocument = { version: 1, id, projectId, title: text(input.title, '标题', 200), brief: text(input.brief ?? '', '主题', 20000, true), audience: text(input.audience ?? '关注 AI 实践的普通读者', '受众', 500), template: input.template ?? 'characters', ratio: input.ratio ?? '16:9', targetSeconds: input.targetSeconds ?? 60, revision: 1, status: 'draft', createdAt: now, updatedAt: now, sources: [], shots: [], assets: [], referenceAssetIds: [], captions: [], jobs: [], outputs: [] };
-    this.#settings(d); const root = await this.#root(projectId, id, true); await this.#save(root, d); return d;
+    this.#settings(d);
+    if(input.handdrawPreset!==undefined&&(input.handdrawPreset!==XILI_HANDDRAW_PRESET.id||d.template!=='handdraw'||d.ratio!=='16:9'))return fail('本人手绘预设需要横版手绘模板。');
+    if(input.handdrawPreset)await this.options.ensureRuntime?.();
+    const presetAssets=input.handdrawPreset?await Promise.all(['ip-hand','ip-anchor','identity','style'].map(async name=>({name,bytes:await fs.readFile(path.join(this.options.runtimeRoot??process.cwd(),'tools/handdraw-production/assets',`${name}.png`))}))):[];
+    const root = await this.#root(projectId, id, true);
+    for(const {name,bytes} of presetAssets){
+      const asset=await this.#storeAsset(root,'image','.png',bytes);d.assets.push(asset);
+      if(name==='ip-hand')d.drawingStyle={preset:XILI_HANDDRAW_PRESET.id,hand:{...XILI_HANDDRAW_PRESET.hand,nib:[...XILI_HANDDRAW_PRESET.hand.nib],wrist:[...XILI_HANDDRAW_PRESET.hand.wrist],assetId:asset.id}};
+      else d.referenceAssetIds.push(asset.id);
+    }
+    await this.#save(root, d); return d;
   }
   #settings(d: VideoDocument) {
     if (!VIDEO_TEMPLATES.some(t => t.id === d.template) || !['16:9', '9:16'].includes(d.ratio) || !Number.isFinite(d.targetSeconds) || d.targetSeconds < 10 || d.targetSeconds > 1800) return fail('模板、画幅或目标时长无效。');
@@ -219,9 +230,10 @@ export class VideoWorkspaceService {
     if(d.drawingActions!==undefined&&(!Array.isArray(d.drawingActions)||d.drawingActions.length>100))return fail('手绘动作数量无效。');
     if(d.drawingLabels!==undefined&&(!Array.isArray(d.drawingLabels)||d.drawingLabels.length>100))return fail('手绘标注数量无效。');
     if(d.template!=='handdraw'){
-      if(d.drawingActions?.length||d.drawingLabels?.length)return fail('角色模板不能使用手绘动作或标注。');
+      if(d.drawingActions?.length||d.drawingLabels?.length||d.drawingOverlays?.length)return fail('角色模板不能使用手绘动作或标注。');
       return;
     }
+    if(d.drawingOverlays!==undefined){try{d.drawingOverlays=validateNotebookLayers(d.drawingOverlays,d.assets,duration);}catch(error){return fail((error as Error).message);}}
     if(d.drawingActions!==undefined){
       const ids=new Set<string>();let previousEnd=0;
       d.drawingActions=d.drawingActions.map(a=>{
@@ -229,7 +241,12 @@ export class VideoWorkspaceService {
         const id=text(a.id,'手绘动作编号',200),assetId=text(a.assetId,'手绘动作素材',200);
         if(ids.has(id))return fail('手绘动作编号重复。');ids.add(id);
         if(!d.assets.some(asset=>asset.id===assetId&&asset.kind==='image'))return fail('手绘动作图片不属于本视频。');
-        const extra:Pick<typeof a,'outlineAssetId'|'drawingSpeed'|'drawingPlaybackRate'>={};
+        const extra:Pick<typeof a,'outlineAssetId'|'drawingSpeed'|'drawingPlaybackRate'|'settleFrame'|'settleEnd'>={};
+        if(a.settleFrame!==undefined||a.settleEnd!==undefined){
+          extra.settleFrame=notebookFrame(a.settleFrame!);
+          if(!Number.isFinite(a.settleEnd)||a.settleEnd!<=a.end||a.settleEnd!>a.sceneEnd)return fail('主体移位必须在绘制完成后、当前场景结束前完成。');
+          extra.settleEnd=a.settleEnd;
+        }
         if(a.outlineAssetId!==undefined){if(!d.assets.some(asset=>asset.id===a.outlineAssetId&&asset.kind==='image'))return fail('轮廓图片不属于本视频。');extra.outlineAssetId=a.outlineAssetId;}
         for(const [key,min,max] of [['drawingSpeed',.25,4],['drawingPlaybackRate',1,8]] as const){const n=a[key];if(n!==undefined){if(!Number.isFinite(n)||n<min||n>max)return fail('手绘速度或播放倍率无效。');extra[key]=n;}}
         if(![a.start,a.end,a.sceneEnd].every(Number.isFinite)||a.start<previousEnd||a.start<0||a.end<=a.start||a.sceneEnd<a.end||a.sceneEnd>duration)return fail('手绘动作时间越界、重叠或无效。');
@@ -239,14 +256,21 @@ export class VideoWorkspaceService {
         return {id,assetId,...extra,start:a.start,end:a.end,sceneEnd:a.sceneEnd,drawingFrame:parts.drawingFrame,drawingParts:parts.drawingParts,...(parts.drawingSourceRect?{drawingSourceRect:parts.drawingSourceRect}:{}),...(parts.drawingSourcePolygon?{drawingSourcePolygon:parts.drawingSourcePolygon}:{}),...(parts.title?{title:parts.title}:{})};
       });
     }
+    if(d.drawingOverlays?.length){
+      let cursor=0;
+      const drawing=d.drawingActions?.length?d.drawingActions.map(a=>({start:a.start,end:a.end})):d.shots.map(s=>{const start=cursor;cursor+=s.seconds??0;return {start,end:start+(s.seconds??0)*.7};});
+      const pen=[...drawing,...d.drawingOverlays.filter(l=>l.kind==='handwriting'||l.kind==='stroke').map(l=>({start:l.start,end:l.drawEnd}))].sort((a,b)=>a.start-b.start);
+      if(pen.some((p,i)=>i>0&&p.start<pen[i-1]!.end-1e-6))return fail('持笔动作时间重叠，请将人物绘制、手写批注和箭头依次安排。');
+    }
     if(d.drawingLabels!==undefined){
       d.drawingLabels=d.drawingLabels.map(label=>{
         if(!label||![label.start,label.end,label.x,label.y,label.size].every(Number.isFinite)||label.start<0||label.end<=label.start||label.end>duration||label.x<0||label.x>=1||label.y<0||label.y>=(d.drawingStyle?(d.drawingStyle.layout?.labelBottom??XILI_HANDDRAW_PRESET.layout.labelBottom)/900:.82)||label.size<12||label.size>96||!/^#[0-9a-f]{6}$/i.test(label.color))return fail('手绘标注时间、位置、字号或颜色无效。');
         if(label.anchor!==undefined&&!['lt','ls','ms'].includes(label.anchor))return fail('手绘标注对齐无效。');
         if(label.bold!==undefined&&typeof label.bold!=='boolean')return fail('手绘标注粗体无效。');
+        if(label.gradientEnd!==undefined&&!/^#[0-9a-f]{6}$/i.test(label.gradientEnd))return fail('重点文字渐变颜色无效。');
         const value=text(label.text,'手绘标注文字',80);
         if(/[\r\n\u0000-\u001f]/.test(value))return fail('手绘标注必须为单行纯文本。');
-        return {text:value,start:label.start,end:label.end,x:label.x,y:label.y,size:label.size,color:label.color,...(label.anchor!==undefined?{anchor:label.anchor}:{}),...(label.bold!==undefined?{bold:label.bold}:{})};
+        return {...(label.gradientEnd?{gradientEnd:label.gradientEnd}:{}),text:value,start:label.start,end:label.end,x:label.x,y:label.y,size:label.size,color:label.color,...(label.anchor!==undefined?{anchor:label.anchor}:{}),...(label.bold!==undefined?{bold:label.bold}:{})};
       });
     }
   }
@@ -256,7 +280,7 @@ export class VideoWorkspaceService {
       this.#check(d, input.revision);
       for (const [key, max] of [['title', 200], ['brief', 20000], ['audience', 500]] as const) if (input[key] !== undefined) d[key] = text(input[key], key, max, key === 'brief');
       for (const key of ['template', 'ratio', 'targetSeconds','drawingTool'] as const) if (input[key] !== undefined) (d as any)[key] = input[key];
-      if(input.template==='characters'){delete d.drawingActions;delete d.drawingLabels;delete d.drawingStyle;}
+      if(input.template==='characters'){delete d.drawingActions;delete d.drawingLabels;delete d.drawingStyle;delete d.drawingOverlays;}
       this.#settings(d);
       if (input.shots !== undefined) {
         if (!Array.isArray(input.shots) || input.shots.length > 500) return fail('分镜格式无效。');
@@ -275,11 +299,12 @@ export class VideoWorkspaceService {
       if(d.audioScriptSha256&&d.audioScriptSha256!==digest(JSON.stringify(d.shots.map(s=>s.narration)))){delete d.audioAssetId;delete d.audioScriptSha256;d.captions=[];d.shots.forEach(s=>{delete s.seconds;});}
       if(input.drawingActions!==undefined)d.drawingActions=input.drawingActions;
       if(input.drawingLabels!==undefined)d.drawingLabels=input.drawingLabels;
+      if(input.drawingOverlays!==undefined)d.drawingOverlays=input.drawingOverlays;
       if(input.drawingStyle!==undefined)d.drawingStyle=input.drawingStyle;
       const duration=d.shots.reduce((n,s)=>n+(s.seconds??0),0);
       this.#handdraw(d,duration);
       await this.#drawingImages(d,root);
-      if(d.drawingActions?.length||d.drawingLabels?.length){
+      if(d.drawingActions?.length||d.drawingLabels?.length||d.drawingOverlays?.length){
         const audio=d.assets.find(a=>a.id===d.audioAssetId&&a.kind==='audio');
         if(audio)this.#handdraw(d,await this.#audioDuration(await this.#file(root,audio.path)));
       }
@@ -323,13 +348,16 @@ export class VideoWorkspaceService {
       this.#check(d, input.revision);
       const asset = await this.#storeAsset(root, input.kind, extension, input.bytes);
       try {
-        if(input.kind==='audio'&&(d.drawingActions?.length||d.drawingLabels?.length))this.#handdraw(d,await this.#audioDuration(await this.#file(root,asset.path)));
+        if(input.kind==='audio'){
+          const duration=await this.#audioDuration(await this.#file(root,asset.path));
+          if(!input.reference&&(d.drawingActions?.length||d.drawingLabels?.length||d.drawingOverlays?.length))this.#handdraw(d,duration);
+        }
       } catch(error) {
         await fs.unlink(path.join(root,asset.path));
         throw error;
       }
       d.assets.push(asset);
-      if (input.kind === 'audio') {d.audioAssetId = asset.id;delete d.audioScriptSha256;} else if (input.reference) d.referenceAssetIds.push(asset.id);
+      if (input.kind === 'audio') {if(!input.reference){d.audioAssetId = asset.id;delete d.audioScriptSha256;}} else if (input.reference) d.referenceAssetIds.push(asset.id);
       this.#edited(d);
     });
   }
@@ -411,13 +439,15 @@ export class VideoWorkspaceService {
           ? '每幕是一幅与当前旁白直接对应的完整主体场景，在主画布逐部位描线后上色。采用自然彩色，肤色、衣物与关键道具清楚区分；可用drawingFrame归一化x/y/w/h记录实际导演布局，底部18%留给字幕。imagePrompt描述连续干净闭合墨线、少量平涂、人物与道具真实接触，按实际旁白70%以内的绘制预算控制笔画复杂度，余下至少30%供看清成图。drawingParts按人物头颈、躯干、左右臂、下半身及独立物体给id和实际语义polygon。新图完成后会根据真实成图重新校准分区；构图以完整场景及关系为主，不以预先显示主体配小图标描画替代。'
           : '角色镜头另含characterLayers数组，使用image/text/arrow/line/underline分层；支持bold、lineWidth、points及keys:{t,x,y,w,angle,alpha,progress}。image的assetId固定为shot，crop为真实成图的0到1裁区，1280宽设计平面，底部110像素留字幕。imagePrompt描述透明背景、独立角色姿态和道具的分区素材板，保持草地牛与水豚噜噜身份，每个姿态中的角色都由完整连贯的头颈、躯干和四肢构成；正在接触的人物和道具在同一幅完整情境图中生成，表演通过完整姿态精灵和from/to切换实现。按讲述设计疑惑、认真、明白等表情、视线和全身姿态，手要实际抓握道具，安排坐姿或侧向动作及必要道具近景，关键短语与动作互相配合；局部表演推进含义。';
       const locked = !!d.audioAssetId && d.captions.length > 0 && d.shots.length > 0;
+      const guidance=d.drawingStyle?await fs.readFile(path.join(this.options.runtimeRoot??process.cwd(),'skills/ip-handdraw-video/references/handdraw-notebook.md'),'utf8'):'';
+      const notebook = d.template==='handdraw'&&locked ? `\n同时返回drawingOverlays数组：kind为handwriting/image/stroke/waveform；id唯一；start/drawEnd/end为真实秒数；frame为归一化x/y/w/h，y+h<=0.82。手写text单行短句，size18..80；image/waveform引用当前assets中的对应assetId；stroke使用0..1的points与lineWidth。按原字幕安排前十秒的绘制、写重点和材料展开。可返回drawingActions，每个动作使用当前图片assetId、id/start/end/sceneEnd/drawingFrame/drawingParts；画完缩入侧面时增加settleFrame及settleEnd，end<settleEnd<=sceneEnd。手绘主体与真实材料彼此补充，批注必须放在主体之外。已有素材与编排：${JSON.stringify({assets:d.assets.map(a=>({id:a.id,kind:a.kind,path:a.path})),shots:d.shots,actions:d.drawingActions,overlays:d.drawingOverlays})}` : '';
       const timing = locked ? '\n已锁定真实旁白，本轮逐字保留各幕narration及顺序，只完善视觉和动作，seconds必须沿用实测值。按各幕字幕真实起止安排动作。'+JSON.stringify({shots:d.shots.map(s=>({narration:s.narration,seconds:s.seconds})),captions:d.captions}) : '\n此轮为口播与画面设计，声音生成后再按真实时间完善视觉；动作时间不能声称已对词。';
       job.submitted = true;
       await this.#checkpoint(projectId, id, job);
-      const result = await this.options.sessions!.text({ projectId: `${projectId}:${id}`, purpose: 'creation', cwd: root, taskId: id, requestId: job.id, prompt: `${prompt}\n${visual}${timing}`, signal });
+      const result = await this.options.sessions!.text({ projectId: `${projectId}:${id}`, purpose: 'creation', cwd: root, taskId: id, requestId: job.id, prompt: `${prompt}\n${guidance}\n${visual}${timing}${notebook}`, signal });
       job.threadId = result.threadId; job.turnId = result.turnId;job.modelCompleted=true;
-      const shots = this.#parseShots(result.value,d);
-      return current => { current.shots = shots; this.#edited(current); };
+      const next=await this.#plannedVisual(result.value,d,root);
+      return current => { Object.assign(current,next); this.#edited(current); };
     });
   }
   async chat(projectId:string,id:string,revision:number,input:{text:string;threadId:string}) {
@@ -437,6 +467,17 @@ export class VideoWorkspaceService {
     });
     const completion=this.#queue;void completion.then(async()=>{if(!settled){const d=await this.get(projectId,id);reject(new Error(d.error??'原主创请求未开始，请核对任务状态。'));}}).catch(error=>{if(!settled)reject(error);});
     return started;
+  }
+  async #plannedVisual(value:string,d:VideoDocument,root:string){
+    const shots=this.#parseShots(value,d),next={...d,shots};
+    if(d.template==='handdraw'&&d.audioAssetId&&d.captions.length&&d.shots.length){
+      const parsed=JSON.parse(value.replace(/^```(?:json)?\s*|\s*```$/g,''));
+      if(parsed.drawingOverlays!==undefined)next.drawingOverlays=parsed.drawingOverlays;
+      if(parsed.drawingActions!==undefined)next.drawingActions=parsed.drawingActions;
+      this.#handdraw(next,shots.reduce((n,s)=>n+(s.seconds??0),0));
+      await this.#drawingImages(next,root);
+    }
+    return {shots:next.shots,drawingActions:next.drawingActions,drawingOverlays:next.drawingOverlays};
   }
   #parseShots(value: string,previous?:VideoDocument): VideoDocument['shots'] {
     let parsed: any; try { parsed = JSON.parse(value.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return fail('AI 返回的分镜格式无法读取，原会话结果保留。'); }
@@ -543,7 +584,7 @@ export class VideoWorkspaceService {
           apply=current=>{const s=current.shots.find(s=>s.id===job.shotId)!;Object.assign(s,calibrated);if(d.template==='handdraw')s.drawingImageSha256=asset.sha256;else s.characterImageSha256=asset.sha256;};
         }else if (job.kind === 'plan') {
           if (typeof recovered.result.value !== 'string') return fail('原分镜结果类型不符。');
-          const shots = this.#parseShots(recovered.result.value,d); apply = current => { current.shots = shots; };
+          const next = await this.#plannedVisual(recovered.result.value,d,root); apply = current => { Object.assign(current,next); };
         } else if (job.kind==='image'&&!job.completedShotIds?.includes(job.shotId!)) {
           const value = recovered.result.value; if (typeof value === 'string') return fail('原生图结果类型不符。');
           const asset = await this.#storeAsset(root, 'image', `.${value.extension}`, Buffer.from(value.binary));
@@ -626,8 +667,18 @@ export class VideoWorkspaceService {
       hand={path:relative,nib:[94,16],wrist:[454,552]};
     }
     if(d.template==='handdraw'){
+      const overlays=await Promise.all((d.drawingOverlays??[]).map(async layer=>{
+        const {assetId,...value}=layer;
+        if(!assetId)return value;
+        const asset=d.assets.find(a=>a.id===assetId)!;
+        const file=await this.#file(root,asset.path);
+        if(digest(await fs.readFile(file))!==asset.sha256)return fail('笔记素材已变化，请重新导入。');
+        if(layer.kind==='image')await this.#validateImage(file);
+        else await this.#audioDuration(file);
+        return {...value,path:asset.path};
+      }));
       const actions=d.drawingActions?.length?d.drawingActions.map(a=>({s:{...a,imageAssetId:a.assetId},start:a.start,end:a.end,sceneEnd:a.sceneEnd,explicit:true})):timeline.map(item=>({...item,sceneEnd:item.end,explicit:false}));
-      return {...common,style:'HANDDRAW',...(preset?{layout:{...preset.layout,...d.drawingStyle?.layout}}:{}),...(hand?{hand}:{}),labels:d.drawingLabels?.map(label=>({...label,x:Math.round(label.x*width),y:Math.round(label.y*height)}))??[],actions:await Promise.all(actions.map(async({s,start,end,sceneEnd,explicit})=>{
+      return {...common,style:'HANDDRAW',overlays,...(preset?{layout:{...preset.layout,...d.drawingStyle?.layout}}:{}),...(hand?{hand}:{}),labels:d.drawingLabels?.map(label=>({...label,x:Math.round(label.x*width),y:Math.round(label.y*height)}))??[],actions:await Promise.all(actions.map(async({s,start,end,sceneEnd,explicit})=>{
       if(!s.drawingParts?.length)return fail('手绘镜头需要按画面划分语义部件，请补充分镜。');
       const asset=d.assets.find(a=>a.id===s.imageAssetId&&a.kind==='image');if(!asset)return fail('手绘画面不存在。');
       const frame=s.drawingFrame??{x:.06,y:.16,w:.88,h:.64};
@@ -635,7 +686,7 @@ export class VideoWorkspaceService {
       if(explicit&&digest(await fs.readFile(file))!==asset.sha256)return fail('手绘动作素材已变化，请重新导入。');
       const size=await this.#validateImage(file),crop=s.drawingSourceRect?sourceRect(s.drawingSourceRect):{w:1,h:1},imageWidth=size.width*crop.w,imageHeight=size.height*crop.h,scale=Math.min(width*frame.w/imageWidth,height*frame.h/imageHeight),w=Math.round(imageWidth*scale),h=Math.round(imageHeight*scale);
       const action=s as import('./video-types.js').VideoDrawingAction;
-      return {path:asset.path,...(action.outlineAssetId?{outlineMask:d.assets.find(a=>a.id===action.outlineAssetId)!.path}:{}),...(action.drawingSpeed!==undefined||preset?{drawingSpeed:action.drawingSpeed??preset!.drawing.speed}:{}),...(action.drawingPlaybackRate!==undefined||preset?{drawingPlaybackRate:action.drawingPlaybackRate??preset!.drawing.playbackRate}:{}),x:Math.round(width*frame.x+(width*frame.w-w)/2),y:Math.round(height*frame.y+(height*frame.h-h)/2),w,h,start,end:explicit?end:start+(end-start)*.7,sceneEnd,...(explicit?('id' in s?{id:s.id}:{}):{}),...(s.title||!explicit?{title:s.title||d.title}:{}),...(s.drawingSourceRect?{crop:sourceRect(s.drawingSourceRect)}:{}),parts:visualParts(s).drawingParts,...(s.drawingSourcePolygon?{polygon:visualParts(s).drawingSourcePolygon}:{})};
+      return {path:asset.path,...(action.settleFrame?{settleFrame:action.settleFrame,settleEnd:action.settleEnd}:{}),...(action.outlineAssetId?{outlineMask:d.assets.find(a=>a.id===action.outlineAssetId)!.path}:{}),...(action.drawingSpeed!==undefined||preset?{drawingSpeed:action.drawingSpeed??preset!.drawing.speed}:{}),...(action.drawingPlaybackRate!==undefined||preset?{drawingPlaybackRate:action.drawingPlaybackRate??preset!.drawing.playbackRate}:{}),x:Math.round(width*frame.x+(width*frame.w-w)/2),y:Math.round(height*frame.y+(height*frame.h-h)/2),w,h,start,end:explicit?end:start+(end-start)*.7,sceneEnd,...(explicit?('id' in s?{id:s.id}:{}):{}),...(s.title||!explicit?{title:s.title||d.title}:{}),...(s.drawingSourceRect?{crop:sourceRect(s.drawingSourceRect)}:{}),parts:visualParts(s).drawingParts,...(s.drawingSourcePolygon?{polygon:visualParts(s).drawingSourcePolygon}:{})};
     }))};
     }
     const shots = await Promise.all(timeline.map(async({s,start,end}) => {
@@ -666,7 +717,7 @@ export class VideoWorkspaceService {
       const boundary=snapshot.shots.reduce((sum,s)=>sum+s.seconds!,0);
       const candidates=snapshot.template==='handdraw'&&snapshot.drawingActions?.length?[...new Set(snapshot.drawingActions.map(a=>a.sceneEnd))].sort((a,b)=>a-b):snapshot.shots.reduce<number[]>((ends,s)=>[...ends,(ends.at(-1)??0)+s.seconds!],[]);
       // A preview ends only after every action/label begun on that page is complete.
-      const ends=candidates.filter(t=>!snapshot.drawingActions?.some(a=>a.start<t&&a.sceneEnd>t)&&!snapshot.drawingLabels?.some(label=>label.start<t&&label.end>t));
+      const ends=candidates.filter(t=>!snapshot.drawingActions?.some(a=>a.start<t&&a.sceneEnd>t)&&!snapshot.drawingLabels?.some(label=>label.start<t&&label.end>t)&&!snapshot.drawingOverlays?.some(layer=>layer.start<t&&layer.end>t));
       const previewSeconds=ends.find(t=>t>=20&&t<=60)??ends.filter(t=>t<=60).at(-1)??ends[0]??boundary;
       const result=await(this.options.render??renderVideo)({...input,runId:job.id,expectedInputFingerprint:fingerprint,...(!final&&boundary>previewSeconds?{previewSeconds}:{})},signal);
       if(fingerprint!==await validateVideoRenderInput(input))return fail('合成期间素材发生变化，请重新预览。',409);

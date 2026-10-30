@@ -6,6 +6,7 @@ import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import {ConversationModule} from './ConversationModule.js';
 import type {BootstrapState,WorkspaceDirectory} from '../../shared/contracts.js';
 import {videoConversationEntries} from '../../lib/video-conversation-display.js';
+import {VideoNotebookEditor} from './VideoNotebookEditor.js';
 export interface VideoConversationContext {bootstrap:BootstrapState|null;workspaceDirectories:WorkspaceDirectory[];skillConfigurationRevision:number;onSelectProject:(id:string)=>void;onResearch?:()=>void}
 
 const videoSteps = ['文稿', '分镜', '画面', '配音', '合成'] as const;
@@ -108,8 +109,8 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   function editShot(id: string, patch: Partial<VideoShot>) { if (video) edit({ shots: video.shots.map(shot => shot.id === id ? { ...shot, ...patch } : shot) }); }
   function save() {
     if (!video) return;
-    const { id, revision, title, brief, audience, template, ratio, targetSeconds, shots,drawingTool } = video;
-    void mutate(() => videoApi.update(projectId, id, { revision, title, brief, audience, template, ratio, targetSeconds, shots,drawingTool }));
+    const { id, revision, title, brief, audience, template, ratio, targetSeconds, shots,drawingTool,drawingOverlays,drawingActions } = video;
+    void mutate(() => videoApi.update(projectId, id, { revision, title, brief, audience, template, ratio, targetSeconds, shots,drawingTool,drawingOverlays,drawingActions }));
   }
   function action(kind: 'plan' | 'images' | 'preview' | 'approve' | 'render' | 'cancel' | 'recover' | 'voice', shotId?: string) {
     if (video) void mutate(() => videoApi.action(projectId, video.id, video.revision, kind, shotId));
@@ -120,7 +121,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
     void mutate(async () => {
       let document = video;
       if (!document) {
-        document = await videoApi.create(projectId, { title: text.split('\n')[0].slice(0, 40), brief: text, template: newTemplate });
+        document = await videoApi.create(projectId, { title: text.split('\n')[0].slice(0, 40), brief: text, template: newTemplate, ...(newTemplate==='handdraw'?{handdrawPreset:'xili-notes-v1' as const}:{}) });
         accept(document);
         setSelected(document.id);
       } else {
@@ -172,7 +173,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
         <div className="video-template-list" aria-label="选择视频模板"><h2>视频模板</h2>{templates.map(template => <button key={template.id} aria-pressed={(video?.template ?? newTemplate) === template.id} disabled={disabled} onClick={() => { setNewTemplate(template.id); if (video && video.template !== template.id) edit({ template: template.id }); }}><span className="video-template-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m9 23 2-7L23 4l5 5-12 12-7 2Z M20 7l5 5 M5 28h22"/></svg></span><span><strong>手绘讲解</strong><small>统一形象 · 持笔绘制</small></span><span className="video-template-check" aria-hidden="true">{(video?.template ?? newTemplate) === template.id ? '✓' : ''}</span></button>)}</div>
         {unsaved && <button className="video-template-save" disabled={disabled} onClick={save}>保存模板与修改</button>}
         <h2 className="video-list-heading">我的视频</h2>
-      </> : <form className="video-new" onSubmit={event => { event.preventDefault(); if (newTitle.trim()) void mutate(() => videoApi.create(projectId, { title: newTitle.trim(), template: newTemplate }), document => { setSelected(document.id); setNewTitle(''); }); }}>
+      </> : <form className="video-new" onSubmit={event => { event.preventDefault(); if (newTitle.trim()) void mutate(() => videoApi.create(projectId, { title: newTitle.trim(), template: newTemplate, ...(newTemplate==='handdraw'?{handdrawPreset:'xili-notes-v1' as const}:{}) }), document => { setSelected(document.id); setNewTitle(''); }); }}>
         <input aria-label="新视频名称" placeholder="新视频名称" value={newTitle} onChange={event => setNewTitle(event.target.value)} />
         <button className="video-primary" disabled={busy || !newTitle.trim()}>新建视频</button>
       </form>}
@@ -236,7 +237,9 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
               {video.template==='handdraw'&&<div className="video-muted"><strong>画面结构</strong><p>{shot.drawingParts?.map(part=>part.id).join(' · ')}</p></div>}
             </article>)}</div><button disabled={disabled || !unsaved} onClick={save}>保存分镜修改</button>
           </section>
+          {video.template==='handdraw'&&<VideoNotebookEditor key={video.id} video={video} disabled={disabled} unsaved={unsaved} onChange={edit} onSave={save}/>}
           <section className="video-card"><h2>参考图、配音与字幕</h2><fieldset disabled={disabled || unsaved}>
+            {video.template==='handdraw'&&<div className="video-row"><label className="video-upload">导入笔记截图<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{upload(e.target.files?.[0],'image');e.target.value='';}}/></label><label className="video-upload">导入波形音频<input type="file" accept="audio/*" onChange={e=>{upload(e.target.files?.[0],'audio',true);e.target.value='';}}/></label></div>}
             <button disabled={!video.shots.length||video.shots.some(s=>!s.narration.trim())} onClick={()=>action('voice')}>{video.audioAssetId?'重新生成系统中文配音与字幕':'生成系统中文配音与字幕'}</button><p className="video-muted">使用本机中文声音逐句配音，按实际音频长度安排字幕和镜头；也可导入自己的旁白。</p>
             <div className="video-row"><label className="video-upload">添加参考图<input aria-label="添加参考图" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { upload(event.target.files?.[0], 'image', true); event.target.value = ''; }} /></label><label className="video-upload">导入配音<input aria-label="导入配音" type="file" accept="audio/*" onChange={event => { upload(event.target.files?.[0], 'audio'); event.target.value = ''; }} /></label><label className="video-upload">导入 SRT 字幕<input aria-label="导入 SRT 字幕" type="file" accept=".srt" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void mutate(async () => videoApi.captions(projectId, video.id, video.revision, await file.text())); }} /></label></div>
             {video.referenceAssetIds.length > 0 && <div className="video-references">{video.referenceAssetIds.map(id => <img key={id} src={videoApi.mediaUrl(projectId, video.id, id)} alt="视频参考图" />)}</div>}
