@@ -195,6 +195,13 @@ class Runtime:
         if self.owned_process():
             subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
             return self.status()
+        profile = self.device.get("iccProfile")
+        if profile is not None:
+            if not isinstance(profile, str) or not profile or Path(profile).is_absolute():
+                raise RuntimeError("SIM 配置必须为当前运行目录内的相对文件")
+            profile_path = (self.root / profile).resolve()
+            if not profile_path.is_relative_to(self.root) or not profile_path.is_file():
+                raise RuntimeError("SIM 配置不存在或超出当前运行目录")
         storage_file = self.root / "native-storage.json"
         if storage_file.exists():
             storage = json.loads(storage_file.read_text())
@@ -216,6 +223,8 @@ class Runtime:
             command = [str(self.sdk / "emulator" / ("emulator.exe" if self.windows else "emulator")), "-avd", self.device["name"],
                        "-port", str(self.device["emulatorPort"]), "-no-snapshot", "-no-boot-anim", "-no-audio",
                        "-change-language", "zh", "-change-country", "CN", "-timezone", "Asia/Shanghai"]
+            if profile is not None:
+                command.extend(["-icc-profile", str(profile_path)])
             if not self.device.get("showWindow", False):
                 command.append("-no-window")
             child = subprocess.Popen(command,
