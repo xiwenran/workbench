@@ -33,6 +33,8 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 同一配置可通过 `ramdisk` 指定当前运行目录内的启动镜像，传给正式 `-ramdisk` 参数。单设备运营商配置使用原始启动镜像的相同字节副本，在其旁边保留 `data/misc/modem_simulator`，只调整这一副本的 `numeric_operator.xml`；共享 SDK 镜像保持原样。模拟器会从启动镜像所在目录复制模拟基带配置，机制见 [AOSP 模拟器源码](https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android-qemu2-glue/main.cpp)。修改后冷启动回读 `gsm.sim.operator.*` 和 `gsm.operator.*`，并实测应用访问；模拟运营商名称不代表实际公网线路。
 
+单台设备可在独立 `runtime-env.json` 中配置已有可信代理的 `http_proxy`，重启后由模拟器加载；Android 内的系统代理单独设置并回读。两者均只作用于选定研究设备，保留原值以便恢复。实际出口使用手机内的 HTTPS 回显核验；写入配置、电脑代理可用或仅一次 IPv4 测试均不能证明手机出口已切换。此方式不是完整 VPN；模拟器代理不支持 UDP 转发，IPv6 和应用实际路径分别核验，参见 [Android 官方代理说明](https://developer.android.com/studio/run/emulator-networking-proxy)。
+
 ## 游客研究设备异常恢复
 
 已确认不登录账号的研究设备，遇到异常登录页、空白页或游客内容无法加载时，先检查网络和普通关闭／返回入口，再依次清缓存、重开验证，清应用数据、重开验证；仍未恢复则关闭旧设备，使用同一可信安装包新建干净设备，设置中国地区、简体中文和上海时区。每步恢复后即停止重置，以实际笔记正文和评论阅读确认结果，再切换平台映射并继续原任务。证据保存在设备目录之外，旧设备按授权移入废纸篓。
