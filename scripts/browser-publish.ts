@@ -1,5 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import {homedir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {observeMobilePublication} from '../packages/core/src/publishing-mobile-verification.js';
 import { parseArgs } from 'node:util';
 import { BrowserPublishingService, inspectPublishingTask } from '../packages/core/src/browser-publishing.js';
 import { BitBrowserClient } from '../packages/core/src/publishing-bitbrowser.js';
@@ -27,7 +30,7 @@ node --import tsx scripts/browser-publish.ts <命令> [参数]
   submit --id 任务编号 --confirm 确认摘要 --state 目录
                                 确认指定内容后提交一次，结果不明不重发
   verify --id 任务编号 --state 目录
-                                只核验既有提交结果
+                                只核验既有提交，复用目标后用虚拟手机查看，不打开比特社区页
   manual-publication --id 任务编号 --note 作品编号或官方链接 --confirm 任务摘要 --reviewed --state 目录
                                 本人核对账号、正文、图片、公开范围并手动提交后登记，绝不代点发布
   acceptance --id 任务编号 --state 目录
@@ -80,7 +83,7 @@ async function main() {
     return await ledger.acknowledge(platform, account, required('confirm'), required('reason'));
   }
   const browser = new BitBrowserClient({ address: values.address, apiKey: process.env.BITBROWSER_API_KEY });
-  let adapter: XiaohongshuPublishingAdapter | YixiaoerPublishingAdapter = new XiaohongshuPublishingAdapter(browser,values.target);
+  let adapter: XiaohongshuPublishingAdapter | YixiaoerPublishingAdapter = new XiaohongshuPublishingAdapter(browser,values.target,postId=>observeMobilePublication(postId,{runtimeRoot:path.join(homedir(),'Library/Application Support/social-research-android'),adapterRoot:fileURLToPath(new URL('../tools/social-research-android/',import.meta.url)),outputDir:path.join(path.resolve(required('state')),'mobile-evidence')}));
   try {
     if (command === 'health') return await browser.health();
     if (command === 'profiles') return await browser.profiles();

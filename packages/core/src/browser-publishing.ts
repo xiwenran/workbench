@@ -11,6 +11,7 @@ import { automaticPublicationIds, normalizeManualPublicationReference, snapshotA
 import { assertPublishingCleanupPlatform, executePublishingSnapshotCleanup, previewPublishingSnapshotCleanup, type PublishingSnapshotCleanupOptions, type PublishingSnapshotCleanupPlan, type PublishingSnapshotCleanupReceipt } from './publishing-snapshot-cleanup.js';
 import {normalizePublishingDiagnostic,type PublishingDiagnostic,type PublishingDiagnosticCode} from './publishing-submission.js';
 import type {CreatorPublicationObservation} from './publishing-creator-verification.js';
+import type {MobilePublicationObservation} from './publishing-mobile-verification.js';
 
 export interface PublishingTask {
   schemaVersion: 1;
@@ -50,6 +51,7 @@ export interface PublishingAdapter {
   observeManualPublication?(task: PublishingTask, postId: string): Promise<ManualPublicationObservation>;
   observeCreatorPublication?(task:PublishingTask,submittedAt:string,expectedPostId?:string):Promise<CreatorPublicationObservation>;
   observePublicPublication?(task:PublishingTask,postId:string):Promise<PublicationEvidence>;
+  observeMobilePublication?(task:PublishingTask,postId:string):Promise<MobilePublicationObservation>;
 }
 export interface PublishingRecord {
   schemaVersion: 1; task: PublishingTask; digest: string; imageHashes: string[];
@@ -60,7 +62,8 @@ export interface PublishingRecord {
   submissionFailure?: PublishingSubmissionFailure;
   submissionDiagnostics?: PublishingDiagnostic[];
   creatorVerification?: CreatorPublicationObservation;
-  publicVerification?: {status:'verified'|'pending'|'mismatch';checkedAt:string;postId:string};
+  publicVerification?: {status:'verified'|'pending'|'mismatch'|'login-required';checkedAt:string;postId:string};
+  mobileVerification?: MobilePublicationObservation;
   manualPublication?: ManualPublicationReceipt;
   snapshotCleanup?: PublishingSnapshotCleanupReceipt;
   attemptId?: string; contentKey?: string; reviewReport?: ReturnType<typeof reviewPublishingContent>;
@@ -335,24 +338,31 @@ export class BrowserPublishingService {
       if (record.manualPublication) return this.verifyManualAndSave(record);
       if (!record.preview || !['submitting', 'unknown'].includes(attempt.stage)) throw new Error('该任务尚未提交，不能核验为已发布');
       await this.verifyAndSave(record);
+      let mobilePostId=record.submissionReceipt?.source==='observed-create-response'?record.submissionReceipt.postId:undefined;
+      const savedCandidate=record.creatorVerification;
+      if(!mobilePostId&&savedCandidate?.status==='published'&&savedCandidate.source==='creator-published-list'&&savedCandidate.accountId===record.task.accountId&&savedCandidate.title===record.task.title&&savedCandidate.postId&&/^[a-f0-9]{24}$/.test(savedCandidate.postId)&&Number.isFinite(Date.parse(savedCandidate.checkedAt)))mobilePostId=savedCandidate.postId;
       // 补核只记录平台观察事实；不伪造创建回执、不改变原账本或解除暂停。
       const submittedAt=record.submissionLog?.find(entry=>entry.stage==='pointer-intent')?.at;
-      if(record.task.channel==='bitbrowser'&&submittedAt&&this.adapter.observeCreatorPublication){
-        const expected=record.submissionReceipt?.source==='observed-create-response'?record.submissionReceipt.postId:undefined;
-        const observed=await this.adapter.observeCreatorPublication(record.task,submittedAt,expected);
+      if(record.task.channel==='bitbrowser'&&!mobilePostId&&!record.submissionReceipt&&submittedAt&&this.adapter.observeCreatorPublication){
+        const observed=await this.adapter.observeCreatorPublication(record.task,submittedAt);
         if(observed.source!=='creator-published-list'||observed.accountId!==record.task.accountId||!Number.isFinite(Date.parse(observed.checkedAt)))throw new Error('后台补核证据归属无效');
-        if(observed.status==='published'&&(!observed.postId||!/^[a-f0-9]{24}$/.test(observed.postId)||observed.title!==record.task.title||(expected&&observed.postId!==expected)))throw new Error('后台作品编号或标题与任务不符');
+        if(observed.status==='published'&&(!observed.postId||!/^[a-f0-9]{24}$/.test(observed.postId)||observed.title!==record.task.title))throw new Error('后台作品编号或标题与任务不符');
         record.creatorVerification=observed;
-        delete record.publicVerification;
         await this.save(record);
-        if(observed.status==='published'&&observed.postId&&this.adapter.observePublicPublication){
-          const detail=await this.adapter.observePublicPublication(record.task,observed.postId);
-          record.publicVerification={postId:observed.postId,checkedAt:new Date().toISOString(),status:detail.status==='published'&&publicEvidenceMatches(record,detail,observed.postId)?'verified':detail.status==='published'?'mismatch':'pending'};
-          await this.save(record);
-        }
+        if(observed.status==='published')mobilePostId=observed.postId;
+      }
+      if(mobilePostId&&this.adapter.observeMobilePublication){
+        await this.observeMobileAndSave(record,mobilePostId);
       }
       return record;
     });
+  }
+  private async observeMobileAndSave(record:PublishingRecord,postId:string){
+    if(!this.adapter.observeMobilePublication)return;
+    const mobile=await this.adapter.observeMobilePublication(record.task,postId);
+    if(mobile.source!=='native-xhs'||mobile.requestedPostId!==postId||!['visible','blocked','failed'].includes(mobile.status)||!Number.isFinite(Date.parse(mobile.observedAt)))throw new Error('虚拟手机观察结果归属无效');
+    record.mobileVerification=mobile;
+    await this.save(record);
   }
   /** User-confirmed registration only. It never prepares, uploads, submits or clears an account pause. */
   async registerManualPublication(id: string, confirmedDigest: string, input: { reference: unknown; confirmed: true }) {
@@ -391,7 +401,9 @@ export class BrowserPublishingService {
     } catch { evidence = { status: 'unknown', reason: '人工登记的公开作品尚未通过编号、账号、标题、完整正文与图片数量核验，请保留原任务并人工检查' }; }
     record.evidence = evidence; record.status = evidence.status === 'pending' ? 'submitting' : evidence.status;
     await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, record.status, evidence.status === 'unknown' || evidence.status === 'failed' ? evidence.reason : undefined);
-    await this.save(record); return record;
+    await this.save(record);
+    if(record.status!=='published')await this.observeMobileAndSave(record,manual.postId);
+    return record;
   }
   async previewSnapshotCleanup(id: string): Promise<PublishingSnapshotCleanupPlan> {
     return this.withRecord(id, async record => {

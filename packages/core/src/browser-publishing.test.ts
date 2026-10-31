@@ -221,22 +221,48 @@ async function fixture() {
     fail: () => { failClick = true; }, edit: () => { title = '手动更改'; } };
 }
 
-test('后台补核与公开证据独立保存，不补造回执、不解锁重发，错图仍不通过',async()=>{
+test('后台候选与手机证据独立保存，不调用旧网页读取、不补造回执或解锁重发',async()=>{
   for(const wrongImage of [false,true]){
     const f=await fixture();let clicks=0,observations=0;
     f.adapter.submit=async(_t,_p,progress,diagnose)=>{clicks++;await progress?.({stage:'validated',code:'validation-passed'});await progress?.({stage:'pointer-intent',code:'pointer-dispatch-intent'});await diagnose?.('request-content-mismatch');};
     f.adapter.observeCreatorPublication=async(t)=>{observations++;return {status:'published',source:'creator-published-list',checkedAt:new Date().toISOString(),accountId:t.accountId,postId:'b'.repeat(24),title:t.title,publishedAt:new Date().toISOString()};};
     f.adapter.observePublicPublication=async(t,id)=>({status:'published',source:'public-note',postId:id,url:`https://www.xiaohongshu.com/explore/${id}`,accountId:t.accountId,title:t.title,content:t.content,imageCount:1,imageHashes:[wrongImage?'0'.repeat(64):imageHash]});
+    f.adapter.observeMobilePublication=async(_t,id)=>({source:'native-xhs',requestedPostId:id,status:wrongImage?'blocked':'visible',observedAt:new Date().toISOString(),visibleTexts:[],screens:[],directory:f.root});
     const ready=await f.service.prepare(f.task),submitted=await f.service.submit(f.task.taskId,ready.digest);
     assert.equal(observations,0);assert.equal(submitted.status,'unknown');
     assert.deepEqual(submitted.submissionDiagnostics?.map(d=>d.code),['request-content-mismatch']);
     const result=await f.service.verify(f.task.taskId);
-    assert.equal(result.creatorVerification?.status,'published');assert.equal(result.publicVerification?.status,wrongImage?'mismatch':'verified');
+    assert.equal(result.creatorVerification?.status,'published');assert.equal(result.mobileVerification?.status,wrongImage?'blocked':'visible');assert.equal(result.publicVerification,undefined);
     assert.equal(result.status,'unknown');assert.equal(result.submissionReceipt,undefined);assert.equal(result.manualPublication,undefined);
     await assert.rejects(f.service.submit(f.task.taskId,ready.digest),/不可再次提交/);
     await assert.rejects(f.service.retryPreparation(f.task.taskId,ready.digest),/已进入提交/);assert.equal(clicks,1);
-    assert.equal((await f.service.read(f.task.taskId)).publicVerification?.status,result.publicVerification?.status);
+    assert.equal((await f.service.read(f.task.taskId)).mobileVerification?.status,result.mobileVerification?.status);
+    await f.service.verify(f.task.taskId);assert.equal(observations,1);
   }
+});
+
+test('手机观察归属不符拒绝保存，不回退旧网页查看或重发',async()=>{
+ const f=await fixture();let reads=0;
+ f.adapter.submit=async(_t,_p,progress)=>{await progress?.({stage:'validated',code:'validation-passed'});await progress?.({stage:'pointer-intent',code:'pointer-dispatch-intent'});};
+ f.adapter.observeCreatorPublication=async t=>({status:'published',source:'creator-published-list',checkedAt:new Date().toISOString(),accountId:t.accountId,postId:'b'.repeat(24),title:t.title});
+ f.adapter.observePublicPublication=async()=>{reads++;throw Error('不应回退网页');};
+ f.adapter.observeMobilePublication=async(_t,id)=>({source:'native-xhs',requestedPostId:id,status:'blocked',observedAt:new Date().toISOString(),visibleTexts:[],screens:[],reason:'登录界面无关闭入口',directory:f.root});
+ const ready=await f.service.prepare(f.task);await f.service.submit(f.task.taskId,ready.digest);
+ const result=await f.service.verify(f.task.taskId);
+ assert.equal(reads,0);assert.equal(result.mobileVerification?.status,'blocked');assert.equal(result.creatorVerification?.status,'published');assert.equal(result.status,'unknown');assert.equal(result.submissionReceipt,undefined);
+ assert.equal((await f.service.read(f.task.taskId)).mobileVerification?.status,'blocked');
+ await assert.rejects(f.service.submit(f.task.taskId,ready.digest),/不可再次提交/);
+ f.adapter.observeMobilePublication=async()=>({source:'native-xhs',requestedPostId:'f'.repeat(24),status:'visible',observedAt:new Date().toISOString(),visibleTexts:[],screens:[],directory:f.root});
+ await assert.rejects(f.service.verify(f.task.taskId),/归属无效/);
+ assert.equal((await f.service.read(f.task.taskId)).mobileVerification?.status,'blocked');
+});
+
+test('已有真实创建回执时只核验原回执作品，不再通过后台补核重复打开公开页',async()=>{
+ const f=await fixture();let verify=0,creator=0;
+ f.adapter.verify=async()=>{verify++;return {status:'unknown',reason:'公开详情未取得'};};
+ f.adapter.observeCreatorPublication=async()=>{creator++;throw Error('不应进入补核');};
+ const ready=await f.service.prepare(f.task);await f.service.submit(f.task.taskId,ready.digest);verify=0;
+ await f.service.verify(f.task.taskId);assert.equal(verify,1);assert.equal(creator,0);
 });
 
 test('请求诊断只返回固定码，不放宽匹配、不记录参数和正文',async()=>{
@@ -245,6 +271,16 @@ test('请求诊断只返回固定码，不放宽匹配、不记录参数和正�
   const cases:[object,string][]=[[{url:request.url+'?token=private'},'request-query-present'],[{postData:'private'},'request-json-invalid'],[{postData:undefined},'request-body-unavailable'],[{postData:'{}'},'request-content-mismatch'],[{url:'https://edith.xiaohongshu.com/web_api/sns/v9/note'},'request-shape-unrecognized']];
   for(const [change,code] of cases){const r={...request,...change};assert.equal(publishingCreateRequestDiagnostic(r,f.task),code);assert.equal(matchesPublishingCreateRequest(r,f.task),false);}
   assert.equal(publishingCreateRequestDiagnostic({...request,url:'https://other.example/note?token=private'},f.task),undefined);
+});
+test('比特适配器仅保留后台发布，内容查看只调用手机读取器，不打开社区页',async()=>{
+ const f=await fixture();let mobile=0;
+ const adapter=new XiaohongshuPublishingAdapter({} as BitBrowserClient,undefined,async id=>{mobile++;return {source:'native-xhs',requestedPostId:id,status:'blocked',observedAt:new Date().toISOString(),visibleTexts:[],screens:[],reason:'设备未就绪',directory:f.root};});
+ (adapter as any).connect=async()=>{throw Error('不可打开比特社区页');};
+ const receipt={source:'observed-create-response' as const,requestId:'test',postId:'b'.repeat(24)};
+ assert.equal((await adapter.verify(f.task,await f.adapter.prepare(f.task),receipt)).status,'pending');
+ assert.equal((await adapter.observeManualPublication(f.task,receipt.postId)).status,'pending');
+ assert.equal((await adapter.observeMobilePublication(f.task,receipt.postId)).status,'blocked');assert.equal(mobile,1);
+ await assert.rejects(new XiaohongshuPublishingAdapter({} as BitBrowserClient).observeMobilePublication(f.task,receipt.postId),/未改用比特/);
 });
 
 test('填写后持久保存待确认记录，重开不重复填写，确认摘要固定内容与图片字节', async () => {

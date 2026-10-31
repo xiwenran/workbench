@@ -33,6 +33,15 @@ test('人工reference仅规范化官方作品编号，剥离query/hash且拒绝�
   credentialed.username = 'fixture-user'; credentialed.password = 'fixture-password';
   for (const bad of [`http://www.xiaohongshu.com/explore/${postId}`, `https://other.test/explore/${postId}`, `https://www.xiaohongshu.com.evil.test/explore/${postId}`, credentialed.href, `https://@www.xiaohongshu.com/explore/${postId}`, `https://www.xiaohongshu.com:444/explore/${postId}`, `https://www.xiaohongshu.com/user/profile/${postId}`, 'not-a-note', postId + '\n']) assert.throws(() => normalizeManualPublicationReference(bad));
 });
+test('人工登记及后续核验均调用虚拟手机，界面样本不能替代作品身份核验',async()=>{
+ const f=await fixture();let mobileReads=0;
+ f.adapter.observeMobilePublication=async(_task,id)=>{mobileReads++;return {source:'native-xhs',requestedPostId:id,status:'visible',observedAt:new Date().toISOString(),activity:'NoteDetailActivity',visibleTexts:['可见样本'],screens:[],directory:f.root};};
+ const registered=await f.service.registerManualPublication('fixture',f.record.digest,{reference:postId,confirmed:true});
+ assert.equal(mobileReads,1);assert.equal(registered.mobileVerification?.requestedPostId,postId);assert.equal(registered.status,'submitting');
+ assert.equal(registered.evidence?.status,'pending');assert.equal(registered.submissionReceipt,undefined);
+ const verified=await f.service.verify('fixture');assert.equal(mobileReads,2);assert.equal(verified.status,'submitting');assert.equal(f.calls.submit,0);
+ await assert.rejects(f.service.submit('fixture',f.record.digest),/不可再次提交/);
+});
 test('未确认、错摘要、额外字段与自动不同作品编号均拒绝且零只读观察', async () => {
   const f = await fixture();
   for (const input of [{ reference: postId }, { reference: postId, confirmed: false }, { reference: postId, confirmed: true, enabled: true }]) await assert.rejects(f.service.registerManualPublication('fixture', f.record.digest, input as never));

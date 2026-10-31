@@ -101,6 +101,7 @@ import { createPublishingAssistanceRouter } from './routes/publishing-assistance
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
+import {observeMobilePublication} from '../../packages/core/src/publishing-mobile-verification.js';
 import { createSocialResearchRouter } from "./routes/social-research.js";
 import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
 import { YixiaoerFeedbackClient } from "../../packages/core/src/operations-feedback-yixiaoer.js";
@@ -339,7 +340,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const publishingWorkspace = new PublishingWorkspaceService({
     projectRoot: async id => (await svc.getProject(id)).path,
     adapter: (binding, connection, existingPreparationTarget) => binding.channel === 'bitbrowser'
-      ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }), existingPreparationTarget)
+      ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }), existingPreparationTarget,postId=>observeMobilePublication(postId,{runtimeRoot:researchEnvironment.root,adapterRoot:researchAdapterRoot,outputDir:path.join(options.appDataDir,'publishing-mobile-evidence')}))
       : new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() })
   });
   const publishingAssistance = new PublishingAssistanceService({

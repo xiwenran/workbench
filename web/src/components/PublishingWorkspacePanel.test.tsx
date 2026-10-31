@@ -96,6 +96,61 @@ test('同名后台候选在公开详情待核验、错图或编号不符时不�
   }
 });
 
+test('公开网页登录阻塞只说明公开核验状态，不要求创作者重登或提升候选', async () => {
+  const original = { ...api }, { root, button } = setup(), state = preparedSample(), item = state.tasks[0]!;
+  item.status = 'unknown'; item.record!.status = 'unknown';
+  item.record!.creatorVerification = { status: 'published', source: 'creator-published-list', checkedAt: '2026-10-30T00:00:00Z', accountId: 'real-id', postId: 'a'.repeat(24) };
+  item.record!.publicVerification = { status: 'login-required', checkedAt: '2026-10-31T00:00:00Z', postId: 'a'.repeat(24) };
+  api.read = async () => state;
+  try {
+    await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+    await act(async () => button('发布任务').click());
+    await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+    const detail = document.querySelector('.publishing-workspace__detail')!, text = detail.textContent!;
+    assert.match(text, /历史网页核验：当时公开网页被登录要求阻塞，不代表发布失败/);
+    assert.match(text, /后续内容访问统一使用虚拟手机，创作者中心发布登录另行核对/);
+    assert.match(text, /找到后台候选，待核对本次内容/);
+    assert.match(text, /提交结果未明/); assert.match(text, /不要重复发布/);
+    assert.doesNotMatch(text, /后台已发布|公开详情已核验|请重新登录|创作者中心需要登录/);
+    const buttons = [...detail.querySelectorAll('button')].map(x => x.textContent);
+    assert.ok(buttons.includes('核验发布结果'));
+    assert.equal(buttons.some(label => /登录|重试|重新准备|上传并准备|立即执行/.test(label!)), false);
+    assert.equal(item.record!.status, 'unknown'); assert.equal(item.record!.submissionReceipt, undefined);
+  } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+});
+
+test('虚拟手机可见、受阻和失败只呈现设备证据，保留候选与未知提交状态', async () => {
+  for (const scenario of ['visible', 'blocked', 'failed', 'manual-visible'] as const) {
+    const status = scenario === 'manual-visible' ? 'visible' : scenario;
+    const original = { ...api }, { root, button } = setup(), state = preparedSample(), item = state.tasks[0]!;
+    item.status = 'unknown'; item.record!.status = 'unknown';
+    item.record!.creatorVerification = { status: 'published', source: 'creator-published-list', checkedAt: '2026-10-30T00:00:00Z', accountId: 'real-id', postId: 'a'.repeat(24) };
+    item.record!.mobileVerification = { source: 'native-xhs', requestedPostId: 'a'.repeat(24), status, observedAt: '2026-10-31T00:00:00Z', activity: 'offline.DetailActivity', visibleTexts: status === 'visible' ? ['同名作品标题', '手机页面可见正文'] : [], screens: [{ xmlFile: '/tmp/mobile-evidence/0.xml', pngFile: '/tmp/mobile-evidence/0.png' }], reason: status === 'blocked' ? '手机页面要求验证' : status === 'failed' ? '设备连接中断' : undefined, directory: '/tmp/mobile-evidence' };
+    if (scenario === 'manual-visible') item.record!.manualPublication = { postId: 'a'.repeat(24), confirmedAt: item.updatedAt, confirmation: { account: true, content: true, images: true, visibility: true }, originalAutomatic: { status: 'prepared' } };
+    api.read = async () => state;
+    try {
+      await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
+      await act(async () => button('发布任务').click());
+      await act(async () => (document.querySelector('.publishing-workspace__list button') as HTMLButtonElement).click());
+      const detail = document.querySelector('.publishing-workspace__detail')!, text = detail.textContent!;
+      assert.ok(detail.querySelector('[aria-label="虚拟手机详情证据"]'));
+      assert.match(text, /本地证据目录：\/tmp\/mobile-evidence/);
+      assert.match(text, /找到后台候选，待核对本次内容/); assert.match(text, /提交结果未明/);
+      assert.match(text, /不要重复发布/); assert.doesNotMatch(text, /后台已发布|公开详情已核验|请重新登录/);
+      if (status === 'visible') {
+        assert.match(text, /虚拟手机读到详情界面，作品归属未核验/);
+        assert.match(text, /不能证明是本篇作品/);
+        assert.match(text, /作者 UID 与原图哈希未完成核验/);
+        assert.match(text, /手机页面可见正文/);
+      } else assert.match(text, status === 'blocked' ? /虚拟手机详情访问受阻：手机页面要求验证/ : /虚拟手机详情访问未完成：设备连接中断/);
+      assert.match(text, /这是打开页面时使用的请求编号，并非从页面读到的作品编号/);
+      const buttons = [...detail.querySelectorAll('button')].map(x => x.textContent);
+      assert.equal(buttons.some(label => /比特|登录|重试|立即执行|重新准备|上传并准备/.test(label!)), false);
+      assert.equal(item.record!.status, 'unknown'); assert.equal(item.record!.submissionReceipt, undefined);
+    } finally { await act(async () => root.unmount()); Object.assign(api, original); }
+  }
+});
+
 test('后台未确认显示具体原因和核验时间，不冒认已发布', async () => {
   const original = { ...api }, { root, button } = setup(), state = preparedSample(), item = state.tasks[0]!;
   item.status = 'unknown'; item.record!.status = 'unknown';

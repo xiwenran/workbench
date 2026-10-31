@@ -25,6 +25,8 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 `start` 只返回启动已发起，需以 `status` 返回 `ready` 确认开机。`stop` 只操作本工具记录且可核验归属的模拟器进程，不停止其他 ADB 服务或设备。截图仅保存到本机运行目录。
 
+已选定的单篇作品可使用 `open_note.py --runtime 运行根 --post-id 作品编号 --output 新证据目录` 查看。入口沿用设备锁，只发送一次标准 VIEW intent，最多等待 8 秒进入详情或明确阻塞界面，最多关闭一次已识别普通登录弹窗；不登录、互动或下载。报告的 `requestedPostId` 是请求编号，`visible` 仅表示读到详情界面，不证明页面实际作品编号、作者或图片一致。受限和失败返回退出码 2，原始截图与原因保留。此入口已接工作台发布核验，手机不可用时不退回比特浏览器。
+
 默认配置位于 `~/Library/Application Support/social-research-android/`，可通过 `--runtime` 指定另一目录。SDK、Java、独立 Python 与 uiautomator2 留在本机；镜像和设备数据放在已选外置目录。设备使用独立 ADB 端口 5038、模拟器端口 5560。
 
 ExFAT 不支持模拟器所需的硬链接文件锁，因此设备数据使用外置盘上的可增长 APFS 映像，本机目录仅作为挂载点。运行时保持外置盘连接；先停止设备、推出名为 SocialResearchAndroid 的磁盘映像，再通过系统正常推出外置盘。`stop` 不自动卸载映像，`start` 会在需要时重新挂载。启动发现挂载点含其他文件时会停止，不覆盖。
