@@ -76,7 +76,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
         self.assertEqual((self.root / "device.json").read_bytes(), config_before)
         self.assertEqual((self.root / "runtime-env.json").read_bytes(), runtime_env_before)
 
-    def test_sim_profile_is_passed_only_from_current_runtime(self):
+    def test_device_image_options_are_passed_only_from_current_runtime(self):
         profile = self.root / "sim-cn.xml"
         profile.write_text("<IccProfile/>")
         self.runtime.device["iccProfile"] = profile.name
@@ -85,14 +85,24 @@ class RuntimeBoundaryTests(unittest.TestCase):
             self.runtime.start()
         command = spawn.call_args.args[0]
         self.assertEqual(command[command.index("-icc-profile") + 1], str(profile))
+        self.runtime.device.pop("iccProfile")
+        self.runtime.device["ramdisk"] = profile.name
+        with patch.object(self.runtime, "owned_process", return_value=None), patch.object(module.socket, "socket"), patch.object(module.subprocess, "run"), patch.object(module.subprocess, "Popen") as spawn:
+            spawn.return_value.pid = 123
+            self.runtime.start()
+        command = spawn.call_args.args[0]
+        self.assertEqual(command[command.index("-ramdisk") + 1], str(profile))
         escape = self.root / "escape.xml"
         escape.symlink_to(self.root.parent / "outside.xml")
-        for invalid in ["../outside.xml", str(profile), "missing.xml", "escape.xml", 1, ""]:
-            self.runtime.device["iccProfile"] = invalid
-            with self.subTest(invalid=invalid), patch.object(self.runtime, "owned_process", return_value=None), patch.object(module.subprocess, "Popen") as spawn:
-                with self.assertRaises(RuntimeError):
-                    self.runtime.start()
-                spawn.assert_not_called()
+        for key in ["iccProfile", "ramdisk"]:
+            self.runtime.device.clear()
+            self.runtime.device.update(self.device)
+            for invalid in ["../outside.xml", str(profile), "missing.xml", "escape.xml", 1, ""]:
+                self.runtime.device[key] = invalid
+                with self.subTest(key=key, invalid=invalid), patch.object(self.runtime, "owned_process", return_value=None), patch.object(module.subprocess, "Popen") as spawn:
+                    with self.assertRaises(RuntimeError):
+                        self.runtime.start()
+                    spawn.assert_not_called()
 
     def test_existing_owned_process_start_does_not_restart_or_change_its_locale(self):
         expected = {"state": "ready", "serial": self.device["serial"]}

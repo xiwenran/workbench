@@ -31,6 +31,8 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 单台设备可在本机 `device.json` 中通过 `iccProfile` 指定当前运行目录内的相对 SIM 配置文件，正常启动时交给模拟器的 `-icc-profile` 参数。文件缺失或路径越界会停止启动；未配置的设备保持原模拟 SIM。中国系统地区与中国模拟 SIM 分别验证，公网出口单独核对，模拟 SIM 不提供真实运营商服务。
 
+同一配置可通过 `ramdisk` 指定当前运行目录内的启动镜像，传给正式 `-ramdisk` 参数。单设备运营商配置使用原始启动镜像的相同字节副本，在其旁边保留 `data/misc/modem_simulator`，只调整这一副本的 `numeric_operator.xml`；共享 SDK 镜像保持原样。模拟器会从启动镜像所在目录复制模拟基带配置，机制见 [AOSP 模拟器源码](https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android-qemu2-glue/main.cpp)。修改后冷启动回读 `gsm.sim.operator.*` 和 `gsm.operator.*`，并实测应用访问；模拟运营商名称不代表实际公网线路。
+
 ## 游客研究设备异常恢复
 
 已确认不登录账号的研究设备，遇到异常登录页、空白页或游客内容无法加载时，先检查网络和普通关闭／返回入口，再依次清缓存、重开验证，清应用数据、重开验证；仍未恢复则关闭旧设备，使用同一可信安装包新建干净设备，设置中国地区、简体中文和上海时区。每步恢复后即停止重置，以实际笔记正文和评论阅读确认结果，再切换平台映射并继续原任务。证据保存在设备目录之外，旧设备按授权移入废纸篓。
