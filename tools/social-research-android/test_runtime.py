@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,6 +46,85 @@ class RuntimeBoundaryTests(unittest.TestCase):
             mapping.write_text(json.dumps({"version": 1, "platforms": {"xhs": target}}))
             with self.assertRaises(RuntimeError):
                 module.resolve_runtime(self.root, "xhs")
+
+    def test_both_platforms_start_with_chinese_region_and_timezone_without_wipe_or_host_changes(self):
+        host_env = dict(os.environ)
+        config_before = (self.root / "device.json").read_bytes()
+        runtime_env_before = (self.root / "runtime-env.json").read_bytes()
+        for platform, port in [("xhs", 5560), ("douyin", 5562)]:
+            with self.subTest(platform=platform):
+                self.runtime.device.update(name=f"workbench-{platform}-35", emulatorPort=port,
+                                           serial=f"emulator-{port}", showWindow=True)
+                with patch.object(self.runtime, "owned_process", return_value=None), patch.object(
+                    module.socket, "socket"
+                ), patch.object(module.subprocess, "run") as run, patch.object(module.subprocess, "Popen") as spawn:
+                    spawn.return_value.pid = 123
+                    result = self.runtime.start()
+                command = spawn.call_args.args[0]
+                self.assertEqual(command, [str(self.runtime.sdk / "emulator" / ("emulator.exe" if self.runtime.windows else "emulator")),
+                    "-avd", f"workbench-{platform}-35", "-port", str(port), "-no-snapshot", "-no-boot-anim", "-no-audio",
+                    "-change-language", "zh", "-change-country", "CN", "-timezone", "Asia/Shanghai"])
+                self.assertNotIn("-wipe-data", command)
+                self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+                self.assertEqual(result["state"], "starting")
+                run.assert_called_once_with(self.runtime.adb[:3] + ["start-server"], check=True,
+                                            env=self.runtime.env, capture_output=True)
+                record = json.loads((self.root / "emulator-process.json").read_text())
+                self.assertEqual(record["serial"], f"emulator-{port}")
+                self.assertEqual(record["requestedRegionalDefaults"], {"language": "zh", "country": "CN", "timezone": "Asia/Shanghai"})
+        self.assertTrue(dict(os.environ) == host_env, "启动研究设备不得改宿主环境")
+        self.assertEqual((self.root / "device.json").read_bytes(), config_before)
+        self.assertEqual((self.root / "runtime-env.json").read_bytes(), runtime_env_before)
+
+    def test_existing_owned_process_start_does_not_restart_or_change_its_locale(self):
+        expected = {"state": "ready", "serial": self.device["serial"]}
+        with patch.object(self.runtime, "owned_process", return_value=123) as owned, patch.object(
+            self.runtime, "status", return_value=expected
+        ) as status, patch.object(module.subprocess, "run") as run, patch.object(module.subprocess, "Popen") as spawn:
+            self.assertEqual(self.runtime.start(), expected)
+        owned.assert_called_once_with()
+        status.assert_called_once_with()
+        spawn.assert_not_called()
+        run.assert_called_once_with(self.runtime.adb[:3] + ["start-server"], check=True,
+                                   env=self.runtime.env, capture_output=True)
+        self.assertFalse((self.root / "emulator-process.json").exists())
+
+    def test_requested_region_waits_for_active_framework_locale_and_timezone(self):
+        (self.root / "emulator-process.json").write_text(json.dumps({"pid": 123, "requestedRegionalDefaults": {"language": "zh", "country": "CN", "timezone": "Asia/Shanghai"}}))
+        for config, zone, expected in [
+            ("en-rUS", "Asia/Shanghai", "starting"),
+            ("en-rUS,zh-rCN", "Asia/Shanghai", "starting"),
+            ("en,zh-rCN", "Asia/Shanghai", "starting"),
+            ("zh-rCN", "Asia/Shanghai", "ready"),
+            ("b+zh+Hans+CN,en-rUS", "Asia/Shanghai", "ready"),
+            ("b+zh+CN", "Asia/Shanghai", "ready"),
+            ("zh-rCN", "America/New_York", "starting"),
+            ("zh-rTW", "Asia/Shanghai", "starting"),
+        ]:
+            with self.subTest(config=config, zone=zone):
+                def adb(*args):
+                    outputs = {("shell", "getprop", "sys.boot_completed"): b"1", ("emu", "avd", "name"): b"owned-avd\nOK\n",
+                               ("shell", "am", "get-config"): ("config: mcc310-mnc260-" + config + "-ldltr-sw411dp\n").encode(),
+                               ("shell", "getprop", "persist.sys.timezone"): zone.encode()}
+                    return subprocess.CompletedProcess([], 0, stdout=outputs[args])
+                with patch.object(module.socket, "create_connection"), patch.object(self.runtime, "owned_process", return_value=123), patch.object(self.runtime, "adb_run", side_effect=adb):
+                    self.assertEqual(self.runtime.status()["state"], expected)
+
+    def test_framework_restart_no_response_remains_starting(self):
+        (self.root / "emulator-process.json").write_text('{"pid":123,"requestedRegionalDefaults":{"language":"zh","country":"CN","timezone":"Asia/Shanghai"}}')
+        for response in [subprocess.CompletedProcess([], 1, stdout=b"Can't find service: activity"), subprocess.TimeoutExpired("am", 15)]:
+            with patch.object(module.socket, "create_connection"), patch.object(self.runtime, "owned_process", return_value=123), patch.object(self.runtime, "adb_run", side_effect=[
+                subprocess.CompletedProcess([], 0, stdout=b"1"), subprocess.CompletedProcess([], 0, stdout=b"owned-avd\nOK\n"),
+                response, subprocess.CompletedProcess([], 0, stdout=b"Asia/Shanghai")]):
+                self.assertEqual(self.runtime.status()["state"], "starting")
+
+    def test_legacy_or_recovered_other_pid_keeps_previous_ready_semantics(self):
+        for record in [{"pid":123}, {"pid":122,"requestedRegionalDefaults":{"language":"zh","country":"CN","timezone":"Asia/Shanghai"}}]:
+            (self.root / "emulator-process.json").write_text(json.dumps(record))
+            with patch.object(module.socket, "create_connection"), patch.object(self.runtime, "owned_process", return_value=123), patch.object(self.runtime, "adb_run", side_effect=[
+                subprocess.CompletedProcess([], 0, stdout=b"1"), subprocess.CompletedProcess([], 0, stdout=b"owned-avd\nOK\n")]) as adb:
+                self.assertEqual(self.runtime.status()["state"], "ready")
+                self.assertEqual(adb.call_count, 2)
 
     def test_recycled_pid_from_other_avd_is_not_owned(self):
         (self.root / "emulator-process.json").write_text('{"pid":123}')

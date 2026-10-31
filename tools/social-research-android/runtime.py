@@ -167,8 +167,23 @@ class Runtime:
             lines = identity.stdout.decode("utf-8", errors="replace").splitlines()
             if identity.returncode or not lines or lines[0].strip() != self.device["name"]:
                 raise RuntimeError("ADB 序列号对应其他虚拟设备，未操作")
-            if self.owned_process() is None:
+            pid = self.owned_process()
+            if pid is None:
                 raise RuntimeError("设备没有匹配的本环境进程，未操作")
+            process_file = self.root / "emulator-process.json"
+            record = json.loads(process_file.read_text()) if process_file.exists() else {}
+            if record.get("pid") == pid and record.get("requestedRegionalDefaults"):
+                # boot_completed may precede the extra framework restart requested by -change-*.
+                try:
+                    active = self.adb_run("shell", "am", "get-config")
+                    zone = self.adb_run("shell", "getprop", "persist.sys.timezone")
+                    config = active.stdout.decode("utf-8", errors="replace").splitlines()
+                    config = next((line.removeprefix("config: ").strip() for line in config if line.startswith("config: ")), "")
+                    locales = re.findall(r"(?:^|[-,])((?:b\+[a-z]{2,3}(?:\+[A-Za-z0-9]{2,8})+)|(?:[a-z]{2,3}(?:-r[A-Z]{2})?))(?=[-,]|$)", config)
+                    ready = (active.returncode == 0 and zone.returncode == 0 and bool(locales) and
+                             locales[0] in {"zh-rCN", "b+zh+Hans+CN", "b+zh+CN"} and zone.stdout.strip() == b"Asia/Shanghai")
+                except subprocess.TimeoutExpired:
+                    ready = False
         return {"state": "ready" if ready else ("starting" if self.owned_process() else "stopped"), "serial": self.device["serial"],
                 "deviceName": self.device["name"]}
 
@@ -199,13 +214,15 @@ class Runtime:
         subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
         with (self.root / "emulator.log").open("a") as log:
             command = [str(self.sdk / "emulator" / ("emulator.exe" if self.windows else "emulator")), "-avd", self.device["name"],
-                       "-port", str(self.device["emulatorPort"]), "-no-snapshot", "-no-boot-anim", "-no-audio"]
+                       "-port", str(self.device["emulatorPort"]), "-no-snapshot", "-no-boot-anim", "-no-audio",
+                       "-change-language", "zh", "-change-country", "CN", "-timezone", "Asia/Shanghai"]
             if not self.device.get("showWindow", False):
                 command.append("-no-window")
             child = subprocess.Popen(command,
                 env=self.env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         (self.root / "emulator-process.json").write_text(json.dumps({
-            "pid": child.pid, "serial": self.device["serial"], "startedAt": time.time()
+            "pid": child.pid, "serial": self.device["serial"], "startedAt": time.time(),
+            "requestedRegionalDefaults": {"language": "zh", "country": "CN", "timezone": "Asia/Shanghai"}
         }, indent=2))
         return {"state": "starting", "pid": child.pid, "serial": self.device["serial"]}
 

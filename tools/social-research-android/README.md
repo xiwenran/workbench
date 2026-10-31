@@ -25,6 +25,10 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 `start` 只返回启动已发起，需以 `status` 返回 `ready` 确认开机。`stop` 只操作本工具记录且可核验归属的模拟器进程，不停止其他 ADB 服务或设备。截图仅保存到本机运行目录。
 
+两平台研究设备正常启动时统一使用简体中文、中国地区和 `Asia/Shanghai` 时区，启动参数为 `-change-language zh -change-country CN -timezone Asia/Shanghai`。已运行的设备调用 `start` 时继续复用现有进程，默认参数在下一次正常启动时生效，不清除用户数据。语言和地区参数会在冷启动后重启 Android 框架，启动验收需回读当前生效的语言、地区和时区，不能仅凭启动命令或配置内容判断成功。系统地区默认值不代表 SIM／运营商国家或网络出口 IP 已变为中国。
+
+新启动记录中的 `requestedRegionalDefaults` 只表示已请求默认地区。记录与当前归属进程编号一致时，`status` 会等待 `am get-config` 的首选语言确认为中国简体中文、当前时区确认为 `Asia/Shanghai` 后才返回 `ready`，框架重启过渡期间返回 `starting`。没有该标记的旧进程继续沿用原就绪判定，不因此自动重启。
+
 已选定的单篇作品可使用 `open_note.py --runtime 运行根 --post-id 作品编号 --output 新证据目录` 查看。入口沿用设备锁，只发送一次标准 VIEW intent，最多等待 8 秒进入详情或明确阻塞界面，最多关闭一次已识别普通登录弹窗；不登录、互动或下载。报告的 `requestedPostId` 是请求编号，`visible` 仅表示读到详情界面，不证明页面实际作品编号、作者或图片一致。受限和失败返回退出码 2，原始截图与原因保留。此入口已接工作台发布核验，手机不可用时不退回比特浏览器。
 
 默认配置位于 `~/Library/Application Support/social-research-android/`，可通过 `--runtime` 指定另一目录。SDK、Java、独立 Python 与 uiautomator2 留在本机；镜像和设备数据放在已选外置目录。设备使用独立 ADB 端口 5038、模拟器端口 5560。
