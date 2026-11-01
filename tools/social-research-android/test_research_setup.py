@@ -112,6 +112,36 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "开机"):
             setup.prepare(self.runtime)
 
+    def test_initial_scan_waits_for_known_virtual_ap_before_connecting(self):
+        original = self.runtime.adb_run
+        scans = iter(["", "00:13:10:85:fe:01 2447 -50 AndroidWifi [ESS]"])
+        statuses = iter(["Wifi is disconnected", "SSID: AndroidWifi, BSSID: 00:13:10:85:fe:01"])
+        def command(*args):
+            if args == ("shell", "cmd", "wifi", "list-scan-results"):
+                return subprocess.CompletedProcess(args, 0, stdout=next(scans).encode(), stderr=b"")
+            if args == ("shell", "cmd", "wifi", "status"):
+                return subprocess.CompletedProcess(args, 0, stdout=next(statuses).encode(), stderr=b"")
+            return original(*args)
+        self.runtime.adb_run = command
+        with patch.object(setup, "ui_process", return_value=UI):
+            setup.prepare(self.runtime)
+        self.assertIn(("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open"), self.runtime.calls)
+
+    def test_unknown_wifi_never_connects_and_preserves_failure_evidence(self):
+        original = self.runtime.adb_run
+        def command(*args):
+            if args == ("shell", "cmd", "wifi", "status"):
+                return subprocess.CompletedProcess(args, 0, stdout=b"Wifi is disconnected", stderr=b"")
+            if args == ("shell", "cmd", "wifi", "list-scan-results"):
+                return subprocess.CompletedProcess(args, 0, stdout=b"11:22:33:44:55:66 AndroidWifi [ESS]", stderr=b"")
+            return original(*args)
+        self.runtime.adb_run = command
+        with patch.object(setup, "ui_process") as ui, self.assertRaisesRegex(RuntimeError, "未识别"):
+            setup.prepare(self.runtime)
+        ui.assert_not_called()
+        self.assertFalse(any("connect-network" in a for a in self.runtime.calls))
+        self.assertIn("11:22:33:44:55:66", (self.runtime.root / "research-wifi-error.log").read_text())
+
     def test_apk_requires_size_and_hash(self):
         apk = self.runtime.root / "sample.apk"
         apk.write_bytes(b"sample")
@@ -210,6 +240,22 @@ class PrepareTests(unittest.TestCase):
         with patch.object(setup, "ui_process", side_effect=RuntimeError("UI import failed")), self.assertRaisesRegex(RuntimeError, "import failed"):
             setup.prepare(self.runtime)
         self.assertFalse((self.runtime.root / "research-setup.json").exists())
+
+    def test_existing_vpn_resumes_through_official_entry_without_reopening_ui(self):
+        with patch.object(setup, 'ui_process', return_value=UI):
+            setup.prepare(self.runtime)
+        self.runtime.vpn_dump = VPN_DUMP.replace('type: 1', 'type: -1')
+        original = self.runtime.adb_run
+        def adb(*args):
+            if args[-1] == setup.PACKAGE + '.action.START_CLASH':
+                self.runtime.vpn_dump = VPN_DUMP
+            return original(*args)
+        self.runtime.adb_run = adb
+        with patch.object(setup, 'ui_process') as ui:
+            result = setup.prepare(self.runtime)
+        ui.assert_not_called()
+        self.assertTrue(result['vpn']['lockdown'])
+        self.assertEqual(result['ui']['profileReadback'], 'not_performed')
 
     def test_partial_import_is_retained_for_same_device_but_not_marked_prepared(self):
         self.runtime.vpn_dump = VPN_DUMP.replace('type: 1', 'type: -1')

@@ -162,7 +162,8 @@ class RuntimeBoundaryTests(unittest.TestCase):
         source=image/'data/misc/modem_simulator';source.mkdir(parents=True)
         original='<IccProfile><EF name="EF_IMSI"><CIMI>310260000000000</CIMI></EF><EF name="EF_AD"><SIMIO cmd="B0">144,0,00000003</SIMIO></EF></IccProfile>'
         for name in ('iccprofile_for_sim0.xml','iccprofile_for_sim_tel_alaska.xml','iccprofile_for_carrierapitests.xml'):(source/name).write_text(original)
-        operators=source/'etc/modem_simulator/files/numeric_operator.xml';operators.parent.mkdir(parents=True);operators.write_text('<resources/>')
+        original_table='<resources><string-array name="numeric_to_operator"><item numeric="310260">T-Mobile=TMOBILE</item></string-array></resources>'
+        operators=source/'etc/modem_simulator/files/numeric_operator.xml';operators.parent.mkdir(parents=True);operators.write_text(original_table)
         (image/'ramdisk.img').write_bytes(b'official fixture image')
         avd=self.root/'test.avd';avd.mkdir();(avd/'config.ini').write_text('image.sysdir.1 = '+str(image)+'\n')
         self.runtime.device.update(personalAccounts=False,avdPath=str(avd))
@@ -172,9 +173,10 @@ class RuntimeBoundaryTests(unittest.TestCase):
         self.assertRegex(identity,r'^46000\d{10}$')
         self.assertEqual(profile.find('.//SIMIO').text,'144,0,00000002')
         self.assertEqual((source/'iccprofile_for_sim0.xml').read_text(),original)
-        self.assertEqual(operators.read_text(),'<resources/>')
+        self.assertEqual(operators.read_text(),original_table)
         table=ET.parse(self.root/'research-radio/data/misc/modem_simulator/etc/modem_simulator/files/numeric_operator.xml')
-        self.assertEqual(table.find("item[@numeric='46000']").text,'China Mobile=CMCC')
+        self.assertEqual(table.find("string-array[@name='numeric_to_operator']/item[@numeric='46000']").text,'China Mobile=CMCC')
+        self.assertIsNone(table.find("item[@numeric='46000']"))
         self.runtime.prepare_region()
         self.assertEqual(ET.parse(self.root/self.runtime.device['iccProfile']).find('.//CIMI').text,identity)
 
@@ -187,7 +189,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
             (source / name).write_text(original)
         operators = source / 'etc/modem_simulator/files/numeric_operator.xml'
         operators.parent.mkdir(parents=True)
-        operators.write_text('<resources/>')
+        operators.write_text('<resources><string-array name="numeric_to_operator"/></resources>')
         (image / 'ramdisk.img').write_bytes(b'public image')
         self.runtime.sdk.mkdir()
         (self.runtime.sdk / 'system-images').symlink_to(self.root / 'public-images', target_is_directory=True)

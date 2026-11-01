@@ -11,6 +11,7 @@ import subprocess
 import uuid
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 
 def daily_proxy_port():
@@ -73,6 +74,21 @@ def preflight():
     return {"researchReachable": True, "differentFromDaily": True}
 
 
+def compare_exits(guest):
+    research = {public_ip(17897)}
+    # 共享节点可能有多个出口；只接受本轮从固定研究端口实际取得的地址。
+    if guest not in research:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            research.update(pool.map(public_ip, [17897] * 4))
+    port = daily_proxy_port()
+    daily = {public_ip(port), public_ip(port)}
+    if guest not in research or research.intersection(daily):
+        raise RuntimeError("手机出口未匹配本轮研究入口，或研究与日常已测出口重合")
+    return {"guestMatchesResearch": True, "differentFromDaily": True,
+            "researchExitCount": len(research), "dailyExitCount": len(daily),
+            "comparisonScope": "current_observed_samples"}
+
+
 def verify_device(runtime):
     from research_setup import require_protected, vpn_state
     require_protected(runtime)
@@ -86,14 +102,13 @@ def verify_device(runtime):
     result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--device-ip", str(runtime.root)],
                             capture_output=True, text=True, timeout=55, env=env)
     if result.returncode:
+        (runtime.root / "research-network-error.log").write_text(result.stderr[-24000:])
         raise RuntimeError("研究手机出口验证未通过，请检查手机网络与研究代理")
     guest = str(ipaddress.ip_address(json.loads(result.stdout.strip().splitlines()[-1])["ip"]))
-    research, daily = public_ip(17897), public_ip(daily_proxy_port())
-    if guest != research or guest == daily:
-        raise RuntimeError("手机出口未与研究入口一致，或与日常代理相同")
+    exits = compare_exits(guest)
     report = {"schema": 1, "pid": runtime.owned_process(), "passed": True, "checkedAt": time.time(),
               "policySha256": hashlib.sha256(runtime.network_policy().encode()).hexdigest(),
-              "guestMatchesResearch": True, "differentFromDaily": True}
+              **exits}
     pending = runtime.root / ("research-network-" + uuid.uuid4().hex + ".json")
     pending.write_text(json.dumps(report, indent=2) + "\n")
     os.replace(pending, runtime.root / "research-network-verification.json")
@@ -117,14 +132,29 @@ def device_ip(root):
         raise RuntimeError("无法打开研究手机的出口验证页面")
     time.sleep(3)
     deadline = time.monotonic() + 30
+    handled_initial_dialog = False
     while time.monotonic() < deadline:
         xml = device.dump_hierarchy()
         texts = "\n".join(node.get("text", "") for node in ET.fromstring(xml).iter("node"))
+        if "信息没有响应" in texts or "系统界面没有响应" in texts:
+            if handled_initial_dialog:
+                raise RuntimeError("研究手机首次启动弹窗反复出现，请更换干净设备")
+            action = "android:id/aerr_close" if "信息没有响应" in texts else "android:id/aerr_wait"
+            button = device(resourceId=action)
+            button.click()
+            if not button.wait_gone(timeout=8):
+                raise RuntimeError("研究手机首次启动弹窗未关闭")
+            handled_initial_dialog = True
+            continue
         address = parse_device_ip(texts, callback)
         if address:
             return {"ip": address}
+        if "改用搜狗搜索" in texts and device(resourceId="com.android.chrome:id/button_secondary").exists:
+            device(resourceId="com.android.chrome:id/button_secondary").click()
+            continue
         # 只处理 Chrome 的普通首次游客引导，保持无账号状态。
-        for selector in ({"text": "在不登录的情况下使用"}, {"text": "不登录"},
+        for selector in ({"resourceId": "com.android.chrome:id/signin_fre_dismiss_button"},
+                         {"text": "在不登录账号的情况下使用"}, {"text": "在不登录的情况下使用"}, {"text": "不登录"},
                          {"text": "接受并继续"}, {"text": "不用了，谢谢"},
                          {"text": "Use without an account"}, {"text": "Accept & continue"}, {"text": "No thanks"}):
             item = device(**selector)

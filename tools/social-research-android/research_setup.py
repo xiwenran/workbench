@@ -143,6 +143,7 @@ def ui_process(runtime, reuse):
                              "--reuse" if reuse else "--import-profile"], env=env,
                             capture_output=True, text=True, timeout=240)
     if result.returncode:
+        (runtime.root / "research-ui-error.log").write_text(result.stderr[-24000:])
         detail = result.stderr.strip().splitlines()
         raise RuntimeError("研究 VPN 界面准备失败：" + (detail[-1][:300] if detail else "界面进程未返回原因"))
     try:
@@ -239,6 +240,17 @@ def vpn_state(runtime):
     return {"alwaysOn": True, "lockdown": True, "type": 1, "package": PACKAGE}
 
 
+def start_vpn_service(runtime):
+    checked(runtime, "shell", "am", "start", "-W", "-n",
+            PACKAGE + "/com.github.kr328.clash.ExternalControlActivity", "-a", PACKAGE + ".action.START_CLASH")
+    for _ in range(20):
+        try:
+            return vpn_state(runtime)
+        except RuntimeError:
+            time.sleep(1)
+    raise RuntimeError("官方启动入口未恢复受保护的研究 VPN")
+
+
 def prepare(runtime, apk_path=None):
     require_protected(runtime)
     require_user_zero(runtime)
@@ -275,8 +287,14 @@ def prepare(runtime, apk_path=None):
             raise RuntimeError("研究设备网络设置回读不符：" + key)
     wifi = checked(runtime, "shell", "cmd", "wifi", "status")
     if not (re.search(r'SSID:\s*"?AndroidWifi"?(?:[,\s]|$)', wifi) and "00:13:10:85:fe:01" in wifi.lower()):
-        scans = checked(runtime, "shell", "cmd", "wifi", "list-scan-results")
-        if not re.search(r"00:13:10:85:fe:01[^\n]*\bAndroidWifi\b", scans, re.I):
+        # Android 开机标记可能先于虚拟 AP 扫描就绪，有限等待同一个内置网络。
+        for _ in range(20):
+            scans = checked(runtime, "shell", "cmd", "wifi", "list-scan-results")
+            if re.search(r"00:13:10:85:fe:01[^\n]*\bAndroidWifi\b", scans, re.I):
+                break
+            time.sleep(1)
+        else:
+            (runtime.root / "research-wifi-error.log").write_text(wifi + "\n" + scans)
             raise RuntimeError("未识别模拟器内置 AndroidWifi，未连接其他网络")
         checked(runtime, "shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open")
         for _ in range(12):
@@ -299,7 +317,12 @@ def prepare(runtime, apk_path=None):
             ui = {"frameworkRunning": True, "profileReadback": "not_performed",
                   "templateSource": "trusted_setup_receipt" if prepared else "trusted_import_receipt"}
         except RuntimeError:
-            pass
+            try:
+                start_vpn_service(runtime)
+                ui = {"frameworkRunning": True, "profileReadback": "not_performed",
+                      "templateSource": "trusted_setup_receipt" if prepared else "trusted_import_receipt"}
+            except RuntimeError:
+                pass
     if ui is None:
         ui = ui_process(runtime, reuse)
         checkpoint = {"schema": 1, "status": "imported", "serial": runtime.device["serial"],
@@ -342,16 +365,13 @@ def prepare(runtime, apk_path=None):
             raise RuntimeError("VPN 框架重启后设备未就绪")
         require_protected(runtime)
         # 始终 VPN 通常已由系统自动恢复，先核对框架；不必再次打开配置界面。
-        deadline = time.monotonic() + 20
-        while True:
+        try:
+            vpn_state(runtime)
+        except RuntimeError:
             try:
-                vpn_state(runtime)
-                break
+                start_vpn_service(runtime)
             except RuntimeError:
-                if time.monotonic() >= deadline:
-                    ui = ui_process(runtime, True)
-                    break
-                time.sleep(1)
+                ui = ui_process(runtime, True)
     framework = vpn_state(runtime)
     result = {"schema": 1, "serial": runtime.device["serial"], "status": "prepared",
               "deviceIdentitySha256": identity,

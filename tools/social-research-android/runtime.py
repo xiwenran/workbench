@@ -216,10 +216,11 @@ class Runtime:
         profile.write(stage / "sim-cn.xml", encoding="utf-8", xml_declaration=True)
         relative = Path("etc/modem_simulator/files/numeric_operator.xml")
         operators = ET.parse(source / relative)
-        if operators.getroot().tag != "resources":
+        table = operators.find("string-array[@name='numeric_to_operator']")
+        if operators.getroot().tag != "resources" or table is None:
             raise RuntimeError("官方模拟运营商表格式不符合要求")
-        if operators.find(".//item[@numeric='46000']") is None:
-            ET.SubElement(operators.getroot(), "item", numeric="46000").text = "China Mobile=CMCC"
+        if table.find("item[@numeric='46000']") is None:
+            ET.SubElement(table, "item", numeric="46000").text = "China Mobile=CMCC"
         (destination / relative).parent.mkdir(parents=True)
         operators.write(destination / relative, encoding="utf-8", xml_declaration=True)
         os.replace(stage, target)

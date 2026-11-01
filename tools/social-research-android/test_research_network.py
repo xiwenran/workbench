@@ -9,6 +9,29 @@ spec.loader.exec_module(module)
 
 
 class NetworkPreflightTests(unittest.TestCase):
+    def test_shared_research_exit_requires_observed_match_and_disjoint_daily_samples(self):
+        with patch.object(module,"public_ip",side_effect=["1.1.1.1","8.8.8.8","1.1.1.1","8.8.8.8","1.1.1.1","9.9.9.9","9.9.9.9"]),patch.object(module,"daily_proxy_port",return_value=7897):
+            result=module.compare_exits("8.8.8.8")
+        self.assertTrue(result["guestMatchesResearch"])
+        self.assertEqual(result["researchExitCount"],2)
+
+    def test_unobserved_guest_or_any_observed_daily_overlap_remains_blocked(self):
+        for addresses in (["1.1.1.1"]*5+["9.9.9.9"]*2,
+                          ["1.1.1.1","8.8.8.8","1.1.1.1","8.8.8.8","1.1.1.1","9.9.9.9","1.1.1.1"]):
+            with self.subTest(addresses=addresses),patch.object(module,"public_ip",side_effect=addresses),patch.object(module,"daily_proxy_port",return_value=7897):
+                with self.assertRaisesRegex(RuntimeError,"未匹配|重合"):
+                    module.compare_exits("8.8.8.8")
+
+    def test_single_exit_needs_no_extra_research_requests(self):
+        with patch.object(module,"public_ip",side_effect=["1.1.1.1","9.9.9.9","9.9.9.9"]) as query,patch.object(module,"daily_proxy_port",return_value=7897):
+            self.assertEqual(module.compare_exits("1.1.1.1")["researchExitCount"],1)
+        self.assertEqual([c.args for c in query.call_args_list],[(17897,),(7897,),(7897,)])
+
+    def test_exit_sample_failure_propagates_instead_of_accepting_partial_results(self):
+        with patch.object(module,"public_ip",side_effect=["1.1.1.1"]+[OSError("sample unavailable")]*4),patch.object(module,"daily_proxy_port",return_value=7897):
+            with self.assertRaisesRegex(OSError,"sample unavailable"):
+                module.compare_exits("8.8.8.8")
+
     def test_guest_verification_requires_current_response_nonce(self):
         self.assertIsNone(module.parse_device_ip('{"ip":"1.1.1.1"}',"research_new"))
         self.assertIsNone(module.parse_device_ip('research_old({"ip":"1.1.1.1"});',"research_new"))
