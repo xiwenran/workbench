@@ -43,7 +43,8 @@ for (const key of Object.keys(codexManifest.targets)) {
   catch (error) { if (error.code !== "ENOENT") throw error; }
   if (existing) throw new Error(`候选目录含其他平台引擎 ${key}，请先移走该旧候选目录。`);
 }
-const codexSource = mode.lightMode ? null : mode.protectedMode ? path.join(root, "vendor/codex", codexManifest.version, `${codexPlatform}-${codexArch}`) : await prepareCodexRuntime(codexPlatform, codexArch);
+// 原生依赖不进入 Git 源码快照；下面仍按冻结清单逐文件验证身份。
+const codexSource = mode.lightMode ? null : mode.protectedMode ? path.join(repositoryRoot, "vendor/codex", codexManifest.version, `${codexPlatform}-${codexArch}`) : await prepareCodexRuntime(codexPlatform, codexArch);
 if (mode.isolatedMode) {
   const target = codexManifest.targets[`${codexPlatform}-${codexArch}`];
   if (!target) throw new Error(`未固定内置引擎平台：${codexPlatform}-${codexArch}`);

@@ -8,6 +8,18 @@ import { build } from "esbuild";
 import { isBuiltin } from "node:module";
 import { tsImport } from 'tsx/esm/api';
 
+test('保护构建从仓库读取原生引擎，保持冻结源码目录封闭', async () => {
+  const source = await fs.readFile(new URL('./build-desktop.mjs', import.meta.url), 'utf8');
+  const line = source.split('\n').find(line => line.startsWith('const codexSource ='));
+  const resolve = new (Object.getPrototypeOf(async function () {}).constructor)(
+    'mode', 'path', 'repositoryRoot', 'root', 'codexManifest', 'codexPlatform', 'codexArch', 'prepareCodexRuntime',
+    `${line}\nreturn codexSource;`);
+  const args = [path, '/repository', '/frozen/source', { version: '0.163.0' }, 'darwin', 'arm64', async () => '/prepared'];
+  assert.equal(await resolve({ protectedMode: true }, ...args), '/repository/vendor/codex/0.163.0/darwin-arm64');
+  assert.equal(await resolve({ lightMode: true }, ...args), null);
+  assert.equal(await resolve({}, ...args), '/prepared');
+});
+
 test('桌面 ESM 主进程实际支持组件 ZIP 的 Node 流式解包', async () => {
   const { nodeEsmBanner } = await import('./protection-config.mjs');
   const source = await fs.readFile(new URL('./build-desktop.mjs', import.meta.url), 'utf8');
